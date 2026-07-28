@@ -68,7 +68,7 @@
             };
 
             "nix-fmt".builtin = hk.nix_fmt.override {
-              package = pkgs.nixfmt-rfc-style;
+              package = pkgs.nixfmt;
             };
 
             "taplo-format".builtin = hk.taplo_format.override {
@@ -200,7 +200,7 @@
             pkgs.sccache
 
             # Formatters for editors and direct invocation.
-            pkgs.nixfmt-rfc-style
+            pkgs.nixfmt
             pkgs.oxfmt
             pkgs.shfmt
             pkgs.taplo

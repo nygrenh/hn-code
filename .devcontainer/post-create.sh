@@ -8,9 +8,11 @@ nix profile install nixpkgs#direnv
 # only on PATH inside an explicit `nix develop` and new terminals can't see
 # them.
 touch "$HOME/.bashrc"
+# shellcheck disable=SC2016 # written literally; expanded when the rc file is sourced
 grep -q 'direnv hook bash' "$HOME/.bashrc" || echo 'eval "$(direnv hook bash)"' >>"$HOME/.bashrc"
 
 touch "$HOME/.zshrc"
+# shellcheck disable=SC2016 # written literally; expanded when the rc file is sourced
 grep -q 'direnv hook zsh' "$HOME/.zshrc" || echo 'eval "$(direnv hook zsh)"' >>"$HOME/.zshrc"
 
 cd "$(dirname "$0")/.."
