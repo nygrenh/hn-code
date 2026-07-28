@@ -1,0 +1,285 @@
+{
+  description = "Rust development environment with hk";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    flake-parts.url = "github:hercules-ci/flake-parts";
+
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    hk-nix = {
+      url = "github:nix-tools/hk-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+    };
+  };
+
+  outputs =
+    inputs@{
+      flake-parts,
+      ...
+    }:
+    flake-parts.lib.mkFlake { inherit inputs; } {
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
+        "aarch64-darwin"
+      ];
+
+      imports = [
+        inputs.hk-nix.flakeModules.default
+      ];
+
+      perSystem =
+        {
+          config,
+          system,
+          ...
+        }:
+        let
+          pkgs = import inputs.nixpkgs {
+            inherit system;
+
+            overlays = [
+              inputs.rust-overlay.overlays.default
+            ];
+          };
+
+          inherit (pkgs) lib;
+
+          hk = config.hk-nix.builtins;
+
+          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+
+          # Language-specific formatters. Oxfmt's glob excludes TOML, which Taplo owns.
+          formatterSteps = {
+            "cargo-fmt" = {
+              builtin = hk.cargo_fmt.override {
+                package = rustToolchain;
+              };
+
+              # Cargo reads Cargo.toml while formatting Rust, so Taplo must run first.
+              depends = [ "taplo-format" ];
+            };
+
+            "nix-fmt".builtin = hk.nix_fmt.override {
+              package = pkgs.nixfmt-rfc-style;
+            };
+
+            "taplo-format".builtin = hk.taplo_format.override {
+              package = pkgs.taplo;
+            };
+
+            shfmt.builtin = hk.shfmt.override {
+              package = pkgs.shfmt;
+            };
+
+            oxfmt = {
+              builtin = hk.oxfmt.override {
+                package = pkgs.oxfmt;
+              };
+
+              glob = [
+                "**/*.js"
+                "**/*.mjs"
+                "**/*.cjs"
+                "**/*.jsx"
+                "**/*.ts"
+                "**/*.mts"
+                "**/*.cts"
+                "**/*.tsx"
+
+                "**/*.json"
+                "**/*.jsonc"
+                "**/*.json5"
+
+                "**/*.yaml"
+                "**/*.yml"
+
+                "**/*.md"
+                "**/*.markdown"
+                "**/*.mdx"
+
+                "**/*.html"
+                "**/*.htm"
+
+                "**/*.css"
+                "**/*.scss"
+                "**/*.less"
+
+                "**/*.graphql"
+                "**/*.gql"
+
+                "**/*.vue"
+
+                "**/*.handlebars"
+                "**/*.hbs"
+              ];
+            };
+          };
+
+          # Fast Rust-native text cleanup built into hk; may overlap formatters, but hk coordinates file access.
+          textCleanupSteps = {
+            "byte-order-marker".builtin = hk.byte_order_marker;
+
+            "mixed-line-ending".builtin = hk.mixed_line_ending;
+
+            newlines.builtin = hk.newlines;
+
+            "trailing-whitespace".builtin = hk.trailing_whitespace;
+          };
+
+          # Fast safety checks suitable for every commit.
+          safetySteps = {
+            "check-added-large-files".builtin = hk.check_added_large_files;
+
+            "check-case-conflict".builtin = hk.check_case_conflict;
+
+            "check-executables-have-shebangs".builtin = hk.check_executables_have_shebangs;
+
+            "check-merge-conflict".builtin = hk.check_merge_conflict;
+
+            "check-symlinks".builtin = hk.check_symlinks;
+
+            "detect-private-key".builtin = hk.detect_private_key;
+          };
+
+          # Expensive validation via `hk check --all` or `nix flake check`; not a Git hook.
+          qualitySteps = {
+            "cargo-clippy".builtin = hk.cargo_clippy.override {
+              package = rustToolchain;
+            };
+
+            deadnix.builtin = hk.deadnix.override {
+              package = pkgs.deadnix;
+            };
+
+            taplo.builtin = hk.taplo.override {
+              package = pkgs.taplo;
+            };
+
+            shellcheck.builtin = hk.shellcheck.override {
+              package = pkgs.shellcheck;
+            };
+
+            actionlint.builtin = hk.actionlint.override {
+              package = pkgs.actionlint;
+            };
+          };
+
+          preCommitSteps = formatterSteps // textCleanupSteps // safetySteps;
+
+          comprehensiveSteps = preCommitSteps // qualitySteps;
+
+          corePackages = [
+            # Rust compiler, Cargo, rustfmt, rust-analyzer, Clippy, sources, llvm-tools.
+            rustToolchain
+
+            # Native build dependencies.
+            pkgs.clang
+            pkgs.cmake
+            pkgs.openssl
+            pkgs.pkg-config
+
+            # Hook runner with the generated hk configuration.
+            config.hk-nix.wrappedPackage
+
+            # Common development tools.
+            pkgs.bacon
+            pkgs.cargo-edit
+            pkgs.cargo-nextest
+            pkgs.cargo-watch
+            pkgs.git
+            pkgs.just
+            pkgs.nil
+            pkgs.sccache
+
+            # Formatters for editors and direct invocation.
+            pkgs.nixfmt-rfc-style
+            pkgs.oxfmt
+            pkgs.shfmt
+            pkgs.taplo
+          ];
+
+          fullPackages =
+            corePackages
+            ++ [
+              # Additional Rust analysis and maintenance tools.
+              pkgs.cargo-audit
+              pkgs.cargo-deny
+              pkgs.cargo-expand
+              pkgs.cargo-insta
+              pkgs.cargo-llvm-cov
+              pkgs.cargo-outdated
+
+              # Tools also used by comprehensive hk checks.
+              pkgs.actionlint
+              pkgs.deadnix
+              pkgs.shellcheck
+              pkgs.typos
+            ]
+            ++ lib.optionals pkgs.stdenv.isLinux [
+              pkgs.gdb
+              pkgs.lldb
+            ];
+
+          mkDevShell =
+            packages:
+            pkgs.mkShell {
+              inherit packages;
+
+              RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
+
+              RUSTC_WRAPPER = lib.getExe pkgs.sccache;
+
+              # Generate hk config and refresh Git hooks on shell activation.
+              shellHook = config.hk-nix.shellHook;
+            };
+        in
+        {
+          # Share this pkgs (with rust-overlay) with hk-nix and other modules.
+          _module.args.pkgs = pkgs;
+
+          # nix flake check runs the comprehensive read-only hook.
+          hk-nix.checkHook = "check";
+
+          hk-nix.settings = {
+            fail_fast = true;
+
+            hooks = {
+              # Fix and re-stage only committed content; hk hides unstaged and
+              # untracked changes while fixing. No pre-push hook — run
+              # `hk check --all` manually for comprehensive validation.
+              "pre-commit" = {
+                fix = true;
+                stash = "git";
+                steps = preCommitSteps;
+              };
+
+              # Comprehensive read-only validation for `nix flake check` / `hk check`; not a Git hook.
+              check = {
+                steps = comprehensiveSteps;
+              };
+
+              # Whole-project formatting used by hk fix.
+              fix = {
+                fix = true;
+                stash = "none";
+                steps = formatterSteps // textCleanupSteps;
+              };
+            };
+          };
+
+          devShells = {
+            default = mkDevShell corePackages;
+
+            full = mkDevShell fullPackages;
+          };
+        };
+    };
+}
