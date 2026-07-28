@@ -240,6 +240,18 @@
               # Generate hk config and refresh Git hooks on shell activation.
               shellHook = config.hk-nix.shellHook;
             };
+
+          # Dev shell tools as an installable package. The devcontainer installs
+          # it into the Nix profile so cargo, rustc, rust-analyzer and hk are on
+          # PATH even outside the dev shell, which direnv only reaches inside
+          # the repository.
+          mkToolEnv =
+            name: packages:
+            pkgs.buildEnv {
+              inherit name;
+
+              paths = packages;
+            };
         in
         {
           # Share this pkgs (with rust-overlay) with hk-nix and other modules.
@@ -279,6 +291,12 @@
             default = mkDevShell corePackages;
 
             full = mkDevShell fullPackages;
+          };
+
+          packages = {
+            dev-tools = mkToolEnv "tau-dev-tools" corePackages;
+
+            full-dev-tools = mkToolEnv "tau-full-dev-tools" fullPackages;
           };
         };
     };

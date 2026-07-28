@@ -12,6 +12,18 @@
 
   "postCreateCommand": ".devcontainer/post-create.sh",
 
+  // Wait for the toolchain before starting extensions, so rust-analyzer
+  // doesn't race the first Nix build.
+  "waitFor": "postCreateCommand",
+
+  // Login shell probe picks up the Nix profile exported by post-create.sh.
+  "userEnvProbe": "loginInteractiveShell",
+
+  "remoteEnv": {
+    // Resolved through PATH; sccache sits alongside cargo in the same profile.
+    "RUSTC_WRAPPER": "sccache"
+  },
+
   "customizations": {
     "vscode": {
       "extensions": [
