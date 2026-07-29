@@ -237,8 +237,19 @@
 
               RUSTC_WRAPPER = lib.getExe pkgs.sccache;
 
-              # Generate hk config and refresh Git hooks on shell activation.
-              shellHook = config.hk-nix.shellHook;
+              # Generate hk config and refresh Git hooks on shell activation. hk-nix's
+              # own shellHook only reinstalls hooks when hk.pkl is missing or stale, so
+              # a fresh clone that inherits a stale hk.pkl (or a repo whose Git hooks
+              # were otherwise cleared) can end up with none; check Git's hook config
+              # directly and install if it's absent.
+              shellHook = ''
+                ${config.hk-nix.shellHook}
+
+                if [ -e .git ] && [ -z "$(git config --get hook.hk-pre-commit.command)" ]; then
+                  echo "hk-nix: Git hooks not installed, running hk install" >&2
+                  hk install
+                fi
+              '';
             };
 
           # Dev shell tools as an installable package. The devcontainer installs
