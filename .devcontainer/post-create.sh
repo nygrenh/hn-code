@@ -26,9 +26,8 @@ install_package direnv nixpkgs#direnv
 # plain `use flake` re-evaluates every entry and GC can delete the shell mid-use.
 install_package nix-direnv nixpkgs#nix-direnv
 
-# Installs the flake's toolchain into the user profile, not just the dev
-# shell — direnv only reaches inside the repo, so processes started
-# elsewhere (VS Code server, CLI agents) need this for cargo/rustc.
+# Toolchain in the user profile too, not just the dev shell — direnv can't
+# reach VS Code server or other processes started outside the repo.
 install_package dev-tools .#dev-tools
 
 mkdir -p "$HOME/.config/direnv"

@@ -237,11 +237,8 @@
 
               RUSTC_WRAPPER = lib.getExe pkgs.sccache;
 
-              # Generate hk config and refresh Git hooks on shell activation. hk-nix's
-              # own shellHook only reinstalls hooks when hk.pkl is missing or stale, so
-              # a fresh clone that inherits a stale hk.pkl (or a repo whose Git hooks
-              # were otherwise cleared) can end up with none; check Git's hook config
-              # directly and install if it's absent.
+              # Regenerate hk config, then reinstall Git hooks if missing (hk-nix only
+              # reinstalls when hk.pkl itself is stale).
               shellHook = ''
                 ${config.hk-nix.shellHook}
 
@@ -252,10 +249,8 @@
               '';
             };
 
-          # Dev shell tools as an installable package. The devcontainer installs
-          # it into the Nix profile so cargo, rustc, rust-analyzer and hk are on
-          # PATH even outside the dev shell, which direnv only reaches inside
-          # the repository.
+          # Installable package so the devcontainer can put these on PATH outside
+          # the dev shell, which direnv can't reach.
           mkToolEnv =
             name: packages:
             pkgs.buildEnv {
@@ -275,8 +270,7 @@
             fail_fast = true;
 
             hooks = {
-              # Fix and re-stage only committed content; hk hides unstaged and
-              # untracked changes while fixing. No pre-push hook — run
+              # Fix and re-stage only committed content; no pre-push hook, run
               # `hk check --all` manually for comprehensive validation.
               "pre-commit" = {
                 fix = true;
