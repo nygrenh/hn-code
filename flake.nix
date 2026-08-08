@@ -262,6 +262,9 @@
 
               RUSTC_WRAPPER = lib.getExe pkgs.sccache;
 
+              # SQLx compile-time query macros use checked-in metadata.
+              SQLX_OFFLINE = "1";
+
               # Regenerate hk config, then reinstall Git hooks if missing (hk-nix only
               # reinstalls when hk.pkl itself is stale).
               shellHook = ''

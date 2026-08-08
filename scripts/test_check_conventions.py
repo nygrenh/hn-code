@@ -74,6 +74,50 @@ class CheckConventionsTests(unittest.TestCase):
         )
         self.assertEqual(len(diagnostics), 1)
 
+    def test_untyped_sqlx_functions_are_reported(self) -> None:
+        diagnostics = scan_source(
+            """
+            fn load() {
+                sqlx::query("SELECT 1");
+                sqlx::query_as::<_, Row>("SELECT 1");
+                sqlx::query_scalar("SELECT 1");
+                sqlx::query_file!("query.sql");
+                sqlx::query_file_as!(Row, "query.sql");
+            }
+            """,
+            Path("src/lib.rs"),
+        )
+        self.assertEqual(len(diagnostics), 3)
+        self.assertTrue(all("untyped SQLx query" in item.message for item in diagnostics))
+
+    def test_sqlx_alias_is_reported_but_macros_are_not(self) -> None:
+        diagnostics = scan_source(
+            """
+            use sqlx::query as raw_query;
+            use sqlx::query_as;
+            fn load() {
+                raw_query("SELECT 1");
+                query_as::<_, Row>("SELECT 1");
+                sqlx::query!("SELECT 1");
+                sqlx::query_scalar!("SELECT 1");
+            }
+            """,
+            Path("src/lib.rs"),
+        )
+        self.assertEqual(len(diagnostics), 2)
+
+    def test_sqlx_query_names_in_other_modules_are_ignored(self) -> None:
+        diagnostics = scan_source(
+            """
+            fn load() {
+                other::query("SELECT 1");
+                std::io::Error::new(std::io::ErrorKind::Other, "bad");
+            }
+            """,
+            Path("src/lib.rs"),
+        )
+        self.assertEqual(diagnostics, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,14 +6,15 @@ This script intentionally uses the Nix-provided Python environment declared in
 keeps the manual hk hook reproducible in CI.  The checker is dependency-light
 apart from ``tree-sitter`` and ``tree-sitter-rust``.
 
-The first rule finds direct construction of an error type declared by the
+The error-construction rule finds direct construction of an error type declared by the
 crate's ``error_base::define_error!`` invocation.  It deliberately reports
 only local paths (``Error::new`` and ``crate::Error::new`` forms), so unrelated
 errors from dependencies are not mistaken for the crate's own error.  The
 error-base implementation itself is exempt because it implements and tests the
-constructors used by the generated macros.  Aliases and macro expansions are
-conservative limitations: Tree-sitter parses syntax, not Rust name resolution
-or macro expansion.
+constructors used by the generated macros. The SQLx rule requires compile-time
+query macros instead of runtime query functions. Alias handling is
+conservative: Tree-sitter parses syntax, not Rust name resolution or macro
+expansion.
 """
 
 from __future__ import annotations
@@ -38,6 +39,9 @@ CONSTRUCTOR_NAMES = frozenset(
         "new_with_traces",
         "new_with_traces_and_location",
     }
+)
+SQLX_QUERY_FUNCTIONS = frozenset(
+    {"query", "query_as", "query_scalar", "query_file", "query_file_as"}
 )
 ERROR_BASE_RELATIVE_PATH = Path("crates/foundation/base/error-base")
 
@@ -140,41 +144,111 @@ def _is_error_base(path: Path, repository_root: Path | None) -> bool:
     return relative.parts[: len(ERROR_BASE_RELATIVE_PATH.parts)] == ERROR_BASE_RELATIVE_PATH.parts
 
 
-def scan_source(
-    source: bytes | str,
-    path: Path = Path("<source>"),
-    *,
-    repository_root: Path | None = None,
-) -> list[Diagnostic]:
-    """Return direct Tau error constructor diagnostics for one Rust source."""
+def _imported_sqlx_functions(root: Node, source: bytes) -> frozenset[str]:
+    """Return local names imported from SQLx query functions."""
 
-    source_bytes = source.encode("utf-8") if isinstance(source, str) else source
-    root = _parser().parse(source_bytes).root_node
-    error_types = _local_error_types(root, source_bytes)
-    if not error_types or _is_error_base(path, repository_root):
-        return []
+    names: set[str] = set()
+    stack: list[Node] = [root]
+    while stack:
+        node = stack.pop()
+        if node.type == "use_as_clause":
+            scoped = next(
+                (child for child in node.children if child.type == "scoped_identifier"),
+                None,
+            )
+            identifiers = [child for child in node.children if child.type == "identifier"]
+            if scoped is not None and identifiers:
+                path = _node_text(scoped, source)
+                function = path.rsplit("::", maxsplit=1)[-1]
+                if path.startswith("sqlx::") and function in SQLX_QUERY_FUNCTIONS:
+                    names.add(_node_text(identifiers[-1], source))
+        elif node.type == "use_declaration":
+            scoped = next(
+                (child for child in node.children if child.type == "scoped_identifier"),
+                None,
+            )
+            if scoped is not None:
+                path = _node_text(scoped, source)
+                function = path.rsplit("::", maxsplit=1)[-1]
+                if path.startswith("sqlx::") and function in SQLX_QUERY_FUNCTIONS:
+                    names.add(function)
+        stack.extend(reversed(node.children))
+    return frozenset(names)
 
+
+def _sqlx_function(function: Node, source: bytes, imported: frozenset[str]) -> str | None:
+    if function.type == "generic_function":
+        target = next(
+            (child for child in function.children if child.type in {"identifier", "scoped_identifier"}),
+            None,
+        )
+        return None if target is None else _sqlx_function(target, source, imported)
+    if function.type == "identifier":
+        name = _node_text(function, source)
+        return name if name in imported else None
+    if function.type != "scoped_identifier":
+        return None
+    prefix, separator, name = _node_text(function, source).rpartition("::")
+    if separator and prefix == "sqlx" and name in SQLX_QUERY_FUNCTIONS:
+        return name
+    return None
+
+
+def _sqlx_diagnostics(root: Node, source: bytes, path: Path) -> list[Diagnostic]:
+    imported = _imported_sqlx_functions(root, source)
     diagnostics: list[Diagnostic] = []
-    captures = QueryCursor(CALL_QUERY).captures(root)
-    for function in captures.get("function", []):
-        parts = _callee_parts(function, source_bytes)
-        if parts is None:
-            continue
-        type_path, _constructor = parts
-        if not _is_local_error_path(type_path, error_types):
+    for function in QueryCursor(CALL_QUERY).captures(root).get("function", []):
+        if _sqlx_function(function, source, imported) is None:
             continue
         row, byte_column = function.start_point
         diagnostics.append(
             Diagnostic(
                 path=path,
                 line=row + 1,
-                column=_display_column(source_bytes, row, byte_column),
+                column=_display_column(source, row, byte_column),
                 message=(
-                    "direct Tau error construction is forbidden; use the "
-                    "crate-local generated error macro"
+                    "untyped SQLx query is forbidden; use the corresponding "
+                    "compile-time SQLx macro (for example, sqlx::query!)"
                 ),
             )
         )
+    return diagnostics
+
+
+def scan_source(
+    source: bytes | str,
+    path: Path = Path("<source>"),
+    *,
+    repository_root: Path | None = None,
+) -> list[Diagnostic]:
+    """Return Tau convention diagnostics for one Rust source."""
+
+    source_bytes = source.encode("utf-8") if isinstance(source, str) else source
+    root = _parser().parse(source_bytes).root_node
+    error_types = _local_error_types(root, source_bytes)
+    diagnostics: list[Diagnostic] = []
+    if error_types and not _is_error_base(path, repository_root):
+        captures = QueryCursor(CALL_QUERY).captures(root)
+        for function in captures.get("function", []):
+            parts = _callee_parts(function, source_bytes)
+            if parts is None:
+                continue
+            type_path, _constructor = parts
+            if not _is_local_error_path(type_path, error_types):
+                continue
+            row, byte_column = function.start_point
+            diagnostics.append(
+                Diagnostic(
+                    path=path,
+                    line=row + 1,
+                    column=_display_column(source_bytes, row, byte_column),
+                    message=(
+                        "direct Tau error construction is forbidden; use the "
+                        "crate-local generated error macro"
+                    ),
+                )
+            )
+    diagnostics.extend(_sqlx_diagnostics(root, source_bytes, path))
     return diagnostics
 
 
