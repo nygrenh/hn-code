@@ -1,9 +1,25 @@
 #![forbid(unsafe_code)]
 
+use codec_json::JsonCodec;
 use master_services::MasterService;
+use protocol::{Command, Cursor, Frame, Message, ResumeRequest, SyncResponse};
+use replica::to_wire_event;
+use session::SessionRepository;
 use session_sqlite::SqliteSessionRepository;
+use time_base::Timestamp;
+use transport_server::{ServerConnection, ServerTransport};
 
-error_base::define_error!(Error, ErrorKind, master_err { Startup });
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    master_err {
+        Startup,
+        Transport,
+        Codec,
+        Service,
+        Protocol
+    }
+);
 
 pub async fn open_master(
     database_url: &str,
@@ -20,15 +36,261 @@ pub async fn open_master(
     Ok(MasterService::new(repository))
 }
 
+pub async fn run_master(database_url: &str, address: &str) -> Result<(), Error> {
+    let service = open_master(database_url).await?;
+    let server = ServerTransport::bind(address)
+        .await
+        .map_err(|error| master_err!(Startup, "failed to bind the master transport", error,))?;
+    MasterEndpoint::new(service).serve(server).await
+}
+
+#[derive(Clone)]
+pub struct MasterEndpoint<R> {
+    service: MasterService<R>,
+    codec: JsonCodec,
+}
+
+impl<R> MasterEndpoint<R> {
+    pub fn new(service: MasterService<R>) -> Self {
+        Self {
+            service,
+            codec: JsonCodec::default(),
+        }
+    }
+}
+
+impl<R> MasterEndpoint<R>
+where
+    R: SessionRepository + Clone + Send + Sync + 'static,
+{
+    pub async fn serve(self, server: ServerTransport) -> Result<(), Error> {
+        loop {
+            let connection = server.accept().await.map_err(|error| {
+                master_err!(Transport, "master failed to accept a client", error,)
+            })?;
+            let endpoint = self.clone();
+            runtime_base::tokio::spawn(async move {
+                let _ = endpoint.serve_connection(connection).await;
+            });
+        }
+    }
+
+    pub async fn serve_once(self, server: ServerTransport) -> Result<(), Error> {
+        let connection = server
+            .accept()
+            .await
+            .map_err(|error| master_err!(Transport, "master failed to accept a client", error,))?;
+        self.serve_connection(connection).await
+    }
+
+    async fn serve_connection(&self, mut connection: ServerConnection) -> Result<(), Error> {
+        while let Some(bytes) = connection
+            .recv()
+            .await
+            .map_err(|error| master_err!(Transport, "master failed to receive a frame", error,))?
+        {
+            let frame: Frame = self
+                .codec
+                .decode_frame(&bytes)
+                .map_err(|error| master_err!(Codec, "master received invalid JSON", error,))?;
+            let response = self.handle(frame).await;
+            let response = match response {
+                Ok(response) => response,
+                Err(error) => Frame::new(Message::Error {
+                    request_id: None,
+                    message: error.to_string(),
+                }),
+            };
+            let bytes = self
+                .codec
+                .encode(&response)
+                .map_err(|error| master_err!(Codec, "master failed to encode response", error,))?;
+            connection.send(bytes.into()).await.map_err(|error| {
+                master_err!(Transport, "master failed to send a response", error,)
+            })?;
+        }
+        connection
+            .close()
+            .await
+            .map_err(|error| master_err!(Transport, "master failed to close a client", error,))
+    }
+
+    async fn handle(&self, frame: Frame) -> Result<Frame, Error> {
+        frame
+            .validate()
+            .map_err(|error| master_err!(Protocol, "master rejected protocol frame", error,))?;
+        match frame.message {
+            Message::Command(command) => self.handle_command(command).await,
+            Message::Resume(request) => self.handle_resume(request).await,
+            Message::Event(_) | Message::Sync(_) | Message::Error { .. } => {
+                Err(master_err!(Protocol, "message is not a client request"))
+            }
+        }
+    }
+
+    async fn handle_command(&self, command: Command) -> Result<Frame, Error> {
+        match command {
+            Command::AppendMessage {
+                request_id: _,
+                session_id,
+                content,
+            } => {
+                let event = self
+                    .service
+                    .append_message_event(session_id, Timestamp::now_utc(), content)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not append a message", error,)
+                    })?;
+                Ok(Frame::new(Message::Event(to_wire_event(&event))))
+            }
+            Command::CreateCheckpoint {
+                request_id: _,
+                session_id,
+                label,
+            } => {
+                let event = self
+                    .service
+                    .create_checkpoint_event(session_id, Timestamp::now_utc(), label)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not create a checkpoint", error,)
+                    })?;
+                Ok(Frame::new(Message::Event(to_wire_event(&event))))
+            }
+            Command::CompleteSession {
+                request_id: _,
+                session_id,
+            } => {
+                let event = self
+                    .service
+                    .complete_session_event(session_id, Timestamp::now_utc())
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not complete a session", error,)
+                    })?;
+                Ok(Frame::new(Message::Event(to_wire_event(&event))))
+            }
+            Command::Resume(request) => self.handle_resume(request).await,
+        }
+    }
+
+    async fn handle_resume(&self, request: ResumeRequest) -> Result<Frame, Error> {
+        let events = self
+            .service
+            .events(request.session_id)
+            .await
+            .map_err(
+                |error| master_err!(Service, "master could not load session events", error,),
+            )?;
+        let events: Vec<_> = events
+            .into_iter()
+            .filter(|event| event.sequence() >= request.cursor.next_sequence)
+            .map(|event| to_wire_event(&event))
+            .collect();
+        let last_hash = events
+            .last()
+            .map(|event| event.hash)
+            .or(request.cursor.last_hash);
+        let next_sequence = events
+            .last()
+            .and_then(|event| event.sequence.checked_add(1))
+            .unwrap_or(request.cursor.next_sequence);
+        Ok(Frame::new(Message::Sync(SyncResponse {
+            session_id: request.session_id,
+            events,
+            cursor: Cursor {
+                next_sequence,
+                last_hash,
+            },
+            complete: true,
+        })))
+    }
+}
+
 pub fn startup_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
     master_err!(Startup, "failed to start or initialize the master", error)
 }
 
 pub mod prelude {
-    pub use crate::{Error, ErrorKind, open_master};
+    pub use crate::{Error, ErrorKind, MasterEndpoint, open_master, run_master};
 }
 
 pub mod re_exports {
     pub use master_services::MasterService;
     pub use session_sqlite::SqliteSessionRepository;
+    pub use transport_server::{ServerConnection, ServerTransport};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::ProjectId;
+    use id_base::Id;
+    use replica_sqlite::SqliteReplicaStore;
+    use runtime_base::tokio;
+    use transport_client::ClientTransport;
+
+    #[tokio::test]
+    async fn loopback_client_command_is_processed_and_persisted() {
+        let session_id = Id::new_v4();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new_v4(), Timestamp::now_utc())
+            .await
+            .unwrap();
+
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service);
+        let server_task = tokio::spawn(endpoint.serve_once(server));
+
+        let store = SqliteReplicaStore::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let verification_store = store.clone();
+        let mut client = client_core::Client::load(store, session_id).await.unwrap();
+        let mut transport = ClientTransport::connect(&format!("ws://{address}"))
+            .await
+            .unwrap();
+        let codec = JsonCodec::default();
+
+        let resume = client.resume_frame(Id::new_v4());
+        transport
+            .send(codec.encode(&resume).unwrap().into())
+            .await
+            .unwrap();
+        let sync = codec
+            .decode_frame(&transport.recv().await.unwrap().unwrap())
+            .unwrap();
+        let Message::Sync(sync) = sync.message else {
+            panic!("expected sync response");
+        };
+        assert_eq!(client.apply_sync(sync).await.unwrap(), 1);
+
+        let command = client.append_message_command(Id::new_v4(), "hello");
+        transport
+            .send(codec.encode(&command).unwrap().into())
+            .await
+            .unwrap();
+        let event = codec
+            .decode_frame(&transport.recv().await.unwrap().unwrap())
+            .unwrap();
+        let Message::Event(event) = event.message else {
+            panic!("expected event response");
+        };
+        client.apply_received_event(event).await.unwrap();
+        assert_eq!(client.snapshot().messages, vec!["hello"]);
+        assert_eq!(
+            verification_store
+                .load_events(session_id)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+
+        transport.close().await.unwrap();
+        server_task.await.unwrap().unwrap();
+    }
 }

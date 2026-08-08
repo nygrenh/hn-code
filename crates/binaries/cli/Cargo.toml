@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+error-base = { workspace = true }
 client-core = { workspace = true }
 id-base = { workspace = true }
 replica-sqlite = { workspace = true }
@@ -12,3 +13,5 @@ key-store = { workspace = true }
 transport-client = { workspace = true }
 codec-json = { workspace = true }
 process-base = { workspace = true }
+protocol = { workspace = true }
+runtime-base = { workspace = true, features = ["rt-multi-thread"] }

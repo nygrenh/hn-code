@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use id_base::Id;
-use protocol::{Command, Cursor, Frame, Message, WireEvent};
+use protocol::{Command, Cursor, Frame, Message, SyncResponse, WireEvent};
 use replica::{Replica, ReplicaSnapshot, ReplicaStore};
 use sync::{IngestDecision, SyncState};
 
@@ -30,11 +30,15 @@ pub struct Client<S> {
 
 impl<S: ReplicaStore> Client<S> {
     pub async fn load(store: S, session_id: Id) -> Result<Self, Error> {
-        let replica = Replica::load(&store, session_id)
-            .await
-            .map_err(replica_error)?;
-        let sync = SyncState::from_history(session_id, replica.events().iter().cloned())
-            .map_err(sync_error)?;
+        let events = store.load(session_id).await.map_err(store_error)?;
+        let (replica, sync) = if events.is_empty() {
+            (Replica::new(session_id), SyncState::new(session_id))
+        } else {
+            let replica = Replica::from_events(session_id, events).map_err(replica_error)?;
+            let sync = SyncState::from_history(session_id, replica.events().iter().cloned())
+                .map_err(sync_error)?;
+            (replica, sync)
+        };
         Ok(Self {
             session_id,
             store,
@@ -96,6 +100,22 @@ impl<S: ReplicaStore> Client<S> {
         self.replica = replica;
         Ok(ApplyResult::Applied)
     }
+
+    pub async fn apply_sync(&mut self, response: SyncResponse) -> Result<usize, Error> {
+        if response.session_id != self.session_id {
+            return Err(client_core_err!(
+                Sync,
+                "sync response belongs to another session",
+            ));
+        }
+        let mut applied = 0;
+        for event in response.events {
+            if self.apply_received_event(event).await? == ApplyResult::Applied {
+                applied += 1;
+            }
+        }
+        Ok(applied)
+    }
 }
 
 fn store_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
@@ -115,7 +135,7 @@ pub mod prelude {
 }
 
 pub mod re_exports {
-    pub use protocol::{Command, Cursor, Frame, Message, WireEvent};
+    pub use protocol::{Command, Cursor, Frame, Message, SyncResponse, WireEvent};
     pub use replica::{ReplicaSnapshot, ReplicaStore};
 }
 

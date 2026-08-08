@@ -2164,10 +2164,13 @@ version = "0.1.0"
 dependencies = [
  "tau-client-core",
  "tau-codec-json",
+ "tau-error-base",
  "tau-id-base",
  "tau-key-store",
  "tau-process-base",
+ "tau-protocol",
  "tau-replica-sqlite",
+ "tau-runtime-base",
  "tau-transport-client",
 ]
 
@@ -2321,10 +2324,23 @@ dependencies = [
 name = "tau-master"
 version = "0.1.0"
 dependencies = [
+ "tau-client-core",
+ "tau-codec-json",
+ "tau-domain",
  "tau-error-base",
+ "tau-event-log",
+ "tau-id-base",
  "tau-master-services",
  "tau-process-base",
+ "tau-protocol",
+ "tau-replica",
+ "tau-replica-sqlite",
+ "tau-runtime-base",
+ "tau-session",
  "tau-session-sqlite",
+ "tau-time-base",
+ "tau-transport-client",
+ "tau-transport-server",
 ]
 
 [[package]]
@@ -2518,6 +2534,7 @@ name = "tau-transport-base"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "futures-util",
  "tau-base",
  "tau-runtime-base",
  "tokio-tungstenite",
@@ -2530,6 +2547,7 @@ dependencies = [
  "tau-base",
  "tau-error-base",
  "tau-observe-base",
+ "tau-runtime-base",
  "tau-transport-base",
 ]
 
@@ -2540,6 +2558,7 @@ dependencies = [
  "tau-base",
  "tau-error-base",
  "tau-observe-base",
+ "tau-runtime-base",
  "tau-transport-base",
 ]
 

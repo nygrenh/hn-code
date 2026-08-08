@@ -167,7 +167,29 @@ fn decode_payload_string<E>(
     error: impl Fn(String) -> E,
 ) -> Result<String, E> {
     let data = data.ok_or_else(|| error(format!("{event_type} event payload has no data")))?;
-    serde_json::from_str(&data).map_err(|decode_error| error(decode_error.to_string()))
+    match event_type {
+        "Message" => serde_json::from_str::<MessagePayload>(&data)
+            .map(|payload| payload.content)
+            .map_err(|decode_error| error(decode_error.to_string())),
+        "Checkpoint" => serde_json::from_str::<CheckpointPayload>(&data)
+            .map(|payload| payload.label)
+            .map_err(|decode_error| error(decode_error.to_string())),
+        _ => Err(error(format!(
+            "unsupported string event payload: {event_type}"
+        ))),
+    }
+}
+
+#[derive(serde_base::serde::Deserialize)]
+#[serde(crate = "serde_base::serde")]
+struct MessagePayload {
+    content: String,
+}
+
+#[derive(serde_base::serde::Deserialize)]
+#[serde(crate = "serde_base::serde")]
+struct CheckpointPayload {
+    label: String,
 }
 
 #[derive(

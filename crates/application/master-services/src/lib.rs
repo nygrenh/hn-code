@@ -78,6 +78,24 @@ where
         .await
     }
 
+    pub async fn append_message_event(
+        &self,
+        session_id: SessionId,
+        occurred_at: Timestamp,
+        content: impl Into<String>,
+    ) -> Result<event_log::LogEvent, Error> {
+        self.append_event(
+            session_id,
+            EventInput::new(
+                occurred_at,
+                EventPayload::Message {
+                    content: content.into(),
+                },
+            ),
+        )
+        .await
+    }
+
     pub async fn create_checkpoint(
         &self,
         session_id: SessionId,
@@ -85,6 +103,24 @@ where
         label: impl Into<String>,
     ) -> Result<SessionSnapshot, Error> {
         self.append(
+            session_id,
+            EventInput::new(
+                occurred_at,
+                EventPayload::Checkpoint {
+                    label: label.into(),
+                },
+            ),
+        )
+        .await
+    }
+
+    pub async fn create_checkpoint_event(
+        &self,
+        session_id: SessionId,
+        occurred_at: Timestamp,
+        label: impl Into<String>,
+    ) -> Result<event_log::LogEvent, Error> {
+        self.append_event(
             session_id,
             EventInput::new(
                 occurred_at,
@@ -108,6 +144,28 @@ where
         .await
     }
 
+    pub async fn complete_session_event(
+        &self,
+        session_id: SessionId,
+        occurred_at: Timestamp,
+    ) -> Result<event_log::LogEvent, Error> {
+        self.append_event(
+            session_id,
+            EventInput::new(occurred_at, EventPayload::SessionCompleted),
+        )
+        .await
+    }
+
+    pub async fn events(&self, session_id: SessionId) -> Result<Vec<event_log::LogEvent>, Error> {
+        let session = self
+            .repository
+            .load(session_id)
+            .await
+            .map_err(repository_error)?
+            .ok_or_else(|| master_services_err!(InvalidRequest, "session does not exist"))?;
+        Ok(session.events().to_vec())
+    }
+
     async fn append(
         &self,
         session_id: SessionId,
@@ -119,6 +177,23 @@ where
             .await
             .map_err(repository_error)?;
         Ok(session.snapshot())
+    }
+
+    async fn append_event(
+        &self,
+        session_id: SessionId,
+        input: EventInput,
+    ) -> Result<event_log::LogEvent, Error> {
+        let session = self
+            .repository
+            .append(session_id, input)
+            .await
+            .map_err(repository_error)?;
+        session
+            .events()
+            .last()
+            .cloned()
+            .ok_or_else(|| master_services_err!(Repository, "repository returned an empty session"))
     }
 }
 
