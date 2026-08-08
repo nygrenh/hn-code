@@ -3,7 +3,7 @@
 use master_services::MasterService;
 use session_sqlite::SqliteSessionRepository;
 
-error_base::define_error!(Error, ErrorKind { Startup });
+error_base::define_error!(Error, ErrorKind, master_err { Startup });
 
 pub async fn open_master(
     database_url: &str,
@@ -11,13 +11,17 @@ pub async fn open_master(
     let repository = SqliteSessionRepository::connect(database_url)
         .await
         .map_err(|error| {
-            Error::new_with_source(
-                ErrorKind::Startup,
+            master_err!(
+                Startup,
                 "failed to initialize the session repository",
-                Some(error.into_source()),
+                error,
             )
         })?;
     Ok(MasterService::new(repository))
+}
+
+pub fn startup_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
+    master_err!(Startup, "failed to start or initialize the master", error)
 }
 
 pub mod prelude {

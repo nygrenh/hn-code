@@ -8,7 +8,8 @@ use time_base::Timestamp;
 
 error_base::define_error!(
     Error,
-    ErrorKind {
+    ErrorKind,
+    session_err {
         InvalidLifecycle,
         InvalidEventLog
     }
@@ -34,8 +35,8 @@ impl SessionStatus {
         match value {
             "active" => Ok(Self::Active),
             "completed" => Ok(Self::Completed),
-            _ => Err(Error::new(
-                ErrorKind::InvalidLifecycle,
+            _ => Err(session_err!(
+                InvalidLifecycle,
                 format!("unknown session status: {value}"),
             )),
         }
@@ -130,16 +131,16 @@ impl Session {
             events.first().map(LogEvent::payload),
             Some(EventPayload::SessionStarted)
         ) {
-            return Err(Error::new(
-                ErrorKind::InvalidLifecycle,
+            return Err(session_err!(
+                InvalidLifecycle,
                 "a persisted session must begin with session-started",
             ));
         }
         let log = EventLog::from_events(id, events).map_err(|error| {
-            Error::new_with_source(
-                ErrorKind::InvalidEventLog,
+            session_err!(
+                InvalidEventLog,
                 "session event log failed validation",
-                Some(error.into_source()),
+                error,
             )
         })?;
         let mut session = Self {
@@ -228,21 +229,21 @@ impl Session {
     fn append_internal(&mut self, input: EventInput) -> Result<LogEvent, Error> {
         match &input.payload {
             EventPayload::SessionStarted if !self.events().is_empty() => {
-                return Err(Error::new(
-                    ErrorKind::InvalidLifecycle,
+                return Err(session_err!(
+                    InvalidLifecycle,
                     "a session can only be started once",
                 ));
             }
             EventPayload::SessionStarted => {}
             EventPayload::SessionCompleted if self.status == SessionStatus::Completed => {
-                return Err(Error::new(
-                    ErrorKind::InvalidLifecycle,
+                return Err(session_err!(
+                    InvalidLifecycle,
                     "a completed session cannot be completed again",
                 ));
             }
             _ if self.status == SessionStatus::Completed => {
-                return Err(Error::new(
-                    ErrorKind::InvalidLifecycle,
+                return Err(session_err!(
+                    InvalidLifecycle,
                     "a completed session cannot accept events",
                 ));
             }
@@ -253,11 +254,7 @@ impl Session {
             .log
             .append(input.event_id, input.occurred_at, input.payload)
             .map_err(|error| {
-                Error::new_with_source(
-                    ErrorKind::InvalidEventLog,
-                    "failed to append session event",
-                    Some(error.into_source()),
-                )
+                session_err!(InvalidEventLog, "failed to append session event", error,)
             })?;
         self.apply_projection(&event)?;
         Ok(event)
@@ -267,8 +264,8 @@ impl Session {
         match event.payload() {
             EventPayload::SessionStarted => {
                 if event.sequence() != 1 || self.status != SessionStatus::Active {
-                    return Err(Error::new(
-                        ErrorKind::InvalidLifecycle,
+                    return Err(session_err!(
+                        InvalidLifecycle,
                         "invalid session-started event",
                     ));
                 }

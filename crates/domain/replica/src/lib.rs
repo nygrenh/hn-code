@@ -7,7 +7,8 @@ use protocol::{WireEvent, WireEventPayload};
 
 error_base::define_error!(
     Error,
-    ErrorKind {
+    ErrorKind,
+    replica_err {
         InvalidEvent,
         InvalidProjection,
         Store
@@ -141,8 +142,8 @@ impl Replica {
                 if event.sequence() != 1
                     || !self.events().first().is_some_and(|first| first == event)
                 {
-                    return Err(Error::new(
-                        ErrorKind::InvalidProjection,
+                    return Err(replica_err!(
+                        InvalidProjection,
                         "invalid session-started event",
                     ));
                 }
@@ -157,8 +158,8 @@ impl Replica {
         if self.status == ReplicaStatus::Completed
             && !matches!(event.payload(), EventPayload::SessionCompleted)
         {
-            return Err(Error::new(
-                ErrorKind::InvalidProjection,
+            return Err(replica_err!(
+                InvalidProjection,
                 "event follows session completion",
             ));
         }
@@ -177,13 +178,10 @@ pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
         },
         WireEventPayload::SessionCompleted => EventPayload::SessionCompleted,
     };
-    let occurred_at = event.occurred_at.to_timestamp().map_err(|error| {
-        Error::new_with_source(
-            ErrorKind::InvalidEvent,
-            "wire event timestamp is invalid",
-            Some(error.into_source()),
-        )
-    })?;
+    let occurred_at = event
+        .occurred_at
+        .to_timestamp()
+        .map_err(|error| replica_err!(InvalidEvent, "wire event timestamp is invalid", error,))?;
     let previous_hash = event
         .previous_hash
         .map(|bytes| EventHash::from_bytes(&bytes))
@@ -224,19 +222,11 @@ pub fn to_wire_event(event: &LogEvent) -> WireEvent {
 }
 
 fn event_error(error: event_log::Error) -> Error {
-    Error::new_with_source(
-        ErrorKind::InvalidEvent,
-        "replica event failed validation",
-        Some(error.into_source()),
-    )
+    replica_err!(InvalidEvent, "replica event failed validation", error,)
 }
 
 fn store_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
-    Error::new_with_source(
-        ErrorKind::Store,
-        "replica store operation failed",
-        Some(Box::new(error)),
-    )
+    replica_err!(Store, "replica store operation failed", error,)
 }
 
 pub mod prelude {

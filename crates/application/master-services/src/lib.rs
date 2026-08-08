@@ -7,7 +7,8 @@ use time_base::Timestamp;
 
 error_base::define_error!(
     Error,
-    ErrorKind {
+    ErrorKind,
+    master_services_err {
         Repository,
         InvalidRequest
     }
@@ -55,7 +56,7 @@ where
             .load(session_id)
             .await
             .map_err(repository_error)?
-            .ok_or_else(|| Error::new(ErrorKind::InvalidRequest, "session does not exist"))?;
+            .ok_or_else(|| master_services_err!(InvalidRequest, "session does not exist"))?;
         Ok(session.snapshot())
     }
 
@@ -122,19 +123,11 @@ where
 }
 
 fn invalid_request(error: session::Error) -> Error {
-    Error::new_with_source(
-        ErrorKind::InvalidRequest,
-        "session request is invalid",
-        Some(error.into_source()),
-    )
+    master_services_err!(InvalidRequest, "session request is invalid", error,)
 }
 
 fn repository_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
-    Error::new_with_source(
-        ErrorKind::Repository,
-        "session repository operation failed",
-        Some(Box::new(error)),
-    )
+    master_services_err!(Repository, "session repository operation failed", error,)
 }
 
 pub mod prelude {

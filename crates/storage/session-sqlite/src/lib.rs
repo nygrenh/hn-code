@@ -9,7 +9,8 @@ use time_base::Timestamp;
 
 error_base::define_error!(
     Error,
-    ErrorKind {
+    ErrorKind,
+    session_sqlite_err {
         Database,
         NotFound,
         InvalidData,
@@ -92,10 +93,10 @@ impl SqliteSessionRepository {
         .execute(&mut *transaction)
         .await
         .map_err(|error| {
-            Error::new_with_source(
-                ErrorKind::Conflict,
+            session_sqlite_err!(
+                Conflict,
                 "session already exists or could not be created",
-                Some(Box::new(error)),
+                error,
             )
         })?;
 
@@ -120,7 +121,7 @@ impl SqliteSessionRepository {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         let mut session = load_session_from(&mut transaction, session_id)
             .await?
-            .ok_or_else(|| Error::new(ErrorKind::NotFound, "session does not exist"))?;
+            .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
         let event = session.append(input).map_err(session_error)?;
         insert_event(&mut transaction, &event).await?;
         sqlx::query("UPDATE sessions SET status = ? WHERE session_id = ?")
@@ -199,7 +200,7 @@ async fn load_session_from(
             .try_get::<i64, _>("sequence")
             .map_err(database_error)?
             .try_into()
-            .map_err(|_| Error::new(ErrorKind::InvalidData, "event sequence is negative"))?;
+            .map_err(|_| session_sqlite_err!(InvalidData, "event sequence is negative"))?;
         let event_id = id_from_bytes(
             &row.try_get::<Vec<u8>, _>("event_id")
                 .map_err(database_error)?,
@@ -238,8 +239,8 @@ async fn load_session_from(
     let session =
         Session::from_events(session_id, project_id, created_at, events).map_err(session_error)?;
     if session.status().as_str() != stored_status {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
+        return Err(session_sqlite_err!(
+            InvalidData,
             "session projection status does not match its event log",
         ));
     }
@@ -258,10 +259,7 @@ async fn insert_event(
     )
     .bind(event.session_id().as_bytes().as_slice())
     .bind(i64::try_from(event.sequence()).map_err(|_| {
-        Error::new(
-            ErrorKind::InvalidData,
-            "event sequence exceeds SQLite integer range",
-        )
+        session_sqlite_err!(InvalidData, "event sequence exceeds SQLite integer range",)
     })?)
     .bind(event.event_id().as_bytes().as_slice())
     .bind(event.occurred_at().unix_timestamp())
@@ -277,51 +275,28 @@ async fn insert_event(
 }
 
 fn id_from_bytes(bytes: &[u8]) -> Result<Id, Error> {
-    Id::from_slice(bytes).map_err(|error| {
-        Error::new_with_source(
-            ErrorKind::InvalidData,
-            "identifier is not a UUID",
-            Some(Box::new(error)),
-        )
-    })
+    Id::from_slice(bytes)
+        .map_err(|error| session_sqlite_err!(InvalidData, "identifier is not a UUID", error,))
 }
 
 fn timestamp_from_columns(seconds: i64, nanos: i64) -> Result<Timestamp, Error> {
     let nanos = u32::try_from(nanos)
-        .map_err(|_| Error::new(ErrorKind::InvalidData, "timestamp nanoseconds are invalid"))?;
+        .map_err(|_| session_sqlite_err!(InvalidData, "timestamp nanoseconds are invalid"))?;
     Timestamp::from_unix_timestamp(seconds)
         .and_then(|timestamp| timestamp.replace_nanosecond(nanos))
-        .map_err(|error| {
-            Error::new_with_source(
-                ErrorKind::InvalidData,
-                "timestamp is invalid",
-                Some(Box::new(error)),
-            )
-        })
+        .map_err(|error| session_sqlite_err!(InvalidData, "timestamp is invalid", error,))
 }
 
 fn database_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
-    Error::new_with_source(
-        ErrorKind::Database,
-        "SQLite operation failed",
-        Some(Box::new(error)),
-    )
+    session_sqlite_err!(Database, "SQLite operation failed", error,)
 }
 
 fn session_error(error: session::Error) -> Error {
-    Error::new_with_source(
-        ErrorKind::InvalidData,
-        "session event data is invalid",
-        Some(error.into_source()),
-    )
+    session_sqlite_err!(InvalidData, "session event data is invalid", error,)
 }
 
 fn event_log_error(error: event_log::Error) -> Error {
-    Error::new_with_source(
-        ErrorKind::InvalidData,
-        "event log data is invalid",
-        Some(error.into_source()),
-    )
+    session_sqlite_err!(InvalidData, "event log data is invalid", error,)
 }
 
 pub mod prelude {

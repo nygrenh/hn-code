@@ -7,7 +7,8 @@ use sync::{IngestDecision, SyncState};
 
 error_base::define_error!(
     Error,
-    ErrorKind {
+    ErrorKind,
+    client_core_err {
         Store,
         Sync,
         Replica
@@ -98,27 +99,15 @@ impl<S: ReplicaStore> Client<S> {
 }
 
 fn store_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
-    Error::new_with_source(
-        ErrorKind::Store,
-        "client replica store failed",
-        Some(Box::new(error)),
-    )
+    client_core_err!(Store, "client replica store failed", error,)
 }
 
 fn sync_error(error: sync::Error) -> Error {
-    Error::new_with_source(
-        ErrorKind::Sync,
-        "client sync state rejected an event",
-        Some(error.into_source()),
-    )
+    client_core_err!(Sync, "client sync state rejected an event", error,)
 }
 
 fn replica_error(error: replica::Error) -> Error {
-    Error::new_with_source(
-        ErrorKind::Replica,
-        "client replica rejected an event",
-        Some(error.into_source()),
-    )
+    client_core_err!(Replica, "client replica rejected an event", error,)
 }
 
 pub mod prelude {

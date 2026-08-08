@@ -2,7 +2,7 @@
 
 use id_base::Id;
 
-error_base::define_error!(Error, ErrorKind { InvalidProject });
+error_base::define_error!(Error, ErrorKind, domain_err { InvalidProject });
 
 pub type ProjectId = Id;
 

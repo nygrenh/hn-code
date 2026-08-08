@@ -7,7 +7,8 @@ use protocol::{Cursor, WireEvent};
 
 error_base::define_error!(
     Error,
-    ErrorKind {
+    ErrorKind,
+    sync_err {
         WrongSession,
         OutOfOrder,
         PreviousHashMismatch,
@@ -44,10 +45,7 @@ impl SyncState {
         let mut state = Self::new(session_id);
         for (sequence, hash) in history {
             if sequence != state.cursor.next_sequence {
-                return Err(Error::new(
-                    ErrorKind::OutOfOrder,
-                    "replica history is not contiguous",
-                ));
+                return Err(sync_err!(OutOfOrder, "replica history is not contiguous",));
             }
             state.hashes.insert(sequence, hash);
             state.cursor = Cursor {
@@ -68,30 +66,27 @@ impl SyncState {
 
     pub fn ingest(&mut self, event: &WireEvent) -> Result<IngestDecision, Error> {
         if event.session_id != self.session_id {
-            return Err(Error::new(
-                ErrorKind::WrongSession,
-                "event belongs to another session",
-            ));
+            return Err(sync_err!(WrongSession, "event belongs to another session",));
         }
 
         if event.sequence < self.cursor.next_sequence {
             return match self.hashes.get(&event.sequence) {
                 Some(hash) if hash == &event.hash => Ok(IngestDecision::Duplicate),
-                _ => Err(Error::new(
-                    ErrorKind::ConflictingDuplicate,
+                _ => Err(sync_err!(
+                    ConflictingDuplicate,
                     "received a conflicting event for an already applied sequence",
                 )),
             };
         }
         if event.sequence > self.cursor.next_sequence {
-            return Err(Error::new(
-                ErrorKind::OutOfOrder,
+            return Err(sync_err!(
+                OutOfOrder,
                 "received an event with a sequence gap",
             ));
         }
         if event.previous_hash != self.cursor.last_hash {
-            return Err(Error::new(
-                ErrorKind::PreviousHashMismatch,
+            return Err(sync_err!(
+                PreviousHashMismatch,
                 "event does not continue the local cursor",
             ));
         }

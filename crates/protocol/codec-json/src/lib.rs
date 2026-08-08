@@ -7,7 +7,8 @@ pub const DEFAULT_MAX_FRAME_SIZE: usize = 1024 * 1024;
 
 error_base::define_error!(
     Error,
-    ErrorKind {
+    ErrorKind,
+    codec_json_err {
         FrameTooLarge,
         InvalidJson
     }
@@ -45,7 +46,7 @@ impl JsonCodec {
     pub fn encode_delimited<T: Serialize>(&self, value: &T) -> Result<Vec<u8>, Error> {
         let payload = self.encode(value)?;
         let length = u32::try_from(payload.len())
-            .map_err(|_| Error::new(ErrorKind::FrameTooLarge, "JSON frame exceeds u32 length"))?;
+            .map_err(|_| codec_json_err!(FrameTooLarge, "JSON frame exceeds u32 length"))?;
         let mut frame = Vec::with_capacity(payload.len() + 4);
         frame.extend_from_slice(&length.to_be_bytes());
         frame.extend_from_slice(&payload);
@@ -55,24 +56,21 @@ impl JsonCodec {
     pub fn decode_delimited<T: DeserializeOwned>(&self, frame: &[u8]) -> Result<T, Error> {
         let length = frame
             .get(..4)
-            .ok_or_else(|| Error::new(ErrorKind::InvalidJson, "JSON frame has no length prefix"))?;
+            .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no length prefix"))?;
         let length = u32::from_be_bytes(length.try_into().expect("slice length checked")) as usize;
         let payload = frame
             .get(4..)
-            .ok_or_else(|| Error::new(ErrorKind::InvalidJson, "JSON frame has no payload"))?;
+            .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no payload"))?;
         if payload.len() != length {
-            return Err(Error::new(
-                ErrorKind::InvalidJson,
-                "JSON frame length is invalid",
-            ));
+            return Err(codec_json_err!(InvalidJson, "JSON frame length is invalid",));
         }
         self.decode(payload)
     }
 
     fn check_size(&self, size: usize) -> Result<(), Error> {
         if size > self.max_frame_size {
-            return Err(Error::new(
-                ErrorKind::FrameTooLarge,
+            return Err(codec_json_err!(
+                FrameTooLarge,
                 format!("JSON frame is larger than {} bytes", self.max_frame_size),
             ));
         }
@@ -81,11 +79,7 @@ impl JsonCodec {
 }
 
 fn json_error(error: serde_json::Error) -> Error {
-    Error::new_with_source(
-        ErrorKind::InvalidJson,
-        "JSON encoding failed",
-        Some(Box::new(error)),
-    )
+    codec_json_err!(InvalidJson, "JSON encoding failed", error,)
 }
 
 pub mod prelude {

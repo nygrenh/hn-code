@@ -9,7 +9,8 @@ use time_base::Timestamp;
 
 error_base::define_error!(
     Error,
-    ErrorKind {
+    ErrorKind,
+    event_log_err {
         InvalidEvent,
         SequenceBreak,
         HashBreak,
@@ -30,7 +31,7 @@ impl EventHash {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let bytes: Digest = bytes
             .try_into()
-            .map_err(|_| Error::new(ErrorKind::InvalidEvent, "event hash must contain 32 bytes"))?;
+            .map_err(|_| event_log_err!(InvalidEvent, "event hash must contain 32 bytes"))?;
         Ok(Self(bytes))
     }
 }
@@ -66,8 +67,8 @@ impl EventPayload {
             "message" => Ok(Self::Message { content: body }),
             "checkpoint" => Ok(Self::Checkpoint { label: body }),
             "session_completed" if body.is_empty() => Ok(Self::SessionCompleted),
-            _ => Err(Error::new(
-                ErrorKind::InvalidPayload,
+            _ => Err(event_log_err!(
+                InvalidPayload,
                 format!("unknown or malformed event payload: {kind}"),
             )),
         }
@@ -121,8 +122,8 @@ impl LogEvent {
 
     pub fn verify(&self) -> Result<(), Error> {
         if self.hash != self.expected_hash() {
-            return Err(Error::new(
-                ErrorKind::HashBreak,
+            return Err(event_log_err!(
+                HashBreak,
                 format!("event {} has an invalid hash", self.sequence),
             ));
         }
@@ -235,12 +236,12 @@ impl EventLog {
             let existing = self
                 .events
                 .get(event.sequence.saturating_sub(1) as usize)
-                .ok_or_else(|| Error::new(ErrorKind::SequenceBreak, "event sequence is invalid"))?;
+                .ok_or_else(|| event_log_err!(SequenceBreak, "event sequence is invalid"))?;
             if existing == &event {
                 return Ok(false);
             }
-            return Err(Error::new(
-                ErrorKind::SequenceBreak,
+            return Err(event_log_err!(
+                SequenceBreak,
                 format!("event {} conflicts with the local log", event.sequence),
             ));
         }
@@ -257,14 +258,14 @@ impl EventLog {
         for (index, event) in self.events.iter().enumerate() {
             let expected_sequence = index as u64 + 1;
             if event.session_id != self.session_id || event.sequence != expected_sequence {
-                return Err(Error::new(
-                    ErrorKind::SequenceBreak,
+                return Err(event_log_err!(
+                    SequenceBreak,
                     format!("event sequence breaks at {expected_sequence}"),
                 ));
             }
             if event.previous_hash != previous_hash {
-                return Err(Error::new(
-                    ErrorKind::HashBreak,
+                return Err(event_log_err!(
+                    HashBreak,
                     format!("event {} points at the wrong previous hash", event.sequence),
                 ));
             }

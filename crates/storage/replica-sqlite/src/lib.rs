@@ -9,7 +9,8 @@ use time_base::Timestamp;
 
 error_base::define_error!(
     Error,
-    ErrorKind {
+    ErrorKind,
+    replica_sqlite_err {
         Database,
         InvalidData,
         Conflict
@@ -83,8 +84,8 @@ impl SqliteReplicaStore {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         for event in events {
             if event.session_id() != session_id {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
+                return Err(replica_sqlite_err!(
+                    InvalidData,
                     "event belongs to another session",
                 ));
             }
@@ -96,10 +97,7 @@ impl SqliteReplicaStore {
             )
             .bind(session_id.as_bytes().as_slice())
             .bind(i64::try_from(event.sequence()).map_err(|_| {
-                Error::new(
-                    ErrorKind::InvalidData,
-                    "event sequence exceeds SQLite range",
-                )
+                replica_sqlite_err!(InvalidData, "event sequence exceeds SQLite range",)
             })?)
             .bind(event.event_id().as_bytes().as_slice())
             .bind(event.occurred_at().unix_timestamp())
@@ -111,11 +109,7 @@ impl SqliteReplicaStore {
             .execute(&mut *transaction)
             .await
             .map_err(|error| {
-                Error::new_with_source(
-                    ErrorKind::Conflict,
-                    "replica event already exists",
-                    Some(Box::new(error)),
-                )
+                replica_sqlite_err!(Conflict, "replica event already exists", error,)
             })?;
         }
         transaction.commit().await.map_err(database_error)
@@ -143,7 +137,7 @@ fn row_to_event(session_id: Id, row: &sqlx::sqlite::SqliteRow) -> Result<LogEven
         .try_get::<i64, _>("sequence")
         .map_err(database_error)?
         .try_into()
-        .map_err(|_| Error::new(ErrorKind::InvalidData, "event sequence is negative"))?;
+        .map_err(|_| replica_sqlite_err!(InvalidData, "event sequence is negative"))?;
     let event_id = id_from_bytes(
         &row.try_get::<Vec<u8>, _>("event_id")
             .map_err(database_error)?,
@@ -180,43 +174,24 @@ fn row_to_event(session_id: Id, row: &sqlx::sqlite::SqliteRow) -> Result<LogEven
 }
 
 fn id_from_bytes(bytes: &[u8]) -> Result<Id, Error> {
-    Id::from_slice(bytes).map_err(|error| {
-        Error::new_with_source(
-            ErrorKind::InvalidData,
-            "identifier is not a UUID",
-            Some(Box::new(error)),
-        )
-    })
+    Id::from_slice(bytes)
+        .map_err(|error| replica_sqlite_err!(InvalidData, "identifier is not a UUID", error,))
 }
 
 fn timestamp_from_columns(seconds: i64, nanos: i64) -> Result<Timestamp, Error> {
     let nanos = u32::try_from(nanos)
-        .map_err(|_| Error::new(ErrorKind::InvalidData, "timestamp nanoseconds are invalid"))?;
+        .map_err(|_| replica_sqlite_err!(InvalidData, "timestamp nanoseconds are invalid"))?;
     Timestamp::from_unix_timestamp(seconds)
         .and_then(|timestamp| timestamp.replace_nanosecond(nanos))
-        .map_err(|error| {
-            Error::new_with_source(
-                ErrorKind::InvalidData,
-                "timestamp is invalid",
-                Some(Box::new(error)),
-            )
-        })
+        .map_err(|error| replica_sqlite_err!(InvalidData, "timestamp is invalid", error,))
 }
 
 fn database_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
-    Error::new_with_source(
-        ErrorKind::Database,
-        "SQLite operation failed",
-        Some(Box::new(error)),
-    )
+    replica_sqlite_err!(Database, "SQLite operation failed", error,)
 }
 
 fn event_log_error(error: event_log::Error) -> Error {
-    Error::new_with_source(
-        ErrorKind::InvalidData,
-        "event log data is invalid",
-        Some(error.into_source()),
-    )
+    replica_sqlite_err!(InvalidData, "event log data is invalid", error,)
 }
 
 pub mod prelude {

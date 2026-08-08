@@ -5,7 +5,7 @@ use time_base::Timestamp;
 
 pub const PROTOCOL_VERSION: u16 = 1;
 
-error_base::define_error!(Error, ErrorKind { InvalidTimestamp });
+error_base::define_error!(Error, ErrorKind, protocol_err { InvalidTimestamp });
 
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
@@ -27,13 +27,7 @@ impl WireTimestamp {
     pub fn to_timestamp(self) -> Result<Timestamp, Error> {
         Timestamp::from_unix_timestamp(self.seconds)
             .and_then(|timestamp| timestamp.replace_nanosecond(self.nanoseconds))
-            .map_err(|error| {
-                Error::new_with_source(
-                    ErrorKind::InvalidTimestamp,
-                    "wire timestamp is invalid",
-                    Some(Box::new(error)),
-                )
-            })
+            .map_err(|error| protocol_err!(InvalidTimestamp, "wire timestamp is invalid", error,))
     }
 }
 
