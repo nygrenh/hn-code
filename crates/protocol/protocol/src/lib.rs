@@ -1,11 +1,20 @@
 #![forbid(unsafe_code)]
 
 use id_base::Id;
+use json_base::serde_json;
+use serde_base::serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
 pub const PROTOCOL_VERSION: u16 = 1;
 
-error_base::define_error!(Error, ErrorKind, protocol_err { InvalidTimestamp });
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    protocol_err {
+        InvalidTimestamp,
+        UnsupportedVersion { version: u16 },
+    }
+);
 
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
@@ -45,15 +54,120 @@ pub struct WireEvent {
     pub payload: WireEventPayload,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WireEventPayload {
+    SessionStarted,
+    Message {
+        content: String,
+    },
+    Checkpoint {
+        label: String,
+    },
+    SessionCompleted,
+    Unknown {
+        event_type: String,
+        /// The exact JSON bytes of the unknown event's `data` value.
+        data: String,
+    },
+}
+
 #[derive(
     Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
 )]
 #[serde(crate = "serde_base::serde", tag = "type", content = "data")]
-pub enum WireEventPayload {
+enum KnownWireEventPayload {
     SessionStarted,
     Message { content: String },
     Checkpoint { label: String },
     SessionCompleted,
+}
+
+impl Serialize for WireEventPayload {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            Self::SessionStarted => KnownWireEventPayload::SessionStarted.serialize(serializer),
+            Self::Message { content } => KnownWireEventPayload::Message {
+                content: content.clone(),
+            }
+            .serialize(serializer),
+            Self::Checkpoint { label } => KnownWireEventPayload::Checkpoint {
+                label: label.clone(),
+            }
+            .serialize(serializer),
+            Self::SessionCompleted => KnownWireEventPayload::SessionCompleted.serialize(serializer),
+            Self::Unknown { event_type, data } => {
+                use serde_base::serde::ser::SerializeStruct;
+
+                let raw_data = serde_json::value::RawValue::from_string(data.clone())
+                    .map_err(serde_base::serde::ser::Error::custom)?;
+                let mut payload = serializer.serialize_struct("WireEventPayload", 2)?;
+                payload.serialize_field("type", event_type)?;
+                payload.serialize_field("data", &raw_data)?;
+                payload.end()
+            }
+        }
+    }
+}
+
+#[derive(serde_base::serde::Deserialize)]
+#[serde(crate = "serde_base::serde")]
+struct RawWireEventPayload {
+    #[serde(rename = "type")]
+    event_type: String,
+    data: Option<Box<serde_json::value::RawValue>>,
+}
+
+impl<'de> Deserialize<'de> for WireEventPayload {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let payload = RawWireEventPayload::deserialize(deserializer)?;
+        let event_type = payload.event_type;
+
+        match event_type.as_str() {
+            "SessionStarted" | "Message" | "Checkpoint" | "SessionCompleted" => {
+                let data = payload.data;
+                match event_type.as_str() {
+                    "SessionStarted" => Ok(Self::SessionStarted),
+                    "Message" => Ok(Self::Message {
+                        content: decode_payload_string(
+                            data.map(|data| data.get().to_owned()),
+                            "Message",
+                            serde_base::serde::de::Error::custom,
+                        )?,
+                    }),
+                    "Checkpoint" => Ok(Self::Checkpoint {
+                        label: decode_payload_string(
+                            data.map(|data| data.get().to_owned()),
+                            "Checkpoint",
+                            serde_base::serde::de::Error::custom,
+                        )?,
+                    }),
+                    "SessionCompleted" => Ok(Self::SessionCompleted),
+                    _ => unreachable!(),
+                }
+            }
+            _ => Ok(Self::Unknown {
+                event_type,
+                data: payload
+                    .data
+                    .map_or_else(|| "null".to_owned(), |data| data.get().to_owned()),
+            }),
+        }
+    }
+}
+
+fn decode_payload_string<E>(
+    data: Option<String>,
+    event_type: &str,
+    error: impl Fn(String) -> E,
+) -> Result<String, E> {
+    let data = data.ok_or_else(|| error(format!("{event_type} event payload has no data")))?;
+    serde_json::from_str(&data).map_err(|decode_error| error(decode_error.to_string()))
 }
 
 #[derive(
@@ -132,9 +246,7 @@ pub enum Message {
     },
 }
 
-#[derive(
-    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
+#[derive(Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize)]
 #[serde(crate = "serde_base::serde")]
 pub struct Frame {
     pub version: u16,
@@ -147,6 +259,45 @@ impl Frame {
             version: PROTOCOL_VERSION,
             message,
         }
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.version == PROTOCOL_VERSION {
+            Ok(())
+        } else {
+            Err(protocol_err!(
+                UnsupportedVersion {
+                    version: self.version
+                },
+                format!("unsupported protocol version {}", self.version),
+            ))
+        }
+    }
+}
+
+#[derive(serde_base::serde::Deserialize)]
+#[serde(crate = "serde_base::serde")]
+struct RawFrame {
+    version: u16,
+    message: Message,
+}
+
+impl<'de> Deserialize<'de> for Frame {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let frame = RawFrame::deserialize(deserializer)?;
+        if frame.version != PROTOCOL_VERSION {
+            return Err(serde_base::serde::de::Error::custom(format!(
+                "unsupported protocol version {}",
+                frame.version
+            )));
+        }
+        Ok(Self {
+            version: frame.version,
+            message: frame.message,
+        })
     }
 }
 

@@ -2063,6 +2063,7 @@ dependencies = [
  "tau-base",
  "tau-error-base",
  "tau-id-base",
+ "tau-json-base",
  "tau-serde-base",
  "tau-time-base",
 ]

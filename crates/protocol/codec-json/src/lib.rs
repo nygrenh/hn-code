@@ -10,7 +10,8 @@ error_base::define_error!(
     ErrorKind,
     codec_json_err {
         FrameTooLarge,
-        InvalidJson
+        InvalidJson,
+        UnsupportedVersion,
     }
 );
 
@@ -41,6 +42,23 @@ impl JsonCodec {
         serde_json::from_slice(bytes).map_err(json_error)
     }
 
+    pub fn decode_frame(&self, bytes: &[u8]) -> Result<protocol::Frame, Error> {
+        self.check_size(bytes.len())?;
+        let value: serde_json::Value = serde_json::from_slice(bytes).map_err(json_error)?;
+        let version = value
+            .get("version")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|version| u16::try_from(version).ok())
+            .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no valid version"))?;
+        if version != protocol::PROTOCOL_VERSION {
+            return Err(codec_json_err!(
+                UnsupportedVersion,
+                format!("unsupported protocol version {}", version),
+            ));
+        }
+        serde_json::from_slice(bytes).map_err(json_error)
+    }
+
     /// Encodes one length-delimited JSON frame using a four-byte big-endian
     /// length prefix. The JSON payload itself remains canonical and unpadded.
     pub fn encode_delimited<T: Serialize>(&self, value: &T) -> Result<Vec<u8>, Error> {
@@ -65,6 +83,20 @@ impl JsonCodec {
             return Err(codec_json_err!(InvalidJson, "JSON frame length is invalid",));
         }
         self.decode(payload)
+    }
+
+    pub fn decode_delimited_frame(&self, frame: &[u8]) -> Result<protocol::Frame, Error> {
+        let length = frame
+            .get(..4)
+            .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no length prefix"))?;
+        let length = u32::from_be_bytes(length.try_into().expect("slice length checked")) as usize;
+        let payload = frame
+            .get(4..)
+            .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no payload"))?;
+        if payload.len() != length {
+            return Err(codec_json_err!(InvalidJson, "JSON frame length is invalid"));
+        }
+        self.decode_frame(payload)
     }
 
     fn check_size(&self, size: usize) -> Result<(), Error> {
@@ -120,14 +152,14 @@ mod tests {
         }));
         let codec = JsonCodec::default();
         let encoded = codec.encode(&frame).unwrap();
-        assert_eq!(codec.decode::<Frame>(&encoded).unwrap(), frame);
+        assert_eq!(codec.decode_frame(&encoded).unwrap(), frame);
         let delimited = codec.encode_delimited(&frame).unwrap();
-        assert_eq!(codec.decode_delimited::<Frame>(&delimited).unwrap(), frame);
+        assert_eq!(codec.decode_delimited_frame(&delimited).unwrap(), frame);
 
         let event_frame = Frame::new(Message::Event(event));
         assert_eq!(
             codec
-                .decode::<Frame>(&codec.encode(&event_frame).unwrap())
+                .decode_frame(&codec.encode(&event_frame).unwrap())
                 .unwrap(),
             event_frame
         );
@@ -140,7 +172,7 @@ mod tests {
         let command_frame = Frame::new(Message::Command(command));
         assert_eq!(
             codec
-                .decode::<Frame>(&codec.encode(&command_frame).unwrap())
+                .decode_frame(&codec.encode(&command_frame).unwrap())
                 .unwrap(),
             command_frame
         );
@@ -156,5 +188,51 @@ mod tests {
             }))
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::FrameTooLarge);
+    }
+
+    #[test]
+    fn rejects_unsupported_versions_during_frame_decoding() {
+        let codec = JsonCodec::default();
+        let error = codec
+            .decode_frame(
+                br#"{"version":99,"message":{"Error":{"request_id":null,"message":"future"}}}"#,
+            )
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UnsupportedVersion);
+        assert!(error.message().contains("99"));
+    }
+
+    #[test]
+    fn preserves_unknown_event_payloads() {
+        let codec = JsonCodec::default();
+        let encoded = br#"{"version":1,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":2,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"FutureEvent","data":{"new_field":true,"count":3}}}}}"#;
+        let frame = codec.decode_frame(encoded).unwrap();
+        let Message::Event(event) = frame.message else {
+            panic!("expected event frame");
+        };
+        assert_eq!(
+            event.payload,
+            WireEventPayload::Unknown {
+                event_type: "FutureEvent".into(),
+                data: r#"{"new_field":true,"count":3}"#.into(),
+            }
+        );
+        assert_eq!(
+            codec.encode(&Frame::new(Message::Event(event))).unwrap(),
+            encoded
+        );
+    }
+
+    #[test]
+    fn current_frame_has_stable_json_vector() {
+        let frame = Frame::new(Message::Error {
+            request_id: None,
+            message: "ok".into(),
+        });
+        let encoded = JsonCodec::default().encode(&frame).unwrap();
+        assert_eq!(
+            encoded,
+            br#"{"version":1,"message":{"Error":{"request_id":null,"message":"ok"}}}"#
+        );
     }
 }

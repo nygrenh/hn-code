@@ -13,3 +13,4 @@ id-base = { workspace = true }
 time-base = { workspace = true }
 error-base = { workspace = true }
 serde-base = { workspace = true }
+json-base = { workspace = true }

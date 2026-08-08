@@ -177,6 +177,12 @@ pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
             label: label.clone(),
         },
         WireEventPayload::SessionCompleted => EventPayload::SessionCompleted,
+        WireEventPayload::Unknown { event_type, .. } => {
+            return Err(replica_err!(
+                InvalidEvent,
+                format!("unknown wire event payload: {event_type}"),
+            ));
+        }
     };
     let occurred_at = event
         .occurred_at
