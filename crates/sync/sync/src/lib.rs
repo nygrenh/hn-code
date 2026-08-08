@@ -109,6 +109,10 @@ impl SyncState {
             return Err(sync_err!(WrongSession, "event belongs to another session",));
         }
 
+        // Sync is the semantic admission gate for remote events. The event
+        // log can preserve opaque records already present in local storage,
+        // but a client must not advance its durable cursor for an event it
+        // cannot interpret.
         let _canonical = from_wire_event(event)?;
         if event.sequence < self.cursor.next_sequence {
             return match self.hashes.get(&event.sequence) {
@@ -247,6 +251,10 @@ mod tests {
                     label: label.clone(),
                 },
                 EventPayload::SessionCompleted => WireEventPayload::SessionCompleted,
+                EventPayload::Unknown { event_type, data } => WireEventPayload::Unknown {
+                    event_type: event_type.clone(),
+                    data: data.clone(),
+                },
             },
         }
     }

@@ -38,11 +38,20 @@ async fn persists_and_reloads_session_with_projection() {
     session
         .create_checkpoint(Timestamp::from_unix_timestamp(12).unwrap(), "saved")
         .unwrap();
+    session
+        .append(session::EventInput::new(
+            Timestamp::from_unix_timestamp(13).unwrap(),
+            event_log::EventPayload::Unknown {
+                event_type: "FutureEvent".into(),
+                data: r#"{"value":1}"#.into(),
+            },
+        ))
+        .unwrap();
 
     repository.create_session(session.clone()).await.unwrap();
     let loaded = repository.load_session(session_id).await.unwrap().unwrap();
     assert_eq!(loaded.snapshot(), session.snapshot());
-    assert_eq!(loaded.events().last().unwrap().sequence(), 3);
+    assert_eq!(loaded.events().last().unwrap().sequence(), 4);
 }
 
 #[tokio::test]

@@ -109,3 +109,30 @@ fn rejects_invalid_lifecycle_history() {
     let error = EventLog::from_events(session_id, vec![started, completed, duplicate]).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidLifecycle);
 }
+
+#[test]
+fn preserves_unknown_payloads_in_the_canonical_log() {
+    let session_id = Id::new_v4();
+    let mut log = EventLog::new(session_id);
+    let started = log
+        .append(Id::new_v4(), timestamp(), EventPayload::SessionStarted)
+        .unwrap();
+    let unknown = log
+        .append(
+            Id::new_v4(),
+            timestamp(),
+            EventPayload::Unknown {
+                event_type: "future_event".into(),
+                data: r#"{"value":1}"#.into(),
+            },
+        )
+        .unwrap();
+
+    assert_eq!(unknown.previous_hash(), Some(started.hash()));
+    assert_eq!(
+        EventLog::from_events(session_id, log.events().to_vec())
+            .unwrap()
+            .events(),
+        log.events()
+    );
+}

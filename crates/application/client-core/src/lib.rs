@@ -108,6 +108,16 @@ impl<S: ReplicaStore> Client<S> {
                 "sync response belongs to another session",
             ));
         }
+        let mut preview = self.sync.clone();
+        for event in &response.events {
+            preview.ingest(event).map_err(sync_error)?;
+        }
+        if preview.cursor() != response.cursor {
+            return Err(client_core_err!(
+                Sync,
+                "sync response cursor does not match its events",
+            ));
+        }
         let mut applied = 0;
         for event in response.events {
             if self.apply_received_event(event).await? == ApplyResult::Applied {
@@ -205,5 +215,34 @@ mod tests {
         assert!(
             matches!(frame.message, Message::Command(Command::AppendMessage { content, .. }) if content == "hello")
         );
+    }
+
+    #[runtime_base::tokio::test]
+    async fn rejects_a_sync_response_with_an_inconsistent_cursor_before_persisting() {
+        let session_id = Id::new_v4();
+        let store = MemoryStore::default();
+        let mut client = Client::from_empty(store, session_id);
+        let mut log = EventLog::new(session_id);
+        let event = log
+            .append(
+                Id::new_v4(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+                EventPayload::SessionStarted,
+            )
+            .unwrap();
+
+        let response = SyncResponse {
+            session_id,
+            events: vec![replica::to_wire_event(&event)],
+            cursor: Cursor {
+                next_sequence: 99,
+                last_hash: Some(*event.hash().as_bytes()),
+            },
+            complete: true,
+        };
+        let error = client.apply_sync(response).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Sync);
+        assert_eq!(client.snapshot().event_count, 0);
+        assert_eq!(client.cursor(), Cursor::beginning());
     }
 }

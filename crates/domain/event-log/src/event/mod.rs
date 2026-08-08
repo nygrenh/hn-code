@@ -29,18 +29,31 @@ impl EventHash {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EventPayload {
     SessionStarted,
-    Message { content: String },
-    Checkpoint { label: String },
+    Message {
+        content: String,
+    },
+    Checkpoint {
+        label: String,
+    },
     SessionCompleted,
+    /// An event introduced by a newer protocol version.
+    ///
+    /// The event log keeps the type and canonical body opaque so replicas can
+    /// persist and forward events they do not yet understand.
+    Unknown {
+        event_type: String,
+        data: String,
+    },
 }
 
 impl EventPayload {
-    pub fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> &str {
         match self {
             Self::SessionStarted => "session_started",
             Self::Message { .. } => "message",
             Self::Checkpoint { .. } => "checkpoint",
             Self::SessionCompleted => "session_completed",
+            Self::Unknown { event_type, .. } => event_type,
         }
     }
 
@@ -48,19 +61,28 @@ impl EventPayload {
         match self {
             Self::SessionStarted | Self::SessionCompleted => "",
             Self::Message { content } | Self::Checkpoint { label: content } => content,
+            Self::Unknown { data, .. } => data,
         }
     }
 
     pub fn from_storage(kind: &str, body: String) -> Result<Self, Error> {
         match kind {
             "session_started" if body.is_empty() => Ok(Self::SessionStarted),
+            "session_started" => Err(event_log_err!(
+                InvalidPayload,
+                "session-started event must not contain a body",
+            )),
             "message" => Ok(Self::Message { content: body }),
             "checkpoint" => Ok(Self::Checkpoint { label: body }),
             "session_completed" if body.is_empty() => Ok(Self::SessionCompleted),
-            _ => Err(event_log_err!(
+            "session_completed" => Err(event_log_err!(
                 InvalidPayload,
-                format!("unknown or malformed event payload: {kind}"),
+                "session-completed event must not contain a body",
             )),
+            _ => Ok(Self::Unknown {
+                event_type: kind.to_owned(),
+                data: body,
+            }),
         }
     }
 

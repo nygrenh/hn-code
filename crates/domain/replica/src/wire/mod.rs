@@ -12,12 +12,10 @@ pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
             label: label.clone(),
         },
         WireEventPayload::SessionCompleted => EventPayload::SessionCompleted,
-        WireEventPayload::Unknown { event_type, .. } => {
-            return Err(replica_err!(
-                InvalidEvent,
-                format!("unknown wire event payload: {event_type}"),
-            ));
-        }
+        WireEventPayload::Unknown { event_type, data } => EventPayload::Unknown {
+            event_type: event_type.clone(),
+            data: data.clone(),
+        },
     };
     let occurred_at = event
         .occurred_at
@@ -50,6 +48,10 @@ pub fn to_wire_event(event: &LogEvent) -> WireEvent {
             label: label.clone(),
         },
         EventPayload::SessionCompleted => WireEventPayload::SessionCompleted,
+        EventPayload::Unknown { event_type, data } => WireEventPayload::Unknown {
+            event_type: event_type.clone(),
+            data: data.clone(),
+        },
     };
     WireEvent {
         session_id: event.session_id(),

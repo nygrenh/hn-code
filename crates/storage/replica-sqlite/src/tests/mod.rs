@@ -40,6 +40,15 @@ async fn persists_and_reloads_replica_events() {
         },
     )
     .unwrap();
+    log.append(
+        Id::new_v4(),
+        Timestamp::from_unix_timestamp(3).unwrap(),
+        EventPayload::Unknown {
+            event_type: "FutureEvent".into(),
+            data: r#"{"value":1}"#.into(),
+        },
+    )
+    .unwrap();
     store
         .append_events(session_id, log.events().to_vec())
         .await
@@ -48,6 +57,7 @@ async fn persists_and_reloads_replica_events() {
     assert_eq!(loaded, log.events());
     let replica = replica::Replica::from_events(session_id, loaded).unwrap();
     assert_eq!(replica.snapshot().messages, vec!["hello"]);
+    assert_eq!(replica.events(), log.events());
 }
 
 #[runtime_base::tokio::test]

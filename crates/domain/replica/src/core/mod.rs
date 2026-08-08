@@ -72,6 +72,12 @@ impl Replica {
     }
 
     pub fn apply_wire_event(&mut self, event: &WireEvent) -> Result<bool, Error> {
+        if let protocol::WireEventPayload::Unknown { event_type, .. } = &event.payload {
+            return Err(replica_err!(
+                InvalidEvent,
+                format!("unknown wire event requires sync validation: {event_type}"),
+            ));
+        }
         self.apply(from_wire_event(event)?)
     }
 
@@ -99,6 +105,7 @@ impl Replica {
                 label: label.clone(),
             }),
             EventPayload::SessionCompleted => self.status = ReplicaStatus::Completed,
+            EventPayload::Unknown { .. } => {}
         }
         if self.status == ReplicaStatus::Completed
             && !matches!(event.payload(), EventPayload::SessionCompleted)

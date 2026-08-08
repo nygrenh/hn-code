@@ -272,6 +272,7 @@ where
             .map_err(
                 |error| master_err!(Service, "master could not load session events", error,),
             )?;
+        validate_resume_cursor(&events, request.cursor)?;
         let events: Vec<_> = events
             .into_iter()
             .filter(|event| event.sequence() >= request.cursor.next_sequence)
@@ -297,6 +298,41 @@ where
     }
 }
 
+fn validate_resume_cursor(events: &[event_log::LogEvent], cursor: Cursor) -> Result<(), Error> {
+    if cursor.next_sequence == 0 {
+        return Err(master_err!(
+            Protocol,
+            "resume cursor sequence must be positive",
+        ));
+    }
+
+    let expected_next_sequence = events
+        .last()
+        .map_or(1, |event| event.sequence().saturating_add(1));
+    if cursor.next_sequence > expected_next_sequence {
+        return Err(master_err!(
+            Protocol,
+            "resume cursor is ahead of the master event log",
+        ));
+    }
+
+    let expected_last_hash = if cursor.next_sequence == 1 {
+        None
+    } else {
+        events
+            .iter()
+            .find(|event| event.sequence().checked_add(1) == Some(cursor.next_sequence))
+            .map(|event| *event.hash().as_bytes())
+    };
+    if cursor.last_hash != expected_last_hash {
+        return Err(master_err!(
+            Protocol,
+            "resume cursor does not match the master event log",
+        ));
+    }
+    Ok(())
+}
+
 pub fn startup_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
     master_err!(Startup, "failed to start or initialize the master", error)
 }
@@ -320,6 +356,29 @@ mod tests {
     use runtime_base::tokio;
     use secure_channel::{ClientConfig, ClientHandshake};
     use transport_client::ClientTransport;
+
+    #[test]
+    fn rejects_resume_cursors_that_do_not_match_the_log() {
+        let session_id = Id::new_v4();
+        let mut log = event_log::EventLog::new(session_id);
+        log.append(
+            Id::new_v4(),
+            Timestamp::from_unix_timestamp(1).unwrap(),
+            event_log::EventPayload::SessionStarted,
+        )
+        .unwrap();
+        let events = log.events();
+
+        let error = validate_resume_cursor(
+            events,
+            Cursor {
+                next_sequence: 2,
+                last_hash: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Protocol);
+    }
 
     #[tokio::test]
     async fn loopback_client_command_is_processed_and_persisted() {

@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 use transport_base::{
     bytes::Bytes,
     futures_util::{SinkExt, StreamExt},
     runtime_base::tokio::net::TcpStream,
-    tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message},
 };
 
 error_base::define_error!(
@@ -23,6 +23,7 @@ error_base::define_error!(
 /// secure-channel wrapping belong to callers.
 pub struct ClientTransport {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    tls: bool,
     closed: bool,
 }
 
@@ -33,12 +34,13 @@ impl ClientTransport {
         })?;
         Ok(Self {
             socket,
+            tls: is_tls_url(url),
             closed: false,
         })
     }
 
     pub fn is_secure(&self) -> bool {
-        false
+        self.tls
     }
 
     pub async fn send(&mut self, payload: Bytes) -> Result<(), Error> {
@@ -86,10 +88,27 @@ impl ClientTransport {
     }
 }
 
+fn is_tls_url(url: &str) -> bool {
+    url.get(..6)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("wss://"))
+}
+
 pub mod prelude {
     pub use crate::{ClientTransport, Error, ErrorKind};
 }
 
 pub mod re_exports {
     pub use transport_base::bytes::Bytes;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_tls_url;
+
+    #[test]
+    fn identifies_websocket_tls_urls() {
+        assert!(is_tls_url("wss://example.test/socket"));
+        assert!(is_tls_url("WSS://example.test/socket"));
+        assert!(!is_tls_url("ws://example.test/socket"));
+    }
 }

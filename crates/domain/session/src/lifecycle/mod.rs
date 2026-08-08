@@ -175,6 +175,7 @@ impl Session {
                 label: label.clone(),
             }),
             EventPayload::SessionCompleted => self.status = SessionStatus::Completed,
+            EventPayload::Unknown { .. } => {}
         }
         Ok(())
     }

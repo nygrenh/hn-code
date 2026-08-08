@@ -13,3 +13,7 @@ error-base = { workspace = true }
 observe-base = { workspace = true }
 transport-base = { workspace = true }
 runtime-base = { workspace = true, features = ["rt", "net"] }
+tokio-tungstenite = { workspace = true, features = [
+  "connect",
+  "rustls-tls-native-roots",
+] }
