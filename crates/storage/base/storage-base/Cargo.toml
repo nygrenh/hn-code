@@ -1,0 +1,13 @@
+[package]
+name = "storage-base"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+runtime-base = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite", "runtime-tokio", "migrate"] }

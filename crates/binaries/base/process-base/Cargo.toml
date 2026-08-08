@@ -1,0 +1,19 @@
+[package]
+name = "process-base"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+runtime-base = { workspace = true }
+observe-base = { workspace = true, features = ["error-context"] }
+clap = { workspace = true, features = ["derive", "std"] }
+tracing-subscriber = { workspace = true, features = [
+  "fmt",
+  "env-filter",
+  "registry",
+] }

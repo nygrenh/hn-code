@@ -1,0 +1,12 @@
+[package]
+name = "serde-base"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+serde = { workspace = true }

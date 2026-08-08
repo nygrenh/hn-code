@@ -1,0 +1,14 @@
+[package]
+name = "transport-server"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+error-base = { workspace = true }
+observe-base = { workspace = true }
+transport-base = { workspace = true }

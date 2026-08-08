@@ -1,0 +1,17 @@
+[package]
+name = "observe-base"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+tracing = { workspace = true }
+tracing-error = { workspace = true, optional = true }
+
+[features]
+default = []
+error-context = ["dep:tracing-error"]

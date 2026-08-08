@@ -1,0 +1,17 @@
+[package]
+name = "client-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+error-base = { workspace = true }
+protocol = { workspace = true }
+crypto = { workspace = true }
+secure-channel = { workspace = true }
+sync = { workspace = true }
+replica = { workspace = true }

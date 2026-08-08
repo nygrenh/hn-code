@@ -1,3 +1,127 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*/[!b]*", "crates/blobs/blobs*", "crates/*/base/*"]
 resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+uuid = { version = "1.18.0", default-features = false, features = [
+  "v4",
+  "serde",
+] }
+time = { version = "0.3.41", default-features = false, features = [
+  "std",
+  "macros",
+  "formatting",
+  "parsing",
+] }
+tracing = "0.1.41"
+tracing-error = "0.2.1"
+tokio = { version = "1.45.1", default-features = false }
+sha2 = "0.10.9"
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+rand_core = "0.9.3"
+getrandom = "0.3.3"
+hkdf = "0.12.4"
+chacha20poly1305 = "0.10.1"
+zeroize = "1.8.1"
+ed25519-dalek = { version = "2.1.1", default-features = false }
+snow = "0.9.6"
+sqlx = { version = "0.8.6", default-features = false }
+bytes = "1.10.1"
+tokio-tungstenite = { version = "0.27.0", default-features = false }
+clap = { version = "4.5.37", default-features = false }
+tracing-subscriber = { version = "0.3.19", default-features = false }
+postcard = { version = "1.1.3", default-features = false }
+reqwest = { version = "0.12.15", default-features = false }
+axum = { version = "0.8.3", default-features = false }
+
+[workspace.dependencies.base]
+path = "crates/foundation/base/base"
+[workspace.dependencies.id-base]
+path = "crates/foundation/base/id-base"
+[workspace.dependencies.time-base]
+path = "crates/foundation/base/time-base"
+[workspace.dependencies.error-base]
+path = "crates/foundation/base/error-base"
+[workspace.dependencies.observe-base]
+path = "crates/foundation/base/observe-base"
+[workspace.dependencies.runtime-base]
+path = "crates/foundation/base/runtime-base"
+[workspace.dependencies.integrity-base]
+path = "crates/foundation/base/integrity-base"
+[workspace.dependencies.serde-base]
+path = "crates/serialization/base/serde-base"
+[workspace.dependencies.json-base]
+path = "crates/serialization/base/json-base"
+[workspace.dependencies.crypto-base]
+path = "crates/security/base/crypto-base"
+[workspace.dependencies.storage-base]
+path = "crates/storage/base/storage-base"
+[workspace.dependencies.transport-base]
+path = "crates/transport/base/transport-base"
+[workspace.dependencies.process-base]
+path = "crates/binaries/base/process-base"
+[workspace.dependencies.domain]
+path = "crates/domain/domain"
+[workspace.dependencies.event-log]
+path = "crates/domain/event-log"
+[workspace.dependencies.protocol]
+path = "crates/protocol/protocol"
+[workspace.dependencies.codec-json]
+path = "crates/protocol/codec-json"
+[workspace.dependencies.codec-postcard]
+path = "crates/protocol/codec-postcard"
+[workspace.dependencies.crypto]
+path = "crates/security/crypto"
+[workspace.dependencies.secure-channel]
+path = "crates/security/secure-channel"
+[workspace.dependencies.sync]
+path = "crates/sync/sync"
+[workspace.dependencies.session]
+path = "crates/domain/session"
+[workspace.dependencies.replica]
+path = "crates/domain/replica"
+[workspace.dependencies.storage]
+path = "crates/storage/storage"
+[workspace.dependencies.session-sqlite]
+path = "crates/storage/session-sqlite"
+[workspace.dependencies.replica-sqlite]
+path = "crates/storage/replica-sqlite"
+[workspace.dependencies.blobs]
+path = "crates/blobs/blobs"
+[workspace.dependencies.blobs-fs]
+path = "crates/blobs/blobs-fs"
+[workspace.dependencies.agent]
+path = "crates/agent/agent"
+[workspace.dependencies.agent-openai]
+path = "crates/agent/agent-openai"
+[workspace.dependencies.worktree]
+path = "crates/workspace/worktree"
+[workspace.dependencies.worktree-git]
+path = "crates/workspace/worktree-git"
+[workspace.dependencies.exec]
+path = "crates/execution/exec"
+[workspace.dependencies.exec-local]
+path = "crates/execution/exec-local"
+[workspace.dependencies.master-services]
+path = "crates/application/master-services"
+[workspace.dependencies.client-core]
+path = "crates/application/client-core"
+[workspace.dependencies.mobile-core]
+path = "crates/application/mobile-core"
+[workspace.dependencies.key-store]
+path = "crates/platform/key-store"
+[workspace.dependencies.transport-client]
+path = "crates/transport/transport-client"
+[workspace.dependencies.transport-server]
+path = "crates/transport/transport-server"
+[workspace.dependencies.master]
+path = "crates/binaries/master"
+[workspace.dependencies.cli]
+path = "crates/binaries/cli"
+[workspace.dependencies.relay]
+path = "crates/binaries/relay"

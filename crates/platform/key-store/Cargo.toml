@@ -1,0 +1,13 @@
+[package]
+name = "key-store"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+error-base = { workspace = true }
+crypto = { workspace = true }

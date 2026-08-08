@@ -1,0 +1,17 @@
+[package]
+name = "agent-openai"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+error-base = { workspace = true }
+agent = { workspace = true }
+json-base = { workspace = true }
+observe-base = { workspace = true }
+runtime-base = { workspace = true }
+reqwest = { workspace = true, features = ["json", "rustls-tls"] }

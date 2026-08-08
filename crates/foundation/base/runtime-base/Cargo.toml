@@ -1,0 +1,23 @@
+[package]
+name = "runtime-base"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+tokio = { workspace = true, features = [
+  "rt",
+  "rt-multi-thread",
+  "macros",
+  "sync",
+  "time",
+  "net",
+  "fs",
+  "process",
+  "signal",
+  "test-util",
+] }

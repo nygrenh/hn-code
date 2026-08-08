@@ -1,0 +1,15 @@
+[package]
+name = "codec-postcard"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+protocol = { workspace = true }
+serde-base = { workspace = true }
+error-base = { workspace = true }
+postcard = { workspace = true, features = ["alloc"] }

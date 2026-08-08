@@ -1,0 +1,16 @@
+[package]
+name = "master"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+master-services = { workspace = true }
+session-sqlite = { workspace = true }
+blobs-fs = { workspace = true }
+worktree-git = { workspace = true }
+exec-local = { workspace = true }
+key-store = { workspace = true }
+transport-server = { workspace = true }
+codec-json = { workspace = true }
+process-base = { workspace = true }

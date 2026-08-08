@@ -1,0 +1,16 @@
+[package]
+name = "replica-sqlite"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+error-base = { workspace = true }
+observe-base = { workspace = true }
+runtime-base = { workspace = true }
+replica = { workspace = true }
+storage-base = { workspace = true }

@@ -1,0 +1,12 @@
+[package]
+name = "integrity-base"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+sha2 = { workspace = true }
