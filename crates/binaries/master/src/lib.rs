@@ -131,45 +131,76 @@ where
     async fn handle_command(&self, command: Command) -> Result<Frame, Error> {
         match command {
             Command::AppendMessage {
-                request_id: _,
+                request_id,
                 session_id,
                 content,
             } => {
-                let event = self
+                let outcome = self
                     .service
-                    .append_message_event(session_id, Timestamp::now_utc(), content)
+                    .append_message_command(
+                        session_id,
+                        request_id,
+                        Command::AppendMessage {
+                            request_id,
+                            session_id,
+                            content: content.clone(),
+                        }
+                        .identity(),
+                        Timestamp::now_utc(),
+                        content,
+                    )
                     .await
                     .map_err(|error| {
                         master_err!(Service, "master could not append a message", error,)
                     })?;
-                Ok(Frame::new(Message::Event(to_wire_event(&event))))
+                Ok(Frame::new(Message::Event(to_wire_event(&outcome.event))))
             }
             Command::CreateCheckpoint {
-                request_id: _,
+                request_id,
                 session_id,
                 label,
             } => {
-                let event = self
+                let outcome = self
                     .service
-                    .create_checkpoint_event(session_id, Timestamp::now_utc(), label)
+                    .create_checkpoint_command(
+                        session_id,
+                        request_id,
+                        Command::CreateCheckpoint {
+                            request_id,
+                            session_id,
+                            label: label.clone(),
+                        }
+                        .identity(),
+                        Timestamp::now_utc(),
+                        label,
+                    )
                     .await
                     .map_err(|error| {
                         master_err!(Service, "master could not create a checkpoint", error,)
                     })?;
-                Ok(Frame::new(Message::Event(to_wire_event(&event))))
+                Ok(Frame::new(Message::Event(to_wire_event(&outcome.event))))
             }
             Command::CompleteSession {
-                request_id: _,
+                request_id,
                 session_id,
             } => {
-                let event = self
+                let outcome = self
                     .service
-                    .complete_session_event(session_id, Timestamp::now_utc())
+                    .complete_session_command(
+                        session_id,
+                        request_id,
+                        Command::CompleteSession {
+                            request_id,
+                            session_id,
+                        }
+                        .identity(),
+                        Timestamp::now_utc(),
+                    )
                     .await
                     .map_err(|error| {
                         master_err!(Service, "master could not complete a session", error,)
                     })?;
-                Ok(Frame::new(Message::Event(to_wire_event(&event))))
+                Ok(Frame::new(Message::Event(to_wire_event(&outcome.event))))
             }
             Command::Resume(request) => self.handle_resume(request).await,
         }

@@ -63,7 +63,7 @@ async fn migrations_upgrade_and_are_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, vec![1, 2]);
+    assert_eq!(versions, vec![1, 2, 3]);
     let index_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'session_events_occurred_at'",
@@ -72,6 +72,226 @@ async fn migrations_upgrade_and_are_idempotent() {
     .await
     .unwrap();
     assert_eq!(index_count, 1);
+}
+
+#[tokio::test]
+async fn retries_return_the_original_event_without_appending() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = Id::new_v4();
+    repository
+        .create_session(
+            Session::new(
+                session_id,
+                ProjectId::new_v4(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let key = session::IdempotencyKey::new(Id::new_v4(), [7; 32]);
+    let first = repository
+        .append_idempotent_event(
+            session_id,
+            key,
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(2).unwrap(),
+                event_log::EventPayload::Message {
+                    content: "hello".into(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let retry = repository
+        .append_idempotent_event(
+            session_id,
+            key,
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(99).unwrap(),
+                event_log::EventPayload::Message {
+                    content: "different retry input is ignored".into(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(!first.replayed);
+    assert!(retry.replayed);
+    assert_eq!(retry.event, first.event);
+    assert_eq!(retry.session.events().len(), 2);
+}
+
+#[tokio::test]
+async fn mismatched_request_id_reuse_is_rejected() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = Id::new_v4();
+    repository
+        .create_session(
+            Session::new(
+                session_id,
+                ProjectId::new_v4(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let request_id = Id::new_v4();
+    repository
+        .append_idempotent_event(
+            session_id,
+            session::IdempotencyKey::new(request_id, [1; 32]),
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(2).unwrap(),
+                event_log::EventPayload::Message {
+                    content: "hello".into(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let error = repository
+        .append_idempotent_event(
+            session_id,
+            session::IdempotencyKey::new(request_id, [2; 32]),
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(3).unwrap(),
+                event_log::EventPayload::Checkpoint {
+                    label: "wrong".into(),
+                },
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), crate::ErrorKind::Conflict);
+    assert_eq!(
+        repository
+            .load_session(session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .events()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn idempotency_survives_repository_reload() {
+    let path = std::env::temp_dir().join(format!("tau-idempotency-{}.sqlite", Id::new_v4()));
+    let url = format!("sqlite://{}", path.display());
+    std::fs::File::create(&path).unwrap();
+    let session_id = Id::new_v4();
+    let key = session::IdempotencyKey::new(Id::new_v4(), [3; 32]);
+    let first = {
+        let repository = SqliteSessionRepository::connect(&url).await.unwrap();
+        repository
+            .create_session(
+                Session::new(
+                    session_id,
+                    ProjectId::new_v4(),
+                    Timestamp::from_unix_timestamp(1).unwrap(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        repository
+            .append_idempotent_event(
+                session_id,
+                key,
+                session::EventInput::new(
+                    Timestamp::from_unix_timestamp(2).unwrap(),
+                    event_log::EventPayload::Message {
+                        content: "persisted".into(),
+                    },
+                ),
+            )
+            .await
+            .unwrap()
+    };
+    let retry = {
+        let repository = SqliteSessionRepository::connect(&url).await.unwrap();
+        repository
+            .append_idempotent_event(
+                session_id,
+                key,
+                session::EventInput::new(
+                    Timestamp::from_unix_timestamp(9).unwrap(),
+                    event_log::EventPayload::Message {
+                        content: "ignored".into(),
+                    },
+                ),
+            )
+            .await
+            .unwrap()
+    };
+    assert!(retry.replayed);
+    assert_eq!(retry.event, first.event);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_retries_share_one_committed_event() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = Id::new_v4();
+    repository
+        .create_session(
+            Session::new(
+                session_id,
+                ProjectId::new_v4(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let key = session::IdempotencyKey::new(Id::new_v4(), [9; 32]);
+    let first = repository.clone();
+    let second = repository.clone();
+    let (left, right) = tokio::join!(
+        first.append_idempotent_event(
+            session_id,
+            key,
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(2).unwrap(),
+                event_log::EventPayload::Message {
+                    content: "left".into(),
+                },
+            ),
+        ),
+        second.append_idempotent_event(
+            session_id,
+            key,
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(3).unwrap(),
+                event_log::EventPayload::Message {
+                    content: "right".into(),
+                },
+            ),
+        )
+    );
+    let left = left.unwrap();
+    let right = right.unwrap();
+    assert_ne!(left.replayed, right.replayed);
+    assert_eq!(left.event, right.event);
+    assert_eq!(
+        repository
+            .load_session(session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .events()
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]

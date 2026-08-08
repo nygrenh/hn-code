@@ -13,13 +13,16 @@ pub mod lifecycle;
 pub mod model;
 pub mod repository;
 
-pub use model::{Checkpoint, EventInput, Session, SessionId, SessionSnapshot, SessionStatus};
+pub use model::{
+    AppendResult, Checkpoint, CommandIdentity, EventInput, IdempotencyKey, Session, SessionId,
+    SessionSnapshot, SessionStatus,
+};
 pub use repository::SessionRepository;
 
 pub mod prelude {
     pub use crate::{
-        Checkpoint, Error, ErrorKind, EventInput, Session, SessionRepository, SessionSnapshot,
-        SessionStatus,
+        AppendResult, Checkpoint, CommandIdentity, Error, ErrorKind, EventInput, IdempotencyKey,
+        Session, SessionRepository, SessionSnapshot, SessionStatus,
     };
 }
 

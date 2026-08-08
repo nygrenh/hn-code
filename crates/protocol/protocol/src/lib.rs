@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 
 use id_base::Id;
+use integrity_base::{
+    Digest,
+    sha2::{Digest as Sha2Digest, Sha256},
+};
 use json_base::serde_json;
 use serde_base::serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
@@ -212,6 +216,101 @@ pub enum Command {
         session_id: Id,
     },
     Resume(ResumeRequest),
+}
+
+/// Stable identity of a command's effect, excluding its retry request ID.
+pub type CommandIdentity = Digest;
+
+impl Command {
+    pub fn identity(&self) -> CommandIdentity {
+        let mut bytes = Vec::with_capacity(64);
+        bytes.extend_from_slice(b"tau:command-identity:v1");
+        match self {
+            Self::AppendMessage {
+                session_id,
+                content,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"append-message");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, content);
+            }
+            Self::CreateCheckpoint {
+                session_id, label, ..
+            } => {
+                put_identity_tag(&mut bytes, b"create-checkpoint");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, label);
+            }
+            Self::CompleteSession { session_id, .. } => {
+                put_identity_tag(&mut bytes, b"complete-session");
+                put_identity_id(&mut bytes, *session_id);
+            }
+            Self::Resume(request) => {
+                put_identity_tag(&mut bytes, b"resume");
+                put_identity_id(&mut bytes, request.session_id);
+                bytes.extend_from_slice(&request.cursor.next_sequence.to_le_bytes());
+                match request.cursor.last_hash {
+                    Some(hash) => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&hash);
+                    }
+                    None => bytes.push(0),
+                }
+            }
+        }
+        Sha256::digest(bytes).into()
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn identity_excludes_request_id_but_includes_command_payload() {
+        let session_id = Id::new_v4();
+        let first = Command::AppendMessage {
+            request_id: Id::new_v4(),
+            session_id,
+            content: "same".into(),
+        };
+        let retry = Command::AppendMessage {
+            request_id: Id::new_v4(),
+            session_id,
+            content: "same".into(),
+        };
+        let different = Command::AppendMessage {
+            request_id: retry_request_id(&retry),
+            session_id,
+            content: "different".into(),
+        };
+        assert_eq!(first.identity(), retry.identity());
+        assert_ne!(first.identity(), different.identity());
+    }
+
+    fn retry_request_id(command: &Command) -> Id {
+        match command {
+            Command::AppendMessage { request_id, .. } => *request_id,
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn put_identity_tag(output: &mut Vec<u8>, tag: &[u8]) {
+    put_identity_string(
+        output,
+        std::str::from_utf8(tag).expect("static identity tag is UTF-8"),
+    );
+}
+
+fn put_identity_id(output: &mut Vec<u8>, id: Id) {
+    output.extend_from_slice(id.as_bytes());
+}
+
+fn put_identity_string(output: &mut Vec<u8>, value: &str) {
+    output.extend_from_slice(&(value.len() as u64).to_le_bytes());
+    output.extend_from_slice(value.as_bytes());
 }
 
 #[derive(

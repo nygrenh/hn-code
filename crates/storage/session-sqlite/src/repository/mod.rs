@@ -3,7 +3,8 @@ use crate::rows::{id_from_bytes, timestamp_from_columns};
 use crate::{Error, ErrorKind};
 use base::BoxFuture;
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
-use session::{EventInput, Session, SessionId, SessionRepository};
+use id_base::Id;
+use session::{AppendResult, EventInput, IdempotencyKey, Session, SessionId, SessionRepository};
 use storage_base::{SqlitePool, prelude::Row, sqlx};
 
 #[derive(Clone)]
@@ -98,6 +99,61 @@ impl SqliteSessionRepository {
         transaction.commit().await.map_err(database_error)?;
         Ok(session)
     }
+
+    pub async fn append_idempotent_event(
+        &self,
+        session_id: SessionId,
+        key: IdempotencyKey,
+        input: EventInput,
+    ) -> Result<AppendResult, Error> {
+        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let mut session = load_session_from(&mut transaction, session_id)
+            .await?
+            .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
+
+        if let Some(record) = load_idempotency(&mut transaction, session_id, key.request_id).await?
+        {
+            if record.command_identity != key.command_identity {
+                return Err(session_sqlite_err!(
+                    Conflict,
+                    "request ID was already used for a different command",
+                ));
+            }
+            let event =
+                session
+                    .events()
+                    .iter()
+                    .find(|event| event.sequence() == record.event_sequence)
+                    .cloned()
+                    .ok_or_else(|| {
+                        session_sqlite_err!(
+                            InvalidData,
+                            "idempotency record refers to a missing event",
+                        )
+                    })?;
+            transaction.rollback().await.map_err(database_error)?;
+            return Ok(AppendResult {
+                session,
+                event,
+                replayed: true,
+            });
+        }
+
+        let event = session.append(input).map_err(session_error)?;
+        insert_event(&mut transaction, &event).await?;
+        sqlx::query("UPDATE session_metadata SET status = ? WHERE singleton = 1")
+            .bind(session.status().as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(database_error)?;
+        insert_idempotency(&mut transaction, session_id, key, event.sequence()).await?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(AppendResult {
+            session,
+            event,
+            replayed: false,
+        })
+    }
 }
 
 impl SessionRepository for SqliteSessionRepository {
@@ -120,6 +176,15 @@ impl SessionRepository for SqliteSessionRepository {
         input: EventInput,
     ) -> BoxFuture<'a, Result<Session, Self::Error>> {
         Box::pin(self.append_event(session_id, input))
+    }
+
+    fn append_idempotent<'a>(
+        &'a self,
+        session_id: SessionId,
+        key: IdempotencyKey,
+        input: EventInput,
+    ) -> BoxFuture<'a, Result<AppendResult, Self::Error>> {
+        Box::pin(self.append_idempotent_event(session_id, key, input))
     }
 }
 
@@ -254,5 +319,85 @@ async fn insert_event(
     .execute(&mut **transaction)
     .await
     .map_err(database_error)?;
+    Ok(())
+}
+
+struct IdempotencyRecord {
+    command_identity: [u8; 32],
+    event_sequence: u64,
+}
+
+async fn load_idempotency(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    session_id: SessionId,
+    request_id: Id,
+) -> Result<Option<IdempotencyRecord>, Error> {
+    let Some(row) = sqlx::query(
+        "SELECT command_identity, outcome, event_sequence
+         FROM session_idempotency WHERE session_id = ? AND request_id = ?",
+    )
+    .bind(session_id.as_bytes().as_slice())
+    .bind(request_id.as_bytes().as_slice())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(database_error)?
+    else {
+        return Ok(None);
+    };
+    let outcome = row
+        .try_get::<String, _>("outcome")
+        .map_err(database_error)?;
+    if outcome != "event" {
+        return Err(session_sqlite_err!(
+            InvalidData,
+            "idempotency record has an unknown outcome",
+        ));
+    }
+    let identity = row
+        .try_get::<Vec<u8>, _>("command_identity")
+        .map_err(database_error)?;
+    let command_identity: [u8; 32] = identity
+        .try_into()
+        .map_err(|_| session_sqlite_err!(InvalidData, "command identity must contain 32 bytes"))?;
+    let event_sequence = row
+        .try_get::<i64, _>("event_sequence")
+        .map_err(database_error)?
+        .try_into()
+        .map_err(|_| session_sqlite_err!(InvalidData, "idempotency event sequence is negative"))?;
+    Ok(Some(IdempotencyRecord {
+        command_identity,
+        event_sequence,
+    }))
+}
+
+async fn insert_idempotency(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    session_id: SessionId,
+    key: IdempotencyKey,
+    event_sequence: u64,
+) -> Result<(), Error> {
+    sqlx::query(
+        "INSERT INTO session_idempotency
+         (session_id, request_id, command_identity, outcome, event_sequence)
+         VALUES (?, ?, ?, 'event', ?)",
+    )
+    .bind(session_id.as_bytes().as_slice())
+    .bind(key.request_id.as_bytes().as_slice())
+    .bind(key.command_identity.as_slice())
+    .bind(i64::try_from(event_sequence).map_err(|_| {
+        session_sqlite_err!(
+            InvalidData,
+            "idempotency event sequence exceeds SQLite range"
+        )
+    })?)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|error| {
+        session_sqlite_err!(
+            Conflict,
+            "could not persist the command idempotency record",
+            error,
+        )
+    })?;
     Ok(())
 }

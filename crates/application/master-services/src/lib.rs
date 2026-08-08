@@ -2,7 +2,7 @@
 
 use event_log::EventPayload;
 use id_base::Id;
-use session::{EventInput, Session, SessionId, SessionRepository, SessionSnapshot};
+use session::{EventInput, IdempotencyKey, Session, SessionId, SessionRepository, SessionSnapshot};
 use time_base::Timestamp;
 
 error_base::define_error!(
@@ -96,6 +96,27 @@ where
         .await
     }
 
+    pub async fn append_message_command(
+        &self,
+        session_id: SessionId,
+        request_id: Id,
+        command_identity: [u8; 32],
+        occurred_at: Timestamp,
+        content: impl Into<String>,
+    ) -> Result<CommandOutcome, Error> {
+        self.append_idempotent(
+            session_id,
+            IdempotencyKey::new(request_id, command_identity),
+            EventInput::new(
+                occurred_at,
+                EventPayload::Message {
+                    content: content.into(),
+                },
+            ),
+        )
+        .await
+    }
+
     pub async fn create_checkpoint(
         &self,
         session_id: SessionId,
@@ -132,6 +153,27 @@ where
         .await
     }
 
+    pub async fn create_checkpoint_command(
+        &self,
+        session_id: SessionId,
+        request_id: Id,
+        command_identity: [u8; 32],
+        occurred_at: Timestamp,
+        label: impl Into<String>,
+    ) -> Result<CommandOutcome, Error> {
+        self.append_idempotent(
+            session_id,
+            IdempotencyKey::new(request_id, command_identity),
+            EventInput::new(
+                occurred_at,
+                EventPayload::Checkpoint {
+                    label: label.into(),
+                },
+            ),
+        )
+        .await
+    }
+
     pub async fn complete_session(
         &self,
         session_id: SessionId,
@@ -151,6 +193,21 @@ where
     ) -> Result<event_log::LogEvent, Error> {
         self.append_event(
             session_id,
+            EventInput::new(occurred_at, EventPayload::SessionCompleted),
+        )
+        .await
+    }
+
+    pub async fn complete_session_command(
+        &self,
+        session_id: SessionId,
+        request_id: Id,
+        command_identity: [u8; 32],
+        occurred_at: Timestamp,
+    ) -> Result<CommandOutcome, Error> {
+        self.append_idempotent(
+            session_id,
+            IdempotencyKey::new(request_id, command_identity),
             EventInput::new(occurred_at, EventPayload::SessionCompleted),
         )
         .await
@@ -195,6 +252,29 @@ where
             .cloned()
             .ok_or_else(|| master_services_err!(Repository, "repository returned an empty session"))
     }
+
+    async fn append_idempotent(
+        &self,
+        session_id: SessionId,
+        key: IdempotencyKey,
+        input: EventInput,
+    ) -> Result<CommandOutcome, Error> {
+        let result = self
+            .repository
+            .append_idempotent(session_id, key, input)
+            .await
+            .map_err(repository_error)?;
+        Ok(CommandOutcome {
+            event: result.event,
+            replayed: result.replayed,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommandOutcome {
+    pub event: event_log::LogEvent,
+    pub replayed: bool,
 }
 
 fn invalid_request(error: session::Error) -> Error {
@@ -206,7 +286,7 @@ fn repository_error(error: impl std::error::Error + Send + Sync + 'static) -> Er
 }
 
 pub mod prelude {
-    pub use crate::{Error, ErrorKind, MasterService};
+    pub use crate::{CommandOutcome, Error, ErrorKind, MasterService};
 }
 
 pub mod re_exports {
@@ -217,11 +297,15 @@ pub mod re_exports {
 mod tests {
     use super::*;
     use base::BoxFuture;
+    use std::collections::HashMap;
     use std::sync::Mutex;
+
+    type StoredIdempotencyKey = (SessionId, Id);
 
     #[derive(Default)]
     struct MemoryRepository {
         session: Mutex<Option<Session>>,
+        idempotency: Mutex<HashMap<StoredIdempotencyKey, ([u8; 32], u64)>>,
     }
 
     impl SessionRepository for MemoryRepository {
@@ -262,6 +346,57 @@ mod tests {
                     .append(input)
                     .map_err(|error| std::io::Error::other(error.to_string()))?;
                 Ok(session.clone())
+            })
+        }
+
+        fn append_idempotent<'a>(
+            &'a self,
+            session_id: SessionId,
+            key: IdempotencyKey,
+            input: EventInput,
+        ) -> BoxFuture<'a, Result<session::AppendResult, Self::Error>> {
+            Box::pin(async move {
+                let mut stored = self.session.lock().unwrap();
+                let session = stored.as_mut().ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::NotFound, "session missing")
+                })?;
+                let mut idempotency = self.idempotency.lock().unwrap();
+                if let Some((identity, sequence)) = idempotency.get(&(session_id, key.request_id)) {
+                    if *identity != key.command_identity {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::AlreadyExists,
+                            "request ID was reused for a different command",
+                        ));
+                    }
+                    let event = session
+                        .events()
+                        .iter()
+                        .find(|event| event.sequence() == *sequence)
+                        .cloned()
+                        .ok_or_else(|| std::io::Error::other("idempotency event missing"))?;
+                    return Ok(session::AppendResult {
+                        session: session.clone(),
+                        event,
+                        replayed: true,
+                    });
+                }
+                let before = session.events().len();
+                session
+                    .append(input)
+                    .map_err(|error| std::io::Error::other(error.to_string()))?;
+                let event = session.events().last().cloned().unwrap();
+                if event.sequence() != (before as u64) + 1 {
+                    return Err(std::io::Error::other("unexpected event sequence"));
+                }
+                idempotency.insert(
+                    (session_id, key.request_id),
+                    (key.command_identity, event.sequence()),
+                );
+                Ok(session::AppendResult {
+                    session: session.clone(),
+                    event,
+                    replayed: false,
+                })
             })
         }
     }

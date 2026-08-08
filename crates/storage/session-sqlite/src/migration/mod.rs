@@ -19,6 +19,15 @@ pub(crate) fn migrator() -> sqlx::migrate::Migrator {
                 Cow::Borrowed(include_str!("../../migrations/0002_event_time_index.sql")),
                 false,
             ),
+            sqlx::migrate::Migration::new(
+                3,
+                Cow::Borrowed("command_idempotency"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!(
+                    "../../migrations/0003_command_idempotency.sql"
+                )),
+                false,
+            ),
         ]),
         ..sqlx::migrate::Migrator::DEFAULT
     }

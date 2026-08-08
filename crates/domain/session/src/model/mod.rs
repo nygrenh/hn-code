@@ -1,10 +1,33 @@
 use crate::{Error, ErrorKind};
 use domain::ProjectId;
-use event_log::{EventLog, EventPayload};
+use event_log::{EventLog, EventPayload, LogEvent};
 use id_base::Id;
 use time_base::Timestamp;
 
 pub type SessionId = Id;
+pub type CommandIdentity = [u8; 32];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IdempotencyKey {
+    pub request_id: Id,
+    pub command_identity: CommandIdentity,
+}
+
+impl IdempotencyKey {
+    pub const fn new(request_id: Id, command_identity: CommandIdentity) -> Self {
+        Self {
+            request_id,
+            command_identity,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AppendResult {
+    pub session: Session,
+    pub event: LogEvent,
+    pub replayed: bool,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionStatus {

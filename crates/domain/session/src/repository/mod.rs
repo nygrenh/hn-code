@@ -1,4 +1,4 @@
-use crate::{EventInput, Session, SessionId};
+use crate::{AppendResult, EventInput, IdempotencyKey, Session, SessionId};
 use base::BoxFuture;
 
 pub trait SessionRepository: Send + Sync {
@@ -16,4 +16,11 @@ pub trait SessionRepository: Send + Sync {
         session_id: SessionId,
         input: EventInput,
     ) -> BoxFuture<'a, Result<Session, Self::Error>>;
+
+    fn append_idempotent<'a>(
+        &'a self,
+        session_id: SessionId,
+        key: IdempotencyKey,
+        input: EventInput,
+    ) -> BoxFuture<'a, Result<AppendResult, Self::Error>>;
 }
