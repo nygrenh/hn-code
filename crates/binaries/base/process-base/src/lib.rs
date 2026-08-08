@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub use clap;
+pub use runtime_base;
 pub use tracing_subscriber;
 
 pub mod prelude {

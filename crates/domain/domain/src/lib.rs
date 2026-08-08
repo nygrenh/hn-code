@@ -1,9 +1,15 @@
 #![forbid(unsafe_code)]
 
-error_base::define_error!(Error, ErrorKind { Internal });
+use id_base::Id;
+
+error_base::define_error!(Error, ErrorKind { InvalidProject });
+
+pub type ProjectId = Id;
 
 pub mod prelude {
-    pub use crate::{Error, ErrorKind};
+    pub use crate::{Error, ErrorKind, ProjectId};
 }
 
-pub mod re_exports {}
+pub mod re_exports {
+    pub use id_base::Id;
+}

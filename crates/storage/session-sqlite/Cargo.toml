@@ -10,7 +10,12 @@ path = "src/lib.rs"
 [dependencies]
 base = { workspace = true }
 error-base = { workspace = true }
-observe-base = { workspace = true }
-runtime-base = { workspace = true }
+event-log = { workspace = true }
+id-base = { workspace = true }
 session = { workspace = true }
 storage-base = { workspace = true }
+time-base = { workspace = true }
+
+[dev-dependencies]
+domain = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
