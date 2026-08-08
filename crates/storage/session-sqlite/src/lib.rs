@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use base::BoxFuture;
-use event_log::{EventHash, EventPayload, LogEvent};
+use event_log::{EventHash, EventLog, EventPayload, LogEvent};
 use id_base::Id;
 use session::{EventInput, Session, SessionId, SessionRepository};
 use storage_base::{SqlitePool, prelude::Row, sqlx};
@@ -18,28 +18,29 @@ error_base::define_error!(
     }
 );
 
-const CREATE_SESSIONS: &str = "CREATE TABLE IF NOT EXISTS sessions (
-    session_id BLOB PRIMARY KEY NOT NULL,
-    project_id BLOB NOT NULL,
-    created_seconds INTEGER NOT NULL,
-    created_nanos INTEGER NOT NULL,
-    status TEXT NOT NULL
-)";
+fn migrator() -> sqlx::migrate::Migrator {
+    use std::borrow::Cow;
 
-const CREATE_EVENTS: &str = "CREATE TABLE IF NOT EXISTS session_events (
-    session_id BLOB NOT NULL,
-    sequence INTEGER NOT NULL,
-    event_id BLOB NOT NULL,
-    occurred_seconds INTEGER NOT NULL,
-    occurred_nanos INTEGER NOT NULL,
-    previous_hash BLOB,
-    event_hash BLOB NOT NULL,
-    kind TEXT NOT NULL,
-    body TEXT NOT NULL,
-    PRIMARY KEY (session_id, sequence),
-    UNIQUE (event_id),
-    FOREIGN KEY (session_id) REFERENCES sessions(session_id)
-)";
+    sqlx::migrate::Migrator {
+        migrations: Cow::Owned(vec![
+            sqlx::migrate::Migration::new(
+                1,
+                Cow::Borrowed("initial"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!("../migrations/0001_initial.sql")),
+                false,
+            ),
+            sqlx::migrate::Migration::new(
+                2,
+                Cow::Borrowed("event_time_index"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!("../migrations/0002_event_time_index.sql")),
+                false,
+            ),
+        ]),
+        ..sqlx::migrate::Migrator::DEFAULT
+    }
+}
 
 #[derive(Clone)]
 pub struct SqliteSessionRepository {
@@ -50,6 +51,14 @@ impl SqliteSessionRepository {
     pub async fn connect(database_url: &str) -> Result<Self, Error> {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    sqlx::query("PRAGMA foreign_keys = ON")
+                        .execute(connection)
+                        .await?;
+                    Ok(())
+                })
+            })
             .connect(database_url)
             .await
             .map_err(database_error)?;
@@ -67,23 +76,16 @@ impl SqliteSessionRepository {
     }
 
     pub async fn migrate(&self) -> Result<(), Error> {
-        sqlx::query(CREATE_SESSIONS)
-            .execute(&self.pool)
-            .await
-            .map_err(database_error)?;
-        sqlx::query(CREATE_EVENTS)
-            .execute(&self.pool)
-            .await
-            .map_err(database_error)?;
-        Ok(())
+        migrator().run(&self.pool).await.map_err(database_error)
     }
 
     pub async fn create_session(&self, session: Session) -> Result<(), Error> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        EventLog::from_events(session.id(), session.events().to_vec()).map_err(event_log_error)?;
         sqlx::query(
-            "INSERT INTO sessions
-             (session_id, project_id, created_seconds, created_nanos, status)
-             VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO session_metadata
+             (singleton, session_id, project_id, created_seconds, created_nanos, status)
+             VALUES (1, ?, ?, ?, ?, ?)",
         )
         .bind(session.id().as_bytes().as_slice())
         .bind(session.project_id().as_bytes().as_slice())
@@ -124,9 +126,8 @@ impl SqliteSessionRepository {
             .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
         let event = session.append(input).map_err(session_error)?;
         insert_event(&mut transaction, &event).await?;
-        sqlx::query("UPDATE sessions SET status = ? WHERE session_id = ?")
+        sqlx::query("UPDATE session_metadata SET status = ? WHERE singleton = 1")
             .bind(session.status().as_str())
-            .bind(session_id.as_bytes().as_slice())
             .execute(&mut *transaction)
             .await
             .map_err(database_error)?;
@@ -163,10 +164,9 @@ async fn load_session_from(
     session_id: SessionId,
 ) -> Result<Option<Session>, Error> {
     let Some(row) = sqlx::query(
-        "SELECT project_id, created_seconds, created_nanos, status
-         FROM sessions WHERE session_id = ?",
+        "SELECT session_id, project_id, created_seconds, created_nanos, status
+         FROM session_metadata WHERE singleton = 1",
     )
-    .bind(session_id.as_bytes().as_slice())
     .fetch_optional(&mut **transaction)
     .await
     .map_err(database_error)?
@@ -174,6 +174,16 @@ async fn load_session_from(
         return Ok(None);
     };
 
+    let stored_session_id = id_from_bytes(
+        &row.try_get::<Vec<u8>, _>("session_id")
+            .map_err(database_error)?,
+    )?;
+    if stored_session_id != session_id {
+        return Err(session_sqlite_err!(
+            Conflict,
+            "requested session does not belong to this database",
+        ));
+    }
     let project_id = id_from_bytes(
         &row.try_get::<Vec<u8>, _>("project_id")
             .map_err(database_error)?,
@@ -187,9 +197,8 @@ async fn load_session_from(
     let rows = sqlx::query(
         "SELECT sequence, event_id, occurred_seconds, occurred_nanos,
                 previous_hash, event_hash, kind, body
-         FROM session_events WHERE session_id = ? ORDER BY sequence ASC",
+         FROM session_events ORDER BY sequence ASC",
     )
-    .bind(session_id.as_bytes().as_slice())
     .fetch_all(&mut **transaction)
     .await
     .map_err(database_error)?;
@@ -253,11 +262,10 @@ async fn insert_event(
 ) -> Result<(), Error> {
     sqlx::query(
         "INSERT INTO session_events
-         (session_id, sequence, event_id, occurred_seconds, occurred_nanos,
+         (session_ref, sequence, event_id, occurred_seconds, occurred_nanos,
           previous_hash, event_hash, kind, body)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(event.session_id().as_bytes().as_slice())
     .bind(i64::try_from(event.sequence()).map_err(|_| {
         session_sqlite_err!(InvalidData, "event sequence exceeds SQLite integer range",)
     })?)
@@ -312,6 +320,20 @@ mod tests {
     use super::*;
     use domain::ProjectId;
 
+    async fn apply_first_migration(pool: &SqlitePool) {
+        let migrations = migrator();
+        let mut connection = pool.acquire().await.unwrap();
+        storage_base::sqlx::migrate::Migrate::ensure_migrations_table(&mut *connection)
+            .await
+            .unwrap();
+        storage_base::sqlx::migrate::Migrate::apply(
+            &mut *connection,
+            migrations.iter().next().unwrap(),
+        )
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn persists_and_reloads_session_with_projection() {
         let repository = SqliteSessionRepository::connect("sqlite::memory:")
@@ -335,5 +357,73 @@ mod tests {
         let loaded = repository.load_session(session_id).await.unwrap().unwrap();
         assert_eq!(loaded.snapshot(), session.snapshot());
         assert_eq!(loaded.events().last().unwrap().sequence(), 3);
+    }
+
+    #[tokio::test]
+    async fn migrations_upgrade_and_are_idempotent() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        apply_first_migration(&pool).await;
+
+        let repository = SqliteSessionRepository::from_pool(pool.clone());
+        repository.migrate().await.unwrap();
+        repository.migrate().await.unwrap();
+
+        let versions: Vec<i64> =
+            sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(versions, vec![1, 2]);
+        let index_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'index' AND name = 'session_events_occurred_at'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(index_count, 1);
+    }
+
+    #[tokio::test]
+    async fn enables_foreign_keys_and_uses_single_session_schema() {
+        let repository = SqliteSessionRepository::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(repository.pool())
+            .await
+            .unwrap();
+        assert_eq!(foreign_keys, 1);
+
+        let event_columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info('session_events')")
+                .fetch_all(repository.pool())
+                .await
+                .unwrap();
+        assert!(!event_columns.iter().any(|column| column == "session_id"));
+
+        let session = Session::new(
+            Id::new_v4(),
+            ProjectId::new_v4(),
+            Timestamp::from_unix_timestamp(10).unwrap(),
+        )
+        .unwrap();
+        repository.create_session(session.clone()).await.unwrap();
+        let delete = sqlx::query("DELETE FROM session_metadata")
+            .execute(repository.pool())
+            .await;
+        assert!(delete.is_err());
+
+        let second = Session::new(
+            Id::new_v4(),
+            ProjectId::new_v4(),
+            Timestamp::from_unix_timestamp(20).unwrap(),
+        )
+        .unwrap();
+        assert!(repository.create_session(second).await.is_err());
     }
 }
