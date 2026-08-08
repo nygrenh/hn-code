@@ -1,5 +1,5 @@
 [package]
-name = "integrity-base"
+name = "tau-integrity-base"
 version.workspace = true
 edition.workspace = true
 publish = false

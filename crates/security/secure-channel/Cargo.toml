@@ -1,5 +1,5 @@
 [package]
-name = "secure-channel"
+name = "tau-secure-channel"
 version.workspace = true
 edition.workspace = true
 publish = false

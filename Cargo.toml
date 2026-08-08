@@ -41,87 +41,130 @@ axum = { version = "0.8.3", default-features = false }
 
 [workspace.dependencies.base]
 path = "crates/foundation/base/base"
+package = "tau-base"
 [workspace.dependencies.id-base]
 path = "crates/foundation/base/id-base"
+package = "tau-id-base"
 [workspace.dependencies.time-base]
 path = "crates/foundation/base/time-base"
+package = "tau-time-base"
 [workspace.dependencies.error-base]
 path = "crates/foundation/base/error-base"
+package = "tau-error-base"
 [workspace.dependencies.observe-base]
 path = "crates/foundation/base/observe-base"
+package = "tau-observe-base"
 [workspace.dependencies.runtime-base]
 path = "crates/foundation/base/runtime-base"
+package = "tau-runtime-base"
 [workspace.dependencies.integrity-base]
 path = "crates/foundation/base/integrity-base"
+package = "tau-integrity-base"
 [workspace.dependencies.serde-base]
 path = "crates/serialization/base/serde-base"
+package = "tau-serde-base"
 [workspace.dependencies.json-base]
 path = "crates/serialization/base/json-base"
+package = "tau-json-base"
 [workspace.dependencies.crypto-base]
 path = "crates/security/base/crypto-base"
+package = "tau-crypto-base"
 [workspace.dependencies.storage-base]
 path = "crates/storage/base/storage-base"
+package = "tau-storage-base"
 [workspace.dependencies.transport-base]
 path = "crates/transport/base/transport-base"
+package = "tau-transport-base"
 [workspace.dependencies.process-base]
 path = "crates/binaries/base/process-base"
+package = "tau-process-base"
 [workspace.dependencies.domain]
 path = "crates/domain/domain"
+package = "tau-domain"
 [workspace.dependencies.event-log]
 path = "crates/domain/event-log"
+package = "tau-event-log"
 [workspace.dependencies.protocol]
 path = "crates/protocol/protocol"
+package = "tau-protocol"
 [workspace.dependencies.codec-json]
 path = "crates/protocol/codec-json"
+package = "tau-codec-json"
 [workspace.dependencies.codec-postcard]
 path = "crates/protocol/codec-postcard"
+package = "tau-codec-postcard"
 [workspace.dependencies.crypto]
 path = "crates/security/crypto"
+package = "tau-crypto"
 [workspace.dependencies.secure-channel]
 path = "crates/security/secure-channel"
+package = "tau-secure-channel"
 [workspace.dependencies.sync]
 path = "crates/sync/sync"
+package = "tau-sync"
 [workspace.dependencies.session]
 path = "crates/domain/session"
+package = "tau-session"
 [workspace.dependencies.replica]
 path = "crates/domain/replica"
+package = "tau-replica"
 [workspace.dependencies.storage]
 path = "crates/storage/storage"
+package = "tau-storage"
 [workspace.dependencies.session-sqlite]
 path = "crates/storage/session-sqlite"
+package = "tau-session-sqlite"
 [workspace.dependencies.replica-sqlite]
 path = "crates/storage/replica-sqlite"
+package = "tau-replica-sqlite"
 [workspace.dependencies.blobs]
 path = "crates/blobs/blobs"
+package = "tau-blobs"
 [workspace.dependencies.blobs-fs]
 path = "crates/blobs/blobs-fs"
+package = "tau-blobs-fs"
 [workspace.dependencies.agent]
 path = "crates/agent/agent"
+package = "tau-agent"
 [workspace.dependencies.agent-openai]
 path = "crates/agent/agent-openai"
+package = "tau-agent-openai"
 [workspace.dependencies.worktree]
 path = "crates/workspace/worktree"
+package = "tau-worktree"
 [workspace.dependencies.worktree-git]
 path = "crates/workspace/worktree-git"
+package = "tau-worktree-git"
 [workspace.dependencies.exec]
 path = "crates/execution/exec"
+package = "tau-exec"
 [workspace.dependencies.exec-local]
 path = "crates/execution/exec-local"
+package = "tau-exec-local"
 [workspace.dependencies.master-services]
 path = "crates/application/master-services"
+package = "tau-master-services"
 [workspace.dependencies.client-core]
 path = "crates/application/client-core"
+package = "tau-client-core"
 [workspace.dependencies.mobile-core]
 path = "crates/application/mobile-core"
+package = "tau-mobile-core"
 [workspace.dependencies.key-store]
 path = "crates/platform/key-store"
+package = "tau-key-store"
 [workspace.dependencies.transport-client]
 path = "crates/transport/transport-client"
+package = "tau-transport-client"
 [workspace.dependencies.transport-server]
 path = "crates/transport/transport-server"
+package = "tau-transport-server"
 [workspace.dependencies.master]
 path = "crates/binaries/master"
+package = "tau-master"
 [workspace.dependencies.cli]
 path = "crates/binaries/cli"
+package = "tau-cli"
 [workspace.dependencies.relay]
 path = "crates/binaries/relay"
+package = "tau-relay"

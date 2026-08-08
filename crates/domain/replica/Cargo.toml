@@ -1,5 +1,5 @@
 [package]
-name = "replica"
+name = "tau-replica"
 version.workspace = true
 edition.workspace = true
 publish = false

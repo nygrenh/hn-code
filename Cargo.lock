@@ -38,29 +38,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "agent"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "id-base",
- "time-base",
-]
-
-[[package]]
-name = "agent-openai"
-version = "0.1.0"
-dependencies = [
- "agent",
- "base",
- "error-base",
- "json-base",
- "observe-base",
- "reqwest",
- "runtime-base",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -149,10 +126,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "base"
-version = "0.1.0"
-
-[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -180,27 +153,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "46502ad458c9a52b69d4d4d32775c788b7a1b85e8bc9d482d92250fc0e3f8efe"
 dependencies = [
  "digest",
-]
-
-[[package]]
-name = "blobs"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "id-base",
- "integrity-base",
-]
-
-[[package]]
-name = "blobs-fs"
-version = "0.1.0"
-dependencies = [
- "base",
- "blobs",
- "error-base",
- "observe-base",
- "runtime-base",
 ]
 
 [[package]]
@@ -337,66 +289,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
-name = "cli"
-version = "0.1.0"
-dependencies = [
- "client-core",
- "codec-json",
- "id-base",
- "key-store",
- "process-base",
- "replica-sqlite",
- "transport-client",
-]
-
-[[package]]
-name = "client-core"
-version = "0.1.0"
-dependencies = [
- "base",
- "crypto",
- "error-base",
- "event-log",
- "id-base",
- "protocol",
- "replica",
- "runtime-base",
- "secure-channel",
- "sync",
- "time-base",
- "tokio",
-]
-
-[[package]]
 name = "cobs"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
  "thiserror",
-]
-
-[[package]]
-name = "codec-json"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "id-base",
- "json-base",
- "protocol",
- "serde-base",
-]
-
-[[package]]
-name = "codec-postcard"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "postcard",
- "protocol",
- "serde-base",
 ]
 
 [[package]]
@@ -452,30 +350,6 @@ name = "crossbeam-utils"
 version = "0.8.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61803da095bee82a81bb1a452ecc25d3b2f1416d1897eb86430c6159ef717c17"
-
-[[package]]
-name = "crypto"
-version = "0.1.0"
-dependencies = [
- "base",
- "crypto-base",
- "error-base",
-]
-
-[[package]]
-name = "crypto-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "chacha20poly1305",
- "ed25519-dalek",
- "getrandom 0.3.4",
- "hkdf",
- "integrity-base",
- "rand_core 0.9.5",
- "snow",
- "zeroize",
-]
 
 [[package]]
 name = "crypto-common"
@@ -571,16 +445,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "domain"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "id-base",
- "time-base",
-]
-
-[[package]]
 name = "dotenvy"
 version = "0.15.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -645,10 +509,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "error-base"
-version = "0.1.0"
-
-[[package]]
 name = "etcetera"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -667,39 +527,6 @@ checksum = "5a23add41df1562121a9393cb065eab5146a1242410f23a644851e90cfd669d2"
 dependencies = [
  "parking",
  "pin-project-lite",
-]
-
-[[package]]
-name = "event-log"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "id-base",
- "integrity-base",
- "time-base",
-]
-
-[[package]]
-name = "exec"
-version = "0.1.0"
-dependencies = [
- "agent",
- "base",
- "error-base",
- "id-base",
- "time-base",
-]
-
-[[package]]
-name = "exec-local"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "exec",
- "observe-base",
- "runtime-base",
 ]
 
 [[package]]
@@ -1123,14 +950,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "id-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "uuid",
-]
-
-[[package]]
 name = "idna"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1171,14 +990,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "integrity-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "sha2",
-]
-
-[[package]]
 name = "ipnet"
 version = "2.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1199,24 +1010,6 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "json-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "serde-base",
- "serde_json",
-]
-
-[[package]]
-name = "key-store"
-version = "0.1.0"
-dependencies = [
- "base",
- "crypto",
- "error-base",
 ]
 
 [[package]]
@@ -1291,30 +1084,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 
 [[package]]
-name = "master"
-version = "0.1.0"
-dependencies = [
- "error-base",
- "master-services",
- "process-base",
- "session-sqlite",
-]
-
-[[package]]
-name = "master-services"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "event-log",
- "id-base",
- "runtime-base",
- "session",
- "time-base",
- "tokio",
-]
-
-[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1360,16 +1129,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "mobile-core"
-version = "0.1.0"
-dependencies = [
- "base",
- "client-core",
- "codec-json",
- "error-base",
 ]
 
 [[package]]
@@ -1421,15 +1180,6 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
  "libm",
-]
-
-[[package]]
-name = "observe-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "tracing",
- "tracing-error",
 ]
 
 [[package]]
@@ -1593,28 +1343,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "process-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "clap",
- "observe-base",
- "runtime-base",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "protocol"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "id-base",
- "serde-base",
- "time-base",
 ]
 
 [[package]]
@@ -1815,45 +1543,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
-name = "relay"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base",
- "error-base",
- "observe-base",
- "runtime-base",
-]
-
-[[package]]
-name = "replica"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "event-log",
- "id-base",
- "protocol",
- "time-base",
-]
-
-[[package]]
-name = "replica-sqlite"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "event-log",
- "id-base",
- "observe-base",
- "replica",
- "runtime-base",
- "storage-base",
- "time-base",
- "tokio",
-]
-
-[[package]]
 name = "reqwest"
 version = "0.12.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1926,14 +1615,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "runtime-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "tokio",
-]
-
-[[package]]
 name = "rustc-hash"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2002,15 +1683,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
-name = "secure-channel"
-version = "0.1.0"
-dependencies = [
- "base",
- "crypto",
- "error-base",
-]
-
-[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2024,14 +1696,6 @@ checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
  "serde_derive",
-]
-
-[[package]]
-name = "serde-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "serde",
 ]
 
 [[package]]
@@ -2077,33 +1741,6 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
-]
-
-[[package]]
-name = "session"
-version = "0.1.0"
-dependencies = [
- "base",
- "domain",
- "error-base",
- "event-log",
- "id-base",
- "time-base",
-]
-
-[[package]]
-name = "session-sqlite"
-version = "0.1.0"
-dependencies = [
- "base",
- "domain",
- "error-base",
- "event-log",
- "id-base",
- "session",
- "storage-base",
- "time-base",
- "tokio",
 ]
 
 [[package]]
@@ -2415,26 +2052,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
-name = "storage"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "id-base",
- "storage-base",
- "time-base",
-]
-
-[[package]]
-name = "storage-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "runtime-base",
- "sqlx",
-]
-
-[[package]]
 name = "stringprep"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2474,16 +2091,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sync"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "id-base",
- "protocol",
-]
-
-[[package]]
 name = "sync_wrapper"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2501,6 +2108,457 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "tau-agent"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-time-base",
+]
+
+[[package]]
+name = "tau-agent-openai"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "tau-agent",
+ "tau-base",
+ "tau-error-base",
+ "tau-json-base",
+ "tau-observe-base",
+ "tau-runtime-base",
+]
+
+[[package]]
+name = "tau-base"
+version = "0.1.0"
+
+[[package]]
+name = "tau-blobs"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-integrity-base",
+]
+
+[[package]]
+name = "tau-blobs-fs"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-blobs",
+ "tau-error-base",
+ "tau-observe-base",
+ "tau-runtime-base",
+]
+
+[[package]]
+name = "tau-cli"
+version = "0.1.0"
+dependencies = [
+ "tau-client-core",
+ "tau-codec-json",
+ "tau-id-base",
+ "tau-key-store",
+ "tau-process-base",
+ "tau-replica-sqlite",
+ "tau-transport-client",
+]
+
+[[package]]
+name = "tau-client-core"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-crypto",
+ "tau-error-base",
+ "tau-event-log",
+ "tau-id-base",
+ "tau-protocol",
+ "tau-replica",
+ "tau-runtime-base",
+ "tau-secure-channel",
+ "tau-sync",
+ "tau-time-base",
+ "tokio",
+]
+
+[[package]]
+name = "tau-codec-json"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-json-base",
+ "tau-protocol",
+ "tau-serde-base",
+]
+
+[[package]]
+name = "tau-codec-postcard"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "tau-base",
+ "tau-error-base",
+ "tau-protocol",
+ "tau-serde-base",
+]
+
+[[package]]
+name = "tau-crypto"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-crypto-base",
+ "tau-error-base",
+]
+
+[[package]]
+name = "tau-crypto-base"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "hkdf",
+ "rand_core 0.9.5",
+ "snow",
+ "tau-base",
+ "tau-integrity-base",
+ "zeroize",
+]
+
+[[package]]
+name = "tau-domain"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-time-base",
+]
+
+[[package]]
+name = "tau-error-base"
+version = "0.1.0"
+
+[[package]]
+name = "tau-event-log"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-integrity-base",
+ "tau-time-base",
+]
+
+[[package]]
+name = "tau-exec"
+version = "0.1.0"
+dependencies = [
+ "tau-agent",
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-time-base",
+]
+
+[[package]]
+name = "tau-exec-local"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-exec",
+ "tau-observe-base",
+ "tau-runtime-base",
+]
+
+[[package]]
+name = "tau-id-base"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "uuid",
+]
+
+[[package]]
+name = "tau-integrity-base"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "tau-base",
+]
+
+[[package]]
+name = "tau-json-base"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tau-base",
+ "tau-serde-base",
+]
+
+[[package]]
+name = "tau-key-store"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-crypto",
+ "tau-error-base",
+]
+
+[[package]]
+name = "tau-master"
+version = "0.1.0"
+dependencies = [
+ "tau-error-base",
+ "tau-master-services",
+ "tau-process-base",
+ "tau-session-sqlite",
+]
+
+[[package]]
+name = "tau-master-services"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-event-log",
+ "tau-id-base",
+ "tau-runtime-base",
+ "tau-session",
+ "tau-time-base",
+ "tokio",
+]
+
+[[package]]
+name = "tau-mobile-core"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-client-core",
+ "tau-codec-json",
+ "tau-error-base",
+]
+
+[[package]]
+name = "tau-observe-base"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tracing",
+ "tracing-error",
+]
+
+[[package]]
+name = "tau-process-base"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "tau-base",
+ "tau-observe-base",
+ "tau-runtime-base",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "tau-protocol"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-serde-base",
+ "tau-time-base",
+]
+
+[[package]]
+name = "tau-relay"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "tau-base",
+ "tau-error-base",
+ "tau-observe-base",
+ "tau-runtime-base",
+]
+
+[[package]]
+name = "tau-replica"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-event-log",
+ "tau-id-base",
+ "tau-protocol",
+ "tau-time-base",
+]
+
+[[package]]
+name = "tau-replica-sqlite"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-event-log",
+ "tau-id-base",
+ "tau-observe-base",
+ "tau-replica",
+ "tau-runtime-base",
+ "tau-storage-base",
+ "tau-time-base",
+ "tokio",
+]
+
+[[package]]
+name = "tau-runtime-base"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tokio",
+]
+
+[[package]]
+name = "tau-secure-channel"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-crypto",
+ "tau-error-base",
+]
+
+[[package]]
+name = "tau-serde-base"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tau-base",
+]
+
+[[package]]
+name = "tau-session"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-domain",
+ "tau-error-base",
+ "tau-event-log",
+ "tau-id-base",
+ "tau-time-base",
+]
+
+[[package]]
+name = "tau-session-sqlite"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-domain",
+ "tau-error-base",
+ "tau-event-log",
+ "tau-id-base",
+ "tau-session",
+ "tau-storage-base",
+ "tau-time-base",
+ "tokio",
+]
+
+[[package]]
+name = "tau-storage"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-storage-base",
+ "tau-time-base",
+]
+
+[[package]]
+name = "tau-storage-base"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "tau-base",
+ "tau-runtime-base",
+]
+
+[[package]]
+name = "tau-sync"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-protocol",
+]
+
+[[package]]
+name = "tau-time-base"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "time",
+]
+
+[[package]]
+name = "tau-transport-base"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "tau-base",
+ "tau-runtime-base",
+ "tokio-tungstenite",
+]
+
+[[package]]
+name = "tau-transport-client"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-observe-base",
+ "tau-transport-base",
+]
+
+[[package]]
+name = "tau-transport-server"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-observe-base",
+ "tau-transport-base",
+]
+
+[[package]]
+name = "tau-worktree"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+]
+
+[[package]]
+name = "tau-worktree-git"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-observe-base",
+ "tau-runtime-base",
+ "tau-worktree",
 ]
 
 [[package]]
@@ -2544,14 +2602,6 @@ dependencies = [
  "serde_core",
  "time-core",
  "time-macros",
-]
-
-[[package]]
-name = "time-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "time",
 ]
 
 [[package]]
@@ -2755,36 +2805,6 @@ dependencies = [
  "thread_local",
  "tracing",
  "tracing-core",
-]
-
-[[package]]
-name = "transport-base"
-version = "0.1.0"
-dependencies = [
- "base",
- "bytes",
- "runtime-base",
- "tokio-tungstenite",
-]
-
-[[package]]
-name = "transport-client"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "observe-base",
- "transport-base",
-]
-
-[[package]]
-name = "transport-server"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "observe-base",
- "transport-base",
 ]
 
 [[package]]
@@ -3188,26 +3208,6 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
-
-[[package]]
-name = "worktree"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "id-base",
-]
-
-[[package]]
-name = "worktree-git"
-version = "0.1.0"
-dependencies = [
- "base",
- "error-base",
- "observe-base",
- "runtime-base",
- "worktree",
-]
 
 [[package]]
 name = "writeable"

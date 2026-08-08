@@ -1,5 +1,5 @@
 [package]
-name = "storage-base"
+name = "tau-storage-base"
 version.workspace = true
 edition.workspace = true
 publish = false

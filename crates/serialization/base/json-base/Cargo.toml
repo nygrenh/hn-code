@@ -1,5 +1,5 @@
 [package]
-name = "json-base"
+name = "tau-json-base"
 version.workspace = true
 edition.workspace = true
 publish = false

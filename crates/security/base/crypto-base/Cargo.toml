@@ -1,5 +1,5 @@
 [package]
-name = "crypto-base"
+name = "tau-crypto-base"
 version.workspace = true
 edition.workspace = true
 publish = false

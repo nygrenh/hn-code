@@ -1,5 +1,5 @@
 [package]
-name = "process-base"
+name = "tau-process-base"
 version.workspace = true
 edition.workspace = true
 publish = false

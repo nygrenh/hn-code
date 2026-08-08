@@ -1,5 +1,5 @@
 [package]
-name = "id-base"
+name = "tau-id-base"
 version.workspace = true
 edition.workspace = true
 publish = false

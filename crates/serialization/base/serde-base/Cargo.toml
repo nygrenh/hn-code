@@ -1,5 +1,5 @@
 [package]
-name = "serde-base"
+name = "tau-serde-base"
 version.workspace = true
 edition.workspace = true
 publish = false

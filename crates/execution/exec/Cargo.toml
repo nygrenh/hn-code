@@ -1,5 +1,5 @@
 [package]
-name = "exec"
+name = "tau-exec"
 version.workspace = true
 edition.workspace = true
 publish = false

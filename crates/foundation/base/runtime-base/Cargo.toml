@@ -1,5 +1,5 @@
 [package]
-name = "runtime-base"
+name = "tau-runtime-base"
 version.workspace = true
 edition.workspace = true
 publish = false

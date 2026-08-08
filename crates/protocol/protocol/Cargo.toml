@@ -1,5 +1,5 @@
 [package]
-name = "protocol"
+name = "tau-protocol"
 version.workspace = true
 edition.workspace = true
 publish = false

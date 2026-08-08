@@ -1,5 +1,5 @@
 [package]
-name = "mobile-core"
+name = "tau-mobile-core"
 version.workspace = true
 edition.workspace = true
 publish = false

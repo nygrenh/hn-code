@@ -1,5 +1,5 @@
 [package]
-name = "replica-sqlite"
+name = "tau-replica-sqlite"
 version.workspace = true
 edition.workspace = true
 publish = false

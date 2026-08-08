@@ -1,5 +1,5 @@
 [package]
-name = "client-core"
+name = "tau-client-core"
 version.workspace = true
 edition.workspace = true
 publish = false

@@ -1,5 +1,5 @@
 [package]
-name = "master-services"
+name = "tau-master-services"
 version.workspace = true
 edition.workspace = true
 publish = false

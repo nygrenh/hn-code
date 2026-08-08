@@ -1,5 +1,5 @@
 [package]
-name = "event-log"
+name = "tau-event-log"
 version.workspace = true
 edition.workspace = true
 publish = false

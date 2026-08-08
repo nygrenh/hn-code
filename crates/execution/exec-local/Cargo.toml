@@ -1,5 +1,5 @@
 [package]
-name = "exec-local"
+name = "tau-exec-local"
 version.workspace = true
 edition.workspace = true
 publish = false

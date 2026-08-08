@@ -1,5 +1,5 @@
 [package]
-name = "observe-base"
+name = "tau-observe-base"
 version.workspace = true
 edition.workspace = true
 publish = false

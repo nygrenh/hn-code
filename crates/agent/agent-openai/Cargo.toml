@@ -1,5 +1,5 @@
 [package]
-name = "agent-openai"
+name = "tau-agent-openai"
 version.workspace = true
 edition.workspace = true
 publish = false

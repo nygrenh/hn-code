@@ -1,5 +1,5 @@
 [package]
-name = "worktree"
+name = "tau-worktree"
 version.workspace = true
 edition.workspace = true
 publish = false

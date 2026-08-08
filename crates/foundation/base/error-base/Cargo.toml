@@ -1,5 +1,5 @@
 [package]
-name = "error-base"
+name = "tau-error-base"
 version.workspace = true
 edition.workspace = true
 publish = false
