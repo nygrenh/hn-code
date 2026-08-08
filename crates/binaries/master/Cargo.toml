@@ -17,6 +17,7 @@ protocol = { workspace = true }
 replica = { workspace = true }
 session-sqlite = { workspace = true }
 session = { workspace = true }
+secure-channel = { workspace = true }
 process-base = { workspace = true }
 runtime-base = { workspace = true, features = ["rt-multi-thread"] }
 transport-server = { workspace = true }

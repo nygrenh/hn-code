@@ -1,9 +1,547 @@
 #![forbid(unsafe_code)]
 
-error_base::define_error!(Error, ErrorKind, secure_channel_err { Internal });
+use std::sync::Arc;
 
-pub mod prelude {
-    pub use crate::{Error, ErrorKind};
+use crypto::{NOISE_PROTOCOL, NoiseKeyPair};
+
+const FRAME_VERSION: u8 = 1;
+const HANDSHAKE_TAG: &[u8; 4] = b"TAUH";
+const DATA_TAG: &[u8; 4] = b"TAUD";
+const SEQUENCE_SIZE: usize = std::mem::size_of::<u64>();
+const NOISE_TAG_SIZE: usize = 16;
+const MAX_NOISE_MESSAGE: usize = 65_535;
+pub const MAX_PLAINTEXT_SIZE: usize = MAX_NOISE_MESSAGE - NOISE_TAG_SIZE - SEQUENCE_SIZE;
+
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    secure_channel_err {
+        InvalidConfiguration,
+        InvalidHandshakeFrame,
+        Handshake,
+        Authentication,
+        NotReady,
+        Encrypt,
+        Decrypt,
+        InvalidDataFrame,
+        Replay,
+        OutOfOrder,
+        SequenceExhausted,
+        Closed
+    }
+);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HandshakeRole {
+    Client,
+    Server,
 }
 
-pub mod re_exports {}
+/// Endpoint authentication hook. The current development compositions leave
+/// this unset, which provides encryption but does not authenticate the peer's
+/// long-term identity. Pairing and key persistence will supply this hook later.
+pub trait PeerAuthenticator: Send + Sync {
+    fn authenticate(
+        &self,
+        role: HandshakeRole,
+        remote_static_key: &[u8],
+        handshake_hash: &[u8],
+    ) -> Result<(), Error>;
+}
+
+pub type Authenticator = Arc<dyn PeerAuthenticator>;
+
+#[derive(Clone)]
+pub struct ClientConfig {
+    pub static_key: NoiseKeyPair,
+    pub expected_server_static_key: Option<Vec<u8>>,
+    pub prologue: Vec<u8>,
+    pub authenticator: Option<Authenticator>,
+}
+
+impl ClientConfig {
+    pub fn development() -> Result<Self, Error> {
+        Ok(Self {
+            static_key: crypto::generate_noise_keypair().map_err(crypto_error)?,
+            expected_server_static_key: None,
+            prologue: Vec::new(),
+            authenticator: None,
+        })
+    }
+
+    pub fn expected_server_static_key(mut self, key: Vec<u8>) -> Result<Self, Error> {
+        validate_static_key(&key)?;
+        self.expected_server_static_key = Some(key);
+        Ok(self)
+    }
+
+    pub fn authenticator(mut self, authenticator: Authenticator) -> Self {
+        self.authenticator = Some(authenticator);
+        self
+    }
+
+    pub fn prologue(mut self, prologue: Vec<u8>) -> Self {
+        self.prologue = prologue;
+        self
+    }
+}
+
+#[derive(Clone)]
+pub struct ServerConfig {
+    pub static_key: NoiseKeyPair,
+    pub prologue: Vec<u8>,
+    pub authenticator: Option<Authenticator>,
+}
+
+impl ServerConfig {
+    pub fn development() -> Result<Self, Error> {
+        Ok(Self {
+            static_key: crypto::generate_noise_keypair().map_err(crypto_error)?,
+            prologue: Vec::new(),
+            authenticator: None,
+        })
+    }
+
+    pub fn authenticator(mut self, authenticator: Authenticator) -> Self {
+        self.authenticator = Some(authenticator);
+        self
+    }
+
+    pub fn prologue(mut self, prologue: Vec<u8>) -> Self {
+        self.prologue = prologue;
+        self
+    }
+}
+
+pub struct ClientHandshake {
+    state: crypto::snow::HandshakeState,
+    config: ClientConfig,
+    started: bool,
+}
+
+impl ClientHandshake {
+    pub fn new(config: ClientConfig) -> Result<Self, Error> {
+        let state = build_state(&config.static_key, &config.prologue, true, None)?;
+        Ok(Self {
+            state,
+            config,
+            started: false,
+        })
+    }
+
+    /// Produces the first Noise XX handshake frame.
+    pub fn start(&mut self) -> Result<Vec<u8>, Error> {
+        if self.started {
+            return Err(secure_channel_err!(
+                InvalidHandshakeFrame,
+                "handshake already started"
+            ));
+        }
+        self.started = true;
+        write_handshake(&mut self.state, &[])
+    }
+
+    /// Consumes the server handshake frame. The returned frame is the final
+    /// client handshake message and must be sent before `finish`.
+    pub fn receive(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+        if !self.started {
+            return Err(secure_channel_err!(
+                InvalidHandshakeFrame,
+                "handshake has not started"
+            ));
+        }
+        let payload = decode_handshake(frame)?;
+        let mut plaintext = vec![0; MAX_NOISE_MESSAGE];
+        self.state
+            .read_message(payload, &mut plaintext)
+            .map_err(|error| {
+                secure_channel_err!(Handshake, "Noise handshake read failed", error,)
+            })?;
+        if self.state.is_handshake_finished() {
+            return Err(secure_channel_err!(
+                InvalidHandshakeFrame,
+                "unexpected final handshake frame"
+            ));
+        }
+        write_handshake(&mut self.state, &[]).map(Some)
+    }
+
+    pub fn finish(self) -> Result<SecureChannel, Error> {
+        finish_state(
+            self.state,
+            HandshakeRole::Client,
+            self.config.expected_server_static_key.as_deref(),
+            self.config.authenticator.as_ref(),
+        )
+    }
+}
+
+pub struct ServerHandshake {
+    state: crypto::snow::HandshakeState,
+    config: ServerConfig,
+}
+
+impl ServerHandshake {
+    pub fn new(config: ServerConfig) -> Result<Self, Error> {
+        let state = build_state(&config.static_key, &config.prologue, false, None)?;
+        Ok(Self { state, config })
+    }
+
+    /// Consumes a client handshake frame. The first call returns the server
+    /// response; the second call consumes the client's final message and
+    /// returns `None`.
+    pub fn receive(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+        let payload = decode_handshake(frame)?;
+        let mut plaintext = vec![0; MAX_NOISE_MESSAGE];
+        self.state
+            .read_message(payload, &mut plaintext)
+            .map_err(|error| {
+                secure_channel_err!(Handshake, "Noise handshake read failed", error,)
+            })?;
+        if self.state.is_handshake_finished() {
+            return Ok(None);
+        }
+        write_handshake(&mut self.state, &[]).map(Some)
+    }
+
+    pub fn finish(self) -> Result<SecureChannel, Error> {
+        finish_state(
+            self.state,
+            HandshakeRole::Server,
+            None,
+            self.config.authenticator.as_ref(),
+        )
+    }
+}
+
+pub struct SecureChannel {
+    state: crypto::snow::TransportState,
+    role: HandshakeRole,
+    next_send_sequence: u64,
+    next_receive_sequence: u64,
+    closed: bool,
+}
+
+impl SecureChannel {
+    pub fn role(&self) -> HandshakeRole {
+        self.role
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+        if self.closed {
+            return Err(secure_channel_err!(Closed, "secure channel is closed"));
+        }
+        if plaintext.len() > MAX_PLAINTEXT_SIZE {
+            return Err(secure_channel_err!(
+                Encrypt,
+                "plaintext exceeds secure-channel limit"
+            ));
+        }
+        let sequence = self.next_send_sequence;
+        self.next_send_sequence = sequence
+            .checked_add(1)
+            .ok_or_else(|| secure_channel_err!(SequenceExhausted, "outbound sequence exhausted"))?;
+        let mut input = Vec::with_capacity(SEQUENCE_SIZE + plaintext.len());
+        input.extend_from_slice(&sequence.to_be_bytes());
+        input.extend_from_slice(plaintext);
+        let mut encrypted = vec![0; input.len() + NOISE_TAG_SIZE];
+        let length = match self.state.write_message(&input, &mut encrypted) {
+            Ok(length) => length,
+            Err(error) => {
+                self.closed = true;
+                return Err(secure_channel_err!(
+                    Encrypt,
+                    "secure-channel encryption failed",
+                    error,
+                ));
+            }
+        };
+        encrypted.truncate(length);
+        let mut frame = Vec::with_capacity(DATA_TAG.len() + encrypted.len());
+        frame.extend_from_slice(DATA_TAG);
+        frame.extend_from_slice(&encrypted);
+        Ok(frame)
+    }
+
+    pub fn decrypt(&mut self, frame: &[u8]) -> Result<Vec<u8>, Error> {
+        if self.closed {
+            return Err(secure_channel_err!(Closed, "secure channel is closed"));
+        }
+        let ciphertext = match frame.strip_prefix(DATA_TAG) {
+            Some(ciphertext) if ciphertext.len() >= NOISE_TAG_SIZE + SEQUENCE_SIZE => ciphertext,
+            _ => {
+                self.closed = true;
+                return Err(secure_channel_err!(
+                    InvalidDataFrame,
+                    "invalid secure-channel frame"
+                ));
+            }
+        };
+        let mut plaintext = vec![0; MAX_NOISE_MESSAGE];
+        let length = match self.state.read_message(ciphertext, &mut plaintext) {
+            Ok(length) => length,
+            Err(error) => {
+                self.closed = true;
+                return Err(secure_channel_err!(
+                    Decrypt,
+                    "secure-channel decryption failed",
+                    error,
+                ));
+            }
+        };
+        if length < SEQUENCE_SIZE {
+            self.closed = true;
+            return Err(secure_channel_err!(
+                InvalidDataFrame,
+                "secure-channel payload has no sequence"
+            ));
+        }
+        let sequence = u64::from_be_bytes(
+            plaintext[..SEQUENCE_SIZE]
+                .try_into()
+                .expect("sequence slice length is checked"),
+        );
+        let expected = self.next_receive_sequence;
+        if sequence < expected {
+            self.closed = true;
+            return Err(secure_channel_err!(
+                Replay,
+                "secure-channel frame was replayed"
+            ));
+        }
+        if sequence > expected {
+            self.closed = true;
+            return Err(secure_channel_err!(
+                OutOfOrder,
+                "secure-channel frame arrived out of order"
+            ));
+        }
+        self.next_receive_sequence = expected
+            .checked_add(1)
+            .ok_or_else(|| secure_channel_err!(SequenceExhausted, "inbound sequence exhausted"))?;
+        Ok(plaintext[SEQUENCE_SIZE..length].to_vec())
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+}
+
+fn build_state(
+    keypair: &NoiseKeyPair,
+    prologue: &[u8],
+    initiator: bool,
+    remote_static_key: Option<&[u8]>,
+) -> Result<crypto::snow::HandshakeState, Error> {
+    validate_static_key(keypair.private_key())?;
+    validate_static_key(keypair.public_key())?;
+    let params = NOISE_PROTOCOL.parse().map_err(|error| {
+        secure_channel_err!(InvalidConfiguration, "invalid Noise protocol", error,)
+    })?;
+    let mut builder = crypto::snow::Builder::new(params)
+        .local_private_key(keypair.private_key())
+        .prologue(prologue);
+    if let Some(remote_static_key) = remote_static_key {
+        validate_static_key(remote_static_key)?;
+        builder = builder.remote_public_key(remote_static_key);
+    }
+    let state = if initiator {
+        builder.build_initiator().map_err(|error| {
+            secure_channel_err!(
+                InvalidConfiguration,
+                "failed to build Noise initiator",
+                error,
+            )
+        })?
+    } else {
+        builder.build_responder().map_err(|error| {
+            secure_channel_err!(
+                InvalidConfiguration,
+                "failed to build Noise responder",
+                error,
+            )
+        })?
+    };
+    Ok(state)
+}
+
+fn write_handshake(
+    state: &mut crypto::snow::HandshakeState,
+    payload: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let mut message = vec![0; MAX_NOISE_MESSAGE];
+    let length = state
+        .write_message(payload, &mut message[5..])
+        .map_err(|error| secure_channel_err!(Handshake, "Noise handshake write failed", error,))?;
+    let mut frame = Vec::with_capacity(5 + length);
+    frame.extend_from_slice(HANDSHAKE_TAG);
+    frame.push(FRAME_VERSION);
+    frame.extend_from_slice(&message[5..5 + length]);
+    Ok(frame)
+}
+
+fn decode_handshake(frame: &[u8]) -> Result<&[u8], Error> {
+    if frame.len() < 5 || &frame[..4] != HANDSHAKE_TAG || frame[4] != FRAME_VERSION {
+        return Err(secure_channel_err!(
+            InvalidHandshakeFrame,
+            "invalid secure-channel handshake frame"
+        ));
+    }
+    Ok(&frame[5..])
+}
+
+fn finish_state(
+    state: crypto::snow::HandshakeState,
+    role: HandshakeRole,
+    expected_remote_static_key: Option<&[u8]>,
+    authenticator: Option<&Authenticator>,
+) -> Result<SecureChannel, Error> {
+    if !state.is_handshake_finished() {
+        return Err(secure_channel_err!(
+            NotReady,
+            "Noise handshake is not complete"
+        ));
+    }
+    let remote_static_key = state.get_remote_static().ok_or_else(|| {
+        secure_channel_err!(
+            Authentication,
+            "Noise handshake did not establish peer identity"
+        )
+    })?;
+    if let Some(expected) = expected_remote_static_key
+        && expected != remote_static_key
+    {
+        return Err(secure_channel_err!(
+            Authentication,
+            "peer static key did not match expectation"
+        ));
+    }
+    if let Some(authenticator) = authenticator {
+        authenticator.authenticate(role, remote_static_key, state.get_handshake_hash())?;
+    }
+    let state = state.into_transport_mode().map_err(|error| {
+        secure_channel_err!(Handshake, "failed to enter Noise transport mode", error,)
+    })?;
+    Ok(SecureChannel {
+        state,
+        role,
+        next_send_sequence: 0,
+        next_receive_sequence: 0,
+        closed: false,
+    })
+}
+
+fn validate_static_key(key: &[u8]) -> Result<(), Error> {
+    if key.len() != 32 {
+        return Err(secure_channel_err!(
+            InvalidConfiguration,
+            "Noise static keys must contain 32 bytes",
+        ));
+    }
+    Ok(())
+}
+
+fn crypto_error(error: crypto::Error) -> Error {
+    secure_channel_err!(
+        InvalidConfiguration,
+        "failed to create Noise configuration",
+        error,
+    )
+}
+
+pub mod prelude {
+    pub use crate::{
+        Authenticator, ClientConfig, ClientHandshake, Error, ErrorKind, HandshakeRole,
+        MAX_PLAINTEXT_SIZE, PeerAuthenticator, SecureChannel, ServerConfig, ServerHandshake,
+    };
+}
+
+pub mod re_exports {
+    pub use crypto::NoiseKeyPair;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn channels() -> (SecureChannel, SecureChannel) {
+        let server_config = ServerConfig::development().unwrap();
+        let client_config = ClientConfig::development().unwrap();
+        let mut client_handshake = ClientHandshake::new(client_config).unwrap();
+        let mut server_handshake = ServerHandshake::new(server_config).unwrap();
+        let first = client_handshake.start().unwrap();
+        let second = server_handshake.receive(&first).unwrap().unwrap();
+        let third = client_handshake.receive(&second).unwrap().unwrap();
+        assert!(server_handshake.receive(&third).unwrap().is_none());
+        (
+            client_handshake.finish().unwrap(),
+            server_handshake.finish().unwrap(),
+        )
+    }
+
+    #[test]
+    fn encrypted_payload_round_trips_without_exposing_plaintext() {
+        let (mut client, mut server) = channels();
+        let plaintext = b"protocol bytes";
+        let encrypted = client.encrypt(plaintext).unwrap();
+        assert_ne!(encrypted, plaintext);
+        assert_eq!(server.decrypt(&encrypted).unwrap(), plaintext);
+    }
+
+    #[test]
+    fn expected_server_identity_is_checked_after_noise_handshake() {
+        let server_config = ServerConfig::development().unwrap();
+        let expected = server_config.static_key.public_key().to_vec();
+        let client_config = ClientConfig::development()
+            .unwrap()
+            .expected_server_static_key(expected)
+            .unwrap();
+        let mut client_handshake = ClientHandshake::new(client_config).unwrap();
+        let mut server_handshake = ServerHandshake::new(server_config).unwrap();
+        let first = client_handshake.start().unwrap();
+        let second = server_handshake.receive(&first).unwrap().unwrap();
+        let third = client_handshake.receive(&second).unwrap().unwrap();
+        assert!(server_handshake.receive(&third).unwrap().is_none());
+        assert!(client_handshake.finish().is_ok());
+        assert!(server_handshake.finish().is_ok());
+    }
+
+    #[test]
+    fn tampering_replay_and_order_errors_are_rejected() {
+        let (mut client, mut server) = channels();
+        let first = client.encrypt(b"first").unwrap();
+        let mut tampered = first.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert_eq!(
+            server.decrypt(&tampered).unwrap_err().kind(),
+            ErrorKind::Decrypt
+        );
+
+        let (mut client, mut server) = channels();
+        // Simulate a valid Noise frame whose application sequence skips zero.
+        // Noise itself also rejects a skipped transport nonce, so this checks
+        // the explicit Tau sequence guard independently.
+        client.next_send_sequence = 1;
+        let second = client.encrypt(b"second").unwrap();
+        assert_eq!(
+            server.decrypt(&second).unwrap_err().kind(),
+            ErrorKind::OutOfOrder
+        );
+
+        let (mut client, mut server) = channels();
+        let first = client.encrypt(b"first").unwrap();
+        assert_eq!(server.decrypt(&first).unwrap(), b"first");
+        // A fresh authenticated frame with an old application sequence is a
+        // replay even though its Noise transport nonce is new.
+        client.next_send_sequence = 0;
+        let replay = client.encrypt(b"replay").unwrap();
+        assert_eq!(
+            server.decrypt(&replay).unwrap_err().kind(),
+            ErrorKind::Replay
+        );
+    }
+}

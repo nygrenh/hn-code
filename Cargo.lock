@@ -2171,6 +2171,7 @@ dependencies = [
  "tau-protocol",
  "tau-replica-sqlite",
  "tau-runtime-base",
+ "tau-secure-channel",
  "tau-transport-client",
 ]
 
@@ -2336,6 +2337,7 @@ dependencies = [
  "tau-replica",
  "tau-replica-sqlite",
  "tau-runtime-base",
+ "tau-secure-channel",
  "tau-session",
  "tau-session-sqlite",
  "tau-time-base",

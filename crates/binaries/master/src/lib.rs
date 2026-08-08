@@ -4,6 +4,7 @@ use codec_json::JsonCodec;
 use master_services::MasterService;
 use protocol::{Command, Cursor, Frame, Message, ResumeRequest, SyncResponse};
 use replica::to_wire_event;
+use secure_channel::{ServerConfig, ServerHandshake};
 use session::SessionRepository;
 use session_sqlite::SqliteSessionRepository;
 use time_base::Timestamp;
@@ -17,7 +18,8 @@ error_base::define_error!(
         Transport,
         Codec,
         Service,
-        Protocol
+        Protocol,
+        SecureChannel
     }
 );
 
@@ -84,14 +86,67 @@ where
     }
 
     async fn serve_connection(&self, mut connection: ServerConnection) -> Result<(), Error> {
+        let config = ServerConfig::development().map_err(|error| {
+            master_err!(SecureChannel, "failed to configure secure channel", error,)
+        })?;
+        let mut handshake = ServerHandshake::new(config).map_err(|error| {
+            master_err!(SecureChannel, "failed to initialize secure channel", error,)
+        })?;
+        let first = connection
+            .recv()
+            .await
+            .map_err(|error| master_err!(Transport, "master failed to receive handshake", error,))?
+            .ok_or_else(|| master_err!(SecureChannel, "client closed during handshake"))?;
+        let response = handshake
+            .receive(&first)
+            .map_err(
+                |error| master_err!(SecureChannel, "master rejected client handshake", error,),
+            )?
+            .ok_or_else(|| master_err!(SecureChannel, "client sent an incomplete handshake"))?;
+        connection
+            .send(response.into())
+            .await
+            .map_err(|error| master_err!(Transport, "master failed to send handshake", error,))?;
+        let final_frame = connection
+            .recv()
+            .await
+            .map_err(|error| {
+                master_err!(Transport, "master failed to receive final handshake", error,)
+            })?
+            .ok_or_else(|| master_err!(SecureChannel, "client closed during handshake"))?;
+        if handshake
+            .receive(&final_frame)
+            .map_err(|error| master_err!(SecureChannel, "master rejected final handshake", error,))?
+            .is_some()
+        {
+            return Err(master_err!(
+                SecureChannel,
+                "server handshake did not finish"
+            ));
+        }
+        let mut channel = handshake.finish().map_err(|error| {
+            master_err!(
+                SecureChannel,
+                "master could not establish secure channel",
+                error,
+            )
+        })?;
+
         while let Some(bytes) = connection
             .recv()
             .await
             .map_err(|error| master_err!(Transport, "master failed to receive a frame", error,))?
         {
+            let plaintext = channel.decrypt(&bytes).map_err(|error| {
+                master_err!(
+                    SecureChannel,
+                    "master received invalid encrypted frame",
+                    error,
+                )
+            })?;
             let frame: Frame = self
                 .codec
-                .decode_frame(&bytes)
+                .decode_frame(&plaintext)
                 .map_err(|error| master_err!(Codec, "master received invalid JSON", error,))?;
             let response = self.handle(frame).await;
             let response = match response {
@@ -101,10 +156,13 @@ where
                     message: error.to_string(),
                 }),
             };
-            let bytes = self
+            let plaintext = self
                 .codec
                 .encode(&response)
                 .map_err(|error| master_err!(Codec, "master failed to encode response", error,))?;
+            let bytes = channel.encrypt(&plaintext).map_err(|error| {
+                master_err!(SecureChannel, "master failed to encrypt response", error,)
+            })?;
             connection.send(bytes.into()).await.map_err(|error| {
                 master_err!(Transport, "master failed to send a response", error,)
             })?;
@@ -260,6 +318,7 @@ mod tests {
     use id_base::Id;
     use replica_sqlite::SqliteReplicaStore;
     use runtime_base::tokio;
+    use secure_channel::{ClientConfig, ClientHandshake};
     use transport_client::ClientTransport;
 
     #[tokio::test]
@@ -284,15 +343,33 @@ mod tests {
         let mut transport = ClientTransport::connect(&format!("ws://{address}"))
             .await
             .unwrap();
+        let mut handshake = ClientHandshake::new(ClientConfig::development().unwrap()).unwrap();
+        transport
+            .send(handshake.start().unwrap().into())
+            .await
+            .unwrap();
+        let handshake_response = transport.recv().await.unwrap().unwrap();
+        let final_handshake = handshake.receive(&handshake_response).unwrap().unwrap();
+        transport.send(final_handshake.into()).await.unwrap();
+        let mut channel = handshake.finish().unwrap();
         let codec = JsonCodec::default();
 
         let resume = client.resume_frame(Id::new_v4());
         transport
-            .send(codec.encode(&resume).unwrap().into())
+            .send(
+                channel
+                    .encrypt(&codec.encode(&resume).unwrap())
+                    .unwrap()
+                    .into(),
+            )
             .await
             .unwrap();
         let sync = codec
-            .decode_frame(&transport.recv().await.unwrap().unwrap())
+            .decode_frame(
+                &channel
+                    .decrypt(&transport.recv().await.unwrap().unwrap())
+                    .unwrap(),
+            )
             .unwrap();
         let Message::Sync(sync) = sync.message else {
             panic!("expected sync response");
@@ -301,11 +378,20 @@ mod tests {
 
         let command = client.append_message_command(Id::new_v4(), "hello");
         transport
-            .send(codec.encode(&command).unwrap().into())
+            .send(
+                channel
+                    .encrypt(&codec.encode(&command).unwrap())
+                    .unwrap()
+                    .into(),
+            )
             .await
             .unwrap();
         let event = codec
-            .decode_frame(&transport.recv().await.unwrap().unwrap())
+            .decode_frame(
+                &channel
+                    .decrypt(&transport.recv().await.unwrap().unwrap())
+                    .unwrap(),
+            )
             .unwrap();
         let Message::Event(event) = event.message else {
             panic!("expected event response");

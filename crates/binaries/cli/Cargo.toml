@@ -12,6 +12,7 @@ replica-sqlite = { workspace = true }
 key-store = { workspace = true }
 transport-client = { workspace = true }
 codec-json = { workspace = true }
+secure-channel = { workspace = true }
 process-base = { workspace = true }
 protocol = { workspace = true }
 runtime-base = { workspace = true, features = ["rt-multi-thread"] }
