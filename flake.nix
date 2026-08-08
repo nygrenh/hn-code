@@ -56,6 +56,17 @@
 
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
+          # hk-nix gives builtin steps an isolated PATH containing only the
+          # overridden package. Include the native compiler used by Cargo's
+          # default linker in the Clippy step's package.
+          cargoClippyPackage = pkgs.buildEnv {
+            name = "tau-cargo-clippy";
+            paths = [
+              rustToolchain
+              pkgs.stdenv.cc
+            ];
+          };
+
           # The manual Tau convention checker uses a Nix-provided Python environment so
           # hk-nix and CI never need to install Python packages at hook time.
           conventionPython = pkgs.python3.withPackages (pythonPackages: [
@@ -160,8 +171,9 @@
           # Expensive validation via `hk check --all` or `nix flake check`; not a Git hook.
           qualitySteps = {
             "cargo-clippy".builtin = hk.cargo_clippy.override {
-              package = rustToolchain;
+              package = cargoClippyPackage;
             };
+            "cargo-clippy".env.CC = "cc";
 
             deadnix.builtin = hk.deadnix.override {
               package = pkgs.deadnix;
@@ -190,6 +202,8 @@
 
             # Native build dependencies.
             pkgs.clang
+            # Cargo invokes the platform's conventional `cc` linker name.
+            pkgs.stdenv.cc
             pkgs.cmake
             pkgs.openssl
             pkgs.pkg-config
