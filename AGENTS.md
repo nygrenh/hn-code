@@ -10,6 +10,7 @@
 ## Project workflow
 
 - Delegate implementation and fix tasks to subagents in isolated git worktrees whenever practical. The main agent integrates the changes and runs final verification.
+- Temporary audits, design proposals, subagent reports, and similar working documents belong under `.local/`; `.local/` is gitignored and must not be committed. Keep documents in the repository root only when they are intentional, permanent project documentation.
 
 ## Modules and files
 
