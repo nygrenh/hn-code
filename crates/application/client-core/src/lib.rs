@@ -33,8 +33,8 @@ impl<S: ReplicaStore> Client<S> {
         let replica = Replica::load(&store, session_id)
             .await
             .map_err(replica_error)?;
-        let sync =
-            SyncState::from_history(session_id, replica.history_cursor()).map_err(sync_error)?;
+        let sync = SyncState::from_history(session_id, replica.events().iter().cloned())
+            .map_err(sync_error)?;
         Ok(Self {
             session_id,
             store,

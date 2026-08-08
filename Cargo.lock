@@ -2184,8 +2184,10 @@ version = "0.1.0"
 dependencies = [
  "tau-base",
  "tau-error-base",
+ "tau-event-log",
  "tau-id-base",
  "tau-protocol",
+ "tau-time-base",
 ]
 
 [[package]]

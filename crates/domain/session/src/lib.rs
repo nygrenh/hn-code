@@ -30,8 +30,12 @@ impl SessionStatus {
             Self::Completed => "completed",
         }
     }
+}
 
-    pub fn from_str(value: &str) -> Result<Self, Error> {
+impl std::str::FromStr for SessionStatus {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "active" => Ok(Self::Active),
             "completed" => Ok(Self::Completed),
@@ -326,5 +330,46 @@ mod tests {
 
         let error = session.append_message(timestamp(3), "nope").unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidLifecycle);
+    }
+
+    #[test]
+    fn replay_rejects_events_after_completion() {
+        let session_id = Id::new_v4();
+        let project_id = Id::new_v4();
+        let mut source = EventLog::new(session_id);
+        source
+            .append(Id::new_v4(), timestamp(1), EventPayload::SessionStarted)
+            .unwrap();
+        let completed = source
+            .append(Id::new_v4(), timestamp(2), EventPayload::SessionCompleted)
+            .unwrap();
+        let mut late = LogEvent::from_storage(
+            session_id,
+            3,
+            Id::new_v4(),
+            timestamp(3),
+            Some(completed.hash()),
+            event_log::EventHash::ZERO,
+            EventPayload::Message {
+                content: "late".into(),
+            },
+        );
+        late = LogEvent::from_storage(
+            late.session_id(),
+            late.sequence(),
+            late.event_id(),
+            late.occurred_at(),
+            late.previous_hash(),
+            late.canonical_hash(),
+            late.payload().clone(),
+        );
+        let error = Session::from_events(
+            session_id,
+            project_id,
+            timestamp(1),
+            vec![source.events()[0].clone(), completed, late],
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidEventLog);
     }
 }

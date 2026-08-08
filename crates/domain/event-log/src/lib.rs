@@ -12,11 +12,15 @@ error_base::define_error!(
     ErrorKind,
     event_log_err {
         InvalidEvent,
+        InvalidLifecycle,
         SequenceBreak,
         HashBreak,
-        InvalidPayload
+        InvalidPayload,
+        SequenceOverflow
     }
 );
+
+const CANONICAL_DOMAIN: &[u8] = b"tau:event-log:v1";
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct EventHash(Digest);
@@ -121,7 +125,7 @@ impl LogEvent {
     }
 
     pub fn verify(&self) -> Result<(), Error> {
-        if self.hash != self.expected_hash() {
+        if self.hash != self.canonical_hash() {
             return Err(event_log_err!(
                 HashBreak,
                 format!("event {} has an invalid hash", self.sequence),
@@ -130,13 +134,14 @@ impl LogEvent {
         Ok(())
     }
 
-    fn expected_hash(&self) -> EventHash {
+    pub fn canonical_hash(&self) -> EventHash {
         EventHash(hash_bytes(&self.canonical_bytes()))
     }
 
     fn canonical_bytes(&self) -> Vec<u8> {
         let mut output = Vec::with_capacity(128);
-        output.push(1);
+        put_bytes(&mut output, CANONICAL_DOMAIN);
+        output.extend_from_slice(self.session_id.as_bytes());
         output.extend_from_slice(&self.sequence.to_le_bytes());
         output.extend_from_slice(self.event_id.as_bytes());
         output.extend_from_slice(&self.occurred_at.unix_timestamp().to_le_bytes());
@@ -211,7 +216,10 @@ impl EventLog {
         occurred_at: Timestamp,
         payload: EventPayload,
     ) -> Result<LogEvent, Error> {
-        let sequence = self.events.len() as u64 + 1;
+        let sequence = u64::try_from(self.events.len())
+            .ok()
+            .and_then(|length| length.checked_add(1))
+            .ok_or_else(|| event_log_err!(SequenceOverflow, "event sequence overflowed"))?;
         let event = LogEvent {
             session_id: self.session_id,
             sequence,
@@ -222,9 +230,12 @@ impl EventLog {
             payload,
         };
         let event = LogEvent {
-            hash: event.expected_hash(),
+            hash: event.canonical_hash(),
             ..event
         };
+        let mut events = self.events.clone();
+        events.push(event.clone());
+        Self::from_events(self.session_id, events)?;
         self.events.push(event.clone());
         Ok(event)
     }
@@ -232,10 +243,25 @@ impl EventLog {
     /// Appends an event received from another replica after validating the
     /// complete chain. Returns `false` when the exact event is already present.
     pub fn append_verified(&mut self, event: LogEvent) -> Result<bool, Error> {
-        if event.sequence as usize <= self.events.len() {
+        event.verify()?;
+        if event.session_id != self.session_id {
+            return Err(event_log_err!(
+                SequenceBreak,
+                "event belongs to another session",
+            ));
+        }
+        if event.sequence == 0 {
+            return Err(event_log_err!(
+                SequenceBreak,
+                "event sequence must be positive"
+            ));
+        }
+        if let Ok(sequence) = usize::try_from(event.sequence)
+            && sequence <= self.events.len()
+        {
             let existing = self
                 .events
-                .get(event.sequence.saturating_sub(1) as usize)
+                .get(sequence - 1)
                 .ok_or_else(|| event_log_err!(SequenceBreak, "event sequence is invalid"))?;
             if existing == &event {
                 return Ok(false);
@@ -254,7 +280,14 @@ impl EventLog {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
+        if self.events.is_empty() {
+            return Err(event_log_err!(
+                InvalidLifecycle,
+                "a session log must begin with session-started",
+            ));
+        }
         let mut previous_hash = None;
+        let mut completed = false;
         for (index, event) in self.events.iter().enumerate() {
             let expected_sequence = index as u64 + 1;
             if event.session_id != self.session_id || event.sequence != expected_sequence {
@@ -270,6 +303,41 @@ impl EventLog {
                 ));
             }
             event.verify()?;
+            match event.payload() {
+                EventPayload::SessionStarted if expected_sequence != 1 => {
+                    return Err(event_log_err!(
+                        InvalidLifecycle,
+                        "session-started must be the first event",
+                    ));
+                }
+                EventPayload::SessionStarted if index == 0 => {}
+                EventPayload::SessionStarted => {
+                    return Err(event_log_err!(
+                        InvalidLifecycle,
+                        "a session can only be started once",
+                    ));
+                }
+                EventPayload::SessionCompleted if completed => {
+                    return Err(event_log_err!(
+                        InvalidLifecycle,
+                        "a session can only be completed once",
+                    ));
+                }
+                _ if index == 0 => {
+                    return Err(event_log_err!(
+                        InvalidLifecycle,
+                        "a session log must begin with session-started",
+                    ));
+                }
+                _ if completed => {
+                    return Err(event_log_err!(
+                        InvalidLifecycle,
+                        "event follows session completion",
+                    ));
+                }
+                EventPayload::SessionCompleted => completed = true,
+                _ => {}
+            }
             previous_hash = Some(event.hash);
         }
         Ok(())
@@ -338,5 +406,72 @@ mod tests {
 
         let error = EventLog::from_events(session_id, events).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::HashBreak);
+    }
+
+    #[test]
+    fn canonical_hash_is_session_bound() {
+        let session_id =
+            Id::from_slice(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]).unwrap();
+        let event_id = Id::from_slice(&[
+            16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+        ])
+        .unwrap();
+        let mut log = EventLog::new(session_id);
+        let event = log
+            .append(
+                event_id,
+                Timestamp::from_unix_timestamp(42)
+                    .unwrap()
+                    .replace_nanosecond(7)
+                    .unwrap(),
+                EventPayload::SessionStarted,
+            )
+            .unwrap();
+
+        assert_eq!(
+            event.hash().as_bytes(),
+            &[
+                142, 238, 195, 73, 252, 46, 162, 116, 91, 20, 40, 112, 11, 143, 137, 96, 98, 194,
+                118, 238, 19, 218, 221, 79, 42, 128, 90, 181, 144, 79, 195, 123,
+            ]
+        );
+
+        let other_session = Id::from_slice(&[32; 16]).unwrap();
+        let copied = LogEvent::from_storage(
+            other_session,
+            event.sequence(),
+            event.event_id(),
+            event.occurred_at(),
+            event.previous_hash(),
+            event.hash(),
+            event.payload().clone(),
+        );
+        assert_eq!(copied.verify().unwrap_err().kind(), ErrorKind::HashBreak);
+    }
+
+    #[test]
+    fn rejects_invalid_lifecycle_history() {
+        let session_id = Id::new_v4();
+        let mut log = EventLog::new(session_id);
+        let started = log
+            .append(Id::new_v4(), timestamp(), EventPayload::SessionStarted)
+            .unwrap();
+        let completed = log
+            .append(Id::new_v4(), timestamp(), EventPayload::SessionCompleted)
+            .unwrap();
+        let mut duplicate = LogEvent {
+            session_id,
+            sequence: 3,
+            event_id: Id::new_v4(),
+            occurred_at: timestamp(),
+            previous_hash: Some(completed.hash()),
+            hash: EventHash::ZERO,
+            payload: EventPayload::SessionCompleted,
+        };
+        duplicate.hash = duplicate.canonical_hash();
+
+        let error =
+            EventLog::from_events(session_id, vec![started, completed, duplicate]).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidLifecycle);
     }
 }

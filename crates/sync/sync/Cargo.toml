@@ -12,3 +12,7 @@ base = { workspace = true }
 error-base = { workspace = true }
 id-base = { workspace = true }
 protocol = { workspace = true }
+event-log = { workspace = true }
+
+[dev-dependencies]
+time-base = { workspace = true }
