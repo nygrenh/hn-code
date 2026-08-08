@@ -56,6 +56,13 @@
 
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
+          # The manual Tau convention checker uses a Nix-provided Python environment so
+          # hk-nix and CI never need to install Python packages at hook time.
+          conventionPython = pkgs.python3.withPackages (pythonPackages: [
+            pythonPackages.tree-sitter
+            pythonPackages.tree-sitter-rust
+          ]);
+
           # Language-specific formatters. Oxfmt's glob excludes TOML, which Taplo owns.
           formatterSteps = {
             "cargo-fmt" = {
@@ -199,6 +206,9 @@
             pkgs.nil
             pkgs.sccache
 
+            # Python and Tree-sitter for the manual `tau-conventions` hk group.
+            conventionPython
+
             # Formatters for editors and direct invocation.
             pkgs.nixfmt
             pkgs.oxfmt
@@ -288,6 +298,18 @@
                 fix = true;
                 stash = "none";
                 steps = formatterSteps // textCleanupSteps;
+              };
+
+              # Manual-only structural checks. Run with:
+              # `hk run tau-conventions --all --check`.
+              "tau-conventions" = {
+                fix = false;
+                stash = "none";
+                steps = {
+                  "check-conventions" = {
+                    check = "${conventionPython}/bin/python3 ${./scripts/check_conventions.py} {{files}}";
+                  };
+                };
               };
             };
           };
