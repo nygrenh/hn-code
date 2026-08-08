@@ -68,12 +68,12 @@ async fn migrations_upgrade_and_are_idempotent() {
     repository.migrate().await.unwrap();
 
     let versions: Vec<i64> =
-        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+        sqlx::query_scalar!("SELECT version FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await
             .unwrap();
     assert_eq!(versions, vec![1, 2, 3]);
-    let index_count: i64 = sqlx::query_scalar(
+    let index_count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'session_events_occurred_at'",
     )
@@ -308,18 +308,21 @@ async fn enables_foreign_keys_and_uses_single_session_schema() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await
         .unwrap();
-    let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+    let foreign_keys: i64 = sqlx::query_scalar!("PRAGMA foreign_keys")
         .fetch_one(repository.pool())
         .await
+        .unwrap()
         .unwrap();
     assert_eq!(foreign_keys, 1);
 
-    let event_columns: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pragma_table_info('session_events')")
-            .fetch_all(repository.pool())
-            .await
-            .unwrap();
-    assert!(!event_columns.iter().any(|column| column == "session_id"));
+    let event_schema: String = sqlx::query_scalar!(
+        "SELECT sql as \"sql!: String\" FROM sqlite_master
+         WHERE type = 'table' AND name = 'session_events'"
+    )
+    .fetch_one(repository.pool())
+    .await
+    .unwrap();
+    assert!(!event_schema.contains("session_id"));
 
     let session = Session::new(
         Id::new_v4(),
@@ -328,7 +331,7 @@ async fn enables_foreign_keys_and_uses_single_session_schema() {
     )
     .unwrap();
     repository.create_session(session.clone()).await.unwrap();
-    let delete = sqlx::query("DELETE FROM session_metadata")
+    let delete = sqlx::query!("DELETE FROM session_metadata")
         .execute(repository.pool())
         .await;
     assert!(delete.is_err());

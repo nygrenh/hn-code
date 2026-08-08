@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO session_idempotency\n         (session_id, request_id, command_identity, outcome, event_sequence)\n         VALUES (?, ?, ?, 'event', ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "5ad6a71e9a0a482cfa3cb279deac989e73124f901912b8a568afbcecf8448ad8"
+}

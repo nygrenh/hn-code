@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM session_metadata",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "e63b3b691e69f93bc1e23c9cc1f0bbd2d20552b18f6ed013e70e085335c10499"
+}

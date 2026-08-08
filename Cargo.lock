@@ -2549,6 +2549,7 @@ dependencies = [
 name = "tau-session-sqlite"
 version = "0.1.0"
 dependencies = [
+ "sqlx",
  "tau-base",
  "tau-domain",
  "tau-error-base",

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT sql as \"sql!: String\" FROM sqlite_master\n         WHERE type = 'table' AND name = 'session_events'",
+  "describe": {
+    "columns": [
+      {
+        "name": "sql!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "9f894bd486a3c5627ee2a9296179b2781cf996f6b85b0d2abc42e302f47f121b"
+}

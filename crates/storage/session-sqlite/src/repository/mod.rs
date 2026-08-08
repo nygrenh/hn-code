@@ -5,7 +5,7 @@ use base::BoxFuture;
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
 use id_base::Id;
 use session::{AppendResult, EventInput, IdempotencyKey, Session, SessionId, SessionRepository};
-use storage_base::{SqlitePool, prelude::Row, sqlx};
+use storage_base::{SqlitePool, sqlx};
 
 #[derive(Clone)]
 pub struct SqliteSessionRepository {
@@ -18,7 +18,7 @@ impl SqliteSessionRepository {
             .max_connections(1)
             .after_connect(|connection, _| {
                 Box::pin(async move {
-                    sqlx::query("PRAGMA foreign_keys = ON")
+                    sqlx::query!("PRAGMA foreign_keys = ON")
                         .execute(connection)
                         .await?;
                     Ok(())
@@ -47,16 +47,22 @@ impl SqliteSessionRepository {
     pub async fn create_session(&self, session: Session) -> Result<(), Error> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         EventLog::from_events(session.id(), session.events().to_vec()).map_err(event_log_error)?;
-        sqlx::query(
+        let session_id = session.id().as_bytes().to_vec();
+        let project_id = session.project_id().as_bytes().to_vec();
+        let created_at = session.created_at();
+        let created_seconds = created_at.unix_timestamp();
+        let created_nanos = i64::from(created_at.nanosecond());
+        let status = session.status().as_str().to_owned();
+        sqlx::query!(
             "INSERT INTO session_metadata
              (singleton, session_id, project_id, created_seconds, created_nanos, status)
              VALUES (1, ?, ?, ?, ?, ?)",
+            session_id,
+            project_id,
+            created_seconds,
+            created_nanos,
+            status,
         )
-        .bind(session.id().as_bytes().as_slice())
-        .bind(session.project_id().as_bytes().as_slice())
-        .bind(session.created_at().unix_timestamp())
-        .bind(i64::from(session.created_at().nanosecond()))
-        .bind(session.status().as_str())
         .execute(&mut *transaction)
         .await
         .map_err(|error| {
@@ -91,11 +97,14 @@ impl SqliteSessionRepository {
             .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
         let event = session.append(input).map_err(session_error)?;
         insert_event(&mut transaction, &event).await?;
-        sqlx::query("UPDATE session_metadata SET status = ? WHERE singleton = 1")
-            .bind(session.status().as_str())
-            .execute(&mut *transaction)
-            .await
-            .map_err(database_error)?;
+        let status = session.status().as_str().to_owned();
+        sqlx::query!(
+            "UPDATE session_metadata SET status = ? WHERE singleton = 1",
+            status
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(database_error)?;
         transaction.commit().await.map_err(database_error)?;
         Ok(session)
     }
@@ -141,11 +150,14 @@ impl SqliteSessionRepository {
 
         let event = session.append(input).map_err(session_error)?;
         insert_event(&mut transaction, &event).await?;
-        sqlx::query("UPDATE session_metadata SET status = ? WHERE singleton = 1")
-            .bind(session.status().as_str())
-            .execute(&mut *transaction)
-            .await
-            .map_err(database_error)?;
+        let status = session.status().as_str().to_owned();
+        sqlx::query!(
+            "UPDATE session_metadata SET status = ? WHERE singleton = 1",
+            status
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(database_error)?;
         insert_idempotency(&mut transaction, session_id, key, event.sequence()).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(AppendResult {
@@ -203,9 +215,9 @@ async fn load_session_from(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     session_id: SessionId,
 ) -> Result<Option<Session>, Error> {
-    let Some(row) = sqlx::query(
+    let Some(row) = sqlx::query!(
         "SELECT session_id, project_id, created_seconds, created_nanos, status
-         FROM session_metadata WHERE singleton = 1",
+         FROM session_metadata WHERE singleton = 1"
     )
     .fetch_optional(&mut **transaction)
     .await
@@ -214,27 +226,18 @@ async fn load_session_from(
         return Ok(None);
     };
 
-    let stored_session_id = id_from_bytes(
-        &row.try_get::<Vec<u8>, _>("session_id")
-            .map_err(database_error)?,
-    )?;
+    let stored_session_id = id_from_bytes(&row.session_id)?;
     if stored_session_id != session_id {
         return Err(session_sqlite_err!(
             Conflict,
             "requested session does not belong to this database",
         ));
     }
-    let project_id = id_from_bytes(
-        &row.try_get::<Vec<u8>, _>("project_id")
-            .map_err(database_error)?,
-    )?;
-    let created_at = timestamp_from_columns(
-        row.try_get("created_seconds").map_err(database_error)?,
-        row.try_get("created_nanos").map_err(database_error)?,
-    )?;
-    let stored_status = row.try_get::<String, _>("status").map_err(database_error)?;
+    let project_id = id_from_bytes(&row.project_id)?;
+    let created_at = timestamp_from_columns(row.created_seconds, row.created_nanos)?;
+    let stored_status = row.status;
 
-    let rows = sqlx::query(
+    let rows = sqlx::query!(
         "SELECT sequence, event_id, occurred_seconds, occurred_nanos,
                 previous_hash, event_hash, kind, body
          FROM session_events ORDER BY sequence ASC",
@@ -246,34 +249,18 @@ async fn load_session_from(
     let mut events = Vec::with_capacity(rows.len());
     for row in rows {
         let sequence = row
-            .try_get::<i64, _>("sequence")
-            .map_err(database_error)?
+            .sequence
             .try_into()
             .map_err(|_| session_sqlite_err!(InvalidData, "event sequence is negative"))?;
-        let event_id = id_from_bytes(
-            &row.try_get::<Vec<u8>, _>("event_id")
-                .map_err(database_error)?,
-        )?;
-        let occurred_at = timestamp_from_columns(
-            row.try_get("occurred_seconds").map_err(database_error)?,
-            row.try_get("occurred_nanos").map_err(database_error)?,
-        )?;
+        let event_id = id_from_bytes(&row.event_id)?;
+        let occurred_at = timestamp_from_columns(row.occurred_seconds, row.occurred_nanos)?;
         let previous_hash = row
-            .try_get::<Option<Vec<u8>>, _>("previous_hash")
-            .map_err(database_error)?
+            .previous_hash
             .map(|bytes| EventHash::from_bytes(&bytes))
             .transpose()
             .map_err(event_log_error)?;
-        let hash = EventHash::from_bytes(
-            &row.try_get::<Vec<u8>, _>("event_hash")
-                .map_err(database_error)?,
-        )
-        .map_err(event_log_error)?;
-        let payload = EventPayload::from_storage(
-            &row.try_get::<String, _>("kind").map_err(database_error)?,
-            row.try_get("body").map_err(database_error)?,
-        )
-        .map_err(event_log_error)?;
+        let hash = EventHash::from_bytes(&row.event_hash).map_err(event_log_error)?;
+        let payload = EventPayload::from_storage(&row.kind, row.body).map_err(event_log_error)?;
         events.push(LogEvent::from_storage(
             session_id,
             sequence,
@@ -300,22 +287,30 @@ async fn insert_event(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     event: &LogEvent,
 ) -> Result<(), Error> {
-    sqlx::query(
+    let sequence = i64::try_from(event.sequence()).map_err(|_| {
+        session_sqlite_err!(InvalidData, "event sequence exceeds SQLite integer range",)
+    })?;
+    let event_id = event.event_id().as_bytes().to_vec();
+    let occurred_seconds = event.occurred_at().unix_timestamp();
+    let occurred_nanos = i64::from(event.occurred_at().nanosecond());
+    let previous_hash = event.previous_hash().map(|hash| hash.as_bytes().to_vec());
+    let event_hash = event.hash().as_bytes().to_vec();
+    let kind = event.payload().kind().to_owned();
+    let body = event.payload().body().to_owned();
+    sqlx::query!(
         "INSERT INTO session_events
          (session_ref, sequence, event_id, occurred_seconds, occurred_nanos,
           previous_hash, event_hash, kind, body)
          VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+        sequence,
+        event_id,
+        occurred_seconds,
+        occurred_nanos,
+        previous_hash,
+        event_hash,
+        kind,
+        body,
     )
-    .bind(i64::try_from(event.sequence()).map_err(|_| {
-        session_sqlite_err!(InvalidData, "event sequence exceeds SQLite integer range",)
-    })?)
-    .bind(event.event_id().as_bytes().as_slice())
-    .bind(event.occurred_at().unix_timestamp())
-    .bind(i64::from(event.occurred_at().nanosecond()))
-    .bind(event.previous_hash().map(|hash| hash.as_bytes().to_vec()))
-    .bind(event.hash().as_bytes().to_vec())
-    .bind(event.payload().kind())
-    .bind(event.payload().body())
     .execute(&mut **transaction)
     .await
     .map_err(database_error)?;
@@ -332,36 +327,33 @@ async fn load_idempotency(
     session_id: SessionId,
     request_id: Id,
 ) -> Result<Option<IdempotencyRecord>, Error> {
-    let Some(row) = sqlx::query(
+    let session_id = session_id.as_bytes().to_vec();
+    let request_id = request_id.as_bytes().to_vec();
+    let Some(row) = sqlx::query!(
         "SELECT command_identity, outcome, event_sequence
          FROM session_idempotency WHERE session_id = ? AND request_id = ?",
+        session_id,
+        request_id,
     )
-    .bind(session_id.as_bytes().as_slice())
-    .bind(request_id.as_bytes().as_slice())
     .fetch_optional(&mut **transaction)
     .await
     .map_err(database_error)?
     else {
         return Ok(None);
     };
-    let outcome = row
-        .try_get::<String, _>("outcome")
-        .map_err(database_error)?;
+    let outcome = row.outcome;
     if outcome != "event" {
         return Err(session_sqlite_err!(
             InvalidData,
             "idempotency record has an unknown outcome",
         ));
     }
-    let identity = row
-        .try_get::<Vec<u8>, _>("command_identity")
-        .map_err(database_error)?;
+    let identity = row.command_identity;
     let command_identity: [u8; 32] = identity
         .try_into()
         .map_err(|_| session_sqlite_err!(InvalidData, "command identity must contain 32 bytes"))?;
     let event_sequence = row
-        .try_get::<i64, _>("event_sequence")
-        .map_err(database_error)?
+        .event_sequence
         .try_into()
         .map_err(|_| session_sqlite_err!(InvalidData, "idempotency event sequence is negative"))?;
     Ok(Some(IdempotencyRecord {
@@ -376,20 +368,24 @@ async fn insert_idempotency(
     key: IdempotencyKey,
     event_sequence: u64,
 ) -> Result<(), Error> {
-    sqlx::query(
-        "INSERT INTO session_idempotency
-         (session_id, request_id, command_identity, outcome, event_sequence)
-         VALUES (?, ?, ?, 'event', ?)",
-    )
-    .bind(session_id.as_bytes().as_slice())
-    .bind(key.request_id.as_bytes().as_slice())
-    .bind(key.command_identity.as_slice())
-    .bind(i64::try_from(event_sequence).map_err(|_| {
+    let session_id = session_id.as_bytes().to_vec();
+    let request_id = key.request_id.as_bytes().to_vec();
+    let command_identity = key.command_identity.to_vec();
+    let event_sequence = i64::try_from(event_sequence).map_err(|_| {
         session_sqlite_err!(
             InvalidData,
             "idempotency event sequence exceeds SQLite range"
         )
-    })?)
+    })?;
+    sqlx::query!(
+        "INSERT INTO session_idempotency
+         (session_id, request_id, command_identity, outcome, event_sequence)
+         VALUES (?, ?, ?, 'event', ?)",
+        session_id,
+        request_id,
+        command_identity,
+        event_sequence,
+    )
     .execute(&mut **transaction)
     .await
     .map_err(|error| {
