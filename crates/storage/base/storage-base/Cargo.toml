@@ -10,4 +10,10 @@ path = "src/lib.rs"
 [dependencies]
 base = { workspace = true }
 runtime-base = { workspace = true }
-sqlx = { workspace = true, features = ["sqlite", "runtime-tokio", "migrate", "macros", "derive"] }
+sqlx = { workspace = true, features = [
+  "sqlite",
+  "runtime-tokio",
+  "migrate",
+  "macros",
+  "derive",
+] }

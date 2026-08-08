@@ -12,9 +12,7 @@
     "parameters": {
       "Right": 0
     },
-    "nullable": [
-      false
-    ]
+    "nullable": [false]
   },
   "hash": "5c2fd779b8fbfa636b51347bd27f124b4d638c3d16cb8e4a74105418e21b77c6"
 }

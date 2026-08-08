@@ -22,11 +22,7 @@
     "parameters": {
       "Right": 2
     },
-    "nullable": [
-      false,
-      false,
-      false
-    ]
+    "nullable": [false, false, false]
   },
   "hash": "c2769c4944d5085ecf3c18ed3066ded24d3c1047b858ffc5ff675babb437e274"
 }
