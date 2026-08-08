@@ -23,9 +23,9 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 
-from tree_sitter import Language, Parser, Query, QueryCursor
+from tree_sitter import Language, Node, Parser, Query, QueryCursor
 import tree_sitter_rust
 
 
@@ -63,13 +63,14 @@ def _parser() -> Parser:
     return Parser(RUST_LANGUAGE)
 
 
-def _node_text(node, source: bytes) -> str:
+def _node_text(node: Node, source: bytes) -> str:
     return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
 
-def _first_identifier(node) -> str | None:
+def _first_identifier(node: Node) -> str | None:
     if node.type == "identifier":
-        return node.text.decode("utf-8", errors="replace")
+        text = node.text
+        return None if text is None else text.decode("utf-8", errors="replace")
     for child in node.children:
         identifier = _first_identifier(child)
         if identifier is not None:
@@ -77,11 +78,11 @@ def _first_identifier(node) -> str | None:
     return None
 
 
-def _local_error_types(root, source: bytes) -> frozenset[str]:
+def _local_error_types(root: Node, source: bytes) -> frozenset[str]:
     """Return error type names declared by this crate's error macro."""
 
     names: set[str] = set()
-    stack = [root]
+    stack: list[Node] = [root]
     while stack:
         node = stack.pop()
         if node.type == "macro_invocation":
@@ -99,7 +100,7 @@ def _local_error_types(root, source: bytes) -> frozenset[str]:
     return frozenset(names)
 
 
-def _callee_parts(function, source: bytes) -> tuple[str, str] | None:
+def _callee_parts(function: Node, source: bytes) -> tuple[str, str] | None:
     """Return ``(type_path, constructor)`` for a scoped call target."""
 
     if function.type != "scoped_identifier":
@@ -203,7 +204,7 @@ def selected_paths(root: Path, paths: Iterable[str], scan_all: bool) -> list[Pat
     return sorted(result)
 
 
-def parse_args(argv: list[str]) -> argparse.Namespace:
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", help="Rust files selected by hk")
     parser.add_argument(

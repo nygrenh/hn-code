@@ -59,6 +59,7 @@
           # The manual Tau convention checker uses a Nix-provided Python environment so
           # hk-nix and CI never need to install Python packages at hook time.
           conventionPython = pkgs.python3.withPackages (pythonPackages: [
+            pythonPackages.mypy
             pythonPackages.tree-sitter
             pythonPackages.tree-sitter-rust
           ]);
@@ -308,6 +309,10 @@
                 steps = {
                   "check-conventions" = {
                     check = "${conventionPython}/bin/python3 ${./scripts/check_conventions.py} {{files}}";
+                  };
+
+                  "check-conventions-types" = {
+                    check = "cd {{root}} && MYPYPATH=${./scripts} ${conventionPython}/bin/mypy --strict ${./scripts/check_conventions.py} ${./scripts/test_check_conventions.py}";
                   };
                 };
               };
