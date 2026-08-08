@@ -127,6 +127,17 @@ where
     )
 }
 
+/// Generates the public error type, machine-readable kind, and module-local
+/// constructor macro used by Tau crates.
+///
+/// This is an internal cross-crate generator, exported only so workspace
+/// crates can invoke it from their crate roots. Invoke it at module scope:
+/// the expansion emits items and a constructor macro in the invoking module.
+/// The generated error and kind are intentionally public within that crate;
+/// the constructor macro is local to the invoking module. This is not a
+/// general-purpose user-facing item macro and does not accept item
+/// attributes or caller-selected visibility.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! define_error {
     (
@@ -258,7 +269,7 @@ macro_rules! define_error {
 
         impl ::std::fmt::Display for $error {
             fn fmt(&self, formatter: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-                write!(formatter, "{:?}: {}", self.kind, self.message)
+                formatter.write_str(&self.message)
             }
         }
 
@@ -389,9 +400,11 @@ mod tests {
     fn generated_macro_supports_all_variant_shapes() {
         let unit = test_err!(Internal, "unit");
         assert_eq!(unit.kind(), TestKind::Internal);
+        assert_eq!(unit.to_string(), "unit");
 
         let tuple = test_err!(WithReason("reason".to_owned()), "tuple");
         assert_eq!(tuple.kind(), TestKind::WithReason("reason".to_owned()));
+        assert_eq!(tuple.to_string(), "tuple");
 
         let tuple_with_source = test_err!(
             WithReason("reason".to_owned()),
@@ -437,9 +450,25 @@ mod tests {
         let error = test_err!(Internal, "outer", source);
 
         assert_eq!(error.message(), "outer");
+        assert_eq!(error.to_string(), "outer");
+        assert!(!error.to_string().contains("Internal"));
         assert_eq!(error.source().expect("source").to_string(), "disk failed");
         assert_eq!(error.location().expect("location").file(), file!());
         assert!(error.location().expect("location").line() > 0);
+    }
+
+    #[test]
+    fn generated_error_keeps_machine_kind_and_thread_safe_context() {
+        fn assert_send_sync<T: Send + Sync>() {}
+
+        assert_send_sync::<TestError>();
+        assert_send_sync::<TestKind>();
+        assert_send_sync::<ErrorContext>();
+
+        let error = test_err!(WithField { field: "name" }, "safe message");
+        assert_eq!(error.kind(), TestKind::WithField { field: "name" });
+        assert_eq!(error.message(), "safe message");
+        assert_eq!(error.to_string(), "safe message");
     }
 
     #[test]
@@ -466,10 +495,7 @@ mod tests {
                 field: "translated"
             }
         );
-        assert_eq!(
-            translated.source().expect("source").to_string(),
-            "Internal: inner"
-        );
+        assert_eq!(translated.source().expect("source").to_string(), "inner");
         assert!(translated.context().span().is_some());
         assert_eq!(translated.location().expect("location").file(), file!());
     }

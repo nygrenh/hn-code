@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 error_base::define_error!(
     Error,
     ErrorKind,
@@ -39,13 +42,36 @@ impl Drop for NoiseKeyPair {
 }
 
 impl NoiseKeyPair {
-    pub fn new(private: Vec<u8>, public: Vec<u8>) -> Result<Self, Error> {
+    pub fn new(mut private: Vec<u8>, public: Vec<u8>) -> Result<Self, Error> {
         if private.len() != 32 || public.len() != 32 {
+            use crypto_base::zeroize::Zeroize;
+
+            private.zeroize();
             return Err(crypto_err!(
                 InvalidConfiguration,
                 "Noise static keys must contain 32-byte private and public keys",
             ));
         }
+
+        let derived_public = match derive_public_key(&private) {
+            Ok(public) => public,
+            Err(error) => {
+                use crypto_base::zeroize::Zeroize;
+
+                private.zeroize();
+                return Err(error);
+            }
+        };
+        if derived_public != public {
+            use crypto_base::zeroize::Zeroize;
+
+            private.zeroize();
+            return Err(crypto_err!(
+                InvalidConfiguration,
+                "Noise static public key does not match the private key",
+            ));
+        }
+
         Ok(Self { private, public })
     }
 
@@ -56,6 +82,28 @@ impl NoiseKeyPair {
     pub fn public_key(&self) -> &[u8] {
         &self.public
     }
+}
+
+fn derive_public_key(private: &[u8]) -> Result<Vec<u8>, Error> {
+    use crypto_base::snow::resolvers::{CryptoResolver, DefaultResolver};
+
+    let params: crypto_base::snow::params::NoiseParams =
+        NOISE_PROTOCOL.parse().map_err(|error| {
+            crypto_err!(
+                InvalidConfiguration,
+                "invalid built-in Noise protocol",
+                error,
+            )
+        })?;
+    let resolver = DefaultResolver;
+    let mut dh = resolver.resolve_dh(&params.dh).ok_or_else(|| {
+        crypto_err!(
+            InvalidConfiguration,
+            "built-in Noise protocol has no key agreement implementation",
+        )
+    })?;
+    dh.set(private);
+    Ok(dh.pubkey().to_vec())
 }
 
 pub fn generate_noise_keypair() -> Result<NoiseKeyPair, Error> {
