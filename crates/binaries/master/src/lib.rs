@@ -248,7 +248,7 @@ mod tests {
         let store = SqliteReplicaStore::connect("sqlite::memory:")
             .await
             .unwrap();
-        let verification_store = store.clone();
+        let verification_store = SqliteReplicaStore::from_pool(store.pool().clone());
         let mut client = client_core::Client::load(store, session_id).await.unwrap();
         let mut transport = ClientTransport::connect(&format!("ws://{address}"))
             .await
