@@ -72,6 +72,13 @@ impl<S: ReplicaStore> Client<S> {
         Frame::new(Message::Resume(self.sync.resume(request_id)))
     }
 
+    pub fn pair_frame(&self, request_id: Id, code: impl Into<String>) -> Frame {
+        Frame::new(Message::Command(Command::Pair {
+            request_id,
+            code: code.into(),
+        }))
+    }
+
     pub fn append_message_command(&self, request_id: Id, content: impl Into<String>) -> Frame {
         Frame::new(Message::Command(Command::AppendMessage {
             request_id,

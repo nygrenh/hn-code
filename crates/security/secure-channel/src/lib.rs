@@ -37,9 +37,20 @@ pub enum HandshakeRole {
     Server,
 }
 
+/// The authenticated Noise static key for the peer on an established channel.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PeerIdentity(Vec<u8>);
+
+impl PeerIdentity {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// Endpoint authentication hook. The current development compositions leave
 /// this unset, which provides encryption but does not authenticate the peer's
-/// long-term identity. Pairing and key persistence will supply this hook later.
+/// long-term identity. Persistent compositions should pin the returned peer
+/// identity or provide this hook from their trust store.
 pub trait PeerAuthenticator: Send + Sync {
     fn authenticate(
         &self,
@@ -89,6 +100,7 @@ impl ClientConfig {
 #[derive(Clone)]
 pub struct ServerConfig {
     pub static_key: NoiseKeyPair,
+    pub expected_client_static_key: Option<Vec<u8>>,
     pub prologue: Vec<u8>,
     pub authenticator: Option<Authenticator>,
 }
@@ -97,9 +109,16 @@ impl ServerConfig {
     pub fn development() -> Result<Self, Error> {
         Ok(Self {
             static_key: crypto::generate_noise_keypair().map_err(crypto_error)?,
+            expected_client_static_key: None,
             prologue: Vec::new(),
             authenticator: None,
         })
+    }
+
+    pub fn expected_client_static_key(mut self, key: Vec<u8>) -> Result<Self, Error> {
+        validate_static_key(&key)?;
+        self.expected_client_static_key = Some(key);
+        Ok(self)
     }
 
     pub fn authenticator(mut self, authenticator: Authenticator) -> Self {
@@ -208,7 +227,7 @@ impl ServerHandshake {
         finish_state(
             self.state,
             HandshakeRole::Server,
-            None,
+            self.config.expected_client_static_key.as_deref(),
             self.config.authenticator.as_ref(),
         )
     }
@@ -217,6 +236,7 @@ impl ServerHandshake {
 pub struct SecureChannel {
     state: crypto::snow::TransportState,
     role: HandshakeRole,
+    peer_identity: PeerIdentity,
     next_send_sequence: u64,
     next_receive_sequence: u64,
     closed: bool,
@@ -225,6 +245,10 @@ pub struct SecureChannel {
 impl SecureChannel {
     pub fn role(&self) -> HandshakeRole {
         self.role
+    }
+
+    pub fn peer_identity(&self) -> &PeerIdentity {
+        &self.peer_identity
     }
 
     pub fn is_closed(&self) -> bool {
@@ -420,6 +444,7 @@ fn finish_state(
             "peer static key did not match expectation"
         ));
     }
+    let peer_identity = PeerIdentity(remote_static_key.to_vec());
     if let Some(authenticator) = authenticator {
         authenticator.authenticate(role, remote_static_key, state.get_handshake_hash())?;
     }
@@ -429,6 +454,7 @@ fn finish_state(
     Ok(SecureChannel {
         state,
         role,
+        peer_identity,
         next_send_sequence: 0,
         next_receive_sequence: 0,
         closed: false,
@@ -456,7 +482,8 @@ fn crypto_error(error: crypto::Error) -> Error {
 pub mod prelude {
     pub use crate::{
         Authenticator, ClientConfig, ClientHandshake, Error, ErrorKind, HandshakeRole,
-        MAX_PLAINTEXT_SIZE, PeerAuthenticator, SecureChannel, ServerConfig, ServerHandshake,
+        MAX_PLAINTEXT_SIZE, PeerAuthenticator, PeerIdentity, SecureChannel, ServerConfig,
+        ServerHandshake,
     };
 }
 
@@ -508,6 +535,27 @@ mod tests {
         assert!(server_handshake.receive(&third).unwrap().is_none());
         assert!(client_handshake.finish().is_ok());
         assert!(server_handshake.finish().is_ok());
+    }
+
+    #[test]
+    fn established_channel_exposes_authenticated_peer_identity() {
+        let server_config = ServerConfig::development().unwrap();
+        let server_public_key = server_config.static_key.public_key().to_vec();
+        let client_config = ClientConfig::development().unwrap();
+        let client_public_key = client_config.static_key.public_key().to_vec();
+        let client_config = client_config
+            .expected_server_static_key(server_public_key.clone())
+            .unwrap();
+        let mut client_handshake = ClientHandshake::new(client_config).unwrap();
+        let mut server_handshake = ServerHandshake::new(server_config).unwrap();
+        let first = client_handshake.start().unwrap();
+        let second = server_handshake.receive(&first).unwrap().unwrap();
+        let third = client_handshake.receive(&second).unwrap().unwrap();
+        assert!(server_handshake.receive(&third).unwrap().is_none());
+        let client = client_handshake.finish().unwrap();
+        let server = server_handshake.finish().unwrap();
+        assert_eq!(client.peer_identity().as_bytes(), server_public_key);
+        assert_eq!(server.peer_identity().as_bytes(), client_public_key);
     }
 
     #[test]

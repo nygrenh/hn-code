@@ -201,6 +201,10 @@ struct CheckpointPayload {
 )]
 #[serde(crate = "serde_base::serde")]
 pub enum Command {
+    Pair {
+        request_id: Id,
+        code: String,
+    },
     AppendMessage {
         request_id: Id,
         session_id: Id,
@@ -226,6 +230,10 @@ impl Command {
         let mut bytes = Vec::with_capacity(64);
         bytes.extend_from_slice(b"tau:command-identity:v1");
         match self {
+            Self::Pair { code, .. } => {
+                put_identity_tag(&mut bytes, b"pair");
+                put_identity_string(&mut bytes, code);
+            }
             Self::AppendMessage {
                 session_id,
                 content,
@@ -356,8 +364,19 @@ pub struct SyncResponse {
     Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
 )]
 #[serde(crate = "serde_base::serde")]
+pub struct PairingResponse {
+    pub request_id: Id,
+    pub device_static_key: Vec<u8>,
+    pub master_static_key: Vec<u8>,
+}
+
+#[derive(
+    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
+)]
+#[serde(crate = "serde_base::serde")]
 pub enum Message {
     Command(Command),
+    Pairing(PairingResponse),
     Event(WireEvent),
     Resume(ResumeRequest),
     Sync(SyncResponse),
@@ -424,8 +443,8 @@ impl<'de> Deserialize<'de> for Frame {
 
 pub mod prelude {
     pub use crate::{
-        Command, Cursor, Error, ErrorKind, Frame, Message, PROTOCOL_VERSION, ResumeRequest,
-        SyncResponse, WireEvent, WireEventPayload, WireTimestamp,
+        Command, Cursor, Error, ErrorKind, Frame, Message, PROTOCOL_VERSION, PairingResponse,
+        ResumeRequest, SyncResponse, WireEvent, WireEventPayload, WireTimestamp,
     };
 }
 
