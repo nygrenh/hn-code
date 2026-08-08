@@ -7,6 +7,10 @@
 - Keep dependency direction aligned with the crate plan. Lower layers must not depend on domain, application, transport, or executable crates.
 - Keep protocol DTOs, domain types, and persistence row types separate. Convert explicitly at boundaries.
 
+## Project workflow
+
+- Delegate implementation and fix tasks to subagents in isolated git worktrees whenever practical. The main agent integrates the changes and runs final verification.
+
 ## Modules and files
 
 - Prefer `src/<submodule-name>/mod.rs` for submodules. `mod.rs` may contain the implementation.
