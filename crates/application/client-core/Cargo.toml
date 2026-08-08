@@ -19,6 +19,6 @@ replica = { workspace = true }
 
 [dev-dependencies]
 event-log = { workspace = true }
-runtime-base = { workspace = true }
+runtime-base = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 time-base = { workspace = true }

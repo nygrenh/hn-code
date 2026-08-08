@@ -16,5 +16,5 @@ session = { workspace = true }
 time-base = { workspace = true }
 
 [dev-dependencies]
-runtime-base = { workspace = true }
+runtime-base = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

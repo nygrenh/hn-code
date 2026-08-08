@@ -9,15 +9,17 @@ path = "src/lib.rs"
 
 [dependencies]
 base = { workspace = true }
-tokio = { workspace = true, features = [
-  "rt",
-  "rt-multi-thread",
-  "macros",
-  "sync",
-  "time",
-  "net",
-  "fs",
-  "process",
-  "signal",
-  "test-util",
-] }
+tokio = { workspace = true }
+
+[features]
+default = []
+rt = ["tokio/rt"]
+rt-multi-thread = ["rt", "tokio/rt-multi-thread"]
+macros = ["tokio/macros"]
+sync = ["tokio/sync"]
+time = ["tokio/time"]
+net = ["tokio/net"]
+fs = ["tokio/fs"]
+process = ["tokio/process"]
+signal = ["tokio/signal"]
+test-util = ["tokio/test-util"]
