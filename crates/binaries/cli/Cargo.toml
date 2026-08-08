@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 client-core = { workspace = true }
+id-base = { workspace = true }
 replica-sqlite = { workspace = true }
 key-store = { workspace = true }
 transport-client = { workspace = true }

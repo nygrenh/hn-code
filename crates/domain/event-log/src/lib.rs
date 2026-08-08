@@ -228,6 +228,30 @@ impl EventLog {
         Ok(event)
     }
 
+    /// Appends an event received from another replica after validating the
+    /// complete chain. Returns `false` when the exact event is already present.
+    pub fn append_verified(&mut self, event: LogEvent) -> Result<bool, Error> {
+        if event.sequence as usize <= self.events.len() {
+            let existing = self
+                .events
+                .get(event.sequence.saturating_sub(1) as usize)
+                .ok_or_else(|| Error::new(ErrorKind::SequenceBreak, "event sequence is invalid"))?;
+            if existing == &event {
+                return Ok(false);
+            }
+            return Err(Error::new(
+                ErrorKind::SequenceBreak,
+                format!("event {} conflicts with the local log", event.sequence),
+            ));
+        }
+
+        let mut events = self.events.clone();
+        events.push(event);
+        let validated = Self::from_events(self.session_id, events)?;
+        self.events = validated.events;
+        Ok(true)
+    }
+
     pub fn validate(&self) -> Result<(), Error> {
         let mut previous_hash = None;
         for (index, event) in self.events.iter().enumerate() {

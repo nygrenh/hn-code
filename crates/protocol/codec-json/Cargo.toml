@@ -11,4 +11,8 @@ path = "src/lib.rs"
 base = { workspace = true }
 protocol = { workspace = true }
 json-base = { workspace = true }
+serde-base = { workspace = true }
 error-base = { workspace = true }
+
+[dev-dependencies]
+id-base = { workspace = true }

@@ -10,5 +10,7 @@ path = "src/lib.rs"
 [dependencies]
 base = { workspace = true }
 error-base = { workspace = true }
+id-base = { workspace = true }
 protocol = { workspace = true }
 event-log = { workspace = true }
+time-base = { workspace = true }

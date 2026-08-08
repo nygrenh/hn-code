@@ -342,6 +342,7 @@ version = "0.1.0"
 dependencies = [
  "client-core",
  "codec-json",
+ "id-base",
  "key-store",
  "process-base",
  "replica-sqlite",
@@ -355,10 +356,15 @@ dependencies = [
  "base",
  "crypto",
  "error-base",
+ "event-log",
+ "id-base",
  "protocol",
  "replica",
+ "runtime-base",
  "secure-channel",
  "sync",
+ "time-base",
+ "tokio",
 ]
 
 [[package]]
@@ -376,8 +382,10 @@ version = "0.1.0"
 dependencies = [
  "base",
  "error-base",
+ "id-base",
  "json-base",
  "protocol",
+ "serde-base",
 ]
 
 [[package]]
@@ -1827,7 +1835,9 @@ dependencies = [
  "base",
  "error-base",
  "event-log",
+ "id-base",
  "protocol",
+ "time-base",
 ]
 
 [[package]]
@@ -1836,10 +1846,14 @@ version = "0.1.0"
 dependencies = [
  "base",
  "error-base",
+ "event-log",
+ "id-base",
  "observe-base",
  "replica",
  "runtime-base",
  "storage-base",
+ "time-base",
+ "tokio",
 ]
 
 [[package]]
@@ -2468,6 +2482,7 @@ version = "0.1.0"
 dependencies = [
  "base",
  "error-base",
+ "id-base",
  "protocol",
 ]
 
