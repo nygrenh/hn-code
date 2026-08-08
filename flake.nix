@@ -215,6 +215,8 @@
             pkgs.bacon
             pkgs.cargo-edit
             pkgs.cargo-nextest
+            # SQLx CLI with nixpkgs' SQLite support for offline metadata.
+            pkgs.sqlx-cli
             pkgs.cargo-watch
             pkgs.git
             pkgs.just
