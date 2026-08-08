@@ -163,6 +163,12 @@ fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
             label: label.clone(),
         },
         protocol::WireEventPayload::SessionCompleted => EventPayload::SessionCompleted,
+        protocol::WireEventPayload::Unknown { event_type, .. } => {
+            return Err(sync_err!(
+                InvalidEvent,
+                format!("unsupported wire event payload: {event_type}"),
+            ));
+        }
     };
     let occurred_at = event
         .occurred_at
@@ -295,6 +301,24 @@ mod tests {
         state.ingest(&first).unwrap();
         let error = state.ingest(&altered).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidEvent);
+    }
+
+    #[test]
+    fn rejects_unknown_wire_events_without_advancing_cursor() {
+        let (session_id, events) = history();
+        let mut state = SyncState::new(session_id);
+        state.ingest(&wire(&events[0])).unwrap();
+
+        let mut unknown = wire(&events[1]);
+        unknown.payload = WireEventPayload::Unknown {
+            event_type: "FutureEvent".into(),
+            data: r#"{"value":1}"#.into(),
+        };
+
+        let error = state.ingest(&unknown).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidEvent);
+        assert_eq!(state.cursor().next_sequence, 2);
+        assert_eq!(state.cursor().last_hash, Some(*events[0].hash().as_bytes()));
     }
 
     #[test]
