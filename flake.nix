@@ -303,6 +303,22 @@
                 steps = preCommitSteps;
               };
 
+              # Keep post-commit fast: remind developers to run the complete
+              # fix-then-check workflow manually when a task is finished.
+              "post-commit" = {
+                fix = false;
+                stash = "none";
+                steps = {
+                  reminder = {
+                    check = ''
+                      printf '%s\n' \
+                        'Task complete? Run: nix develop --command ./scripts/final-check.sh' \
+                        'It applies hk fixes first; remaining findings need manual fixes.'
+                    '';
+                  };
+                };
+              };
+
               # Comprehensive read-only validation for `nix flake check` / `hk check`; not a Git hook.
               check = {
                 steps = comprehensiveSteps;

@@ -54,3 +54,11 @@ git diff --check
 ```
 
 For dependency changes, also inspect `cargo tree -e features` and `cargo tree --duplicates`.
+
+When a task is complete, run the full workflow manually:
+
+```text
+nix develop --command ./scripts/final-check.sh
+```
+
+The workflow runs hk's fix-capable actions first, then all configured checks and the Tau convention checks. Findings that remain after the fix phase must be corrected manually and the workflow rerun.
