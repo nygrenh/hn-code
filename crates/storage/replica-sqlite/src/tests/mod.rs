@@ -74,12 +74,12 @@ async fn migrations_upgrade_and_are_idempotent() {
     store.migrate().await.unwrap();
 
     let versions: Vec<i64> =
-        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+        sqlx::query_scalar!("SELECT version FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await
             .unwrap();
     assert_eq!(versions, vec![1, 2]);
-    let index_count: i64 = sqlx::query_scalar(
+    let index_count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'replica_events_occurred_at'",
     )
@@ -94,18 +94,21 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
     let store = SqliteReplicaStore::connect("sqlite::memory:")
         .await
         .unwrap();
-    let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+    let foreign_keys: i64 = sqlx::query_scalar!("PRAGMA foreign_keys")
         .fetch_one(store.pool())
         .await
+        .unwrap()
         .unwrap();
     assert_eq!(foreign_keys, 1);
 
-    let event_columns: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pragma_table_info('replica_events')")
-            .fetch_all(store.pool())
-            .await
-            .unwrap();
-    assert!(!event_columns.iter().any(|column| column == "session_id"));
+    let event_schema: String = sqlx::query_scalar!(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'replica_events'"
+    )
+    .fetch_one(store.pool())
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!event_schema.contains("session_id"));
 
     let session_id = Id::new_v4();
     let mut log = EventLog::new(session_id);
@@ -119,7 +122,7 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
         .append_events(session_id, log.events().to_vec())
         .await
         .unwrap();
-    let delete = sqlx::query("DELETE FROM replica_metadata")
+    let delete = sqlx::query!("DELETE FROM replica_metadata")
         .execute(store.pool())
         .await;
     assert!(delete.is_err());

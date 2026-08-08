@@ -1,13 +1,14 @@
 use crate::migration::migrator;
 use crate::rows::{
-    database_error, ensure_session_id, event_log_error, id_from_bytes, row_to_event,
+    ReplicaEventRow, database_error, ensure_session_id, event_log_error, id_from_bytes,
+    row_to_event,
 };
 use crate::{Error, ErrorKind};
 use base::BoxFuture;
 use event_log::{EventLog, LogEvent};
 use id_base::Id;
 use replica::ReplicaStore;
-use storage_base::{SqlitePool, prelude::Row, sqlx};
+use storage_base::{SqlitePool, sqlx};
 
 pub struct SqliteReplicaStore {
     pool: SqlitePool,
@@ -19,7 +20,7 @@ impl SqliteReplicaStore {
             .max_connections(1)
             .after_connect(|connection, _| {
                 Box::pin(async move {
-                    sqlx::query("PRAGMA foreign_keys = ON")
+                    sqlx::query!("PRAGMA foreign_keys = ON")
                         .execute(connection)
                         .await?;
                     Ok(())
@@ -46,21 +47,18 @@ impl SqliteReplicaStore {
     }
 
     pub async fn load_events(&self, session_id: Id) -> Result<Vec<LogEvent>, Error> {
-        let metadata = sqlx::query("SELECT session_id FROM replica_metadata WHERE singleton = 1")
+        let metadata = sqlx::query!("SELECT session_id FROM replica_metadata WHERE singleton = 1")
             .fetch_optional(&self.pool)
             .await
             .map_err(database_error)?;
         let Some(metadata) = metadata else {
             return Ok(Vec::new());
         };
-        let stored_session_id = id_from_bytes(
-            &metadata
-                .try_get::<Vec<u8>, _>("session_id")
-                .map_err(database_error)?,
-        )?;
+        let stored_session_id = id_from_bytes(&metadata.session_id)?;
         ensure_session_id(stored_session_id, session_id)?;
 
-        let rows = sqlx::query(
+        let rows = sqlx::query_as!(
+            ReplicaEventRow,
             "SELECT sequence, event_id, occurred_seconds, occurred_nanos,
                     previous_hash, event_hash, kind, body
              FROM replica_events ORDER BY sequence ASC",
@@ -83,28 +81,26 @@ impl SqliteReplicaStore {
             return Ok(());
         }
 
-        sqlx::query(
+        let session_id_bytes = session_id.as_bytes().to_vec();
+        sqlx::query!(
             "INSERT INTO replica_metadata (singleton, session_id)
              VALUES (1, ?)
              ON CONFLICT(singleton) DO NOTHING",
+            session_id_bytes
         )
-        .bind(session_id.as_bytes().as_slice())
         .execute(&mut *transaction)
         .await
         .map_err(database_error)?;
 
-        let metadata = sqlx::query("SELECT session_id FROM replica_metadata WHERE singleton = 1")
+        let metadata = sqlx::query!("SELECT session_id FROM replica_metadata WHERE singleton = 1")
             .fetch_one(&mut *transaction)
             .await
             .map_err(database_error)?;
-        let stored_session_id = id_from_bytes(
-            &metadata
-                .try_get::<Vec<u8>, _>("session_id")
-                .map_err(database_error)?,
-        )?;
+        let stored_session_id = id_from_bytes(&metadata.session_id)?;
         ensure_session_id(stored_session_id, session_id)?;
 
-        let existing_rows = sqlx::query(
+        let existing_rows = sqlx::query_as!(
+            ReplicaEventRow,
             "SELECT sequence, event_id, occurred_seconds, occurred_nanos,
                     previous_hash, event_hash, kind, body
              FROM replica_events ORDER BY sequence ASC",
@@ -138,22 +134,30 @@ impl SqliteReplicaStore {
         }
 
         for event in new_events {
-            sqlx::query(
+            let sequence = i64::try_from(event.sequence()).map_err(|_| {
+                replica_sqlite_err!(InvalidData, "event sequence exceeds SQLite range",)
+            })?;
+            let event_id = event.event_id().as_bytes().to_vec();
+            let occurred_seconds = event.occurred_at().unix_timestamp();
+            let occurred_nanos = i64::from(event.occurred_at().nanosecond());
+            let previous_hash = event.previous_hash().map(|hash| hash.as_bytes().to_vec());
+            let event_hash = event.hash().as_bytes().to_vec();
+            let kind = event.payload().kind().to_owned();
+            let body = event.payload().body().to_owned();
+            sqlx::query!(
                 "INSERT INTO replica_events
                  (replica_ref, sequence, event_id, occurred_seconds, occurred_nanos,
                   previous_hash, event_hash, kind, body)
                  VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+                sequence,
+                event_id,
+                occurred_seconds,
+                occurred_nanos,
+                previous_hash,
+                event_hash,
+                kind,
+                body,
             )
-            .bind(i64::try_from(event.sequence()).map_err(|_| {
-                replica_sqlite_err!(InvalidData, "event sequence exceeds SQLite range",)
-            })?)
-            .bind(event.event_id().as_bytes().as_slice())
-            .bind(event.occurred_at().unix_timestamp())
-            .bind(i64::from(event.occurred_at().nanosecond()))
-            .bind(event.previous_hash().map(|hash| hash.as_bytes().to_vec()))
-            .bind(event.hash().as_bytes().to_vec())
-            .bind(event.payload().kind())
-            .bind(event.payload().body())
             .execute(&mut *transaction)
             .await
             .map_err(|error| {

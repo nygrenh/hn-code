@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM replica_metadata",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "a15cc4762e9596955de618438c0a2045e7fba022b75b6a89840e2e9cc3d264e2"
+}

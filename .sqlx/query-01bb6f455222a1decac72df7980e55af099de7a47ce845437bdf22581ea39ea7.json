@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO replica_metadata (singleton, session_id)\n             VALUES (1, ?)\n             ON CONFLICT(singleton) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "01bb6f455222a1decac72df7980e55af099de7a47ce845437bdf22581ea39ea7"
+}

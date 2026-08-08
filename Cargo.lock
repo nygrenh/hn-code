@@ -2496,6 +2496,7 @@ dependencies = [
 name = "tau-replica-sqlite"
 version = "0.1.0"
 dependencies = [
+ "sqlx",
  "tau-base",
  "tau-error-base",
  "tau-event-log",

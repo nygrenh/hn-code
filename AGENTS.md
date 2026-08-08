@@ -38,6 +38,10 @@
 - Keep base preludes and re-exports narrow and intentional; do not glob-import upstream preludes into public APIs.
 - Do not enable broad dependency features such as Tokio `full`.
 - Keep SQLx migration features only when the migration API is actually used.
+- All SQLx database access must use compile-time checked macros (`query!`,
+  `query_as!`, `query_scalar!`, and their file variants); runtime query
+  functions are not permitted. SQLx builds and checks require `SQLX_OFFLINE=1`
+  and checked query metadata must be kept up to date.
 - Transport is raw I/O; it must not own protocol, synchronization, crypto policy, or persistence.
 - Sync is runtime- and transport-neutral.
 - SQLite adapters own their schemas and migrations. One session database represents one session; global indexes belong to global storage.

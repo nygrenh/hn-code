@@ -1,42 +1,36 @@
 use crate::{Error, ErrorKind};
 use event_log::{EventHash, EventPayload, LogEvent};
 use id_base::Id;
-use storage_base::{prelude::Row, sqlx};
 use time_base::Timestamp;
 
-pub(crate) fn row_to_event(
-    session_id: Id,
-    row: &sqlx::sqlite::SqliteRow,
-) -> Result<LogEvent, Error> {
+#[derive(Debug)]
+pub(crate) struct ReplicaEventRow {
+    pub sequence: i64,
+    pub event_id: Vec<u8>,
+    pub occurred_seconds: i64,
+    pub occurred_nanos: i64,
+    pub previous_hash: Option<Vec<u8>>,
+    pub event_hash: Vec<u8>,
+    pub kind: String,
+    pub body: String,
+}
+
+pub(crate) fn row_to_event(session_id: Id, row: &ReplicaEventRow) -> Result<LogEvent, Error> {
     let sequence = row
-        .try_get::<i64, _>("sequence")
-        .map_err(database_error)?
+        .sequence
         .try_into()
         .map_err(|_| replica_sqlite_err!(InvalidData, "event sequence is negative"))?;
-    let event_id = id_from_bytes(
-        &row.try_get::<Vec<u8>, _>("event_id")
-            .map_err(database_error)?,
-    )?;
-    let occurred_at = timestamp_from_columns(
-        row.try_get("occurred_seconds").map_err(database_error)?,
-        row.try_get("occurred_nanos").map_err(database_error)?,
-    )?;
+    let event_id = id_from_bytes(&row.event_id)?;
+    let occurred_at = timestamp_from_columns(row.occurred_seconds, row.occurred_nanos)?;
     let previous_hash = row
-        .try_get::<Option<Vec<u8>>, _>("previous_hash")
-        .map_err(database_error)?
+        .previous_hash
+        .as_deref()
         .map(|bytes| EventHash::from_bytes(&bytes))
         .transpose()
         .map_err(event_log_error)?;
-    let hash = EventHash::from_bytes(
-        &row.try_get::<Vec<u8>, _>("event_hash")
-            .map_err(database_error)?,
-    )
-    .map_err(event_log_error)?;
-    let payload = EventPayload::from_storage(
-        &row.try_get::<String, _>("kind").map_err(database_error)?,
-        row.try_get("body").map_err(database_error)?,
-    )
-    .map_err(event_log_error)?;
+    let hash = EventHash::from_bytes(&row.event_hash).map_err(event_log_error)?;
+    let payload =
+        EventPayload::from_storage(&row.kind, row.body.clone()).map_err(event_log_error)?;
     Ok(LogEvent::from_storage(
         session_id,
         sequence,
