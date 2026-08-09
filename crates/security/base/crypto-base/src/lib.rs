@@ -23,7 +23,4 @@ pub mod zeroize {
 }
 
 /// Curated primitives for crypto-base consumers.
-pub mod prelude {
-    pub use ::hkdf::Hkdf;
-    pub use ::rand_core::RngCore;
-}
+pub mod prelude;
