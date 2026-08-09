@@ -21,6 +21,8 @@
 - Put SQL schemas in numbered migration files, not Rust string constants.
 - Move tests from large implementation files to `src/tests/mod.rs`; use integration tests when testing the public API.
 - Keep implementation modules private or pub(crate) unless their module path is a supported API. Public module paths and root re-exports are compatibility commitments.
+- Crate roots declare `pub mod prelude;` and `pub mod re_exports;` when those support modules are public; keep their bodies in `src/prelude.rs` and `src/re_exports.rs`, never inline in `lib.rs` or `main.rs`.
+- Every Rust source file under a crate's `src` tree begins with `use crate::prelude::*;` after inner attributes and inner documentation. The crate roots and the `prelude.rs`/`re_exports.rs` support files are exceptions. The Tau convention checker autofixes this layout and must remain enabled in hk.
 
 ## API design
 

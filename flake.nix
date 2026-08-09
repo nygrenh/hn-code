@@ -193,7 +193,21 @@
             };
           };
 
-          preCommitSteps = formatterSteps // textCleanupSteps // safetySteps;
+          tauConventionFix = {
+            fix = "${conventionPython}/bin/python3 ${./scripts/check_conventions.py} --fix {{files}}";
+          };
+
+          tauConventionCheck = {
+            check = "${conventionPython}/bin/python3 ${./scripts/check_conventions.py} {{files}}";
+          };
+
+          preCommitSteps =
+            formatterSteps
+            // textCleanupSteps
+            // safetySteps
+            // {
+              "tau-conventions" = tauConventionFix // tauConventionCheck;
+            };
 
           comprehensiveSteps = preCommitSteps // qualitySteps;
 
@@ -334,18 +348,22 @@
               fix = {
                 fix = true;
                 stash = "none";
-                steps = formatterSteps // textCleanupSteps;
+                steps =
+                  formatterSteps
+                  // textCleanupSteps
+                  // {
+                    "tau-conventions" = tauConventionFix;
+                  };
               };
 
               # Manual-only structural checks. Run with:
               # `hk run tau-conventions --all --check`.
               "tau-conventions" = {
-                fix = false;
+                fix = true;
                 stash = "none";
                 steps = {
-                  "check-conventions" = {
-                    check = "${conventionPython}/bin/python3 ${./scripts/check_conventions.py} {{files}}";
-                  };
+                  "fix-conventions" = tauConventionFix;
+                  "check-conventions" = tauConventionCheck;
 
                   "check-conventions-types" = {
                     check = "cd {{root}} && MYPYPATH=${./scripts} ${conventionPython}/bin/mypy --strict ${./scripts/check_conventions.py} ${./scripts/test_check_conventions.py}";

@@ -5,6 +5,7 @@ export SQLX_OFFLINE=1
 
 echo "Applying hk's fix-capable actions..."
 hk fix --all
+hk run tau-conventions --all --fix
 
 echo "Running the full hk checks..."
 hk check --all --check
