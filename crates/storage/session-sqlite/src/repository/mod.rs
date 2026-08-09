@@ -2,10 +2,11 @@ use crate::prelude::*;
 #[rustfmt::skip]
 use crate::migration::migrator;
 use crate::rows::{
-    event_id_from_bytes, project_id_from_bytes, session_id_from_bytes, timestamp_from_columns,
+    SessionEventRow, event_log_error, project_id_from_bytes, row_to_event, session_id_from_bytes,
+    timestamp_from_columns,
 };
 use base::BoxFuture;
-use event_log::{EventHash, EventLog, EventPayload, LogEvent};
+use event_log::{EventLog, LogEvent};
 use id_base::{CommandIdentity, RequestId, SessionId};
 use session::{AppendResult, EventInput, IdempotencyKey, Session, SessionRepository};
 use sqlx::SqlitePool;
@@ -56,10 +57,7 @@ impl SqliteSessionRepository {
     /// be configured or applied. A failed migration is rolled back by SQLx.
     pub async fn migrate(&self) -> Result<(), Error> {
         let mut connection = self.pool.acquire().await.map_err(database_error)?;
-        sqlx::query!("PRAGMA foreign_keys = ON")
-            .execute(&mut *connection)
-            .await
-            .map_err(database_error)?;
+        configure_connection(&mut connection).await?;
         drop(connection);
         migrator().run(&self.pool).await.map_err(database_error)
     }
@@ -206,6 +204,20 @@ impl SqliteSessionRepository {
     }
 }
 
+async fn configure_connection(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+) -> Result<(), Error> {
+    sqlx::query!("PRAGMA foreign_keys = ON")
+        .execute(&mut **connection)
+        .await
+        .map_err(database_error)?;
+    sqlx::query!("PRAGMA recursive_triggers = ON")
+        .execute(&mut **connection)
+        .await
+        .map_err(database_error)?;
+    Ok(())
+}
+
 impl SessionRepository for SqliteSessionRepository {
     type Error = Error;
 
@@ -257,9 +269,6 @@ pub(crate) fn session_error(error: session::Error) -> Error {
     session_sqlite_err!(InvalidData, "session event data is invalid", error,)
 }
 
-pub(crate) fn event_log_error(error: event_log::Error) -> Error {
-    session_sqlite_err!(InvalidData, "event log data is invalid", error,)
-}
 async fn load_session_from(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     session_id: SessionId,
@@ -286,7 +295,8 @@ async fn load_session_from(
     let created_at = timestamp_from_columns(row.created_seconds, row.created_nanos)?;
     let stored_status = row.status;
 
-    let rows = sqlx::query!(
+    let rows = sqlx::query_as!(
+        SessionEventRow,
         "SELECT sequence, event_id, occurred_seconds, occurred_nanos,
                 previous_hash, event_hash, kind, body
          FROM session_events ORDER BY sequence ASC",
@@ -297,30 +307,7 @@ async fn load_session_from(
 
     let mut events = Vec::with_capacity(rows.len());
     for row in rows {
-        let sequence = row.sequence.try_into().map_err(|error| {
-            session_sqlite_err!(InvalidData, "event sequence is negative", error,)
-        })?;
-        let event_id = event_id_from_bytes(&row.event_id)?;
-        let occurred_at = timestamp_from_columns(row.occurred_seconds, row.occurred_nanos)?;
-        let previous_hash = row
-            .previous_hash
-            .map(|bytes| EventHash::from_bytes(&bytes))
-            .transpose()
-            .map_err(event_log_error)?;
-        let hash = EventHash::from_bytes(&row.event_hash).map_err(event_log_error)?;
-        let payload = EventPayload::from_storage(&row.kind, row.body).map_err(event_log_error)?;
-        events.push(
-            LogEvent::from_storage(
-                session_id,
-                sequence,
-                event_id,
-                occurred_at,
-                previous_hash,
-                hash,
-                payload,
-            )
-            .map_err(event_log_error)?,
-        );
+        events.push(row_to_event(session_id, row)?);
     }
 
     let session =

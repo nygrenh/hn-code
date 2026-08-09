@@ -30,6 +30,15 @@ pub(crate) fn migrator() -> sqlx::migrate::Migrator {
                 Cow::Borrowed(include_str!("../../migrations/0003_data_constraints.sql")),
                 false,
             ),
+            sqlx::migrate::Migration::new(
+                4,
+                Cow::Borrowed("positive_event_sequence"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!(
+                    "../../migrations/0004_positive_event_sequence.sql"
+                )),
+                false,
+            ),
         ]),
         ..sqlx::migrate::Migrator::DEFAULT
     }

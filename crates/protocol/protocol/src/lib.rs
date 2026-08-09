@@ -16,6 +16,9 @@ use time_base::Timestamp;
 
 pub const PROTOCOL_VERSION: u16 = 1;
 
+/// Size of a Noise static public key carried by a pairing response.
+pub const NOISE_STATIC_KEY_BYTES: usize = 32;
+
 /// Maximum UTF-8 byte length of model content in a [`ChatResponse`].
 pub const MAX_CHAT_RESPONSE_CONTENT_BYTES: usize = 256 * 1024;
 
@@ -56,10 +59,34 @@ pub struct WireError {
 }
 
 impl WireError {
+    /// Creates a protocol error response from a validated protocol error.
+    ///
+    /// The returned message is stable wire vocabulary; internal diagnostics
+    /// and error sources are deliberately not exposed to the peer.
     pub fn new(code: WireErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
+        }
+    }
+
+    /// Maps protocol validation failures to their stable wire categories.
+    pub fn from_protocol_error(error: &Error) -> Self {
+        match error.kind() {
+            ErrorKind::InvalidTimestamp => {
+                Self::new(WireErrorCode::InvalidEvent, "event timestamp is invalid")
+            }
+            ErrorKind::InvalidChatResponse => {
+                Self::new(WireErrorCode::InvalidRequest, "chat response is invalid")
+            }
+            ErrorKind::InvalidCorrelation => Self::new(
+                WireErrorCode::InvalidRequest,
+                "request correlation is invalid",
+            ),
+            ErrorKind::UnsupportedVersion { .. } => Self::new(
+                WireErrorCode::UnsupportedVersion,
+                "protocol version is unsupported",
+            ),
         }
     }
 }
@@ -465,6 +492,46 @@ mod wire_validation_tests {
     }
 
     #[test]
+    fn protocol_errors_map_to_safe_wire_categories() {
+        let errors = [
+            (
+                protocol_err!(InvalidTimestamp, "internal timestamp detail"),
+                WireErrorCode::InvalidEvent,
+                "event timestamp is invalid",
+            ),
+            (
+                protocol_err!(InvalidCorrelation, "internal correlation detail"),
+                WireErrorCode::InvalidRequest,
+                "request correlation is invalid",
+            ),
+            (
+                protocol_err!(UnsupportedVersion { version: 9 }, "internal version detail"),
+                WireErrorCode::UnsupportedVersion,
+                "protocol version is unsupported",
+            ),
+        ];
+        for (error, code, message) in errors {
+            let wire = WireError::from_protocol_error(&error);
+            assert_eq!(wire.code, code);
+            assert_eq!(wire.message, message);
+            assert!(!wire.message.contains("internal"));
+        }
+    }
+
+    #[test]
+    fn pairing_keys_are_validated_at_the_protocol_boundary() {
+        let response = PairingResponse {
+            request_id: Id::nil(),
+            device_static_key: vec![0; NOISE_STATIC_KEY_BYTES - 1],
+            master_static_key: vec![0; NOISE_STATIC_KEY_BYTES],
+        };
+        let error = Frame::new(Message::Pairing(response))
+            .validate()
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidCorrelation);
+    }
+
+    #[test]
     fn chat_response_requires_matching_session_and_bounded_content() {
         let event = WireEvent {
             session_id: Id::from_u128(1),
@@ -574,6 +641,20 @@ pub struct PairingResponse {
     pub master_static_key: Vec<u8>,
 }
 
+impl PairingResponse {
+    fn validate_keys(&self) -> Result<(), Error> {
+        if self.device_static_key.len() != NOISE_STATIC_KEY_BYTES
+            || self.master_static_key.len() != NOISE_STATIC_KEY_BYTES
+        {
+            return Err(protocol_err!(
+                InvalidCorrelation,
+                "pairing response contains an invalid static key",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Correlated, response-only model output returned after a user event commits.
 #[derive(Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize)]
 #[serde(crate = "serde_base::serde")]
@@ -659,10 +740,8 @@ impl Frame {
                 .events
                 .iter()
                 .try_for_each(validate_event_timestamp),
-            Message::Command(_)
-            | Message::Pairing(_)
-            | Message::Resume(_)
-            | Message::Error { .. } => Ok(()),
+            Message::Pairing(response) => response.validate_keys(),
+            Message::Command(_) | Message::Resume(_) | Message::Error { .. } => Ok(()),
         }
     }
 }

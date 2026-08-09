@@ -285,7 +285,8 @@ impl ServerConnection {
                 self.closed = true;
                 return Ok(None);
             };
-            let message = message.map_err(receive_error)?;
+            let message =
+                message.map_err(|error| receive_error(error, self.config.max_message_size()))?;
             match message {
                 Message::Binary(payload) => {
                     terminal.complete();
@@ -344,7 +345,7 @@ fn websocket_config(config: TransportConfig) -> WebSocketConfig {
         .max_frame_size(Some(config.max_message_size()))
 }
 
-fn receive_error(error: WebSocketError) -> Error {
+fn receive_error(error: WebSocketError, configured_max: usize) -> Error {
     let too_long = match &error {
         WebSocketError::Capacity(CapacityError::MessageTooLong { size, max_size }) => {
             Some((*size, *max_size))
@@ -355,7 +356,7 @@ fn receive_error(error: WebSocketError) -> Error {
         Some((size, max_size)) => transport_server_err!(
             MessageTooLarge {
                 size,
-                max: max_size.min(MAX_MESSAGE_SIZE),
+                max: max_size.min(configured_max),
             },
             "transport message exceeds the configured limit",
             error,

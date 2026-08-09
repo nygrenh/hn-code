@@ -12,11 +12,13 @@ use json_base::serde_json;
 use serde_base::serde::{Serialize, de::DeserializeOwned};
 
 pub const DEFAULT_MAX_FRAME_SIZE: usize = 1024 * 1024;
+const DELIMITED_PREFIX_BYTES: usize = 4;
 
 error_base::define_error!(
     Error,
     ErrorKind,
     codec_json_err {
+        InvalidMaxFrameSize { requested: usize },
         FrameTooLarge,
         InvalidJson,
         InvalidFrame,
@@ -31,13 +33,42 @@ pub struct JsonCodec {
 
 impl Default for JsonCodec {
     fn default() -> Self {
-        Self::new(DEFAULT_MAX_FRAME_SIZE)
+        Self {
+            max_frame_size: DEFAULT_MAX_FRAME_SIZE,
+        }
     }
 }
 
 impl JsonCodec {
-    pub const fn new(max_frame_size: usize) -> Self {
-        Self { max_frame_size }
+    /// Creates a codec with a bounded total frame size.
+    ///
+    /// The limit includes the four-byte prefix used by the delimited adapter.
+    /// Direct JSON frames use the same limit without a prefix.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidMaxFrameSize`] for zero or a value above
+    /// [`DEFAULT_MAX_FRAME_SIZE`].
+    pub fn new(max_frame_size: usize) -> Result<Self, Error> {
+        Self::try_new(max_frame_size)
+    }
+
+    /// Fallibly creates a codec with a bounded total frame size.
+    pub fn try_new(max_frame_size: usize) -> Result<Self, Error> {
+        if max_frame_size == 0 || max_frame_size > DEFAULT_MAX_FRAME_SIZE {
+            return Err(codec_json_err!(
+                InvalidMaxFrameSize {
+                    requested: max_frame_size
+                },
+                "JSON frame size is outside the supported range",
+            ));
+        }
+        Ok(Self { max_frame_size })
+    }
+
+    /// Returns the maximum total encoded frame size.
+    pub const fn max_frame_size(self) -> usize {
+        self.max_frame_size
     }
 
     pub fn encode<T: Serialize>(&self, value: &T) -> Result<Vec<u8>, Error> {
@@ -76,6 +107,11 @@ impl JsonCodec {
     /// length prefix. The JSON payload itself remains canonical and unpadded.
     pub fn encode_delimited<T: Serialize>(&self, value: &T) -> Result<Vec<u8>, Error> {
         let payload = self.encode(value)?;
+        let total_size = payload
+            .len()
+            .checked_add(DELIMITED_PREFIX_BYTES)
+            .ok_or_else(|| codec_json_err!(FrameTooLarge, "JSON delimited frame is too large"))?;
+        self.check_size(total_size)?;
         let length = u32::try_from(payload.len()).map_err(|error| {
             codec_json_err!(FrameTooLarge, "JSON frame exceeds u32 length", error,)
         })?;
@@ -86,12 +122,12 @@ impl JsonCodec {
     }
 
     pub fn decode_delimited<T: DeserializeOwned>(&self, frame: &[u8]) -> Result<T, Error> {
-        let payload = delimited_payload(frame)?;
+        let payload = delimited_payload(frame, self.max_frame_size)?;
         self.decode(payload)
     }
 
     pub fn decode_delimited_frame(&self, frame: &[u8]) -> Result<protocol::Frame, Error> {
-        let payload = delimited_payload(frame)?;
+        let payload = delimited_payload(frame, self.max_frame_size)?;
         self.decode_frame(payload)
     }
 
@@ -106,7 +142,13 @@ impl JsonCodec {
     }
 }
 
-fn delimited_payload(frame: &[u8]) -> Result<&[u8], Error> {
+fn delimited_payload(frame: &[u8], max_frame_size: usize) -> Result<&[u8], Error> {
+    if frame.len() > max_frame_size {
+        return Err(codec_json_err!(
+            FrameTooLarge,
+            format!("JSON frame is larger than {} bytes", max_frame_size),
+        ));
+    }
     let prefix = frame
         .get(..4)
         .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no length prefix"))?;
@@ -188,8 +230,8 @@ mod tests {
 
         let pairing_frame = Frame::new(Message::Pairing(PairingResponse {
             request_id: session_id,
-            device_static_key: vec![1, 2],
-            master_static_key: vec![3, 4],
+            device_static_key: vec![1; protocol::NOISE_STATIC_KEY_BYTES],
+            master_static_key: vec![3; protocol::NOISE_STATIC_KEY_BYTES],
         }));
         assert_eq!(
             codec
@@ -253,7 +295,7 @@ mod tests {
 
     #[test]
     fn rejects_oversized_frames() {
-        let codec = JsonCodec::new(2);
+        let codec = JsonCodec::new(2).unwrap();
         let error = codec
             .encode(&Frame::new(Message::Error {
                 request_id: None,
@@ -345,12 +387,14 @@ mod tests {
         let encoded = JsonCodec::default().encode(&frame).unwrap();
         assert_eq!(
             JsonCodec::new(encoded.len())
+                .unwrap()
                 .decode_frame(&encoded)
                 .unwrap(),
             frame
         );
         assert_eq!(
             JsonCodec::new(encoded.len() - 1)
+                .unwrap()
                 .decode_frame(&encoded)
                 .unwrap_err()
                 .kind(),
@@ -397,5 +441,42 @@ mod tests {
             .unwrap_err();
         assert_eq!(codec_error.kind(), ErrorKind::InvalidFrame);
         assert!(!codec_error.message().contains("ErrorKind"));
+    }
+
+    #[test]
+    fn custom_limits_are_validated_and_delimited_frames_include_prefix() {
+        assert_eq!(
+            JsonCodec::new(0).unwrap_err().kind(),
+            ErrorKind::InvalidMaxFrameSize { requested: 0 }
+        );
+        assert!(matches!(
+            JsonCodec::try_new(DEFAULT_MAX_FRAME_SIZE + 1)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidMaxFrameSize { .. }
+        ));
+
+        let frame = Frame::new(Message::Error {
+            request_id: None,
+            error: WireError::new(WireErrorCode::Internal, "bounded"),
+        });
+        let payload = JsonCodec::default().encode(&frame).unwrap();
+        let codec = JsonCodec::new(payload.len() + 4).unwrap();
+        let encoded = codec.encode_delimited(&frame).unwrap();
+        assert_eq!(encoded.len(), payload.len() + 4);
+        assert_eq!(codec.decode_delimited_frame(&encoded).unwrap(), frame);
+
+        let too_small = JsonCodec::new(payload.len() + 3).unwrap();
+        assert_eq!(
+            too_small.encode_delimited(&frame).unwrap_err().kind(),
+            ErrorKind::FrameTooLarge
+        );
+        assert_eq!(
+            too_small
+                .decode_delimited_frame(&encoded)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::FrameTooLarge
+        );
     }
 }

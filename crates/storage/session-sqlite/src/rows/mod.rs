@@ -5,8 +5,48 @@
 use crate::prelude::*;
 
 use crate::{Error, ErrorKind};
+use event_log::{EventHash, EventPayload, LogEvent};
 use id_base::{EventId, Id, ProjectId, SessionId};
 use time_base::Timestamp;
+
+#[derive(Debug)]
+pub(crate) struct SessionEventRow {
+    pub sequence: i64,
+    pub event_id: Vec<u8>,
+    pub occurred_seconds: i64,
+    pub occurred_nanos: i64,
+    pub previous_hash: Option<Vec<u8>>,
+    pub event_hash: Vec<u8>,
+    pub kind: String,
+    pub body: String,
+}
+
+pub(crate) fn row_to_event(session_id: SessionId, row: SessionEventRow) -> Result<LogEvent, Error> {
+    let sequence = row
+        .sequence
+        .try_into()
+        .map_err(|error| session_sqlite_err!(InvalidData, "event sequence is negative", error,))?;
+    let event_id = event_id_from_bytes(&row.event_id)?;
+    let occurred_at = timestamp_from_columns(row.occurred_seconds, row.occurred_nanos)?;
+    let previous_hash = row
+        .previous_hash
+        .as_deref()
+        .map(EventHash::from_bytes)
+        .transpose()
+        .map_err(event_log_error)?;
+    let hash = EventHash::from_bytes(&row.event_hash).map_err(event_log_error)?;
+    let payload = EventPayload::from_storage(&row.kind, row.body).map_err(event_log_error)?;
+    LogEvent::from_storage(
+        session_id,
+        sequence,
+        event_id,
+        occurred_at,
+        previous_hash,
+        hash,
+        payload,
+    )
+    .map_err(event_log_error)
+}
 
 pub(crate) fn id_from_bytes(bytes: &[u8]) -> Result<Id, Error> {
     Id::from_slice(bytes)
@@ -32,4 +72,8 @@ pub(crate) fn timestamp_from_columns(seconds: i64, nanos: i64) -> Result<Timesta
     Timestamp::from_unix_timestamp(seconds)
         .and_then(|timestamp| timestamp.replace_nanosecond(nanos))
         .map_err(|error| session_sqlite_err!(InvalidData, "timestamp is invalid", error,))
+}
+
+pub(crate) fn event_log_error(error: event_log::Error) -> Error {
+    session_sqlite_err!(InvalidData, "event log data is invalid", error,)
 }

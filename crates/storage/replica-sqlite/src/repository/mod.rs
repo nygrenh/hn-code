@@ -55,10 +55,7 @@ impl SqliteReplicaStore {
     /// be configured or applied. SQLx rolls back a failed migration.
     pub async fn migrate(&self) -> Result<(), Error> {
         let mut connection = self.pool.acquire().await.map_err(database_error)?;
-        sqlx::query!("PRAGMA foreign_keys = ON")
-            .execute(&mut *connection)
-            .await
-            .map_err(database_error)?;
+        configure_connection(&mut connection).await?;
         drop(connection);
         migrator().run(&self.pool).await.map_err(database_error)
     }
@@ -102,7 +99,7 @@ impl SqliteReplicaStore {
 
         let events: Vec<_> = rows
             .into_iter()
-            .map(|row| row_to_event(session_id, &row))
+            .map(|row| row_to_event(session_id, row))
             .collect::<Result<_, _>>()?;
         EventLog::from_events(session_id, events.clone()).map_err(event_log_error)?;
         Ok(events)
@@ -152,7 +149,7 @@ impl SqliteReplicaStore {
         .map_err(database_error)?;
         let existing_events: Vec<_> = existing_rows
             .into_iter()
-            .map(|row| row_to_event(session_id, &row))
+            .map(|row| row_to_event(session_id, row))
             .collect::<Result<_, _>>()?;
         let mut log = EventLog::new(session_id);
         if !existing_events.is_empty() {
@@ -208,6 +205,20 @@ impl SqliteReplicaStore {
         }
         transaction.commit().await.map_err(database_error)
     }
+}
+
+async fn configure_connection(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+) -> Result<(), Error> {
+    sqlx::query!("PRAGMA foreign_keys = ON")
+        .execute(&mut **connection)
+        .await
+        .map_err(database_error)?;
+    sqlx::query!("PRAGMA recursive_triggers = ON")
+        .execute(&mut **connection)
+        .await
+        .map_err(database_error)?;
+    Ok(())
 }
 
 impl ReplicaStore for SqliteReplicaStore {

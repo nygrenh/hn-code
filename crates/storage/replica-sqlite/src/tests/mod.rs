@@ -77,7 +77,7 @@ async fn migrations_upgrade_and_are_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, vec![1, 2, 3]);
+    assert_eq!(versions, vec![1, 2, 3, 4]);
     let index_count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'replica_events_occurred_at'",
@@ -99,6 +99,12 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
         .unwrap()
         .unwrap();
     assert_eq!(foreign_keys, 1);
+    let recursive_triggers: i64 = sqlx::query_scalar!("PRAGMA recursive_triggers")
+        .fetch_one(store.pool_for_test())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(recursive_triggers, 1);
 
     let event_schema: String = sqlx::query_scalar!(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'replica_events'"
@@ -111,6 +117,7 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
     assert!(event_schema.contains("length(event_id) = 16"));
     assert!(event_schema.contains("occurred_nanos BETWEEN 0 AND 999999999"));
     assert!(event_schema.contains("length(event_hash) = 32"));
+    assert!(event_schema.contains("sequence >= 1"));
 
     let session_id = SessionId::new();
     let mut log = EventLog::new(session_id);

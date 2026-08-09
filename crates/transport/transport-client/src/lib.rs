@@ -222,7 +222,8 @@ impl ClientTransport {
                 self.closed = true;
                 return Ok(None);
             };
-            let message = message.map_err(receive_error)?;
+            let message =
+                message.map_err(|error| receive_error(error, self.config.max_message_size()))?;
             match message {
                 Message::Binary(payload) => {
                     terminal.complete();
@@ -321,7 +322,7 @@ fn is_tls_url(url: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("wss://"))
 }
 
-fn receive_error(error: tokio_tungstenite::tungstenite::Error) -> Error {
+fn receive_error(error: tokio_tungstenite::tungstenite::Error, configured_max: usize) -> Error {
     let too_long = match &error {
         tokio_tungstenite::tungstenite::Error::Capacity(
             tokio_tungstenite::tungstenite::error::CapacityError::MessageTooLong { size, max_size },
@@ -332,7 +333,7 @@ fn receive_error(error: tokio_tungstenite::tungstenite::Error) -> Error {
         Some((size, max_size)) => transport_client_err!(
             MessageTooLarge {
                 size,
-                max: max_size.min(MAX_MESSAGE_SIZE),
+                max: max_size.min(configured_max),
             },
             "transport message exceeds the configured limit",
             error,
@@ -465,7 +466,7 @@ mod tests {
             .expect_err("server must reject oversized input");
         assert!(matches!(
             error.kind(),
-            ServerErrorKind::MessageTooLarge { .. }
+            ServerErrorKind::MessageTooLarge { size: 2, max: 1 }
         ));
         assert!(connection.is_closed());
         assert!(matches!(

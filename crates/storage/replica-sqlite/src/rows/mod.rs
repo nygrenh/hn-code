@@ -21,10 +21,7 @@ pub(crate) struct ReplicaEventRow {
     pub body: String,
 }
 
-pub(crate) fn row_to_event(
-    session_id: SessionId,
-    row: &ReplicaEventRow,
-) -> Result<LogEvent, Error> {
+pub(crate) fn row_to_event(session_id: SessionId, row: ReplicaEventRow) -> Result<LogEvent, Error> {
     let sequence = row
         .sequence
         .try_into()
@@ -38,8 +35,7 @@ pub(crate) fn row_to_event(
         .transpose()
         .map_err(event_log_error)?;
     let hash = EventHash::from_bytes(&row.event_hash).map_err(event_log_error)?;
-    let payload =
-        EventPayload::from_storage(&row.kind, row.body.clone()).map_err(event_log_error)?;
+    let payload = EventPayload::from_storage(&row.kind, row.body).map_err(event_log_error)?;
     LogEvent::from_storage(
         session_id,
         sequence,
