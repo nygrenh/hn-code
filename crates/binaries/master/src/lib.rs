@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use agent::{ChatRequest, ModelProvider};
+use agent_openai::{OpenAiConfig, model_provider};
 use codec_json::JsonCodec;
 use id_base::{CommandIdentity, RequestId, SessionId};
 use key_store::{FileKeyStore, KeyStore};
@@ -33,7 +35,8 @@ error_base::define_error!(
         SecureChannel,
         KeyStore,
         Pairing,
-        Lifecycle
+        Lifecycle,
+        Model
     }
 );
 
@@ -42,6 +45,7 @@ pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
 
 const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_MODEL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Resource and deadline limits for a [`MasterEndpoint`].
 ///
@@ -55,6 +59,7 @@ pub struct MasterConfig {
     max_connections: usize,
     io_timeout: Duration,
     shutdown_timeout: Duration,
+    model_timeout: Duration,
 }
 
 impl MasterConfig {
@@ -74,6 +79,7 @@ impl MasterConfig {
             max_connections,
             io_timeout: DEFAULT_IO_TIMEOUT,
             shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
+            model_timeout: DEFAULT_MODEL_TIMEOUT,
         })
     }
 
@@ -101,6 +107,18 @@ impl MasterConfig {
         Ok(self)
     }
 
+    /// Sets the finite model completion deadline.
+    pub fn with_model_timeout(mut self, timeout: Duration) -> Result<Self, Error> {
+        if timeout.is_zero() {
+            return Err(master_err!(
+                Lifecycle,
+                "master model timeout must be positive"
+            ));
+        }
+        self.model_timeout = timeout;
+        Ok(self)
+    }
+
     pub const fn max_connections(self) -> usize {
         self.max_connections
     }
@@ -111,6 +129,10 @@ impl MasterConfig {
 
     pub const fn shutdown_timeout(self) -> Duration {
         self.shutdown_timeout
+    }
+
+    pub const fn model_timeout(self) -> Duration {
+        self.model_timeout
     }
 }
 
@@ -135,8 +157,30 @@ pub async fn open_master(
     Ok(MasterService::new(repository))
 }
 
+fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
+    let api_key = std::env::var("TAU_OPENAI_API_KEY")
+        .map_err(|_| master_err!(Startup, "TAU_OPENAI_API_KEY is required"))?;
+    let model = std::env::var("TAU_OPENAI_MODEL")
+        .map_err(|_| master_err!(Startup, "TAU_OPENAI_MODEL is required"))?;
+    let base_url = std::env::var("TAU_OPENAI_BASE_URL").ok();
+    let timeout = std::env::var("TAU_OPENAI_TIMEOUT_MS")
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map(Duration::from_millis)
+                .map_err(|_| master_err!(Startup, "TAU_OPENAI_TIMEOUT_MS is invalid"))
+        })
+        .transpose()?
+        .unwrap_or(DEFAULT_MODEL_TIMEOUT);
+    let config = OpenAiConfig::try_new_with_base_url(api_key, model, base_url, timeout)
+        .map_err(|error| master_err!(Startup, "invalid OpenAI configuration", error,))?;
+    model_provider(config)
+        .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))
+}
+
 pub async fn run_master(database_url: &str, address: &str) -> Result<(), Error> {
     let service = open_master(database_url).await?;
+    let provider = openai_provider_from_env()?;
     let server = ServerTransport::bind(address)
         .await
         .map_err(|error| master_err!(Startup, "failed to bind the master transport", error,))?;
@@ -146,7 +190,7 @@ pub async fn run_master(database_url: &str, address: &str) -> Result<(), Error> 
         .ok()
         .map(|code| PairingCode::new(code, Duration::from_secs(10 * 60)))
         .transpose()?;
-    MasterEndpoint::with_key_store(service, key_store, "master", pairing)?
+    MasterEndpoint::with_key_store(service, provider, key_store, "master", pairing)?
         .serve(server)
         .await
 }
@@ -154,24 +198,31 @@ pub async fn run_master(database_url: &str, address: &str) -> Result<(), Error> 
 #[derive(Clone)]
 pub struct MasterEndpoint<R> {
     service: MasterService<R>,
+    provider: Arc<dyn ModelProvider>,
     codec: JsonCodec,
     security: Arc<SecurityState>,
     config: MasterConfig,
 }
 
 impl<R> MasterEndpoint<R> {
-    pub fn new(service: MasterService<R>) -> Self {
+    pub fn new(service: MasterService<R>, provider: Arc<dyn ModelProvider>) -> Self {
         Self {
             service,
+            provider,
             codec: JsonCodec::default(),
             security: Arc::new(SecurityState::development()),
             config: MasterConfig::default(),
         }
     }
 
-    pub fn with_identity(service: MasterService<R>, identity: NoiseKeyPair) -> Self {
+    pub fn with_identity(
+        service: MasterService<R>,
+        provider: Arc<dyn ModelProvider>,
+        identity: NoiseKeyPair,
+    ) -> Self {
         Self {
             service,
+            provider,
             codec: JsonCodec::default(),
             security: Arc::new(SecurityState::with_identity(identity)),
             config: MasterConfig::default(),
@@ -191,6 +242,7 @@ impl<R> MasterEndpoint<R> {
 
     pub fn with_key_store(
         service: MasterService<R>,
+        provider: Arc<dyn ModelProvider>,
         key_store: Arc<dyn KeyStore>,
         alias: impl Into<String>,
         pairing: Option<PairingCode>,
@@ -204,6 +256,7 @@ impl<R> MasterEndpoint<R> {
             .map_err(|error| master_err!(KeyStore, "failed to load trusted devices", error,))?;
         Ok(Self {
             service,
+            provider,
             codec: JsonCodec::default(),
             security: Arc::new(SecurityState::persistent(
                 identity,
@@ -308,7 +361,7 @@ where
     /// Accepts and serves one client with the default lifecycle limits.
     pub async fn serve_once(self, server: ServerTransport) -> Result<(), Error> {
         let connection = server
-            .accept()
+            .accept_until(operation_deadline(self.config.io_timeout()))
             .await
             .map_err(|error| master_err!(Transport, "master failed to accept a client", error,))?;
         let (_shutdown_sender, shutdown_receiver) = ::tokio::sync::watch::channel(false);
@@ -325,7 +378,7 @@ where
             master_err!(SecureChannel, "failed to initialize secure channel", error,)
         })?;
         let first = connection
-            .recv()
+            .recv_until(operation_deadline(self.config.io_timeout()))
             .await
             .map_err(|error| master_err!(Transport, "master failed to receive handshake", error,))?
             .ok_or_else(|| master_err!(SecureChannel, "client closed during handshake"))?;
@@ -336,11 +389,14 @@ where
             )?
             .ok_or_else(|| master_err!(SecureChannel, "client sent an incomplete handshake"))?;
         connection
-            .send(response.into())
+            .send_until(
+                response.into(),
+                operation_deadline(self.config.io_timeout()),
+            )
             .await
             .map_err(|error| master_err!(Transport, "master failed to send handshake", error,))?;
         let final_frame = connection
-            .recv()
+            .recv_until(operation_deadline(self.config.io_timeout()))
             .await
             .map_err(|error| {
                 master_err!(Transport, "master failed to receive final handshake", error,)
@@ -366,7 +422,7 @@ where
 
         loop {
             let bytes = ::tokio::select! {
-                result = connection.recv() => result.map_err(|error| {
+                result = connection.recv_until(operation_deadline(self.config.io_timeout())) => result.map_err(|error| {
                     master_err!(Transport, "master failed to receive a frame", error,)
                 })?,
                 _ = shutdown.changed() => break,
@@ -385,6 +441,7 @@ where
                 .codec
                 .decode_frame(&plaintext)
                 .map_err(|error| master_err!(Codec, "master received invalid JSON", error,))?;
+            let request_id = request_id_for_frame(&frame);
             let response = ::tokio::select! {
                 response = self.handle(frame, channel.peer_identity()) => response,
                 _ = shutdown.changed() => break,
@@ -392,8 +449,8 @@ where
             let response = match response {
                 Ok(response) => response,
                 Err(error) => Frame::new(Message::Error {
-                    request_id: None,
-                    error: WireError::new(WireErrorCode::Internal, error.to_string()),
+                    request_id,
+                    error: wire_error(&error),
                 }),
             };
             let plaintext = self
@@ -403,12 +460,15 @@ where
             let bytes = channel.encrypt(&plaintext).map_err(|error| {
                 master_err!(SecureChannel, "master failed to encrypt response", error,)
             })?;
-            connection.send(bytes.into()).await.map_err(|error| {
-                master_err!(Transport, "master failed to send a response", error,)
-            })?;
+            connection
+                .send_until(bytes.into(), operation_deadline(self.config.io_timeout()))
+                .await
+                .map_err(|error| {
+                    master_err!(Transport, "master failed to send a response", error,)
+                })?;
         }
         connection
-            .close()
+            .close_until(operation_deadline(self.config.io_timeout()))
             .await
             .map_err(|error| master_err!(Transport, "master failed to close a client", error,))
     }
@@ -454,13 +514,27 @@ where
                             .identity(),
                         ),
                         Timestamp::now_utc(),
-                        content,
+                        content.clone(),
                     )
                     .await
                     .map_err(|error| {
                         master_err!(Service, "master could not append a message", error,)
                     })?;
-                Ok(Frame::new(Message::Event(to_wire_event(outcome.event()))))
+                let request = ChatRequest::try_new(RequestId::from_uuid(request_id), content)
+                    .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
+                let completion = ::tokio::time::timeout(
+                    self.config.model_timeout(),
+                    self.provider.complete(request),
+                )
+                .await
+                .map_err(|_| master_err!(Model, "model completion timed out"))?
+                .map_err(|error| master_err!(Model, "model provider failed", error,))?;
+                Ok(Frame::new(Message::ChatResponse(protocol::ChatResponse {
+                    request_id,
+                    session_id,
+                    user_event: to_wire_event(outcome.event()),
+                    content: completion.into_content(),
+                })))
             }
             Command::CreateCheckpoint {
                 request_id,
@@ -614,6 +688,37 @@ fn validate_resume_cursor(events: &[event_log::LogEvent], cursor: Cursor) -> Res
 fn operation_deadline(timeout: Duration) -> Instant {
     let now = Instant::now();
     now.checked_add(timeout).unwrap_or(now)
+}
+
+fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
+    match &frame.message {
+        Message::Command(command) => Some(match command {
+            Command::Pair { request_id, .. }
+            | Command::AppendMessage { request_id, .. }
+            | Command::CreateCheckpoint { request_id, .. }
+            | Command::CompleteSession { request_id, .. } => *request_id,
+            Command::Resume(request) => request.request_id,
+        }),
+        Message::Resume(request) => Some(request.request_id),
+        _ => None,
+    }
+}
+
+fn wire_error(error: &Error) -> WireError {
+    match error.kind() {
+        ErrorKind::Protocol => WireError::new(WireErrorCode::InvalidRequest, "request is invalid"),
+        ErrorKind::Pairing => WireError::new(WireErrorCode::PairingRequired, "pairing is required"),
+        ErrorKind::Model => WireError::new(WireErrorCode::Internal, "model request failed"),
+        ErrorKind::Service => {
+            WireError::new(WireErrorCode::Internal, "request could not be completed")
+        }
+        ErrorKind::Transport
+        | ErrorKind::Codec
+        | ErrorKind::SecureChannel
+        | ErrorKind::KeyStore
+        | ErrorKind::Startup
+        | ErrorKind::Lifecycle => WireError::new(WireErrorCode::Internal, "internal server error"),
+    }
 }
 
 fn supervised_handler_result(
@@ -836,11 +941,26 @@ pub mod re_exports;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent::ChatResponse as AgentChatResponse;
     use domain::ProjectId;
     use id_base::{EventId, RequestId, SessionId};
     use replica_sqlite::SqliteReplicaStore;
     use secure_channel::{ClientConfig, ClientHandshake};
     use transport_client::ClientTransport;
+
+    struct TestProvider;
+
+    impl ModelProvider for TestProvider {
+        fn complete<'a>(
+            &'a self,
+            request: ChatRequest,
+        ) -> agent::re_exports::BoxFuture<'a, Result<AgentChatResponse, agent::Error>> {
+            Box::pin(async move {
+                assert_eq!(request.content(), "hello");
+                AgentChatResponse::try_new("world")
+            })
+        }
+    }
 
     #[test]
     fn rejects_resume_cursors_that_do_not_match_the_log() {
@@ -873,6 +993,28 @@ mod tests {
         assert!(!pairing.register("123456", || Ok(())).unwrap());
     }
 
+    #[test]
+    fn wire_errors_are_safe_and_keep_command_correlation() {
+        let request_id = id_base::Uuid::new_v4();
+        let frame = Frame::new(Message::Command(Command::CompleteSession {
+            request_id,
+            session_id: id_base::Uuid::new_v4(),
+        }));
+        let error = master_err!(Model, "provider secret must not escape");
+        let response = error_frame_for_test(&frame, &error);
+        let Message::Error {
+            request_id: response_id,
+            error,
+        } = response.message
+        else {
+            panic!("expected wire error");
+        };
+        assert_eq!(response_id, Some(request_id));
+        assert_eq!(error.code, WireErrorCode::Internal);
+        assert_eq!(error.message, "model request failed");
+        assert!(!error.message.contains("secret"));
+    }
+
     #[::tokio::test]
     async fn loopback_client_command_is_processed_and_persisted() {
         let session_id = SessionId::new();
@@ -884,7 +1026,7 @@ mod tests {
 
         let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
         let address = server.local_addr().unwrap();
-        let endpoint = MasterEndpoint::new(service);
+        let endpoint = MasterEndpoint::new(service, Arc::new(TestProvider));
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
 
         let store = SqliteReplicaStore::connect("sqlite::memory:")
@@ -945,10 +1087,14 @@ mod tests {
                     .unwrap(),
             )
             .unwrap();
-        let Message::Event(event) = event.message else {
-            panic!("expected event response");
+        let Message::ChatResponse(response) = event.message else {
+            panic!("expected chat response");
         };
-        client.apply_received_event(event).await.unwrap();
+        assert_eq!(response.content, "world");
+        client
+            .apply_received_event(response.user_event)
+            .await
+            .unwrap();
         assert_eq!(client.snapshot().messages(), ["hello"]);
         assert_eq!(
             verification_store
@@ -962,4 +1108,12 @@ mod tests {
         transport.close().await.unwrap();
         server_task.await.unwrap().unwrap();
     }
+}
+
+#[cfg(test)]
+fn error_frame_for_test(frame: &Frame, error: &Error) -> Frame {
+    Frame::new(Message::Error {
+        request_id: request_id_for_frame(frame),
+        error: wire_error(error),
+    })
 }
