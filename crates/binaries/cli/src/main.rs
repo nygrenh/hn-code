@@ -364,12 +364,12 @@ mod tests {
 
     fn response(request_id: RequestId, session_id: SessionId) -> ChatResponse {
         ChatResponse {
-            request_id: request_id.into_uuid().into(),
-            session_id: session_id.into_uuid().into(),
+            request_id: request_id.into_uuid(),
+            session_id: session_id.into_uuid(),
             user_event: WireEvent {
-                session_id: session_id.into_uuid().into(),
+                session_id: session_id.into_uuid(),
                 sequence: 1,
-                event_id: Uuid::new_v4().into(),
+                event_id: Uuid::new_v4(),
                 occurred_at: WireTimestamp {
                     seconds: 1,
                     nanoseconds: 0,
@@ -436,7 +436,7 @@ mod tests {
     fn renders_correlated_protocol_error_with_matching_request() {
         let request_id = RequestId::new();
         let frame = protocol::Frame::new(Message::Error {
-            request_id: Some(request_id.into_uuid().into()),
+            request_id: Some(request_id.into_uuid()),
             error: protocol::WireError::new(protocol::WireErrorCode::InvalidRequest, "bad input"),
         });
         let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();
@@ -447,7 +447,7 @@ mod tests {
     fn rejects_error_for_another_request() {
         let request_id = RequestId::new();
         let frame = protocol::Frame::new(Message::Error {
-            request_id: Some(RequestId::new().into_uuid().into()),
+            request_id: Some(RequestId::new().into_uuid()),
             error: protocol::WireError::new(protocol::WireErrorCode::Conflict, "conflict"),
         });
         let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();
@@ -505,8 +505,8 @@ mod tests {
                 .unwrap();
             let request_id = RequestId::new();
             let frame = protocol::Frame::new(Message::ChatResponse(ChatResponse {
-                request_id: request_id.into_uuid().into(),
-                session_id: session_id.into_uuid().into(),
+                request_id: request_id.into_uuid(),
+                session_id: session_id.into_uuid(),
                 user_event: to_wire_event(&user_event),
                 content: "deterministic answer".into(),
             }));
