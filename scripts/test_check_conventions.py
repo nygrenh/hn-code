@@ -1,10 +1,46 @@
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
-from check_conventions import scan_source
+from check_conventions import fix_file, scan_source
 
 
 class CheckConventionsTests(unittest.TestCase):
+    def test_source_modules_require_the_prelude_import(self) -> None:
+        diagnostics = scan_source("fn run() {}\n", Path("src/worker.rs"))
+        self.assertEqual(len(diagnostics), 1)
+        self.assertIn("use crate::prelude::*;", diagnostics[0].message)
+
+    def test_inline_support_modules_are_reported(self) -> None:
+        diagnostics = scan_source(
+            "pub mod prelude { pub use crate::Error; }\n", Path("src/lib.rs")
+        )
+        self.assertEqual(len(diagnostics), 1)
+        self.assertIn("external module file", diagnostics[0].message)
+
+    def test_fix_is_idempotent_and_extracts_support_modules(self) -> None:
+        with TemporaryDirectory() as directory:
+            source_dir = Path(directory) / "src"
+            source_dir.mkdir()
+            root = source_dir / "lib.rs"
+            root.write_text(
+                "#![allow(dead_code)]\n//! docs\n\n"
+                "pub mod prelude { pub use crate::Error; }\n"
+                "pub mod re_exports {}\n",
+                encoding="utf-8",
+            )
+            worker = source_dir / "worker.rs"
+            worker.write_text("fn run() {}\n", encoding="utf-8")
+
+            self.assertEqual(fix_file(root), [])
+            self.assertEqual(fix_file(worker), [])
+            first = {path.name: path.read_bytes() for path in source_dir.iterdir()}
+            self.assertEqual(fix_file(root), [])
+            self.assertEqual(fix_file(worker), [])
+            self.assertEqual(first, {path.name: path.read_bytes() for path in source_dir.iterdir()})
+            self.assertIn(b"pub mod prelude;", root.read_bytes())
+            self.assertIn(b"use crate::prelude::*;", worker.read_bytes())
+
     def test_direct_tau_error_constructor_is_reported(self) -> None:
         diagnostics = scan_source(
             """

@@ -20,6 +20,7 @@ expansion.
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -50,6 +51,9 @@ CALL_QUERY = Query(
     RUST_LANGUAGE,
     "(call_expression function: (_) @function) @call",
 )
+PRELUDE_IMPORT = "use crate::prelude::*;"
+SUPPORT_MODULES = frozenset({"prelude.rs", "re_exports.rs"})
+ROOT_FILES = frozenset({"lib.rs", "main.rs"})
 
 
 @dataclass(frozen=True)
@@ -144,6 +148,111 @@ def _is_error_base(path: Path, repository_root: Path | None) -> bool:
     return relative.parts[: len(ERROR_BASE_RELATIVE_PATH.parts)] == ERROR_BASE_RELATIVE_PATH.parts
 
 
+def _is_src_file(path: Path) -> bool:
+    return "src" in path.parts and path.suffix == ".rs"
+
+
+def _needs_prelude_import(path: Path) -> bool:
+    return _is_src_file(path) and path.name not in ROOT_FILES | SUPPORT_MODULES
+
+
+def _has_leading_prelude_import(source: bytes) -> bool:
+    lines = source.decode("utf-8", errors="replace").splitlines()
+    index = 1 if lines and lines[0].startswith("#!") and not lines[0].startswith("#![") else 0
+    while index < len(lines) and (lines[index].lstrip().startswith("#![") or lines[index].lstrip().startswith("//!")):
+        index += 1
+    return index < len(lines) and re.fullmatch(r"\s*use\s+crate::prelude::\*\s*;\s*", lines[index]) is not None
+
+
+def _module_name(node: Node, source: bytes) -> str | None:
+    name = node.child_by_field_name("name")
+    return None if name is None else _node_text(name, source)
+
+
+def _inline_support_modules(root: Node, source: bytes) -> list[Node]:
+    modules: list[Node] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.type == "mod_item" and _module_name(node, source) in {"prelude", "re_exports"}:
+            if node.child_by_field_name("body") is not None:
+                modules.append(node)
+        stack.extend(reversed(node.children))
+    return modules
+
+
+def _layout_diagnostics(root: Node, source: bytes, path: Path) -> list[Diagnostic]:
+    diagnostics: list[Diagnostic] = []
+    if path.name in ROOT_FILES:
+        for module in _inline_support_modules(root, source):
+            row, byte_column = module.start_point
+            name = _module_name(module, source)
+            diagnostics.append(Diagnostic(
+                path, row + 1, _display_column(source, row, byte_column),
+                f"inline {name} module is forbidden; move its body to an external module file src/{name}.rs",
+            ))
+    if _needs_prelude_import(path) and not _has_leading_prelude_import(source):
+        diagnostics.append(Diagnostic(path, 1, 1, f"Rust source must begin with {PRELUDE_IMPORT}"))
+    return diagnostics
+
+
+def _insert_prelude_import(source: bytes) -> bytes:
+    text = source.decode("utf-8")
+    lines = [line for line in text.splitlines(keepends=True) if re.fullmatch(
+        r"\s*use\s+crate::prelude::\*\s*;\s*(?:\r?\n)?", line
+    ) is None]
+    index = 1 if lines and lines[0].startswith("#!") and not lines[0].startswith("#![") else 0
+    while index < len(lines):
+        stripped = lines[index].lstrip()
+        if stripped.startswith("#![") or stripped.startswith("//!"):
+            index += 1
+            continue
+        break
+    return ("".join(lines[:index]) + PRELUDE_IMPORT + "\n" + "".join(lines[index:])).encode()
+
+
+def _fix_inline_support_modules(source: bytes) -> tuple[bytes, list[tuple[str, bytes]]]:
+    root = _parser().parse(source).root_node
+    modules = _inline_support_modules(root, source)
+    replacements: list[tuple[int, int, bytes]] = []
+    files: list[tuple[str, bytes]] = []
+    for module in modules:
+        name = _module_name(module, source)
+        body = module.child_by_field_name("body")
+        if name is None or body is None:
+            continue
+        replacements.append((module.start_byte, module.end_byte,
+            source[module.start_byte:body.start_byte].rstrip() + b";"))
+        files.append((name, source[body.start_byte + 1:body.end_byte - 1].lstrip()))
+    fixed = source
+    for start, end, replacement in reversed(replacements):
+        fixed = fixed[:start] + replacement + fixed[end:]
+    return fixed, files
+
+
+def fix_file(path: Path) -> list[Diagnostic]:
+    source = path.read_bytes()
+    if path.name in ROOT_FILES:
+        parsed_root = _parser().parse(source).root_node
+        destinations = {
+            path.parent / f"{_module_name(module, source)}.rs"
+            for module in _inline_support_modules(parsed_root, source)
+            if _module_name(module, source) is not None
+        }
+        conflicts = sorted(destination for destination in destinations if destination.exists())
+        if conflicts:
+            return [Diagnostic(path, 1, 1, "cannot autofix inline support module because the destination already exists: " + conflicts[0].name)]
+        source, support_files = _fix_inline_support_modules(source)
+        for name, body in support_files:
+            destination = path.parent / f"{name}.rs"
+            destination.write_bytes(body.rstrip() + b"\n")
+    if _needs_prelude_import(path):
+        source = _insert_prelude_import(source)
+    if source != path.read_bytes():
+        path.write_bytes(source)
+    return scan_source(source, path)
+
+
 def _imported_sqlx_functions(root: Node, source: bytes) -> frozenset[str]:
     """Return local names imported from SQLx query functions."""
 
@@ -226,7 +335,7 @@ def scan_source(
     source_bytes = source.encode("utf-8") if isinstance(source, str) else source
     root = _parser().parse(source_bytes).root_node
     error_types = _local_error_types(root, source_bytes)
-    diagnostics: list[Diagnostic] = []
+    diagnostics = _layout_diagnostics(root, source_bytes, path)
     if error_types and not _is_error_base(path, repository_root):
         captures = QueryCursor(CALL_QUERY).captures(root)
         for function in captures.get("function", []):
@@ -278,6 +387,16 @@ def selected_paths(root: Path, paths: Iterable[str], scan_all: bool) -> list[Pat
     return sorted(result)
 
 
+def _crate_root(path: Path) -> Path | None:
+    for candidate in (path.parent, *path.parent.parents):
+        if (candidate / "Cargo.toml").is_file() and (candidate / "src").is_dir():
+            for name in ROOT_FILES:
+                root = candidate / "src" / name
+                if root.is_file():
+                    return root
+    return None
+
+
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", help="Rust files selected by hk")
@@ -287,6 +406,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         help="read one selected path per line from stdin",
     )
     parser.add_argument("--all", action="store_true", help="scan all Rust files")
+    parser.add_argument("--fix", action="store_true", help="apply layout fixes before checking")
     return parser.parse_args(argv)
 
 
@@ -295,6 +415,14 @@ def main(argv: list[str] | None = None) -> int:
     root = repository_root()
     stdin_paths = sys.stdin.read().splitlines() if args.files_from_stdin else []
     paths = selected_paths(root, [*args.paths, *stdin_paths], args.all)
+    roots = {_crate_root(path) for path in paths}
+    paths = sorted(set(paths) | {item for item in roots if item is not None})
+    if args.fix:
+        for path in paths:
+            fix_file(path)
+        paths = selected_paths(root, [*args.paths, *stdin_paths], args.all)
+        roots = {_crate_root(path) for path in paths}
+        paths = sorted(set(paths) | {item for item in roots if item is not None})
     diagnostics = []
     for path in paths:
         diagnostics.extend(
