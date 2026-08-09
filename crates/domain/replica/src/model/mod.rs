@@ -1,6 +1,8 @@
-#![expect(unused_imports, reason = "model re-exports are feature-dependent")]
 use crate::prelude::*;
-#[expect(unused_imports, reason = "model re-exports are feature-dependent")]
+#[expect(
+    unused_imports,
+    reason = "every Tau source file imports the crate prelude"
+)]
 use base::BoxFuture;
 use event_log::{EventLog, LogEvent};
 use id_base::SessionId;

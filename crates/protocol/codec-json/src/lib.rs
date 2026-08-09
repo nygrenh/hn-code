@@ -367,9 +367,9 @@ mod tests {
         let encoded = codec.encode_delimited(&frame).unwrap();
 
         for malformed in [&encoded[..3], &encoded[..encoded.len() - 1]] {
-            let result = std::panic::catch_unwind(|| codec.decode_delimited_frame(malformed));
-            assert!(result.is_ok());
-            assert!(result.unwrap().is_err());
+            std::panic::catch_unwind(|| codec.decode_delimited_frame(malformed))
+                .unwrap()
+                .unwrap_err();
         }
         let mut trailing = encoded;
         trailing.push(b' ');

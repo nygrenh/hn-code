@@ -79,13 +79,11 @@ fn rejects_events_after_completion_and_duplicate_completion() {
         },
     )
     .unwrap();
-    assert!(
-        Replica::from_events(
-            session_id,
-            vec![started.clone(), completed.clone(), after_completion]
-        )
-        .is_err()
-    );
+    Replica::from_events(
+        session_id,
+        vec![started.clone(), completed.clone(), after_completion],
+    )
+    .unwrap_err();
 
     let duplicate_completion = LogEvent::new(
         session_id,
@@ -96,9 +94,7 @@ fn rejects_events_after_completion_and_duplicate_completion() {
         EventPayload::SessionCompleted,
     )
     .unwrap();
-    assert!(
-        Replica::from_events(session_id, vec![started, completed, duplicate_completion]).is_err()
-    );
+    Replica::from_events(session_id, vec![started, completed, duplicate_completion]).unwrap_err();
 }
 
 #[test]

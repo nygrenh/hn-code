@@ -308,7 +308,7 @@ async fn schema_contains_length_and_range_guards() {
     )
     .execute(repository.pool_for_test())
     .await;
-    assert!(malformed.is_err());
+    malformed.unwrap_err();
     assert_eq!(
         repository
             .load_session(session_id)
@@ -418,7 +418,7 @@ async fn enables_foreign_keys_and_uses_single_session_schema() {
     let delete = sqlx::query!("DELETE FROM session_metadata")
         .execute(repository.pool_for_test())
         .await;
-    assert!(delete.is_err());
+    delete.unwrap_err();
 
     let second = Session::new(
         SessionId::new(),

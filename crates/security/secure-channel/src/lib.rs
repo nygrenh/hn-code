@@ -683,8 +683,8 @@ mod tests {
         let second = server_handshake.receive(&first).unwrap().unwrap();
         let third = client_handshake.receive(&second).unwrap().unwrap();
         assert!(server_handshake.receive(&third).unwrap().is_none());
-        assert!(client_handshake.finish().is_ok());
-        assert!(server_handshake.finish().is_ok());
+        client_handshake.finish().unwrap();
+        server_handshake.finish().unwrap();
     }
 
     #[test]
@@ -840,8 +840,8 @@ mod tests {
         let second = server_handshake.receive(&first).unwrap().unwrap();
         let third = client_handshake.receive(&second).unwrap().unwrap();
         assert!(server_handshake.receive(&third).unwrap().is_none());
-        assert!(client_handshake.finish().is_ok());
-        assert!(server_handshake.finish().is_ok());
+        client_handshake.finish().unwrap();
+        server_handshake.finish().unwrap();
 
         let call = authenticator.call.lock().unwrap();
         let (role, remote_static_key, handshake_hash) = call.as_ref().unwrap();

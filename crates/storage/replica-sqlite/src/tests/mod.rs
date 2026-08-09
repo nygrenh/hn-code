@@ -144,12 +144,12 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
     )
     .execute(store.pool_for_test())
     .await;
-    assert!(malformed.is_err());
+    malformed.unwrap_err();
     assert_eq!(store.load_events(session_id).await.unwrap().len(), 1);
     let delete = sqlx::query!("DELETE FROM replica_metadata")
         .execute(store.pool_for_test())
         .await;
-    assert!(delete.is_err());
+    delete.unwrap_err();
 }
 
 #[runtime_base::tokio::test]
@@ -208,7 +208,10 @@ async fn rejects_invalid_batches_without_persisting_them() {
         },
     )
     .unwrap();
-    assert!(store.append_events(session_id, vec![late]).await.is_err());
+    store
+        .append_events(session_id, vec![late])
+        .await
+        .unwrap_err();
 
     let gap = LogEvent::new(
         session_id,
@@ -221,7 +224,10 @@ async fn rejects_invalid_batches_without_persisting_them() {
         },
     )
     .unwrap();
-    assert!(store.append_events(session_id, vec![gap]).await.is_err());
+    store
+        .append_events(session_id, vec![gap])
+        .await
+        .unwrap_err();
 
     let corrupt = LogEvent::from_storage(
         session_id,
@@ -234,9 +240,9 @@ async fn rejects_invalid_batches_without_persisting_them() {
             content: "invalid hash".into(),
         },
     );
-    assert!(corrupt.is_err());
+    corrupt.unwrap_err();
     assert_eq!(store.load_events(session_id).await.unwrap().len(), 2);
-    assert!(store.load_events(SessionId::new()).await.is_err());
+    store.load_events(SessionId::new()).await.unwrap_err();
 }
 
 #[test]

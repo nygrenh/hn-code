@@ -305,7 +305,6 @@ macro_rules! define_error {
             }
         }
 
-        #[allow(unused_macros, reason = "the generated constructor macro may be unused in a crate")]
         #[doc(hidden)]
         macro_rules! $constructor {
             ($kind :: $qualified_variant:ident $qualified_payload:tt, $message:expr, $source:expr,) => {

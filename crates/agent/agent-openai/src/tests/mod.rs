@@ -109,22 +109,20 @@ async fn timeout_and_cancellation_do_not_leave_provider_work() {
 
 #[test]
 fn config_rejects_invalid_values_and_redacts_secrets() {
-    assert!(OpenAiConfig::try_new("", "model", Duration::from_secs(1)).is_err());
-    assert!(OpenAiConfig::try_new("key\nsecret", "model", Duration::from_secs(1)).is_err());
-    assert!(OpenAiConfig::try_new("key", "", Duration::from_secs(1)).is_err());
-    assert!(OpenAiConfig::try_new("key", "model", Duration::ZERO).is_err());
-    assert!(OpenAiConfig::try_new("key", "model", Duration::from_nanos(1)).is_err());
-    assert!(OpenAiConfig::try_new("key", "model", Duration::from_secs(121)).is_err());
-    assert!(
-        OpenAiConfig::try_new_with_base_url(
-            "key",
-            "model",
-            Some("file:///tmp"),
-            Duration::from_secs(1),
-        )
-        .is_err()
-    );
-    assert!(OpenAiConfig::try_new("key", "x".repeat(257), Duration::from_secs(1)).is_err());
+    OpenAiConfig::try_new("", "model", Duration::from_secs(1)).unwrap_err();
+    OpenAiConfig::try_new("key\nsecret", "model", Duration::from_secs(1)).unwrap_err();
+    OpenAiConfig::try_new("key", "", Duration::from_secs(1)).unwrap_err();
+    OpenAiConfig::try_new("key", "model", Duration::ZERO).unwrap_err();
+    OpenAiConfig::try_new("key", "model", Duration::from_nanos(1)).unwrap_err();
+    OpenAiConfig::try_new("key", "model", Duration::from_secs(121)).unwrap_err();
+    OpenAiConfig::try_new_with_base_url(
+        "key",
+        "model",
+        Some("file:///tmp"),
+        Duration::from_secs(1),
+    )
+    .unwrap_err();
+    OpenAiConfig::try_new("key", "x".repeat(257), Duration::from_secs(1)).unwrap_err();
     let config = OpenAiConfig::try_new("sk-super-secret", "model", Duration::from_secs(1)).unwrap();
     let debug = format!("{config:?}");
     assert!(debug.contains("REDACTED"));

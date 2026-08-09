@@ -10,11 +10,10 @@ error_base::define_error!(
     }
 );
 
-mod config;
-mod provider;
-
 pub use config::OpenAiConfig;
 pub use provider::{OpenAiProvider, model_provider};
+mod config;
+mod provider;
 
 pub mod prelude;
 

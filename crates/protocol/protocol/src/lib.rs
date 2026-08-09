@@ -420,7 +420,7 @@ mod wire_validation_tests {
         for event_type in ["Message", "Checkpoint"] {
             for data in ["", ",\"data\":null", ",\"data\":{}", ",\"data\":1"] {
                 let json = format!(r#"{{"type":"{event_type}"{data}}}"#);
-                assert!(serde_json::from_str::<WireEventPayload>(&json).is_err());
+                serde_json::from_str::<WireEventPayload>(&json).unwrap_err();
             }
         }
     }
@@ -500,7 +500,7 @@ mod wire_validation_tests {
     #[test]
     fn direct_chat_response_deserialization_rejects_empty_content() {
         let json = r#"{"request_id":"00000000-0000-0000-0000-000000000003","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":0},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}},"content":""}"#;
-        assert!(serde_json::from_str::<ChatResponse>(json).is_err());
+        serde_json::from_str::<ChatResponse>(json).unwrap_err();
     }
 }
 
