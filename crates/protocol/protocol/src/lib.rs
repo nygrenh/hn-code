@@ -19,6 +19,9 @@ use time_base::Timestamp;
 
 pub const PROTOCOL_VERSION: u16 = 1;
 
+/// Maximum UTF-8 byte length of model content in a [`ChatResponse`].
+pub const MAX_CHAT_RESPONSE_CONTENT_BYTES: usize = 256 * 1024;
+
 /// Stable machine-readable categories for errors sent over the wire.
 ///
 /// These values are protocol vocabulary, not a serialization of any Tau
@@ -69,6 +72,8 @@ error_base::define_error!(
     ErrorKind,
     protocol_err {
         InvalidTimestamp,
+        InvalidChatResponse,
+        InvalidCorrelation,
         UnsupportedVersion { version: u16 },
     }
 );
@@ -451,6 +456,52 @@ mod wire_validation_tests {
         );
         assert!(!String::from_utf8(json).unwrap().contains("ErrorKind"));
     }
+
+    #[test]
+    fn chat_response_requires_matching_session_and_bounded_content() {
+        let event = WireEvent {
+            session_id: Id::from_u128(1),
+            sequence: 1,
+            event_id: Id::from_u128(2),
+            occurred_at: WireTimestamp {
+                seconds: 0,
+                nanoseconds: 0,
+            },
+            previous_hash: None,
+            hash: [0; 32],
+            payload: WireEventPayload::SessionStarted,
+        };
+        let mismatched = Frame::new(Message::ChatResponse(ChatResponse {
+            request_id: Id::from_u128(3),
+            session_id: Id::from_u128(4),
+            user_event: event.clone(),
+            content: "response".into(),
+        }));
+        assert_eq!(
+            mismatched.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let oversized = ChatResponse {
+            request_id: Id::from_u128(3),
+            session_id: event.session_id,
+            user_event: event,
+            content: "x".repeat(MAX_CHAT_RESPONSE_CONTENT_BYTES + 1),
+        };
+        assert_eq!(
+            Frame::new(Message::ChatResponse(oversized))
+                .validate()
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidChatResponse
+        );
+    }
+
+    #[test]
+    fn direct_chat_response_deserialization_rejects_empty_content() {
+        let json = r#"{"request_id":"00000000-0000-0000-0000-000000000003","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":0},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}},"content":""}"#;
+        assert!(serde_json::from_str::<ChatResponse>(json).is_err());
+    }
 }
 
 fn put_identity_tag(output: &mut Vec<u8>, tag: &[u8]) {
@@ -516,6 +567,42 @@ pub struct PairingResponse {
     pub master_static_key: Vec<u8>,
 }
 
+/// Correlated, response-only model output returned after a user event commits.
+#[derive(Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize)]
+#[serde(crate = "serde_base::serde")]
+pub struct ChatResponse {
+    pub request_id: Id,
+    pub session_id: Id,
+    pub user_event: WireEvent,
+    pub content: String,
+}
+
+#[derive(serde_base::serde::Deserialize)]
+#[serde(crate = "serde_base::serde")]
+struct RawChatResponse {
+    request_id: Id,
+    session_id: Id,
+    user_event: WireEvent,
+    content: String,
+}
+
+impl<'de> Deserialize<'de> for ChatResponse {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let response = RawChatResponse::deserialize(deserializer)?;
+        validate_chat_response_content(&response.content)
+            .map_err(|error| serde_base::serde::de::Error::custom(error.message()))?;
+        Ok(Self {
+            request_id: response.request_id,
+            session_id: response.session_id,
+            user_event: response.user_event,
+            content: response.content,
+        })
+    }
+}
+
 #[derive(
     Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
 )]
@@ -524,6 +611,7 @@ pub enum Message {
     Command(Command),
     Pairing(PairingResponse),
     Event(WireEvent),
+    ChatResponse(ChatResponse),
     Resume(ResumeRequest),
     Sync(SyncResponse),
     Error {
@@ -559,6 +647,7 @@ impl Frame {
 
         match &self.message {
             Message::Event(event) => validate_event_timestamp(event),
+            Message::ChatResponse(response) => validate_chat_response(response),
             Message::Sync(response) => response
                 .events
                 .iter()
@@ -573,6 +662,33 @@ impl Frame {
 
 fn validate_event_timestamp(event: &WireEvent) -> Result<(), Error> {
     event.occurred_at.to_timestamp().map(|_| ())
+}
+
+fn validate_chat_response(response: &ChatResponse) -> Result<(), Error> {
+    validate_chat_response_content(&response.content)?;
+    if response.session_id != response.user_event.session_id {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "chat response session does not match user event"
+        ));
+    }
+    validate_event_timestamp(&response.user_event)
+}
+
+fn validate_chat_response_content(content: &str) -> Result<(), Error> {
+    if content.is_empty() {
+        return Err(protocol_err!(
+            InvalidChatResponse,
+            "chat response content is empty"
+        ));
+    }
+    if content.len() > MAX_CHAT_RESPONSE_CONTENT_BYTES {
+        return Err(protocol_err!(
+            InvalidChatResponse,
+            "chat response content is too large"
+        ));
+    }
+    Ok(())
 }
 
 #[derive(serde_base::serde::Deserialize)]

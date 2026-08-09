@@ -134,8 +134,8 @@ mod tests {
     use super::*;
     use id_base::Id;
     use protocol::{
-        Command, Cursor, Frame, Message, PairingResponse, ResumeRequest, SyncResponse, WireError,
-        WireErrorCode, WireEvent, WireEventPayload, WireTimestamp,
+        ChatResponse, Command, Cursor, Frame, Message, PairingResponse, ResumeRequest,
+        SyncResponse, WireError, WireErrorCode, WireEvent, WireEventPayload, WireTimestamp,
     };
 
     #[test]
@@ -164,7 +164,7 @@ mod tests {
         let delimited = codec.encode_delimited(&frame).unwrap();
         assert_eq!(codec.decode_delimited_frame(&delimited).unwrap(), frame);
 
-        let event_frame = Frame::new(Message::Event(event));
+        let event_frame = Frame::new(Message::Event(event.clone()));
         assert_eq!(
             codec
                 .decode_frame(&codec.encode(&event_frame).unwrap())
@@ -219,6 +219,19 @@ mod tests {
                 .decode_frame(&codec.encode(&error_frame).unwrap())
                 .unwrap(),
             error_frame
+        );
+
+        let response_frame = Frame::new(Message::ChatResponse(ChatResponse {
+            request_id: Id::new_v4(),
+            session_id,
+            user_event: event,
+            content: "model response".into(),
+        }));
+        assert_eq!(
+            codec
+                .decode_frame(&codec.encode(&response_frame).unwrap())
+                .unwrap(),
+            response_frame
         );
     }
 
@@ -293,6 +306,32 @@ mod tests {
         assert_eq!(
             encoded,
             br#"{"version":1,"message":{"Error":{"request_id":null,"error":{"code":"invalid_request","message":"request is invalid"}}}}"#
+        );
+    }
+
+    #[test]
+    fn chat_response_has_stable_json_vector() {
+        let session_id = Id::from_u128(1);
+        let response = Frame::new(Message::ChatResponse(ChatResponse {
+            request_id: Id::from_u128(2),
+            session_id,
+            user_event: WireEvent {
+                session_id,
+                sequence: 1,
+                event_id: Id::from_u128(3),
+                occurred_at: WireTimestamp {
+                    seconds: 2,
+                    nanoseconds: 3,
+                },
+                previous_hash: None,
+                hash: [7; 32],
+                payload: WireEventPayload::SessionStarted,
+            },
+            content: "model response".into(),
+        }));
+        assert_eq!(
+            JsonCodec::default().encode(&response).unwrap(),
+            br#"{"version":1,"message":{"ChatResponse":{"request_id":"00000000-0000-0000-0000-000000000002","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000003","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"SessionStarted"}},"content":"model response"}}}"#
         );
     }
 
