@@ -2183,7 +2183,6 @@ dependencies = [
  "tau-base",
  "tau-error-base",
  "tau-id-base",
- "tau-time-base",
 ]
 
 [[package]]

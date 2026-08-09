@@ -1,1 +1,1 @@
-pub use crate::{Error, ErrorKind};
+pub use crate::{ChatRequest, ChatResponse, Error, ErrorKind, ModelProvider, RequestId};
