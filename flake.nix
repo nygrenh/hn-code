@@ -324,7 +324,7 @@
               };
 
               # Keep post-commit fast: remind developers to run the complete
-              # fix-then-check workflow manually when a task is finished.
+              # read-only verification workflow manually when a task is finished.
               "post-commit" = {
                 fix = false;
                 stash = "none";
@@ -333,7 +333,7 @@
                     check = ''
                       printf '%s\n' \
                         'Task complete? Run: nix develop --command ./scripts/final-check.sh' \
-                        'It applies hk fixes first; remaining findings need manual fixes.'
+                        'It is read-only; remaining findings need manual fixes.'
                     '';
                   };
                 };
@@ -359,11 +359,14 @@
               # Manual-only structural checks. Run with:
               # `hk run tau-conventions --all --check`.
               "tau-conventions" = {
-                fix = true;
+                fix = false;
                 stash = "none";
                 steps = {
-                  "fix-conventions" = tauConventionFix;
                   "check-conventions" = tauConventionCheck;
+
+                  "test-conventions" = {
+                    check = "cd {{root}} && PYTHONDONTWRITEBYTECODE=1 ${conventionPython}/bin/python3 -m unittest scripts.test_check_conventions";
+                  };
 
                   "check-conventions-types" = {
                     check = "cd {{root}} && MYPYPATH=${./scripts} ${conventionPython}/bin/mypy --strict ${./scripts/check_conventions.py} ${./scripts/test_check_conventions.py}";

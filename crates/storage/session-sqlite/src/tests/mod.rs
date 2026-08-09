@@ -5,7 +5,10 @@ use domain::ProjectId;
 use id_base::{CommandIdentity, RequestId, SessionId};
 use session::Session;
 use sqlx::SqlitePool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use time_base::Timestamp;
+
+static NEXT_TEST_DATABASE: AtomicU64 = AtomicU64::new(0);
 
 struct TempDatabase {
     path: std::path::PathBuf,
@@ -13,9 +16,22 @@ struct TempDatabase {
 
 impl TempDatabase {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("tau-session-{}.sqlite", SessionId::new()));
-        std::fs::File::create(&path).unwrap();
-        Self { path }
+        loop {
+            let directory = std::env::temp_dir().join(format!(
+                "tau-session-test-{}-{}",
+                std::process::id(),
+                NEXT_TEST_DATABASE.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&directory) {
+                Ok(()) => {
+                    let path = directory.join("session.sqlite");
+                    std::fs::File::create(&path).expect("session test database file");
+                    return Self { path };
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("failed to create session test directory: {error}"),
+            }
+        }
     }
 
     fn url(&self) -> String {
@@ -25,7 +41,13 @@ impl TempDatabase {
 
 impl Drop for TempDatabase {
     fn drop(&mut self) {
-        drop(std::fs::remove_file(&self.path));
+        let directory = self.path.parent().expect("session test database directory");
+        if let Err(error) = std::fs::remove_dir_all(directory) {
+            eprintln!(
+                "failed to clean up session test directory {}: {error}",
+                directory.display()
+            );
+        }
     }
 }
 

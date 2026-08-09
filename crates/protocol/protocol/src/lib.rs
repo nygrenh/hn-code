@@ -520,7 +520,7 @@ mod wire_validation_tests {
             request_id: Id::new_v4(),
             code: "a1".repeat(PAIRING_CODE_LENGTH / 2),
         }));
-        assert!(valid.validate().is_ok());
+        valid.validate().unwrap();
     }
 
     #[test]
@@ -778,7 +778,6 @@ impl Frame {
             Message::Event(event) => validate_event_timestamp(event),
             Message::ChatResponse(response) => validate_chat_response(response),
             Message::Command(Command::Pair { code, .. }) => validate_pairing_code(code),
-            Message::Pairing(response) => validate_pairing_response(response),
             Message::Sync(response) => response
                 .events
                 .iter()

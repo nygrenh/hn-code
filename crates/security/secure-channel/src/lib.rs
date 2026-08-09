@@ -1000,7 +1000,7 @@ mod tests {
         assert!(server.is_closed());
         assert_eq!(
             server
-                .decrypt(&client.encrypt(b"after failure").unwrap())
+                .decrypt(client.encrypt(b"after failure").unwrap())
                 .unwrap_err()
                 .kind(),
             ErrorKind::Closed

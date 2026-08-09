@@ -1509,7 +1509,7 @@ mod tests {
         codec
             .decode_frame(
                 &channel
-                    .decrypt(&transport.recv().await.unwrap().unwrap())
+                    .decrypt(transport.recv().await.unwrap().unwrap())
                     .unwrap(),
             )
             .unwrap()
@@ -1556,7 +1556,7 @@ mod tests {
         codec
             .decode_frame(
                 &channel
-                    .decrypt(&transport.recv_until(deadline).await.unwrap().unwrap())
+                    .decrypt(transport.recv_until(deadline).await.unwrap().unwrap())
                     .unwrap(),
             )
             .unwrap()
@@ -1612,14 +1612,12 @@ mod tests {
 
     #[test]
     fn pairing_code_rejects_weak_or_long_lived_configuration() {
-        assert!(PairingCode::new("123456", Duration::from_secs(60)).is_err());
-        assert!(
-            PairingCode::new(
-                "a1".repeat(protocol::PAIRING_CODE_LENGTH / 2),
-                PAIRING_CODE_MAX_LIFETIME + Duration::from_secs(1),
-            )
-            .is_err()
-        );
+        PairingCode::new("123456", Duration::from_secs(60)).unwrap_err();
+        PairingCode::new(
+            "a1".repeat(protocol::PAIRING_CODE_LENGTH / 2),
+            PAIRING_CODE_MAX_LIFETIME + Duration::from_secs(1),
+        )
+        .unwrap_err();
     }
 
     #[test]
@@ -1662,7 +1660,7 @@ mod tests {
         let peer = client_handshake.finish().unwrap().peer_identity().clone();
 
         let root =
-            std::env::temp_dir().join(format!("tau-master-security-{}", id_base::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("tau-master-security-{}", id_base::Id::new_v4()));
         let key_store: Arc<dyn KeyStore> = Arc::new(FileKeyStore::new(&root));
         let identity = ServerConfig::development().unwrap().static_key().clone();
         let security =
@@ -1673,7 +1671,7 @@ mod tests {
             ErrorKind::Pairing
         );
         security.trust(&peer).await.unwrap();
-        assert!(security.require_trusted(&peer).is_ok());
+        security.require_trusted(&peer).unwrap();
         drop(std::fs::remove_dir_all(root));
     }
 

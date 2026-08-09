@@ -3,14 +3,33 @@ set -euo pipefail
 
 export SQLX_OFFLINE=1
 
-echo "Applying hk's fix-capable actions..."
-hk fix --all
-hk run tau-conventions --all --fix
-
-echo "Running the full hk checks..."
+echo "Running read-only hk checks..."
 hk check --all --check
 
-echo "Running Tau convention checks..."
+echo "Checking Rust formatting..."
+cargo fmt --all -- --check
+
+echo "Checking the workspace..."
+cargo check --workspace --all-targets
+
+echo "Running default-feature tests..."
+cargo test --workspace --all-targets
+
+echo "Running all-feature tests..."
+cargo test --workspace --all-features --all-targets
+
+echo "Running all-feature doctests..."
+cargo test --workspace --all-features --doc
+
+echo "Running strict all-feature Clippy..."
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+echo "Running Tau convention checks and tests..."
 hk run tau-conventions --all --check
 
-echo "All hk checks passed."
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts.test_check_conventions
+
+echo "Checking the diff..."
+git diff --check
+
+echo "All verification checks passed."

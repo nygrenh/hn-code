@@ -1,8 +1,8 @@
-# Keep test assertions and fixtures readable without weakening production linting.
-allow-dbg-in-tests = true
+# Test assertions and fixture setup may use these operations when the panic is
+# the test's invariant. Resource-backed tests still need bounded waits, task
+# cleanup, and visible cleanup errors; this is not a production exception.
 allow-expect-in-tests = true
 allow-panic-in-tests = true
-allow-print-in-tests = true
 allow-unwrap-in-tests = true
 
 # Keep all top-level item kinds in one compatible group. The ordering lint is

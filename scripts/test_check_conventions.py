@@ -2,7 +2,7 @@ import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
-from check_conventions import fix_file, scan_source
+from scripts.check_conventions import fix_file, scan_source
 
 
 class CheckConventionsTests(unittest.TestCase):
@@ -56,6 +56,73 @@ class CheckConventionsTests(unittest.TestCase):
                 worker.read_text(encoding="utf-8"),
                 "#![expect(\n    unused_imports,\n    reason = \"selected by features\"\n)]\n"
                 "use crate::prelude::*;\nfn run() {}\n",
+            )
+
+    def test_fix_preserves_nested_prelude_imports(self) -> None:
+        with TemporaryDirectory() as directory:
+            worker = Path(directory) / "src" / "worker.rs"
+            worker.parent.mkdir()
+            worker.write_text(
+                "mod nested { use crate::prelude::*; fn run() {} }\n",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(fix_file(worker), [])
+            self.assertEqual(
+                worker.read_text(encoding="utf-8"),
+                "use crate::prelude::*;\n"
+                "mod nested { use crate::prelude::*; fn run() {} }\n",
+            )
+
+    def test_fix_only_extracts_root_support_modules(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "src" / "lib.rs"
+            root.parent.mkdir()
+            original = (
+                "pub mod outer { pub mod prelude { pub use crate::Error; } }\n"
+            )
+            root.write_text(original, encoding="utf-8")
+
+            self.assertEqual(fix_file(root), [])
+            self.assertEqual(root.read_text(encoding="utf-8"), original)
+            self.assertFalse((root.parent / "prelude.rs").exists())
+
+    def test_fix_conflict_does_not_mutate_any_file(self) -> None:
+        with TemporaryDirectory() as directory:
+            source_dir = Path(directory) / "src"
+            source_dir.mkdir()
+            root = source_dir / "lib.rs"
+            prelude = source_dir / "prelude.rs"
+            root.write_text(
+                "pub mod prelude { pub use crate::Error; }\n",
+                encoding="utf-8",
+            )
+            prelude.write_text("existing\n", encoding="utf-8")
+
+            diagnostics = fix_file(root)
+
+            self.assertEqual(len(diagnostics), 1)
+            self.assertEqual(root.read_text(encoding="utf-8"), "pub mod prelude { pub use crate::Error; }\n")
+            self.assertEqual(prelude.read_text(encoding="utf-8"), "existing\n")
+
+    def test_fix_deduplicates_only_root_prelude_imports(self) -> None:
+        with TemporaryDirectory() as directory:
+            worker = Path(directory) / "src" / "worker.rs"
+            worker.parent.mkdir()
+            worker.write_text(
+                "use crate::prelude::*;\n"
+                "mod nested { use crate::prelude::*; }\n"
+                "use crate::prelude::*;\n"
+                "fn run() {}\n",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(fix_file(worker), [])
+            self.assertEqual(
+                worker.read_text(encoding="utf-8"),
+                "use crate::prelude::*;\n"
+                "mod nested { use crate::prelude::*; }\n"
+                "fn run() {}\n",
             )
 
     def test_direct_tau_error_constructor_is_reported(self) -> None:

@@ -20,9 +20,11 @@ expansion.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -181,14 +183,13 @@ def _module_name(node: Node, source: bytes) -> str | None:
 
 
 def _inline_support_modules(root: Node, source: bytes) -> list[Node]:
-    result: list[Node] = []
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if node.type == "mod_item" and _module_name(node, source) in {"prelude", "re_exports"} and node.child_by_field_name("body") is not None:
-            result.append(node)
-        stack.extend(reversed(node.children))
-    return result
+    return [
+        node
+        for node in root.children
+        if node.type == "mod_item"
+        and _module_name(node, source) in {"prelude", "re_exports"}
+        and node.child_by_field_name("body") is not None
+    ]
 
 
 def _layout_diagnostics(root: Node, source: bytes, path: Path) -> list[Diagnostic]:
@@ -203,7 +204,20 @@ def _layout_diagnostics(root: Node, source: bytes, path: Path) -> list[Diagnosti
 
 
 def _insert_prelude_import(source: bytes) -> bytes:
-    lines = [line for line in source.decode("utf-8").splitlines(keepends=True) if re.fullmatch(r"\s*use\s+crate::prelude::\*\s*;\s*(?:\r?\n)?", line) is None]
+    root = _parser().parse(source).root_node
+    ranges = [
+        (
+            node.start_byte,
+            node.end_byte
+            + (2 if source[node.end_byte : node.end_byte + 2] == b"\r\n" else 1 if source[node.end_byte : node.end_byte + 1] == b"\n" else 0),
+        )
+        for node in root.children
+        if node.type == "use_declaration"
+        and _node_text(node, source).strip() == PRELUDE_IMPORT
+    ]
+    for start, end in reversed(ranges):
+        source = source[:start] + source[end:]
+    lines = source.decode("utf-8").splitlines(keepends=True)
     index = _preamble_index(lines)
     return ("".join(lines[:index]) + PRELUDE_IMPORT + "\n" + "".join(lines[index:])).encode()
 
@@ -224,8 +238,35 @@ def _fix_inline_support_modules(source: bytes) -> tuple[bytes, list[tuple[str, b
     return fixed, files
 
 
+def _write_files_atomically(files: Sequence[tuple[Path, bytes]]) -> None:
+    """Stage every generated file before replacing any destination."""
+
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for destination, contents in files:
+            with tempfile.NamedTemporaryFile(
+                dir=destination.parent,
+                prefix=f".{destination.name}.",
+                delete=False,
+            ) as temporary_file:
+                temporary_file.write(contents)
+                temporary_file.flush()
+                os.fsync(temporary_file.fileno())
+                staged.append((Path(temporary_file.name), destination))
+        for temporary, destination in staged:
+            os.replace(temporary, destination)
+    finally:
+        for temporary, _destination in staged:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+
+
 def fix_file(path: Path) -> list[Diagnostic]:
-    source = path.read_bytes()
+    original = path.read_bytes()
+    source = original
+    generated: list[tuple[Path, bytes]] = []
     if path.name in ROOT_FILES:
         root = _parser().parse(source).root_node
         destinations = [path.parent / f"{_module_name(module, source)}.rs" for module in _inline_support_modules(root, source)]
@@ -234,11 +275,16 @@ def fix_file(path: Path) -> list[Diagnostic]:
             return [Diagnostic(path, 1, 1, "cannot autofix inline support module because the destination already exists: " + conflicts[0].name)]
         source, support_files = _fix_inline_support_modules(source)
         for name, body in support_files:
-            (path.parent / f"{name}.rs").write_bytes(body.rstrip() + b"\n")
+            generated.append((path.parent / f"{name}.rs", body.rstrip() + b"\n"))
     if _needs_prelude_import(path):
         source = _insert_prelude_import(source)
-    if source != path.read_bytes():
-        path.write_bytes(source)
+    if source != original:
+        generated.append((path, source))
+    if generated:
+        try:
+            _write_files_atomically(generated)
+        except OSError as error:
+            return [Diagnostic(path, 1, 1, f"cannot autofix {path.name}: {error}")]
     return scan_source(source, path)
 
 

@@ -15,6 +15,7 @@ const FORMAT_VERSION: u8 = 1;
 const KEY_SIZE: usize = 32;
 const MAX_TRUSTED_PEERS: usize = 1024;
 const MAX_KEY_STORE_FILE_SIZE: usize = 9 + MAX_TRUSTED_PEERS * KEY_SIZE;
+#[cfg(test)]
 const MAX_TRUSTED_FILE_SIZE: u64 = MAX_KEY_STORE_FILE_SIZE as u64;
 
 error_base::define_error!(
@@ -408,7 +409,12 @@ mod tests {
 
     impl Drop for TempDir {
         fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.path));
+            if let Err(error) = fs::remove_dir_all(&self.path) {
+                eprintln!(
+                    "failed to clean up key-store test directory {}: {error}",
+                    self.path.display()
+                );
+            }
         }
     }
 

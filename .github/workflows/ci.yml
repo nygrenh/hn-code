@@ -48,6 +48,9 @@ jobs:
       - name: Test
         run: nix develop --command cargo test --workspace --all-targets
 
+      - name: All-feature test
+        run: nix develop --command cargo test --workspace --all-features --all-targets
+
       - name: Doctests
         run: nix develop --command cargo test --workspace --doc --all-features
 
@@ -56,3 +59,6 @@ jobs:
 
       - name: Tau conventions
         run: nix develop --command hk run tau-conventions --all --check
+
+      - name: Convention tests
+        run: nix develop --command python3 -m unittest scripts.test_check_conventions
