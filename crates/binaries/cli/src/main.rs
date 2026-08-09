@@ -173,14 +173,8 @@ async fn run() -> Result<(), Error> {
         let command = client.append_message_command(request_id, content);
         send_frame(&mut transport, &mut channel, &codec, &command).await?;
         let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
-        let response = correlated_chat_response(frame, request_id, session_id)?;
-        client
-            .apply_received_event(response.user_event)
-            .await
-            .map_err(
-                |error| cli_err!(Protocol, "master sent an invalid committed event", error,),
-            )?;
-        println!("{}", response.content);
+        let content = handle_chat_response(&mut client, frame, request_id, session_id).await?;
+        println!("{content}");
     }
 
     eprintln!(
@@ -243,21 +237,29 @@ fn operation_deadline() -> Instant {
 }
 
 fn one_shot_message() -> Result<Option<String>, Error> {
-    if let Ok(content) = std::env::var("TAU_MESSAGE") {
-        return Ok(Some(content));
-    }
-
+    let automation = std::env::var("TAU_MESSAGE").ok();
     let mut arguments = std::env::args_os().skip(1);
-    let Some(content) = arguments.next() else {
-        return Ok(None);
-    };
-    if arguments.next().is_some() {
+    let positional = arguments
+        .next()
+        .map(|content| content.to_string_lossy().into_owned());
+    select_one_shot_message(automation, positional, arguments.next().is_some())
+}
+
+fn select_one_shot_message(
+    automation: Option<String>,
+    positional: Option<String>,
+    has_extra_positional: bool,
+) -> Result<Option<String>, Error> {
+    if automation.is_some() {
+        return Ok(automation);
+    }
+    if has_extra_positional {
         return Err(cli_err!(
             Startup,
             "at most one positional message argument is supported"
         ));
     }
-    Ok(Some(content.to_string_lossy().into_owned()))
+    Ok(positional)
 }
 
 fn correlated_chat_response(
@@ -288,7 +290,9 @@ fn correlated_chat_response(
             request_id: response_id,
             error,
         } => {
-            if response_id.map(RequestId::from) != Some(request_id) {
+            if let Some(response_id) = response_id
+                && RequestId::from(response_id) != request_id
+            {
                 return Err(cli_err!(
                     Protocol,
                     "master returned an error for another request"
@@ -304,10 +308,29 @@ fn correlated_chat_response(
     }
 }
 
+async fn handle_chat_response<S>(
+    client: &mut Client<S>,
+    frame: protocol::Frame,
+    request_id: RequestId,
+    session_id: SessionId,
+) -> Result<String, Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let response = correlated_chat_response(frame, request_id, session_id)?;
+    client
+        .apply_received_event(response.user_event)
+        .await
+        .map_err(|error| cli_err!(Protocol, "master sent an invalid committed event", error,))?;
+    Ok(response.content)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use event_log::{EventId, EventLog, EventPayload, Timestamp};
     use protocol::{WireEvent, WireEventPayload, WireTimestamp};
+    use replica::to_wire_event;
 
     fn response(request_id: RequestId, session_id: SessionId) -> ChatResponse {
         ChatResponse {
@@ -372,11 +395,95 @@ mod tests {
     fn renders_correlated_protocol_error_safely() {
         let request_id = RequestId::new();
         let frame = protocol::Frame::new(Message::Error {
-            request_id: Some(request_id.into_uuid().into()),
+            request_id: None,
             error: protocol::WireError::new(protocol::WireErrorCode::InvalidRequest, "bad input"),
         });
         let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();
         assert_eq!(error.message(), "bad input");
+    }
+
+    #[test]
+    fn rejects_error_for_another_request() {
+        let request_id = RequestId::new();
+        let frame = protocol::Frame::new(Message::Error {
+            request_id: Some(RequestId::new().into_uuid().into()),
+            error: protocol::WireError::new(protocol::WireErrorCode::Conflict, "conflict"),
+        });
+        let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();
+        assert_eq!(
+            error.message(),
+            "master returned an error for another request"
+        );
+    }
+
+    #[test]
+    fn automation_message_takes_precedence_over_positional_validation() {
+        assert_eq!(
+            select_one_shot_message(Some("automation".into()), Some("argument".into()), true)
+                .unwrap(),
+            Some("automation".into())
+        );
+    }
+
+    #[test]
+    fn positional_message_rejects_extra_arguments() {
+        let error = select_one_shot_message(None, Some("argument".into()), true).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Startup);
+    }
+
+    #[test]
+    fn applies_and_renders_a_correlated_chat_response() {
+        let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let session_id = SessionId::new();
+            let store = SqliteReplicaStore::connect("sqlite::memory:")
+                .await
+                .unwrap();
+            let verification_store = store.clone();
+            let mut client = Client::from_empty(store, session_id);
+            let mut log = EventLog::new(session_id);
+            let started = log
+                .append(
+                    EventId::new(),
+                    Timestamp::from_unix_timestamp(1).unwrap(),
+                    EventPayload::SessionStarted,
+                )
+                .unwrap();
+            let user_event = log
+                .append(
+                    EventId::new(),
+                    Timestamp::from_unix_timestamp(2).unwrap(),
+                    EventPayload::Message {
+                        content: "hello".into(),
+                    },
+                )
+                .unwrap();
+            client
+                .apply_received_event(to_wire_event(&started))
+                .await
+                .unwrap();
+            let request_id = RequestId::new();
+            let frame = protocol::Frame::new(Message::ChatResponse(ChatResponse {
+                request_id: request_id.into_uuid().into(),
+                session_id: session_id.into_uuid().into(),
+                user_event: to_wire_event(&user_event),
+                content: "deterministic answer".into(),
+            }));
+
+            let content = handle_chat_response(&mut client, frame, request_id, session_id)
+                .await
+                .unwrap();
+            assert_eq!(content, "deterministic answer");
+            assert_eq!(client.snapshot().event_count(), 2);
+            assert_eq!(
+                verification_store
+                    .load_events(session_id)
+                    .await
+                    .unwrap()
+                    .len(),
+                2
+            );
+        });
     }
 
     #[test]
