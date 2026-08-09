@@ -8,6 +8,4 @@
 
 error_base::define_error!(Error, ErrorKind, storage_err { Internal });
 
-pub mod prelude {
-    pub use crate::{Error, ErrorKind};
-}
+pub mod prelude;

@@ -22,9 +22,7 @@ mod rows;
 
 pub use repository::SqliteReplicaStore;
 
-pub mod prelude {
-    pub use crate::{Error, ErrorKind, SqliteReplicaStore};
-}
+pub mod prelude;
 
 #[cfg(test)]
 mod tests;

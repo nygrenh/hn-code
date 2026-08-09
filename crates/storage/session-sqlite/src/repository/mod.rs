@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use crate::migration::migrator;
 use crate::rows::{
     event_id_from_bytes, project_id_from_bytes, session_id_from_bytes, timestamp_from_columns,

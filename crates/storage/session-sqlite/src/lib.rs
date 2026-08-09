@@ -24,9 +24,7 @@ mod rows;
 
 pub use repository::SqliteSessionRepository;
 
-pub mod prelude {
-    pub use crate::{Error, ErrorKind, SqliteSessionRepository};
-}
+pub mod prelude;
 
 #[cfg(test)]
 mod tests;

@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use crate::migration::migrator;
 use crate::rows::{
     ReplicaEventRow, database_error, ensure_session_id, event_log_error, row_to_event,
