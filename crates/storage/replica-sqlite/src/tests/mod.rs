@@ -1,6 +1,5 @@
-#![allow(unused_imports)]
 use crate::prelude::*;
-use crate::SqliteReplicaStore;
+#[rustfmt::skip]
 use crate::migration::migrator;
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
 use id_base::{EventId, SessionId};

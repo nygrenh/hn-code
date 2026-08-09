@@ -1,6 +1,5 @@
-#![allow(unused_imports)]
 use crate::prelude::*;
-use crate::SqliteSessionRepository;
+#[rustfmt::skip]
 use crate::migration::migrator;
 use domain::ProjectId;
 use id_base::{CommandIdentity, RequestId, SessionId};
@@ -199,7 +198,7 @@ async fn mismatched_request_id_reuse_is_rejected() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.kind(), crate::ErrorKind::Conflict);
+    assert_eq!(error.kind(), ErrorKind::Conflict);
     assert_eq!(
         repository
             .load_session(session_id)
@@ -428,7 +427,7 @@ async fn enables_foreign_keys_and_uses_single_session_schema() {
     )
     .unwrap();
     let error = repository.create_session(second).await.unwrap_err();
-    assert_eq!(error.kind(), crate::ErrorKind::Conflict);
+    assert_eq!(error.kind(), ErrorKind::Conflict);
     assert!(std::error::Error::source(&error).is_some());
 }
 
@@ -440,6 +439,6 @@ async fn closed_pool_is_a_database_error() {
     repository.pool_for_test().close().await;
 
     let error = repository.load_session(SessionId::new()).await.unwrap_err();
-    assert_eq!(error.kind(), crate::ErrorKind::Database);
+    assert_eq!(error.kind(), ErrorKind::Database);
     assert!(std::error::Error::source(&error).is_some());
 }

@@ -1,11 +1,10 @@
-#![allow(unused_imports)]
 use crate::prelude::*;
+#[rustfmt::skip]
 use crate::migration::migrator;
 use crate::rows::{
     ReplicaEventRow, database_error, ensure_session_id, event_log_error, row_to_event,
     session_id_from_bytes,
 };
-use crate::{Error, ErrorKind};
 use base::BoxFuture;
 use event_log::{EventLog, LogEvent};
 use id_base::SessionId;
