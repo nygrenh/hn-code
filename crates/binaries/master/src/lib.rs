@@ -999,8 +999,10 @@ pub mod re_exports;
 mod tests {
     use super::*;
     use agent::ChatResponse as AgentChatResponse;
+    use client_core::Client;
     use domain::ProjectId;
     use id_base::{EventId, RequestId, SessionId};
+    use replica_sqlite::SqliteReplicaStore;
     use secure_channel::{ClientConfig, ClientHandshake};
     use std::{
         future::Future,
@@ -1260,6 +1262,111 @@ mod tests {
 
         transport.close().await.unwrap();
         server_task.await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn stage5_loopback_client_replica_proves_committed_user_event() {
+        let session_id = SessionId::new();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let verification_service = service.clone();
+        let request_id = RequestId::new();
+        let content = "stage 5 message";
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let provider = RecordingProvider {
+            calls: Arc::clone(&calls),
+            result: ProviderResult::Success("stage 5 model response".to_owned()),
+        };
+        let replica_store = SqliteReplicaStore::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let mut client = Client::load(replica_store.clone(), session_id)
+            .await
+            .unwrap();
+
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider));
+        let server_task = ::tokio::spawn(endpoint.serve_once(server));
+        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+
+        let response = roundtrip(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &client.resume_frame(RequestId::new()),
+        )
+        .await;
+        let Message::Sync(sync) = response.message else {
+            panic!("expected session resume response");
+        };
+        assert_eq!(client.apply_sync(sync).await.unwrap(), 1);
+        assert_eq!(client.snapshot().event_count(), 1);
+
+        let response = roundtrip(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &client.append_message_command(request_id, content),
+        )
+        .await;
+        let Message::ChatResponse(response) = response.message else {
+            panic!("expected chat response");
+        };
+        assert_eq!(RequestId::from(response.request_id), request_id);
+        assert_eq!(SessionId::from(response.session_id), session_id);
+        assert_eq!(response.content, "stage 5 model response");
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            &[(request_id, content.to_owned())]
+        );
+
+        let server_events = verification_service.events(session_id).await.unwrap();
+        assert_eq!(server_events.len(), 2);
+        assert!(matches!(
+            server_events[0].payload(),
+            event_log::EventPayload::SessionStarted
+        ));
+        assert!(matches!(
+            server_events[1].payload(),
+            event_log::EventPayload::Message { content: event_content }
+                if event_content == content
+        ));
+        assert_eq!(response.user_event, to_wire_event(&server_events[1]));
+        assert_eq!(
+            client
+                .apply_received_event(response.user_event)
+                .await
+                .unwrap(),
+            client_core::ApplyResult::Applied
+        );
+        assert_eq!(client.snapshot().event_count(), 2);
+
+        let replica_events = replica_store.load_events(session_id).await.unwrap();
+        assert_eq!(replica_events, server_events);
+        assert_eq!(replica_events.len(), 2);
+        assert!(matches!(
+            replica_events[0].payload(),
+            event_log::EventPayload::SessionStarted
+        ));
+        assert!(matches!(
+            replica_events[1].payload(),
+            event_log::EventPayload::Message { content: event_content }
+                if event_content == content
+        ));
+
+        ::tokio::time::timeout(Duration::from_secs(1), transport.close())
+            .await
+            .expect("client close should complete")
+            .unwrap();
+        ::tokio::time::timeout(Duration::from_secs(1), server_task)
+            .await
+            .expect("server should finish after client close")
+            .unwrap()
+            .unwrap();
     }
 
     #[::tokio::test]
