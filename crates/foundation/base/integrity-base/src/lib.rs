@@ -77,16 +77,10 @@ pub mod sha2 {
 }
 
 /// Commonly used Tau integrity types and hashing traits.
-pub mod prelude {
-    pub use crate::{Digest, EventHash};
-    pub use sha2::{Digest as Sha2Digest, Sha256};
-}
+pub mod prelude;
 
 /// Explicit compatibility exports for the supported hashing surface.
-pub mod re_exports {
-    pub use crate::{Digest, EventHash};
-    pub use sha2::{Digest as Sha2Digest, Sha256};
-}
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {

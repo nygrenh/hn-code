@@ -367,13 +367,9 @@ macro_rules! define_error {
     };
 }
 
-pub mod prelude {
-    pub use crate::{BoxError, DiagnosticContext, ErrorContext, TauError, translate};
-}
+pub mod prelude;
 
-pub mod re_exports {
-    pub use crate::{BoxError, DiagnosticContext, ErrorContext, TauError, translate};
-}
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {

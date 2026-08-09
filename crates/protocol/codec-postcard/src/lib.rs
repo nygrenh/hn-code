@@ -15,8 +15,6 @@ pub fn unsupported() -> Error {
     codec_postcard_err!(Unsupported, "postcard protocol encoding is unsupported")
 }
 
-pub mod prelude {
-    pub use crate::{Error, ErrorKind, unsupported};
-}
+pub mod prelude;
 
-pub mod re_exports {}
+pub mod re_exports;

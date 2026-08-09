@@ -17,15 +17,7 @@ pub mod tracing_error {
 }
 
 /// Commonly used observation imports.
-pub mod prelude {
-    pub use crate::tracing::{debug, error, info, instrument, trace, warn};
-    #[cfg(feature = "error-context")]
-    pub use crate::tracing_error::SpanTrace;
-}
+pub mod prelude;
 
 /// Explicit compatibility exports for the supported observation surface.
-pub mod re_exports {
-    pub use crate::tracing::{debug, error, info, instrument, trace, warn};
-    #[cfg(feature = "error-context")]
-    pub use crate::tracing_error::SpanTrace;
-}
+pub mod re_exports;

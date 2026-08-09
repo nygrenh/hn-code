@@ -174,15 +174,10 @@ fn hex_preview(bytes: &[u8; 32]) -> String {
 pub use uuid::Uuid;
 
 /// Commonly used Tau identifier types.
-pub mod prelude {
-    pub use crate::{CommandIdentity, EventId, Id, ProjectId, RequestId, SessionId};
-}
+pub mod prelude;
 
 /// Explicit compatibility exports for code that needs the raw UUID type.
-pub mod re_exports {
-    pub use crate::{CommandIdentity, EventId, Id, ProjectId, RequestId, SessionId};
-    pub use uuid::Uuid;
-}
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {

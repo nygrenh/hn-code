@@ -25,19 +25,7 @@ pub mod tokio {
 }
 
 /// Commonly used runtime imports.
-pub mod prelude {
-    #[cfg(feature = "rt")]
-    pub use crate::tokio::spawn;
-    #[cfg(feature = "macros")]
-    pub use crate::tokio::test;
-}
+pub mod prelude;
 
 /// Explicit compatibility exports for the supported runtime facade.
-pub mod re_exports {
-    #[cfg(feature = "net")]
-    pub use crate::tokio::net;
-    #[cfg(feature = "rt")]
-    pub use crate::tokio::runtime;
-    #[cfg(feature = "rt")]
-    pub use crate::tokio::spawn;
-}
+pub mod re_exports;

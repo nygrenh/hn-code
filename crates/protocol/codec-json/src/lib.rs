@@ -125,13 +125,9 @@ fn json_error(error: serde_json::Error) -> Error {
     codec_json_err!(InvalidJson, "JSON encoding failed", error,)
 }
 
-pub mod prelude {
-    pub use crate::{DEFAULT_MAX_FRAME_SIZE, Error, ErrorKind, JsonCodec};
-}
+pub mod prelude;
 
-pub mod re_exports {
-    pub use json_base::serde_json;
-}
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {

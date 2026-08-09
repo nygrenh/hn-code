@@ -601,17 +601,6 @@ impl<'de> Deserialize<'de> for Frame {
     }
 }
 
-pub mod prelude {
-    pub use crate::{
-        Command, Cursor, Error, ErrorKind, Frame, Message, PROTOCOL_VERSION, PairingResponse,
-        ResumeRequest, SyncResponse, WireError, WireErrorCode, WireEvent, WireEventPayload,
-        WireTimestamp,
-    };
-}
+pub mod prelude;
 
-pub mod re_exports {
-    pub use id_base::Id;
-    pub use serde_base::serde;
-    pub use serde_base::{Deserialize, Serialize};
-    pub use time_base::Timestamp;
-}
+pub mod re_exports;

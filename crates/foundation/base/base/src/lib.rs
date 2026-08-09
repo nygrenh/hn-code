@@ -16,11 +16,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The intentionally small set of Tau foundation types commonly imported by
 /// implementation crates.
-pub mod prelude {
-    pub use crate::{BoxError, BoxFuture};
-}
+pub mod prelude;
 
 /// Supported Tau foundation types for explicit facade imports.
-pub mod re_exports {
-    pub use crate::{BoxError, BoxFuture};
-}
+pub mod re_exports;

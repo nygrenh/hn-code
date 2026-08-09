@@ -12,11 +12,7 @@ pub type Timestamp = time::OffsetDateTime;
 pub use time::{Duration, OffsetDateTime};
 
 /// Commonly used Tau time imports.
-pub mod prelude {
-    pub use crate::{Duration, OffsetDateTime, Timestamp};
-}
+pub mod prelude;
 
 /// Explicit compatibility exports for the supported time surface.
-pub mod re_exports {
-    pub use crate::{Duration, OffsetDateTime, Timestamp};
-}
+pub mod re_exports;
