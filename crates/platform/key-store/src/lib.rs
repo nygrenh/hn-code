@@ -330,11 +330,9 @@ fn set_private_mode(path: &Path, directory: bool) -> Result<(), Error> {
     Ok(())
 }
 
-pub mod prelude {
-    pub use crate::{DeviceCredential, Error, ErrorKind, FileKeyStore, KeyStore};
-}
+pub mod prelude;
 
-pub mod re_exports {}
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {
