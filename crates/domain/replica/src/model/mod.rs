@@ -1,3 +1,4 @@
+#![allow(unused_imports)]
 use crate::prelude::*;
 #[allow(unused_imports)]
 use base::BoxFuture;

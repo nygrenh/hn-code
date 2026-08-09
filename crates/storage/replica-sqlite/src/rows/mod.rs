@@ -1,3 +1,4 @@
+#![allow(unused_imports)]
 use crate::prelude::*;
 use crate::{Error, ErrorKind};
 use event_log::{EventHash, EventPayload, LogEvent};

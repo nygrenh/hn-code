@@ -1,3 +1,4 @@
+#![allow(unused_imports)]
 use crate::prelude::*;
 pub(crate) fn migrator() -> sqlx::migrate::Migrator {
     use std::borrow::Cow;
