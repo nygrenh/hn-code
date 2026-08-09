@@ -996,6 +996,14 @@ pub mod prelude;
 pub mod re_exports;
 
 #[cfg(test)]
+fn error_frame_for_test(frame: &Frame, error: &Error) -> Frame {
+    Frame::new(Message::Error {
+        request_id: request_id_for_frame(frame),
+        error: wire_error(error),
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use agent::ChatResponse as AgentChatResponse;
@@ -1627,12 +1635,4 @@ mod tests {
         assert!(state.dropped.load(Ordering::SeqCst));
         drop(transport);
     }
-}
-
-#[cfg(test)]
-fn error_frame_for_test(frame: &Frame, error: &Error) -> Frame {
-    Frame::new(Message::Error {
-        request_id: request_id_for_frame(frame),
-        error: wire_error(error),
-    })
 }
