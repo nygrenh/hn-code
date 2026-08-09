@@ -1,3 +1,21 @@
+//! Tau's master backend process.
+//!
+//! The backend reads these process-local settings; it never forwards them to
+//! clients or includes them in protocol errors:
+//!
+//! - `TAU_OPENAI_API_KEY` and `TAU_OPENAI_MODEL` are required.
+//! - `TAU_OPENAI_BASE_URL` is optional and defaults to the official OpenAI
+//!   endpoint.
+//! - `TAU_OPENAI_TIMEOUT_MS` is optional, defaults to 30,000 milliseconds,
+//!   and must be an integer from 1 through 120,000.
+//! - `TAU_OPENAI_BASE_URL`, when set, must be an HTTP(S) URL without
+//!   credentials, a query, or a fragment.
+//!
+//! OpenAI settings are validated before the listener is bound. Other process
+//! settings select the session database (`TAU_SESSION_DATABASE`), listener
+//! address (`TAU_MASTER_ADDRESS`), key-store path (`TAU_KEY_STORE`), and
+//! optional pairing code (`TAU_PAIRING_CODE`).
+
 #![forbid(unsafe_code)]
 
 fn main() -> Result<(), master::Error> {
