@@ -69,13 +69,9 @@ impl TryFrom<usize> for TransportConfig {
     }
 }
 
-pub mod prelude {
-    pub use crate::{ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig};
-}
+pub mod prelude;
 
-pub mod re_exports {
-    pub use crate::{ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig};
-}
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {

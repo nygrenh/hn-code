@@ -363,16 +363,9 @@ pub use transport_base::{
     ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig,
 };
 
-pub mod prelude {
-    pub use crate::{
-        ClientTransport, ConfigError, ConfigErrorKind, Error, ErrorKind, RawMessage,
-        TransportConfig,
-    };
-}
+pub mod prelude;
 
-pub mod re_exports {
-    pub use crate::{ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig};
-}
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {
