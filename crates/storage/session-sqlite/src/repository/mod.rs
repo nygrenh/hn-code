@@ -1,3 +1,4 @@
+#![allow(unused_imports)]
 use crate::prelude::*;
 use crate::migration::migrator;
 use crate::rows::{

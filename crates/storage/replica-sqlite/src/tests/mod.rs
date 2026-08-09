@@ -1,3 +1,4 @@
+#![allow(unused_imports)]
 use crate::prelude::*;
 use crate::SqliteReplicaStore;
 use crate::migration::migrator;
