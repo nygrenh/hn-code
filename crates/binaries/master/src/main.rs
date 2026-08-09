@@ -14,7 +14,9 @@
 //! OpenAI settings are validated before the listener is bound. Other process
 //! settings select the session database (`TAU_SESSION_DATABASE`), listener
 //! address (`TAU_MASTER_ADDRESS`), key-store path (`TAU_KEY_STORE`), and
-//! optional pairing code (`TAU_PAIRING_CODE`).
+//! optional 64-character hexadecimal pairing code (`TAU_PAIRING_CODE`). The
+//! client must receive the master's 32-byte public key out of band before
+//! first pairing and configure it as `TAU_MASTER_STATIC_KEY`.
 
 #![forbid(unsafe_code)]
 

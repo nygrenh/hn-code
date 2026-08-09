@@ -19,6 +19,12 @@ pub const PROTOCOL_VERSION: u16 = 1;
 /// Size of a Noise static public key carried by a pairing response.
 pub const NOISE_STATIC_KEY_BYTES: usize = 32;
 
+/// Required encoded length of the first-pairing secret.
+pub const PAIRING_CODE_LENGTH: usize = 64;
+
+/// Length of a Noise static public key in the pairing credential DTO.
+pub const NOISE_STATIC_KEY_LENGTH: usize = NOISE_STATIC_KEY_BYTES;
+
 /// Maximum UTF-8 byte length of model content in a [`ChatResponse`].
 pub const MAX_CHAT_RESPONSE_CONTENT_BYTES: usize = 256 * 1024;
 
@@ -83,6 +89,13 @@ impl WireError {
                 WireErrorCode::InvalidRequest,
                 "request correlation is invalid",
             ),
+            ErrorKind::InvalidPairingCode => {
+                Self::new(WireErrorCode::InvalidRequest, "pairing code is invalid")
+            }
+            ErrorKind::InvalidPairingCredential => Self::new(
+                WireErrorCode::InvalidRequest,
+                "pairing credential is invalid",
+            ),
             ErrorKind::UnsupportedVersion { .. } => Self::new(
                 WireErrorCode::UnsupportedVersion,
                 "protocol version is unsupported",
@@ -98,6 +111,8 @@ error_base::define_error!(
         InvalidTimestamp,
         InvalidChatResponse,
         InvalidCorrelation,
+        InvalidPairingCode,
+        InvalidPairingCredential,
         UnsupportedVersion { version: u16 },
     }
 );
@@ -481,6 +496,34 @@ mod wire_validation_tests {
     }
 
     #[test]
+    fn pairing_frames_reject_weak_codes_and_malformed_credentials() {
+        let weak = Frame::new(Message::Command(Command::Pair {
+            request_id: Id::new_v4(),
+            code: "123456".to_owned(),
+        }));
+        assert_eq!(
+            weak.validate().unwrap_err().kind(),
+            ErrorKind::InvalidPairingCode
+        );
+
+        let malformed = Frame::new(Message::Pairing(PairingResponse {
+            request_id: Id::new_v4(),
+            device_static_key: vec![0; NOISE_STATIC_KEY_LENGTH - 1],
+            master_static_key: vec![0; NOISE_STATIC_KEY_LENGTH],
+        }));
+        assert_eq!(
+            malformed.validate().unwrap_err().kind(),
+            ErrorKind::InvalidPairingCredential
+        );
+
+        let valid = Frame::new(Message::Command(Command::Pair {
+            request_id: Id::new_v4(),
+            code: "a1".repeat(PAIRING_CODE_LENGTH / 2),
+        }));
+        assert!(valid.validate().is_ok());
+    }
+
+    #[test]
     fn wire_error_uses_protocol_vocabulary() {
         let error = WireError::new(WireErrorCode::InvalidRequest, "request is invalid");
         let json = serde_json::to_vec(&error).unwrap();
@@ -643,15 +686,13 @@ pub struct PairingResponse {
 
 impl PairingResponse {
     fn validate_keys(&self) -> Result<(), Error> {
-        if self.device_static_key.len() != NOISE_STATIC_KEY_BYTES
-            || self.master_static_key.len() != NOISE_STATIC_KEY_BYTES
-        {
+        if self.request_id == Id::nil() {
             return Err(protocol_err!(
                 InvalidCorrelation,
-                "pairing response contains an invalid static key",
+                "pairing response request id is invalid",
             ));
         }
-        Ok(())
+        validate_pairing_response(self)
     }
 }
 
@@ -736,6 +777,8 @@ impl Frame {
         match &self.message {
             Message::Event(event) => validate_event_timestamp(event),
             Message::ChatResponse(response) => validate_chat_response(response),
+            Message::Command(Command::Pair { code, .. }) => validate_pairing_code(code),
+            Message::Pairing(response) => validate_pairing_response(response),
             Message::Sync(response) => response
                 .events
                 .iter()
@@ -744,6 +787,32 @@ impl Frame {
             Message::Command(_) | Message::Resume(_) | Message::Error { .. } => Ok(()),
         }
     }
+}
+
+fn validate_pairing_code(code: &str) -> Result<(), Error> {
+    if code.len() != PAIRING_CODE_LENGTH
+        || !code
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f' | b'A'..=b'F'))
+    {
+        return Err(protocol_err!(
+            InvalidPairingCode,
+            "pairing code must contain 64 hexadecimal characters"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_pairing_response(response: &PairingResponse) -> Result<(), Error> {
+    if response.device_static_key.len() != NOISE_STATIC_KEY_LENGTH
+        || response.master_static_key.len() != NOISE_STATIC_KEY_LENGTH
+    {
+        return Err(protocol_err!(
+            InvalidPairingCredential,
+            "pairing credential keys must contain 32 bytes"
+        ));
+    }
+    Ok(())
 }
 
 fn validate_event_timestamp(event: &WireEvent) -> Result<(), Error> {

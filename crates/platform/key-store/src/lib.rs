@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -12,6 +13,8 @@ const CREDENTIAL_MAGIC: &[u8; 4] = b"TAUC";
 const TRUSTED_PEERS_MAGIC: &[u8; 4] = b"TAUT";
 const FORMAT_VERSION: u8 = 1;
 const KEY_SIZE: usize = 32;
+const MAX_TRUSTED_PEERS: usize = 1024;
+const MAX_KEY_STORE_FILE_SIZE: usize = 9 + MAX_TRUSTED_PEERS * KEY_SIZE;
 
 error_base::define_error!(
     Error,
@@ -110,11 +113,28 @@ impl FileKeyStore {
 
     fn read(&self, alias: &str, suffix: &str) -> Result<Option<Vec<u8>>, Error> {
         let path = self.path(alias, suffix)?;
-        match fs::read(path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(io_error(error)),
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_error(error)),
+        };
+        if metadata.len() > MAX_KEY_STORE_FILE_SIZE as u64 {
+            return Err(key_store_err!(
+                InvalidData,
+                "key-store file exceeds the maximum size"
+            ));
         }
+        let file = fs::File::open(path).map_err(io_error)?;
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        let mut bounded = file.take((MAX_KEY_STORE_FILE_SIZE as u64) + 1);
+        bounded.read_to_end(&mut bytes).map_err(io_error)?;
+        if bytes.len() > MAX_KEY_STORE_FILE_SIZE {
+            return Err(key_store_err!(
+                InvalidData,
+                "key-store file exceeds the maximum size"
+            ));
+        }
+        Ok(Some(bytes))
     }
 
     fn write(&self, alias: &str, suffix: &str, bytes: &[u8]) -> Result<(), Error> {
@@ -211,6 +231,12 @@ impl KeyStore for FileKeyStore {
             )
         })?;
         let count = u32::from_be_bytes(count_bytes);
+        if count as usize > MAX_TRUSTED_PEERS {
+            return Err(key_store_err!(
+                InvalidData,
+                "trusted peer count exceeds the maximum"
+            ));
+        }
         let expected =
             9usize
                 .checked_add((count as usize).checked_mul(KEY_SIZE).ok_or_else(|| {
@@ -253,6 +279,12 @@ impl KeyStore for FileKeyStore {
         let mut peers = self.load_trusted_peers(alias)?;
         if peers.iter().any(|peer| peer == static_key) {
             return Ok(());
+        }
+        if peers.len() >= MAX_TRUSTED_PEERS {
+            return Err(key_store_err!(
+                InvalidData,
+                "trusted peer count exceeds the maximum"
+            ));
         }
         peers.push(static_key.to_vec());
         let count = u32::try_from(peers.len())
@@ -604,6 +636,23 @@ mod tests {
                 "{name} failure should not rewrite the trusted-peer file"
             );
         }
+    }
+
+    #[test]
+    fn oversized_key_store_files_are_rejected_before_unbounded_read() {
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
+        write_fixture(
+            &store,
+            "client",
+            "identity",
+            &vec![0; MAX_KEY_STORE_FILE_SIZE + 1],
+        );
+
+        assert_eq!(
+            store.load_identity("client").unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
     }
 
     #[cfg(unix)]

@@ -75,6 +75,7 @@ pub struct ClientConfig {
     expected_server_static_key: Option<Vec<u8>>,
     prologue: Vec<u8>,
     authenticator: Option<Authenticator>,
+    allow_unauthenticated_peer: bool,
 }
 
 impl ClientConfig {
@@ -91,11 +92,15 @@ impl ClientConfig {
             expected_server_static_key: None,
             prologue: Vec::new(),
             authenticator: None,
+            allow_unauthenticated_peer: false,
         })
     }
 
     pub fn development() -> Result<Self, Error> {
-        Self::new(crypto::generate_noise_keypair().map_err(crypto_error)?)
+        Ok(
+            Self::new(crypto::generate_noise_keypair().map_err(crypto_error)?)?
+                .allow_unauthenticated_for_development(),
+        )
     }
 
     /// Returns the configured local Noise identity.
@@ -103,6 +108,13 @@ impl ClientConfig {
         &self.static_key
     }
 
+    /// Pins the server's Noise static key before a client handshake finishes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfiguration`] when `key` is not a
+    /// 32-byte Noise static key. A client must call this method or install an
+    /// authenticator unless it explicitly opts into development mode.
     pub fn expected_server_static_key(mut self, key: Vec<u8>) -> Result<Self, Error> {
         validate_static_key(&key)?;
         self.expected_server_static_key = Some(key);
@@ -111,6 +123,16 @@ impl ClientConfig {
 
     pub fn authenticator(mut self, authenticator: Authenticator) -> Self {
         self.authenticator = Some(authenticator);
+        self
+    }
+
+    /// Explicitly permits an unauthenticated peer for local development.
+    ///
+    /// Production clients must configure an expected server key or an
+    /// authenticator before finishing the handshake. This opt-in exists only
+    /// for loopback fixtures and development compositions.
+    pub fn allow_unauthenticated_for_development(mut self) -> Self {
+        self.allow_unauthenticated_peer = true;
         self
     }
 
@@ -134,6 +156,10 @@ impl fmt::Debug for ClientConfig {
             )
             .field("prologue_len", &self.prologue.len())
             .field("has_authenticator", &self.authenticator.is_some())
+            .field(
+                "allow_unauthenticated_peer",
+                &self.allow_unauthenticated_peer,
+            )
             .finish()
     }
 }
@@ -277,6 +303,7 @@ impl ClientHandshake {
             HandshakeRole::Client,
             self.config.expected_server_static_key.as_deref(),
             self.config.authenticator.as_ref(),
+            !self.config.allow_unauthenticated_peer,
         )
     }
 }
@@ -324,6 +351,7 @@ impl ServerHandshake {
             HandshakeRole::Server,
             self.config.expected_client_static_key.as_deref(),
             self.config.authenticator.as_ref(),
+            false,
         )
     }
 }
@@ -574,6 +602,7 @@ fn finish_state(
     role: HandshakeRole,
     expected_remote_static_key: Option<&[u8]>,
     authenticator: Option<&Authenticator>,
+    require_peer_authentication: bool,
 ) -> Result<SecureChannel, Error> {
     if !state.is_handshake_finished() {
         return Err(secure_channel_err!(
@@ -593,6 +622,15 @@ fn finish_state(
         return Err(secure_channel_err!(
             Authentication,
             "peer static key did not match expectation"
+        ));
+    }
+    if require_peer_authentication
+        && expected_remote_static_key.is_none()
+        && authenticator.is_none()
+    {
+        return Err(secure_channel_err!(
+            Authentication,
+            "client configuration has no peer authentication policy"
         ));
     }
     let peer_identity = PeerIdentity(remote_static_key.to_vec());
@@ -729,6 +767,23 @@ mod tests {
     }
 
     #[test]
+    fn production_client_configuration_rejects_unpinned_peer() {
+        let server_config = ServerConfig::development().unwrap();
+        let client_config = ClientConfig::new(crypto::generate_noise_keypair().unwrap()).unwrap();
+        let mut client_handshake = ClientHandshake::new(client_config).unwrap();
+        let mut server_handshake = ServerHandshake::new(server_config).unwrap();
+        let first = client_handshake.start().unwrap();
+        let second = server_handshake.receive(&first).unwrap().unwrap();
+        let third = client_handshake.receive(&second).unwrap().unwrap();
+        assert!(server_handshake.receive(&third).unwrap().is_none());
+
+        assert_eq!(
+            client_handshake.finish().unwrap_err().kind(),
+            ErrorKind::Authentication
+        );
+    }
+
+    #[test]
     fn established_channel_exposes_authenticated_peer_identity() {
         let server_config = ServerConfig::development().unwrap();
         let server_public_key = server_config.static_key().public_key().to_vec();
@@ -770,6 +825,7 @@ mod tests {
             server.decrypt(&second).unwrap_err().kind(),
             ErrorKind::OutOfOrder
         );
+        assert!(server.is_closed());
 
         let (mut client, mut server) = channels();
         let first = client.encrypt(b"first").unwrap();
@@ -782,6 +838,7 @@ mod tests {
             server.decrypt(&replay).unwrap_err().kind(),
             ErrorKind::Replay
         );
+        assert!(server.is_closed());
     }
 
     #[test]

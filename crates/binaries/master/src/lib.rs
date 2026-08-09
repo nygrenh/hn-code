@@ -2,6 +2,7 @@
 
 use std::{
     error::Error as StdError,
+    fmt,
     future::Future,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -207,6 +208,7 @@ pub struct MasterEndpoint<R> {
 }
 
 impl<R> MasterEndpoint<R> {
+    #[cfg(test)]
     pub fn new(service: MasterService<R>, provider: Arc<dyn ModelProvider>) -> Self {
         Self {
             service,
@@ -217,6 +219,7 @@ impl<R> MasterEndpoint<R> {
         }
     }
 
+    #[cfg(test)]
     pub fn with_identity(
         service: MasterService<R>,
         provider: Arc<dyn ModelProvider>,
@@ -256,6 +259,7 @@ impl<R> MasterEndpoint<R> {
         let trusted_peers = key_store
             .load_trusted_peers(&alias)
             .map_err(|error| master_err!(KeyStore, "failed to load trusted devices", error,))?;
+        validate_trusted_peers(&trusted_peers)?;
         Ok(Self {
             service,
             provider,
@@ -613,7 +617,7 @@ where
         code: String,
         peer: &PeerIdentity,
     ) -> Result<Frame, Error> {
-        if self.security.is_trusted(peer) {
+        if self.security.is_trusted(peer)? {
             return Ok(self.security.pairing_response(request_id, peer));
         }
         let pairing = self
@@ -621,10 +625,19 @@ where
             .pairing
             .as_ref()
             .ok_or_else(|| master_err!(Pairing, "master pairing is not enabled"))?;
-        if !pairing.register(&code, || self.security.trust(peer))? {
+        if !pairing.reserve(&code)? {
             return Err(master_err!(Pairing, "pairing code is invalid or expired"));
         }
-        Ok(self.security.pairing_response(request_id, peer))
+        match self.security.trust(peer) {
+            Ok(()) => {
+                pairing.commit()?;
+                Ok(self.security.pairing_response(request_id, peer))
+            }
+            Err(error) => {
+                pairing.release()?;
+                Err(error)
+            }
+        }
     }
 
     async fn handle_resume(&self, request: ResumeRequest) -> Result<Frame, Error> {
@@ -748,6 +761,9 @@ fn protocol_wire_error(error: &Error) -> WireError {
             WireErrorCode::InvalidRequest,
             "request correlation is invalid",
         ),
+        protocol::ErrorKind::InvalidPairingCode | protocol::ErrorKind::InvalidPairingCredential => {
+            WireError::new(WireErrorCode::InvalidRequest, "pairing data is invalid")
+        }
         protocol::ErrorKind::UnsupportedVersion { .. } => WireError::new(
             WireErrorCode::UnsupportedVersion,
             "protocol version is unsupported",
@@ -836,24 +852,75 @@ pub fn startup_error(error: impl std::error::Error + Send + Sync + 'static) -> E
     master_err!(Startup, "failed to start or initialize the master", error)
 }
 
+fn validate_trusted_peers(peers: &[Vec<u8>]) -> Result<(), Error> {
+    for (index, peer) in peers.iter().enumerate() {
+        if peer.len() != protocol::NOISE_STATIC_KEY_LENGTH {
+            return Err(master_err!(
+                KeyStore,
+                format!("trusted device {index} has an invalid key")
+            ));
+        }
+        if peers.iter().take(index).any(|known| known == peer) {
+            return Err(master_err!(
+                KeyStore,
+                "trusted devices contain a duplicate key"
+            ));
+        }
+    }
+    Ok(())
+}
+
+const PAIRING_CODE_MAX_LIFETIME: Duration = Duration::from_secs(15 * 60);
+const PAIRING_CODE_MAX_FAILED_ATTEMPTS: u8 = 5;
+const PAIRING_CODE_LOCKOUT: Duration = Duration::from_secs(60);
+
 #[derive(Clone)]
 pub struct PairingCode {
     state: Arc<Mutex<PairingCodeState>>,
+}
+
+impl fmt::Debug for PairingCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairingCode")
+            .field("configured", &true)
+            .field("secret", &"<redacted>")
+            .finish()
+    }
 }
 
 struct PairingCodeState {
     code: String,
     expires_at: Instant,
     consumed: bool,
+    reserved: bool,
+    failed_attempts: u8,
+    locked_until: Option<Instant>,
 }
 
 impl PairingCode {
+    /// Creates a bounded, expiring, single-use pairing secret.
+    ///
+    /// The code must be 32 random bytes encoded as 64 hexadecimal characters;
+    /// `lifetime` may not exceed fifteen minutes. Failed guesses are globally
+    /// locked out after five attempts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Pairing`] for a malformed code, an empty or
+    /// overlong lifetime, or an overflow while calculating the expiry.
     pub fn new(code: impl Into<String>, lifetime: Duration) -> Result<Self, Error> {
         let code = code.into();
-        if code.is_empty() || lifetime.is_zero() {
+        if !is_valid_pairing_code(&code) {
             return Err(master_err!(
                 Pairing,
-                "pairing code and lifetime are required"
+                "pairing code must contain 64 hexadecimal characters"
+            ));
+        }
+        if lifetime.is_zero() || lifetime > PAIRING_CODE_MAX_LIFETIME {
+            return Err(master_err!(
+                Pairing,
+                "pairing code lifetime is outside the allowed range"
             ));
         }
         Ok(Self {
@@ -863,29 +930,74 @@ impl PairingCode {
                     .checked_add(lifetime)
                     .ok_or_else(|| master_err!(Pairing, "pairing code lifetime is too large"))?,
                 consumed: false,
+                reserved: false,
+                failed_attempts: 0,
+                locked_until: None,
             })),
         })
     }
 
-    fn register(
-        &self,
-        candidate: &str,
-        register: impl FnOnce() -> Result<(), Error>,
-    ) -> Result<bool, Error> {
+    fn reserve(&self, candidate: &str) -> Result<bool, Error> {
         let mut state = self
             .state
             .lock()
             .map_err(|_poison| master_err!(Pairing, "pairing state lock is poisoned"))?;
-        if state.consumed || Instant::now() >= state.expires_at {
+        let now = Instant::now();
+        if state.consumed
+            || state.reserved
+            || now >= state.expires_at
+            || state.locked_until.is_some_and(|until| now < until)
+        {
             return Ok(false);
         }
-        if state.code != candidate {
+        if !constant_time_equal(state.code.as_bytes(), candidate.as_bytes()) {
+            state.failed_attempts = state.failed_attempts.saturating_add(1);
+            if state.failed_attempts >= PAIRING_CODE_MAX_FAILED_ATTEMPTS {
+                state.locked_until = now.checked_add(PAIRING_CODE_LOCKOUT);
+            }
             return Ok(false);
         }
-        register()?;
-        state.consumed = true;
+        state.reserved = true;
         Ok(true)
     }
+
+    fn commit(&self) -> Result<(), Error> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_poison| master_err!(Pairing, "pairing state lock is poisoned"))?;
+        if state.consumed || !state.reserved {
+            return Err(master_err!(Pairing, "pairing code is no longer usable"));
+        }
+        state.reserved = false;
+        state.consumed = true;
+        Ok(())
+    }
+
+    fn release(&self) -> Result<(), Error> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_poison| master_err!(Pairing, "pairing state lock is poisoned"))?;
+        state.reserved = false;
+        Ok(())
+    }
+}
+
+fn is_valid_pairing_code(code: &str) -> bool {
+    code.len() == protocol::PAIRING_CODE_LENGTH
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f' | b'A'..=b'F'))
+}
+
+fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
+    let mut difference = left.len() ^ right.len();
+    for index in 0..left.len().max(right.len()) {
+        difference |= usize::from(left.get(index).copied().unwrap_or_default())
+            ^ usize::from(right.get(index).copied().unwrap_or_default());
+    }
+    difference == 0
 }
 
 struct SecurityState {
@@ -898,6 +1010,7 @@ struct SecurityState {
 }
 
 impl SecurityState {
+    #[cfg(test)]
     fn development() -> Self {
         Self {
             server_config: ServerConfig::development()
@@ -910,6 +1023,7 @@ impl SecurityState {
         }
     }
 
+    #[cfg(test)]
     fn with_identity(identity: NoiseKeyPair) -> Self {
         Self {
             server_config: ServerConfig::new(identity)
@@ -940,18 +1054,20 @@ impl SecurityState {
         }
     }
 
-    fn is_trusted(&self, peer: &PeerIdentity) -> bool {
-        !self.enforce_trust
-            || self
-                .trusted_peers
-                .lock()
-                .expect("trusted peer lock is not poisoned")
-                .iter()
-                .any(|key| key == peer.as_bytes())
+    fn is_trusted(&self, peer: &PeerIdentity) -> Result<bool, Error> {
+        if !self.enforce_trust {
+            return Ok(true);
+        }
+        Ok(self
+            .trusted_peers
+            .lock()
+            .map_err(|_poison| master_err!(Pairing, "trusted peer state is unavailable"))?
+            .iter()
+            .any(|key| key == peer.as_bytes()))
     }
 
     fn require_trusted(&self, peer: &PeerIdentity) -> Result<(), Error> {
-        if self.is_trusted(peer) {
+        if self.is_trusted(peer)? {
             Ok(())
         } else {
             Err(master_err!(
@@ -962,6 +1078,9 @@ impl SecurityState {
     }
 
     fn trust(&self, peer: &PeerIdentity) -> Result<(), Error> {
+        if peer.as_bytes().len() != protocol::NOISE_STATIC_KEY_LENGTH {
+            return Err(master_err!(Pairing, "peer identity has an invalid key"));
+        }
         if let (Some(key_store), Some(alias)) = (&self.key_store, &self.alias) {
             key_store
                 .trust_peer(alias, peer.as_bytes())
@@ -969,10 +1088,13 @@ impl SecurityState {
                     |error| master_err!(KeyStore, "failed to persist paired device", error,),
                 )?;
         }
-        self.trusted_peers
+        let mut trusted_peers = self
+            .trusted_peers
             .lock()
-            .map_err(|_poison| master_err!(Pairing, "trusted peer lock is poisoned"))?
-            .push(peer.as_bytes().to_vec());
+            .map_err(|_poison| master_err!(Pairing, "trusted peer state is unavailable"))?;
+        if !trusted_peers.iter().any(|key| key == peer.as_bytes()) {
+            trusted_peers.push(peer.as_bytes().to_vec());
+        }
         Ok(())
     }
 
@@ -1005,7 +1127,7 @@ mod tests {
     use domain::ProjectId;
     use id_base::{EventId, RequestId, SessionId};
     use replica_sqlite::SqliteReplicaStore;
-    use secure_channel::{ClientConfig, ClientHandshake};
+    use secure_channel::{ClientConfig, ClientHandshake, ServerConfig, ServerHandshake};
     use std::{
         future::Future,
         pin::Pin,
@@ -1212,11 +1334,87 @@ mod tests {
     }
 
     #[test]
-    fn pairing_code_is_single_use() {
-        let pairing = PairingCode::new("123456", Duration::from_secs(60)).unwrap();
-        assert!(!pairing.register("654321", || Ok(())).unwrap());
-        assert!(pairing.register("123456", || Ok(())).unwrap());
-        assert!(!pairing.register("123456", || Ok(())).unwrap());
+    fn pairing_code_is_single_use_and_requires_commit() {
+        let code = "a1".repeat(protocol::PAIRING_CODE_LENGTH / 2);
+        let pairing = PairingCode::new(code.clone(), Duration::from_secs(60)).unwrap();
+        assert!(
+            !pairing
+                .reserve(&"0".repeat(protocol::PAIRING_CODE_LENGTH))
+                .unwrap()
+        );
+        assert!(pairing.reserve(&code).unwrap());
+        assert!(!pairing.reserve(&code).unwrap());
+        pairing.release().unwrap();
+        assert!(pairing.reserve(&code).unwrap());
+        pairing.commit().unwrap();
+        assert!(!pairing.reserve(&code).unwrap());
+    }
+
+    #[test]
+    fn pairing_code_rejects_weak_or_long_lived_configuration() {
+        assert!(PairingCode::new("123456", Duration::from_secs(60)).is_err());
+        assert!(
+            PairingCode::new(
+                "a1".repeat(protocol::PAIRING_CODE_LENGTH / 2),
+                PAIRING_CODE_MAX_LIFETIME + Duration::from_secs(1),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn pairing_code_locks_after_failed_attempts_and_expires() {
+        let code = "b2".repeat(protocol::PAIRING_CODE_LENGTH / 2);
+        let pairing = PairingCode::new(code.clone(), Duration::from_secs(60)).unwrap();
+        let wrong = "c3".repeat(protocol::PAIRING_CODE_LENGTH / 2);
+        for _ in 0..PAIRING_CODE_MAX_FAILED_ATTEMPTS {
+            assert!(!pairing.reserve(&wrong).unwrap());
+        }
+        assert!(!pairing.reserve(&code).unwrap());
+
+        let expiring = PairingCode::new(code.clone(), Duration::from_millis(1)).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(!expiring.reserve(&code).unwrap());
+    }
+
+    #[test]
+    fn pairing_code_debug_redacts_the_secret() {
+        let code = "d4".repeat(protocol::PAIRING_CODE_LENGTH / 2);
+        let debug = format!(
+            "{:?}",
+            PairingCode::new(code.clone(), Duration::from_secs(60)).unwrap()
+        );
+        assert!(debug.contains("PairingCode"));
+        assert!(debug.contains("redacted"));
+        assert!(!debug.contains(&code));
+    }
+
+    #[test]
+    fn persistent_security_rejects_unknown_peers_until_pairing_commits() {
+        let server_config = ServerConfig::development().unwrap();
+        let client_config = ClientConfig::development().unwrap();
+        let mut client_handshake = ClientHandshake::new(client_config).unwrap();
+        let mut server_handshake = ServerHandshake::new(server_config).unwrap();
+        let first = client_handshake.start().unwrap();
+        let second = server_handshake.receive(&first).unwrap().unwrap();
+        let third = client_handshake.receive(&second).unwrap().unwrap();
+        assert!(server_handshake.receive(&third).unwrap().is_none());
+        let peer = client_handshake.finish().unwrap().peer_identity().clone();
+
+        let root =
+            std::env::temp_dir().join(format!("tau-master-security-{}", id_base::Uuid::new_v4()));
+        let key_store: Arc<dyn KeyStore> = Arc::new(FileKeyStore::new(&root));
+        let identity = ServerConfig::development().unwrap().static_key().clone();
+        let security =
+            SecurityState::persistent(identity, key_store, "master".to_owned(), vec![], None);
+
+        assert_eq!(
+            security.require_trusted(&peer).unwrap_err().kind(),
+            ErrorKind::Pairing
+        );
+        security.trust(&peer).unwrap();
+        assert!(security.require_trusted(&peer).is_ok());
+        drop(std::fs::remove_dir_all(root));
     }
 
     #[test]

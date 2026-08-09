@@ -60,6 +60,18 @@ async fn run() -> Result<(), Error> {
     } else {
         None
     };
+    let expected_master_key = if let Some(credential) = &credential {
+        credential.master_static_key().to_vec()
+    } else {
+        let encoded = std::env::var("TAU_MASTER_STATIC_KEY").map_err(|error| {
+            cli_err!(
+                Pairing,
+                "TAU_MASTER_STATIC_KEY is required before first pairing",
+                error,
+            )
+        })?;
+        decode_hex_key(&encoded)?
+    };
 
     let store = SqliteReplicaStore::connect(&database_url)
         .await
@@ -77,19 +89,15 @@ async fn run() -> Result<(), Error> {
             error,
         )
     })?;
-    let client_config = if let Some(credential) = &credential {
-        client_config
-            .expected_server_static_key(credential.master_static_key().to_vec())
-            .map_err(|error| {
-                cli_err!(
-                    SecureChannel,
-                    "failed to initialize client configuration",
-                    error,
-                )
-            })?
-    } else {
-        client_config
-    };
+    let client_config = client_config
+        .expected_server_static_key(expected_master_key)
+        .map_err(|error| {
+            cli_err!(
+                SecureChannel,
+                "failed to initialize client configuration",
+                error,
+            )
+        })?;
     let mut handshake = ClientHandshake::new(client_config.clone())
         .map_err(|error| cli_err!(SecureChannel, "failed to initialize secure channel", error,))?;
     transport
@@ -187,6 +195,9 @@ async fn send_frame(
     codec: &JsonCodec,
     frame: &protocol::Frame,
 ) -> Result<(), Error> {
+    frame
+        .validate()
+        .map_err(|error| cli_err!(Protocol, "protocol frame is invalid", error,))?;
     let bytes = codec
         .encode(frame)
         .map_err(|error| cli_err!(Codec, "failed to encode protocol frame", error,))?;
@@ -197,6 +208,41 @@ async fn send_frame(
         .send_until(bytes.into(), operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to send protocol frame", error,))
+}
+
+fn decode_hex_key(encoded: &str) -> Result<Vec<u8>, Error> {
+    if encoded.len() != protocol::NOISE_STATIC_KEY_LENGTH * 2 {
+        return Err(cli_err!(
+            Pairing,
+            "TAU_MASTER_STATIC_KEY must contain 64 hexadecimal characters"
+        ));
+    }
+    let mut key = Vec::with_capacity(protocol::NOISE_STATIC_KEY_LENGTH);
+    for pair in encoded.as_bytes().chunks_exact(2) {
+        let high = pair.first().copied().and_then(hex_digit).ok_or_else(|| {
+            cli_err!(
+                Pairing,
+                "TAU_MASTER_STATIC_KEY must contain hexadecimal characters"
+            )
+        })?;
+        let low = pair.get(1).copied().and_then(hex_digit).ok_or_else(|| {
+            cli_err!(
+                Pairing,
+                "TAU_MASTER_STATIC_KEY must contain hexadecimal characters"
+            )
+        })?;
+        key.push((high << 4) | low);
+    }
+    Ok(key)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 async fn receive_frame(
@@ -470,6 +516,27 @@ mod tests {
     fn positional_message_rejects_extra_arguments() {
         let error = select_one_shot_message(None, Some("argument".into()), true).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Startup);
+    }
+
+    #[test]
+    fn master_key_parser_requires_exact_hex_key_material() {
+        let encoded = "ab".repeat(protocol::NOISE_STATIC_KEY_LENGTH);
+        assert_eq!(decode_hex_key(&encoded).unwrap(), vec![0xab; 32]);
+        assert_eq!(
+            decode_hex_key(&"ab".repeat(protocol::NOISE_STATIC_KEY_LENGTH - 1))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Pairing
+        );
+        assert_eq!(
+            decode_hex_key(&format!(
+                "{}zz",
+                "ab".repeat(protocol::NOISE_STATIC_KEY_LENGTH - 1)
+            ))
+            .unwrap_err()
+            .kind(),
+            ErrorKind::Pairing
+        );
     }
 
     #[test]
