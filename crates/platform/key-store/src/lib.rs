@@ -15,6 +15,7 @@ const FORMAT_VERSION: u8 = 1;
 const KEY_SIZE: usize = 32;
 const MAX_TRUSTED_PEERS: usize = 1024;
 const MAX_KEY_STORE_FILE_SIZE: usize = 9 + MAX_TRUSTED_PEERS * KEY_SIZE;
+const MAX_TRUSTED_FILE_SIZE: u64 = MAX_KEY_STORE_FILE_SIZE as u64;
 
 error_base::define_error!(
     Error,
@@ -653,6 +654,22 @@ mod tests {
             store.load_identity("client").unwrap_err().kind(),
             ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn oversized_trusted_peer_files_are_rejected_before_decoding() {
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
+        write_fixture(
+            &store,
+            "master",
+            "trusted",
+            &vec![0_u8; MAX_TRUSTED_FILE_SIZE as usize + 1],
+        );
+
+        let result = catch_unwind(AssertUnwindSafe(|| store.load_trusted_peers("master")));
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap().unwrap_err().kind(), ErrorKind::InvalidData);
     }
 
     #[cfg(unix)]

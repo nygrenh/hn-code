@@ -29,6 +29,7 @@ runtime-base = { workspace = true, features = ["rt-multi-thread"] }
 tokio = { workspace = true, features = [
   "macros",
   "rt-multi-thread",
+  "signal",
   "sync",
   "time",
 ] }

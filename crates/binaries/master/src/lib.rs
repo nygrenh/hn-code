@@ -140,7 +140,12 @@ impl MasterConfig {
 
 impl Default for MasterConfig {
     fn default() -> Self {
-        Self::new(DEFAULT_MAX_CONNECTIONS).expect("the default master limit is positive")
+        Self {
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            io_timeout: DEFAULT_IO_TIMEOUT,
+            shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
+            model_timeout: DEFAULT_MODEL_TIMEOUT,
+        }
     }
 }
 
@@ -181,21 +186,92 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
         .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))
 }
 
+/// Runs the production master until SIGINT or SIGTERM, then drains owned
+/// connection handlers within the configured shutdown deadline.
+///
+/// The signal watcher is owned and joined by this future. A second signal is
+/// ignored while the endpoint drains; the configured drain deadline aborts
+/// remaining handlers and reports a lifecycle error.
+///
+/// # Errors
+///
+/// Returns startup, signal, accept, handler, or drain errors. Key-store
+/// filesystem work is isolated in supervised blocking tasks.
 pub async fn run_master(database_url: &str, address: &str) -> Result<(), Error> {
+    let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
+    let signal_task = ::tokio::spawn(async move {
+        let result = wait_for_shutdown_signal().await;
+        let _send_result = shutdown_sender.send(());
+        result
+    });
+    let result = run_master_with_shutdown(database_url, address, async move {
+        drop(shutdown_receiver.await);
+    })
+    .await;
+
+    if result.is_err() {
+        signal_task.abort();
+        let _join_result = signal_task.await;
+        return result;
+    }
+
+    match signal_task.await {
+        Ok(Ok(())) => result,
+        Ok(Err(error)) => Err(error),
+        Err(error) => Err(master_err!(Lifecycle, "master signal task failed", error,)),
+    }
+}
+
+async fn run_master_with_shutdown<F>(
+    database_url: &str,
+    address: &str,
+    shutdown: F,
+) -> Result<(), Error>
+where
+    F: Future<Output = ()> + Send,
+{
     let service = open_master(database_url).await?;
     let provider = openai_provider_from_env()?;
-    let server = ServerTransport::bind(address)
-        .await
-        .map_err(|error| master_err!(Startup, "failed to bind the master transport", error,))?;
     let key_store_path = std::env::var("TAU_KEY_STORE").unwrap_or_else(|_| ".tau/keys".to_owned());
     let key_store = Arc::new(FileKeyStore::new(key_store_path));
     let pairing = std::env::var("TAU_PAIRING_CODE")
         .ok()
         .map(|code| PairingCode::new(code, Duration::from_secs(10 * 60)))
         .transpose()?;
-    MasterEndpoint::with_key_store(service, provider, key_store, "master", pairing)?
-        .serve(server)
+    let endpoint =
+        MasterEndpoint::with_key_store_async(service, provider, key_store, "master", pairing)
+            .await?;
+    let server = ServerTransport::bind(address)
         .await
+        .map_err(|error| master_err!(Startup, "failed to bind the master transport", error,))?;
+    endpoint.serve_with_shutdown(server, shutdown).await
+}
+
+async fn wait_for_shutdown_signal() -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        let mut terminate = ::tokio::signal::unix::signal(
+            ::tokio::signal::unix::SignalKind::terminate(),
+        )
+        .map_err(|error| master_err!(Startup, "failed to install SIGTERM handler", error,))?;
+        ::tokio::select! {
+            result = ::tokio::signal::ctrl_c() => result
+                .map_err(|error| master_err!(Startup, "failed to wait for SIGINT", error,)),
+            signal = terminate.recv() => {
+                if signal.is_some() {
+                    Ok(())
+                } else {
+                    Err(master_err!(Startup, "SIGTERM stream ended unexpectedly"))
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        ::tokio::signal::ctrl_c()
+            .await
+            .map_err(|error| master_err!(Startup, "failed to wait for shutdown signal", error,))
+    }
 }
 
 #[derive(Clone)]
@@ -209,14 +285,14 @@ pub struct MasterEndpoint<R> {
 
 impl<R> MasterEndpoint<R> {
     #[cfg(test)]
-    pub fn new(service: MasterService<R>, provider: Arc<dyn ModelProvider>) -> Self {
-        Self {
+    pub fn new(service: MasterService<R>, provider: Arc<dyn ModelProvider>) -> Result<Self, Error> {
+        Ok(Self {
             service,
             provider,
             codec: JsonCodec::default(),
-            security: Arc::new(SecurityState::development()),
+            security: Arc::new(SecurityState::development()?),
             config: MasterConfig::default(),
-        }
+        })
     }
 
     #[cfg(test)]
@@ -260,19 +336,64 @@ impl<R> MasterEndpoint<R> {
             .load_trusted_peers(&alias)
             .map_err(|error| master_err!(KeyStore, "failed to load trusted devices", error,))?;
         validate_trusted_peers(&trusted_peers)?;
-        Ok(Self {
+        Ok(Self::from_persistent_security(
+            service,
+            provider,
+            SecurityState::persistent(identity, key_store, alias, trusted_peers, pairing),
+        ))
+    }
+
+    /// Loads persistent key material in an owned blocking task before the
+    /// endpoint can serve clients.
+    ///
+    /// # Errors
+    ///
+    /// Returns a key-store or lifecycle error when loading fails or the
+    /// blocking task cannot be joined. Cancellation while loading drops the
+    /// caller's wait, but the owned blocking operation may finish its current
+    /// filesystem operation before the runtime joins it.
+    pub async fn with_key_store_async(
+        service: MasterService<R>,
+        provider: Arc<dyn ModelProvider>,
+        key_store: Arc<dyn KeyStore>,
+        alias: impl Into<String>,
+        pairing: Option<PairingCode>,
+    ) -> Result<Self, Error> {
+        let alias = alias.into();
+        let loading_store = Arc::clone(&key_store);
+        let loading_alias = alias.clone();
+        let (identity, trusted_peers) = ::tokio::task::spawn_blocking(move || {
+            let identity = loading_store
+                .load_or_create_identity(&loading_alias)
+                .map_err(|error| master_err!(KeyStore, "failed to load master identity", error,))?;
+            let trusted_peers = loading_store
+                .load_trusted_peers(&loading_alias)
+                .map_err(|error| master_err!(KeyStore, "failed to load trusted devices", error,))?;
+            Ok::<_, Error>((identity, trusted_peers))
+        })
+        .await
+        .map_err(|error| master_err!(Lifecycle, "master key-store task failed", error,))??;
+        validate_trusted_peers(&trusted_peers)?;
+
+        Ok(Self::from_persistent_security(
+            service,
+            provider,
+            SecurityState::persistent(identity, key_store, alias, trusted_peers, pairing),
+        ))
+    }
+
+    fn from_persistent_security(
+        service: MasterService<R>,
+        provider: Arc<dyn ModelProvider>,
+        security: SecurityState,
+    ) -> Self {
+        Self {
             service,
             provider,
             codec: JsonCodec::default(),
-            security: Arc::new(SecurityState::persistent(
-                identity,
-                key_store,
-                alias,
-                trusted_peers,
-                pairing,
-            )),
+            security: Arc::new(security),
             config: MasterConfig::default(),
-        })
+        }
     }
 }
 
@@ -289,8 +410,8 @@ where
     ///
     /// Per-connection requests are handled sequentially. Commands arriving on
     /// different connections are ordered by the repository's acquisition
-    /// order. A handler failure is returned after all other handlers have been
-    /// given the configured drain deadline.
+    /// order. Expected peer faults are contained to their connection. Internal
+    /// handler failures are returned after the configured drain deadline.
     pub async fn serve(self, server: ServerTransport) -> Result<(), Error> {
         self.serve_with_shutdown(server, std::future::pending::<()>())
             .await
@@ -340,12 +461,32 @@ where
                 }
                 accepted = server.accept_until(operation_deadline(config.io_timeout)),
                     if permits.available_permits() > 0 => {
-                    let connection = accepted.map_err(|error| {
-                        master_err!(Transport, "master failed to accept a client", error,)
-                    })?;
-                    let permit = permits.clone().try_acquire_owned().map_err(|_error| {
-                        master_err!(Lifecycle, "master connection capacity changed during accept")
-                    })?;
+                    let connection = match accepted {
+                        Ok(connection) => connection,
+                        Err(error) if error.kind() == transport_server::ErrorKind::Timeout => {
+                            continue;
+                        }
+                        Err(error) => {
+                            first_error = Some(master_err!(
+                                Transport,
+                                "master failed to accept a client",
+                                error,
+                            ));
+                            accepting = false;
+                            continue;
+                        }
+                    };
+                    let permit = match permits.clone().try_acquire_owned() {
+                        Ok(permit) => permit,
+                        Err(_error) => {
+                            first_error = Some(master_err!(
+                                Lifecycle,
+                                "master connection capacity changed during accept"
+                            ));
+                            accepting = false;
+                            continue;
+                        }
+                    };
                     let endpoint = self.clone();
                     let handler_shutdown = shutdown_receiver.clone();
                     handlers.spawn(async move {
@@ -360,18 +501,44 @@ where
 
         let _send_result = shutdown_sender.send(true);
         server.shutdown();
-        let drain_error = drain_handlers(&mut handlers, config.shutdown_timeout).await;
-        first_error.or(drain_error).map_or(Ok(()), Err)
+        let (drain_error, blocking_error) = ::tokio::join!(
+            drain_handlers(&mut handlers, config.shutdown_timeout),
+            self.security.drain_blocking_tasks(config.shutdown_timeout),
+        );
+        first_error
+            .or(drain_error)
+            .or(blocking_error)
+            .map_or(Ok(()), Err)
     }
 
-    /// Accepts and serves one client with the default lifecycle limits.
+    /// Accepts and serves one client with the configured lifecycle limits.
+    ///
+    /// The accept and handshake operations are bounded by `io_timeout`.
+    /// Dropping this future closes the owned connection; no background task is
+    /// retained.
+    ///
+    /// # Errors
+    ///
+    /// Returns an accept, handshake, protocol, transport, or service error.
+    /// A peer fault applies only to this connection.
     pub async fn serve_once(self, server: ServerTransport) -> Result<(), Error> {
         let connection = server
             .accept_until(operation_deadline(self.config.io_timeout()))
             .await
             .map_err(|error| master_err!(Transport, "master failed to accept a client", error,))?;
+        server.shutdown();
         let (_shutdown_sender, shutdown_receiver) = ::tokio::sync::watch::channel(false);
-        self.serve_connection(connection, shutdown_receiver).await
+        let result = self.serve_connection(connection, shutdown_receiver).await;
+        match (
+            result,
+            self.security
+                .drain_blocking_tasks(self.config.shutdown_timeout)
+                .await,
+        ) {
+            (Err(error), _) => Err(error),
+            (Ok(()), Some(error)) => Err(error),
+            (Ok(()), None) => Ok(()),
+        }
     }
 
     async fn serve_connection(
@@ -511,6 +678,7 @@ where
         match command {
             Command::Pair { request_id, code } => {
                 self.handle_pair(RequestId::from_uuid(request_id), code, peer)
+                    .await
             }
             Command::AppendMessage {
                 request_id,
@@ -611,7 +779,7 @@ where
         }
     }
 
-    fn handle_pair(
+    async fn handle_pair(
         &self,
         request_id: RequestId,
         code: String,
@@ -628,7 +796,7 @@ where
         if !pairing.reserve(&code)? {
             return Err(master_err!(Pairing, "pairing code is invalid or expired"));
         }
-        match self.security.trust(peer) {
+        match self.security.trust(peer).await {
             Ok(()) => {
                 pairing.commit()?;
                 Ok(self.security.pairing_response(request_id, peer))
@@ -792,13 +960,22 @@ fn supervised_handler_result(
     result: Result<Result<(), Error>, ::tokio::task::JoinError>,
 ) -> Result<(), Error> {
     match result {
-        Ok(result) => result,
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) if is_expected_peer_fault(&error) => Ok(()),
+        Ok(Err(error)) => Err(error),
         Err(error) => Err(master_err!(
             Lifecycle,
             "master connection handler task failed",
             error,
         )),
     }
+}
+
+fn is_expected_peer_fault(error: &Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::Transport | ErrorKind::Codec | ErrorKind::Protocol | ErrorKind::SecureChannel
+    )
 }
 
 async fn drain_handlers(
@@ -1000,6 +1177,63 @@ fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     difference == 0
 }
 
+struct BlockingTaskOwner {
+    tasks: Mutex<Vec<::tokio::task::JoinHandle<()>>>,
+}
+
+impl BlockingTaskOwner {
+    fn new() -> Self {
+        Self {
+            tasks: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn track(
+        &self,
+        task: ::tokio::task::JoinHandle<()>,
+    ) -> Result<(), (Error, ::tokio::task::JoinHandle<()>)> {
+        match self.tasks.lock() {
+            Ok(mut tasks) => {
+                tasks.push(task);
+                Ok(())
+            }
+            Err(_poison) => Err((
+                master_err!(Lifecycle, "blocking task registry is poisoned"),
+                task,
+            )),
+        }
+    }
+
+    async fn drain(&self, timeout: Duration) -> Option<Error> {
+        let mut tasks = match self.tasks.lock() {
+            Ok(mut tasks) => std::mem::take(&mut *tasks),
+            Err(_poison) => {
+                return Some(master_err!(Lifecycle, "blocking task registry is poisoned"));
+            }
+        };
+        let drain = async {
+            while let Some(task) = tasks.pop() {
+                if let Err(error) = task.await
+                    && !error.is_cancelled()
+                {
+                    return Some(master_err!(Lifecycle, "master blocking task failed", error,));
+                }
+            }
+            None
+        };
+        if ::tokio::time::timeout(timeout, drain).await.is_err() {
+            for task in tasks {
+                task.abort();
+            }
+            return Some(master_err!(
+                Lifecycle,
+                "master blocking task drain timed out"
+            ));
+        }
+        None
+    }
+}
+
 struct SecurityState {
     server_config: ServerConfig,
     key_store: Option<Arc<dyn KeyStore>>,
@@ -1007,20 +1241,27 @@ struct SecurityState {
     trusted_peers: Mutex<Vec<Vec<u8>>>,
     pairing: Option<PairingCode>,
     enforce_trust: bool,
+    blocking_tasks: Arc<BlockingTaskOwner>,
 }
 
 impl SecurityState {
     #[cfg(test)]
-    fn development() -> Self {
-        Self {
-            server_config: ServerConfig::development()
-                .expect("built-in development Noise configuration is valid"),
+    fn development() -> Result<Self, Error> {
+        Ok(Self {
+            server_config: ServerConfig::development().map_err(|error| {
+                master_err!(
+                    SecureChannel,
+                    "failed to create development identity",
+                    error,
+                )
+            })?,
             key_store: None,
             alias: None,
             trusted_peers: Mutex::new(Vec::new()),
             pairing: None,
             enforce_trust: false,
-        }
+            blocking_tasks: Arc::new(BlockingTaskOwner::new()),
+        })
     }
 
     #[cfg(test)]
@@ -1033,6 +1274,7 @@ impl SecurityState {
             trusted_peers: Mutex::new(Vec::new()),
             pairing: None,
             enforce_trust: false,
+            blocking_tasks: Arc::new(BlockingTaskOwner::new()),
         }
     }
 
@@ -1051,6 +1293,7 @@ impl SecurityState {
             trusted_peers: Mutex::new(trusted_peers),
             pairing,
             enforce_trust: true,
+            blocking_tasks: Arc::new(BlockingTaskOwner::new()),
         }
     }
 
@@ -1061,7 +1304,7 @@ impl SecurityState {
         Ok(self
             .trusted_peers
             .lock()
-            .map_err(|_poison| master_err!(Pairing, "trusted peer state is unavailable"))?
+            .map_err(|_poison| master_err!(Pairing, "trusted peer lock is poisoned"))?
             .iter()
             .any(|key| key == peer.as_bytes()))
     }
@@ -1077,13 +1320,26 @@ impl SecurityState {
         }
     }
 
-    fn trust(&self, peer: &PeerIdentity) -> Result<(), Error> {
+    async fn trust(&self, peer: &PeerIdentity) -> Result<(), Error> {
         if peer.as_bytes().len() != protocol::NOISE_STATIC_KEY_LENGTH {
             return Err(master_err!(Pairing, "peer identity has an invalid key"));
         }
         if let (Some(key_store), Some(alias)) = (&self.key_store, &self.alias) {
-            key_store
-                .trust_peer(alias, peer.as_bytes())
+            let key_store = Arc::clone(key_store);
+            let alias = alias.clone();
+            let static_key = peer.as_bytes().to_vec();
+            let (result_sender, result_receiver) = ::tokio::sync::oneshot::channel();
+            let task = ::tokio::task::spawn_blocking(move || {
+                let result = key_store.trust_peer(&alias, &static_key);
+                let _send_result = result_sender.send(result);
+            });
+            if let Err((error, task)) = self.blocking_tasks.track(task) {
+                task.abort();
+                return Err(error);
+            }
+            result_receiver
+                .await
+                .map_err(|error| master_err!(Lifecycle, "master trust task failed", error,))?
                 .map_err(
                     |error| master_err!(KeyStore, "failed to persist paired device", error,),
                 )?;
@@ -1091,11 +1347,15 @@ impl SecurityState {
         let mut trusted_peers = self
             .trusted_peers
             .lock()
-            .map_err(|_poison| master_err!(Pairing, "trusted peer state is unavailable"))?;
+            .map_err(|_poison| master_err!(Pairing, "trusted peer lock is poisoned"))?;
         if !trusted_peers.iter().any(|key| key == peer.as_bytes()) {
             trusted_peers.push(peer.as_bytes().to_vec());
         }
         Ok(())
+    }
+
+    async fn drain_blocking_tasks(&self, timeout: Duration) -> Option<Error> {
+        self.blocking_tasks.drain(timeout).await
     }
 
     fn pairing_response(&self, request_id: RequestId, peer: &PeerIdentity) -> Frame {
@@ -1389,8 +1649,8 @@ mod tests {
         assert!(!debug.contains(&code));
     }
 
-    #[test]
-    fn persistent_security_rejects_unknown_peers_until_pairing_commits() {
+    #[::tokio::test]
+    async fn persistent_security_rejects_unknown_peers_until_pairing_commits() {
         let server_config = ServerConfig::development().unwrap();
         let client_config = ClientConfig::development().unwrap();
         let mut client_handshake = ClientHandshake::new(client_config).unwrap();
@@ -1412,9 +1672,76 @@ mod tests {
             security.require_trusted(&peer).unwrap_err().kind(),
             ErrorKind::Pairing
         );
-        security.trust(&peer).unwrap();
+        security.trust(&peer).await.unwrap();
         assert!(security.require_trusted(&peer).is_ok());
         drop(std::fs::remove_dir_all(root));
+    }
+
+    #[::tokio::test]
+    async fn persistent_key_store_load_runs_off_executor_workers() {
+        #[derive(Clone)]
+        struct DelayedKeyStore {
+            identity: NoiseKeyPair,
+            delay: Duration,
+        }
+
+        impl KeyStore for DelayedKeyStore {
+            fn load_identity(&self, _: &str) -> Result<Option<NoiseKeyPair>, key_store::Error> {
+                std::thread::sleep(self.delay);
+                Ok(Some(self.identity.clone()))
+            }
+
+            fn save_identity(&self, _: &str, _: &NoiseKeyPair) -> Result<(), key_store::Error> {
+                Ok(())
+            }
+
+            fn load_device_credential(
+                &self,
+                _: &str,
+            ) -> Result<Option<key_store::DeviceCredential>, key_store::Error> {
+                Ok(None)
+            }
+
+            fn save_device_credential(
+                &self,
+                _: &str,
+                _: &key_store::DeviceCredential,
+            ) -> Result<(), key_store::Error> {
+                Ok(())
+            }
+
+            fn load_trusted_peers(&self, _: &str) -> Result<Vec<Vec<u8>>, key_store::Error> {
+                std::thread::sleep(self.delay);
+                Ok(Vec::new())
+            }
+
+            fn trust_peer(&self, _: &str, _: &[u8]) -> Result<(), key_store::Error> {
+                Ok(())
+            }
+        }
+
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let provider = RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let identity = ServerConfig::development().unwrap().static_key().clone();
+        let store = Arc::new(DelayedKeyStore {
+            identity,
+            delay: Duration::from_millis(100),
+        });
+        let mut endpoint = Box::pin(MasterEndpoint::with_key_store_async(
+            service,
+            Arc::new(provider),
+            store,
+            "master",
+            None,
+        ));
+        ::tokio::select! {
+            _result = &mut endpoint => panic!("key-store load unexpectedly completed early"),
+            _ = ::tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+        endpoint.await.unwrap();
     }
 
     #[test]
@@ -1478,7 +1805,7 @@ mod tests {
 
         let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
         let address = server.local_addr().unwrap();
-        let endpoint = MasterEndpoint::new(service, Arc::new(provider));
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
         let (mut transport, mut channel, codec) = connect_test_client(address).await;
 
@@ -1539,7 +1866,7 @@ mod tests {
 
         let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
         let address = server.local_addr().unwrap();
-        let endpoint = MasterEndpoint::new(service, Arc::new(provider));
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
         let deadline = Instant::now() + Duration::from_secs(5);
         let (mut transport, mut channel, codec) =
@@ -1645,7 +1972,7 @@ mod tests {
         };
         let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
         let address = server.local_addr().unwrap();
-        let endpoint = MasterEndpoint::new(service, Arc::new(provider));
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
         let (mut transport, mut channel, codec) = connect_test_client(address).await;
 
@@ -1693,7 +2020,7 @@ mod tests {
         };
         let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
         let address = server.local_addr().unwrap();
-        let endpoint = MasterEndpoint::new(service, Arc::new(provider));
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
         let (mut transport, mut channel, codec) = connect_test_client(address).await;
         let command = append_frame(request_id, session_id, "hello");
@@ -1735,7 +2062,7 @@ mod tests {
         };
         let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
         let address = server.local_addr().unwrap();
-        let endpoint = MasterEndpoint::new(service, Arc::new(provider));
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
         let (mut transport, mut channel, codec) = connect_test_client(address).await;
 
@@ -1763,6 +2090,103 @@ mod tests {
     }
 
     #[::tokio::test]
+    async fn idle_accept_timeout_does_not_stop_the_endpoint() {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let provider = RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let config = MasterConfig::new(4)
+            .unwrap()
+            .with_io_timeout(Duration::from_millis(20))
+            .unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider))
+            .unwrap()
+            .with_config(config);
+        let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
+        let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
+            drop(shutdown_receiver.await);
+        }));
+
+        ::tokio::time::sleep(Duration::from_millis(80)).await;
+        let (mut transport, _, _) = connect_test_client(address).await;
+        transport.close().await.unwrap();
+        shutdown_sender.send(()).unwrap();
+        ::tokio::time::timeout(Duration::from_secs(1), server_task)
+            .await
+            .expect("idle endpoint should drain after shutdown")
+            .unwrap()
+            .unwrap();
+    }
+
+    #[::tokio::test]
+    async fn expected_peer_fault_does_not_stop_other_clients() {
+        let session_id = SessionId::new();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let provider = RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("survived".to_owned()),
+        };
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
+        let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
+            drop(shutdown_receiver.await);
+        }));
+
+        let (mut invalid_transport, _, _) = connect_test_client(address).await;
+        invalid_transport.send(vec![0_u8].into()).await.unwrap();
+        drop(invalid_transport);
+
+        let (mut valid_transport, mut channel, codec) = connect_test_client(address).await;
+        let response = roundtrip(
+            &mut valid_transport,
+            &mut channel,
+            &codec,
+            &append_frame(RequestId::new(), session_id, "still serving"),
+        )
+        .await;
+        assert!(matches!(response.message, Message::ChatResponse(_)));
+
+        valid_transport.close().await.unwrap();
+        shutdown_sender.send(()).unwrap();
+        ::tokio::time::timeout(Duration::from_secs(1), server_task)
+            .await
+            .expect("peer fault endpoint should drain after shutdown")
+            .unwrap()
+            .unwrap();
+    }
+
+    #[::tokio::test]
+    async fn unexpected_handler_cancellation_is_supervised_as_fatal() {
+        let task = ::tokio::spawn(std::future::pending::<Result<(), Error>>());
+        task.abort();
+        let result = supervised_handler_result(task.await);
+        assert!(matches!(result, Err(error) if error.kind() == ErrorKind::Lifecycle));
+    }
+
+    #[::tokio::test]
+    async fn owned_blocking_tasks_are_joined_during_drain() {
+        let owner = BlockingTaskOwner::new();
+        let completed = Arc::new(AtomicBool::new(false));
+        let task_completed = Arc::clone(&completed);
+        let task = ::tokio::task::spawn_blocking(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            task_completed.store(true, Ordering::SeqCst);
+        });
+        owner.track(task).unwrap();
+        assert!(owner.drain(Duration::from_secs(1)).await.is_none());
+        assert!(completed.load(Ordering::SeqCst));
+    }
+
+    #[::tokio::test]
     async fn shutdown_cancels_stalled_handshake() {
         let service = open_master("sqlite::memory:").await.unwrap();
         let provider = RecordingProvider {
@@ -1771,7 +2195,7 @@ mod tests {
         };
         let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
         let address = server.local_addr().unwrap();
-        let endpoint = MasterEndpoint::new(service, Arc::new(provider));
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
         let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
             drop(shutdown_receiver.await);
@@ -1807,7 +2231,8 @@ mod tests {
             Arc::new(PendingProvider {
                 state: Arc::clone(&state),
             }),
-        );
+        )
+        .unwrap();
         let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
         let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
             drop(shutdown_receiver.await);
