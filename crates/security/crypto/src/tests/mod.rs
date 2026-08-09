@@ -1,6 +1,6 @@
 use crate::prelude::*;
 
-use super::*;
+use super::{derive_public_key, generate_noise_keypair};
 
 const KEY_SIZE: usize = 32;
 
