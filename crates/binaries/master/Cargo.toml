@@ -11,6 +11,8 @@ name = "master"
 path = "src/lib.rs"
 
 [dependencies]
+agent = { workspace = true }
+agent-openai = { workspace = true }
 error-base = { workspace = true }
 codec-json = { workspace = true }
 key-store = { workspace = true }

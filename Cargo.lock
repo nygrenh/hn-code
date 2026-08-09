@@ -2406,6 +2406,8 @@ dependencies = [
 name = "tau-master"
 version = "0.1.0"
 dependencies = [
+ "tau-agent",
+ "tau-agent-openai",
  "tau-client-core",
  "tau-codec-json",
  "tau-domain",
