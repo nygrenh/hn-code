@@ -465,17 +465,22 @@ where
             let bytes = channel.encrypt(&plaintext).map_err(|error| {
                 master_err!(SecureChannel, "master failed to encrypt response", error,)
             })?;
-            connection
-                .send_until(bytes.into(), operation_deadline(self.config.io_timeout()))
-                .await
-                .map_err(|error| {
-                    master_err!(Transport, "master failed to send a response", error,)
-                })?;
+            ::tokio::select! {
+                result = connection.send_until(
+                    bytes.into(),
+                    operation_deadline(self.config.io_timeout()),
+                ) => result
+                    .map_err(|error| {
+                        master_err!(Transport, "master failed to send a response", error,)
+                    })?,
+                _ = shutdown.changed() => return Ok(()),
+            }
         }
-        connection
-            .close_until(operation_deadline(self.config.io_timeout()))
-            .await
-            .map_err(|error| master_err!(Transport, "master failed to close a client", error,))
+        ::tokio::select! {
+            result = connection.close_until(operation_deadline(self.config.io_timeout())) => result
+                .map_err(|error| master_err!(Transport, "master failed to close a client", error,)),
+            _ = shutdown.changed() => Ok(()),
+        }
     }
 
     async fn handle(&self, frame: Frame, peer: &PeerIdentity) -> Result<Frame, Error> {
