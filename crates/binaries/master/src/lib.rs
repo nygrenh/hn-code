@@ -1131,6 +1131,53 @@ mod tests {
             .unwrap()
     }
 
+    async fn connect_test_client_until(
+        address: std::net::SocketAddr,
+        deadline: Instant,
+    ) -> (ClientTransport, secure_channel::SecureChannel, JsonCodec) {
+        let mut transport = ClientTransport::connect_until(&format!("ws://{address}"), deadline)
+            .await
+            .unwrap();
+        let mut handshake = ClientHandshake::new(ClientConfig::development().unwrap()).unwrap();
+        transport
+            .send_until(handshake.start().unwrap().into(), deadline)
+            .await
+            .unwrap();
+        let handshake_response = transport.recv_until(deadline).await.unwrap().unwrap();
+        let final_handshake = handshake.receive(&handshake_response).unwrap().unwrap();
+        transport
+            .send_until(final_handshake.into(), deadline)
+            .await
+            .unwrap();
+        (transport, handshake.finish().unwrap(), JsonCodec::default())
+    }
+
+    async fn roundtrip_until(
+        transport: &mut ClientTransport,
+        channel: &mut secure_channel::SecureChannel,
+        codec: &JsonCodec,
+        frame: &Frame,
+        deadline: Instant,
+    ) -> Frame {
+        transport
+            .send_until(
+                channel
+                    .encrypt(&codec.encode(frame).unwrap())
+                    .unwrap()
+                    .into(),
+                deadline,
+            )
+            .await
+            .unwrap();
+        codec
+            .decode_frame(
+                &channel
+                    .decrypt(&transport.recv_until(deadline).await.unwrap().unwrap())
+                    .unwrap(),
+            )
+            .unwrap()
+    }
+
     fn append_frame(request_id: RequestId, session_id: SessionId, content: &str) -> Frame {
         Frame::new(Message::Command(Command::AppendMessage {
             request_id: request_id.into_uuid(),
@@ -1291,13 +1338,16 @@ mod tests {
         let address = server.local_addr().unwrap();
         let endpoint = MasterEndpoint::new(service, Arc::new(provider));
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
-        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
 
-        let response = roundtrip(
+        let response = roundtrip_until(
             &mut transport,
             &mut channel,
             &codec,
             &client.resume_frame(RequestId::new()),
+            deadline,
         )
         .await;
         let Message::Sync(sync) = response.message else {
@@ -1306,11 +1356,12 @@ mod tests {
         assert_eq!(client.apply_sync(sync).await.unwrap(), 1);
         assert_eq!(client.snapshot().event_count(), 1);
 
-        let response = roundtrip(
+        let response = roundtrip_until(
             &mut transport,
             &mut channel,
             &codec,
             &client.append_message_command(request_id, content),
+            deadline,
         )
         .await;
         let Message::ChatResponse(response) = response.message else {
@@ -1358,10 +1409,7 @@ mod tests {
                 if event_content == content
         ));
 
-        ::tokio::time::timeout(Duration::from_secs(1), transport.close())
-            .await
-            .expect("client close should complete")
-            .unwrap();
+        transport.close_until(deadline).await.unwrap();
         ::tokio::time::timeout(Duration::from_secs(1), server_task)
             .await
             .expect("server should finish after client close")
