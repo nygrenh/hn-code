@@ -14,6 +14,15 @@ base = { workspace = true }
 error-base = { workspace = true }
 agent = { workspace = true }
 json-base = { workspace = true }
-observe-base = { workspace = true }
-runtime-base = { workspace = true }
-reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls", "stream"] }
+serde = { workspace = true }
+futures-util = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "time",
+] }
