@@ -40,12 +40,7 @@ async fn run() -> Result<(), Error> {
         std::env::var("TAU_MASTER_URL").unwrap_or_else(|_| "ws://127.0.0.1:4321".to_owned());
     let key_store_path = std::env::var("TAU_KEY_STORE").unwrap_or_else(|_| ".tau/keys".to_owned());
     let key_store = FileKeyStore::new(key_store_path);
-    let identity = key_store
-        .load_or_create_identity("client")
-        .map_err(|error| cli_err!(KeyStore, "failed to load client identity", error,))?;
-    let credential = key_store
-        .load_device_credential("client")
-        .map_err(|error| cli_err!(KeyStore, "failed to load device credential", error,))?;
+    let (key_store, identity, credential) = load_key_material(key_store).await?;
     if let Some(credential) = &credential
         && credential.device_static_key() != identity.public_key()
     {
@@ -151,9 +146,7 @@ async fn run() -> Result<(), Error> {
             DeviceCredential::new(response.device_static_key, response.master_static_key).map_err(
                 |error| cli_err!(KeyStore, "master returned invalid key material", error,),
             )?;
-        key_store
-            .save_device_credential("client", &credential)
-            .map_err(|error| cli_err!(KeyStore, "failed to persist device credential", error,))?;
+        save_device_credential(&key_store, credential).await?;
     }
 
     let resume = client.resume_frame(RequestId::new());
@@ -222,6 +215,43 @@ async fn receive_frame(
     codec
         .decode_frame(&bytes)
         .map_err(|error| cli_err!(Codec, "failed to decode protocol frame", error,))
+}
+
+async fn load_key_material(
+    key_store: FileKeyStore,
+) -> Result<
+    (
+        FileKeyStore,
+        secure_channel::re_exports::NoiseKeyPair,
+        Option<DeviceCredential>,
+    ),
+    Error,
+> {
+    tokio::task::spawn_blocking(move || {
+        let identity = key_store
+            .load_or_create_identity("client")
+            .map_err(|error| cli_err!(KeyStore, "failed to load client identity", error,))?;
+        let credential = key_store
+            .load_device_credential("client")
+            .map_err(|error| cli_err!(KeyStore, "failed to load device credential", error,))?;
+        Ok((key_store, identity, credential))
+    })
+    .await
+    .map_err(|error| cli_err!(KeyStore, "key-store blocking task failed", error,))?
+}
+
+async fn save_device_credential(
+    key_store: &FileKeyStore,
+    credential: DeviceCredential,
+) -> Result<(), Error> {
+    let key_store = key_store.clone();
+    tokio::task::spawn_blocking(move || {
+        key_store
+            .save_device_credential("client", &credential)
+            .map_err(|error| cli_err!(KeyStore, "failed to persist device credential", error,))
+    })
+    .await
+    .map_err(|error| cli_err!(KeyStore, "key-store blocking task failed", error,))?
 }
 
 fn main() -> Result<(), Error> {
@@ -396,6 +426,17 @@ mod tests {
         let request_id = RequestId::new();
         let frame = protocol::Frame::new(Message::Error {
             request_id: None,
+            error: protocol::WireError::new(protocol::WireErrorCode::InvalidRequest, "bad input"),
+        });
+        let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();
+        assert_eq!(error.message(), "bad input");
+    }
+
+    #[test]
+    fn renders_correlated_protocol_error_with_matching_request() {
+        let request_id = RequestId::new();
+        let frame = protocol::Frame::new(Message::Error {
+            request_id: Some(request_id.into_uuid().into()),
             error: protocol::WireError::new(protocol::WireErrorCode::InvalidRequest, "bad input"),
         });
         let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();

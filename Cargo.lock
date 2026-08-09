@@ -2256,6 +2256,7 @@ dependencies = [
  "tau-runtime-base",
  "tau-secure-channel",
  "tau-transport-client",
+ "tokio",
 ]
 
 [[package]]
