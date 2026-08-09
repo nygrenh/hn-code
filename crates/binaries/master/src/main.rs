@@ -19,8 +19,7 @@
 #![forbid(unsafe_code)]
 
 fn main() -> Result<(), master::Error> {
-    let runtime = process_base::runtime_base::tokio::runtime::Runtime::new()
-        .map_err(master::startup_error)?;
+    let runtime = runtime_base::tokio::runtime::Runtime::new().map_err(master::startup_error)?;
     runtime.block_on(async {
         let database_url = std::env::var("TAU_SESSION_DATABASE")
             .unwrap_or_else(|_| "sqlite::tau-session.db".to_owned());

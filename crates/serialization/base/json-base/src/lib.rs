@@ -7,7 +7,14 @@
 
 #![forbid(unsafe_code)]
 
-pub use serde_json;
+/// The small JSON surface used by Tau's protocol and provider adapters.
+pub mod serde_json {
+    pub use ::serde_json::{Error, Value, from_slice, from_str, from_value, to_vec};
+
+    pub mod value {
+        pub use ::serde_json::value::RawValue;
+    }
+}
 
 pub mod prelude;
 

@@ -2375,7 +2375,9 @@ dependencies = [
 name = "tau-id-base"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "tau-base",
+ "tau-error-base",
  "uuid",
 ]
 
@@ -2542,6 +2544,7 @@ version = "0.1.0"
 dependencies = [
  "tau-base",
  "tau-crypto",
+ "tau-crypto-base",
  "tau-error-base",
 ]
 
@@ -2608,6 +2611,7 @@ name = "tau-time-base"
 version = "0.1.0"
 dependencies = [
  "tau-base",
+ "tau-error-base",
  "time",
 ]
 

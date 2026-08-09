@@ -1,2 +1,2 @@
-pub use serde;
-pub use serde::{Deserialize, Serialize};
+pub use crate::serde;
+pub use crate::{Deserialize, DeserializeOwned, Deserializer, Serialize, Serializer};

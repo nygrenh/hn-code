@@ -9,7 +9,55 @@
 pub const MAX_MESSAGE_SIZE: usize = 1 << 20;
 
 /// An opaque transport payload.
-pub type RawMessage = bytes::Bytes;
+///
+/// The byte-buffer implementation remains private to the transport facade so
+/// callers do not need to depend on `bytes`.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct RawMessage(bytes::Bytes);
+
+impl RawMessage {
+    /// Copies an opaque payload into a transport message.
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        Self(bytes::Bytes::copy_from_slice(bytes))
+    }
+
+    /// Creates an opaque payload from owned bytes.
+    pub fn from_vec(bytes: Vec<u8>) -> Self {
+        Self(bytes::Bytes::from(bytes))
+    }
+
+    /// Borrows the payload bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Consumes the message and returns owned bytes.
+    pub fn into_vec(self) -> Vec<u8> {
+        self.0.to_vec()
+    }
+
+    /// Returns the payload length.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Returns whether the payload is empty.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl AsRef<[u8]> for RawMessage {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+impl From<Vec<u8>> for RawMessage {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::from_vec(bytes)
+    }
+}
 
 error_base::define_error!(
     ConfigError,
@@ -75,7 +123,16 @@ pub mod re_exports;
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigErrorKind, MAX_MESSAGE_SIZE, TransportConfig};
+    use super::{ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig};
+
+    #[test]
+    fn raw_message_has_an_opaque_owned_boundary() {
+        let message = RawMessage::from_bytes(b"tau");
+        assert_eq!(message.as_bytes(), b"tau");
+        assert_eq!(message.len(), 3);
+        assert!(!message.is_empty());
+        assert_eq!(message.into_vec(), b"tau");
+    }
 
     #[test]
     fn default_config_is_bounded_to_one_mib() {

@@ -1,18 +1,126 @@
 //! Representation-level UUID support and semantic Tau identifier types.
 //!
-//! [`Id`] is retained for protocol and persistence boundaries where a raw UUID
-//! is the wire or row representation. Domain APIs use the distinct newtypes
-//! below so a project, session, event, or request identifier cannot be passed
-//! to another API accidentally.
+//! [`Id`] is the Tau-owned raw UUID representation used at protocol and
+//! persistence boundaries. Domain APIs use the distinct newtypes below so a
+//! project, session, event, or request identifier cannot be passed to another
+//! API accidentally.
 #![forbid(unsafe_code)]
 
-/// The small upstream surface required by Tau's UUID boundary conversions.
-pub use uuid::Uuid;
+use std::{fmt, str::FromStr};
+use uuid::Uuid;
 
-use std::fmt;
+error_base::define_error!(
+    IdError,
+    IdErrorKind,
+    id_err {
+        InvalidLength { expected: usize, actual: usize },
+        InvalidFormat
+    }
+);
 
 /// The raw UUID representation used at protocol and persistence boundaries.
-pub type Id = uuid::Uuid;
+#[derive(
+    Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct Id(Uuid);
+
+impl Id {
+    /// Creates a fresh version-4 identifier.
+    pub fn new_v4() -> Self {
+        Self(Uuid::new_v4())
+    }
+
+    /// Returns the nil identifier.
+    pub const fn nil() -> Self {
+        Self(Uuid::nil())
+    }
+
+    /// Creates an identifier from its 16-byte representation.
+    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(Uuid::from_bytes(bytes))
+    }
+
+    /// Parses an identifier from its canonical textual representation.
+    pub fn parse(value: &str) -> Result<Self, IdError> {
+        value
+            .parse::<Uuid>()
+            .map(Self)
+            .map_err(|error| id_err!(InvalidFormat, "identifier text is invalid", error))
+    }
+
+    /// Creates an identifier from a 128-bit integer.
+    pub const fn from_u128(value: u128) -> Self {
+        Self(Uuid::from_u128(value))
+    }
+
+    /// Creates an identifier from exactly 16 bytes.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self, IdError> {
+        let array: [u8; 16] = bytes.try_into().map_err(|_error| {
+            id_err!(
+                InvalidLength {
+                    expected: 16,
+                    actual: bytes.len()
+                },
+                "identifier must contain exactly 16 bytes"
+            )
+        })?;
+        Ok(Self::from_bytes(array))
+    }
+
+    /// Returns the raw bytes in network order.
+    pub const fn as_bytes(&self) -> &[u8; 16] {
+        self.0.as_bytes()
+    }
+
+    /// Returns the raw bytes in network order.
+    pub const fn into_bytes(self) -> [u8; 16] {
+        *self.0.as_bytes()
+    }
+
+    /// Returns the identifier as a 128-bit integer.
+    pub const fn into_u128(self) -> u128 {
+        self.0.as_u128()
+    }
+}
+
+impl Default for Id {
+    fn default() -> Self {
+        Self::new_v4()
+    }
+}
+
+impl fmt::Debug for Id {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("Id").field(&self.0).finish()
+    }
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl FromStr for Id {
+    type Err = IdError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+
+impl From<[u8; 16]> for Id {
+    fn from(value: [u8; 16]) -> Self {
+        Self::from_bytes(value)
+    }
+}
+
+impl From<Id> for [u8; 16] {
+    fn from(value: Id) -> Self {
+        value.into_bytes()
+    }
+}
 
 /// A project identifier.
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -54,10 +162,6 @@ macro_rules! impl_identifier {
             }
 
             /// Borrows the raw UUID for a protocol or persistence boundary.
-            pub const fn as_uuid(&self) -> &Id {
-                &self.0
-            }
-
             /// Returns the UUID bytes in network order.
             pub const fn as_bytes(&self) -> &[u8; 16] {
                 self.0.as_bytes()
@@ -84,7 +188,7 @@ macro_rules! impl_identifier {
 
         impl AsRef<Id> for $name {
             fn as_ref(&self) -> &Id {
-                self.as_uuid()
+                &self.0
             }
         }
 
@@ -216,5 +320,28 @@ mod tests {
         assert_send_sync::<EventId>();
         assert_send_sync::<RequestId>();
         assert_send_sync::<CommandIdentity>();
+    }
+
+    #[test]
+    fn raw_identifier_rejects_wrong_length_without_upstream_error() {
+        let error = Id::from_slice(&[1, 2, 3]).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            IdErrorKind::InvalidLength {
+                expected: 16,
+                actual: 3
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "identifier must contain exactly 16 bytes"
+        );
+    }
+
+    #[test]
+    fn raw_identifier_rejects_invalid_text() {
+        let error = "not-an-id".parse::<Id>().unwrap_err();
+        assert_eq!(error.kind(), IdErrorKind::InvalidFormat);
+        assert!(!error.to_string().is_empty());
     }
 }

@@ -10,7 +10,7 @@ use std::{fmt, time::Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use runtime_base::tokio::net::TcpStream;
-use tokio::time::{Instant as TokioInstant, timeout_at};
+use runtime_base::tokio::time::{Instant as TokioInstant, timeout_at};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async_with_config,
     tungstenite::{Message, protocol::WebSocketConfig},
@@ -176,7 +176,7 @@ impl ClientTransport {
         let result = match deadline {
             Some(deadline) => match timeout_at(
                 TokioInstant::from_std(deadline),
-                self.socket.send(Message::Binary(payload)),
+                self.socket.send(Message::Binary(payload.into_vec().into())),
             )
             .await
             {
@@ -188,7 +188,11 @@ impl ClientTransport {
                     ));
                 }
             },
-            None => self.socket.send(Message::Binary(payload)).await,
+            None => {
+                self.socket
+                    .send(Message::Binary(payload.into_vec().into()))
+                    .await
+            }
         };
         result.map_err(|error| transport_client_err!(Send, "WebSocket send failed", error,))?;
         terminal.complete();
@@ -222,11 +226,11 @@ impl ClientTransport {
             match message {
                 Message::Binary(payload) => {
                     terminal.complete();
-                    return Ok(Some(payload));
+                    return Ok(Some(RawMessage::from_vec(payload.to_vec())));
                 }
                 Message::Text(payload) => {
                     terminal.complete();
-                    return Ok(Some(RawMessage::copy_from_slice(payload.as_bytes())));
+                    return Ok(Some(RawMessage::from_bytes(payload.as_bytes())));
                 }
                 Message::Close(_) => {
                     terminal.complete();
@@ -394,24 +398,24 @@ mod tests {
             .expect("connect loopback");
         let mut connection = accept.await.expect("accept task");
 
-        let oversized = RawMessage::from(vec![0_u8; 2]);
+        let oversized = RawMessage::from_vec(vec![0_u8; 2]);
         assert_eq!(config.max_message_size(), 1);
         assert!(
             matches!(client.send(oversized).await, Err(error) if matches!(error.kind(), ErrorKind::MessageTooLarge { .. }))
         );
         client
-            .send(RawMessage::from(vec![1]))
+            .send(RawMessage::from_vec(vec![1]))
             .await
             .expect("retry smaller payload");
         assert_eq!(
             connection.recv().await.expect("receive").expect("payload"),
-            RawMessage::from(vec![1])
+            RawMessage::from_vec(vec![1])
         );
 
         client.close().await.expect("client close");
         assert!(connection.recv().await.expect("peer EOF").is_none());
         assert!(matches!(
-            connection.send(RawMessage::from(vec![1])).await,
+            connection.send(RawMessage::from_vec(vec![1])).await,
             Err(error) if matches!(error.kind(), ServerErrorKind::Closed)
         ));
         connection.close().await.expect("server close after EOF");
@@ -452,7 +456,7 @@ mod tests {
         let mut connection = accept.await.expect("accept task");
 
         client
-            .send(RawMessage::from(vec![0_u8; 2]))
+            .send(RawMessage::from_vec(vec![0_u8; 2]))
             .await
             .expect("client default limit allows two bytes");
         let error = connection
@@ -490,7 +494,7 @@ mod tests {
             }
         }
         assert!(
-            matches!(client.send(RawMessage::from(vec![1])).await, Err(error) if matches!(error.kind(), ErrorKind::Closed))
+            matches!(client.send(RawMessage::from_vec(vec![1])).await, Err(error) if matches!(error.kind(), ErrorKind::Closed))
         );
     }
 

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use client_core::Client;
 use codec_json::JsonCodec;
-use id_base::{RequestId, SessionId, Uuid};
+use id_base::{Id, RequestId, SessionId};
 use key_store::{DeviceCredential, FileKeyStore, KeyStore};
 use protocol::{ChatResponse, Message};
 use replica_sqlite::SqliteReplicaStore;
@@ -31,7 +31,7 @@ error_base::define_error!(
 async fn run() -> Result<(), Error> {
     let session_id = std::env::var("TAU_SESSION_ID")
         .map_err(|error| cli_err!(Startup, "TAU_SESSION_ID is required", error,))?
-        .parse::<Uuid>()
+        .parse::<Id>()
         .map(SessionId::from_uuid)
         .map_err(|error| cli_err!(Startup, "TAU_SESSION_ID is not a UUID", error,))?;
     let database_url =
@@ -255,7 +255,7 @@ async fn save_device_credential(
 }
 
 fn main() -> Result<(), Error> {
-    let runtime = process_base::runtime_base::tokio::runtime::Runtime::new()
+    let runtime = runtime_base::tokio::runtime::Runtime::new()
         .map_err(|error| cli_err!(Startup, "client runtime must start", error,))?;
     runtime.block_on(run())
 }
@@ -369,7 +369,7 @@ mod tests {
             user_event: WireEvent {
                 session_id: session_id.into_uuid(),
                 sequence: 1,
-                event_id: Uuid::new_v4(),
+                event_id: Id::new_v4(),
                 occurred_at: WireTimestamp {
                     seconds: 1,
                     nanoseconds: 0,

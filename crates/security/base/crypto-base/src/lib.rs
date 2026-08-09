@@ -24,3 +24,6 @@ pub mod zeroize {
 
 /// Curated primitives for crypto-base consumers.
 pub mod prelude;
+
+/// Explicit compatibility exports for the reviewed crypto facade.
+pub mod re_exports;

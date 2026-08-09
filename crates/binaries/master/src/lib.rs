@@ -10,7 +10,7 @@ use std::{
 use agent::{ChatRequest, ModelProvider};
 use agent_openai::{OpenAiConfig, model_provider};
 use codec_json::JsonCodec;
-use id_base::{CommandIdentity, RequestId, SessionId};
+use id_base::{RequestId, SessionId};
 use key_store::{FileKeyStore, KeyStore};
 use master_services::MasterService;
 use protocol::{
@@ -522,14 +522,12 @@ where
                     .append_message_command(
                         SessionId::from_uuid(session_id),
                         RequestId::from_uuid(request_id),
-                        CommandIdentity::from_bytes(
-                            Command::AppendMessage {
-                                request_id,
-                                session_id,
-                                content: content.clone(),
-                            }
-                            .identity(),
-                        ),
+                        Command::AppendMessage {
+                            request_id,
+                            session_id,
+                            content: content.clone(),
+                        }
+                        .identity(),
                         Timestamp::now_utc(),
                         content.clone(),
                     )
@@ -564,14 +562,12 @@ where
                     .create_checkpoint_command(
                         SessionId::from_uuid(session_id),
                         RequestId::from_uuid(request_id),
-                        CommandIdentity::from_bytes(
-                            Command::CreateCheckpoint {
-                                request_id,
-                                session_id,
-                                label: label.clone(),
-                            }
-                            .identity(),
-                        ),
+                        Command::CreateCheckpoint {
+                            request_id,
+                            session_id,
+                            label: label.clone(),
+                        }
+                        .identity(),
                         Timestamp::now_utc(),
                         label,
                     )
@@ -591,13 +587,11 @@ where
                     .complete_session_command(
                         SessionId::from_uuid(session_id),
                         RequestId::from_uuid(request_id),
-                        CommandIdentity::from_bytes(
-                            Command::CompleteSession {
-                                request_id,
-                                session_id,
-                            }
-                            .identity(),
-                        ),
+                        Command::CompleteSession {
+                            request_id,
+                            session_id,
+                        }
+                        .identity(),
                         Timestamp::now_utc(),
                     )
                     .await
@@ -1227,10 +1221,10 @@ mod tests {
 
     #[test]
     fn wire_errors_are_safe_and_keep_command_correlation() {
-        let request_id = id_base::Uuid::new_v4();
+        let request_id = id_base::Id::new_v4();
         let frame = Frame::new(Message::Command(Command::CompleteSession {
             request_id,
-            session_id: id_base::Uuid::new_v4(),
+            session_id: id_base::Id::new_v4(),
         }));
         let error = master_err!(Model, "provider secret must not escape");
         let response = error_frame_for_test(&frame, &error);

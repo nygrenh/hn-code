@@ -11,4 +11,6 @@ path = "src/lib.rs"
 
 [dependencies]
 base = { workspace = true }
+error-base = { workspace = true }
+serde = { workspace = true }
 uuid = { workspace = true }

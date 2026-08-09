@@ -7,7 +7,8 @@
 #![forbid(unsafe_code)]
 
 pub use serde;
-pub use serde::{Deserialize, Serialize};
+pub use serde::de::DeserializeOwned;
+pub use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod prelude;
 

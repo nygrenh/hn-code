@@ -18,6 +18,11 @@ pub mod tokio {
         pub use ::tokio::net::{TcpListener, TcpStream};
     }
 
+    #[cfg(feature = "time")]
+    pub mod time {
+        pub use ::tokio::time::{Instant, timeout_at};
+    }
+
     #[cfg(feature = "rt")]
     pub mod runtime {
         pub use ::tokio::runtime::Runtime;

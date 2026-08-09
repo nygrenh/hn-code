@@ -10,7 +10,7 @@ use std::{fmt, time::Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use runtime_base::tokio::net::{TcpListener, TcpStream};
-use tokio::time::{Instant as TokioInstant, timeout_at};
+use runtime_base::tokio::time::{Instant as TokioInstant, timeout_at};
 use tokio_tungstenite::{
     WebSocketStream, accept_async_with_config,
     tungstenite::{
@@ -239,7 +239,7 @@ impl ServerConnection {
         let result = match deadline {
             Some(deadline) => match timeout_at(
                 TokioInstant::from_std(deadline),
-                self.socket.send(Message::Binary(payload)),
+                self.socket.send(Message::Binary(payload.into_vec().into())),
             )
             .await
             {
@@ -251,7 +251,11 @@ impl ServerConnection {
                     ));
                 }
             },
-            None => self.socket.send(Message::Binary(payload)).await,
+            None => {
+                self.socket
+                    .send(Message::Binary(payload.into_vec().into()))
+                    .await
+            }
         };
         result.map_err(|error| transport_server_err!(Send, "WebSocket send failed", error,))?;
         terminal.complete();
@@ -285,11 +289,11 @@ impl ServerConnection {
             match message {
                 Message::Binary(payload) => {
                     terminal.complete();
-                    return Ok(Some(payload));
+                    return Ok(Some(RawMessage::from_vec(payload.to_vec())));
                 }
                 Message::Text(payload) => {
                     terminal.complete();
-                    return Ok(Some(RawMessage::copy_from_slice(payload.as_bytes())));
+                    return Ok(Some(RawMessage::from_bytes(payload.as_bytes())));
                 }
                 Message::Close(_) => {
                     terminal.complete();

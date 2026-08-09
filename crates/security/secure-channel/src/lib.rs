@@ -209,7 +209,7 @@ impl fmt::Debug for ServerConfig {
 }
 
 pub struct ClientHandshake {
-    state: crypto::snow::HandshakeState,
+    state: crypto_base::snow::HandshakeState,
     config: ClientConfig,
     started: bool,
 }
@@ -248,14 +248,14 @@ impl ClientHandshake {
 
     /// Consumes the server handshake frame. The returned frame is the final
     /// client handshake message and must be sent before `finish`.
-    pub fn receive(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    pub fn receive(&mut self, frame: impl AsRef<[u8]>) -> Result<Option<Vec<u8>>, Error> {
         if !self.started {
             return Err(secure_channel_err!(
                 InvalidHandshakeFrame,
                 "handshake has not started"
             ));
         }
-        let payload = decode_handshake(frame)?;
+        let payload = decode_handshake(frame.as_ref())?;
         let mut plaintext = vec![0; MAX_NOISE_MESSAGE];
         self.state
             .read_message(payload, &mut plaintext)
@@ -282,7 +282,7 @@ impl ClientHandshake {
 }
 
 pub struct ServerHandshake {
-    state: crypto::snow::HandshakeState,
+    state: crypto_base::snow::HandshakeState,
     config: ServerConfig,
 }
 
@@ -304,8 +304,8 @@ impl ServerHandshake {
     /// Consumes a client handshake frame. The first call returns the server
     /// response; the second call consumes the client's final message and
     /// returns `None`.
-    pub fn receive(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>, Error> {
-        let payload = decode_handshake(frame)?;
+    pub fn receive(&mut self, frame: impl AsRef<[u8]>) -> Result<Option<Vec<u8>>, Error> {
+        let payload = decode_handshake(frame.as_ref())?;
         let mut plaintext = vec![0; MAX_NOISE_MESSAGE];
         self.state
             .read_message(payload, &mut plaintext)
@@ -329,7 +329,7 @@ impl ServerHandshake {
 }
 
 pub struct SecureChannel {
-    state: crypto::snow::TransportState,
+    state: crypto_base::snow::TransportState,
     role: HandshakeRole,
     peer_identity: PeerIdentity,
     next_send_sequence: u64,
@@ -399,11 +399,11 @@ impl SecureChannel {
         Ok(frame)
     }
 
-    pub fn decrypt(&mut self, frame: &[u8]) -> Result<Vec<u8>, Error> {
+    pub fn decrypt(&mut self, frame: impl AsRef<[u8]>) -> Result<Vec<u8>, Error> {
         if self.closed {
             return Err(secure_channel_err!(Closed, "secure channel is closed"));
         }
-        let ciphertext = match frame.strip_prefix(DATA_TAG) {
+        let ciphertext = match frame.as_ref().strip_prefix(DATA_TAG) {
             Some(ciphertext)
                 if (NOISE_TAG_SIZE + SEQUENCE_SIZE..=MAX_DATA_FRAME_SIZE - DATA_HEADER_SIZE)
                     .contains(&ciphertext.len()) =>
@@ -485,12 +485,12 @@ fn build_state(
     prologue: &[u8],
     initiator: bool,
     remote_static_key: Option<&[u8]>,
-) -> Result<crypto::snow::HandshakeState, Error> {
+) -> Result<crypto_base::snow::HandshakeState, Error> {
     validate_keypair(keypair)?;
     let params = NOISE_PROTOCOL.parse().map_err(|error| {
         secure_channel_err!(InvalidConfiguration, "invalid Noise protocol", error,)
     })?;
-    let mut builder = crypto::snow::Builder::new(params)
+    let mut builder = crypto_base::snow::Builder::new(params)
         .local_private_key(keypair.private_key())
         .prologue(prologue);
     if let Some(remote_static_key) = remote_static_key {
@@ -518,7 +518,7 @@ fn build_state(
 }
 
 fn write_handshake(
-    state: &mut crypto::snow::HandshakeState,
+    state: &mut crypto_base::snow::HandshakeState,
     payload: &[u8],
 ) -> Result<Vec<u8>, Error> {
     let mut message = vec![0; HANDSHAKE_HEADER_SIZE + MAX_NOISE_MESSAGE];
@@ -570,7 +570,7 @@ fn decode_handshake(frame: &[u8]) -> Result<&[u8], Error> {
 }
 
 fn finish_state(
-    state: crypto::snow::HandshakeState,
+    state: crypto_base::snow::HandshakeState,
     role: HandshakeRole,
     expected_remote_static_key: Option<&[u8]>,
     authenticator: Option<&Authenticator>,

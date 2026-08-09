@@ -9,10 +9,6 @@ error_base::define_error!(
     }
 );
 
-/// The reviewed Noise implementation used by `secure-channel`. Higher-level
-/// crates should use `secure-channel` rather than constructing Noise states.
-pub use crypto_base::snow;
-
 /// The Noise pattern used by Tau's secure channel.
 pub const NOISE_PROTOCOL: &str = "Noise_XX_25519_ChaChaPoly_SHA256";
 

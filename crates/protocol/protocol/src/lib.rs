@@ -8,11 +8,8 @@
 
 #![forbid(unsafe_code)]
 
-use id_base::Id;
-use integrity_base::{
-    Digest,
-    sha2::{Digest as Sha2Digest, Sha256},
-};
+use id_base::{CommandIdentity, Id};
+use integrity_base::sha2::{Digest as Sha2Digest, Sha256};
 use json_base::serde_json;
 use serde_base::serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
@@ -310,9 +307,6 @@ pub enum Command {
     Resume(ResumeRequest),
 }
 
-/// Stable identity of a command's effect, excluding its retry request ID.
-pub type CommandIdentity = Digest;
-
 impl Command {
     pub fn identity(&self) -> CommandIdentity {
         let mut bytes = Vec::with_capacity(64);
@@ -355,7 +349,7 @@ impl Command {
                 }
             }
         }
-        Sha256::digest(bytes).into()
+        CommandIdentity::from_bytes(Sha256::digest(bytes).into())
     }
 }
 
@@ -384,6 +378,19 @@ mod identity_tests {
         };
         assert_eq!(first.identity(), retry.identity());
         assert_ne!(first.identity(), different.identity());
+    }
+
+    #[test]
+    fn command_identity_uses_the_shared_semantic_type() {
+        fn accepts_shared_identity(_: id_base::CommandIdentity) {}
+
+        accepts_shared_identity(
+            Command::Pair {
+                request_id: Id::new_v4(),
+                code: "123456".into(),
+            }
+            .identity(),
+        );
     }
 }
 

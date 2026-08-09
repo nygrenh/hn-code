@@ -1,1 +1,1 @@
-pub use json_base::serde_json;
+// This module intentionally exports no upstream JSON implementation types.

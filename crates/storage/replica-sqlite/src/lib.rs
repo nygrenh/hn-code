@@ -24,5 +24,7 @@ mod rows;
 
 pub mod prelude;
 
+pub mod re_exports;
+
 #[cfg(test)]
 mod tests;
