@@ -57,7 +57,7 @@ impl TryFrom<&[u8]> for EventHash {
     fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
         let bytes: Digest = bytes
             .try_into()
-            .map_err(|_| event_log_err!(InvalidEvent, "event hash must contain 32 bytes"))?;
+            .map_err(|_error| event_log_err!(InvalidEvent, "event hash must contain 32 bytes"))?;
         Ok(Self(bytes))
     }
 }

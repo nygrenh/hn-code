@@ -21,7 +21,7 @@ fn constructors_validate_empty_whitespace_and_utf8_byte_limits() {
 
     let request_exact = "é".repeat(32_768);
     assert_eq!(request_exact.len(), 64 * 1024);
-    assert!(ChatRequest::try_new(request_id, request_exact).is_ok());
+    ChatRequest::try_new(request_id, request_exact).unwrap();
 
     let request_over = format!("{}a", "é".repeat(32_768));
     assert_eq!(request_over.len(), 64 * 1024 + 1);
@@ -33,7 +33,7 @@ fn constructors_validate_empty_whitespace_and_utf8_byte_limits() {
 
     let response_exact = format!("{}a", "€".repeat(87_381));
     assert_eq!(response_exact.len(), 256 * 1024);
-    assert!(ChatResponse::try_new(response_exact).is_ok());
+    ChatResponse::try_new(response_exact).unwrap();
 
     let response_over = format!("{}aa", "€".repeat(87_381));
     assert_eq!(response_over.len(), 256 * 1024 + 1);

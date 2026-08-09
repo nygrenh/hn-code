@@ -1,5 +1,8 @@
-#![allow(unused_imports)]
+#![expect(
 use crate::prelude::*;
+    unused_imports,
+    reason = "row conversions are selected by enabled database features"
+)]
 use crate::{Error, ErrorKind};
 use id_base::{EventId, Id, ProjectId, SessionId};
 use time_base::Timestamp;

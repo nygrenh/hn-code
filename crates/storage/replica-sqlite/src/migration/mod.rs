@@ -1,5 +1,8 @@
-#![allow(unused_imports)]
+#![expect(
 use crate::prelude::*;
+    unused_imports,
+    reason = "migration helpers are selected by enabled database features"
+)]
 pub(crate) fn migrator() -> sqlx::migrate::Migrator {
     use std::borrow::Cow;
 

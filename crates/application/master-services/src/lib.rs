@@ -481,6 +481,6 @@ mod tests {
 
         assert_eq!(snapshot.event_count(), 3);
         assert_eq!(snapshot.messages(), ["hello"]);
-        assert_eq!(snapshot.checkpoints()[0].label(), "safe");
+        assert_eq!(snapshot.checkpoints().first().unwrap().label(), "safe");
     }
 }

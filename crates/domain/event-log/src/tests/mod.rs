@@ -36,7 +36,10 @@ fn detects_hash_breaks() {
     log.append(EventId::new(), timestamp(), EventPayload::SessionStarted)
         .unwrap();
     let mut events = log.events.clone();
-    events[0].payload = EventPayload::Message {
+    events
+        .first_mut()
+        .expect("event fixture contains one event")
+        .payload = EventPayload::Message {
         content: "tampered".into(),
     };
 

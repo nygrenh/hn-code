@@ -42,7 +42,7 @@ pub fn init_tracing(verbosity: u8) {
         _ => "trace",
     };
     let filter = std::env::var("TAU_LOG").unwrap_or_else(|_| default_filter.to_owned());
-    let _ = tracing_subscriber::fmt()
+    let _initialization_result = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
         .try_init();
 }

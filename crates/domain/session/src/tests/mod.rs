@@ -20,7 +20,7 @@ fn lifecycle_and_projection_are_event_backed() {
     assert_eq!(snapshot.status(), SessionStatus::Completed);
     assert_eq!(snapshot.event_count(), 4);
     assert_eq!(snapshot.messages(), ["hello"]);
-    assert_eq!(snapshot.checkpoints()[0].sequence(), 3);
+    assert_eq!(snapshot.checkpoints().first().unwrap().sequence(), 3);
 }
 
 #[test]

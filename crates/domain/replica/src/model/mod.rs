@@ -1,6 +1,6 @@
-#![allow(unused_imports)]
+#![expect(unused_imports, reason = "model re-exports are feature-dependent")]
 use crate::prelude::*;
-#[allow(unused_imports)]
+#[expect(unused_imports, reason = "model re-exports are feature-dependent")]
 use base::BoxFuture;
 use event_log::{EventLog, LogEvent};
 use id_base::SessionId;

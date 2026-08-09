@@ -168,7 +168,7 @@ macro_rules! define_error {
             context: $crate::ErrorContext,
         }
 
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "the generated constructor may be unused in a downstream crate")]
         impl $error {
             #[track_caller]
             pub fn new(kind: $kind, message: impl Into<String>) -> Self {
@@ -305,7 +305,7 @@ macro_rules! define_error {
             }
         }
 
-        #[allow(unused_macros)]
+        #[allow(unused_macros, reason = "the generated constructor macro may be unused in a crate")]
         #[doc(hidden)]
         macro_rules! $constructor {
             ($kind :: $qualified_variant:ident $qualified_payload:tt, $message:expr, $source:expr,) => {
