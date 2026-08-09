@@ -41,6 +41,23 @@ class CheckConventionsTests(unittest.TestCase):
             self.assertIn(b"pub mod prelude;", root.read_bytes())
             self.assertIn(b"use crate::prelude::*;", worker.read_bytes())
 
+    def test_fix_places_prelude_after_multiline_inner_attributes(self) -> None:
+        with TemporaryDirectory() as directory:
+            worker = Path(directory) / "src" / "worker.rs"
+            worker.parent.mkdir()
+            worker.write_text(
+                "#![expect(\n    unused_imports,\n    reason = \"selected by features\"\n)]\n"
+                "fn run() {}\n",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(fix_file(worker), [])
+            self.assertEqual(
+                worker.read_text(encoding="utf-8"),
+                "#![expect(\n    unused_imports,\n    reason = \"selected by features\"\n)]\n"
+                "use crate::prelude::*;\nfn run() {}\n",
+            )
+
     def test_direct_tau_error_constructor_is_reported(self) -> None:
         diagnostics = scan_source(
             """

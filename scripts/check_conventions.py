@@ -152,11 +152,26 @@ def _needs_prelude_import(path: Path) -> bool:
     return "src" in path.parts and path.suffix == ".rs" and path.name not in ROOT_FILES | SUPPORT_MODULES
 
 
+def _preamble_index(lines: Sequence[str]) -> int:
+    index = 1 if lines and lines[0].startswith("#!") and not lines[0].startswith("#![") else 0
+    while index < len(lines):
+        line = lines[index].lstrip()
+        if line.startswith("//!"):
+            index += 1
+            continue
+        if not line.startswith("#!["):
+            break
+        depth = line.count("[") - line.count("]")
+        index += 1
+        while depth > 0 and index < len(lines):
+            depth += lines[index].count("[") - lines[index].count("]")
+            index += 1
+    return index
+
+
 def _has_prelude_import(source: bytes) -> bool:
     lines = source.decode("utf-8", errors="replace").splitlines()
-    index = 1 if lines and lines[0].startswith("#!") and not lines[0].startswith("#![") else 0
-    while index < len(lines) and (lines[index].lstrip().startswith("#![") or lines[index].lstrip().startswith("//!")):
-        index += 1
+    index = _preamble_index(lines)
     return index < len(lines) and re.fullmatch(r"\s*use\s+crate::prelude::\*\s*;\s*", lines[index]) is not None
 
 
@@ -189,9 +204,7 @@ def _layout_diagnostics(root: Node, source: bytes, path: Path) -> list[Diagnosti
 
 def _insert_prelude_import(source: bytes) -> bytes:
     lines = [line for line in source.decode("utf-8").splitlines(keepends=True) if re.fullmatch(r"\s*use\s+crate::prelude::\*\s*;\s*(?:\r?\n)?", line) is None]
-    index = 1 if lines and lines[0].startswith("#!") and not lines[0].startswith("#![") else 0
-    while index < len(lines) and (lines[index].lstrip().startswith("#![") or lines[index].lstrip().startswith("//!")):
-        index += 1
+    index = _preamble_index(lines)
     return ("".join(lines[:index]) + PRELUDE_IMPORT + "\n" + "".join(lines[index:])).encode()
 
 
