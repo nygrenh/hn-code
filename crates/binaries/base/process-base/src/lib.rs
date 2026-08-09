@@ -70,14 +70,6 @@ pub fn report_error(error: &(dyn Error + Send + Sync + 'static)) {
     eprintln!("tau: {error}");
 }
 
-pub mod prelude {
-    pub use clap::Parser;
-    pub use observe_base::tracing::{debug, error, info, instrument, trace, warn};
-    pub use observe_base::tracing_error::SpanTrace;
-    pub use runtime_base::tokio;
-}
+pub mod prelude;
 
-pub mod re_exports {
-    pub use clap;
-    pub use tracing_subscriber;
-}
+pub mod re_exports;

@@ -829,15 +829,9 @@ impl SecurityState {
     }
 }
 
-pub mod prelude {
-    pub use crate::{Error, ErrorKind, MasterEndpoint, PairingCode, open_master, run_master};
-}
+pub mod prelude;
 
-pub mod re_exports {
-    pub use master_services::MasterService;
-    pub use session_sqlite::SqliteSessionRepository;
-    pub use transport_server::{ServerConnection, ServerTransport};
-}
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {
