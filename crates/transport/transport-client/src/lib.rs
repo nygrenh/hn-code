@@ -1,10 +1,19 @@
+//! Bounded raw WebSocket client transport.
+//!
+//! This layer owns I/O and WebSocket framing only. Payloads are opaque bytes;
+//! protocol encoding, synchronization, persistence, and secure-channel
+//! policy belong to callers. Use the `*_until` methods when an operation must
+//! have a caller-selected deadline.
 #![forbid(unsafe_code)]
 
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
-use transport_base::{
-    bytes::Bytes,
-    futures_util::{SinkExt, StreamExt},
-    runtime_base::tokio::net::TcpStream,
+use std::{fmt, time::Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use runtime_base::tokio::net::TcpStream;
+use tokio::time::{Instant as TokioInstant, timeout_at};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    tungstenite::{Message, protocol::WebSocketConfig},
 };
 
 error_base::define_error!(
@@ -15,58 +24,208 @@ error_base::define_error!(
         Send,
         Receive,
         Close,
+        Timeout,
+        MessageTooLarge { size: usize, max: usize },
         Closed
     }
 );
 
-/// A raw WebSocket client. Payloads are opaque bytes; protocol encoding and
-/// secure-channel wrapping belong to callers.
+/// A raw WebSocket client. Payloads are opaque bytes.
 pub struct ClientTransport {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    config: TransportConfig,
     tls: bool,
     closed: bool,
 }
 
+impl fmt::Debug for ClientTransport {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ClientTransport")
+            .field("config", &self.config)
+            .field("tls", &self.tls)
+            .field("closed", &self.closed)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ClientTransport {
+    /// Connects with the default one-MiB message limit and no operation
+    /// deadline.
+    ///
+    /// Prefer [`Self::connect_with_config_until`] for bounded startup.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Connect` for URL, DNS, TCP, TLS, or handshake failures.
+    /// Cancellation drops the in-progress connection and does not produce a
+    /// reusable transport.
     pub async fn connect(url: &str) -> Result<Self, Error> {
-        let (socket, _) = connect_async(url).await.map_err(|error| {
-            transport_client_err!(Connect, "WebSocket connection failed", error,)
-        })?;
-        Ok(Self {
-            socket,
-            tls: is_tls_url(url),
-            closed: false,
-        })
+        Self::connect_with_config(url, TransportConfig::default()).await
     }
 
-    pub fn is_secure(&self) -> bool {
+    /// Connects with a validated transport configuration and no deadline.
+    pub async fn connect_with_config(url: &str, config: TransportConfig) -> Result<Self, Error> {
+        connect_inner(url, config, None).await
+    }
+
+    /// Connects with the default configuration before `deadline`.
+    ///
+    /// A timeout or cancellation means that no connection is returned; callers
+    /// may start a fresh connection attempt using a new deadline.
+    pub async fn connect_until(url: &str, deadline: Instant) -> Result<Self, Error> {
+        Self::connect_with_config_until(url, TransportConfig::default(), deadline).await
+    }
+
+    /// Connects with a validated configuration before `deadline`.
+    pub async fn connect_with_config_until(
+        url: &str,
+        config: TransportConfig,
+        deadline: Instant,
+    ) -> Result<Self, Error> {
+        connect_inner(url, config, Some(deadline)).await
+    }
+
+    /// Returns true only when this client connected through a `wss://` TLS
+    /// endpoint. This is not a protocol-authentication or authorization query.
+    pub fn is_tls(&self) -> bool {
         self.tls
     }
 
-    pub async fn send(&mut self, payload: Bytes) -> Result<(), Error> {
-        if self.closed {
-            return Err(transport_client_err!(Closed, "transport is closed"));
-        }
-        self.socket
-            .send(Message::Binary(payload))
-            .await
-            .map_err(|error| transport_client_err!(Send, "WebSocket send failed", error,))
+    /// Returns the validated message limit used by this connection.
+    pub fn config(&self) -> TransportConfig {
+        self.config
     }
 
-    pub async fn recv(&mut self) -> Result<Option<Bytes>, Error> {
+    /// Sends one payload without imposing a deadline.
+    ///
+    /// A send failure makes the connection terminal. A locally oversized
+    /// payload is rejected before it is handed to tungstenite and does not
+    /// invalidate the connection, so a smaller retry is safe.
+    pub async fn send(&mut self, payload: RawMessage) -> Result<(), Error> {
+        self.send_inner(payload, None).await
+    }
+
+    /// Sends one payload before `deadline`.
+    ///
+    /// If the deadline expires, the connection is terminal because the caller
+    /// cannot know whether the peer received a partial write. Dropping this
+    /// future has the same terminal-state guarantee.
+    pub async fn send_until(
+        &mut self,
+        payload: RawMessage,
+        deadline: Instant,
+    ) -> Result<(), Error> {
+        self.send_inner(payload, Some(deadline)).await
+    }
+
+    /// Receives the next binary or text payload without imposing a deadline.
+    /// Ping and pong control frames are handled internally.
+    ///
+    /// `Ok(None)` is a terminal, clean peer-close/EOF result. Receive errors
+    /// also make the connection terminal.
+    pub async fn recv(&mut self) -> Result<Option<RawMessage>, Error> {
+        self.recv_inner(None).await
+    }
+
+    /// Receives the next payload before `deadline`.
+    ///
+    /// A timeout or cancellation makes the connection terminal. Callers that
+    /// need to retry should create a new connection rather than reuse it.
+    pub async fn recv_until(&mut self, deadline: Instant) -> Result<Option<RawMessage>, Error> {
+        self.recv_inner(Some(deadline)).await
+    }
+
+    /// Performs a clean close without imposing a deadline.
+    ///
+    /// Close is idempotent after EOF, peer close, or an earlier failure.
+    pub async fn close(&mut self) -> Result<(), Error> {
+        self.close_inner(None).await
+    }
+
+    /// Performs a clean close before `deadline`.
+    ///
+    /// A close failure, timeout, or cancellation leaves the connection
+    /// terminal. A caller may retry the higher-level operation only on a new
+    /// connection.
+    pub async fn close_until(&mut self, deadline: Instant) -> Result<(), Error> {
+        self.close_inner(Some(deadline)).await
+    }
+
+    async fn send_inner(
+        &mut self,
+        payload: RawMessage,
+        deadline: Option<Instant>,
+    ) -> Result<(), Error> {
+        self.ensure_open()?;
+        if payload.len() > self.config.max_message_size() {
+            return Err(transport_client_err!(
+                MessageTooLarge {
+                    size: payload.len(),
+                    max: self.config.max_message_size()
+                },
+                "transport message exceeds the configured limit",
+            ));
+        }
+
+        let terminal = TerminalOnDrop::new(&mut self.closed);
+        let result = match deadline {
+            Some(deadline) => match timeout_at(
+                TokioInstant::from_std(deadline),
+                self.socket.send(Message::Binary(payload)),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => {
+                    return Err(transport_client_err!(
+                        Timeout,
+                        "transport send deadline expired",
+                    ));
+                }
+            },
+            None => self.socket.send(Message::Binary(payload)).await,
+        };
+        result.map_err(|error| transport_client_err!(Send, "WebSocket send failed", error,))?;
+        terminal.complete();
+        Ok(())
+    }
+
+    async fn recv_inner(&mut self, deadline: Option<Instant>) -> Result<Option<RawMessage>, Error> {
+        self.ensure_open()?;
+        let terminal = TerminalOnDrop::new(&mut self.closed);
         loop {
-            let Some(message) = self.socket.next().await else {
+            let next = match deadline {
+                Some(deadline) => {
+                    match timeout_at(TokioInstant::from_std(deadline), self.socket.next()).await {
+                        Ok(next) => next,
+                        Err(_) => {
+                            return Err(transport_client_err!(
+                                Timeout,
+                                "transport receive deadline expired",
+                            ));
+                        }
+                    }
+                }
+                None => self.socket.next().await,
+            };
+            let Some(message) = next else {
+                terminal.complete();
                 self.closed = true;
                 return Ok(None);
             };
-            match message.map_err(|error| {
-                transport_client_err!(Receive, "WebSocket receive failed", error,)
-            })? {
-                Message::Binary(payload) => return Ok(Some(payload)),
+            let message = message.map_err(receive_error)?;
+            match message {
+                Message::Binary(payload) => {
+                    terminal.complete();
+                    return Ok(Some(payload));
+                }
                 Message::Text(payload) => {
-                    return Ok(Some(Bytes::copy_from_slice(payload.as_bytes())));
+                    terminal.complete();
+                    return Ok(Some(RawMessage::copy_from_slice(payload.as_bytes())));
                 }
                 Message::Close(_) => {
+                    terminal.complete();
                     self.closed = true;
                     return Ok(None);
                 }
@@ -75,17 +234,78 @@ impl ClientTransport {
         }
     }
 
-    pub async fn close(&mut self) -> Result<(), Error> {
+    async fn close_inner(&mut self, deadline: Option<Instant>) -> Result<(), Error> {
         if self.closed {
             return Ok(());
         }
-        self.socket
-            .close(None)
-            .await
-            .map_err(|error| transport_client_err!(Close, "WebSocket close failed", error,))?;
+        let terminal = TerminalOnDrop::new(&mut self.closed);
+        let result = match deadline {
+            Some(deadline) => {
+                match timeout_at(TokioInstant::from_std(deadline), self.socket.close(None)).await {
+                    Ok(result) => result,
+                    Err(_) => {
+                        return Err(transport_client_err!(
+                            Timeout,
+                            "transport close deadline expired",
+                        ));
+                    }
+                }
+            }
+            None => self.socket.close(None).await,
+        };
+        result.map_err(|error| transport_client_err!(Close, "WebSocket close failed", error,))?;
+        terminal.complete();
         self.closed = true;
         Ok(())
     }
+
+    fn ensure_open(&self) -> Result<(), Error> {
+        if self.closed {
+            return Err(transport_client_err!(Closed, "transport is closed"));
+        }
+        Ok(())
+    }
+
+    /// Returns true after EOF, close, timeout, cancellation, or any I/O
+    /// failure. Terminal connections cannot be retried.
+    pub const fn is_closed(&self) -> bool {
+        self.closed
+    }
+}
+
+async fn connect_inner(
+    url: &str,
+    config: TransportConfig,
+    deadline: Option<Instant>,
+) -> Result<ClientTransport, Error> {
+    let websocket_config = websocket_config(config);
+    let connect = connect_async_with_config(url, Some(websocket_config), false);
+    let result = match deadline {
+        Some(deadline) => match timeout_at(TokioInstant::from_std(deadline), connect).await {
+            Ok(result) => result,
+            Err(_) => {
+                return Err(transport_client_err!(
+                    Timeout,
+                    "transport connect deadline expired",
+                ));
+            }
+        },
+        None => connect.await,
+    };
+    let (socket, _) = result
+        .map_err(|error| transport_client_err!(Connect, "WebSocket connection failed", error,))?;
+    Ok(ClientTransport {
+        socket,
+        config,
+        tls: is_tls_url(url),
+        closed: false,
+    })
+}
+
+fn websocket_config(config: TransportConfig) -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(config.max_message_size()))
+        .max_frame_size(Some(config.max_message_size()))
 }
 
 fn is_tls_url(url: &str) -> bool {
@@ -93,22 +313,207 @@ fn is_tls_url(url: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("wss://"))
 }
 
+fn receive_error(error: tokio_tungstenite::tungstenite::Error) -> Error {
+    let too_long = match &error {
+        tokio_tungstenite::tungstenite::Error::Capacity(
+            tokio_tungstenite::tungstenite::error::CapacityError::MessageTooLong { size, max_size },
+        ) => Some((*size, *max_size)),
+        _ => None,
+    };
+    match too_long {
+        Some((size, max_size)) => transport_client_err!(
+            MessageTooLarge {
+                size,
+                max: max_size.min(MAX_MESSAGE_SIZE),
+            },
+            "transport message exceeds the configured limit",
+            error,
+        ),
+        None => transport_client_err!(Receive, "WebSocket receive failed", error,),
+    }
+}
+
+struct TerminalOnDrop<'a> {
+    closed: &'a mut bool,
+    completed: bool,
+}
+
+impl<'a> TerminalOnDrop<'a> {
+    fn new(closed: &'a mut bool) -> Self {
+        Self {
+            closed,
+            completed: false,
+        }
+    }
+
+    fn complete(mut self) {
+        self.completed = true;
+    }
+}
+
+impl Drop for TerminalOnDrop<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            *self.closed = true;
+        }
+    }
+}
+
+pub use transport_base::{
+    ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig,
+};
+
 pub mod prelude {
-    pub use crate::{ClientTransport, Error, ErrorKind};
+    pub use crate::{
+        ClientTransport, ConfigError, ConfigErrorKind, Error, ErrorKind, RawMessage,
+        TransportConfig,
+    };
 }
 
 pub mod re_exports {
-    pub use transport_base::bytes::Bytes;
+    pub use crate::{ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig};
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_tls_url;
+    use std::time::{Duration, Instant};
+
+    use super::{ClientTransport, ErrorKind, RawMessage, TransportConfig, is_tls_url};
+    use transport_server::{ErrorKind as ServerErrorKind, ServerTransport};
 
     #[test]
-    fn identifies_websocket_tls_urls() {
+    fn identifies_tls_urls_only_by_the_tls_scheme() {
         assert!(is_tls_url("wss://example.test/socket"));
         assert!(is_tls_url("WSS://example.test/socket"));
         assert!(!is_tls_url("ws://example.test/socket"));
+    }
+
+    #[tokio::test]
+    async fn loopback_round_trip_eof_close_and_smaller_retry() {
+        let server = ServerTransport::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let address = server.local_addr().expect("local address");
+        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let config = TransportConfig::new(1).expect("small config");
+        let mut client = ClientTransport::connect_with_config(&format!("ws://{address}"), config)
+            .await
+            .expect("connect loopback");
+        let mut connection = accept.await.expect("accept task");
+
+        let oversized = RawMessage::from(vec![0_u8; 2]);
+        assert_eq!(config.max_message_size(), 1);
+        assert!(
+            matches!(client.send(oversized).await, Err(error) if matches!(error.kind(), ErrorKind::MessageTooLarge { .. }))
+        );
+        client
+            .send(RawMessage::from(vec![1]))
+            .await
+            .expect("retry smaller payload");
+        assert_eq!(
+            connection.recv().await.expect("receive").expect("payload"),
+            RawMessage::from(vec![1])
+        );
+
+        client.close().await.expect("client close");
+        assert!(connection.recv().await.expect("peer EOF").is_none());
+        assert!(matches!(
+            connection.send(RawMessage::from(vec![1])).await,
+            Err(error) if matches!(error.kind(), ServerErrorKind::Closed)
+        ));
+        connection.close().await.expect("server close after EOF");
+    }
+
+    #[tokio::test]
+    async fn receive_timeout_is_terminal_and_cannot_be_retried() {
+        let server = ServerTransport::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let address = server.local_addr().expect("local address");
+        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let mut client = ClientTransport::connect(&format!("ws://{address}"))
+            .await
+            .expect("connect loopback");
+        let _connection = accept.await.expect("accept task");
+        let error = client
+            .recv_until(Instant::now() + Duration::from_millis(1))
+            .await
+            .expect_err("receive should time out");
+        assert!(matches!(error.kind(), ErrorKind::Timeout));
+        assert!(
+            matches!(client.recv().await, Err(error) if matches!(error.kind(), ErrorKind::Closed))
+        );
+    }
+
+    #[tokio::test]
+    async fn server_rejects_oversized_message_before_delivery() {
+        let config = TransportConfig::new(1).expect("small config");
+        let server = ServerTransport::bind_with_config("127.0.0.1:0", config)
+            .await
+            .expect("bind loopback");
+        let address = server.local_addr().expect("local address");
+        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let mut client = ClientTransport::connect(&format!("ws://{address}"))
+            .await
+            .expect("connect loopback");
+        let mut connection = accept.await.expect("accept task");
+
+        client
+            .send(RawMessage::from(vec![0_u8; 2]))
+            .await
+            .expect("client default limit allows two bytes");
+        let error = connection
+            .recv()
+            .await
+            .expect_err("server must reject oversized input");
+        assert!(matches!(
+            error.kind(),
+            ServerErrorKind::MessageTooLarge { .. }
+        ));
+        assert!(connection.is_closed());
+        assert!(matches!(
+            connection.recv().await,
+            Err(error) if matches!(error.kind(), ServerErrorKind::Closed)
+        ));
+    }
+
+    #[tokio::test]
+    async fn cancelled_receive_is_terminal() {
+        let server = ServerTransport::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let address = server.local_addr().expect("local address");
+        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let mut client = ClientTransport::connect(&format!("ws://{address}"))
+            .await
+            .expect("connect loopback");
+        let _connection = accept.await.expect("accept task");
+        {
+            let receive = client.recv();
+            tokio::pin!(receive);
+            tokio::select! {
+                _ = &mut receive => panic!("receive unexpectedly completed"),
+                _ = tokio::time::sleep(Duration::from_millis(1)) => {}
+            }
+        }
+        assert!(
+            matches!(client.send(RawMessage::from(vec![1])).await, Err(error) if matches!(error.kind(), ErrorKind::Closed))
+        );
+    }
+
+    #[test]
+    fn config_default_is_the_bounded_default() {
+        assert_eq!(
+            TransportConfig::default().max_message_size(),
+            super::MAX_MESSAGE_SIZE
+        );
+    }
+
+    #[test]
+    fn public_transport_types_are_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+
+        assert_send_sync::<ClientTransport>();
+        assert_send_sync::<super::Error>();
     }
 }

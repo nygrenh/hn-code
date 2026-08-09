@@ -8,8 +8,4 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-base = { workspace = true }
 error-base = { workspace = true }
-id-base = { workspace = true }
-time-base = { workspace = true }
-storage-base = { workspace = true }

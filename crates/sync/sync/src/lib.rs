@@ -1,9 +1,23 @@
+//! Runtime-neutral synchronization state for validated replica events.
+//!
+//! [`SyncState`] is the admission gate for remote wire events. It validates
+//! event hashes before cursor advancement and commits one event at a time. A
+//! cancellation or storage failure in a higher layer may therefore leave a
+//! durable prefix; callers reload before retrying an uncertain operation.
+//!
+//! ```
+//! use id_base::SessionId;
+//! use tau_sync::SyncState;
+//!
+//! let state = SyncState::new(SessionId::new());
+//! assert_eq!(state.cursor().next_sequence, 1);
+//! ```
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
 
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
-use id_base::Id;
+use id_base::{EventId, RequestId, SessionId};
 use protocol::{Cursor, WireEvent};
 
 error_base::define_error!(
@@ -25,15 +39,17 @@ pub enum IngestDecision {
     Duplicate,
 }
 
-#[derive(Clone, Debug)]
+/// A validated synchronization cursor and event-hash index.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SyncState {
-    session_id: Id,
+    session_id: SessionId,
     cursor: Cursor,
-    hashes: BTreeMap<u64, [u8; 32]>,
+    hashes: BTreeMap<u64, EventHash>,
 }
 
 impl SyncState {
-    pub fn new(session_id: Id) -> Self {
+    /// Creates a cursor at the beginning of a session.
+    pub fn new(session_id: SessionId) -> Self {
         Self {
             session_id,
             cursor: Cursor::beginning(),
@@ -41,11 +57,15 @@ impl SyncState {
         }
     }
 
-    /// Restores a cursor from hash-only metadata. Callers using this legacy
-    /// form must have validated the corresponding events separately.
+    /// Restores a cursor from hash-only metadata.
+    ///
+    /// This legacy form validates sequence continuity but cannot reconstruct
+    /// event canonical hashes from metadata alone. Callers must validate the
+    /// corresponding events separately; [`Self::from_history`] is the
+    /// canonical restoration path.
     pub fn from_hash_history(
-        session_id: Id,
-        history: impl IntoIterator<Item = (u64, [u8; 32])>,
+        session_id: SessionId,
+        history: impl IntoIterator<Item = (u64, EventHash)>,
     ) -> Result<Self, Error> {
         let mut state = Self::new(session_id);
         for (sequence, hash) in history {
@@ -57,7 +77,7 @@ impl SyncState {
                 next_sequence: sequence.checked_add(1).ok_or_else(|| {
                     sync_err!(SequenceOverflow, "sync cursor sequence overflowed")
                 })?,
-                last_hash: Some(hash),
+                last_hash: Some(hash.into()),
             };
         }
         Ok(state)
@@ -66,8 +86,14 @@ impl SyncState {
     /// Builds a cursor from a complete, canonical event history. This verifies
     /// event hashes, session identity, sequence continuity, and lifecycle
     /// invariants before exposing the cursor.
+    /// Restores a cursor from a complete, canonical event history.
+    ///
+    /// # Errors
+    ///
+    /// Returns a semantic event/sequence error and leaves no partially
+    /// restored state visible to the caller.
     pub fn from_history(
-        session_id: Id,
+        session_id: SessionId,
         history: impl IntoIterator<Item = LogEvent>,
     ) -> Result<Self, Error> {
         let events: Vec<LogEvent> = history.into_iter().collect();
@@ -76,36 +102,45 @@ impl SyncState {
 
         let mut state = Self::new(session_id);
         for event in events {
-            state
-                .hashes
-                .insert(event.sequence(), *event.hash().as_bytes());
+            state.hashes.insert(event.sequence(), event.hash());
             state.cursor = Cursor {
                 next_sequence: event.sequence().checked_add(1).ok_or_else(|| {
                     sync_err!(SequenceOverflow, "sync cursor sequence overflowed")
                 })?,
-                last_hash: Some(*event.hash().as_bytes()),
+                last_hash: Some(event.hash().into()),
             };
         }
         Ok(state)
     }
 
+    /// Compatibility spelling for [`Self::from_history`].
     pub fn from_event_history(
-        session_id: Id,
+        session_id: SessionId,
         history: impl IntoIterator<Item = LogEvent>,
     ) -> Result<Self, Error> {
         Self::from_history(session_id, history)
     }
 
-    pub fn session_id(&self) -> Id {
+    /// Returns the session identifier.
+    pub fn session_id(&self) -> SessionId {
         self.session_id
     }
 
+    /// Returns the passive protocol cursor representation.
     pub fn cursor(&self) -> Cursor {
         self.cursor
     }
 
+    /// Validates and admits one wire event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a semantic error for a wrong session, invalid hash, duplicate
+    /// conflict, sequence gap, previous-hash mismatch, or sequence overflow.
+    /// The state is unchanged on error.
     pub fn ingest(&mut self, event: &WireEvent) -> Result<IngestDecision, Error> {
-        if event.session_id != self.session_id {
+        let session_id = SessionId::from(event.session_id);
+        if session_id != self.session_id {
             return Err(sync_err!(WrongSession, "event belongs to another session",));
         }
 
@@ -114,9 +149,11 @@ impl SyncState {
         // but a client must not advance its durable cursor for an event it
         // cannot interpret.
         let _canonical = from_wire_event(event)?;
+        let hash = EventHash::from(event.hash);
+        let previous_hash = event.previous_hash.map(EventHash::from);
         if event.sequence < self.cursor.next_sequence {
             return match self.hashes.get(&event.sequence) {
-                Some(hash) if hash == &event.hash => Ok(IngestDecision::Duplicate),
+                Some(existing) if existing == &hash => Ok(IngestDecision::Duplicate),
                 _ => Err(sync_err!(
                     ConflictingDuplicate,
                     "received a conflicting event for an already applied sequence",
@@ -129,7 +166,7 @@ impl SyncState {
                 "received an event with a sequence gap",
             ));
         }
-        if event.previous_hash != self.cursor.last_hash {
+        if previous_hash.map(Into::into) != self.cursor.last_hash {
             return Err(sync_err!(
                 PreviousHashMismatch,
                 "event does not continue the local cursor",
@@ -140,18 +177,19 @@ impl SyncState {
             .sequence
             .checked_add(1)
             .ok_or_else(|| sync_err!(SequenceOverflow, "sync cursor sequence overflowed"))?;
-        self.hashes.insert(event.sequence, event.hash);
+        self.hashes.insert(event.sequence, hash);
         self.cursor = Cursor {
             next_sequence,
-            last_hash: Some(event.hash),
+            last_hash: Some(hash.into()),
         };
         Ok(IngestDecision::Applied)
     }
 
-    pub fn resume(&self, request_id: Id) -> protocol::ResumeRequest {
+    /// Builds a passive protocol resume request.
+    pub fn resume(&self, request_id: RequestId) -> protocol::ResumeRequest {
         protocol::ResumeRequest {
-            request_id,
-            session_id: self.session_id,
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
             cursor: self.cursor,
         }
     }
@@ -186,17 +224,15 @@ fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
     let hash = EventHash::from_bytes(&event.hash)
         .map_err(|error| sync_err!(InvalidEvent, "wire event hash is invalid", error,))?;
     let log_event = LogEvent::from_storage(
-        event.session_id,
+        SessionId::from(event.session_id),
         event.sequence,
-        event.event_id,
+        EventId::from(event.event_id),
         occurred_at,
         previous_hash,
         hash,
         payload,
-    );
-    log_event
-        .verify()
-        .map_err(|error| sync_err!(InvalidEvent, "wire event hash is invalid", error,))?;
+    )
+    .map_err(|error| sync_err!(InvalidEvent, "wire event hash is invalid", error,))?;
     Ok(log_event)
 }
 
@@ -214,17 +250,17 @@ mod tests {
     use event_log::EventPayload;
     use protocol::{WireEventPayload, WireTimestamp};
 
-    fn history() -> (Id, Vec<LogEvent>) {
-        let session_id = Id::new_v4();
+    fn history() -> (SessionId, Vec<LogEvent>) {
+        let session_id = SessionId::new();
         let mut log = EventLog::new(session_id);
         log.append(
-            Id::new_v4(),
+            EventId::new(),
             time_base::Timestamp::from_unix_timestamp(1).unwrap(),
             EventPayload::SessionStarted,
         )
         .unwrap();
         log.append(
-            Id::new_v4(),
+            EventId::new(),
             time_base::Timestamp::from_unix_timestamp(2).unwrap(),
             EventPayload::Message {
                 content: "hello".into(),
@@ -236,9 +272,9 @@ mod tests {
 
     fn wire(event: &LogEvent) -> WireEvent {
         WireEvent {
-            session_id: event.session_id(),
+            session_id: event.session_id().into(),
             sequence: event.sequence(),
-            event_id: event.event_id(),
+            event_id: event.event_id().into(),
             occurred_at: WireTimestamp::from_timestamp(event.occurred_at()),
             previous_hash: event.previous_hash().map(|hash| *hash.as_bytes()),
             hash: *event.hash().as_bytes(),
@@ -281,8 +317,8 @@ mod tests {
 
     #[test]
     fn validates_history_hashes_before_building_cursor() {
-        let (session_id, mut events) = history();
-        events[1] = LogEvent::from_storage(
+        let (_session_id, events) = history();
+        let error = LogEvent::from_storage(
             events[1].session_id(),
             events[1].sequence(),
             events[1].event_id(),
@@ -292,9 +328,9 @@ mod tests {
             EventPayload::Message {
                 content: "tampered".into(),
             },
-        );
-        let error = SyncState::from_history(session_id, events).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidEvent);
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), event_log::ErrorKind::HashBreak);
     }
 
     #[test]
@@ -332,32 +368,23 @@ mod tests {
     #[test]
     fn rejects_cursor_sequence_overflow() {
         let (session_id, events) = history();
-        let previous_hash = [7; 32];
-        let mut event = LogEvent::from_storage(
+        let previous_hash = EventHash::from([7; 32]);
+        let event = LogEvent::new(
             session_id,
             u64::MAX,
-            Id::new_v4(),
+            EventId::new(),
             events[0].occurred_at(),
-            Some(EventHash::from_bytes(&previous_hash).unwrap()),
-            EventHash::ZERO,
+            Some(previous_hash),
             EventPayload::Message {
                 content: "last".into(),
             },
-        );
-        event = LogEvent::from_storage(
-            event.session_id(),
-            event.sequence(),
-            event.event_id(),
-            event.occurred_at(),
-            event.previous_hash(),
-            event.canonical_hash(),
-            event.payload().clone(),
-        );
+        )
+        .unwrap();
         let mut state = SyncState {
             session_id,
             cursor: Cursor {
                 next_sequence: u64::MAX,
-                last_hash: Some(previous_hash),
+                last_hash: Some(previous_hash.into()),
             },
             hashes: BTreeMap::new(),
         };

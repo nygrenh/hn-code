@@ -174,6 +174,7 @@
               package = cargoClippyPackage;
             };
             "cargo-clippy".env.CC = "cc";
+            "cargo-clippy".env.SQLX_OFFLINE = "1";
 
             deadnix.builtin = hk.deadnix.override {
               package = pkgs.deadnix;

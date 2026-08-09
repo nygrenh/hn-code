@@ -13,9 +13,13 @@ error-base = { workspace = true }
 event-log = { workspace = true }
 id-base = { workspace = true }
 session = { workspace = true }
-storage-base = { workspace = true }
 time-base = { workspace = true }
-sqlx = { workspace = true }
+sqlx = { workspace = true, features = [
+  "sqlite",
+  "runtime-tokio",
+  "migrate",
+  "macros",
+] }
 
 [dev-dependencies]
 domain = { workspace = true }

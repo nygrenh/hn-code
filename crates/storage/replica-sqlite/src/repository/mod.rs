@@ -1,32 +1,44 @@
 use crate::migration::migrator;
 use crate::rows::{
-    ReplicaEventRow, database_error, ensure_session_id, event_log_error, id_from_bytes,
-    row_to_event,
+    ReplicaEventRow, database_error, ensure_session_id, event_log_error, row_to_event,
+    session_id_from_bytes,
 };
 use crate::{Error, ErrorKind};
 use base::BoxFuture;
 use event_log::{EventLog, LogEvent};
-use id_base::Id;
+use id_base::SessionId;
 use replica::ReplicaStore;
-use storage_base::{SqlitePool, sqlx};
+use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use std::str::FromStr;
+use std::time::Duration;
 
+#[derive(Clone, Debug)]
 pub struct SqliteReplicaStore {
     pool: SqlitePool,
 }
 
 impl SqliteReplicaStore {
+    /// Opens a replica database, configures its connections, and runs all
+    /// embedded migrations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::ErrorKind::Database`] for malformed URLs, connection
+    /// failures, migration failures, and other SQLite failures.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed input.
     pub async fn connect(database_url: &str) -> Result<Self, Error> {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        let options = SqliteConnectOptions::from_str(database_url)
+            .map_err(database_error)?
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5))
+            .pragma("recursive_triggers", "ON");
+        let pool = SqlitePoolOptions::new()
             .max_connections(1)
-            .after_connect(|connection, _| {
-                Box::pin(async move {
-                    sqlx::query!("PRAGMA foreign_keys = ON")
-                        .execute(connection)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect(database_url)
+            .connect_with(options)
             .await
             .map_err(database_error)?;
         let store = Self { pool };
@@ -34,19 +46,39 @@ impl SqliteReplicaStore {
         Ok(store)
     }
 
-    pub fn from_pool(pool: SqlitePool) -> Self {
-        Self { pool }
-    }
-
-    pub fn pool(&self) -> &SqlitePool {
-        &self.pool
-    }
-
+    /// Applies all embedded migrations again, which is safe and idempotent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::ErrorKind::Database`] if the connection or migration cannot
+    /// be configured or applied. SQLx rolls back a failed migration.
     pub async fn migrate(&self) -> Result<(), Error> {
+        let mut connection = self.pool.acquire().await.map_err(database_error)?;
+        sqlx::query!("PRAGMA foreign_keys = ON")
+            .execute(&mut *connection)
+            .await
+            .map_err(database_error)?;
+        drop(connection);
         migrator().run(&self.pool).await.map_err(database_error)
     }
 
-    pub async fn load_events(&self, session_id: Id) -> Result<Vec<LogEvent>, Error> {
+    #[cfg(test)]
+    pub(crate) fn pool_for_test(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn from_test_pool(pool: SqlitePool) -> Result<Self, Error> {
+        let store = Self { pool };
+        store.migrate().await?;
+        Ok(store)
+    }
+
+    /// Loads and validates the complete persisted event prefix.
+    ///
+    /// This is read-only. Corrupt rows return `InvalidData`, while a session
+    /// identifier for another replica returns `Conflict`.
+    pub async fn load_events(&self, session_id: SessionId) -> Result<Vec<LogEvent>, Error> {
         let metadata = sqlx::query!("SELECT session_id FROM replica_metadata WHERE singleton = 1")
             .fetch_optional(&self.pool)
             .await
@@ -54,7 +86,7 @@ impl SqliteReplicaStore {
         let Some(metadata) = metadata else {
             return Ok(Vec::new());
         };
-        let stored_session_id = id_from_bytes(&metadata.session_id)?;
+        let stored_session_id = session_id_from_bytes(&metadata.session_id)?;
         ensure_session_id(stored_session_id, session_id)?;
 
         let rows = sqlx::query_as!(
@@ -75,7 +107,16 @@ impl SqliteReplicaStore {
         Ok(events)
     }
 
-    pub async fn append_events(&self, session_id: Id, events: Vec<LogEvent>) -> Result<(), Error> {
+    /// Validates and atomically appends the new event prefix.
+    ///
+    /// Invalid batches roll back completely. Duplicate events are ignored by
+    /// the log semantics; only a known database uniqueness violation is
+    /// classified as `Conflict`.
+    pub async fn append_events(
+        &self,
+        session_id: SessionId,
+        events: Vec<LogEvent>,
+    ) -> Result<(), Error> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         if events.is_empty() {
             return Ok(());
@@ -96,7 +137,7 @@ impl SqliteReplicaStore {
             .fetch_one(&mut *transaction)
             .await
             .map_err(database_error)?;
-        let stored_session_id = id_from_bytes(&metadata.session_id)?;
+        let stored_session_id = session_id_from_bytes(&metadata.session_id)?;
         ensure_session_id(stored_session_id, session_id)?;
 
         let existing_rows = sqlx::query_as!(
@@ -161,7 +202,7 @@ impl SqliteReplicaStore {
             .execute(&mut *transaction)
             .await
             .map_err(|error| {
-                replica_sqlite_err!(Conflict, "replica event already exists", error,)
+                crate::rows::classified_database_error(error, "replica event already exists")
             })?;
         }
         transaction.commit().await.map_err(database_error)
@@ -171,13 +212,16 @@ impl SqliteReplicaStore {
 impl ReplicaStore for SqliteReplicaStore {
     type Error = Error;
 
-    fn load<'a>(&'a self, session_id: Id) -> BoxFuture<'a, Result<Vec<LogEvent>, Self::Error>> {
+    fn load<'a>(
+        &'a self,
+        session_id: SessionId,
+    ) -> BoxFuture<'a, Result<Vec<LogEvent>, Self::Error>> {
         Box::pin(self.load_events(session_id))
     }
 
     fn append<'a>(
         &'a self,
-        session_id: Id,
+        session_id: SessionId,
         events: Vec<LogEvent>,
     ) -> BoxFuture<'a, Result<(), Self::Error>> {
         Box::pin(self.append_events(session_id, events))

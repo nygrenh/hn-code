@@ -1,5 +1,5 @@
 use crate::{ErrorKind, EventHash, EventLog, EventPayload, LogEvent};
-use id_base::Id;
+use id_base::{EventId, Id, SessionId};
 use time_base::Timestamp;
 
 fn timestamp() -> Timestamp {
@@ -8,14 +8,14 @@ fn timestamp() -> Timestamp {
 
 #[test]
 fn appends_and_validates_hash_chain() {
-    let session_id = Id::new_v4();
+    let session_id = SessionId::new();
     let mut log = EventLog::new(session_id);
     let first = log
-        .append(Id::new_v4(), timestamp(), EventPayload::SessionStarted)
+        .append(EventId::new(), timestamp(), EventPayload::SessionStarted)
         .unwrap();
     let second = log
         .append(
-            Id::new_v4(),
+            EventId::new(),
             timestamp(),
             EventPayload::Message {
                 content: "hello".into(),
@@ -31,9 +31,9 @@ fn appends_and_validates_hash_chain() {
 
 #[test]
 fn detects_hash_breaks() {
-    let session_id = Id::new_v4();
+    let session_id = SessionId::new();
     let mut log = EventLog::new(session_id);
-    log.append(Id::new_v4(), timestamp(), EventPayload::SessionStarted)
+    log.append(EventId::new(), timestamp(), EventPayload::SessionStarted)
         .unwrap();
     let mut events = log.events.clone();
     events[0].payload = EventPayload::Message {
@@ -46,12 +46,15 @@ fn detects_hash_breaks() {
 
 #[test]
 fn canonical_hash_is_session_bound() {
-    let session_id =
-        Id::from_slice(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]).unwrap();
-    let event_id = Id::from_slice(&[
-        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-    ])
-    .unwrap();
+    let session_id = SessionId::from_uuid(
+        Id::from_slice(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]).unwrap(),
+    );
+    let event_id = EventId::from_uuid(
+        Id::from_slice(&[
+            16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+        ])
+        .unwrap(),
+    );
     let mut log = EventLog::new(session_id);
     let event = log
         .append(
@@ -72,8 +75,8 @@ fn canonical_hash_is_session_bound() {
         ]
     );
 
-    let other_session = Id::from_slice(&[32; 16]).unwrap();
-    let copied = LogEvent::from_storage(
+    let other_session = SessionId::from_uuid(Id::from_slice(&[32; 16]).unwrap());
+    let error = LogEvent::from_storage(
         other_session,
         event.sequence(),
         event.event_id(),
@@ -81,24 +84,25 @@ fn canonical_hash_is_session_bound() {
         event.previous_hash(),
         event.hash(),
         event.payload().clone(),
-    );
-    assert_eq!(copied.verify().unwrap_err().kind(), ErrorKind::HashBreak);
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::HashBreak);
 }
 
 #[test]
 fn rejects_invalid_lifecycle_history() {
-    let session_id = Id::new_v4();
+    let session_id = SessionId::new();
     let mut log = EventLog::new(session_id);
     let started = log
-        .append(Id::new_v4(), timestamp(), EventPayload::SessionStarted)
+        .append(EventId::new(), timestamp(), EventPayload::SessionStarted)
         .unwrap();
     let completed = log
-        .append(Id::new_v4(), timestamp(), EventPayload::SessionCompleted)
+        .append(EventId::new(), timestamp(), EventPayload::SessionCompleted)
         .unwrap();
     let mut duplicate = LogEvent {
         session_id,
         sequence: 3,
-        event_id: Id::new_v4(),
+        event_id: EventId::new(),
         occurred_at: timestamp(),
         previous_hash: Some(completed.hash()),
         hash: EventHash::ZERO,
@@ -112,14 +116,14 @@ fn rejects_invalid_lifecycle_history() {
 
 #[test]
 fn preserves_unknown_payloads_in_the_canonical_log() {
-    let session_id = Id::new_v4();
+    let session_id = SessionId::new();
     let mut log = EventLog::new(session_id);
     let started = log
-        .append(Id::new_v4(), timestamp(), EventPayload::SessionStarted)
+        .append(EventId::new(), timestamp(), EventPayload::SessionStarted)
         .unwrap();
     let unknown = log
         .append(
-            Id::new_v4(),
+            EventId::new(),
             timestamp(),
             EventPayload::Unknown {
                 event_type: "future_event".into(),

@@ -1,13 +1,7 @@
 #![forbid(unsafe_code)]
 
-pub use sqlx;
-pub type SqlitePool = sqlx::SqlitePool;
-
-pub mod prelude {
-    pub use crate::SqlitePool;
-    pub use sqlx::{Acquire, Executor, Row};
-}
-
-pub mod re_exports {
-    pub use sqlx;
-}
+//! Dependency boundary for storage crates.
+//!
+//! This crate intentionally exposes no database driver, pool, row, or
+//! migration types. SQLite adapters own those implementation details and
+//! expose validated domain-level constructors instead.

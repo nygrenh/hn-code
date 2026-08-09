@@ -1,5 +1,3 @@
-use storage_base::sqlx;
-
 pub(crate) fn migrator() -> sqlx::migrate::Migrator {
     use std::borrow::Cow;
 
@@ -17,6 +15,13 @@ pub(crate) fn migrator() -> sqlx::migrate::Migrator {
                 Cow::Borrowed("event_time_index"),
                 sqlx::migrate::MigrationType::Simple,
                 Cow::Borrowed(include_str!("../../migrations/0002_event_time_index.sql")),
+                false,
+            ),
+            sqlx::migrate::Migration::new(
+                3,
+                Cow::Borrowed("data_constraints"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!("../../migrations/0003_data_constraints.sql")),
                 false,
             ),
         ]),

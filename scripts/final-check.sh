@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export SQLX_OFFLINE=1
+
 echo "Applying hk's fix-capable actions..."
 hk fix --all
 

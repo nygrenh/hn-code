@@ -1,22 +1,19 @@
 use crate::SqliteReplicaStore;
 use crate::migration::migrator;
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
-use id_base::Id;
-use storage_base::{SqlitePool, sqlx};
+use id_base::{EventId, SessionId};
+use sqlx::SqlitePool;
 use time_base::Timestamp;
 
 async fn apply_first_migration(pool: &SqlitePool) {
     let migrations = migrator();
     let mut connection = pool.acquire().await.unwrap();
-    storage_base::sqlx::migrate::Migrate::ensure_migrations_table(&mut *connection)
+    sqlx::migrate::Migrate::ensure_migrations_table(&mut *connection)
         .await
         .unwrap();
-    storage_base::sqlx::migrate::Migrate::apply(
-        &mut *connection,
-        migrations.iter().next().unwrap(),
-    )
-    .await
-    .unwrap();
+    sqlx::migrate::Migrate::apply(&mut *connection, migrations.iter().next().unwrap())
+        .await
+        .unwrap();
 }
 
 #[runtime_base::tokio::test]
@@ -24,16 +21,16 @@ async fn persists_and_reloads_replica_events() {
     let store = SqliteReplicaStore::connect("sqlite::memory:")
         .await
         .unwrap();
-    let session_id = Id::new_v4();
+    let session_id = SessionId::new();
     let mut log = EventLog::new(session_id);
     log.append(
-        Id::new_v4(),
+        EventId::new(),
         Timestamp::from_unix_timestamp(1).unwrap(),
         EventPayload::SessionStarted,
     )
     .unwrap();
     log.append(
-        Id::new_v4(),
+        EventId::new(),
         Timestamp::from_unix_timestamp(2).unwrap(),
         EventPayload::Message {
             content: "hello".into(),
@@ -41,7 +38,7 @@ async fn persists_and_reloads_replica_events() {
     )
     .unwrap();
     log.append(
-        Id::new_v4(),
+        EventId::new(),
         Timestamp::from_unix_timestamp(3).unwrap(),
         EventPayload::Unknown {
             event_type: "FutureEvent".into(),
@@ -56,7 +53,7 @@ async fn persists_and_reloads_replica_events() {
     let loaded = store.load_events(session_id).await.unwrap();
     assert_eq!(loaded, log.events());
     let replica = replica::Replica::from_events(session_id, loaded).unwrap();
-    assert_eq!(replica.snapshot().messages, vec!["hello"]);
+    assert_eq!(replica.snapshot().messages(), ["hello"]);
     assert_eq!(replica.events(), log.events());
 }
 
@@ -69,8 +66,9 @@ async fn migrations_upgrade_and_are_idempotent() {
         .unwrap();
     apply_first_migration(&pool).await;
 
-    let store = SqliteReplicaStore::from_pool(pool.clone());
-    store.migrate().await.unwrap();
+    let store = SqliteReplicaStore::from_test_pool(pool.clone())
+        .await
+        .unwrap();
     store.migrate().await.unwrap();
 
     let versions: Vec<i64> =
@@ -78,7 +76,7 @@ async fn migrations_upgrade_and_are_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, vec![1, 2]);
+    assert_eq!(versions, vec![1, 2, 3]);
     let index_count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'replica_events_occurred_at'",
@@ -95,7 +93,7 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
         .await
         .unwrap();
     let foreign_keys: i64 = sqlx::query_scalar!("PRAGMA foreign_keys")
-        .fetch_one(store.pool())
+        .fetch_one(store.pool_for_test())
         .await
         .unwrap()
         .unwrap();
@@ -104,16 +102,19 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
     let event_schema: String = sqlx::query_scalar!(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'replica_events'"
     )
-    .fetch_one(store.pool())
+    .fetch_one(store.pool_for_test())
     .await
     .unwrap()
     .unwrap();
     assert!(!event_schema.contains("session_id"));
+    assert!(event_schema.contains("length(event_id) = 16"));
+    assert!(event_schema.contains("occurred_nanos BETWEEN 0 AND 999999999"));
+    assert!(event_schema.contains("length(event_hash) = 32"));
 
-    let session_id = Id::new_v4();
+    let session_id = SessionId::new();
     let mut log = EventLog::new(session_id);
     log.append(
-        Id::new_v4(),
+        EventId::new(),
         Timestamp::from_unix_timestamp(1).unwrap(),
         EventPayload::SessionStarted,
     )
@@ -122,8 +123,30 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
         .append_events(session_id, log.events().to_vec())
         .await
         .unwrap();
+    let event_id = vec![0_u8; 15];
+    let event_hash = vec![0_u8; 32];
+    let kind = "Message".to_owned();
+    let body = "{}".to_owned();
+    let malformed = sqlx::query!(
+        "INSERT INTO replica_events
+                 (replica_ref, sequence, event_id, occurred_seconds, occurred_nanos,
+                  previous_hash, event_hash, kind, body)
+                 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+        99_i64,
+        event_id,
+        10_i64,
+        0_i64,
+        Option::<Vec<u8>>::None,
+        event_hash,
+        kind,
+        body,
+    )
+    .execute(store.pool_for_test())
+    .await;
+    assert!(malformed.is_err());
+    assert_eq!(store.load_events(session_id).await.unwrap().len(), 1);
     let delete = sqlx::query!("DELETE FROM replica_metadata")
-        .execute(store.pool())
+        .execute(store.pool_for_test())
         .await;
     assert!(delete.is_err());
 }
@@ -133,27 +156,18 @@ async fn rejects_invalid_batches_without_persisting_them() {
     let store = SqliteReplicaStore::connect("sqlite::memory:")
         .await
         .unwrap();
-    let session_id = Id::new_v4();
-    let invalid = LogEvent::from_storage(
+    let session_id = SessionId::new();
+    let invalid = LogEvent::new(
         session_id,
         1,
-        Id::new_v4(),
+        EventId::new(),
         Timestamp::from_unix_timestamp(1).unwrap(),
         None,
-        EventHash::ZERO,
         EventPayload::Message {
             content: "message before start".into(),
         },
-    );
-    let invalid = LogEvent::from_storage(
-        invalid.session_id(),
-        invalid.sequence(),
-        invalid.event_id(),
-        invalid.occurred_at(),
-        invalid.previous_hash(),
-        invalid.canonical_hash(),
-        invalid.payload().clone(),
-    );
+    )
+    .unwrap();
     assert!(
         store
             .append_events(session_id, vec![invalid])
@@ -165,14 +179,14 @@ async fn rejects_invalid_batches_without_persisting_them() {
     let mut valid_log = EventLog::new(session_id);
     valid_log
         .append(
-            Id::new_v4(),
+            EventId::new(),
             Timestamp::from_unix_timestamp(2).unwrap(),
             EventPayload::SessionStarted,
         )
         .unwrap();
     let completed = valid_log
         .append(
-            Id::new_v4(),
+            EventId::new(),
             Timestamp::from_unix_timestamp(3).unwrap(),
             EventPayload::SessionCompleted,
         )
@@ -182,54 +196,36 @@ async fn rejects_invalid_batches_without_persisting_them() {
         .await
         .unwrap();
 
-    let late = LogEvent::from_storage(
+    let late = LogEvent::new(
         session_id,
         3,
-        Id::new_v4(),
+        EventId::new(),
         Timestamp::from_unix_timestamp(4).unwrap(),
         Some(completed.hash()),
-        EventHash::ZERO,
         EventPayload::Message {
             content: "after completion".into(),
         },
-    );
-    let late = LogEvent::from_storage(
-        late.session_id(),
-        late.sequence(),
-        late.event_id(),
-        late.occurred_at(),
-        late.previous_hash(),
-        late.canonical_hash(),
-        late.payload().clone(),
-    );
+    )
+    .unwrap();
     assert!(store.append_events(session_id, vec![late]).await.is_err());
 
-    let gap = LogEvent::from_storage(
+    let gap = LogEvent::new(
         session_id,
         4,
-        Id::new_v4(),
+        EventId::new(),
         Timestamp::from_unix_timestamp(5).unwrap(),
         Some(completed.hash()),
-        EventHash::ZERO,
         EventPayload::Message {
             content: "sequence gap".into(),
         },
-    );
-    let gap = LogEvent::from_storage(
-        gap.session_id(),
-        gap.sequence(),
-        gap.event_id(),
-        gap.occurred_at(),
-        gap.previous_hash(),
-        gap.canonical_hash(),
-        gap.payload().clone(),
-    );
+    )
+    .unwrap();
     assert!(store.append_events(session_id, vec![gap]).await.is_err());
 
     let corrupt = LogEvent::from_storage(
         session_id,
         3,
-        Id::new_v4(),
+        EventId::new(),
         Timestamp::from_unix_timestamp(4).unwrap(),
         Some(completed.hash()),
         EventHash::ZERO,
@@ -237,12 +233,15 @@ async fn rejects_invalid_batches_without_persisting_them() {
             content: "invalid hash".into(),
         },
     );
-    assert!(
-        store
-            .append_events(session_id, vec![corrupt])
-            .await
-            .is_err()
-    );
+    assert!(corrupt.is_err());
     assert_eq!(store.load_events(session_id).await.unwrap().len(), 2);
-    assert!(store.load_events(Id::new_v4()).await.is_err());
+    assert!(store.load_events(SessionId::new()).await.is_err());
+}
+
+#[test]
+fn store_is_debug_send_and_sync() {
+    fn assert_contract<T: std::fmt::Debug + Send + Sync>() {}
+
+    assert_contract::<SqliteReplicaStore>();
+    assert_contract::<crate::Error>();
 }

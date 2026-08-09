@@ -1,42 +1,59 @@
 use crate::{Error, ErrorKind, EventHash, EventPayload, LogEvent};
-use id_base::Id;
+use id_base::{EventId, SessionId};
 use time_base::Timestamp;
 
-#[derive(Clone, Debug)]
+/// A session-scoped, append-only event log.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventLog {
-    pub(crate) session_id: Id,
+    pub(crate) session_id: SessionId,
     pub(crate) events: Vec<LogEvent>,
 }
 
 impl EventLog {
-    pub fn new(session_id: Id) -> Self {
+    /// Starts an empty log for a session. The log becomes valid after its
+    /// first `SessionStarted` event is appended.
+    pub fn new(session_id: SessionId) -> Self {
         Self {
             session_id,
             events: Vec::new(),
         }
     }
 
-    pub fn from_events(session_id: Id, events: Vec<LogEvent>) -> Result<Self, Error> {
+    /// Restores and validates a complete event history.
+    ///
+    /// # Errors
+    ///
+    /// Returns a semantic lifecycle, sequence, or hash error without
+    /// modifying the supplied vector.
+    pub fn from_events(session_id: SessionId, events: Vec<LogEvent>) -> Result<Self, Error> {
         let log = Self { session_id, events };
         log.validate()?;
         Ok(log)
     }
 
-    pub fn session_id(&self) -> Id {
+    /// Returns the session that owns this log.
+    pub fn session_id(&self) -> SessionId {
         self.session_id
     }
 
+    /// Borrows the validated event history in sequence order.
     pub fn events(&self) -> &[LogEvent] {
         &self.events
     }
 
+    /// Returns the last event hash, if the log has an event.
     pub fn last_hash(&self) -> Option<EventHash> {
         self.events.last().map(LogEvent::hash)
     }
 
+    /// Appends and hashes a locally-created event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a lifecycle or sequence error and leaves the log unchanged.
     pub fn append(
         &mut self,
-        event_id: Id,
+        event_id: EventId,
         occurred_at: Timestamp,
         payload: EventPayload,
     ) -> Result<LogEvent, Error> {
@@ -44,19 +61,14 @@ impl EventLog {
             .ok()
             .and_then(|length| length.checked_add(1))
             .ok_or_else(|| event_log_err!(SequenceOverflow, "event sequence overflowed"))?;
-        let event = LogEvent {
-            session_id: self.session_id,
+        let event = LogEvent::new(
+            self.session_id,
             sequence,
             event_id,
             occurred_at,
-            previous_hash: self.last_hash(),
-            hash: EventHash::ZERO,
+            self.last_hash(),
             payload,
-        };
-        let event = LogEvent {
-            hash: event.canonical_hash(),
-            ..event
-        };
+        )?;
         let mut events = self.events.clone();
         events.push(event.clone());
         Self::from_events(self.session_id, events)?;
@@ -66,6 +78,11 @@ impl EventLog {
 
     /// Appends an event received from another replica after validating the
     /// complete chain. Returns `false` when the exact event is already present.
+    /// Appends a remote event only after intrinsic and chain validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a semantic validation error and leaves the log unchanged.
     pub fn append_verified(&mut self, event: LogEvent) -> Result<bool, Error> {
         event.verify()?;
         if event.session_id() != self.session_id {
@@ -103,6 +120,11 @@ impl EventLog {
         Ok(true)
     }
 
+    /// Rechecks all sequence, lifecycle, and hash-chain invariants.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first semantic invariant failure encountered.
     pub fn validate(&self) -> Result<(), Error> {
         if self.events.is_empty() {
             return Err(event_log_err!(

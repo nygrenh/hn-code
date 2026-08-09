@@ -1,25 +1,29 @@
 #![forbid(unsafe_code)]
 
-pub use chacha20poly1305;
-pub use ed25519_dalek;
-pub use getrandom;
-pub use hkdf;
-pub use rand_core;
-pub use snow;
-pub use zeroize;
+/// The small set of Noise types used by Tau's security crates.
+///
+/// The upstream `snow` crate is intentionally not exposed wholesale. This
+/// module is an internal compatibility facade for the reviewed Noise pattern;
+/// higher-level callers should use `secure-channel` instead.
+pub mod snow {
+    pub use ::snow::{Builder, HandshakeState, TransportState};
 
-pub mod prelude {
-    pub use chacha20poly1305;
-    pub use ed25519_dalek;
-    pub use hkdf::Hkdf;
-    pub use rand_core::RngCore;
+    pub mod params {
+        pub use ::snow::params::NoiseParams;
+    }
+
+    pub mod resolvers {
+        pub use ::snow::resolvers::{CryptoResolver, DefaultResolver};
+    }
 }
 
-pub mod re_exports {
-    pub use chacha20poly1305;
-    pub use ed25519_dalek;
-    pub use hkdf;
-    pub use rand_core;
-    pub use snow;
-    pub use zeroize;
+/// The zeroization operation needed by Tau's private-key owner.
+pub mod zeroize {
+    pub use ::zeroize::Zeroize;
+}
+
+/// Curated primitives for crypto-base consumers.
+pub mod prelude {
+    pub use ::hkdf::Hkdf;
+    pub use ::rand_core::RngCore;
 }

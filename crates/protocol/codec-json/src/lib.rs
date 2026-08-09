@@ -1,3 +1,11 @@
+//! JSON codec for the version-1 Tau wire contract.
+//!
+//! JSON is the currently defined and supported protocol representation. The
+//! typed [`JsonCodec`] path enforces the bounded frame size, protocol version,
+//! and semantic frame validation. Direct Serde remains available through the
+//! shared DTOs, but its errors are format diagnostics rather than this
+//! codec's stable error categories.
+
 #![forbid(unsafe_code)]
 
 use json_base::serde_json;
@@ -11,6 +19,7 @@ error_base::define_error!(
     codec_json_err {
         FrameTooLarge,
         InvalidJson,
+        InvalidFrame,
         UnsupportedVersion,
     }
 );
@@ -56,7 +65,11 @@ impl JsonCodec {
                 format!("unsupported protocol version {}", version),
             ));
         }
-        serde_json::from_slice(bytes).map_err(json_error)
+        let frame: protocol::Frame = serde_json::from_value(value).map_err(json_error)?;
+        frame.validate().map_err(|error| {
+            codec_json_err!(InvalidFrame, "JSON frame failed protocol validation", error,)
+        })?;
+        Ok(frame)
     }
 
     /// Encodes one length-delimited JSON frame using a four-byte big-endian
@@ -72,30 +85,12 @@ impl JsonCodec {
     }
 
     pub fn decode_delimited<T: DeserializeOwned>(&self, frame: &[u8]) -> Result<T, Error> {
-        let length = frame
-            .get(..4)
-            .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no length prefix"))?;
-        let length = u32::from_be_bytes(length.try_into().expect("slice length checked")) as usize;
-        let payload = frame
-            .get(4..)
-            .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no payload"))?;
-        if payload.len() != length {
-            return Err(codec_json_err!(InvalidJson, "JSON frame length is invalid",));
-        }
+        let payload = delimited_payload(frame)?;
         self.decode(payload)
     }
 
     pub fn decode_delimited_frame(&self, frame: &[u8]) -> Result<protocol::Frame, Error> {
-        let length = frame
-            .get(..4)
-            .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no length prefix"))?;
-        let length = u32::from_be_bytes(length.try_into().expect("slice length checked")) as usize;
-        let payload = frame
-            .get(4..)
-            .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no payload"))?;
-        if payload.len() != length {
-            return Err(codec_json_err!(InvalidJson, "JSON frame length is invalid"));
-        }
+        let payload = delimited_payload(frame)?;
         self.decode_frame(payload)
     }
 
@@ -108,6 +103,22 @@ impl JsonCodec {
         }
         Ok(())
     }
+}
+
+fn delimited_payload(frame: &[u8]) -> Result<&[u8], Error> {
+    let prefix = frame
+        .get(..4)
+        .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no length prefix"))?;
+    let mut length_bytes = [0_u8; 4];
+    length_bytes.copy_from_slice(prefix);
+    let length = u32::from_be_bytes(length_bytes) as usize;
+    let payload = frame
+        .get(4..)
+        .ok_or_else(|| codec_json_err!(InvalidJson, "JSON frame has no payload"))?;
+    if payload.len() != length {
+        return Err(codec_json_err!(InvalidJson, "JSON frame length is invalid"));
+    }
+    Ok(payload)
 }
 
 fn json_error(error: serde_json::Error) -> Error {
@@ -127,7 +138,8 @@ mod tests {
     use super::*;
     use id_base::Id;
     use protocol::{
-        Command, Cursor, Frame, Message, ResumeRequest, WireEvent, WireEventPayload, WireTimestamp,
+        Command, Cursor, Frame, Message, PairingResponse, ResumeRequest, SyncResponse, WireError,
+        WireErrorCode, WireEvent, WireEventPayload, WireTimestamp,
     };
 
     #[test]
@@ -176,6 +188,57 @@ mod tests {
                 .unwrap(),
             command_frame
         );
+
+        let pairing_frame = Frame::new(Message::Pairing(PairingResponse {
+            request_id: session_id,
+            device_static_key: vec![1, 2],
+            master_static_key: vec![3, 4],
+        }));
+        assert_eq!(
+            codec
+                .decode_frame(&codec.encode(&pairing_frame).unwrap())
+                .unwrap(),
+            pairing_frame
+        );
+
+        let sync_frame = Frame::new(Message::Sync(SyncResponse {
+            session_id,
+            events: vec![event_frame_event()],
+            cursor: Cursor::beginning(),
+            complete: true,
+        }));
+        assert_eq!(
+            codec
+                .decode_frame(&codec.encode(&sync_frame).unwrap())
+                .unwrap(),
+            sync_frame
+        );
+
+        let error_frame = Frame::new(Message::Error {
+            request_id: Some(session_id),
+            error: WireError::new(WireErrorCode::InvalidRequest, "request is invalid"),
+        });
+        assert_eq!(
+            codec
+                .decode_frame(&codec.encode(&error_frame).unwrap())
+                .unwrap(),
+            error_frame
+        );
+    }
+
+    fn event_frame_event() -> WireEvent {
+        WireEvent {
+            session_id: Id::nil(),
+            sequence: 1,
+            event_id: Id::from_u128(1),
+            occurred_at: WireTimestamp {
+                seconds: 2,
+                nanoseconds: 3,
+            },
+            previous_hash: None,
+            hash: [7; 32],
+            payload: WireEventPayload::SessionStarted,
+        }
     }
 
     #[test]
@@ -184,7 +247,7 @@ mod tests {
         let error = codec
             .encode(&Frame::new(Message::Error {
                 request_id: None,
-                message: "too large".into(),
+                error: WireError::new(WireErrorCode::Internal, "response is too large"),
             }))
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::FrameTooLarge);
@@ -195,7 +258,7 @@ mod tests {
         let codec = JsonCodec::default();
         let error = codec
             .decode_frame(
-                br#"{"version":99,"message":{"Error":{"request_id":null,"message":"future"}}}"#,
+                br#"{"version":99,"message":{"Error":{"request_id":null,"error":{"code":"internal","message":"future"}}}}"#,
             )
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::UnsupportedVersion);
@@ -214,12 +277,13 @@ mod tests {
             event.payload,
             WireEventPayload::Unknown {
                 event_type: "FutureEvent".into(),
-                data: r#"{"new_field":true,"count":3}"#.into(),
+                data: r#"{"count":3,"new_field":true}"#.into(),
             }
         );
+        let reencoded = codec.encode(&Frame::new(Message::Event(event))).unwrap();
         assert_eq!(
-            codec.encode(&Frame::new(Message::Event(event))).unwrap(),
-            encoded
+            serde_json::from_slice::<serde_json::Value>(&reencoded).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(encoded).unwrap()
         );
     }
 
@@ -227,12 +291,69 @@ mod tests {
     fn current_frame_has_stable_json_vector() {
         let frame = Frame::new(Message::Error {
             request_id: None,
-            message: "ok".into(),
+            error: WireError::new(WireErrorCode::InvalidRequest, "request is invalid"),
         });
         let encoded = JsonCodec::default().encode(&frame).unwrap();
         assert_eq!(
             encoded,
-            br#"{"version":1,"message":{"Error":{"request_id":null,"message":"ok"}}}"#
+            br#"{"version":1,"message":{"Error":{"request_id":null,"error":{"code":"invalid_request","message":"request is invalid"}}}}"#
         );
+    }
+
+    #[test]
+    fn exact_limit_is_accepted_and_one_byte_over_is_rejected() {
+        let frame = Frame::new(Message::Error {
+            request_id: None,
+            error: WireError::new(WireErrorCode::Internal, "bounded"),
+        });
+        let encoded = JsonCodec::default().encode(&frame).unwrap();
+        assert_eq!(
+            JsonCodec::new(encoded.len())
+                .decode_frame(&encoded)
+                .unwrap(),
+            frame
+        );
+        assert_eq!(
+            JsonCodec::new(encoded.len() - 1)
+                .decode_frame(&encoded)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::FrameTooLarge
+        );
+    }
+
+    #[test]
+    fn rejects_truncated_and_trailing_delimited_frames_without_panicking() {
+        let frame = Frame::new(Message::Error {
+            request_id: None,
+            error: WireError::new(WireErrorCode::Internal, "bounded"),
+        });
+        let codec = JsonCodec::default();
+        let encoded = codec.encode_delimited(&frame).unwrap();
+
+        for malformed in [&encoded[..3], &encoded[..encoded.len() - 1]] {
+            let result = std::panic::catch_unwind(|| codec.decode_delimited_frame(malformed));
+            assert!(result.is_ok());
+            assert!(result.unwrap().is_err());
+        }
+        let mut trailing = encoded;
+        trailing.push(b' ');
+        assert_eq!(
+            codec.decode_delimited_frame(&trailing).unwrap_err().kind(),
+            ErrorKind::InvalidJson
+        );
+    }
+
+    #[test]
+    fn codec_validation_is_distinct_from_direct_serde_diagnostics() {
+        let invalid_timestamp = br#"{"version":1,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":1000000000},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}}}}"#;
+        let serde_error = serde_json::from_slice::<Frame>(invalid_timestamp).unwrap();
+        assert_eq!(serde_error.version, protocol::PROTOCOL_VERSION);
+
+        let codec_error = JsonCodec::default()
+            .decode_frame(invalid_timestamp)
+            .unwrap_err();
+        assert_eq!(codec_error.kind(), ErrorKind::InvalidFrame);
+        assert!(!codec_error.message().contains("ErrorKind"));
     }
 }

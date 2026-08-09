@@ -17,6 +17,8 @@ jobs:
   check:
     name: Checks and tests
     runs-on: ubuntu-latest
+    env:
+      SQLX_OFFLINE: "1"
 
     steps:
       - uses: actions/checkout@v4
@@ -37,5 +39,20 @@ jobs:
       - name: Flake check
         run: nix flake check --print-build-logs
 
+      - name: Format check
+        run: nix develop --command cargo fmt --all -- --check
+
+      - name: Cargo check
+        run: nix develop --command cargo check --workspace --all-targets
+
       - name: Test
-        run: nix develop --command cargo nextest run --all-features
+        run: nix develop --command cargo test --workspace --all-targets
+
+      - name: Doctests
+        run: nix develop --command cargo test --workspace --doc --all-features
+
+      - name: Strict Clippy
+        run: nix develop --command cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Tau conventions
+        run: nix develop --command hk run tau-conventions --all --check

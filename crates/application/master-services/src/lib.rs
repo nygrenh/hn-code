@@ -1,8 +1,17 @@
+//! Application services for session lifecycle commands.
+//!
+//! [`MasterService`] owns an `Arc`-backed open repository port. The service
+//! itself is cloneable without requiring the repository implementation to be
+//! cloneable. Domain identifiers and command identities are semantic
+//! newtypes; protocol/storage adapters perform explicit raw conversions.
 #![forbid(unsafe_code)]
 
 use event_log::EventPayload;
-use id_base::Id;
-use session::{EventInput, IdempotencyKey, Session, SessionId, SessionRepository, SessionSnapshot};
+use id_base::{ProjectId, RequestId};
+use session::{
+    CommandIdentity, EventInput, IdempotencyKey, Session, SessionId, SessionRepository,
+    SessionSnapshot,
+};
 use time_base::Timestamp;
 
 error_base::define_error!(
@@ -14,18 +23,37 @@ error_base::define_error!(
     }
 );
 
-#[derive(Clone)]
+/// A cloneable application service over an open session repository.
 pub struct MasterService<R> {
     repository: std::sync::Arc<R>,
 }
 
+impl<R> Clone for MasterService<R> {
+    fn clone(&self) -> Self {
+        Self {
+            repository: std::sync::Arc::clone(&self.repository),
+        }
+    }
+}
+
+impl<R> std::fmt::Debug for MasterService<R> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MasterService")
+            .field("repository", &"shared")
+            .finish()
+    }
+}
+
 impl<R> MasterService<R> {
+    /// Wraps an open repository implementation in shared service state.
     pub fn new(repository: R) -> Self {
         Self {
             repository: std::sync::Arc::new(repository),
         }
     }
 
+    /// Wraps an already shared repository implementation.
     pub fn from_shared(repository: std::sync::Arc<R>) -> Self {
         Self { repository }
     }
@@ -35,10 +63,15 @@ impl<R> MasterService<R>
 where
     R: SessionRepository,
 {
+    /// Creates and persists a new session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-request or source-preserving repository error.
     pub async fn start_session(
         &self,
         session_id: SessionId,
-        project_id: Id,
+        project_id: ProjectId,
         created_at: Timestamp,
     ) -> Result<SessionSnapshot, Error> {
         let session = Session::new(session_id, project_id, created_at).map_err(invalid_request)?;
@@ -50,6 +83,12 @@ where
         Ok(snapshot)
     }
 
+    /// Loads a session projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-request error when absent, or the repository's
+    /// source-preserving error.
     pub async fn session(&self, session_id: SessionId) -> Result<SessionSnapshot, Error> {
         let session = self
             .repository
@@ -60,6 +99,7 @@ where
         Ok(session.snapshot())
     }
 
+    /// Appends a message and returns the new projection.
     pub async fn append_message(
         &self,
         session_id: SessionId,
@@ -78,6 +118,7 @@ where
         .await
     }
 
+    /// Appends a message and returns the resulting domain event.
     pub async fn append_message_event(
         &self,
         session_id: SessionId,
@@ -99,8 +140,8 @@ where
     pub async fn append_message_command(
         &self,
         session_id: SessionId,
-        request_id: Id,
-        command_identity: [u8; 32],
+        request_id: RequestId,
+        command_identity: CommandIdentity,
         occurred_at: Timestamp,
         content: impl Into<String>,
     ) -> Result<CommandOutcome, Error> {
@@ -117,6 +158,7 @@ where
         .await
     }
 
+    /// Appends a checkpoint and returns the new projection.
     pub async fn create_checkpoint(
         &self,
         session_id: SessionId,
@@ -135,6 +177,7 @@ where
         .await
     }
 
+    /// Appends a checkpoint and returns the resulting domain event.
     pub async fn create_checkpoint_event(
         &self,
         session_id: SessionId,
@@ -156,8 +199,8 @@ where
     pub async fn create_checkpoint_command(
         &self,
         session_id: SessionId,
-        request_id: Id,
-        command_identity: [u8; 32],
+        request_id: RequestId,
+        command_identity: CommandIdentity,
         occurred_at: Timestamp,
         label: impl Into<String>,
     ) -> Result<CommandOutcome, Error> {
@@ -174,6 +217,7 @@ where
         .await
     }
 
+    /// Completes a session and returns the new projection.
     pub async fn complete_session(
         &self,
         session_id: SessionId,
@@ -186,6 +230,7 @@ where
         .await
     }
 
+    /// Completes a session and returns the resulting domain event.
     pub async fn complete_session_event(
         &self,
         session_id: SessionId,
@@ -201,8 +246,8 @@ where
     pub async fn complete_session_command(
         &self,
         session_id: SessionId,
-        request_id: Id,
-        command_identity: [u8; 32],
+        request_id: RequestId,
+        command_identity: CommandIdentity,
         occurred_at: Timestamp,
     ) -> Result<CommandOutcome, Error> {
         self.append_idempotent(
@@ -264,17 +309,34 @@ where
             .append_idempotent(session_id, key, input)
             .await
             .map_err(repository_error)?;
-        Ok(CommandOutcome {
-            event: result.event,
-            replayed: result.replayed,
-        })
+        Ok(CommandOutcome::new(
+            result.event().clone(),
+            result.replayed(),
+        ))
     }
 }
 
+/// The event and replay status returned by an idempotent command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandOutcome {
-    pub event: event_log::LogEvent,
-    pub replayed: bool,
+    event: event_log::LogEvent,
+    replayed: bool,
+}
+
+impl CommandOutcome {
+    fn new(event: event_log::LogEvent, replayed: bool) -> Self {
+        Self { event, replayed }
+    }
+
+    /// Returns the event associated with the command.
+    pub fn event(&self) -> &event_log::LogEvent {
+        &self.event
+    }
+
+    /// Reports whether this command replayed an existing result.
+    pub const fn replayed(&self) -> bool {
+        self.replayed
+    }
 }
 
 fn invalid_request(error: session::Error) -> Error {
@@ -300,12 +362,12 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    type StoredIdempotencyKey = (SessionId, Id);
+    type StoredIdempotencyKey = (SessionId, RequestId);
 
     #[derive(Default)]
     struct MemoryRepository {
         session: Mutex<Option<Session>>,
-        idempotency: Mutex<HashMap<StoredIdempotencyKey, ([u8; 32], u64)>>,
+        idempotency: Mutex<HashMap<StoredIdempotencyKey, (CommandIdentity, u64)>>,
     }
 
     impl SessionRepository for MemoryRepository {
@@ -342,9 +404,7 @@ mod tests {
                 let session = stored.as_mut().ok_or_else(|| {
                     std::io::Error::new(std::io::ErrorKind::NotFound, "session missing")
                 })?;
-                session
-                    .append(input)
-                    .map_err(|error| std::io::Error::other(error.to_string()))?;
+                session.append(input).map_err(std::io::Error::other)?;
                 Ok(session.clone())
             })
         }
@@ -361,8 +421,9 @@ mod tests {
                     std::io::Error::new(std::io::ErrorKind::NotFound, "session missing")
                 })?;
                 let mut idempotency = self.idempotency.lock().unwrap();
-                if let Some((identity, sequence)) = idempotency.get(&(session_id, key.request_id)) {
-                    if *identity != key.command_identity {
+                if let Some((identity, sequence)) = idempotency.get(&(session_id, key.request_id()))
+                {
+                    if *identity != key.command_identity() {
                         return Err(std::io::Error::new(
                             std::io::ErrorKind::AlreadyExists,
                             "request ID was reused for a different command",
@@ -374,29 +435,19 @@ mod tests {
                         .find(|event| event.sequence() == *sequence)
                         .cloned()
                         .ok_or_else(|| std::io::Error::other("idempotency event missing"))?;
-                    return Ok(session::AppendResult {
-                        session: session.clone(),
-                        event,
-                        replayed: true,
-                    });
+                    return Ok(session::AppendResult::new(session.clone(), event, true));
                 }
                 let before = session.events().len();
-                session
-                    .append(input)
-                    .map_err(|error| std::io::Error::other(error.to_string()))?;
+                session.append(input).map_err(std::io::Error::other)?;
                 let event = session.events().last().cloned().unwrap();
                 if event.sequence() != (before as u64) + 1 {
                     return Err(std::io::Error::other("unexpected event sequence"));
                 }
                 idempotency.insert(
-                    (session_id, key.request_id),
-                    (key.command_identity, event.sequence()),
+                    (session_id, key.request_id()),
+                    (key.command_identity(), event.sequence()),
                 );
-                Ok(session::AppendResult {
-                    session: session.clone(),
-                    event,
-                    replayed: false,
-                })
+                Ok(session::AppendResult::new(session.clone(), event, false))
             })
         }
     }
@@ -404,16 +455,16 @@ mod tests {
     #[runtime_base::tokio::test]
     async fn orchestrates_session_creation_and_events_through_port() {
         let service = MasterService::new(MemoryRepository::default());
-        let session_id = Id::new_v4();
+        let session_id = SessionId::new();
         let snapshot = service
             .start_session(
                 session_id,
-                Id::new_v4(),
+                ProjectId::new(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(snapshot.event_count, 1);
+        assert_eq!(snapshot.event_count(), 1);
 
         let snapshot = service
             .append_message(
@@ -423,7 +474,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(snapshot.event_count, 2);
+        assert_eq!(snapshot.event_count(), 2);
         let snapshot = service
             .create_checkpoint(
                 session_id,
@@ -433,8 +484,8 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(snapshot.event_count, 3);
-        assert_eq!(snapshot.messages, vec!["hello"]);
-        assert_eq!(snapshot.checkpoints[0].label, "safe");
+        assert_eq!(snapshot.event_count(), 3);
+        assert_eq!(snapshot.messages(), ["hello"]);
+        assert_eq!(snapshot.checkpoints()[0].label(), "safe");
     }
 }

@@ -22,6 +22,12 @@ session = { workspace = true }
 secure-channel = { workspace = true }
 process-base = { workspace = true }
 runtime-base = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
 transport-server = { workspace = true }
 time-base = { workspace = true }
 

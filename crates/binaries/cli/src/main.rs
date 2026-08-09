@@ -2,7 +2,7 @@
 
 use client_core::Client;
 use codec_json::JsonCodec;
-use id_base::Id;
+use id_base::{RequestId, SessionId, Uuid};
 use key_store::{DeviceCredential, FileKeyStore, KeyStore};
 use protocol::Message;
 use replica_sqlite::SqliteReplicaStore;
@@ -27,7 +27,8 @@ error_base::define_error!(
 async fn run() -> Result<(), Error> {
     let session_id = std::env::var("TAU_SESSION_ID")
         .map_err(|error| cli_err!(Startup, "TAU_SESSION_ID is required", error,))?
-        .parse::<Id>()
+        .parse::<Uuid>()
+        .map(SessionId::from_uuid)
         .map_err(|error| cli_err!(Startup, "TAU_SESSION_ID is not a UUID", error,))?;
     let database_url =
         std::env::var("TAU_REPLICA_DATABASE").unwrap_or_else(|_| "sqlite::memory:".to_owned());
@@ -70,13 +71,25 @@ async fn run() -> Result<(), Error> {
     let mut transport = ClientTransport::connect(&master_url)
         .await
         .map_err(|error| cli_err!(Transport, "failed to connect to the master", error,))?;
-    let client_config = ClientConfig {
-        static_key: identity,
-        expected_server_static_key: credential
-            .as_ref()
-            .map(|credential| credential.master_static_key().to_vec()),
-        prologue: Vec::new(),
-        authenticator: None,
+    let client_config = ClientConfig::new(identity).map_err(|error| {
+        cli_err!(
+            SecureChannel,
+            "failed to initialize client configuration",
+            error,
+        )
+    })?;
+    let client_config = if let Some(credential) = &credential {
+        client_config
+            .expected_server_static_key(credential.master_static_key().to_vec())
+            .map_err(|error| {
+                cli_err!(
+                    SecureChannel,
+                    "failed to initialize client configuration",
+                    error,
+                )
+            })?
+    } else {
+        client_config
     };
     let mut handshake = ClientHandshake::new(client_config.clone())
         .map_err(|error| cli_err!(SecureChannel, "failed to initialize secure channel", error,))?;
@@ -110,7 +123,7 @@ async fn run() -> Result<(), Error> {
     let codec = JsonCodec::default();
 
     if let Some(pairing_code) = pairing_code {
-        let request_id = Id::new_v4();
+        let request_id = RequestId::new();
         let pair = client.pair_frame(request_id, pairing_code);
         send_frame(&mut transport, &mut channel, &codec, &pair).await?;
         let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
@@ -120,8 +133,8 @@ async fn run() -> Result<(), Error> {
                 "master did not return a pairing response"
             ));
         };
-        if response.request_id != request_id
-            || response.device_static_key != client_config.static_key.public_key()
+        if RequestId::from(response.request_id) != request_id
+            || response.device_static_key != client_config.static_key().public_key()
             || response.master_static_key != channel.peer_identity().as_bytes()
         {
             return Err(cli_err!(
@@ -138,7 +151,7 @@ async fn run() -> Result<(), Error> {
             .map_err(|error| cli_err!(KeyStore, "failed to persist device credential", error,))?;
     }
 
-    let resume = client.resume_frame(Id::new_v4());
+    let resume = client.resume_frame(RequestId::new());
     send_frame(&mut transport, &mut channel, &codec, &resume).await?;
     let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
     if let protocol::Message::Sync(response) = frame.message {
@@ -151,7 +164,7 @@ async fn run() -> Result<(), Error> {
     }
 
     if let Ok(content) = std::env::var("TAU_MESSAGE") {
-        let command = client.append_message_command(Id::new_v4(), content);
+        let command = client.append_message_command(RequestId::new(), content);
         send_frame(&mut transport, &mut channel, &codec, &command).await?;
         let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
         if let protocol::Message::Event(event) = frame.message {
@@ -170,7 +183,7 @@ async fn run() -> Result<(), Error> {
     println!(
         "connected to master for session {} ({} events)",
         client.session_id(),
-        client.snapshot().event_count
+        client.snapshot().event_count()
     );
     transport
         .close()

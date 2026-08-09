@@ -8,8 +8,5 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-base = { workspace = true }
-runtime-base = { workspace = true, features = ["rt", "net"] }
 bytes = { workspace = true }
-tokio-tungstenite = { workspace = true, features = ["connect", "handshake"] }
-futures-util = { workspace = true }
+error-base = { workspace = true }

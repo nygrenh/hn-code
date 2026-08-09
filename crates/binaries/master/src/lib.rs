@@ -1,14 +1,19 @@
 #![forbid(unsafe_code)]
 
 use std::{
+    future::Future,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use codec_json::JsonCodec;
+use id_base::{CommandIdentity, RequestId, SessionId};
 use key_store::{FileKeyStore, KeyStore};
 use master_services::MasterService;
-use protocol::{Command, Cursor, Frame, Message, PairingResponse, ResumeRequest, SyncResponse};
+use protocol::{
+    Command, Cursor, Frame, Message, PairingResponse, ResumeRequest, SyncResponse, WireError,
+    WireErrorCode,
+};
 use replica::to_wire_event;
 use secure_channel::{PeerIdentity, ServerConfig, ServerHandshake, re_exports::NoiseKeyPair};
 use session::SessionRepository;
@@ -27,9 +32,93 @@ error_base::define_error!(
         Protocol,
         SecureChannel,
         KeyStore,
-        Pairing
+        Pairing,
+        Lifecycle
     }
 );
+
+/// Default maximum number of simultaneously handled client connections.
+pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
+
+const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Resource and deadline limits for a [`MasterEndpoint`].
+///
+/// The connection limit applies to handshakes and active handlers together:
+/// an accepted connection owns one permit until its supervised task exits.
+/// Shutdown first stops accepting, then asks handlers to close and waits for
+/// them for `shutdown_timeout`. Remaining handlers are aborted when that
+/// deadline expires.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MasterConfig {
+    max_connections: usize,
+    io_timeout: Duration,
+    shutdown_timeout: Duration,
+}
+
+impl MasterConfig {
+    /// Creates a configuration with the default finite I/O and drain limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Lifecycle`] when `max_connections` is zero.
+    pub fn new(max_connections: usize) -> Result<Self, Error> {
+        if max_connections == 0 {
+            return Err(master_err!(
+                Lifecycle,
+                "master connection limit must be positive"
+            ));
+        }
+        Ok(Self {
+            max_connections,
+            io_timeout: DEFAULT_IO_TIMEOUT,
+            shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
+        })
+    }
+
+    /// Sets the finite per-operation transport deadline.
+    pub fn with_io_timeout(mut self, timeout: Duration) -> Result<Self, Error> {
+        if timeout.is_zero() {
+            return Err(master_err!(
+                Lifecycle,
+                "master I/O timeout must be positive"
+            ));
+        }
+        self.io_timeout = timeout;
+        Ok(self)
+    }
+
+    /// Sets the finite shutdown drain deadline.
+    pub fn with_shutdown_timeout(mut self, timeout: Duration) -> Result<Self, Error> {
+        if timeout.is_zero() {
+            return Err(master_err!(
+                Lifecycle,
+                "master shutdown timeout must be positive"
+            ));
+        }
+        self.shutdown_timeout = timeout;
+        Ok(self)
+    }
+
+    pub const fn max_connections(self) -> usize {
+        self.max_connections
+    }
+
+    pub const fn io_timeout(self) -> Duration {
+        self.io_timeout
+    }
+
+    pub const fn shutdown_timeout(self) -> Duration {
+        self.shutdown_timeout
+    }
+}
+
+impl Default for MasterConfig {
+    fn default() -> Self {
+        Self::new(DEFAULT_MAX_CONNECTIONS).expect("the default master limit is positive")
+    }
+}
 
 pub async fn open_master(
     database_url: &str,
@@ -67,6 +156,7 @@ pub struct MasterEndpoint<R> {
     service: MasterService<R>,
     codec: JsonCodec,
     security: Arc<SecurityState>,
+    config: MasterConfig,
 }
 
 impl<R> MasterEndpoint<R> {
@@ -75,6 +165,7 @@ impl<R> MasterEndpoint<R> {
             service,
             codec: JsonCodec::default(),
             security: Arc::new(SecurityState::development()),
+            config: MasterConfig::default(),
         }
     }
 
@@ -83,7 +174,19 @@ impl<R> MasterEndpoint<R> {
             service,
             codec: JsonCodec::default(),
             security: Arc::new(SecurityState::with_identity(identity)),
+            config: MasterConfig::default(),
         }
+    }
+
+    /// Applies resource and deadline limits to this endpoint.
+    pub fn with_config(mut self, config: MasterConfig) -> Self {
+        self.config = config;
+        self
+    }
+
+    /// Returns the limits used by newly accepted connections.
+    pub const fn config(&self) -> MasterConfig {
+        self.config
     }
 
     pub fn with_key_store(
@@ -109,6 +212,7 @@ impl<R> MasterEndpoint<R> {
                 trusted_peers,
                 pairing,
             )),
+            config: MasterConfig::default(),
         })
     }
 }
@@ -117,27 +221,105 @@ impl<R> MasterEndpoint<R>
 where
     R: SessionRepository + Clone + Send + Sync + 'static,
 {
+    /// Serves clients until the returned future is cancelled.
+    ///
+    /// Connection handlers are bounded and supervised. Dropping this future
+    /// cancels the accept loop and its task registry; use
+    /// [`Self::serve_with_shutdown`] when callers need graceful close and
+    /// drain semantics.
+    ///
+    /// Per-connection requests are handled sequentially. Commands arriving on
+    /// different connections are ordered by the repository's acquisition
+    /// order. A handler failure is returned after all other handlers have been
+    /// given the configured drain deadline.
     pub async fn serve(self, server: ServerTransport) -> Result<(), Error> {
-        loop {
-            let connection = server.accept().await.map_err(|error| {
-                master_err!(Transport, "master failed to accept a client", error,)
-            })?;
-            let endpoint = self.clone();
-            runtime_base::tokio::spawn(async move {
-                let _ = endpoint.serve_connection(connection).await;
-            });
-        }
+        self.serve_with_shutdown(server, std::future::pending::<()>())
+            .await
     }
 
+    /// Serves clients until `shutdown` resolves, then closes and joins active
+    /// handlers within the configured shutdown deadline.
+    ///
+    /// Cancellation of `shutdown` is observed between transport operations and
+    /// while a request is being handled. A request may therefore be dropped
+    /// before its service operation commits; callers must use the service's
+    /// idempotent request identity when retrying an uncertain command.
+    ///
+    /// # Errors
+    ///
+    /// Returns accept, handler, join, or drain errors. A clean peer close and
+    /// a clean shutdown are successful outcomes.
+    pub async fn serve_with_shutdown<F>(
+        self,
+        server: ServerTransport,
+        shutdown: F,
+    ) -> Result<(), Error>
+    where
+        F: Future<Output = ()> + Send,
+    {
+        let config = self.config;
+        let permits = Arc::new(::tokio::sync::Semaphore::new(config.max_connections));
+        let (shutdown_sender, shutdown_receiver) = ::tokio::sync::watch::channel(false);
+        let mut handlers = ::tokio::task::JoinSet::new();
+        let mut shutdown = std::pin::pin!(shutdown);
+        let mut first_error = None;
+        let mut accepting = true;
+
+        while accepting {
+            ::tokio::select! {
+                biased;
+                _ = &mut shutdown => {
+                    accepting = false;
+                }
+                joined = handlers.join_next(), if !handlers.is_empty() => {
+                    if let Some(result) = joined
+                        && let Err(error) = supervised_handler_result(result)
+                    {
+                        first_error = Some(error);
+                        accepting = false;
+                    }
+                }
+                accepted = server.accept_until(operation_deadline(config.io_timeout)),
+                    if permits.available_permits() > 0 => {
+                    let connection = accepted.map_err(|error| {
+                        master_err!(Transport, "master failed to accept a client", error,)
+                    })?;
+                    let permit = permits.clone().try_acquire_owned().map_err(|_| {
+                        master_err!(Lifecycle, "master connection capacity changed during accept")
+                    })?;
+                    let endpoint = self.clone();
+                    let handler_shutdown = shutdown_receiver.clone();
+                    handlers.spawn(async move {
+                        let _permit = permit;
+                        endpoint
+                            .serve_connection(connection, handler_shutdown)
+                            .await
+                    });
+                }
+            }
+        }
+
+        let _ = shutdown_sender.send(true);
+        server.shutdown();
+        let drain_error = drain_handlers(&mut handlers, config.shutdown_timeout).await;
+        first_error.or(drain_error).map_or(Ok(()), Err)
+    }
+
+    /// Accepts and serves one client with the default lifecycle limits.
     pub async fn serve_once(self, server: ServerTransport) -> Result<(), Error> {
         let connection = server
             .accept()
             .await
             .map_err(|error| master_err!(Transport, "master failed to accept a client", error,))?;
-        self.serve_connection(connection).await
+        let (_shutdown_sender, shutdown_receiver) = ::tokio::sync::watch::channel(false);
+        self.serve_connection(connection, shutdown_receiver).await
     }
 
-    async fn serve_connection(&self, mut connection: ServerConnection) -> Result<(), Error> {
+    async fn serve_connection(
+        &self,
+        mut connection: ServerConnection,
+        mut shutdown: ::tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), Error> {
         let config = self.security.server_config.clone();
         let mut handshake = ServerHandshake::new(config).map_err(|error| {
             master_err!(SecureChannel, "failed to initialize secure channel", error,)
@@ -182,11 +364,16 @@ where
             )
         })?;
 
-        while let Some(bytes) = connection
-            .recv()
-            .await
-            .map_err(|error| master_err!(Transport, "master failed to receive a frame", error,))?
-        {
+        loop {
+            let bytes = ::tokio::select! {
+                result = connection.recv() => result.map_err(|error| {
+                    master_err!(Transport, "master failed to receive a frame", error,)
+                })?,
+                _ = shutdown.changed() => break,
+            };
+            let Some(bytes) = bytes else {
+                break;
+            };
             let plaintext = channel.decrypt(&bytes).map_err(|error| {
                 master_err!(
                     SecureChannel,
@@ -198,12 +385,15 @@ where
                 .codec
                 .decode_frame(&plaintext)
                 .map_err(|error| master_err!(Codec, "master received invalid JSON", error,))?;
-            let response = self.handle(frame, channel.peer_identity()).await;
+            let response = ::tokio::select! {
+                response = self.handle(frame, channel.peer_identity()) => response,
+                _ = shutdown.changed() => break,
+            };
             let response = match response {
                 Ok(response) => response,
                 Err(error) => Frame::new(Message::Error {
                     request_id: None,
-                    message: error.to_string(),
+                    error: WireError::new(WireErrorCode::Internal, error.to_string()),
                 }),
             };
             let plaintext = self
@@ -241,7 +431,9 @@ where
 
     async fn handle_command(&self, command: Command, peer: &PeerIdentity) -> Result<Frame, Error> {
         match command {
-            Command::Pair { request_id, code } => self.handle_pair(request_id, code, peer),
+            Command::Pair { request_id, code } => {
+                self.handle_pair(RequestId::from_uuid(request_id), code, peer)
+            }
             Command::AppendMessage {
                 request_id,
                 session_id,
@@ -251,14 +443,16 @@ where
                 let outcome = self
                     .service
                     .append_message_command(
-                        session_id,
-                        request_id,
-                        Command::AppendMessage {
-                            request_id,
-                            session_id,
-                            content: content.clone(),
-                        }
-                        .identity(),
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
+                        CommandIdentity::from_bytes(
+                            Command::AppendMessage {
+                                request_id,
+                                session_id,
+                                content: content.clone(),
+                            }
+                            .identity(),
+                        ),
                         Timestamp::now_utc(),
                         content,
                     )
@@ -266,7 +460,7 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not append a message", error,)
                     })?;
-                Ok(Frame::new(Message::Event(to_wire_event(&outcome.event))))
+                Ok(Frame::new(Message::Event(to_wire_event(outcome.event()))))
             }
             Command::CreateCheckpoint {
                 request_id,
@@ -277,14 +471,16 @@ where
                 let outcome = self
                     .service
                     .create_checkpoint_command(
-                        session_id,
-                        request_id,
-                        Command::CreateCheckpoint {
-                            request_id,
-                            session_id,
-                            label: label.clone(),
-                        }
-                        .identity(),
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
+                        CommandIdentity::from_bytes(
+                            Command::CreateCheckpoint {
+                                request_id,
+                                session_id,
+                                label: label.clone(),
+                            }
+                            .identity(),
+                        ),
                         Timestamp::now_utc(),
                         label,
                     )
@@ -292,7 +488,7 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not create a checkpoint", error,)
                     })?;
-                Ok(Frame::new(Message::Event(to_wire_event(&outcome.event))))
+                Ok(Frame::new(Message::Event(to_wire_event(outcome.event()))))
             }
             Command::CompleteSession {
                 request_id,
@@ -302,20 +498,22 @@ where
                 let outcome = self
                     .service
                     .complete_session_command(
-                        session_id,
-                        request_id,
-                        Command::CompleteSession {
-                            request_id,
-                            session_id,
-                        }
-                        .identity(),
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
+                        CommandIdentity::from_bytes(
+                            Command::CompleteSession {
+                                request_id,
+                                session_id,
+                            }
+                            .identity(),
+                        ),
                         Timestamp::now_utc(),
                     )
                     .await
                     .map_err(|error| {
                         master_err!(Service, "master could not complete a session", error,)
                     })?;
-                Ok(Frame::new(Message::Event(to_wire_event(&outcome.event))))
+                Ok(Frame::new(Message::Event(to_wire_event(outcome.event()))))
             }
             Command::Resume(request) => {
                 self.security.require_trusted(peer)?;
@@ -326,7 +524,7 @@ where
 
     fn handle_pair(
         &self,
-        request_id: id_base::Id,
+        request_id: RequestId,
         code: String,
         peer: &PeerIdentity,
     ) -> Result<Frame, Error> {
@@ -347,7 +545,7 @@ where
     async fn handle_resume(&self, request: ResumeRequest) -> Result<Frame, Error> {
         let events = self
             .service
-            .events(request.session_id)
+            .events(SessionId::from_uuid(request.session_id))
             .await
             .map_err(
                 |error| master_err!(Service, "master could not load session events", error,),
@@ -413,6 +611,71 @@ fn validate_resume_cursor(events: &[event_log::LogEvent], cursor: Cursor) -> Res
     Ok(())
 }
 
+fn operation_deadline(timeout: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(timeout).unwrap_or(now)
+}
+
+fn supervised_handler_result(
+    result: Result<Result<(), Error>, ::tokio::task::JoinError>,
+) -> Result<(), Error> {
+    match result {
+        Ok(result) => result,
+        Err(error) => Err(master_err!(
+            Lifecycle,
+            "master connection handler task failed",
+            error,
+        )),
+    }
+}
+
+async fn drain_handlers(
+    handlers: &mut ::tokio::task::JoinSet<Result<(), Error>>,
+    shutdown_timeout: Duration,
+) -> Option<Error> {
+    let mut first_error = None;
+    let drain = async {
+        while let Some(result) = handlers.join_next().await {
+            if let Err(error) = supervised_handler_result(result)
+                && first_error.is_none()
+            {
+                first_error = Some(error);
+            }
+        }
+    };
+
+    if ::tokio::time::timeout(shutdown_timeout, drain)
+        .await
+        .is_err()
+    {
+        handlers.abort_all();
+        while let Some(result) = handlers.join_next().await {
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+                Err(error) if !error.is_cancelled() => {
+                    if first_error.is_none() {
+                        first_error = Some(master_err!(
+                            Lifecycle,
+                            "master connection handler task failed",
+                            error,
+                        ));
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        return first_error
+            .or_else(|| Some(master_err!(Lifecycle, "master handler shutdown timed out")));
+    }
+
+    first_error
+}
+
 pub fn startup_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
     master_err!(Startup, "failed to start or initialize the master", error)
 }
@@ -440,7 +703,9 @@ impl PairingCode {
         Ok(Self {
             state: Arc::new(Mutex::new(PairingCodeState {
                 code,
-                expires_at: Instant::now() + lifetime,
+                expires_at: Instant::now()
+                    .checked_add(lifetime)
+                    .ok_or_else(|| master_err!(Pairing, "pairing code lifetime is too large"))?,
                 consumed: false,
             })),
         })
@@ -491,12 +756,8 @@ impl SecurityState {
 
     fn with_identity(identity: NoiseKeyPair) -> Self {
         Self {
-            server_config: ServerConfig {
-                static_key: identity,
-                expected_client_static_key: None,
-                prologue: Vec::new(),
-                authenticator: None,
-            },
+            server_config: ServerConfig::new(identity)
+                .expect("master identity must be a valid Noise keypair"),
             key_store: None,
             alias: None,
             trusted_peers: Mutex::new(Vec::new()),
@@ -513,12 +774,8 @@ impl SecurityState {
         pairing: Option<PairingCode>,
     ) -> Self {
         Self {
-            server_config: ServerConfig {
-                static_key: identity,
-                expected_client_static_key: None,
-                prologue: Vec::new(),
-                authenticator: None,
-            },
+            server_config: ServerConfig::new(identity)
+                .expect("master identity must be a valid Noise keypair"),
             key_store: Some(key_store),
             alias: Some(alias),
             trusted_peers: Mutex::new(trusted_peers),
@@ -563,11 +820,11 @@ impl SecurityState {
         Ok(())
     }
 
-    fn pairing_response(&self, request_id: id_base::Id, peer: &PeerIdentity) -> Frame {
+    fn pairing_response(&self, request_id: RequestId, peer: &PeerIdentity) -> Frame {
         Frame::new(Message::Pairing(PairingResponse {
-            request_id,
+            request_id: request_id.into_uuid(),
             device_static_key: peer.as_bytes().to_vec(),
-            master_static_key: self.server_config.static_key.public_key().to_vec(),
+            master_static_key: self.server_config.static_key().public_key().to_vec(),
         }))
     }
 }
@@ -586,18 +843,17 @@ pub mod re_exports {
 mod tests {
     use super::*;
     use domain::ProjectId;
-    use id_base::Id;
+    use id_base::{EventId, RequestId, SessionId};
     use replica_sqlite::SqliteReplicaStore;
-    use runtime_base::tokio;
     use secure_channel::{ClientConfig, ClientHandshake};
     use transport_client::ClientTransport;
 
     #[test]
     fn rejects_resume_cursors_that_do_not_match_the_log() {
-        let session_id = Id::new_v4();
+        let session_id = SessionId::new();
         let mut log = event_log::EventLog::new(session_id);
         log.append(
-            Id::new_v4(),
+            EventId::new(),
             Timestamp::from_unix_timestamp(1).unwrap(),
             event_log::EventPayload::SessionStarted,
         )
@@ -623,24 +879,24 @@ mod tests {
         assert!(!pairing.register("123456", || Ok(())).unwrap());
     }
 
-    #[tokio::test]
+    #[::tokio::test]
     async fn loopback_client_command_is_processed_and_persisted() {
-        let session_id = Id::new_v4();
+        let session_id = SessionId::new();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new_v4(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
             .await
             .unwrap();
 
         let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
         let address = server.local_addr().unwrap();
         let endpoint = MasterEndpoint::new(service);
-        let server_task = tokio::spawn(endpoint.serve_once(server));
+        let server_task = ::tokio::spawn(endpoint.serve_once(server));
 
         let store = SqliteReplicaStore::connect("sqlite::memory:")
             .await
             .unwrap();
-        let verification_store = SqliteReplicaStore::from_pool(store.pool().clone());
+        let verification_store = store.clone();
         let mut client = client_core::Client::load(store, session_id).await.unwrap();
         let mut transport = ClientTransport::connect(&format!("ws://{address}"))
             .await
@@ -656,7 +912,7 @@ mod tests {
         let mut channel = handshake.finish().unwrap();
         let codec = JsonCodec::default();
 
-        let resume = client.resume_frame(Id::new_v4());
+        let resume = client.resume_frame(RequestId::new());
         transport
             .send(
                 channel
@@ -678,7 +934,7 @@ mod tests {
         };
         assert_eq!(client.apply_sync(sync).await.unwrap(), 1);
 
-        let command = client.append_message_command(Id::new_v4(), "hello");
+        let command = client.append_message_command(RequestId::new(), "hello");
         transport
             .send(
                 channel
@@ -699,7 +955,7 @@ mod tests {
             panic!("expected event response");
         };
         client.apply_received_event(event).await.unwrap();
-        assert_eq!(client.snapshot().messages, vec!["hello"]);
+        assert_eq!(client.snapshot().messages(), ["hello"]);
         assert_eq!(
             verification_store
                 .load_events(session_id)

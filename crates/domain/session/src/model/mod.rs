@@ -1,34 +1,72 @@
 use crate::{Error, ErrorKind};
 use domain::ProjectId;
 use event_log::{EventLog, EventPayload, LogEvent};
-use id_base::Id;
+use id_base::{CommandIdentity, EventId, RequestId, SessionId};
 use time_base::Timestamp;
 
-pub type SessionId = Id;
-pub type CommandIdentity = [u8; 32];
-
+/// A request/command pair used to make retries idempotent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IdempotencyKey {
-    pub request_id: Id,
-    pub command_identity: CommandIdentity,
+    request_id: RequestId,
+    command_identity: CommandIdentity,
 }
 
 impl IdempotencyKey {
-    pub const fn new(request_id: Id, command_identity: CommandIdentity) -> Self {
+    /// Creates an idempotency key from its semantic components.
+    pub const fn new(request_id: RequestId, command_identity: CommandIdentity) -> Self {
         Self {
             request_id,
             command_identity,
         }
     }
+
+    /// Returns the retry request identifier.
+    pub const fn request_id(&self) -> RequestId {
+        self.request_id
+    }
+
+    /// Returns the stable identity of the requested command effect.
+    pub const fn command_identity(&self) -> CommandIdentity {
+        self.command_identity
+    }
 }
 
-#[derive(Clone, Debug)]
+/// The result of an append operation, including the event already computed by
+/// the domain aggregate.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppendResult {
-    pub session: Session,
-    pub event: LogEvent,
-    pub replayed: bool,
+    session: Session,
+    event: LogEvent,
+    replayed: bool,
 }
 
+impl AppendResult {
+    /// Creates an append result for a normal or replayed operation.
+    pub fn new(session: Session, event: LogEvent, replayed: bool) -> Self {
+        Self {
+            session,
+            event,
+            replayed,
+        }
+    }
+
+    /// Returns the resulting session state.
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// Returns the event associated with the append.
+    pub fn event(&self) -> &LogEvent {
+        &self.event
+    }
+
+    /// Reports whether the operation replayed an existing idempotent result.
+    pub const fn replayed(&self) -> bool {
+        self.replayed
+    }
+}
+
+/// The lifecycle state of a session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionStatus {
     Active,
@@ -36,11 +74,18 @@ pub enum SessionStatus {
 }
 
 impl SessionStatus {
+    /// Returns the stable lowercase storage spelling.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Active => "active",
             Self::Completed => "completed",
         }
+    }
+}
+
+impl std::fmt::Display for SessionStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
     }
 }
 
@@ -59,25 +104,96 @@ impl std::str::FromStr for SessionStatus {
     }
 }
 
+/// A projected checkpoint in a session snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Checkpoint {
-    pub sequence: u64,
-    pub label: String,
+    sequence: u64,
+    label: String,
 }
 
+impl Checkpoint {
+    /// Creates a checkpoint with a positive event sequence.
+    pub fn new(sequence: u64, label: impl Into<String>) -> Result<Self, Error> {
+        if sequence == 0 {
+            return Err(session_err!(
+                InvalidLifecycle,
+                "checkpoint sequence must be positive",
+            ));
+        }
+        Ok(Self {
+            sequence,
+            label: label.into(),
+        })
+    }
+
+    /// Returns the event sequence that created the checkpoint.
+    pub const fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    /// Returns the checkpoint label.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
+/// A read-only projection of a validated session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionSnapshot {
-    pub id: SessionId,
-    pub project_id: ProjectId,
-    pub created_at: Timestamp,
-    pub status: SessionStatus,
-    pub event_count: usize,
-    pub last_sequence: u64,
-    pub messages: Vec<String>,
-    pub checkpoints: Vec<Checkpoint>,
+    pub(crate) id: SessionId,
+    pub(crate) project_id: ProjectId,
+    pub(crate) created_at: Timestamp,
+    pub(crate) status: SessionStatus,
+    pub(crate) event_count: usize,
+    pub(crate) last_sequence: u64,
+    pub(crate) messages: Vec<String>,
+    pub(crate) checkpoints: Vec<Checkpoint>,
 }
 
-#[derive(Clone, Debug)]
+impl SessionSnapshot {
+    /// Returns the session identifier.
+    pub const fn id(&self) -> SessionId {
+        self.id
+    }
+
+    /// Returns the owning project identifier.
+    pub const fn project_id(&self) -> ProjectId {
+        self.project_id
+    }
+
+    /// Returns the session creation timestamp.
+    pub const fn created_at(&self) -> Timestamp {
+        self.created_at
+    }
+
+    /// Returns the current lifecycle status.
+    pub const fn status(&self) -> SessionStatus {
+        self.status
+    }
+
+    /// Returns the number of events in the session.
+    pub const fn event_count(&self) -> usize {
+        self.event_count
+    }
+
+    /// Returns the last event sequence, or zero for an empty projection.
+    pub const fn last_sequence(&self) -> u64 {
+        self.last_sequence
+    }
+
+    /// Borrows projected message contents in event order.
+    pub fn messages(&self) -> &[String] {
+        &self.messages
+    }
+
+    /// Borrows projected checkpoints in event order.
+    pub fn checkpoints(&self) -> &[Checkpoint] {
+        &self.checkpoints
+    }
+}
+
+/// The validated session aggregate. Its state is private to this crate.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Session {
     pub(crate) id: SessionId,
     pub(crate) project_id: ProjectId,
@@ -88,19 +204,50 @@ pub struct Session {
     pub(crate) checkpoints: Vec<Checkpoint>,
 }
 
-#[derive(Clone, Debug)]
+/// An event append request. Event identifiers are generated by [`Self::new`]
+/// unless the explicit persistence-boundary constructor is used.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventInput {
-    pub event_id: Id,
-    pub occurred_at: Timestamp,
-    pub payload: EventPayload,
+    pub(crate) event_id: EventId,
+    pub(crate) occurred_at: Timestamp,
+    pub(crate) payload: EventPayload,
 }
 
 impl EventInput {
+    /// Creates an append request with a fresh event identifier.
     pub fn new(occurred_at: Timestamp, payload: EventPayload) -> Self {
         Self {
-            event_id: Id::new_v4(),
+            event_id: EventId::new(),
             occurred_at,
             payload,
         }
+    }
+
+    /// Creates an append request with an explicit event identifier.
+    pub const fn with_event_id(
+        event_id: EventId,
+        occurred_at: Timestamp,
+        payload: EventPayload,
+    ) -> Self {
+        Self {
+            event_id,
+            occurred_at,
+            payload,
+        }
+    }
+
+    /// Returns the event identifier.
+    pub const fn event_id(&self) -> EventId {
+        self.event_id
+    }
+
+    /// Returns the event timestamp.
+    pub const fn occurred_at(&self) -> Timestamp {
+        self.occurred_at
+    }
+
+    /// Borrows the payload.
+    pub fn payload(&self) -> &EventPayload {
+        &self.payload
     }
 }

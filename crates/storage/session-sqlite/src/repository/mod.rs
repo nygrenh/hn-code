@@ -1,30 +1,45 @@
 use crate::migration::migrator;
-use crate::rows::{id_from_bytes, timestamp_from_columns};
+use crate::rows::{
+    event_id_from_bytes, project_id_from_bytes, session_id_from_bytes, timestamp_from_columns,
+};
 use crate::{Error, ErrorKind};
 use base::BoxFuture;
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
-use id_base::Id;
-use session::{AppendResult, EventInput, IdempotencyKey, Session, SessionId, SessionRepository};
-use storage_base::{SqlitePool, sqlx};
+use id_base::{CommandIdentity, RequestId, SessionId};
+use session::{AppendResult, EventInput, IdempotencyKey, Session, SessionRepository};
+use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use std::str::FromStr;
+use std::time::Duration;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct SqliteSessionRepository {
     pool: SqlitePool,
 }
 
 impl SqliteSessionRepository {
+    /// Opens a session database, configures its connections, and runs all
+    /// embedded migrations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::ErrorKind::Database`] for invalid URLs, connection failures,
+    /// migration failures, and other SQLite failures. Existing database rows
+    /// that violate storage invariants are reported as
+    /// [`crate::ErrorKind::Database`] or [`crate::ErrorKind::InvalidData`] as appropriate.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed input.
     pub async fn connect(database_url: &str) -> Result<Self, Error> {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        let options = SqliteConnectOptions::from_str(database_url)
+            .map_err(database_error)?
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5))
+            .pragma("recursive_triggers", "ON");
+        let pool = SqlitePoolOptions::new()
             .max_connections(1)
-            .after_connect(|connection, _| {
-                Box::pin(async move {
-                    sqlx::query!("PRAGMA foreign_keys = ON")
-                        .execute(connection)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect(database_url)
+            .connect_with(options)
             .await
             .map_err(database_error)?;
         let repository = Self { pool };
@@ -32,18 +47,38 @@ impl SqliteSessionRepository {
         Ok(repository)
     }
 
-    pub fn from_pool(pool: SqlitePool) -> Self {
-        Self { pool }
-    }
-
-    pub fn pool(&self) -> &SqlitePool {
-        &self.pool
-    }
-
+    /// Applies all embedded migrations again, which is safe and idempotent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::ErrorKind::Database`] if the connection or migration cannot
+    /// be configured or applied. A failed migration is rolled back by SQLx.
     pub async fn migrate(&self) -> Result<(), Error> {
+        let mut connection = self.pool.acquire().await.map_err(database_error)?;
+        sqlx::query!("PRAGMA foreign_keys = ON")
+            .execute(&mut *connection)
+            .await
+            .map_err(database_error)?;
+        drop(connection);
         migrator().run(&self.pool).await.map_err(database_error)
     }
 
+    #[cfg(test)]
+    pub(crate) fn pool_for_test(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn from_test_pool(pool: SqlitePool) -> Result<Self, Error> {
+        let repository = Self { pool };
+        repository.migrate().await?;
+        Ok(repository)
+    }
+
+    /// Atomically creates a session and all of its events.
+    ///
+    /// A failure rolls back the complete write. Returns `Conflict` only for a
+    /// known uniqueness violation; other SQLite failures are `Database`.
     pub async fn create_session(&self, session: Session) -> Result<(), Error> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         EventLog::from_events(session.id(), session.events().to_vec()).map_err(event_log_error)?;
@@ -66,11 +101,7 @@ impl SqliteSessionRepository {
         .execute(&mut *transaction)
         .await
         .map_err(|error| {
-            session_sqlite_err!(
-                Conflict,
-                "session already exists or could not be created",
-                error,
-            )
+            classified_database_error(error, "session already exists or could not be created")
         })?;
 
         for event in session.events() {
@@ -79,6 +110,10 @@ impl SqliteSessionRepository {
         transaction.commit().await.map_err(database_error)
     }
 
+    /// Loads and validates a session projection without changing the database.
+    ///
+    /// Corrupt rows return `InvalidData`; a session identifier belonging to a
+    /// different database returns `Conflict`.
     pub async fn load_session(&self, session_id: SessionId) -> Result<Option<Session>, Error> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         let session = load_session_from(&mut transaction, session_id).await?;
@@ -86,6 +121,9 @@ impl SqliteSessionRepository {
         Ok(session)
     }
 
+    /// Appends one event and updates the projection in one transaction.
+    ///
+    /// A failed append leaves the prior committed prefix intact.
     pub async fn append_event(
         &self,
         session_id: SessionId,
@@ -109,6 +147,12 @@ impl SqliteSessionRepository {
         Ok(session)
     }
 
+    /// Appends one event with durable request-id replay semantics.
+    ///
+    /// A retry with the same command identity returns the committed event;
+    /// reuse with a different identity returns `Conflict`. Cancellation or a
+    /// database error may leave no new event, and callers should reload before
+    /// retrying an uncertain operation.
     pub async fn append_idempotent_event(
         &self,
         session_id: SessionId,
@@ -120,9 +164,10 @@ impl SqliteSessionRepository {
             .await?
             .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
 
-        if let Some(record) = load_idempotency(&mut transaction, session_id, key.request_id).await?
+        if let Some(record) =
+            load_idempotency(&mut transaction, session_id, key.request_id()).await?
         {
-            if record.command_identity != key.command_identity {
+            if record.command_identity != key.command_identity() {
                 return Err(session_sqlite_err!(
                     Conflict,
                     "request ID was already used for a different command",
@@ -141,11 +186,7 @@ impl SqliteSessionRepository {
                         )
                     })?;
             transaction.rollback().await.map_err(database_error)?;
-            return Ok(AppendResult {
-                session,
-                event,
-                replayed: true,
-            });
+            return Ok(AppendResult::new(session, event, true));
         }
 
         let event = session.append(input).map_err(session_error)?;
@@ -160,11 +201,7 @@ impl SqliteSessionRepository {
         .map_err(database_error)?;
         insert_idempotency(&mut transaction, session_id, key, event.sequence()).await?;
         transaction.commit().await.map_err(database_error)?;
-        Ok(AppendResult {
-            session,
-            event,
-            replayed: false,
-        })
+        Ok(AppendResult::new(session, event, false))
     }
 }
 
@@ -204,6 +241,17 @@ pub(crate) fn database_error(error: impl std::error::Error + Send + Sync + 'stat
     session_sqlite_err!(Database, "SQLite operation failed", error,)
 }
 
+pub(crate) fn classified_database_error(error: sqlx::Error, message: &'static str) -> Error {
+    if error
+        .as_database_error()
+        .is_some_and(|database_error| database_error.is_unique_violation())
+    {
+        session_sqlite_err!(Conflict, message, error,)
+    } else {
+        database_error(error)
+    }
+}
+
 pub(crate) fn session_error(error: session::Error) -> Error {
     session_sqlite_err!(InvalidData, "session event data is invalid", error,)
 }
@@ -226,14 +274,14 @@ async fn load_session_from(
         return Ok(None);
     };
 
-    let stored_session_id = id_from_bytes(&row.session_id)?;
+    let stored_session_id = session_id_from_bytes(&row.session_id)?;
     if stored_session_id != session_id {
         return Err(session_sqlite_err!(
             Conflict,
             "requested session does not belong to this database",
         ));
     }
-    let project_id = id_from_bytes(&row.project_id)?;
+    let project_id = project_id_from_bytes(&row.project_id)?;
     let created_at = timestamp_from_columns(row.created_seconds, row.created_nanos)?;
     let stored_status = row.status;
 
@@ -252,7 +300,7 @@ async fn load_session_from(
             .sequence
             .try_into()
             .map_err(|_| session_sqlite_err!(InvalidData, "event sequence is negative"))?;
-        let event_id = id_from_bytes(&row.event_id)?;
+        let event_id = event_id_from_bytes(&row.event_id)?;
         let occurred_at = timestamp_from_columns(row.occurred_seconds, row.occurred_nanos)?;
         let previous_hash = row
             .previous_hash
@@ -261,15 +309,18 @@ async fn load_session_from(
             .map_err(event_log_error)?;
         let hash = EventHash::from_bytes(&row.event_hash).map_err(event_log_error)?;
         let payload = EventPayload::from_storage(&row.kind, row.body).map_err(event_log_error)?;
-        events.push(LogEvent::from_storage(
-            session_id,
-            sequence,
-            event_id,
-            occurred_at,
-            previous_hash,
-            hash,
-            payload,
-        ));
+        events.push(
+            LogEvent::from_storage(
+                session_id,
+                sequence,
+                event_id,
+                occurred_at,
+                previous_hash,
+                hash,
+                payload,
+            )
+            .map_err(event_log_error)?,
+        );
     }
 
     let session =
@@ -313,19 +364,21 @@ async fn insert_event(
     )
     .execute(&mut **transaction)
     .await
-    .map_err(database_error)?;
+    .map_err(|error| {
+        classified_database_error(error, "event already exists or could not be stored")
+    })?;
     Ok(())
 }
 
 struct IdempotencyRecord {
-    command_identity: [u8; 32],
+    command_identity: CommandIdentity,
     event_sequence: u64,
 }
 
 async fn load_idempotency(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     session_id: SessionId,
-    request_id: Id,
+    request_id: RequestId,
 ) -> Result<Option<IdempotencyRecord>, Error> {
     let session_id = session_id.as_bytes().to_vec();
     let request_id = request_id.as_bytes().to_vec();
@@ -357,7 +410,7 @@ async fn load_idempotency(
         .try_into()
         .map_err(|_| session_sqlite_err!(InvalidData, "idempotency event sequence is negative"))?;
     Ok(Some(IdempotencyRecord {
-        command_identity,
+        command_identity: CommandIdentity::from_bytes(command_identity),
         event_sequence,
     }))
 }
@@ -369,8 +422,8 @@ async fn insert_idempotency(
     event_sequence: u64,
 ) -> Result<(), Error> {
     let session_id = session_id.as_bytes().to_vec();
-    let request_id = key.request_id.as_bytes().to_vec();
-    let command_identity = key.command_identity.to_vec();
+    let request_id = key.request_id().as_bytes().to_vec();
+    let command_identity = key.command_identity().as_bytes().to_vec();
     let event_sequence = i64::try_from(event_sequence).map_err(|_| {
         session_sqlite_err!(
             InvalidData,
@@ -389,11 +442,7 @@ async fn insert_idempotency(
     .execute(&mut **transaction)
     .await
     .map_err(|error| {
-        session_sqlite_err!(
-            Conflict,
-            "could not persist the command idempotency record",
-            error,
-        )
+        classified_database_error(error, "could not persist the command idempotency record")
     })?;
     Ok(())
 }

@@ -2410,6 +2410,7 @@ dependencies = [
  "tau-time-base",
  "tau-transport-client",
  "tau-transport-server",
+ "tokio",
 ]
 
 [[package]]
@@ -2503,7 +2504,6 @@ dependencies = [
  "tau-id-base",
  "tau-replica",
  "tau-runtime-base",
- "tau-storage-base",
  "tau-time-base",
  "tokio",
 ]
@@ -2556,7 +2556,6 @@ dependencies = [
  "tau-event-log",
  "tau-id-base",
  "tau-session",
- "tau-storage-base",
  "tau-time-base",
  "tokio",
 ]
@@ -2565,21 +2564,12 @@ dependencies = [
 name = "tau-storage"
 version = "0.1.0"
 dependencies = [
- "tau-base",
  "tau-error-base",
- "tau-id-base",
- "tau-storage-base",
- "tau-time-base",
 ]
 
 [[package]]
 name = "tau-storage-base"
 version = "0.1.0"
-dependencies = [
- "sqlx",
- "tau-base",
- "tau-runtime-base",
-]
 
 [[package]]
 name = "tau-sync"
@@ -2606,21 +2596,21 @@ name = "tau-transport-base"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "futures-util",
- "tau-base",
- "tau-runtime-base",
- "tokio-tungstenite",
+ "tau-error-base",
 ]
 
 [[package]]
 name = "tau-transport-client"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "tau-base",
  "tau-error-base",
  "tau-observe-base",
  "tau-runtime-base",
  "tau-transport-base",
+ "tau-transport-server",
+ "tokio",
  "tokio-tungstenite",
 ]
 
@@ -2628,11 +2618,14 @@ dependencies = [
 name = "tau-transport-server"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "tau-base",
  "tau-error-base",
  "tau-observe-base",
  "tau-runtime-base",
  "tau-transport-base",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

@@ -1,21 +1,112 @@
+//! Small, dependency-neutral types shared by Tau's raw transports.
+//!
+//! This crate deliberately does not re-export Tokio, tungstenite, or futures.
+//! Transport users deal in [`RawMessage`] and the validated [`TransportConfig`]
+//! rather than depending on the implementation facade.
 #![forbid(unsafe_code)]
 
-pub use bytes;
-pub use futures_util;
-pub use runtime_base;
-pub use tokio_tungstenite;
+/// The maximum message size accepted by the raw transports.
+pub const MAX_MESSAGE_SIZE: usize = 1 << 20;
 
+/// An opaque transport payload.
 pub type RawMessage = bytes::Bytes;
 
+error_base::define_error!(
+    ConfigError,
+    ConfigErrorKind,
+    transport_config_err {
+        InvalidMaxMessageSize { requested: usize }
+    }
+);
+
+/// Validated limits shared by client and server WebSocket connections.
+///
+/// The default is one MiB. A smaller limit may be selected for a particular
+/// endpoint, but zero and values above [`MAX_MESSAGE_SIZE`] are rejected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TransportConfig {
+    max_message_size: usize,
+}
+
+impl TransportConfig {
+    /// Creates a configuration with the requested maximum message size.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigErrorKind::InvalidMaxMessageSize`] when `max_message_size`
+    /// is zero or exceeds [`MAX_MESSAGE_SIZE`].
+    pub fn new(max_message_size: usize) -> Result<Self, ConfigError> {
+        if max_message_size == 0 || max_message_size > MAX_MESSAGE_SIZE {
+            return Err(transport_config_err!(
+                InvalidMaxMessageSize {
+                    requested: max_message_size
+                },
+                "transport message size is outside the supported range",
+            ));
+        }
+        Ok(Self { max_message_size })
+    }
+
+    /// Returns the maximum number of bytes in one transport message.
+    pub const fn max_message_size(self) -> usize {
+        self.max_message_size
+    }
+}
+
+impl Default for TransportConfig {
+    fn default() -> Self {
+        Self {
+            max_message_size: MAX_MESSAGE_SIZE,
+        }
+    }
+}
+
+impl TryFrom<usize> for TransportConfig {
+    type Error = ConfigError;
+
+    fn try_from(max_message_size: usize) -> Result<Self, Self::Error> {
+        Self::new(max_message_size)
+    }
+}
+
 pub mod prelude {
-    pub use crate::RawMessage;
-    pub use bytes::{Buf, BufMut, Bytes, BytesMut};
-    pub use tokio_tungstenite::tungstenite;
+    pub use crate::{ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig};
 }
 
 pub mod re_exports {
-    pub use bytes;
-    pub use futures_util;
-    pub use runtime_base;
-    pub use tokio_tungstenite;
+    pub use crate::{ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConfigErrorKind, MAX_MESSAGE_SIZE, TransportConfig};
+
+    #[test]
+    fn default_config_is_bounded_to_one_mib() {
+        assert_eq!(
+            TransportConfig::default().max_message_size(),
+            MAX_MESSAGE_SIZE
+        );
+        assert_eq!(MAX_MESSAGE_SIZE, 1_048_576);
+    }
+
+    #[test]
+    fn config_rejects_zero_and_values_above_the_bound() {
+        assert!(matches!(
+            TransportConfig::new(0).unwrap_err().kind(),
+            ConfigErrorKind::InvalidMaxMessageSize { requested: 0 }
+        ));
+        assert!(matches!(
+            TransportConfig::new(MAX_MESSAGE_SIZE + 1)
+                .unwrap_err()
+                .kind(),
+            ConfigErrorKind::InvalidMaxMessageSize { .. }
+        ));
+        assert_eq!(
+            TransportConfig::new(1024)
+                .expect("valid limit")
+                .max_message_size(),
+            1024
+        );
+    }
 }

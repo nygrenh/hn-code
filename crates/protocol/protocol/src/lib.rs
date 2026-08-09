@@ -1,3 +1,11 @@
+//! Versioned wire DTOs shared by Tau protocol codecs.
+//!
+//! The current wire contract is JSON-defined at protocol version 1. The
+//! explicit JSON codec is the authoritative boundary for size and semantic
+//! validation. Direct Serde use is supported as an adapter and reports the
+//! format's own diagnostics; callers should use the codec for untrusted
+//! frames. Postcard support is intentionally not part of this contract yet.
+
 #![forbid(unsafe_code)]
 
 use id_base::Id;
@@ -10,6 +18,51 @@ use serde_base::serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
 pub const PROTOCOL_VERSION: u16 = 1;
+
+/// Stable machine-readable categories for errors sent over the wire.
+///
+/// These values are protocol vocabulary, not a serialization of any Tau
+/// crate's internal `ErrorKind`. Adding a variant is a protocol change and
+/// must preserve the existing snake-case spellings.
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
+)]
+#[serde(crate = "serde_base::serde", rename_all = "snake_case")]
+pub enum WireErrorCode {
+    InvalidRequest,
+    Unauthorized,
+    PairingRequired,
+    NotFound,
+    Conflict,
+    InvalidEvent,
+    InvalidFrame,
+    UnsupportedVersion,
+    ResourceLimit,
+    Internal,
+}
+
+/// Safe, stable error data carried by [`Message::Error`].
+///
+/// The message is intended for a remote human and must not contain secrets,
+/// internal error-kind names, or source diagnostics. Callers translate their
+/// local errors to this DTO before constructing a protocol response.
+#[derive(
+    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
+)]
+#[serde(crate = "serde_base::serde")]
+pub struct WireError {
+    pub code: WireErrorCode,
+    pub message: String,
+}
+
+impl WireError {
+    pub fn new(code: WireErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
 
 error_base::define_error!(
     Error,
@@ -136,7 +189,14 @@ impl<'de> Deserialize<'de> for WireEventPayload {
             "SessionStarted" | "Message" | "Checkpoint" | "SessionCompleted" => {
                 let data = payload.data;
                 match event_type.as_str() {
-                    "SessionStarted" => Ok(Self::SessionStarted),
+                    "SessionStarted" => {
+                        reject_unit_payload(
+                            data,
+                            "SessionStarted",
+                            serde_base::serde::de::Error::custom,
+                        )?;
+                        Ok(Self::SessionStarted)
+                    }
                     "Message" => Ok(Self::Message {
                         content: decode_payload_string(
                             data.map(|data| data.get().to_owned()),
@@ -151,8 +211,17 @@ impl<'de> Deserialize<'de> for WireEventPayload {
                             serde_base::serde::de::Error::custom,
                         )?,
                     }),
-                    "SessionCompleted" => Ok(Self::SessionCompleted),
-                    _ => unreachable!(),
+                    "SessionCompleted" => {
+                        reject_unit_payload(
+                            data,
+                            "SessionCompleted",
+                            serde_base::serde::de::Error::custom,
+                        )?;
+                        Ok(Self::SessionCompleted)
+                    }
+                    _ => Err(serde_base::serde::de::Error::custom(
+                        "unknown known event payload type",
+                    )),
                 }
             }
             _ => Ok(Self::Unknown {
@@ -162,6 +231,20 @@ impl<'de> Deserialize<'de> for WireEventPayload {
                     .map_or_else(|| "null".to_owned(), |data| data.get().to_owned()),
             }),
         }
+    }
+}
+
+fn reject_unit_payload<E>(
+    data: Option<Box<serde_json::value::RawValue>>,
+    event_type: &str,
+    error: impl Fn(String) -> E,
+) -> Result<(), E> {
+    if data.is_some() {
+        Err(error(format!(
+            "{event_type} event payload must not contain data"
+        )))
+    } else {
+        Ok(())
     }
 }
 
@@ -283,42 +366,105 @@ mod identity_tests {
             session_id,
             content: "same".into(),
         };
+        let retry_request_id = Id::new_v4();
         let retry = Command::AppendMessage {
-            request_id: Id::new_v4(),
+            request_id: retry_request_id,
             session_id,
             content: "same".into(),
         };
         let different = Command::AppendMessage {
-            request_id: retry_request_id(&retry),
+            request_id: retry_request_id,
             session_id,
             content: "different".into(),
         };
         assert_eq!(first.identity(), retry.identity());
         assert_ne!(first.identity(), different.identity());
     }
+}
 
-    fn retry_request_id(command: &Command) -> Id {
-        match command {
-            Command::AppendMessage { request_id, .. } => *request_id,
-            _ => unreachable!(),
+#[cfg(test)]
+mod wire_validation_tests {
+    use super::*;
+
+    #[test]
+    fn unit_event_payloads_allow_missing_or_null_data() {
+        for event_type in ["SessionStarted", "SessionCompleted"] {
+            for data in ["", ",\"data\":null"] {
+                let json = format!(r#"{{"type":"{event_type}"{data}}}"#);
+                assert!(
+                    serde_json::from_str::<WireEventPayload>(&json).is_ok(),
+                    "{json}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn unit_event_payloads_reject_unexpected_data() {
+        for event_type in ["SessionStarted", "SessionCompleted"] {
+            for data in ["{}", "[]", "0", "\"unexpected\""] {
+                let json = format!(r#"{{"type":"{event_type}","data":{data}}}"#);
+                let error = serde_json::from_str::<WireEventPayload>(&json).unwrap_err();
+                assert!(error.to_string().contains("must not contain data"));
+            }
+        }
+    }
+
+    #[test]
+    fn data_event_variants_require_their_expected_object_payload() {
+        for event_type in ["Message", "Checkpoint"] {
+            for data in ["", ",\"data\":null", ",\"data\":{}", ",\"data\":1"] {
+                let json = format!(r#"{{"type":"{event_type}"{data}}}"#);
+                assert!(serde_json::from_str::<WireEventPayload>(&json).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn frame_validation_rejects_invalid_event_timestamps() {
+        let event = WireEvent {
+            session_id: Id::nil(),
+            sequence: 1,
+            event_id: Id::from_u128(1),
+            occurred_at: WireTimestamp {
+                seconds: 0,
+                nanoseconds: 1_000_000_000,
+            },
+            previous_hash: None,
+            hash: [0; 32],
+            payload: WireEventPayload::SessionStarted,
+        };
+        let frame = Frame::new(Message::Event(event));
+        assert_eq!(
+            frame.validate().unwrap_err().kind(),
+            ErrorKind::InvalidTimestamp
+        );
+    }
+
+    #[test]
+    fn wire_error_uses_protocol_vocabulary() {
+        let error = WireError::new(WireErrorCode::InvalidRequest, "request is invalid");
+        let json = serde_json::to_vec(&error).unwrap();
+        assert_eq!(
+            json,
+            br#"{"code":"invalid_request","message":"request is invalid"}"#
+        );
+        assert!(!String::from_utf8(json).unwrap().contains("ErrorKind"));
     }
 }
 
 fn put_identity_tag(output: &mut Vec<u8>, tag: &[u8]) {
-    put_identity_string(
-        output,
-        std::str::from_utf8(tag).expect("static identity tag is UTF-8"),
-    );
+    put_identity_string(output, tag);
 }
 
 fn put_identity_id(output: &mut Vec<u8>, id: Id) {
     output.extend_from_slice(id.as_bytes());
 }
 
-fn put_identity_string(output: &mut Vec<u8>, value: &str) {
+fn put_identity_string(output: &mut Vec<u8>, value: impl AsRef<[u8]>) {
+    let value = value.as_ref();
     output.extend_from_slice(&(value.len() as u64).to_le_bytes());
-    output.extend_from_slice(value.as_bytes());
+    output.extend_from_slice(value);
 }
 
 #[derive(
@@ -382,7 +528,7 @@ pub enum Message {
     Sync(SyncResponse),
     Error {
         request_id: Option<Id>,
-        message: String,
+        error: WireError,
     },
 }
 
@@ -402,17 +548,31 @@ impl Frame {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
-        if self.version == PROTOCOL_VERSION {
-            Ok(())
-        } else {
-            Err(protocol_err!(
+        if self.version != PROTOCOL_VERSION {
+            return Err(protocol_err!(
                 UnsupportedVersion {
                     version: self.version
                 },
                 format!("unsupported protocol version {}", self.version),
-            ))
+            ));
+        }
+
+        match &self.message {
+            Message::Event(event) => validate_event_timestamp(event),
+            Message::Sync(response) => response
+                .events
+                .iter()
+                .try_for_each(validate_event_timestamp),
+            Message::Command(_)
+            | Message::Pairing(_)
+            | Message::Resume(_)
+            | Message::Error { .. } => Ok(()),
         }
     }
+}
+
+fn validate_event_timestamp(event: &WireEvent) -> Result<(), Error> {
+    event.occurred_at.to_timestamp().map(|_| ())
 }
 
 #[derive(serde_base::serde::Deserialize)]
@@ -444,7 +604,8 @@ impl<'de> Deserialize<'de> for Frame {
 pub mod prelude {
     pub use crate::{
         Command, Cursor, Error, ErrorKind, Frame, Message, PROTOCOL_VERSION, PairingResponse,
-        ResumeRequest, SyncResponse, WireEvent, WireEventPayload, WireTimestamp,
+        ResumeRequest, SyncResponse, WireError, WireErrorCode, WireEvent, WireEventPayload,
+        WireTimestamp,
     };
 }
 

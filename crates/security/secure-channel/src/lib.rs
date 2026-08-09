@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use crypto::{NOISE_PROTOCOL, NoiseKeyPair};
 
@@ -10,7 +10,13 @@ const DATA_TAG: &[u8; 4] = b"TAUD";
 const SEQUENCE_SIZE: usize = std::mem::size_of::<u64>();
 const NOISE_TAG_SIZE: usize = 16;
 const MAX_NOISE_MESSAGE: usize = 65_535;
+const HANDSHAKE_HEADER_SIZE: usize = HANDSHAKE_TAG.len() + 1;
+const DATA_HEADER_SIZE: usize = DATA_TAG.len();
 pub const MAX_PLAINTEXT_SIZE: usize = MAX_NOISE_MESSAGE - NOISE_TAG_SIZE - SEQUENCE_SIZE;
+/// Maximum encoded handshake frame, including its Tau header.
+pub const MAX_HANDSHAKE_FRAME_SIZE: usize = HANDSHAKE_HEADER_SIZE + MAX_NOISE_MESSAGE;
+/// Maximum encoded data frame, including its Tau header.
+pub const MAX_DATA_FRAME_SIZE: usize = DATA_HEADER_SIZE + MAX_NOISE_MESSAGE;
 
 error_base::define_error!(
     Error,
@@ -62,22 +68,39 @@ pub trait PeerAuthenticator: Send + Sync {
 
 pub type Authenticator = Arc<dyn PeerAuthenticator>;
 
+/// Validated client-side configuration for a Noise XX channel.
 #[derive(Clone)]
 pub struct ClientConfig {
-    pub static_key: NoiseKeyPair,
-    pub expected_server_static_key: Option<Vec<u8>>,
-    pub prologue: Vec<u8>,
-    pub authenticator: Option<Authenticator>,
+    static_key: NoiseKeyPair,
+    expected_server_static_key: Option<Vec<u8>>,
+    prologue: Vec<u8>,
+    authenticator: Option<Authenticator>,
 }
 
 impl ClientConfig {
-    pub fn development() -> Result<Self, Error> {
+    /// Creates a client configuration from a validated Noise identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfiguration`] if the identity does not
+    /// contain 32-byte Noise keys.
+    pub fn new(static_key: NoiseKeyPair) -> Result<Self, Error> {
+        validate_keypair(&static_key)?;
         Ok(Self {
-            static_key: crypto::generate_noise_keypair().map_err(crypto_error)?,
+            static_key,
             expected_server_static_key: None,
             prologue: Vec::new(),
             authenticator: None,
         })
+    }
+
+    pub fn development() -> Result<Self, Error> {
+        Self::new(crypto::generate_noise_keypair().map_err(crypto_error)?)
+    }
+
+    /// Returns the configured local Noise identity.
+    pub fn static_key(&self) -> &NoiseKeyPair {
+        &self.static_key
     }
 
     pub fn expected_server_static_key(mut self, key: Vec<u8>) -> Result<Self, Error> {
@@ -97,22 +120,57 @@ impl ClientConfig {
     }
 }
 
+impl fmt::Debug for ClientConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ClientConfig")
+            .field("static_key", &"<redacted>")
+            .field(
+                "expected_server_static_key",
+                &self
+                    .expected_server_static_key
+                    .as_ref()
+                    .map(|_| "<redacted>"),
+            )
+            .field("prologue_len", &self.prologue.len())
+            .field("has_authenticator", &self.authenticator.is_some())
+            .finish()
+    }
+}
+
+/// Validated server-side configuration for a Noise XX channel.
 #[derive(Clone)]
 pub struct ServerConfig {
-    pub static_key: NoiseKeyPair,
-    pub expected_client_static_key: Option<Vec<u8>>,
-    pub prologue: Vec<u8>,
-    pub authenticator: Option<Authenticator>,
+    static_key: NoiseKeyPair,
+    expected_client_static_key: Option<Vec<u8>>,
+    prologue: Vec<u8>,
+    authenticator: Option<Authenticator>,
 }
 
 impl ServerConfig {
-    pub fn development() -> Result<Self, Error> {
+    /// Creates a server configuration from a validated Noise identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfiguration`] if the identity does not
+    /// contain 32-byte Noise keys.
+    pub fn new(static_key: NoiseKeyPair) -> Result<Self, Error> {
+        validate_keypair(&static_key)?;
         Ok(Self {
-            static_key: crypto::generate_noise_keypair().map_err(crypto_error)?,
+            static_key,
             expected_client_static_key: None,
             prologue: Vec::new(),
             authenticator: None,
         })
+    }
+
+    pub fn development() -> Result<Self, Error> {
+        Self::new(crypto::generate_noise_keypair().map_err(crypto_error)?)
+    }
+
+    /// Returns the configured local Noise identity.
+    pub fn static_key(&self) -> &NoiseKeyPair {
+        &self.static_key
     }
 
     pub fn expected_client_static_key(mut self, key: Vec<u8>) -> Result<Self, Error> {
@@ -132,10 +190,38 @@ impl ServerConfig {
     }
 }
 
+impl fmt::Debug for ServerConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServerConfig")
+            .field("static_key", &"<redacted>")
+            .field(
+                "expected_client_static_key",
+                &self
+                    .expected_client_static_key
+                    .as_ref()
+                    .map(|_| "<redacted>"),
+            )
+            .field("prologue_len", &self.prologue.len())
+            .field("has_authenticator", &self.authenticator.is_some())
+            .finish()
+    }
+}
+
 pub struct ClientHandshake {
     state: crypto::snow::HandshakeState,
     config: ClientConfig,
     started: bool,
+}
+
+impl fmt::Debug for ClientHandshake {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ClientHandshake")
+            .field("started", &self.started)
+            .field("handshake_finished", &self.state.is_handshake_finished())
+            .finish()
+    }
 }
 
 impl ClientHandshake {
@@ -200,6 +286,15 @@ pub struct ServerHandshake {
     config: ServerConfig,
 }
 
+impl fmt::Debug for ServerHandshake {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServerHandshake")
+            .field("handshake_finished", &self.state.is_handshake_finished())
+            .finish()
+    }
+}
+
 impl ServerHandshake {
     pub fn new(config: ServerConfig) -> Result<Self, Error> {
         let state = build_state(&config.static_key, &config.prologue, false, None)?;
@@ -240,6 +335,19 @@ pub struct SecureChannel {
     next_send_sequence: u64,
     next_receive_sequence: u64,
     closed: bool,
+}
+
+impl fmt::Debug for SecureChannel {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SecureChannel")
+            .field("role", &self.role)
+            .field("peer_identity", &"<redacted>")
+            .field("next_send_sequence", &self.next_send_sequence)
+            .field("next_receive_sequence", &self.next_receive_sequence)
+            .field("closed", &self.closed)
+            .finish()
+    }
 }
 
 impl SecureChannel {
@@ -296,7 +404,12 @@ impl SecureChannel {
             return Err(secure_channel_err!(Closed, "secure channel is closed"));
         }
         let ciphertext = match frame.strip_prefix(DATA_TAG) {
-            Some(ciphertext) if ciphertext.len() >= NOISE_TAG_SIZE + SEQUENCE_SIZE => ciphertext,
+            Some(ciphertext)
+                if (NOISE_TAG_SIZE + SEQUENCE_SIZE..=MAX_DATA_FRAME_SIZE - DATA_HEADER_SIZE)
+                    .contains(&ciphertext.len()) =>
+            {
+                ciphertext
+            }
             _ => {
                 self.closed = true;
                 return Err(secure_channel_err!(
@@ -324,11 +437,9 @@ impl SecureChannel {
                 "secure-channel payload has no sequence"
             ));
         }
-        let sequence = u64::from_be_bytes(
-            plaintext[..SEQUENCE_SIZE]
-                .try_into()
-                .expect("sequence slice length is checked"),
-        );
+        let mut sequence_bytes = [0; SEQUENCE_SIZE];
+        sequence_bytes.copy_from_slice(&plaintext[..SEQUENCE_SIZE]);
+        let sequence = u64::from_be_bytes(sequence_bytes);
         let expected = self.next_receive_sequence;
         if sequence < expected {
             self.closed = true;
@@ -361,8 +472,7 @@ fn build_state(
     initiator: bool,
     remote_static_key: Option<&[u8]>,
 ) -> Result<crypto::snow::HandshakeState, Error> {
-    validate_static_key(keypair.private_key())?;
-    validate_static_key(keypair.public_key())?;
+    validate_keypair(keypair)?;
     let params = NOISE_PROTOCOL.parse().map_err(|error| {
         secure_channel_err!(InvalidConfiguration, "invalid Noise protocol", error,)
     })?;
@@ -397,25 +507,29 @@ fn write_handshake(
     state: &mut crypto::snow::HandshakeState,
     payload: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    let mut message = vec![0; MAX_NOISE_MESSAGE];
+    let mut message = vec![0; HANDSHAKE_HEADER_SIZE + MAX_NOISE_MESSAGE];
     let length = state
-        .write_message(payload, &mut message[5..])
+        .write_message(payload, &mut message[HANDSHAKE_HEADER_SIZE..])
         .map_err(|error| secure_channel_err!(Handshake, "Noise handshake write failed", error,))?;
-    let mut frame = Vec::with_capacity(5 + length);
+    let mut frame = Vec::with_capacity(HANDSHAKE_HEADER_SIZE + length);
     frame.extend_from_slice(HANDSHAKE_TAG);
     frame.push(FRAME_VERSION);
-    frame.extend_from_slice(&message[5..5 + length]);
+    frame.extend_from_slice(&message[HANDSHAKE_HEADER_SIZE..HANDSHAKE_HEADER_SIZE + length]);
     Ok(frame)
 }
 
 fn decode_handshake(frame: &[u8]) -> Result<&[u8], Error> {
-    if frame.len() < 5 || &frame[..4] != HANDSHAKE_TAG || frame[4] != FRAME_VERSION {
+    if frame.len() < HANDSHAKE_HEADER_SIZE
+        || frame.len() > MAX_HANDSHAKE_FRAME_SIZE
+        || &frame[..HANDSHAKE_TAG.len()] != HANDSHAKE_TAG
+        || frame[HANDSHAKE_TAG.len()] != FRAME_VERSION
+    {
         return Err(secure_channel_err!(
             InvalidHandshakeFrame,
             "invalid secure-channel handshake frame"
         ));
     }
-    Ok(&frame[5..])
+    Ok(&frame[HANDSHAKE_HEADER_SIZE..])
 }
 
 fn finish_state(
@@ -471,6 +585,11 @@ fn validate_static_key(key: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+fn validate_keypair(keypair: &NoiseKeyPair) -> Result<(), Error> {
+    validate_static_key(keypair.private_key())?;
+    validate_static_key(keypair.public_key())
+}
+
 fn crypto_error(error: crypto::Error) -> Error {
     secure_channel_err!(
         InvalidConfiguration,
@@ -482,8 +601,8 @@ fn crypto_error(error: crypto::Error) -> Error {
 pub mod prelude {
     pub use crate::{
         Authenticator, ClientConfig, ClientHandshake, Error, ErrorKind, HandshakeRole,
-        MAX_PLAINTEXT_SIZE, PeerAuthenticator, PeerIdentity, SecureChannel, ServerConfig,
-        ServerHandshake,
+        MAX_DATA_FRAME_SIZE, MAX_HANDSHAKE_FRAME_SIZE, MAX_PLAINTEXT_SIZE, PeerAuthenticator,
+        PeerIdentity, SecureChannel, ServerConfig, ServerHandshake,
     };
 }
 
@@ -493,7 +612,46 @@ pub mod re_exports {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
+
+    struct RejectAuthenticator;
+
+    type RecordedAuthentication = (HandshakeRole, Vec<u8>, Vec<u8>);
+
+    impl PeerAuthenticator for RejectAuthenticator {
+        fn authenticate(
+            &self,
+            _role: HandshakeRole,
+            _remote_static_key: &[u8],
+            _handshake_hash: &[u8],
+        ) -> Result<(), Error> {
+            Err(secure_channel_err!(
+                Authentication,
+                "test authenticator rejected peer"
+            ))
+        }
+    }
+
+    struct RecordingAuthenticator {
+        call: Mutex<Option<RecordedAuthentication>>,
+    }
+
+    impl PeerAuthenticator for RecordingAuthenticator {
+        fn authenticate(
+            &self,
+            role: HandshakeRole,
+            remote_static_key: &[u8],
+            handshake_hash: &[u8],
+        ) -> Result<(), Error> {
+            *self.call.lock().unwrap() =
+                Some((role, remote_static_key.to_vec(), handshake_hash.to_vec()));
+            Ok(())
+        }
+    }
+
+    fn assert_send_sync<T: Send + Sync>() {}
 
     fn channels() -> (SecureChannel, SecureChannel) {
         let server_config = ServerConfig::development().unwrap();
@@ -522,7 +680,7 @@ mod tests {
     #[test]
     fn expected_server_identity_is_checked_after_noise_handshake() {
         let server_config = ServerConfig::development().unwrap();
-        let expected = server_config.static_key.public_key().to_vec();
+        let expected = server_config.static_key().public_key().to_vec();
         let client_config = ClientConfig::development()
             .unwrap()
             .expected_server_static_key(expected)
@@ -540,9 +698,9 @@ mod tests {
     #[test]
     fn established_channel_exposes_authenticated_peer_identity() {
         let server_config = ServerConfig::development().unwrap();
-        let server_public_key = server_config.static_key.public_key().to_vec();
+        let server_public_key = server_config.static_key().public_key().to_vec();
         let client_config = ClientConfig::development().unwrap();
-        let client_public_key = client_config.static_key.public_key().to_vec();
+        let client_public_key = client_config.static_key().public_key().to_vec();
         let client_config = client_config
             .expected_server_static_key(server_public_key.clone())
             .unwrap();
@@ -591,5 +749,189 @@ mod tests {
             server.decrypt(&replay).unwrap_err().kind(),
             ErrorKind::Replay
         );
+    }
+
+    #[test]
+    fn configuration_debug_is_non_empty_and_redacted() {
+        let client = ClientConfig::development()
+            .unwrap()
+            .expected_server_static_key(vec![0xab; 32])
+            .unwrap()
+            .prologue(vec![0xcd; 4]);
+        let server = ServerConfig::development()
+            .unwrap()
+            .expected_client_static_key(vec![0xef; 32])
+            .unwrap();
+
+        let client_debug = format!("{client:?}");
+        let server_debug = format!("{server:?}");
+        assert!(client_debug.contains("ClientConfig"));
+        assert!(client_debug.contains("redacted"));
+        assert!(client_debug.contains("prologue_len"));
+        assert!(server_debug.contains("ServerConfig"));
+        assert!(server_debug.contains("redacted"));
+        assert!(!client_debug.contains("171"));
+        assert!(!server_debug.contains("239"));
+    }
+
+    #[test]
+    fn configuration_builders_reject_invalid_peer_keys() {
+        assert_eq!(
+            ClientConfig::development()
+                .unwrap()
+                .expected_server_static_key(vec![0; 31])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidConfiguration
+        );
+        assert_eq!(
+            ServerConfig::development()
+                .unwrap()
+                .expected_client_static_key(vec![0; 33])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidConfiguration
+        );
+    }
+
+    #[test]
+    fn wrong_identity_is_rejected_after_handshake() {
+        let server_config = ServerConfig::development().unwrap();
+        let client_config = ClientConfig::development()
+            .unwrap()
+            .expected_server_static_key(vec![0x42; 32])
+            .unwrap();
+        let mut client_handshake = ClientHandshake::new(client_config).unwrap();
+        let mut server_handshake = ServerHandshake::new(server_config).unwrap();
+        let first = client_handshake.start().unwrap();
+        let second = server_handshake.receive(&first).unwrap().unwrap();
+        let third = client_handshake.receive(&second).unwrap().unwrap();
+        assert!(server_handshake.receive(&third).unwrap().is_none());
+
+        assert_eq!(
+            client_handshake.finish().unwrap_err().kind(),
+            ErrorKind::Authentication
+        );
+    }
+
+    #[test]
+    fn rejecting_authenticator_prevents_channel_establishment() {
+        let server_config = ServerConfig::development().unwrap();
+        let client_config = ClientConfig::development()
+            .unwrap()
+            .authenticator(Arc::new(RejectAuthenticator));
+        let mut client_handshake = ClientHandshake::new(client_config).unwrap();
+        let mut server_handshake = ServerHandshake::new(server_config).unwrap();
+        let first = client_handshake.start().unwrap();
+        let second = server_handshake.receive(&first).unwrap().unwrap();
+        let third = client_handshake.receive(&second).unwrap().unwrap();
+        assert!(server_handshake.receive(&third).unwrap().is_none());
+
+        assert_eq!(
+            client_handshake.finish().unwrap_err().kind(),
+            ErrorKind::Authentication
+        );
+    }
+
+    #[test]
+    fn authenticator_receives_role_identity_and_handshake_hash() {
+        let authenticator = Arc::new(RecordingAuthenticator {
+            call: Mutex::new(None),
+        });
+        let server_config = ServerConfig::development()
+            .unwrap()
+            .authenticator(authenticator.clone());
+        let client_config = ClientConfig::development().unwrap();
+        let mut client_handshake = ClientHandshake::new(client_config).unwrap();
+        let mut server_handshake = ServerHandshake::new(server_config).unwrap();
+        let first = client_handshake.start().unwrap();
+        let second = server_handshake.receive(&first).unwrap().unwrap();
+        let third = client_handshake.receive(&second).unwrap().unwrap();
+        assert!(server_handshake.receive(&third).unwrap().is_none());
+        assert!(client_handshake.finish().is_ok());
+        assert!(server_handshake.finish().is_ok());
+
+        let call = authenticator.call.lock().unwrap();
+        let (role, remote_static_key, handshake_hash) = call.as_ref().unwrap();
+        assert_eq!(*role, HandshakeRole::Server);
+        assert_eq!(remote_static_key.len(), 32);
+        assert!(!handshake_hash.is_empty());
+    }
+
+    #[test]
+    fn malformed_handshake_frames_are_rejected_and_bounded() {
+        let server_config = ServerConfig::development().unwrap();
+        let mut server_handshake = ServerHandshake::new(server_config).unwrap();
+        for frame in [
+            Vec::new(),
+            b"TAUH".to_vec(),
+            b"NOPE\x01payload".to_vec(),
+            b"TAUH\x02payload".to_vec(),
+            {
+                let mut frame = b"TAUH\x01".to_vec();
+                frame.resize(HANDSHAKE_HEADER_SIZE + MAX_NOISE_MESSAGE + 1, 0);
+                frame
+            },
+        ] {
+            assert_eq!(
+                server_handshake.receive(&frame).unwrap_err().kind(),
+                ErrorKind::InvalidHandshakeFrame
+            );
+        }
+    }
+
+    #[test]
+    fn plaintext_limit_is_inclusive_and_oversize_input_is_rejected() {
+        let (mut client, mut server) = channels();
+        let exact = vec![0x5a; MAX_PLAINTEXT_SIZE];
+        let frame = client.encrypt(&exact).unwrap();
+        assert_eq!(server.decrypt(&frame).unwrap(), exact);
+
+        let (mut client, _) = channels();
+        let error = client
+            .encrypt(&vec![0; MAX_PLAINTEXT_SIZE + 1])
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Encrypt);
+        assert!(!client.is_closed());
+    }
+
+    #[test]
+    fn invalid_data_frame_closes_channel_and_close_failure_is_terminal() {
+        let (mut client, mut server) = channels();
+        let oversized = {
+            let mut frame = DATA_TAG.to_vec();
+            frame.resize(DATA_TAG.len() + MAX_NOISE_MESSAGE + 1, 0);
+            frame
+        };
+        assert_eq!(
+            server.decrypt(&oversized).unwrap_err().kind(),
+            ErrorKind::InvalidDataFrame
+        );
+        assert!(server.is_closed());
+        assert_eq!(
+            server
+                .decrypt(&client.encrypt(b"after failure").unwrap())
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Closed
+        );
+
+        server.close();
+        assert!(server.is_closed());
+        assert_eq!(
+            server.encrypt(b"after close").unwrap_err().kind(),
+            ErrorKind::Closed
+        );
+    }
+
+    #[test]
+    fn public_security_values_are_send_and_sync() {
+        assert_send_sync::<ClientConfig>();
+        assert_send_sync::<ServerConfig>();
+        assert_send_sync::<ClientHandshake>();
+        assert_send_sync::<ServerHandshake>();
+        assert_send_sync::<SecureChannel>();
+        assert_send_sync::<PeerIdentity>();
+        assert_send_sync::<Error>();
     }
 }

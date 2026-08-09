@@ -6,6 +6,12 @@ use event_log::{EventLog, EventPayload, LogEvent};
 use time_base::Timestamp;
 
 impl Session {
+    /// Creates a new active session and appends its initial start event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a lifecycle or event-log error if the initial event cannot be
+    /// established.
     pub fn new(id: SessionId, project_id: ProjectId, created_at: Timestamp) -> Result<Self, Error> {
         let mut session = Self {
             id,
@@ -20,6 +26,12 @@ impl Session {
         Ok(session)
     }
 
+    /// Restores a session from a complete validated event history.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-lifecycle or invalid-event-log error and does not
+    /// expose a partially projected session.
     pub fn from_events(
         id: SessionId,
         project_id: ProjectId,
@@ -58,26 +70,32 @@ impl Session {
         Ok(session)
     }
 
+    /// Returns the session identifier.
     pub fn id(&self) -> SessionId {
         self.id
     }
 
+    /// Returns the owning project identifier.
     pub fn project_id(&self) -> ProjectId {
         self.project_id
     }
 
+    /// Returns the creation timestamp.
     pub fn created_at(&self) -> Timestamp {
         self.created_at
     }
 
+    /// Returns the current lifecycle status.
     pub fn status(&self) -> SessionStatus {
         self.status
     }
 
+    /// Borrows the validated event history.
     pub fn events(&self) -> &[LogEvent] {
         self.log.events()
     }
 
+    /// Builds a read-only projection of this session.
     pub fn snapshot(&self) -> SessionSnapshot {
         SessionSnapshot {
             id: self.id,
@@ -91,6 +109,11 @@ impl Session {
         }
     }
 
+    /// Appends a message event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a lifecycle or event-log error and leaves the session unchanged.
     pub fn append_message(
         &mut self,
         occurred_at: Timestamp,
@@ -104,6 +127,11 @@ impl Session {
         ))
     }
 
+    /// Appends a checkpoint event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a lifecycle or event-log error and leaves the session unchanged.
     pub fn create_checkpoint(
         &mut self,
         occurred_at: Timestamp,
@@ -117,10 +145,21 @@ impl Session {
         ))
     }
 
+    /// Completes the session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-lifecycle or event-log error and leaves the session
+    /// unchanged.
     pub fn complete(&mut self, occurred_at: Timestamp) -> Result<LogEvent, Error> {
         self.append(EventInput::new(occurred_at, EventPayload::SessionCompleted))
     }
 
+    /// Appends a caller-supplied event input.
+    ///
+    /// # Errors
+    ///
+    /// Returns a lifecycle or event-log error and leaves the session unchanged.
     pub fn append(&mut self, input: EventInput) -> Result<LogEvent, Error> {
         self.append_internal(input)
     }
@@ -170,10 +209,14 @@ impl Session {
                 }
             }
             EventPayload::Message { content } => self.messages.push(content.clone()),
-            EventPayload::Checkpoint { label } => self.checkpoints.push(Checkpoint {
-                sequence: event.sequence(),
-                label: label.clone(),
-            }),
+            EventPayload::Checkpoint { label } => {
+                self.checkpoints
+                    .push(
+                        Checkpoint::new(event.sequence(), label.clone()).map_err(|error| {
+                            session_err!(InvalidLifecycle, "invalid checkpoint projection", error,)
+                        })?,
+                    )
+            }
             EventPayload::SessionCompleted => self.status = SessionStatus::Completed,
             EventPayload::Unknown { .. } => {}
         }

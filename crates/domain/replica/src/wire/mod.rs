@@ -1,7 +1,17 @@
 use crate::{Error, ErrorKind};
 use event_log::{EventHash, EventPayload, LogEvent};
+use id_base::{EventId, SessionId};
 use protocol::{WireEvent, WireEventPayload};
 
+/// Converts and validates a protocol event at the replica boundary.
+///
+/// This function is intentionally free-standing because replica owns both the
+/// wire DTO and domain event sides of the conversion.
+///
+/// # Errors
+///
+/// Returns an error for invalid timestamps, hash lengths, or a hash that does
+/// not match the event's canonical contents.
 pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
     let payload = match &event.payload {
         WireEventPayload::SessionStarted => EventPayload::SessionStarted,
@@ -27,17 +37,19 @@ pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
         .transpose()
         .map_err(event_error)?;
     let hash = EventHash::from_bytes(&event.hash).map_err(event_error)?;
-    Ok(LogEvent::from_storage(
-        event.session_id,
+    LogEvent::from_storage(
+        SessionId::from(event.session_id),
         event.sequence,
-        event.event_id,
+        EventId::from(event.event_id),
         occurred_at,
         previous_hash,
         hash,
         payload,
-    ))
+    )
+    .map_err(event_error)
 }
 
+/// Converts a validated domain event to its passive protocol DTO.
 pub fn to_wire_event(event: &LogEvent) -> WireEvent {
     let payload = match event.payload() {
         EventPayload::SessionStarted => WireEventPayload::SessionStarted,
@@ -54,9 +66,9 @@ pub fn to_wire_event(event: &LogEvent) -> WireEvent {
         },
     };
     WireEvent {
-        session_id: event.session_id(),
+        session_id: event.session_id().into(),
         sequence: event.sequence(),
-        event_id: event.event_id(),
+        event_id: event.event_id().into(),
         occurred_at: protocol::WireTimestamp::from_timestamp(event.occurred_at()),
         previous_hash: event.previous_hash().map(|hash| *hash.as_bytes()),
         hash: *event.hash().as_bytes(),

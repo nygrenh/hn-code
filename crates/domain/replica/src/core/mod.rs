@@ -1,10 +1,11 @@
 use crate::wire::from_wire_event;
 use crate::{Checkpoint, Error, ErrorKind, Replica, ReplicaSnapshot, ReplicaStatus, ReplicaStore};
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
-use id_base::Id;
+use id_base::SessionId;
 use protocol::WireEvent;
 impl Replica {
-    pub fn new(session_id: Id) -> Self {
+    /// Creates an empty active replica for a session.
+    pub fn new(session_id: SessionId) -> Self {
         Self {
             session_id,
             log: EventLog::new(session_id),
@@ -14,7 +15,13 @@ impl Replica {
         }
     }
 
-    pub fn from_events(session_id: Id, events: Vec<LogEvent>) -> Result<Self, Error> {
+    /// Restores a replica from a complete validated history.
+    ///
+    /// # Errors
+    ///
+    /// Returns a semantic event or projection error and does not expose a
+    /// partially projected replica.
+    pub fn from_events(session_id: SessionId, events: Vec<LogEvent>) -> Result<Self, Error> {
         let log = EventLog::from_events(session_id, events).map_err(event_error)?;
         let mut replica = Self {
             session_id,
@@ -29,23 +36,37 @@ impl Replica {
         Ok(replica)
     }
 
-    pub async fn load<S: ReplicaStore>(store: &S, session_id: Id) -> Result<Self, Error> {
+    /// Loads and validates a replica through an open store port.
+    ///
+    /// The borrowed store may be a trait object; no `Sized` bound is required.
+    ///
+    /// # Errors
+    ///
+    /// Returns the source-preserving store or event validation error.
+    pub async fn load<S: ReplicaStore + ?Sized>(
+        store: &S,
+        session_id: SessionId,
+    ) -> Result<Self, Error> {
         let events = store.load(session_id).await.map_err(store_error)?;
         Self::from_events(session_id, events)
     }
 
-    pub fn session_id(&self) -> Id {
+    /// Returns the session identifier.
+    pub fn session_id(&self) -> SessionId {
         self.session_id
     }
 
+    /// Borrows the validated event history.
     pub fn events(&self) -> &[LogEvent] {
         self.log.events()
     }
 
+    /// Returns the last event hash.
     pub fn last_hash(&self) -> Option<EventHash> {
         self.log.last_hash()
     }
 
+    /// Builds a read-only projection of this replica.
     pub fn snapshot(&self) -> ReplicaSnapshot {
         ReplicaSnapshot {
             session_id: self.session_id,
@@ -57,6 +78,11 @@ impl Replica {
         }
     }
 
+    /// Applies one validated event atomically to the in-memory projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an event or projection error and leaves the replica unchanged.
     pub fn apply(&mut self, event: LogEvent) -> Result<bool, Error> {
         let mut next = self.clone();
         let applied = next
@@ -71,6 +97,12 @@ impl Replica {
         Ok(true)
     }
 
+    /// Converts and applies one wire event at the protocol/domain boundary.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed, unknown, or hash-inconsistent wire events without
+    /// advancing the replica.
     pub fn apply_wire_event(&mut self, event: &WireEvent) -> Result<bool, Error> {
         if let protocol::WireEventPayload::Unknown { event_type, .. } = &event.payload {
             return Err(replica_err!(
@@ -81,10 +113,11 @@ impl Replica {
         self.apply(from_wire_event(event)?)
     }
 
-    pub fn history_cursor(&self) -> impl Iterator<Item = (u64, [u8; 32])> + '_ {
+    /// Returns sequence/hash pairs for an explicit sync-boundary conversion.
+    pub fn history_cursor(&self) -> impl Iterator<Item = (u64, EventHash)> + '_ {
         self.events()
             .iter()
-            .map(|event| (event.sequence(), *event.hash().as_bytes()))
+            .map(|event| (event.sequence(), event.hash()))
     }
 
     fn apply_projection(&mut self, event: &LogEvent) -> Result<(), Error> {
@@ -100,10 +133,9 @@ impl Replica {
                 }
             }
             EventPayload::Message { content } => self.messages.push(content.clone()),
-            EventPayload::Checkpoint { label } => self.checkpoints.push(Checkpoint {
-                sequence: event.sequence(),
-                label: label.clone(),
-            }),
+            EventPayload::Checkpoint { label } => self
+                .checkpoints
+                .push(Checkpoint::new(event.sequence(), label.clone())),
             EventPayload::SessionCompleted => self.status = ReplicaStatus::Completed,
             EventPayload::Unknown { .. } => {}
         }

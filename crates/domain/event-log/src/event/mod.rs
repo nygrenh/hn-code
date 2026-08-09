@@ -1,5 +1,5 @@
 use crate::{Error, ErrorKind};
-use id_base::Id;
+use id_base::{EventId, SessionId};
 use integrity_base::{
     Digest,
     sha2::{Digest as Sha2Digest, Sha256},
@@ -8,17 +8,53 @@ use time_base::Timestamp;
 
 const CANONICAL_DOMAIN: &[u8] = b"tau:event-log:v1";
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+/// The canonical SHA-256 hash of a [`LogEvent`].
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct EventHash(Digest);
 
 impl EventHash {
+    /// The all-zero hash sentinel used while an event is being assembled.
     pub const ZERO: Self = Self([0; 32]);
 
+    /// Borrows the raw hash bytes for a protocol or persistence boundary.
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
 
+    /// Converts a raw byte slice into an event hash after checking its length.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Self::try_from(bytes)
+    }
+}
+
+impl From<Digest> for EventHash {
+    fn from(bytes: Digest) -> Self {
+        Self(bytes)
+    }
+}
+
+impl From<EventHash> for Digest {
+    fn from(hash: EventHash) -> Self {
+        hash.0
+    }
+}
+
+impl AsRef<[u8; 32]> for EventHash {
+    fn as_ref(&self) -> &[u8; 32] {
+        self.as_bytes()
+    }
+}
+
+impl AsRef<[u8]> for EventHash {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+impl TryFrom<&[u8]> for EventHash {
+    type Error = Error;
+
+    fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
         let bytes: Digest = bytes
             .try_into()
             .map_err(|_| event_log_err!(InvalidEvent, "event hash must contain 32 bytes"))?;
@@ -26,6 +62,9 @@ impl EventHash {
     }
 }
 
+/// A domain event payload. Unknown payloads are preserved only for local
+/// storage/forwarding; sync admission rejects them until the protocol mapping
+/// explicitly understands the event.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EventPayload {
     SessionStarted,
@@ -47,6 +86,7 @@ pub enum EventPayload {
 }
 
 impl EventPayload {
+    /// Returns the stable event kind used by canonical storage encoding.
     pub fn kind(&self) -> &str {
         match self {
             Self::SessionStarted => "session_started",
@@ -57,6 +97,7 @@ impl EventPayload {
         }
     }
 
+    /// Returns the canonical body used by storage and hash calculation.
     pub fn body(&self) -> &str {
         match self {
             Self::SessionStarted | Self::SessionCompleted => "",
@@ -65,6 +106,12 @@ impl EventPayload {
         }
     }
 
+    /// Decodes a storage kind/body pair into a domain payload.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidPayload`] when a known unit event contains
+    /// a body. Unknown event kinds are retained as opaque payloads.
     pub fn from_storage(kind: &str, body: String) -> Result<Self, Error> {
         match kind {
             "session_started" if body.is_empty() => Ok(Self::SessionStarted),
@@ -92,11 +139,12 @@ impl EventPayload {
     }
 }
 
+/// A domain event with a validated intrinsic hash.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LogEvent {
-    pub(crate) session_id: Id,
+    pub(crate) session_id: SessionId,
     pub(crate) sequence: u64,
-    pub(crate) event_id: Id,
+    pub(crate) event_id: EventId,
     pub(crate) occurred_at: Timestamp,
     pub(crate) previous_hash: Option<EventHash>,
     pub(crate) hash: EventHash,
@@ -104,34 +152,84 @@ pub struct LogEvent {
 }
 
 impl LogEvent {
-    pub fn session_id(&self) -> Id {
+    /// Creates a locally-owned event and calculates its canonical hash.
+    ///
+    /// This constructor establishes intrinsic event validity but does not
+    /// establish neighboring sequence or lifecycle rules. Use
+    /// [`crate::EventLog::from_events`] or [`crate::EventLog::append_verified`] for those
+    /// chain-dependent checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::SequenceBreak`] when `sequence` is zero.
+    pub fn new(
+        session_id: SessionId,
+        sequence: u64,
+        event_id: EventId,
+        occurred_at: Timestamp,
+        previous_hash: Option<EventHash>,
+        payload: EventPayload,
+    ) -> Result<Self, Error> {
+        if sequence == 0 {
+            return Err(event_log_err!(
+                SequenceBreak,
+                "event sequence must be positive",
+            ));
+        }
+        let mut event = Self {
+            session_id,
+            sequence,
+            event_id,
+            occurred_at,
+            previous_hash,
+            hash: EventHash::ZERO,
+            payload,
+        };
+        event.hash = event.canonical_hash();
+        Ok(event)
+    }
+
+    /// Returns the session that owns this event.
+    pub fn session_id(&self) -> SessionId {
         self.session_id
     }
 
+    /// Returns the one-based position of this event in its session log.
     pub fn sequence(&self) -> u64 {
         self.sequence
     }
 
-    pub fn event_id(&self) -> Id {
+    /// Returns this event's semantic identifier.
+    pub fn event_id(&self) -> EventId {
         self.event_id
     }
 
+    /// Returns the event timestamp.
     pub fn occurred_at(&self) -> Timestamp {
         self.occurred_at
     }
 
+    /// Returns the preceding hash in the chain, if this is not the first
+    /// event.
     pub fn previous_hash(&self) -> Option<EventHash> {
         self.previous_hash
     }
 
+    /// Returns this event's stored canonical hash.
     pub fn hash(&self) -> EventHash {
         self.hash
     }
 
+    /// Borrows the payload without exposing the event representation.
     pub fn payload(&self) -> &EventPayload {
         &self.payload
     }
 
+    /// Verifies that the stored hash matches the event's canonical contents.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::HashBreak`] when the hash does not match.
     pub fn verify(&self) -> Result<(), Error> {
         if self.hash != self.canonical_hash() {
             return Err(event_log_err!(
@@ -142,6 +240,7 @@ impl LogEvent {
         Ok(())
     }
 
+    /// Calculates the hash that should be stored for this event.
     pub fn canonical_hash(&self) -> EventHash {
         EventHash(hash_bytes(&self.canonical_bytes()))
     }
@@ -165,24 +264,41 @@ impl LogEvent {
         output
     }
 
+    /// Constructs an event from a persistence representation.
+    ///
+    /// This validates intrinsic event invariants (a positive sequence and the
+    /// canonical hash). Relationships with neighboring events remain the
+    /// responsibility of [`crate::EventLog::from_events`] or
+    /// [`crate::EventLog::append_verified`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::SequenceBreak`] for a zero sequence or
+    /// [`ErrorKind::HashBreak`] for a mismatched hash.
     pub fn from_storage(
-        session_id: Id,
+        session_id: SessionId,
         sequence: u64,
-        event_id: Id,
+        event_id: EventId,
         occurred_at: Timestamp,
         previous_hash: Option<EventHash>,
         hash: EventHash,
         payload: EventPayload,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, Error> {
+        let event = Self::new(
             session_id,
             sequence,
             event_id,
             occurred_at,
             previous_hash,
-            hash,
             payload,
+        )?;
+        if event.hash != hash {
+            return Err(event_log_err!(
+                HashBreak,
+                "persisted event hash does not match canonical contents",
+            ));
         }
+        Ok(Self { hash, ..event })
     }
 }
 

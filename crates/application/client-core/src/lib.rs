@@ -1,6 +1,18 @@
+//! Client-side orchestration for a validated replica and sync cursor.
+//!
+//! The client keeps protocol DTOs at the wire boundary and stores semantic
+//! [`id_base::SessionId`] and [`id_base::RequestId`] values internally. Event
+//! application validates before persistence and updates in-memory state only
+//! after the store accepts the event.
+//!
+//! ```
+//! use tau_client_core::ApplyResult;
+//!
+//! assert_eq!(ApplyResult::Applied, ApplyResult::Applied);
+//! ```
 #![forbid(unsafe_code)]
 
-use id_base::Id;
+use id_base::{RequestId, SessionId};
 use protocol::{Command, Cursor, Frame, Message, SyncResponse, WireEvent};
 use replica::{Replica, ReplicaSnapshot, ReplicaStore};
 use sync::{IngestDecision, SyncState};
@@ -15,21 +27,29 @@ error_base::define_error!(
     }
 );
 
+/// The result of applying one remote event.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApplyResult {
     Applied,
     Duplicate,
 }
 
+/// A client-side replica and synchronization coordinator.
 pub struct Client<S> {
-    session_id: Id,
+    session_id: SessionId,
     store: S,
     replica: Replica,
     sync: SyncState,
 }
 
 impl<S: ReplicaStore> Client<S> {
-    pub async fn load(store: S, session_id: Id) -> Result<Self, Error> {
+    /// Loads a client from a replica store, validating any existing history.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving store, sync, or replica error. No client is
+    /// returned when the persisted history is invalid.
+    pub async fn load(store: S, session_id: SessionId) -> Result<Self, Error> {
         let events = store.load(session_id).await.map_err(store_error)?;
         let (replica, sync) = if events.is_empty() {
             (Replica::new(session_id), SyncState::new(session_id))
@@ -47,7 +67,8 @@ impl<S: ReplicaStore> Client<S> {
         })
     }
 
-    pub fn from_empty(store: S, session_id: Id) -> Self {
+    /// Creates a client with an empty in-memory replica.
+    pub fn from_empty(store: S, session_id: SessionId) -> Self {
         Self {
             session_id,
             store,
@@ -56,37 +77,53 @@ impl<S: ReplicaStore> Client<S> {
         }
     }
 
-    pub fn session_id(&self) -> Id {
+    /// Returns the session identifier.
+    pub fn session_id(&self) -> SessionId {
         self.session_id
     }
 
+    /// Returns the current replica projection.
     pub fn snapshot(&self) -> ReplicaSnapshot {
         self.replica.snapshot()
     }
 
+    /// Returns the passive protocol cursor.
     pub fn cursor(&self) -> Cursor {
         self.sync.cursor()
     }
 
-    pub fn resume_frame(&self, request_id: Id) -> Frame {
+    /// Builds a wire resume command for a request.
+    pub fn resume_frame(&self, request_id: RequestId) -> Frame {
         Frame::new(Message::Resume(self.sync.resume(request_id)))
     }
 
-    pub fn pair_frame(&self, request_id: Id, code: impl Into<String>) -> Frame {
+    /// Builds a wire pairing command for a request.
+    pub fn pair_frame(&self, request_id: RequestId, code: impl Into<String>) -> Frame {
         Frame::new(Message::Command(Command::Pair {
-            request_id,
+            request_id: request_id.into(),
             code: code.into(),
         }))
     }
 
-    pub fn append_message_command(&self, request_id: Id, content: impl Into<String>) -> Frame {
+    /// Builds a wire append-message command for a request.
+    pub fn append_message_command(
+        &self,
+        request_id: RequestId,
+        content: impl Into<String>,
+    ) -> Frame {
         Frame::new(Message::Command(Command::AppendMessage {
-            request_id,
-            session_id: self.session_id,
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
             content: content.into(),
         }))
     }
 
+    /// Validates, persists, and projects one received wire event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sync, replica, or store error. The in-memory cursor and
+    /// projection remain unchanged when validation or persistence fails.
     pub async fn apply_received_event(&mut self, event: WireEvent) -> Result<ApplyResult, Error> {
         let mut sync = self.sync.clone();
         let decision = sync.ingest(&event).map_err(sync_error)?;
@@ -108,8 +145,18 @@ impl<S: ReplicaStore> Client<S> {
         Ok(ApplyResult::Applied)
     }
 
+    /// Applies a validated sync response in event order.
+    ///
+    /// The operation has per-event prefix-commit semantics. Callers reload
+    /// before retrying when cancellation or a store error leaves the outcome
+    /// uncertain.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sync, replica, or store error; invalid responses are rejected
+    /// before persistence begins.
     pub async fn apply_sync(&mut self, response: SyncResponse) -> Result<usize, Error> {
-        if response.session_id != self.session_id {
+        if SessionId::from(response.session_id) != self.session_id {
             return Err(client_core_err!(
                 Sync,
                 "sync response belongs to another session",
@@ -132,6 +179,17 @@ impl<S: ReplicaStore> Client<S> {
             }
         }
         Ok(applied)
+    }
+}
+
+impl<S> std::fmt::Debug for Client<S> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Client")
+            .field("session_id", &self.session_id)
+            .field("replica", &self.replica)
+            .field("sync", &self.sync)
+            .finish_non_exhaustive()
     }
 }
 
@@ -172,14 +230,14 @@ mod tests {
 
         fn load<'a>(
             &'a self,
-            _session_id: Id,
+            _session_id: SessionId,
         ) -> BoxFuture<'a, Result<Vec<event_log::LogEvent>, Self::Error>> {
             Box::pin(async move { Ok(self.0.lock().unwrap().clone()) })
         }
 
         fn append<'a>(
             &'a self,
-            _session_id: Id,
+            _session_id: SessionId,
             events: Vec<event_log::LogEvent>,
         ) -> BoxFuture<'a, Result<(), Self::Error>> {
             Box::pin(async move {
@@ -191,13 +249,13 @@ mod tests {
 
     #[runtime_base::tokio::test]
     async fn applies_event_and_issues_protocol_command() {
-        let session_id = Id::new_v4();
+        let session_id = SessionId::new();
         let store = MemoryStore::default();
         let mut client = Client::from_empty(store, session_id);
         let mut log = EventLog::new(session_id);
         let event = log
             .append(
-                Id::new_v4(),
+                id_base::EventId::new(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
                 EventPayload::SessionStarted,
             )
@@ -216,9 +274,9 @@ mod tests {
                 .unwrap(),
             ApplyResult::Duplicate
         );
-        assert_eq!(client.snapshot().event_count, 1);
+        assert_eq!(client.snapshot().event_count(), 1);
 
-        let frame = client.append_message_command(Id::new_v4(), "hello");
+        let frame = client.append_message_command(RequestId::new(), "hello");
         assert!(
             matches!(frame.message, Message::Command(Command::AppendMessage { content, .. }) if content == "hello")
         );
@@ -226,20 +284,20 @@ mod tests {
 
     #[runtime_base::tokio::test]
     async fn rejects_a_sync_response_with_an_inconsistent_cursor_before_persisting() {
-        let session_id = Id::new_v4();
+        let session_id = SessionId::new();
         let store = MemoryStore::default();
         let mut client = Client::from_empty(store, session_id);
         let mut log = EventLog::new(session_id);
         let event = log
             .append(
-                Id::new_v4(),
+                id_base::EventId::new(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
                 EventPayload::SessionStarted,
             )
             .unwrap();
 
         let response = SyncResponse {
-            session_id,
+            session_id: session_id.into(),
             events: vec![replica::to_wire_event(&event)],
             cursor: Cursor {
                 next_sequence: 99,
@@ -249,7 +307,7 @@ mod tests {
         };
         let error = client.apply_sync(response).await.unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Sync);
-        assert_eq!(client.snapshot().event_count, 0);
+        assert_eq!(client.snapshot().event_count(), 0);
         assert_eq!(client.cursor(), Cursor::beginning());
     }
 }

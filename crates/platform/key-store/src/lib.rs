@@ -134,21 +134,16 @@ impl KeyStore for FileKeyStore {
         let Some(bytes) = self.read(alias, "identity")? else {
             return Ok(None);
         };
-        if bytes.len() != 4 + 1 + KEY_SIZE + KEY_SIZE
-            || &bytes[..4] != IDENTITY_MAGIC
-            || bytes[4] != FORMAT_VERSION
-        {
-            return Err(key_store_err!(
-                InvalidData,
-                "persisted identity has an invalid format"
-            ));
-        }
-        NoiseKeyPair::new(
-            bytes[5..5 + KEY_SIZE].to_vec(),
-            bytes[5 + KEY_SIZE..].to_vec(),
-        )
-        .map(Some)
-        .map_err(|error| key_store_err!(Crypto, "persisted identity contains invalid keys", error,))
+        let (private, public) = parse_key_pair_record(
+            &bytes,
+            IDENTITY_MAGIC,
+            "persisted identity has an invalid format",
+        )?;
+        NoiseKeyPair::new(private, public)
+            .map(Some)
+            .map_err(|error| {
+                key_store_err!(Crypto, "persisted identity contains invalid keys", error,)
+            })
     }
 
     fn save_identity(&self, alias: &str, identity: &NoiseKeyPair) -> Result<(), Error> {
@@ -166,20 +161,12 @@ impl KeyStore for FileKeyStore {
         let Some(bytes) = self.read(alias, "credential")? else {
             return Ok(None);
         };
-        if bytes.len() != 4 + 1 + KEY_SIZE + KEY_SIZE
-            || &bytes[..4] != CREDENTIAL_MAGIC
-            || bytes[4] != FORMAT_VERSION
-        {
-            return Err(key_store_err!(
-                InvalidData,
-                "paired device credential has an invalid format"
-            ));
-        }
-        DeviceCredential::new(
-            bytes[5..5 + KEY_SIZE].to_vec(),
-            bytes[5 + KEY_SIZE..].to_vec(),
-        )
-        .map(Some)
+        let (device_static_key, master_static_key) = parse_key_pair_record(
+            &bytes,
+            CREDENTIAL_MAGIC,
+            "paired device credential has an invalid format",
+        )?;
+        DeviceCredential::new(device_static_key, master_static_key).map(Some)
     }
 
     fn save_device_credential(
@@ -199,16 +186,27 @@ impl KeyStore for FileKeyStore {
         let Some(bytes) = self.read(alias, "trusted")? else {
             return Ok(Vec::new());
         };
-        if bytes.len() < 4 + 1 + 4
-            || &bytes[..4] != TRUSTED_PEERS_MAGIC
-            || bytes[4] != FORMAT_VERSION
+        let Some(header) = bytes.get(..9) else {
+            return Err(key_store_err!(
+                InvalidData,
+                "trusted peer file has an invalid format"
+            ));
+        };
+        if header.get(..4) != Some(TRUSTED_PEERS_MAGIC.as_slice())
+            || header.get(4) != Some(&FORMAT_VERSION)
         {
             return Err(key_store_err!(
                 InvalidData,
                 "trusted peer file has an invalid format"
             ));
         }
-        let count = u32::from_be_bytes(bytes[5..9].try_into().expect("checked header length"));
+        let count_bytes = header.get(5..9).ok_or_else(|| {
+            key_store_err!(InvalidData, "trusted peer file has an invalid format")
+        })?;
+        let count_bytes: [u8; 4] = count_bytes
+            .try_into()
+            .map_err(|_| key_store_err!(InvalidData, "trusted peer file has an invalid format"))?;
+        let count = u32::from_be_bytes(count_bytes);
         let expected =
             9usize
                 .checked_add((count as usize).checked_mul(KEY_SIZE).ok_or_else(|| {
@@ -221,10 +219,29 @@ impl KeyStore for FileKeyStore {
                 "trusted peer file is truncated"
             ));
         }
-        Ok(bytes[9..]
-            .chunks_exact(KEY_SIZE)
-            .map(ToOwned::to_owned)
-            .collect())
+        let mut peers: Vec<Vec<u8>> = Vec::with_capacity(count as usize);
+        for index in 0..count as usize {
+            let start =
+                9usize
+                    .checked_add(index.checked_mul(KEY_SIZE).ok_or_else(|| {
+                        key_store_err!(InvalidData, "trusted peer file is too large")
+                    })?)
+                    .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is too large"))?;
+            let end = start
+                .checked_add(KEY_SIZE)
+                .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is too large"))?;
+            let peer = bytes
+                .get(start..end)
+                .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is truncated"))?;
+            if peers.iter().any(|known| known.as_slice() == peer) {
+                return Err(key_store_err!(
+                    InvalidData,
+                    "trusted peer file contains a duplicate key"
+                ));
+            }
+            peers.push(peer.to_vec());
+        }
+        Ok(peers)
     }
 
     fn trust_peer(&self, alias: &str, static_key: &[u8]) -> Result<(), Error> {
@@ -271,6 +288,30 @@ fn validate_key(key: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+fn parse_key_pair_record(
+    bytes: &[u8],
+    magic: &[u8; 4],
+    invalid_format_message: &'static str,
+) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    let expected_len = 4 + 1 + KEY_SIZE + KEY_SIZE;
+    if bytes.len() != expected_len {
+        return Err(key_store_err!(InvalidData, invalid_format_message));
+    }
+    let Some(header) = bytes.get(..5) else {
+        return Err(key_store_err!(InvalidData, invalid_format_message));
+    };
+    if header.get(..4) != Some(magic.as_slice()) || header.get(4) != Some(&FORMAT_VERSION) {
+        return Err(key_store_err!(InvalidData, invalid_format_message));
+    }
+    let private = bytes
+        .get(5..5 + KEY_SIZE)
+        .ok_or_else(|| key_store_err!(InvalidData, invalid_format_message))?;
+    let public = bytes
+        .get(5 + KEY_SIZE..expected_len)
+        .ok_or_else(|| key_store_err!(InvalidData, invalid_format_message))?;
+    Ok((private.to_vec(), public.to_vec()))
+}
+
 fn io_error(error: io::Error) -> Error {
     key_store_err!(Io, "key-store filesystem operation failed", error)
 }
@@ -298,18 +339,82 @@ pub mod re_exports {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::{
+        panic::{AssertUnwindSafe, catch_unwind},
+        sync::atomic::{AtomicU64, Ordering},
+    };
 
     static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(0);
 
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new() -> Self {
+            loop {
+                let path = std::env::temp_dir().join(format!(
+                    "tau-key-store-{}-{}",
+                    std::process::id(),
+                    NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed)
+                ));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self { path },
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("failed to create key-store test directory: {error}"),
+                }
+            }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn identity_record(identity: &NoiseKeyPair) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(4 + 1 + KEY_SIZE + KEY_SIZE);
+        bytes.extend_from_slice(IDENTITY_MAGIC);
+        bytes.push(FORMAT_VERSION);
+        bytes.extend_from_slice(identity.private_key());
+        bytes.extend_from_slice(identity.public_key());
+        bytes
+    }
+
+    fn credential_record(credential: &DeviceCredential) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(4 + 1 + KEY_SIZE + KEY_SIZE);
+        bytes.extend_from_slice(CREDENTIAL_MAGIC);
+        bytes.push(FORMAT_VERSION);
+        bytes.extend_from_slice(credential.device_static_key());
+        bytes.extend_from_slice(credential.master_static_key());
+        bytes
+    }
+
+    fn trusted_record(peers: &[&[u8]]) -> Vec<u8> {
+        let count = u32::try_from(peers.len()).unwrap();
+        let mut bytes = Vec::with_capacity(9 + peers.len() * KEY_SIZE);
+        bytes.extend_from_slice(TRUSTED_PEERS_MAGIC);
+        bytes.push(FORMAT_VERSION);
+        bytes.extend_from_slice(&count.to_be_bytes());
+        for peer in peers {
+            bytes.extend_from_slice(peer);
+        }
+        bytes
+    }
+
+    fn write_fixture(store: &FileKeyStore, alias: &str, suffix: &str, bytes: &[u8]) {
+        fs::write(store.path(alias, suffix).unwrap(), bytes).unwrap();
+    }
+
     #[test]
     fn identities_credentials_and_trust_are_persistent() {
-        let root = std::env::temp_dir().join(format!(
-            "tau-key-store-{}-{}",
-            std::process::id(),
-            NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let store = FileKeyStore::new(&root);
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
         let identity = store.load_or_create_identity("client").unwrap();
         assert_eq!(
             store
@@ -326,7 +431,7 @@ mod tests {
             .trust_peer("master", credential.device_static_key())
             .unwrap();
 
-        let reopened = FileKeyStore::new(&root);
+        let reopened = FileKeyStore::new(fixture.path());
         assert_eq!(
             reopened.load_device_credential("client").unwrap(),
             Some(credential)
@@ -335,15 +440,172 @@ mod tests {
             reopened.load_trusted_peers("master").unwrap(),
             vec![identity.public_key().to_vec()]
         );
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn aliases_cannot_escape_the_store_root() {
-        let store = FileKeyStore::new("/tmp/tau-key-store-test");
-        assert_eq!(
-            store.load_identity("../outside").unwrap_err().kind(),
-            ErrorKind::InvalidAlias
-        );
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
+        for alias in ["", "../outside", "a/b", ".", "..", "space name", "a.n"] {
+            assert_eq!(
+                store.load_identity(alias).unwrap_err().kind(),
+                ErrorKind::InvalidAlias,
+                "alias should be rejected: {alias:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_identity_records_are_rejected_without_panicking() {
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
+        let identity = crypto::generate_noise_keypair().unwrap();
+        let valid = identity_record(&identity);
+
+        let mut bad_magic = valid.clone();
+        bad_magic[..4].copy_from_slice(b"BAD!");
+        let mut bad_version = valid.clone();
+        bad_version[4] = FORMAT_VERSION + 1;
+        let truncated = valid[..valid.len() - 1].to_vec();
+
+        for (name, bytes) in [
+            ("bad magic", bad_magic),
+            ("bad version", bad_version),
+            ("truncated", truncated),
+        ] {
+            write_fixture(&store, "client", "identity", &bytes);
+            let result = catch_unwind(AssertUnwindSafe(|| store.load_identity("client")));
+            assert!(result.is_ok(), "{name} identity record panicked");
+            assert_eq!(
+                result.unwrap().unwrap_err().kind(),
+                ErrorKind::InvalidData,
+                "{name} identity record should be invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn persisted_mismatched_identity_is_rejected_without_installing_state() {
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
+        let identity = crypto::generate_noise_keypair().unwrap();
+        let mut tampered = identity_record(&identity);
+        tampered[5 + KEY_SIZE] ^= 1;
+        write_fixture(&store, "client", "identity", &tampered);
+
+        let path = store.path("client", "identity").unwrap();
+        let before = fs::read(&path).unwrap();
+        let result = catch_unwind(AssertUnwindSafe(|| store.load_or_create_identity("client")));
+        assert!(result.is_ok(), "mismatched identity record panicked");
+        assert_eq!(result.unwrap().unwrap_err().kind(), ErrorKind::Crypto);
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn malformed_credentials_are_rejected_without_panicking() {
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
+        let credential = DeviceCredential::new(vec![1; KEY_SIZE], vec![2; KEY_SIZE]).unwrap();
+        let valid = credential_record(&credential);
+
+        let mut bad_magic = valid.clone();
+        bad_magic[..4].copy_from_slice(b"BAD!");
+        let mut bad_version = valid.clone();
+        bad_version[4] = FORMAT_VERSION + 1;
+        let truncated = valid[..valid.len() - 1].to_vec();
+
+        for (name, bytes) in [
+            ("bad magic", bad_magic),
+            ("bad version", bad_version),
+            ("truncated", truncated),
+        ] {
+            write_fixture(&store, "client", "credential", &bytes);
+            let result = catch_unwind(AssertUnwindSafe(|| store.load_device_credential("client")));
+            assert!(result.is_ok(), "{name} credential record panicked");
+            assert_eq!(
+                result.unwrap().unwrap_err().kind(),
+                ErrorKind::InvalidData,
+                "{name} credential record should be invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_trusted_peer_records_are_rejected_without_partial_state() {
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
+        let peer = vec![3; KEY_SIZE];
+        let valid = trusted_record(&[peer.as_slice()]);
+
+        let mut bad_magic = valid.clone();
+        bad_magic[..4].copy_from_slice(b"BAD!");
+        let mut bad_version = valid.clone();
+        bad_version[4] = FORMAT_VERSION + 1;
+        let truncated = valid[..8].to_vec();
+        let mut oversized_count = TRUSTED_PEERS_MAGIC.to_vec();
+        oversized_count.push(FORMAT_VERSION);
+        oversized_count.extend_from_slice(&u32::MAX.to_be_bytes());
+        let duplicate = trusted_record(&[peer.as_slice(), peer.as_slice()]);
+
+        for (name, bytes) in [
+            ("bad magic", bad_magic),
+            ("bad version", bad_version),
+            ("truncated", truncated),
+            ("oversized count", oversized_count),
+            ("duplicate", duplicate),
+        ] {
+            write_fixture(&store, "master", "trusted", &bytes);
+            let result = catch_unwind(AssertUnwindSafe(|| store.load_trusted_peers("master")));
+            assert!(result.is_ok(), "{name} trusted-peer record panicked");
+            assert_eq!(
+                result.unwrap().unwrap_err().kind(),
+                ErrorKind::InvalidData,
+                "{name} trusted-peer record should be invalid"
+            );
+
+            let before = fs::read(store.path("master", "trusted").unwrap()).unwrap();
+            let trust_result = catch_unwind(AssertUnwindSafe(|| store.trust_peer("master", &peer)));
+            assert!(trust_result.is_ok(), "{name} trust operation panicked");
+            assert_eq!(
+                trust_result.unwrap().unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
+            assert_eq!(
+                fs::read(store.path("master", "trusted").unwrap()).unwrap(),
+                before,
+                "{name} failure should not rewrite the trusted-peer file"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn persisted_key_store_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
+        let identity = store.load_or_create_identity("client").unwrap();
+        let credential =
+            DeviceCredential::new(identity.public_key().to_vec(), vec![7; KEY_SIZE]).unwrap();
+        store.save_device_credential("client", &credential).unwrap();
+        store
+            .trust_peer("master", credential.device_static_key())
+            .unwrap();
+
+        let directory_mode = fs::metadata(fixture.path()).unwrap().permissions().mode() & 0o777;
+        assert_eq!(directory_mode, 0o700);
+        for (alias, suffix) in [
+            ("client", "identity"),
+            ("client", "credential"),
+            ("master", "trusted"),
+        ] {
+            let mode = fs::metadata(store.path(alias, suffix).unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "unexpected mode for {alias}.{suffix}");
+        }
     }
 }
