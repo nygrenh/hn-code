@@ -1,13 +1,17 @@
 #![forbid(unsafe_code)]
 
+use std::time::{Duration, Instant};
+
 use client_core::Client;
 use codec_json::JsonCodec;
 use id_base::{RequestId, SessionId, Uuid};
 use key_store::{DeviceCredential, FileKeyStore, KeyStore};
-use protocol::Message;
+use protocol::{ChatResponse, Message};
 use replica_sqlite::SqliteReplicaStore;
 use secure_channel::{ClientConfig, ClientHandshake, SecureChannel};
 use transport_client::ClientTransport;
+
+const IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 error_base::define_error!(
     Error,
@@ -68,7 +72,7 @@ async fn run() -> Result<(), Error> {
     let mut client = Client::load(store, session_id)
         .await
         .map_err(|error| cli_err!(Replica, "failed to load the client replica", error,))?;
-    let mut transport = ClientTransport::connect(&master_url)
+    let mut transport = ClientTransport::connect_until(&master_url, operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to connect to the master", error,))?;
     let client_config = ClientConfig::new(identity).map_err(|error| {
@@ -94,18 +98,19 @@ async fn run() -> Result<(), Error> {
     let mut handshake = ClientHandshake::new(client_config.clone())
         .map_err(|error| cli_err!(SecureChannel, "failed to initialize secure channel", error,))?;
     transport
-        .send(
+        .send_until(
             handshake
                 .start()
                 .map_err(|error| {
                     cli_err!(SecureChannel, "failed to create client handshake", error,)
                 })?
                 .into(),
+            operation_deadline(),
         )
         .await
         .map_err(|error| cli_err!(Transport, "failed to send client handshake", error,))?;
     let handshake_response = transport
-        .recv()
+        .recv_until(operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to receive server handshake", error,))?
         .ok_or_else(|| cli_err!(SecureChannel, "master closed during handshake"))?;
@@ -114,7 +119,7 @@ async fn run() -> Result<(), Error> {
         .map_err(|error| cli_err!(SecureChannel, "server handshake was rejected", error,))?
         .ok_or_else(|| cli_err!(SecureChannel, "server sent an incomplete handshake"))?;
     transport
-        .send(final_handshake.into())
+        .send_until(final_handshake.into(), operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to send final handshake", error,))?;
     let mut channel = handshake
@@ -163,30 +168,28 @@ async fn run() -> Result<(), Error> {
         return Err(cli_err!(Protocol, "master did not return a sync response"));
     }
 
-    if let Ok(content) = std::env::var("TAU_MESSAGE") {
-        let command = client.append_message_command(RequestId::new(), content);
+    if let Some(content) = one_shot_message()? {
+        let request_id = RequestId::new();
+        let command = client.append_message_command(request_id, content);
         send_frame(&mut transport, &mut channel, &codec, &command).await?;
         let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
-        if let protocol::Message::Event(event) = frame.message {
-            client
-                .apply_received_event(event)
-                .await
-                .map_err(|error| cli_err!(Protocol, "master sent an invalid event", error,))?;
-        } else {
-            return Err(cli_err!(
-                Protocol,
-                "master did not return an event response"
-            ));
-        }
+        let response = correlated_chat_response(frame, request_id, session_id)?;
+        client
+            .apply_received_event(response.user_event)
+            .await
+            .map_err(
+                |error| cli_err!(Protocol, "master sent an invalid committed event", error,),
+            )?;
+        println!("{}", response.content);
     }
 
-    println!(
+    eprintln!(
         "connected to master for session {} ({} events)",
         client.session_id(),
         client.snapshot().event_count()
     );
     transport
-        .close()
+        .close_until(operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to close the master connection", error,))
 }
@@ -204,7 +207,7 @@ async fn send_frame(
         .encrypt(&bytes)
         .map_err(|error| cli_err!(SecureChannel, "failed to encrypt protocol frame", error,))?;
     transport
-        .send(bytes.into())
+        .send_until(bytes.into(), operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to send protocol frame", error,))
 }
@@ -215,7 +218,7 @@ async fn receive_frame(
     codec: &JsonCodec,
 ) -> Result<protocol::Frame, Error> {
     let bytes = transport
-        .recv()
+        .recv_until(operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to receive protocol frame", error,))?
         .ok_or_else(|| cli_err!(Transport, "master closed the connection"))?;
@@ -231,4 +234,161 @@ fn main() -> Result<(), Error> {
     let runtime = process_base::runtime_base::tokio::runtime::Runtime::new()
         .map_err(|error| cli_err!(Startup, "client runtime must start", error,))?;
     runtime.block_on(run())
+}
+
+fn operation_deadline() -> Instant {
+    Instant::now()
+        .checked_add(IO_TIMEOUT)
+        .unwrap_or_else(Instant::now)
+}
+
+fn one_shot_message() -> Result<Option<String>, Error> {
+    if let Ok(content) = std::env::var("TAU_MESSAGE") {
+        return Ok(Some(content));
+    }
+
+    let mut arguments = std::env::args_os().skip(1);
+    let Some(content) = arguments.next() else {
+        return Ok(None);
+    };
+    if arguments.next().is_some() {
+        return Err(cli_err!(
+            Startup,
+            "at most one positional message argument is supported"
+        ));
+    }
+    Ok(Some(content.to_string_lossy().into_owned()))
+}
+
+fn correlated_chat_response(
+    frame: protocol::Frame,
+    request_id: RequestId,
+    session_id: SessionId,
+) -> Result<ChatResponse, Error> {
+    frame
+        .validate()
+        .map_err(|error| cli_err!(Protocol, "master sent an invalid response", error,))?;
+    match frame.message {
+        Message::ChatResponse(response) => {
+            if RequestId::from(response.request_id) != request_id {
+                return Err(cli_err!(
+                    Protocol,
+                    "master returned a response for another request"
+                ));
+            }
+            if SessionId::from(response.session_id) != session_id {
+                return Err(cli_err!(
+                    Protocol,
+                    "master returned a response for another session"
+                ));
+            }
+            Ok(response)
+        }
+        Message::Error {
+            request_id: response_id,
+            error,
+        } => {
+            if response_id.map(RequestId::from) != Some(request_id) {
+                return Err(cli_err!(
+                    Protocol,
+                    "master returned an error for another request"
+                ));
+            }
+            Err(cli_err!(Protocol, error.message))
+        }
+        Message::Command(_)
+        | Message::Pairing(_)
+        | Message::Event(_)
+        | Message::Resume(_)
+        | Message::Sync(_) => Err(cli_err!(Protocol, "master returned an unexpected response")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::{WireEvent, WireEventPayload, WireTimestamp};
+
+    fn response(request_id: RequestId, session_id: SessionId) -> ChatResponse {
+        ChatResponse {
+            request_id: request_id.into_uuid().into(),
+            session_id: session_id.into_uuid().into(),
+            user_event: WireEvent {
+                session_id: session_id.into_uuid().into(),
+                sequence: 1,
+                event_id: Uuid::new_v4().into(),
+                occurred_at: WireTimestamp {
+                    seconds: 1,
+                    nanoseconds: 0,
+                },
+                previous_hash: None,
+                hash: [7; 32],
+                payload: WireEventPayload::Message {
+                    content: "hello".into(),
+                },
+            },
+            content: "model answer".into(),
+        }
+    }
+
+    #[test]
+    fn renders_correlated_model_content() {
+        let request_id = RequestId::new();
+        let session_id = SessionId::new();
+        let result = correlated_chat_response(
+            protocol::Frame::new(Message::ChatResponse(response(request_id, session_id))),
+            request_id,
+            session_id,
+        )
+        .unwrap();
+        assert_eq!(result.content, "model answer");
+    }
+
+    #[test]
+    fn rejects_wrong_request_and_session_ids() {
+        let request_id = RequestId::new();
+        let session_id = SessionId::new();
+        let other_request = RequestId::new();
+        let other_session = SessionId::new();
+        let frame =
+            protocol::Frame::new(Message::ChatResponse(response(other_request, session_id)));
+        assert_eq!(
+            correlated_chat_response(frame, request_id, session_id)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Protocol
+        );
+        let frame =
+            protocol::Frame::new(Message::ChatResponse(response(request_id, other_session)));
+        assert_eq!(
+            correlated_chat_response(frame, request_id, session_id)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Protocol
+        );
+    }
+
+    #[test]
+    fn renders_correlated_protocol_error_safely() {
+        let request_id = RequestId::new();
+        let frame = protocol::Frame::new(Message::Error {
+            request_id: Some(request_id.into_uuid().into()),
+            error: protocol::WireError::new(protocol::WireErrorCode::InvalidRequest, "bad input"),
+        });
+        let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();
+        assert_eq!(error.message(), "bad input");
+    }
+
+    #[test]
+    fn rejects_unexpected_event_response() {
+        let session_id = SessionId::new();
+        let event = response(RequestId::new(), session_id).user_event;
+        let frame = protocol::Frame::new(Message::Event(event));
+        assert_eq!(
+            correlated_chat_response(frame, RequestId::new(), session_id)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Protocol
+        );
+    }
 }
