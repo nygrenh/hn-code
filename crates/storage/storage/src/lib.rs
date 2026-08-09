@@ -6,6 +6,14 @@
 //! details; this crate deliberately does not re-export SQLx or persistence
 //! rows.
 
-error_base::define_error!(Error, ErrorKind, storage_err { Internal });
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    #[expect(
+        unused_macros,
+        reason = "the required crate-local error constructor is reserved for future fallible APIs"
+    )]
+    storage_err { Internal }
+);
 
 pub mod prelude;

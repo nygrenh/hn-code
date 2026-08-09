@@ -437,8 +437,19 @@ impl SecureChannel {
                 "secure-channel payload has no sequence"
             ));
         }
-        let mut sequence_bytes = [0; SEQUENCE_SIZE];
-        sequence_bytes.copy_from_slice(&plaintext[..SEQUENCE_SIZE]);
+        let sequence_bytes = plaintext.get(..SEQUENCE_SIZE).ok_or_else(|| {
+            secure_channel_err!(
+                InvalidDataFrame,
+                "secure-channel payload has no complete sequence"
+            )
+        })?;
+        let sequence_bytes: [u8; SEQUENCE_SIZE] = sequence_bytes.try_into().map_err(|error| {
+            secure_channel_err!(
+                InvalidDataFrame,
+                "secure-channel payload has an invalid sequence",
+                error,
+            )
+        })?;
         let sequence = u64::from_be_bytes(sequence_bytes);
         let expected = self.next_receive_sequence;
         if sequence < expected {
@@ -458,7 +469,10 @@ impl SecureChannel {
         self.next_receive_sequence = expected
             .checked_add(1)
             .ok_or_else(|| secure_channel_err!(SequenceExhausted, "inbound sequence exhausted"))?;
-        Ok(plaintext[SEQUENCE_SIZE..length].to_vec())
+        let payload = plaintext.get(SEQUENCE_SIZE..length).ok_or_else(|| {
+            secure_channel_err!(InvalidDataFrame, "secure-channel payload length is invalid")
+        })?;
+        Ok(payload.to_vec())
     }
 
     pub fn close(&mut self) {
@@ -508,28 +522,51 @@ fn write_handshake(
     payload: &[u8],
 ) -> Result<Vec<u8>, Error> {
     let mut message = vec![0; HANDSHAKE_HEADER_SIZE + MAX_NOISE_MESSAGE];
+    let output = message.get_mut(HANDSHAKE_HEADER_SIZE..).ok_or_else(|| {
+        secure_channel_err!(Handshake, "Noise handshake output buffer is invalid")
+    })?;
     let length = state
-        .write_message(payload, &mut message[HANDSHAKE_HEADER_SIZE..])
+        .write_message(payload, output)
         .map_err(|error| secure_channel_err!(Handshake, "Noise handshake write failed", error,))?;
     let mut frame = Vec::with_capacity(HANDSHAKE_HEADER_SIZE + length);
     frame.extend_from_slice(HANDSHAKE_TAG);
     frame.push(FRAME_VERSION);
-    frame.extend_from_slice(&message[HANDSHAKE_HEADER_SIZE..HANDSHAKE_HEADER_SIZE + length]);
+    let payload = message
+        .get(HANDSHAKE_HEADER_SIZE..HANDSHAKE_HEADER_SIZE + length)
+        .ok_or_else(|| {
+            secure_channel_err!(Handshake, "Noise handshake output length is invalid")
+        })?;
+    frame.extend_from_slice(payload);
     Ok(frame)
 }
 
 fn decode_handshake(frame: &[u8]) -> Result<&[u8], Error> {
-    if frame.len() < HANDSHAKE_HEADER_SIZE
-        || frame.len() > MAX_HANDSHAKE_FRAME_SIZE
-        || &frame[..HANDSHAKE_TAG.len()] != HANDSHAKE_TAG
-        || frame[HANDSHAKE_TAG.len()] != FRAME_VERSION
+    if frame.len() < HANDSHAKE_HEADER_SIZE || frame.len() > MAX_HANDSHAKE_FRAME_SIZE {
+        return Err(secure_channel_err!(
+            InvalidHandshakeFrame,
+            "invalid secure-channel handshake frame"
+        ));
+    }
+    let Some(header) = frame.get(..HANDSHAKE_HEADER_SIZE) else {
+        return Err(secure_channel_err!(
+            InvalidHandshakeFrame,
+            "invalid secure-channel handshake frame"
+        ));
+    };
+    if header.get(..HANDSHAKE_TAG.len()) != Some(HANDSHAKE_TAG.as_slice())
+        || header.get(HANDSHAKE_TAG.len()) != Some(&FRAME_VERSION)
     {
         return Err(secure_channel_err!(
             InvalidHandshakeFrame,
             "invalid secure-channel handshake frame"
         ));
     }
-    Ok(&frame[HANDSHAKE_HEADER_SIZE..])
+    frame.get(HANDSHAKE_HEADER_SIZE..).ok_or_else(|| {
+        secure_channel_err!(
+            InvalidHandshakeFrame,
+            "invalid secure-channel handshake frame"
+        )
+    })
 }
 
 fn finish_state(
@@ -637,8 +674,12 @@ mod tests {
             remote_static_key: &[u8],
             handshake_hash: &[u8],
         ) -> Result<(), Error> {
-            *self.call.lock().unwrap() =
-                Some((role, remote_static_key.to_vec(), handshake_hash.to_vec()));
+            *self.call.lock().map_err(|_poison| {
+                secure_channel_err!(
+                    InvalidConfiguration,
+                    "recording authenticator state is poisoned"
+                )
+            })? = Some((role, remote_static_key.to_vec(), handshake_hash.to_vec()));
             Ok(())
         }
     }

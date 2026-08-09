@@ -12,7 +12,15 @@
 //! ```
 #![forbid(unsafe_code)]
 
-error_base::define_error!(Error, ErrorKind, domain_err { InvalidProject });
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    #[expect(
+        unused_macros,
+        reason = "the required crate-local error constructor is reserved for future fallible APIs"
+    )]
+    domain_err { InvalidProject }
+);
 
 pub use id_base::ProjectId;
 

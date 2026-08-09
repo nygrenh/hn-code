@@ -29,7 +29,9 @@ fn keypair_rejects_invalid_key_lengths() {
 fn keypair_rejects_same_length_mismatched_public_key() {
     let keypair = generate_noise_keypair().expect("Noise keypair generation");
     let mut mismatched_public = keypair.public_key().to_vec();
-    mismatched_public[0] ^= 1;
+    *mismatched_public
+        .get_mut(0)
+        .expect("generated public key has a first byte") ^= 1;
 
     let error = NoiseKeyPair::new(keypair.private_key().to_vec(), mismatched_public).unwrap_err();
 
@@ -82,19 +84,34 @@ fn valid_keypairs_construct_a_secure_noise_channel() {
         .write_message(&[], &mut first)
         .expect("first handshake message");
     responder
-        .read_message(&first[..first_len], &mut payload)
+        .read_message(
+            first
+                .get(..first_len)
+                .expect("first handshake message fits output buffer"),
+            &mut payload,
+        )
         .expect("first handshake message read");
     let second_len = responder
         .write_message(&[], &mut second)
         .expect("second handshake message");
     initiator
-        .read_message(&second[..second_len], &mut payload)
+        .read_message(
+            second
+                .get(..second_len)
+                .expect("second handshake message fits output buffer"),
+            &mut payload,
+        )
         .expect("second handshake message read");
     let third_len = initiator
         .write_message(&[], &mut third)
         .expect("third handshake message");
     responder
-        .read_message(&third[..third_len], &mut payload)
+        .read_message(
+            third
+                .get(..third_len)
+                .expect("third handshake message fits output buffer"),
+            &mut payload,
+        )
         .expect("third handshake message read");
 
     let mut initiator = initiator
@@ -109,8 +126,18 @@ fn valid_keypairs_construct_a_secure_noise_channel() {
         .write_message(b"secure payload", &mut encrypted)
         .expect("secure message write");
     let decrypted_len = responder
-        .read_message(&encrypted[..encrypted_len], &mut decrypted)
+        .read_message(
+            encrypted
+                .get(..encrypted_len)
+                .expect("encrypted message fits output buffer"),
+            &mut decrypted,
+        )
         .expect("secure message read");
 
-    assert_eq!(&decrypted[..decrypted_len], b"secure payload");
+    assert_eq!(
+        decrypted
+            .get(..decrypted_len)
+            .expect("decrypted message fits output buffer"),
+        b"secure payload"
+    );
 }

@@ -297,10 +297,9 @@ async fn load_session_from(
 
     let mut events = Vec::with_capacity(rows.len());
     for row in rows {
-        let sequence = row
-            .sequence
-            .try_into()
-            .map_err(|_| session_sqlite_err!(InvalidData, "event sequence is negative"))?;
+        let sequence = row.sequence.try_into().map_err(|error| {
+            session_sqlite_err!(InvalidData, "event sequence is negative", error,)
+        })?;
         let event_id = event_id_from_bytes(&row.event_id)?;
         let occurred_at = timestamp_from_columns(row.occurred_seconds, row.occurred_nanos)?;
         let previous_hash = row
@@ -339,8 +338,12 @@ async fn insert_event(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     event: &LogEvent,
 ) -> Result<(), Error> {
-    let sequence = i64::try_from(event.sequence()).map_err(|_| {
-        session_sqlite_err!(InvalidData, "event sequence exceeds SQLite integer range",)
+    let sequence = i64::try_from(event.sequence()).map_err(|error| {
+        session_sqlite_err!(
+            InvalidData,
+            "event sequence exceeds SQLite integer range",
+            error,
+        )
     })?;
     let event_id = event.event_id().as_bytes().to_vec();
     let occurred_seconds = event.occurred_at().unix_timestamp();
@@ -403,13 +406,12 @@ async fn load_idempotency(
         ));
     }
     let identity = row.command_identity;
-    let command_identity: [u8; 32] = identity
-        .try_into()
-        .map_err(|_| session_sqlite_err!(InvalidData, "command identity must contain 32 bytes"))?;
-    let event_sequence = row
-        .event_sequence
-        .try_into()
-        .map_err(|_| session_sqlite_err!(InvalidData, "idempotency event sequence is negative"))?;
+    let command_identity: [u8; 32] = identity.try_into().map_err(|_bytes| {
+        session_sqlite_err!(InvalidData, "command identity must contain 32 bytes")
+    })?;
+    let event_sequence = row.event_sequence.try_into().map_err(|error| {
+        session_sqlite_err!(InvalidData, "idempotency event sequence is negative", error,)
+    })?;
     Ok(Some(IdempotencyRecord {
         command_identity: CommandIdentity::from_bytes(command_identity),
         event_sequence,
@@ -425,10 +427,11 @@ async fn insert_idempotency(
     let session_id = session_id.as_bytes().to_vec();
     let request_id = key.request_id().as_bytes().to_vec();
     let command_identity = key.command_identity().as_bytes().to_vec();
-    let event_sequence = i64::try_from(event_sequence).map_err(|_| {
+    let event_sequence = i64::try_from(event_sequence).map_err(|error| {
         session_sqlite_err!(
             InvalidData,
-            "idempotency event sequence exceeds SQLite range"
+            "idempotency event sequence exceeds SQLite range",
+            error,
         )
     })?;
     sqlx::query!(

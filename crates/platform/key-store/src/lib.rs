@@ -203,9 +203,13 @@ impl KeyStore for FileKeyStore {
         let count_bytes = header.get(5..9).ok_or_else(|| {
             key_store_err!(InvalidData, "trusted peer file has an invalid format")
         })?;
-        let count_bytes: [u8; 4] = count_bytes
-            .try_into()
-            .map_err(|_| key_store_err!(InvalidData, "trusted peer file has an invalid format"))?;
+        let count_bytes: [u8; 4] = count_bytes.try_into().map_err(|error| {
+            key_store_err!(
+                InvalidData,
+                "trusted peer file has an invalid format",
+                error,
+            )
+        })?;
         let count = u32::from_be_bytes(count_bytes);
         let expected =
             9usize
@@ -252,7 +256,7 @@ impl KeyStore for FileKeyStore {
         }
         peers.push(static_key.to_vec());
         let count = u32::try_from(peers.len())
-            .map_err(|_| key_store_err!(InvalidData, "too many trusted peers"))?;
+            .map_err(|error| key_store_err!(InvalidData, "too many trusted peers", error,))?;
         let mut bytes = Vec::with_capacity(9 + peers.len() * KEY_SIZE);
         bytes.extend_from_slice(TRUSTED_PEERS_MAGIC);
         bytes.push(FORMAT_VERSION);
@@ -371,7 +375,7 @@ mod tests {
 
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
+            drop(fs::remove_dir_all(&self.path));
         }
     }
 
@@ -461,10 +465,18 @@ mod tests {
         let valid = identity_record(&identity);
 
         let mut bad_magic = valid.clone();
-        bad_magic[..4].copy_from_slice(b"BAD!");
+        bad_magic
+            .get_mut(..4)
+            .expect("identity record has a complete header")
+            .copy_from_slice(b"BAD!");
         let mut bad_version = valid.clone();
-        bad_version[4] = FORMAT_VERSION + 1;
-        let truncated = valid[..valid.len() - 1].to_vec();
+        *bad_version
+            .get_mut(4)
+            .expect("identity record has a version byte") = FORMAT_VERSION + 1;
+        let truncated = valid
+            .get(..valid.len() - 1)
+            .expect("identity record is non-empty")
+            .to_vec();
 
         for (name, bytes) in [
             ("bad magic", bad_magic),
@@ -488,7 +500,9 @@ mod tests {
         let store = FileKeyStore::new(fixture.path());
         let identity = crypto::generate_noise_keypair().unwrap();
         let mut tampered = identity_record(&identity);
-        tampered[5 + KEY_SIZE] ^= 1;
+        *tampered
+            .get_mut(5 + KEY_SIZE)
+            .expect("identity record has a public key") ^= 1;
         write_fixture(&store, "client", "identity", &tampered);
 
         let path = store.path("client", "identity").unwrap();
@@ -507,10 +521,18 @@ mod tests {
         let valid = credential_record(&credential);
 
         let mut bad_magic = valid.clone();
-        bad_magic[..4].copy_from_slice(b"BAD!");
+        bad_magic
+            .get_mut(..4)
+            .expect("credential record has a complete header")
+            .copy_from_slice(b"BAD!");
         let mut bad_version = valid.clone();
-        bad_version[4] = FORMAT_VERSION + 1;
-        let truncated = valid[..valid.len() - 1].to_vec();
+        *bad_version
+            .get_mut(4)
+            .expect("credential record has a version byte") = FORMAT_VERSION + 1;
+        let truncated = valid
+            .get(..valid.len() - 1)
+            .expect("credential record is non-empty")
+            .to_vec();
 
         for (name, bytes) in [
             ("bad magic", bad_magic),
@@ -536,10 +558,18 @@ mod tests {
         let valid = trusted_record(&[peer.as_slice()]);
 
         let mut bad_magic = valid.clone();
-        bad_magic[..4].copy_from_slice(b"BAD!");
+        bad_magic
+            .get_mut(..4)
+            .expect("trusted peer record has a complete header")
+            .copy_from_slice(b"BAD!");
         let mut bad_version = valid.clone();
-        bad_version[4] = FORMAT_VERSION + 1;
-        let truncated = valid[..8].to_vec();
+        *bad_version
+            .get_mut(4)
+            .expect("trusted peer record has a version byte") = FORMAT_VERSION + 1;
+        let truncated = valid
+            .get(..8)
+            .expect("trusted peer record has a header")
+            .to_vec();
         let mut oversized_count = TRUSTED_PEERS_MAGIC.to_vec();
         oversized_count.push(FORMAT_VERSION);
         oversized_count.extend_from_slice(&u32::MAX.to_be_bytes());

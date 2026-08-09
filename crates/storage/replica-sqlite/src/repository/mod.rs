@@ -176,8 +176,8 @@ impl SqliteReplicaStore {
         }
 
         for event in new_events {
-            let sequence = i64::try_from(event.sequence()).map_err(|_| {
-                replica_sqlite_err!(InvalidData, "event sequence exceeds SQLite range",)
+            let sequence = i64::try_from(event.sequence()).map_err(|error| {
+                replica_sqlite_err!(InvalidData, "event sequence exceeds SQLite range", error,)
             })?;
             let event_id = event.event_id().as_bytes().to_vec();
             let occurred_seconds = event.occurred_at().unix_timestamp();

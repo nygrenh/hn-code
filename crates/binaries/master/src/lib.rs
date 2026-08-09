@@ -160,9 +160,9 @@ pub async fn open_master(
 
 fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
     let api_key = std::env::var("TAU_OPENAI_API_KEY")
-        .map_err(|_| master_err!(Startup, "TAU_OPENAI_API_KEY is required"))?;
+        .map_err(|error| master_err!(Startup, "TAU_OPENAI_API_KEY is required", error,))?;
     let model = std::env::var("TAU_OPENAI_MODEL")
-        .map_err(|_| master_err!(Startup, "TAU_OPENAI_MODEL is required"))?;
+        .map_err(|error| master_err!(Startup, "TAU_OPENAI_MODEL is required", error,))?;
     let base_url = std::env::var("TAU_OPENAI_BASE_URL").ok();
     let timeout = std::env::var("TAU_OPENAI_TIMEOUT_MS")
         .ok()
@@ -170,7 +170,7 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
             value
                 .parse::<u64>()
                 .map(Duration::from_millis)
-                .map_err(|_| master_err!(Startup, "TAU_OPENAI_TIMEOUT_MS is invalid"))
+                .map_err(|error| master_err!(Startup, "TAU_OPENAI_TIMEOUT_MS is invalid", error,))
         })
         .transpose()?
         .unwrap_or(DEFAULT_MODEL_TIMEOUT);
@@ -339,7 +339,7 @@ where
                     let connection = accepted.map_err(|error| {
                         master_err!(Transport, "master failed to accept a client", error,)
                     })?;
-                    let permit = permits.clone().try_acquire_owned().map_err(|_| {
+                    let permit = permits.clone().try_acquire_owned().map_err(|_error| {
                         master_err!(Lifecycle, "master connection capacity changed during accept")
                     })?;
                     let endpoint = self.clone();
@@ -354,7 +354,7 @@ where
             }
         }
 
-        let _ = shutdown_sender.send(true);
+        let _send_result = shutdown_sender.send(true);
         server.shutdown();
         let drain_error = drain_handlers(&mut handlers, config.shutdown_timeout).await;
         first_error.or(drain_error).map_or(Ok(()), Err)
@@ -544,7 +544,7 @@ where
                     self.provider.complete(request),
                 )
                 .await
-                .map_err(|_| master_err!(Model, "model completion timed out"))?
+                .map_err(|error| master_err!(Model, "model completion timed out", error,))?
                 .map_err(|error| master_err!(Model, "model provider failed", error,))?;
                 Ok(Frame::new(Message::ChatResponse(protocol::ChatResponse {
                     request_id,
@@ -881,7 +881,7 @@ impl PairingCode {
         let mut state = self
             .state
             .lock()
-            .expect("pairing state lock is not poisoned");
+            .map_err(|_poison| master_err!(Pairing, "pairing state lock is poisoned"))?;
         if state.consumed || Instant::now() >= state.expires_at {
             return Ok(false);
         }
@@ -977,7 +977,7 @@ impl SecurityState {
         }
         self.trusted_peers
             .lock()
-            .expect("trusted peer lock is not poisoned")
+            .map_err(|_poison| master_err!(Pairing, "trusted peer lock is poisoned"))?
             .push(peer.as_bytes().to_vec());
         Ok(())
     }
@@ -1305,11 +1305,14 @@ mod tests {
         assert_eq!(response.content, "world");
         let events = verification_service.events(session_id).await.unwrap();
         assert_eq!(events.len(), 2);
+        let [_, user_event] = events.as_slice() else {
+            panic!("session has exactly two events");
+        };
         assert!(matches!(
-            events[1].payload(),
+            user_event.payload(),
             event_log::EventPayload::Message { content } if content == "hello"
         ));
-        assert_eq!(response.user_event, to_wire_event(&events[1]));
+        assert_eq!(response.user_event, to_wire_event(user_event));
         assert_eq!(
             calls.lock().unwrap().as_slice(),
             &[(request_id, String::from("hello"))]
@@ -1385,16 +1388,19 @@ mod tests {
 
         let server_events = verification_service.events(session_id).await.unwrap();
         assert_eq!(server_events.len(), 2);
+        let [start_event, user_event] = server_events.as_slice() else {
+            panic!("session has exactly two events");
+        };
         assert!(matches!(
-            server_events[0].payload(),
+            start_event.payload(),
             event_log::EventPayload::SessionStarted
         ));
         assert!(matches!(
-            server_events[1].payload(),
+            user_event.payload(),
             event_log::EventPayload::Message { content: event_content }
                 if event_content == content
         ));
-        assert_eq!(response.user_event, to_wire_event(&server_events[1]));
+        assert_eq!(response.user_event, to_wire_event(user_event));
         assert_eq!(
             client
                 .apply_received_event(response.user_event)
@@ -1407,12 +1413,15 @@ mod tests {
         let replica_events = replica_store.load_events(session_id).await.unwrap();
         assert_eq!(replica_events, server_events);
         assert_eq!(replica_events.len(), 2);
+        let [replica_start_event, replica_user_event] = replica_events.as_slice() else {
+            panic!("replica has exactly two events");
+        };
         assert!(matches!(
-            replica_events[0].payload(),
+            replica_start_event.payload(),
             event_log::EventPayload::SessionStarted
         ));
         assert!(matches!(
-            replica_events[1].payload(),
+            replica_user_event.payload(),
             event_log::EventPayload::Message { content: event_content }
                 if event_content == content
         ));
@@ -1573,7 +1582,7 @@ mod tests {
         let endpoint = MasterEndpoint::new(service, Arc::new(provider));
         let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
         let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
-            let _ = shutdown_receiver.await;
+            drop(shutdown_receiver.await);
         }));
         let transport = ClientTransport::connect(&format!("ws://{address}"))
             .await
@@ -1609,7 +1618,7 @@ mod tests {
         );
         let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
         let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
-            let _ = shutdown_receiver.await;
+            drop(shutdown_receiver.await);
         }));
         let (mut transport, mut channel, codec) = connect_test_client(address).await;
         transport

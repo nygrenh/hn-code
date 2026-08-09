@@ -290,11 +290,19 @@ mod tests {
         }
     }
 
+    fn first_two(events: &[LogEvent]) -> (&LogEvent, &LogEvent) {
+        (
+            events.first().expect("history has a first event"),
+            events.get(1).expect("history has a second event"),
+        )
+    }
+
     #[test]
     fn resumes_in_order_and_replays_idempotently() {
         let (session_id, events) = history();
-        let first = wire(&events[0]);
-        let second = wire(&events[1]);
+        let (first_event, second_event) = first_two(&events);
+        let first = wire(first_event);
+        let second = wire(second_event);
         let mut state = SyncState::new(session_id);
         assert_eq!(state.ingest(&first).unwrap(), IngestDecision::Applied);
         assert_eq!(state.ingest(&first).unwrap(), IngestDecision::Duplicate);
@@ -305,21 +313,23 @@ mod tests {
     #[test]
     fn rejects_sequence_gaps() {
         let (session_id, events) = history();
+        let (_, second_event) = first_two(&events);
         let mut state = SyncState::new(session_id);
-        let error = state.ingest(&wire(&events[1])).unwrap_err();
+        let error = state.ingest(&wire(second_event)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::OutOfOrder);
     }
 
     #[test]
     fn validates_history_hashes_before_building_cursor() {
         let (_session_id, events) = history();
+        let (_, second_event) = first_two(&events);
         let error = LogEvent::from_storage(
-            events[1].session_id(),
-            events[1].sequence(),
-            events[1].event_id(),
-            events[1].occurred_at(),
-            events[1].previous_hash(),
-            events[1].hash(),
+            second_event.session_id(),
+            second_event.sequence(),
+            second_event.event_id(),
+            second_event.occurred_at(),
+            second_event.previous_hash(),
+            second_event.hash(),
             EventPayload::Message {
                 content: "tampered".into(),
             },
@@ -331,8 +341,9 @@ mod tests {
     #[test]
     fn rejects_hash_mismatch_before_duplicate_classification() {
         let (session_id, events) = history();
-        let first = wire(&events[0]);
-        let mut altered = wire(&events[0]);
+        let (first_event, _) = first_two(&events);
+        let first = wire(first_event);
+        let mut altered = wire(first_event);
         altered.payload = WireEventPayload::Message {
             content: "not the start event".into(),
         };
@@ -345,10 +356,11 @@ mod tests {
     #[test]
     fn rejects_unknown_wire_events_without_advancing_cursor() {
         let (session_id, events) = history();
+        let (first_event, second_event) = first_two(&events);
         let mut state = SyncState::new(session_id);
-        state.ingest(&wire(&events[0])).unwrap();
+        state.ingest(&wire(first_event)).unwrap();
 
-        let mut unknown = wire(&events[1]);
+        let mut unknown = wire(second_event);
         unknown.payload = WireEventPayload::Unknown {
             event_type: "FutureEvent".into(),
             data: r#"{"value":1}"#.into(),
@@ -357,18 +369,22 @@ mod tests {
         let error = state.ingest(&unknown).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidEvent);
         assert_eq!(state.cursor().next_sequence, 2);
-        assert_eq!(state.cursor().last_hash, Some(*events[0].hash().as_bytes()));
+        assert_eq!(
+            state.cursor().last_hash,
+            Some(*first_event.hash().as_bytes())
+        );
     }
 
     #[test]
     fn rejects_cursor_sequence_overflow() {
         let (session_id, events) = history();
+        let (first_event, _) = first_two(&events);
         let previous_hash = EventHash::from([7; 32]);
         let event = LogEvent::new(
             session_id,
             u64::MAX,
             EventId::new(),
-            events[0].occurred_at(),
+            first_event.occurred_at(),
             Some(previous_hash),
             EventPayload::Message {
                 content: "last".into(),

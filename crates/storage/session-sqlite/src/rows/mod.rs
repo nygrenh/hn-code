@@ -26,8 +26,9 @@ pub(crate) fn session_id_from_bytes(bytes: &[u8]) -> Result<SessionId, Error> {
 }
 
 pub(crate) fn timestamp_from_columns(seconds: i64, nanos: i64) -> Result<Timestamp, Error> {
-    let nanos = u32::try_from(nanos)
-        .map_err(|_| session_sqlite_err!(InvalidData, "timestamp nanoseconds are invalid"))?;
+    let nanos = u32::try_from(nanos).map_err(|error| {
+        session_sqlite_err!(InvalidData, "timestamp nanoseconds are invalid", error,)
+    })?;
     Timestamp::from_unix_timestamp(seconds)
         .and_then(|timestamp| timestamp.replace_nanosecond(nanos))
         .map_err(|error| session_sqlite_err!(InvalidData, "timestamp is invalid", error,))

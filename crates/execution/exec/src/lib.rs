@@ -1,6 +1,14 @@
 #![forbid(unsafe_code)]
 
-error_base::define_error!(Error, ErrorKind, exec_err { Internal });
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    #[expect(
+        unused_macros,
+        reason = "the required crate-local error constructor is reserved for future fallible APIs"
+    )]
+    exec_err { Internal }
+);
 
 pub mod prelude;
 

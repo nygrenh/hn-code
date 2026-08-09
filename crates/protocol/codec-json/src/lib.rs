@@ -76,8 +76,9 @@ impl JsonCodec {
     /// length prefix. The JSON payload itself remains canonical and unpadded.
     pub fn encode_delimited<T: Serialize>(&self, value: &T) -> Result<Vec<u8>, Error> {
         let payload = self.encode(value)?;
-        let length = u32::try_from(payload.len())
-            .map_err(|_| codec_json_err!(FrameTooLarge, "JSON frame exceeds u32 length"))?;
+        let length = u32::try_from(payload.len()).map_err(|error| {
+            codec_json_err!(FrameTooLarge, "JSON frame exceeds u32 length", error,)
+        })?;
         let mut frame = Vec::with_capacity(payload.len() + 4);
         frame.extend_from_slice(&length.to_be_bytes());
         frame.extend_from_slice(&payload);
@@ -366,7 +367,13 @@ mod tests {
         let codec = JsonCodec::default();
         let encoded = codec.encode_delimited(&frame).unwrap();
 
-        for malformed in [&encoded[..3], &encoded[..encoded.len() - 1]] {
+        let malformed = [
+            encoded.get(..3).expect("encoded frame has a length prefix"),
+            encoded
+                .get(..encoded.len() - 1)
+                .expect("encoded frame is non-empty"),
+        ];
+        for malformed in malformed {
             std::panic::catch_unwind(|| codec.decode_delimited_frame(malformed))
                 .unwrap()
                 .unwrap_err();

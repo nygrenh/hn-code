@@ -133,9 +133,11 @@ where
 /// This is an internal cross-crate generator, exported only so workspace
 /// crates can invoke it from their crate roots. Invoke it at module scope:
 /// the expansion emits items and a constructor macro in the invoking module.
+/// An optional attribute immediately before the constructor name is applied
+/// to the generated constructor macro.
 /// The generated error and kind are intentionally public within that crate;
 /// the constructor macro is local to the invoking module. This is not a
-/// general-purpose user-facing item macro and does not accept item
+/// general-purpose user-facing item macro and does not accept arbitrary item
 /// attributes or caller-selected visibility.
 #[doc(hidden)]
 #[macro_export]
@@ -143,6 +145,7 @@ macro_rules! define_error {
     (
         $error:ident,
         $kind:ident,
+        $(#[$constructor_attribute:meta])?
         $constructor:ident {
             $(
                 $variant:ident
@@ -305,6 +308,7 @@ macro_rules! define_error {
             }
         }
 
+        $(#[$constructor_attribute])*
         #[doc(hidden)]
         macro_rules! $constructor {
             ($kind :: $qualified_variant:ident $qualified_payload:tt, $message:expr, $source:expr,) => {

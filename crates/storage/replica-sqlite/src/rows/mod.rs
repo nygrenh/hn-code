@@ -28,7 +28,7 @@ pub(crate) fn row_to_event(
     let sequence = row
         .sequence
         .try_into()
-        .map_err(|_| replica_sqlite_err!(InvalidData, "event sequence is negative"))?;
+        .map_err(|error| replica_sqlite_err!(InvalidData, "event sequence is negative", error,))?;
     let event_id = event_id_from_bytes(&row.event_id)?;
     let occurred_at = timestamp_from_columns(row.occurred_seconds, row.occurred_nanos)?;
     let previous_hash = row
@@ -66,8 +66,9 @@ pub(crate) fn session_id_from_bytes(bytes: &[u8]) -> Result<SessionId, Error> {
 }
 
 pub(crate) fn timestamp_from_columns(seconds: i64, nanos: i64) -> Result<Timestamp, Error> {
-    let nanos = u32::try_from(nanos)
-        .map_err(|_| replica_sqlite_err!(InvalidData, "timestamp nanoseconds are invalid"))?;
+    let nanos = u32::try_from(nanos).map_err(|error| {
+        replica_sqlite_err!(InvalidData, "timestamp nanoseconds are invalid", error,)
+    })?;
     Timestamp::from_unix_timestamp(seconds)
         .and_then(|timestamp| timestamp.replace_nanosecond(nanos))
         .map_err(|error| replica_sqlite_err!(InvalidData, "timestamp is invalid", error,))

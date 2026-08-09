@@ -95,7 +95,7 @@ async fn timeout_and_cancellation_do_not_leave_provider_work() {
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut request = [0_u8; 1024];
-        let _ = stream.read(&mut request).await;
+        drop(stream.read(&mut request).await);
         sleep(Duration::from_secs(1)).await;
     });
     let provider = provider_for(base_url, Duration::from_millis(30));
@@ -157,7 +157,7 @@ async fn mock_response(
         let mut buffer = [0_u8; 1024];
         loop {
             let count = stream.read(&mut buffer).await.unwrap();
-            request.extend_from_slice(&buffer[..count]);
+            request.extend_from_slice(buffer.get(..count).expect("read count fits request buffer"));
             if request.windows(4).any(|window| window == b"\r\n\r\n") || count == 0 {
                 break;
             }
