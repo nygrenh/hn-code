@@ -148,15 +148,11 @@ def _is_error_base(path: Path, repository_root: Path | None) -> bool:
     return relative.parts[: len(ERROR_BASE_RELATIVE_PATH.parts)] == ERROR_BASE_RELATIVE_PATH.parts
 
 
-def _is_src_file(path: Path) -> bool:
-    return "src" in path.parts and path.suffix == ".rs"
-
-
 def _needs_prelude_import(path: Path) -> bool:
-    return _is_src_file(path) and path.name not in ROOT_FILES | SUPPORT_MODULES
+    return "src" in path.parts and path.suffix == ".rs" and path.name not in ROOT_FILES | SUPPORT_MODULES
 
 
-def _has_leading_prelude_import(source: bytes) -> bool:
+def _has_prelude_import(source: bytes) -> bool:
     lines = source.decode("utf-8", errors="replace").splitlines()
     index = 1 if lines and lines[0].startswith("#!") and not lines[0].startswith("#![") else 0
     while index < len(lines) and (lines[index].lstrip().startswith("#![") or lines[index].lstrip().startswith("//!")):
@@ -170,60 +166,45 @@ def _module_name(node: Node, source: bytes) -> str | None:
 
 
 def _inline_support_modules(root: Node, source: bytes) -> list[Node]:
-    modules: list[Node] = []
+    result: list[Node] = []
     stack = [root]
     while stack:
         node = stack.pop()
-        if node.type == "mod_item" and _module_name(node, source) in {"prelude", "re_exports"}:
-            if node.child_by_field_name("body") is not None:
-                modules.append(node)
+        if node.type == "mod_item" and _module_name(node, source) in {"prelude", "re_exports"} and node.child_by_field_name("body") is not None:
+            result.append(node)
         stack.extend(reversed(node.children))
-    return modules
+    return result
 
 
 def _layout_diagnostics(root: Node, source: bytes, path: Path) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
     if path.name in ROOT_FILES:
         for module in _inline_support_modules(root, source):
-            row, byte_column = module.start_point
-            name = _module_name(module, source)
-            diagnostics.append(Diagnostic(
-                path, row + 1, _display_column(source, row, byte_column),
-                f"inline {name} module is forbidden; move its body to an external module file src/{name}.rs",
-            ))
-    if _needs_prelude_import(path) and not _has_leading_prelude_import(source):
+            row, column = module.start_point
+            diagnostics.append(Diagnostic(path, row + 1, _display_column(source, row, column), f"inline {_module_name(module, source)} module is forbidden; move its body to an external module file src/<module>.rs"))
+    if _needs_prelude_import(path) and not _has_prelude_import(source):
         diagnostics.append(Diagnostic(path, 1, 1, f"Rust source must begin with {PRELUDE_IMPORT}"))
     return diagnostics
 
 
 def _insert_prelude_import(source: bytes) -> bytes:
-    text = source.decode("utf-8")
-    lines = [line for line in text.splitlines(keepends=True) if re.fullmatch(
-        r"\s*use\s+crate::prelude::\*\s*;\s*(?:\r?\n)?", line
-    ) is None]
+    lines = [line for line in source.decode("utf-8").splitlines(keepends=True) if re.fullmatch(r"\s*use\s+crate::prelude::\*\s*;\s*(?:\r?\n)?", line) is None]
     index = 1 if lines and lines[0].startswith("#!") and not lines[0].startswith("#![") else 0
-    while index < len(lines):
-        stripped = lines[index].lstrip()
-        if stripped.startswith("#![") or stripped.startswith("//!"):
-            index += 1
-            continue
-        break
+    while index < len(lines) and (lines[index].lstrip().startswith("#![") or lines[index].lstrip().startswith("//!")):
+        index += 1
     return ("".join(lines[:index]) + PRELUDE_IMPORT + "\n" + "".join(lines[index:])).encode()
 
 
 def _fix_inline_support_modules(source: bytes) -> tuple[bytes, list[tuple[str, bytes]]]:
-    root = _parser().parse(source).root_node
-    modules = _inline_support_modules(root, source)
+    modules = _inline_support_modules(_parser().parse(source).root_node, source)
     replacements: list[tuple[int, int, bytes]] = []
     files: list[tuple[str, bytes]] = []
     for module in modules:
         name = _module_name(module, source)
         body = module.child_by_field_name("body")
-        if name is None or body is None:
-            continue
-        replacements.append((module.start_byte, module.end_byte,
-            source[module.start_byte:body.start_byte].rstrip() + b";"))
-        files.append((name, source[body.start_byte + 1:body.end_byte - 1].lstrip()))
+        if name is not None and body is not None:
+            replacements.append((module.start_byte, module.end_byte, source[module.start_byte:body.start_byte].rstrip() + b";"))
+            files.append((name, source[body.start_byte + 1 : body.end_byte - 1].lstrip()))
     fixed = source
     for start, end, replacement in reversed(replacements):
         fixed = fixed[:start] + replacement + fixed[end:]
@@ -233,19 +214,14 @@ def _fix_inline_support_modules(source: bytes) -> tuple[bytes, list[tuple[str, b
 def fix_file(path: Path) -> list[Diagnostic]:
     source = path.read_bytes()
     if path.name in ROOT_FILES:
-        parsed_root = _parser().parse(source).root_node
-        destinations = {
-            path.parent / f"{_module_name(module, source)}.rs"
-            for module in _inline_support_modules(parsed_root, source)
-            if _module_name(module, source) is not None
-        }
+        root = _parser().parse(source).root_node
+        destinations = [path.parent / f"{_module_name(module, source)}.rs" for module in _inline_support_modules(root, source)]
         conflicts = sorted(destination for destination in destinations if destination.exists())
         if conflicts:
             return [Diagnostic(path, 1, 1, "cannot autofix inline support module because the destination already exists: " + conflicts[0].name)]
         source, support_files = _fix_inline_support_modules(source)
         for name, body in support_files:
-            destination = path.parent / f"{name}.rs"
-            destination.write_bytes(body.rstrip() + b"\n")
+            (path.parent / f"{name}.rs").write_bytes(body.rstrip() + b"\n")
     if _needs_prelude_import(path):
         source = _insert_prelude_import(source)
     if source != path.read_bytes():
