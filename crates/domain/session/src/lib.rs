@@ -17,16 +17,16 @@ error_base::define_error!(
     }
 );
 
-mod lifecycle;
-mod model;
-mod repository;
-
 pub use id_base::CommandIdentity;
 pub use id_base::{EventId, RequestId, SessionId};
 pub use model::{
     AppendResult, Checkpoint, EventInput, IdempotencyKey, Session, SessionSnapshot, SessionStatus,
 };
 pub use repository::SessionRepository;
+
+mod lifecycle;
+mod model;
+mod repository;
 
 pub mod prelude;
 pub mod re_exports;

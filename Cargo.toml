@@ -2,6 +2,25 @@
 members = ["crates/*/[!b]*", "crates/blobs/blobs*", "crates/*/base/*"]
 resolver = "2"
 
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = "deny"
+arbitrary_source_item_ordering = "deny"
+items_after_statements = "deny"
+items_after_test_module = "deny"
+needless_return = "deny"
+question_mark = "deny"
+redundant_field_names = "deny"
+single_component_path_imports = "deny"
+unnecessary_semicolon = "deny"
+match_like_matches_macro = "deny"
+collapsible_if = "deny"
+redundant_closure = "deny"
+needless_borrow = "deny"
+upper_case_acronyms = "deny"
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"

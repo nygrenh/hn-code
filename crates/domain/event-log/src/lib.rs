@@ -31,13 +31,13 @@ error_base::define_error!(
     }
 );
 
-mod event;
-mod log;
-
 pub use event::{EventHash, EventPayload, LogEvent};
 pub use id_base::{EventId, SessionId};
 pub use log::EventLog;
 pub use time_base::Timestamp;
+
+mod event;
+mod log;
 
 pub mod prelude;
 pub mod re_exports;

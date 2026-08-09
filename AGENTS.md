@@ -119,6 +119,10 @@
 
 ## Verification
 
+- Keep Rust formatting and Clippy policy stable-only: `rustfmt.toml`,
+  `clippy.toml`, and the workspace lints are authoritative. Do not add
+  nightly-only rustfmt settings or broad Clippy groups without a bounded,
+  documented policy decision.
 - Resource-backed tests use isolated deterministic fixtures with cleanup
   guards. Network/integration tests use bounded timeouts and no external
   services.

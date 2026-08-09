@@ -16,13 +16,13 @@ error_base::define_error!(
     }
 );
 
-mod core;
-mod model;
-mod wire;
-
 pub use id_base::SessionId;
 pub use model::{Checkpoint, Replica, ReplicaSnapshot, ReplicaStatus, ReplicaStore};
 pub use wire::{from_wire_event, to_wire_event};
+
+mod core;
+mod model;
+mod wire;
 
 pub mod prelude;
 pub mod re_exports;

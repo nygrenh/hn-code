@@ -32,6 +32,10 @@ error_base::define_error!(
     }
 );
 
+pub use transport_base::{
+    ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig,
+};
+
 /// A raw WebSocket listener with a validated message limit.
 pub struct ServerTransport {
     listener: TcpListener,
@@ -381,10 +385,6 @@ impl Drop for TerminalOnDrop<'_> {
         }
     }
 }
-
-pub use transport_base::{
-    ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig,
-};
 
 pub mod prelude;
 

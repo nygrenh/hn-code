@@ -30,6 +30,10 @@ error_base::define_error!(
     }
 );
 
+pub use transport_base::{
+    ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig,
+};
+
 /// A raw WebSocket client. Payloads are opaque bytes.
 pub struct ClientTransport {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -358,10 +362,6 @@ impl Drop for TerminalOnDrop<'_> {
         }
     }
 }
-
-pub use transport_base::{
-    ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig,
-};
 
 pub mod prelude;
 

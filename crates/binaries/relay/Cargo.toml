@@ -3,6 +3,8 @@ name = "tau-relay"
 version.workspace = true
 edition.workspace = true
 publish = false
+[lints]
+workspace = true
 
 [dependencies]
 base = { workspace = true }

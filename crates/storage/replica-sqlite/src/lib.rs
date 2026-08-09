@@ -16,11 +16,11 @@ error_base::define_error!(
     }
 );
 
+pub use repository::SqliteReplicaStore;
+
 mod migration;
 mod repository;
 mod rows;
-
-pub use repository::SqliteReplicaStore;
 
 pub mod prelude;
 

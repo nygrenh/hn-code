@@ -3,6 +3,8 @@ name = "tau-cli"
 version.workspace = true
 edition.workspace = true
 publish = false
+[lints]
+workspace = true
 
 [dependencies]
 error-base = { workspace = true }

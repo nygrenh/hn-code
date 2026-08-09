@@ -1,0 +1,40 @@
+# Keep test assertions and fixtures readable without weakening production linting.
+allow-dbg-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-unwrap-in-tests = true
+
+# Keep all top-level item kinds in one compatible group. The ordering lint is
+# limited to module declarations below, so it does not prescribe alphabetical
+# method/associated-item order across existing APIs.
+module-item-order-groupings = [
+  [
+    "uses",
+    [
+      "use",
+    ],
+  ],
+  [
+    "all-other-items",
+    [
+      "extern_crate",
+      "mod",
+      "foreign_mod",
+      "macro",
+      "global_asm",
+      "static",
+      "const",
+      "ty_alias",
+      "enum",
+      "struct",
+      "union",
+      "trait",
+      "trait_alias",
+      "impl",
+      "fn",
+    ],
+  ],
+]
+source-item-ordering = ["module"]
+trait-assoc-item-kinds-order = ["const", "type", "fn"]

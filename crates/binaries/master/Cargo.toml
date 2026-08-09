@@ -3,6 +3,8 @@ name = "tau-master"
 version.workspace = true
 edition.workspace = true
 publish = false
+[lints]
+workspace = true
 
 [lib]
 name = "master"

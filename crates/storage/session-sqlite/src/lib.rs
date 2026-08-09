@@ -18,11 +18,11 @@ error_base::define_error!(
     }
 );
 
+pub use repository::SqliteSessionRepository;
+
 mod migration;
 mod repository;
 mod rows;
-
-pub use repository::SqliteSessionRepository;
 
 pub mod prelude;
 

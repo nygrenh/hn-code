@@ -5,11 +5,11 @@
 //! explicitly supported time values below.
 #![forbid(unsafe_code)]
 
-/// An absolute timestamp used by domain events and wire DTOs.
-pub type Timestamp = time::OffsetDateTime;
-
 /// Supported time values for explicit facade imports.
 pub use time::{Duration, OffsetDateTime};
+
+/// An absolute timestamp used by domain events and wire DTOs.
+pub type Timestamp = time::OffsetDateTime;
 
 /// Commonly used Tau time imports.
 pub mod prelude;

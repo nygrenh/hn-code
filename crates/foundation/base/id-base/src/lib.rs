@@ -6,6 +6,9 @@
 //! to another API accidentally.
 #![forbid(unsafe_code)]
 
+/// The small upstream surface required by Tau's UUID boundary conversions.
+pub use uuid::Uuid;
+
 use std::fmt;
 
 /// The raw UUID representation used at protocol and persistence boundaries.
@@ -169,9 +172,6 @@ impl fmt::Display for CommandIdentity {
 fn hex_preview(bytes: &[u8; 32]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
-
-/// The small upstream surface required by Tau's UUID boundary conversions.
-pub use uuid::Uuid;
 
 /// Commonly used Tau identifier types.
 pub mod prelude;

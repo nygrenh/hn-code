@@ -1,8 +1,5 @@
 #![forbid(unsafe_code)]
 
-#[cfg(test)]
-mod tests;
-
 error_base::define_error!(
     Error,
     ErrorKind,
@@ -11,6 +8,10 @@ error_base::define_error!(
         KeyGeneration
     }
 );
+
+/// The reviewed Noise implementation used by `secure-channel`. Higher-level
+/// crates should use `secure-channel` rather than constructing Noise states.
+pub use crypto_base::snow;
 
 /// The Noise pattern used by Tau's secure channel.
 pub const NOISE_PROTOCOL: &str = "Noise_XX_25519_ChaChaPoly_SHA256";
@@ -125,6 +126,5 @@ pub mod prelude;
 
 pub mod re_exports;
 
-/// The reviewed Noise implementation used by `secure-channel`. Higher-level
-/// crates should use `secure-channel` rather than constructing Noise states.
-pub use crypto_base::snow;
+#[cfg(test)]
+mod tests;
