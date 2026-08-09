@@ -39,16 +39,8 @@ pub use id_base::{EventId, SessionId};
 pub use log::EventLog;
 pub use time_base::Timestamp;
 
-pub mod prelude {
-    pub use crate::{Error, ErrorKind, EventHash, EventLog, EventPayload, LogEvent};
-}
-
-/// Explicit boundary exports for raw identifiers and timestamps used by
-/// storage/protocol adapters. Domain code should prefer the root types.
-pub mod re_exports {
-    pub use id_base::{EventId, SessionId};
-    pub use time_base::Timestamp;
-}
+pub mod prelude;
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests;

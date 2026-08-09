@@ -347,13 +347,8 @@ fn repository_error(error: impl std::error::Error + Send + Sync + 'static) -> Er
     master_services_err!(Repository, "session repository operation failed", error,)
 }
 
-pub mod prelude {
-    pub use crate::{CommandOutcome, Error, ErrorKind, MasterService};
-}
-
-pub mod re_exports {
-    pub use session::{SessionRepository, SessionSnapshot};
-}
+pub mod prelude;
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {

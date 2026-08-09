@@ -236,13 +236,8 @@ fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
     Ok(log_event)
 }
 
-pub mod prelude {
-    pub use crate::{Error, ErrorKind, IngestDecision, SyncState};
-}
-
-pub mod re_exports {
-    pub use protocol::{Cursor, WireEvent};
-}
+pub mod prelude;
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {

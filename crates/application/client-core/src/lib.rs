@@ -205,14 +205,8 @@ fn replica_error(error: replica::Error) -> Error {
     client_core_err!(Replica, "client replica rejected an event", error,)
 }
 
-pub mod prelude {
-    pub use crate::{ApplyResult, Client, Error, ErrorKind};
-}
-
-pub mod re_exports {
-    pub use protocol::{Command, Cursor, Frame, Message, SyncResponse, WireEvent};
-    pub use replica::{ReplicaSnapshot, ReplicaStore};
-}
+pub mod prelude;
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {

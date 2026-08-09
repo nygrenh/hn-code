@@ -24,20 +24,8 @@ pub use id_base::SessionId;
 pub use model::{Checkpoint, Replica, ReplicaSnapshot, ReplicaStatus, ReplicaStore};
 pub use wire::{from_wire_event, to_wire_event};
 
-pub mod prelude {
-    pub use crate::{
-        Checkpoint, Error, ErrorKind, Replica, ReplicaSnapshot, ReplicaStatus, ReplicaStore,
-    };
-}
-
-/// Explicit replica boundary exports. Raw protocol values remain in the wire
-/// DTO crate; the root API exposes semantic domain values.
-pub mod re_exports {
-    pub use event_log::{EventHash, EventPayload, LogEvent};
-    pub use id_base::{EventId, SessionId};
-    pub use protocol::{WireEvent, WireEventPayload};
-    pub use time_base::Timestamp;
-}
+pub mod prelude;
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests;

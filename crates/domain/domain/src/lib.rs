@@ -16,13 +16,5 @@ error_base::define_error!(Error, ErrorKind, domain_err { InvalidProject });
 
 pub use id_base::ProjectId;
 
-/// Common domain imports.
-pub mod prelude {
-    pub use crate::{Error, ErrorKind, ProjectId};
-}
-
-/// Explicit domain boundary exports. Raw UUIDs are intentionally not
-/// re-exported from this facade.
-pub mod re_exports {
-    pub use crate::ProjectId;
-}
+pub mod prelude;
+pub mod re_exports;

@@ -1,4 +1,4 @@
-use crate::{Error, ErrorKind};
+use crate::prelude::*;
 use event_log::{EventHash, EventPayload, LogEvent};
 use id_base::{EventId, SessionId};
 use protocol::{WireEvent, WireEventPayload};

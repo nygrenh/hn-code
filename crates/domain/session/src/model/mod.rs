@@ -1,4 +1,4 @@
-use crate::{Error, ErrorKind};
+use crate::prelude::*;
 use domain::ProjectId;
 use event_log::{EventLog, EventPayload, LogEvent};
 use id_base::{CommandIdentity, EventId, RequestId, SessionId};

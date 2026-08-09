@@ -1,4 +1,4 @@
-use crate::{Error, ErrorKind};
+use crate::prelude::*;
 use id_base::{EventId, SessionId};
 use integrity_base::{
     Digest,
