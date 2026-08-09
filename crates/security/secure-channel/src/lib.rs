@@ -598,17 +598,9 @@ fn crypto_error(error: crypto::Error) -> Error {
     )
 }
 
-pub mod prelude {
-    pub use crate::{
-        Authenticator, ClientConfig, ClientHandshake, Error, ErrorKind, HandshakeRole,
-        MAX_DATA_FRAME_SIZE, MAX_HANDSHAKE_FRAME_SIZE, MAX_PLAINTEXT_SIZE, PeerAuthenticator,
-        PeerIdentity, SecureChannel, ServerConfig, ServerHandshake,
-    };
-}
+pub mod prelude;
 
-pub mod re_exports {
-    pub use crypto::NoiseKeyPair;
-}
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {

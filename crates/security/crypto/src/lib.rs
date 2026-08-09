@@ -121,11 +121,9 @@ pub fn generate_noise_keypair() -> Result<NoiseKeyPair, Error> {
     NoiseKeyPair::new(keypair.private, keypair.public)
 }
 
-pub mod prelude {
-    pub use crate::{Error, ErrorKind, NOISE_PROTOCOL, NoiseKeyPair};
-}
+pub mod prelude;
 
-pub mod re_exports {}
+pub mod re_exports;
 
 /// The reviewed Noise implementation used by `secure-channel`. Higher-level
 /// crates should use `secure-channel` rather than constructing Noise states.

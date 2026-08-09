@@ -1,3 +1,5 @@
+use crate::prelude::*;
+
 use super::*;
 
 const KEY_SIZE: usize = 32;
