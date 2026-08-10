@@ -8,10 +8,16 @@ const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 
 /// A bounded, non-streaming OpenAI chat-completions provider.
 ///
-/// Each completion uses the configured finite HTTP request timeout and does
-/// not retry or detach work. Callers own any overall deadline around the
-/// returned provider future; cancellation drops the in-progress request and
-/// leaves no Tau-local partial commit.
+/// Each completion uses the configured finite HTTP request timeout, performs
+/// one request, and does not retry or detach work. Callers own any overall
+/// deadline around the returned provider future; cancellation drops the
+/// in-progress request and leaves no Tau-local partial commit.
+///
+/// The adapter maps transport, HTTP status, response-size, decoding, and
+/// response-validation failures to its local error categories before
+/// translating them to the provider-neutral error contract. Available source
+/// chains are retained while user-facing messages remain safe for provider
+/// responses.
 pub struct OpenAiProvider {
     config: OpenAiConfig,
     client: Client,
@@ -63,8 +69,10 @@ impl fmt::Debug for OpenAiProvider {
 /// Returns [`ErrorKind::ClientBuild`] if the local HTTP client cannot be
 /// constructed. No request is made and no background work is started on
 /// failure.
-/// The returned provider uses the configuration's finite HTTP timeout; the
-/// caller owns any overall deadline and cancellation policy for completion.
+/// The returned provider uses the configuration's finite HTTP timeout and
+/// has no partially initialized state on error. This function performs no
+/// blocking I/O; the caller owns any overall deadline and cancellation policy
+/// for completion.
 ///
 /// # Panics
 ///
@@ -154,30 +162,27 @@ async fn collect_bounded(response: reqwest::Response) -> Result<Vec<u8>, error_b
 }
 
 fn map_request_error(error: reqwest::Error) -> Error {
-    let kind = if error.is_timeout() {
-        ErrorKind::Timeout
+    if error.is_timeout() {
+        agent_openai_err!(Timeout, "provider request failed", error)
     } else {
-        ErrorKind::RequestFailed
-    };
-    Error::new_with_source(kind, "provider request failed", Some(error.into()))
+        agent_openai_err!(RequestFailed, "provider request failed", error)
+    }
 }
 
 fn status_error(status: StatusCode) -> Error {
-    let kind = match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ErrorKind::Authentication,
-        StatusCode::TOO_MANY_REQUESTS => ErrorKind::RateLimited,
-        StatusCode::REQUEST_TIMEOUT => ErrorKind::Timeout,
-        status if status.is_server_error() => ErrorKind::Unavailable,
-        _ => ErrorKind::RequestFailed,
-    };
-    let message = match kind {
-        ErrorKind::Authentication => "provider authentication failed",
-        ErrorKind::RateLimited => "provider rate limit exceeded",
-        ErrorKind::Timeout => "provider request timed out",
-        ErrorKind::Unavailable => "provider is unavailable",
-        _ => "provider request failed",
-    };
-    Error::new(kind, message)
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            agent_openai_err!(Authentication, "provider authentication failed")
+        }
+        StatusCode::TOO_MANY_REQUESTS => {
+            agent_openai_err!(RateLimited, "provider rate limit exceeded")
+        }
+        StatusCode::REQUEST_TIMEOUT => agent_openai_err!(Timeout, "provider request timed out"),
+        status if status.is_server_error() => {
+            agent_openai_err!(Unavailable, "provider is unavailable")
+        }
+        _ => agent_openai_err!(RequestFailed, "provider request failed"),
+    }
 }
 
 fn translate_error(error: Error) -> agent::Error {

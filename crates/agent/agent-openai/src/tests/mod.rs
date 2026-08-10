@@ -138,6 +138,7 @@ async fn timeout_and_cancellation_do_not_leave_provider_work() {
     join_fixture(server).await;
     let error = result.unwrap_err();
     assert_eq!(error.kind(), agent::ErrorKind::Timeout);
+    assert!(StdError::source(&error).is_some());
 }
 
 #[test]
