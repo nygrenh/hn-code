@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT session_id FROM session_metadata WHERE singleton = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "f18261d061eb47638a62409631ad11e19c6afaf12ad51d3a6f7de879c830941d"
+}

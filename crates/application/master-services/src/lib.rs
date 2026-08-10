@@ -9,8 +9,8 @@
 use event_log::EventPayload;
 use id_base::{ProjectId, RequestId};
 use session::{
-    CommandIdentity, EventInput, IdempotencyKey, Session, SessionId, SessionRepository,
-    SessionSnapshot,
+    CommandIdentity, EventInput, IdempotencyKey, Session, SessionEventPage, SessionId,
+    SessionRepository, SessionSnapshot,
 };
 use time_base::Timestamp;
 
@@ -268,6 +268,26 @@ where
         Ok(session.events().to_vec())
     }
 
+    /// Loads one bounded, ordered event page for history synchronization.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-request error when the session is absent, or the
+    /// repository's source-preserving error for invalid cursors, invalid page
+    /// sizes, malformed rows, and operational failures.
+    pub async fn event_page(
+        &self,
+        session_id: SessionId,
+        next_sequence: u64,
+        page_events: usize,
+    ) -> Result<SessionEventPage, Error> {
+        self.repository
+            .load_page(session_id, next_sequence, page_events)
+            .await
+            .map_err(repository_error)?
+            .ok_or_else(|| master_services_err!(InvalidRequest, "session does not exist"))
+    }
+
     async fn append(
         &self,
         session_id: SessionId,
@@ -354,6 +374,7 @@ pub mod re_exports;
 mod tests {
     use super::*;
     use base::BoxFuture;
+    use session::MAX_SESSION_EVENT_PAGE_EVENTS;
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -387,6 +408,55 @@ mod tests {
             _session_id: SessionId,
         ) -> BoxFuture<'a, Result<Option<Session>, Self::Error>> {
             Box::pin(async move { Ok(self.session.lock().unwrap().clone()) })
+        }
+
+        fn load_page<'a>(
+            &'a self,
+            _session_id: SessionId,
+            next_sequence: u64,
+            page_events: usize,
+        ) -> BoxFuture<'a, Result<Option<SessionEventPage>, Self::Error>> {
+            Box::pin(async move {
+                if next_sequence == 0
+                    || page_events == 0
+                    || page_events > MAX_SESSION_EVENT_PAGE_EVENTS
+                {
+                    return Err(std::io::Error::other("invalid event page request"));
+                }
+                let session = self.session.lock().unwrap();
+                let Some(session) = session.as_ref() else {
+                    return Ok(None);
+                };
+                let events = session.events();
+                let persisted_last_sequence = events.last().map_or(0, |event| event.sequence());
+                let persisted_end = persisted_last_sequence
+                    .checked_add(1)
+                    .ok_or_else(|| std::io::Error::other("event sequence overflowed"))?;
+                if next_sequence > persisted_end {
+                    return Err(std::io::Error::other("event page cursor is ahead"));
+                }
+                let cursor_hash = if next_sequence == 1 {
+                    None
+                } else {
+                    events
+                        .get((next_sequence - 2) as usize)
+                        .map(event_log::LogEvent::hash)
+                };
+                let start = (next_sequence - 1) as usize;
+                let mut page_events_vec: Vec<_> = events.iter().skip(start).cloned().collect();
+                let has_more = page_events_vec.len() > page_events;
+                if has_more {
+                    page_events_vec.truncate(page_events);
+                }
+                SessionEventPage::new(
+                    page_events_vec,
+                    persisted_last_sequence,
+                    cursor_hash,
+                    has_more,
+                )
+                .map(Some)
+                .map_err(std::io::Error::other)
+            })
         }
 
         fn append<'a>(
@@ -482,5 +552,16 @@ mod tests {
         assert_eq!(snapshot.event_count(), 3);
         assert_eq!(snapshot.messages(), ["hello"]);
         assert_eq!(snapshot.checkpoints().first().unwrap().label(), "safe");
+
+        let page = service.event_page(session_id, 2, 2).await.unwrap();
+        assert_eq!(
+            page.events()
+                .iter()
+                .map(event_log::LogEvent::sequence)
+                .collect::<Vec<_>>(),
+            [2, 3]
+        );
+        assert!(!page.has_more());
+        assert_eq!(page.persisted_last_sequence(), 3);
     }
 }

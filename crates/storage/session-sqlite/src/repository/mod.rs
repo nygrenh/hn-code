@@ -6,9 +6,12 @@ use crate::rows::{
     timestamp_from_columns,
 };
 use base::BoxFuture;
-use event_log::{EventLog, LogEvent};
+use event_log::{EventHash, EventLog, LogEvent};
 use id_base::{CommandIdentity, RequestId, SessionId};
-use session::{AppendResult, EventInput, IdempotencyKey, Session, SessionRepository};
+use session::{
+    AppendResult, EventInput, IdempotencyKey, MAX_SESSION_EVENT_PAGE_EVENTS, Session,
+    SessionEventPage, SessionRepository,
+};
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::str::FromStr;
@@ -118,6 +121,128 @@ impl SqliteSessionRepository {
         let session = load_session_from(&mut transaction, session_id).await?;
         transaction.rollback().await.map_err(database_error)?;
         Ok(session)
+    }
+
+    /// Loads one bounded, ordered page of events without reconstructing the
+    /// complete session projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidData` for malformed persisted rows or inconsistent page
+    /// metadata, `Conflict` for a different session or an ahead cursor, and
+    /// `Database` for SQLite failures. A zero or oversized page request is
+    /// rejected before any database work begins.
+    pub async fn load_event_page(
+        &self,
+        session_id: SessionId,
+        next_sequence: u64,
+        page_events: usize,
+    ) -> Result<Option<SessionEventPage>, Error> {
+        if next_sequence == 0 {
+            return Err(session_sqlite_err!(
+                Conflict,
+                "next event sequence must be positive",
+            ));
+        }
+        if page_events == 0 || page_events > MAX_SESSION_EVENT_PAGE_EVENTS {
+            return Err(session_sqlite_err!(
+                Conflict,
+                "event page size exceeds its configured limit",
+            ));
+        }
+        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let Some(metadata) =
+            sqlx::query!("SELECT session_id FROM session_metadata WHERE singleton = 1")
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(database_error)?
+        else {
+            transaction.rollback().await.map_err(database_error)?;
+            return Ok(None);
+        };
+        if session_id_from_bytes(&metadata.session_id)? != session_id {
+            return Err(session_sqlite_err!(
+                Conflict,
+                "requested session does not belong to this database",
+            ));
+        }
+
+        let persisted_last_sequence = sqlx::query_scalar!(
+            "SELECT COALESCE(MAX(sequence), 0) AS \"last_sequence!: i64\"
+             FROM session_events"
+        )
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(database_error)?;
+        let persisted_last_sequence = u64::try_from(persisted_last_sequence).map_err(|error| {
+            session_sqlite_err!(
+                InvalidData,
+                "persisted event sequence is outside the supported range",
+                error,
+            )
+        })?;
+        let persisted_end = persisted_last_sequence.checked_add(1).ok_or_else(|| {
+            session_sqlite_err!(InvalidData, "persisted event sequence overflowed")
+        })?;
+        if next_sequence > persisted_end {
+            return Err(session_sqlite_err!(
+                Conflict,
+                "event page cursor is ahead of persisted history",
+            ));
+        }
+
+        let cursor_hash = if next_sequence == 1 {
+            None
+        } else {
+            let sequence = i64::try_from(next_sequence - 1).map_err(|error| {
+                session_sqlite_err!(InvalidData, "event sequence exceeds SQLite range", error,)
+            })?;
+            let hash = sqlx::query_scalar!(
+                "SELECT event_hash as \"event_hash!: Vec<u8>\"
+                 FROM session_events WHERE sequence = ?",
+                sequence,
+            )
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(database_error)?;
+            hash.map(|bytes| EventHash::from_bytes(&bytes))
+                .transpose()
+                .map_err(event_log_error)?
+        };
+
+        let first_sequence = i64::try_from(next_sequence).map_err(|error| {
+            session_sqlite_err!(InvalidData, "event sequence exceeds SQLite range", error,)
+        })?;
+        let query_limit = i64::try_from(page_events + 1).map_err(|error| {
+            session_sqlite_err!(InvalidData, "event page limit exceeds SQLite range", error,)
+        })?;
+        let rows = sqlx::query_as!(
+            SessionEventRow,
+            "SELECT sequence, event_id, occurred_seconds, occurred_nanos,
+                    previous_hash, event_hash, kind, body
+             FROM session_events
+             WHERE sequence >= ?
+             ORDER BY sequence ASC
+             LIMIT ?",
+            first_sequence,
+            query_limit,
+        )
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(database_error)?;
+        let has_more = rows.len() > page_events;
+        let mut rows = rows;
+        if has_more {
+            rows.truncate(page_events);
+        }
+        let mut events = Vec::with_capacity(rows.len());
+        for row in rows {
+            events.push(row_to_event(session_id, row)?);
+        }
+        let page = SessionEventPage::new(events, persisted_last_sequence, cursor_hash, has_more)
+            .map_err(session_error)?;
+        transaction.rollback().await.map_err(database_error)?;
+        Ok(Some(page))
     }
 
     /// Appends one event and updates the projection in one transaction.
@@ -230,6 +355,15 @@ impl SessionRepository for SqliteSessionRepository {
         session_id: SessionId,
     ) -> BoxFuture<'a, Result<Option<Session>, Self::Error>> {
         Box::pin(self.load_session(session_id))
+    }
+
+    fn load_page<'a>(
+        &'a self,
+        session_id: SessionId,
+        next_sequence: u64,
+        page_events: usize,
+    ) -> BoxFuture<'a, Result<Option<SessionEventPage>, Self::Error>> {
+        Box::pin(self.load_event_page(session_id, next_sequence, page_events))
     }
 
     fn append<'a>(

@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT event_hash as \"event_hash!: Vec<u8>\"\n                 FROM session_events WHERE sequence = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "event_hash!: Vec<u8>",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "2c0e6a74b8db4650055d4c50ed2b8783ca9b4145d121f9a74b025a250ede7792"
+}

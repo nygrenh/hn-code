@@ -97,6 +97,98 @@ async fn persists_and_reloads_session_with_projection() {
 }
 
 #[tokio::test]
+async fn event_pages_are_bounded_ordered_and_cursor_aware() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new();
+    let mut session = Session::new(
+        session_id,
+        ProjectId::new(),
+        Timestamp::from_unix_timestamp(1).unwrap(),
+    )
+    .unwrap();
+    for sequence in 2..=5 {
+        session
+            .append_message(
+                Timestamp::from_unix_timestamp(sequence).unwrap(),
+                format!("event {sequence}"),
+            )
+            .unwrap();
+    }
+    repository.create_session(session.clone()).await.unwrap();
+
+    let first = repository
+        .load_event_page(session_id, 2, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        first
+            .events()
+            .iter()
+            .map(event_log::LogEvent::sequence)
+            .collect::<Vec<_>>(),
+        [2, 3]
+    );
+    assert!(first.has_more());
+    assert_eq!(first.persisted_last_sequence(), 5);
+    assert_eq!(
+        first.cursor_hash(),
+        Some(session.events().first().expect("first event").hash())
+    );
+
+    let second = repository
+        .load_event_page(session_id, 4, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        second
+            .events()
+            .iter()
+            .map(event_log::LogEvent::sequence)
+            .collect::<Vec<_>>(),
+        [4, 5]
+    );
+    assert!(!second.has_more());
+    assert_eq!(
+        second.cursor_hash(),
+        Some(session.events().get(2).expect("third event").hash())
+    );
+
+    let end = repository
+        .load_event_page(session_id, 6, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(end.events().is_empty());
+    assert!(!end.has_more());
+    assert_eq!(
+        end.cursor_hash(),
+        Some(session.events().get(4).expect("fifth event").hash())
+    );
+
+    let ahead = repository
+        .load_event_page(session_id, 7, 2)
+        .await
+        .unwrap_err();
+    assert_eq!(ahead.kind(), ErrorKind::Conflict);
+
+    let zero_limit = repository
+        .load_event_page(session_id, 1, 0)
+        .await
+        .unwrap_err();
+    assert_eq!(zero_limit.kind(), ErrorKind::Conflict);
+
+    let oversized_limit = repository
+        .load_event_page(session_id, 1, session::MAX_SESSION_EVENT_PAGE_EVENTS + 1)
+        .await
+        .unwrap_err();
+    assert_eq!(oversized_limit.kind(), ErrorKind::Conflict);
+}
+
+#[tokio::test]
 async fn migrations_upgrade_and_are_idempotent() {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
