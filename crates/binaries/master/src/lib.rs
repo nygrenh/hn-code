@@ -1847,6 +1847,7 @@ fn error_frame_for_test(frame: &Frame, error: &Error) -> Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ::tokio::task::{JoinError, JoinHandle};
     use agent::ChatResponse as AgentChatResponse;
     use client_core::Client;
     use domain::ProjectId;
@@ -1862,7 +1863,9 @@ mod tests {
         },
         task::{Context, Poll},
     };
-    use transport_client::ClientTransport;
+    use transport_client::{ClientTransport, ErrorKind as TransportErrorKind};
+
+    const FIXTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
     #[derive(Clone)]
     struct RecordingProvider {
@@ -1939,23 +1942,6 @@ mod tests {
         }
     }
 
-    async fn connect_test_client(
-        address: std::net::SocketAddr,
-    ) -> (ClientTransport, secure_channel::SecureChannel, JsonCodec) {
-        let mut transport = ClientTransport::connect(&format!("ws://{address}"))
-            .await
-            .unwrap();
-        let mut handshake = ClientHandshake::new(ClientConfig::development().unwrap()).unwrap();
-        transport
-            .send(handshake.start().unwrap().into())
-            .await
-            .unwrap();
-        let handshake_response = transport.recv().await.unwrap().unwrap();
-        let final_handshake = handshake.receive(&handshake_response).unwrap().unwrap();
-        transport.send(final_handshake.into()).await.unwrap();
-        (transport, handshake.finish().unwrap(), JsonCodec::default())
-    }
-
     fn test_peer_identity() -> PeerIdentity {
         let mut client_handshake =
             ClientHandshake::new(ClientConfig::development().unwrap()).unwrap();
@@ -1968,28 +1954,8 @@ mod tests {
         client_handshake.finish().unwrap().peer_identity().clone()
     }
 
-    async fn roundtrip(
-        transport: &mut ClientTransport,
-        channel: &mut secure_channel::SecureChannel,
-        codec: &JsonCodec,
-        frame: &Frame,
-    ) -> Frame {
-        transport
-            .send(
-                channel
-                    .encrypt(&codec.encode(frame).unwrap())
-                    .unwrap()
-                    .into(),
-            )
-            .await
-            .unwrap();
-        codec
-            .decode_frame(
-                &channel
-                    .decrypt(transport.recv().await.unwrap().unwrap())
-                    .unwrap(),
-            )
-            .unwrap()
+    fn fixture_deadline() -> Instant {
+        Instant::now() + FIXTURE_TIMEOUT
     }
 
     async fn connect_test_client_until(
@@ -2037,6 +2003,17 @@ mod tests {
                     .unwrap(),
             )
             .unwrap()
+    }
+
+    async fn join_fixture<T>(mut task: JoinHandle<T>, deadline: Instant) -> Result<T, JoinError> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match ::tokio::time::timeout(remaining, &mut task).await {
+            Ok(result) => result,
+            Err(_) => {
+                task.abort();
+                task.await
+            }
+        }
     }
 
     fn append_frame(request_id: RequestId, session_id: SessionId, content: &str) -> Frame {
@@ -2412,13 +2389,16 @@ mod tests {
         let address = server.local_addr().unwrap();
         let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
-        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
 
-        let response = roundtrip(
+        let response = roundtrip_until(
             &mut transport,
             &mut channel,
             &codec,
             &append_frame(request_id, session_id, "hello"),
+            deadline,
         )
         .await;
         let Message::ChatResponse(response) = response.message else {
@@ -2442,8 +2422,27 @@ mod tests {
             &[(request_id, String::from("hello"))]
         );
 
-        transport.close().await.unwrap();
-        server_task.await.unwrap().unwrap();
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn stalled_fixture_receive_times_out_and_join_is_drained() {
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let server_task = ::tokio::spawn(async move {
+            let _connection = server.accept_until(deadline).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let mut transport = ClientTransport::connect_until(&format!("ws://{address}"), deadline)
+            .await
+            .unwrap();
+
+        let error = transport.recv_until(deadline).await.unwrap_err();
+        assert!(matches!(error.kind(), TransportErrorKind::Timeout));
+        let join_result = join_fixture(server_task, deadline).await;
+        assert!(matches!(join_result, Err(error) if error.is_cancelled()));
     }
 
     #[::tokio::test]
@@ -2551,11 +2550,7 @@ mod tests {
         ));
 
         transport.close_until(deadline).await.unwrap();
-        ::tokio::time::timeout(Duration::from_secs(1), server_task)
-            .await
-            .expect("server should finish after client close")
-            .unwrap()
-            .unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
     }
 
     #[::tokio::test]
@@ -2579,13 +2574,16 @@ mod tests {
         let address = server.local_addr().unwrap();
         let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
-        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
 
-        let response = roundtrip(
+        let response = roundtrip_until(
             &mut transport,
             &mut channel,
             &codec,
             &append_frame(request_id, session_id, "hello"),
+            deadline,
         )
         .await;
         let Message::Error {
@@ -2604,8 +2602,8 @@ mod tests {
             2
         );
 
-        transport.close().await.unwrap();
-        server_task.await.unwrap().unwrap();
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
     }
 
     #[::tokio::test]
@@ -2626,13 +2624,16 @@ mod tests {
         let address = server.local_addr().unwrap();
         let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
-        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
         let empty_request_id = RequestId::new();
-        let response = roundtrip(
+        let response = roundtrip_until(
             &mut transport,
             &mut channel,
             &codec,
             &append_frame(empty_request_id, session_id, ""),
+            deadline,
         )
         .await;
         let Message::Error {
@@ -2651,8 +2652,8 @@ mod tests {
             verification_service.events(session_id).await.unwrap().len(),
             1
         );
-        transport.close().await.unwrap();
-        server_task.await.unwrap().unwrap();
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
     }
 
     #[::tokio::test]
@@ -2711,11 +2712,14 @@ mod tests {
         let address = server.local_addr().unwrap();
         let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
-        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
         let command = append_frame(request_id, session_id, "hello");
 
-        let first = roundtrip(&mut transport, &mut channel, &codec, &command).await;
-        let second = roundtrip(&mut transport, &mut channel, &codec, &command).await;
+        let first = roundtrip_until(&mut transport, &mut channel, &codec, &command, deadline).await;
+        let second =
+            roundtrip_until(&mut transport, &mut channel, &codec, &command, deadline).await;
         let Message::ChatResponse(first) = first.message else {
             panic!("expected first chat response");
         };
@@ -2729,8 +2733,8 @@ mod tests {
         );
         assert_eq!(calls.lock().unwrap().len(), 2);
 
-        transport.close().await.unwrap();
-        server_task.await.unwrap().unwrap();
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
     }
 
     #[::tokio::test]
@@ -2753,13 +2757,16 @@ mod tests {
         let address = server.local_addr().unwrap();
         let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let server_task = ::tokio::spawn(endpoint.serve_once(server));
-        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
 
-        let response = roundtrip(
+        let response = roundtrip_until(
             &mut transport,
             &mut channel,
             &codec,
             &append_frame(request_id, session_id, "hello"),
+            deadline,
         )
         .await;
         let Message::Error {
@@ -2774,8 +2781,8 @@ mod tests {
         assert_eq!(error.message, "model request failed");
         assert!(!error.message.contains("oversized"));
 
-        transport.close().await.unwrap();
-        server_task.await.unwrap().unwrap();
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
     }
 
     #[::tokio::test]
@@ -2798,16 +2805,13 @@ mod tests {
         let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
             drop(shutdown_receiver.await);
         }));
+        let deadline = fixture_deadline();
 
         ::tokio::time::sleep(Duration::from_millis(80)).await;
-        let (mut transport, _, _) = connect_test_client(address).await;
-        transport.close().await.unwrap();
+        let (mut transport, _, _) = connect_test_client_until(address, deadline).await;
+        transport.close_until(deadline).await.unwrap();
         shutdown_sender.send(()).unwrap();
-        ::tokio::time::timeout(Duration::from_secs(1), server_task)
-            .await
-            .expect("idle endpoint should drain after shutdown")
-            .unwrap()
-            .unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
     }
 
     #[::tokio::test]
@@ -2829,28 +2833,30 @@ mod tests {
         let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
             drop(shutdown_receiver.await);
         }));
+        let deadline = fixture_deadline();
 
-        let (mut invalid_transport, _, _) = connect_test_client(address).await;
-        invalid_transport.send(vec![0_u8].into()).await.unwrap();
+        let (mut invalid_transport, _, _) = connect_test_client_until(address, deadline).await;
+        invalid_transport
+            .send_until(vec![0_u8].into(), deadline)
+            .await
+            .unwrap();
         drop(invalid_transport);
 
-        let (mut valid_transport, mut channel, codec) = connect_test_client(address).await;
-        let response = roundtrip(
+        let (mut valid_transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+        let response = roundtrip_until(
             &mut valid_transport,
             &mut channel,
             &codec,
             &append_frame(RequestId::new(), session_id, "still serving"),
+            deadline,
         )
         .await;
         assert!(matches!(response.message, Message::ChatResponse(_)));
 
-        valid_transport.close().await.unwrap();
+        valid_transport.close_until(deadline).await.unwrap();
         shutdown_sender.send(()).unwrap();
-        ::tokio::time::timeout(Duration::from_secs(1), server_task)
-            .await
-            .expect("peer fault endpoint should drain after shutdown")
-            .unwrap()
-            .unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
     }
 
     #[::tokio::test]
@@ -2976,15 +2982,12 @@ mod tests {
         let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
             drop(shutdown_receiver.await);
         }));
-        let transport = ClientTransport::connect(&format!("ws://{address}"))
+        let deadline = fixture_deadline();
+        let transport = ClientTransport::connect_until(&format!("ws://{address}"), deadline)
             .await
             .unwrap();
         shutdown_sender.send(()).unwrap();
-        ::tokio::time::timeout(Duration::from_secs(1), server_task)
-            .await
-            .expect("stalled handshake should cancel promptly")
-            .unwrap()
-            .unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
         drop(transport);
     }
 
@@ -3013,9 +3016,11 @@ mod tests {
         let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
             drop(shutdown_receiver.await);
         }));
-        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
         transport
-            .send(
+            .send_until(
                 channel
                     .encrypt(
                         &codec
@@ -3024,16 +3029,13 @@ mod tests {
                     )
                     .unwrap()
                     .into(),
+                deadline,
             )
             .await
             .unwrap();
         state.started.notified().await;
         shutdown_sender.send(()).unwrap();
-        ::tokio::time::timeout(Duration::from_secs(1), server_task)
-            .await
-            .expect("pending provider should cancel promptly")
-            .unwrap()
-            .unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
         assert!(state.dropped.load(Ordering::SeqCst));
         drop(transport);
     }
@@ -3061,9 +3063,11 @@ mod tests {
         .unwrap();
         let server_task =
             ::tokio::spawn(endpoint.serve_with_shutdown(server, std::future::pending::<()>()));
-        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
         transport
-            .send(
+            .send_until(
                 channel
                     .encrypt(
                         &codec
@@ -3072,12 +3076,14 @@ mod tests {
                     )
                     .unwrap()
                     .into(),
+                deadline,
             )
             .await
             .unwrap();
         state.started.notified().await;
         server_task.abort();
-        let _join_result = server_task.await;
+        let join_result = join_fixture(server_task, deadline).await;
+        assert!(matches!(join_result, Err(error) if error.is_cancelled()));
 
         ::tokio::time::timeout(Duration::from_secs(1), async {
             while !state.dropped.load(Ordering::SeqCst) {
