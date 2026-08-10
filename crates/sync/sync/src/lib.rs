@@ -28,6 +28,7 @@ error_base::define_error!(
         OutOfOrder,
         PreviousHashMismatch,
         ConflictingDuplicate,
+        HashHistoryMismatch,
         InvalidEvent,
         SequenceOverflow
     }
@@ -47,6 +48,19 @@ pub struct SyncState {
     hashes: BTreeMap<u64, EventHash>,
 }
 
+/// Hash-only synchronization metadata that has not been validated against
+/// canonical events.
+///
+/// This type can validate into [`SyncState`] only when callers provide the
+/// complete event history. It deliberately does not expose event admission or
+/// resume operations while its metadata remains unvalidated.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnvalidatedSyncState {
+    session_id: SessionId,
+    cursor: Cursor,
+    hashes: BTreeMap<u64, EventHash>,
+}
+
 impl SyncState {
     /// Creates a cursor at the beginning of a session.
     pub fn new(session_id: SessionId) -> Self {
@@ -57,17 +71,68 @@ impl SyncState {
         }
     }
 
-    /// Restores a cursor from hash-only metadata.
+    /// Restores a cursor from hash-only metadata for legacy callers.
     ///
-    /// This legacy form validates sequence continuity but cannot reconstruct
-    /// event canonical hashes from metadata alone. Callers must validate the
-    /// corresponding events separately; [`Self::from_history`] is the
-    /// canonical restoration path.
+    /// This compatibility form validates sequence continuity but cannot
+    /// reconstruct event canonical hashes from metadata alone. It is retained
+    /// only for callers that cannot migrate immediately and must not be used
+    /// as the canonical restoration path. New code should call
+    /// [`Self::from_unvalidated_hash_history`] and then
+    /// [`UnvalidatedSyncState::into_validated`].
+    ///
+    /// # Deprecated
+    ///
+    /// Use [`Self::from_unvalidated_hash_history`] followed by
+    /// [`UnvalidatedSyncState::into_validated`] so the type system keeps
+    /// unvalidated metadata separate from canonical synchronization state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::OutOfOrder`] when sequence metadata is not
+    /// contiguous or [`ErrorKind::SequenceOverflow`] when the cursor cannot
+    /// advance. No partially restored state is returned.
+    ///
+    /// # Panics
+    ///
+    /// Never panics. Malformed sequence metadata is returned as a semantic
+    /// error.
+    #[deprecated(
+        note = "hash-only restoration is unvalidated; use from_unvalidated_hash_history followed by into_validated"
+    )]
     pub fn from_hash_history(
         session_id: SessionId,
         history: impl IntoIterator<Item = (u64, EventHash)>,
     ) -> Result<Self, Error> {
-        let mut state = Self::new(session_id);
+        Ok(Self::from_unvalidated_hash_history(session_id, history)?.into_legacy_sync_state())
+    }
+
+    /// Parses hash-only metadata without presenting it as canonical state.
+    ///
+    /// The metadata records sequence continuity and the supplied hashes, but
+    /// cannot establish that those hashes belong to the corresponding event
+    /// contents. Call [`UnvalidatedSyncState::into_validated`] with the
+    /// complete event history before using the result as a synchronization
+    /// cursor.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::OutOfOrder`] when sequence metadata is not
+    /// contiguous or [`ErrorKind::SequenceOverflow`] when the cursor cannot
+    /// advance. No partially parsed state is returned.
+    ///
+    /// # Panics
+    ///
+    /// Never panics. Malformed sequence metadata is returned as a semantic
+    /// error.
+    pub fn from_unvalidated_hash_history(
+        session_id: SessionId,
+        history: impl IntoIterator<Item = (u64, EventHash)>,
+    ) -> Result<UnvalidatedSyncState, Error> {
+        let mut state = UnvalidatedSyncState {
+            session_id,
+            cursor: Cursor::beginning(),
+            hashes: BTreeMap::new(),
+        };
         for (sequence, hash) in history {
             if sequence != state.cursor.next_sequence {
                 return Err(sync_err!(OutOfOrder, "replica history is not contiguous",));
@@ -83,15 +148,18 @@ impl SyncState {
         Ok(state)
     }
 
-    /// Builds a cursor from a complete, canonical event history. This verifies
-    /// event hashes, session identity, sequence continuity, and lifecycle
-    /// invariants before exposing the cursor.
-    /// Restores a cursor from a complete, canonical event history.
+    /// Restores a cursor from a complete, canonical event history. This
+    /// verifies event hashes, session identity, sequence continuity, and
+    /// lifecycle invariants before exposing the cursor.
     ///
     /// # Errors
     ///
     /// Returns a semantic event/sequence error and leaves no partially
     /// restored state visible to the caller.
+    ///
+    /// # Panics
+    ///
+    /// Never panics. Invalid event history is returned as a semantic error.
     pub fn from_history(
         session_id: SessionId,
         history: impl IntoIterator<Item = LogEvent>,
@@ -191,6 +259,57 @@ impl SyncState {
             request_id: request_id.into(),
             session_id: self.session_id.into(),
             cursor: self.cursor,
+        }
+    }
+}
+
+impl UnvalidatedSyncState {
+    /// Returns the session identifier carried by the metadata.
+    pub fn session_id(&self) -> SessionId {
+        self.session_id
+    }
+
+    /// Returns the metadata cursor without validating event contents.
+    pub fn cursor(&self) -> Cursor {
+        self.cursor
+    }
+
+    /// Validates the metadata against a complete canonical event history.
+    ///
+    /// The returned [`SyncState`] is built from the validated event history,
+    /// not from the metadata alone. The metadata must match the resulting
+    /// event hashes and cursor exactly.
+    ///
+    /// # Errors
+    ///
+    /// Returns the canonical history validation error when the supplied
+    /// events have an invalid session, sequence, lifecycle, or hash chain.
+    /// Returns [`ErrorKind::HashHistoryMismatch`] when valid events do not
+    /// match the hash-only metadata. No validated state is returned on error.
+    ///
+    /// # Panics
+    ///
+    /// Never panics. Invalid metadata or event history is returned as a
+    /// semantic error.
+    pub fn into_validated(
+        self,
+        history: impl IntoIterator<Item = LogEvent>,
+    ) -> Result<SyncState, Error> {
+        let state = SyncState::from_history(self.session_id, history)?;
+        if state.cursor != self.cursor || state.hashes != self.hashes {
+            return Err(sync_err!(
+                HashHistoryMismatch,
+                "hash-only metadata does not match canonical event history",
+            ));
+        }
+        Ok(state)
+    }
+
+    fn into_legacy_sync_state(self) -> SyncState {
+        SyncState {
+            session_id: self.session_id,
+            cursor: self.cursor,
+            hashes: self.hashes,
         }
     }
 }
@@ -401,5 +520,59 @@ mod tests {
         };
         let error = state.ingest(&wire(&event)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::SequenceOverflow);
+    }
+
+    #[test]
+    fn converts_hash_metadata_only_after_canonical_validation() {
+        let (session_id, events) = history();
+        let metadata = SyncState::from_unvalidated_hash_history(
+            session_id,
+            events.iter().map(|event| (event.sequence(), event.hash())),
+        )
+        .unwrap();
+
+        let state = metadata.into_validated(events).unwrap();
+
+        assert_eq!(state.cursor().next_sequence, 3);
+    }
+
+    #[test]
+    #[expect(deprecated, reason = "exercise the compatibility constructor")]
+    fn retains_deprecated_hash_history_compatibility() {
+        let (session_id, events) = history();
+        let state = SyncState::from_hash_history(
+            session_id,
+            events.iter().map(|event| (event.sequence(), event.hash())),
+        )
+        .unwrap();
+
+        assert_eq!(state.cursor().next_sequence, 3);
+    }
+
+    #[test]
+    fn rejects_hash_metadata_that_does_not_match_canonical_history() {
+        let (session_id, events) = history();
+        let (_, second_event) = first_two(&events);
+        let metadata = SyncState::from_unvalidated_hash_history(
+            session_id,
+            [(1, EventHash::from([0xa5; 32])), (2, second_event.hash())],
+        )
+        .unwrap();
+
+        let error = metadata.into_validated(events).unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::HashHistoryMismatch);
+    }
+
+    #[test]
+    fn rejects_non_contiguous_hash_metadata() {
+        let session_id = SessionId::new();
+        let error = SyncState::from_unvalidated_hash_history(
+            session_id,
+            [(2, EventHash::from([0xa5; 32]))],
+        )
+        .unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::OutOfOrder);
     }
 }

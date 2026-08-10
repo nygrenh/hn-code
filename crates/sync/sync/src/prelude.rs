@@ -1,1 +1,1 @@
-pub use crate::{Error, ErrorKind, IngestDecision, SyncState};
+pub use crate::{Error, ErrorKind, IngestDecision, SyncState, UnvalidatedSyncState};
