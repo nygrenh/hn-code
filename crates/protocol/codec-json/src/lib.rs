@@ -145,7 +145,9 @@ impl JsonCodec {
     /// protocol version, or [`ErrorKind::InvalidFrame`] for a frame that fails
     /// protocol validation. Oversized input is rejected before a protocol
     /// frame is materialized; no domain state is changed, and the codec
-    /// remains usable after an error.
+    /// remains usable after an error. A supported endpoint may translate this
+    /// error into a stable wire resource-limit response without attempting a
+    /// partial command.
     ///
     /// # Panics
     ///
@@ -687,5 +689,22 @@ mod tests {
 
         let error = JsonCodec::default().decode_frame(&encoded).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TextResourceTooLarge);
+    }
+
+    #[test]
+    fn rejects_oversized_object_keys_at_the_json_boundary() {
+        let encoded = format!(
+            r#"{{"version":1,"message":{{"Error":{{"request_id":null,"error":{{"code":"invalid_request","message":"request is invalid"}}}}}},"{}":true}}"#,
+            "x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
+        )
+        .into_bytes();
+        assert!(encoded.len() < DEFAULT_MAX_FRAME_SIZE);
+
+        let error = JsonCodec::default().decode_frame(&encoded).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TextResourceTooLarge);
+        assert_eq!(
+            error.message(),
+            "json text resource exceeds the protocol limit"
+        );
     }
 }

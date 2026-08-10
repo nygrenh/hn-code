@@ -799,6 +799,9 @@ where
     /// different connections are ordered by the repository's acquisition
     /// order. Expected peer faults are contained to their connection. Internal
     /// handler failures are returned after the configured drain deadline.
+    /// An oversized JSON text resource is rejected before frame materialization,
+    /// answered with an uncorrelated [`WireErrorCode::ResourceLimit`], and then
+    /// the connection is closed; it cannot partially commit a domain command.
     ///
     /// # Cancellation
     ///
@@ -851,6 +854,9 @@ where
     /// Commands on one connection are ordered by receive order. A durable
     /// command append may commit before model completion fails, so provider
     /// errors do not roll back the accepted user event.
+    /// An oversized JSON text resource is rejected before frame materialization,
+    /// answered with an uncorrelated [`WireErrorCode::ResourceLimit`], and then
+    /// the connection is closed without changing domain state.
     ///
     /// # Errors
     ///
@@ -1093,22 +1099,33 @@ where
                     error,
                 )
             })?;
-            let frame: Frame = self
-                .codec
-                .decode_frame(&plaintext)
-                .map_err(|error| master_err!(Codec, "master received invalid JSON", error,))?;
-            let request_id = request_id_for_frame(&frame);
-            let response = ::tokio::select! {
-                response = self.handle(frame, channel.peer_identity()) => response,
-                _ = shutdown.changed() => break,
-            };
-            let response = match response {
-                Ok(response) => response,
-                Err(error) => Frame::new(Message::Error {
-                    request_id,
-                    error: wire_error(&error),
-                }),
-            };
+            let (response, close_after_response) =
+                match decode_incoming_frame(&self.codec, &plaintext) {
+                    Ok(IncomingFrame::Request(frame)) => {
+                        let frame = *frame;
+                        let request_id = request_id_for_frame(&frame);
+                        let response = ::tokio::select! {
+                            response = self.handle(frame, channel.peer_identity()) => response,
+                            _ = shutdown.changed() => break,
+                        };
+                        let response = match response {
+                            Ok(response) => response,
+                            Err(error) => Frame::new(Message::Error {
+                                request_id,
+                                error: wire_error(&error),
+                            }),
+                        };
+                        (response, false)
+                    }
+                    Ok(IncomingFrame::TextResourceLimit(error)) => (
+                        Frame::new(Message::Error {
+                            request_id: None,
+                            error,
+                        }),
+                        true,
+                    ),
+                    Err(error) => return Err(error),
+                };
             let plaintext = self
                 .codec
                 .encode(&response)
@@ -1125,6 +1142,9 @@ where
                         master_err!(Transport, "master failed to send a response", error,)
                     })?,
                 _ = shutdown.changed() => return Ok(()),
+            }
+            if close_after_response {
+                break;
             }
         }
         ::tokio::select! {
@@ -1441,6 +1461,25 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
     }
 }
 
+enum IncomingFrame {
+    Request(Box<Frame>),
+    TextResourceLimit(WireError),
+}
+
+fn decode_incoming_frame(codec: &JsonCodec, plaintext: &[u8]) -> Result<IncomingFrame, Error> {
+    match codec.decode_frame(plaintext) {
+        Ok(frame) => Ok(IncomingFrame::Request(Box::new(frame))),
+        Err(error) => {
+            let error = master_err!(Codec, "master received invalid JSON", error,);
+            if is_text_resource_limit(&error) {
+                Ok(IncomingFrame::TextResourceLimit(wire_error(&error)))
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
 fn wire_error(error: &Error) -> WireError {
     match error.kind() {
         ErrorKind::Protocol => protocol_wire_error(error),
@@ -1452,11 +1491,43 @@ fn wire_error(error: &Error) -> WireError {
         ),
         ErrorKind::Service => service_wire_error(error),
         ErrorKind::Transport
-        | ErrorKind::Codec
         | ErrorKind::SecureChannel
         | ErrorKind::KeyStore
         | ErrorKind::Startup
         | ErrorKind::Lifecycle => WireError::new(WireErrorCode::Internal, "internal server error"),
+        ErrorKind::Codec => codec_wire_error(error),
+    }
+}
+
+fn is_text_resource_limit(error: &Error) -> bool {
+    let Some(source) = StdError::source(error) else {
+        return false;
+    };
+    let Some(codec_error) = source.downcast_ref::<codec_json::Error>() else {
+        return false;
+    };
+    codec_error.kind() == codec_json::ErrorKind::TextResourceTooLarge
+}
+
+fn codec_wire_error(error: &Error) -> WireError {
+    let Some(source) = StdError::source(error) else {
+        return WireError::new(WireErrorCode::Internal, "internal server error");
+    };
+    let Some(codec_error) = source.downcast_ref::<codec_json::Error>() else {
+        return WireError::new(WireErrorCode::Internal, "internal server error");
+    };
+    match codec_error.kind() {
+        codec_json::ErrorKind::TextResourceTooLarge => WireError::new(
+            WireErrorCode::ResourceLimit,
+            "text resource exceeds protocol limit",
+        ),
+        codec_json::ErrorKind::InvalidMaxFrameSize { .. }
+        | codec_json::ErrorKind::FrameTooLarge
+        | codec_json::ErrorKind::InvalidJson
+        | codec_json::ErrorKind::InvalidFrame
+        | codec_json::ErrorKind::UnsupportedVersion => {
+            WireError::new(WireErrorCode::Internal, "internal server error")
+        }
     }
 }
 
@@ -2956,6 +3027,25 @@ mod tests {
             verification_service.events(session_id).await.unwrap().len(),
             1
         );
+    }
+
+    #[test]
+    fn oversized_wire_text_maps_to_resource_limit_before_endpoint_dispatch() {
+        let frame = append_frame(
+            RequestId::new(),
+            SessionId::new(),
+            &"x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
+        );
+        let codec = JsonCodec::default();
+        let plaintext = codec.encode(&frame).unwrap();
+
+        let IncomingFrame::TextResourceLimit(error) =
+            decode_incoming_frame(&codec, &plaintext).unwrap()
+        else {
+            panic!("expected oversized text to stop before frame dispatch");
+        };
+        assert_eq!(error.code, WireErrorCode::ResourceLimit);
+        assert_eq!(error.message, "text resource exceeds protocol limit");
     }
 
     #[::tokio::test]
