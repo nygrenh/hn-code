@@ -197,6 +197,9 @@
             "cargo-clippy".env.CC = "cc";
             "cargo-clippy".env.CARGO_HOME = "${cargoHome}";
             "cargo-clippy".env.CARGO_NET_OFFLINE = "true";
+            # Keep Nix-vendored build outputs out of Cargo's ordinary target.
+            # libsqlite3-sys copies bindings from the read-only Nix store.
+            "cargo-clippy".env.CARGO_TARGET_DIR = "target/hk-clippy";
             "cargo-clippy".env.SQLX_OFFLINE = "1";
 
             deadnix.builtin = hk.deadnix.override {
