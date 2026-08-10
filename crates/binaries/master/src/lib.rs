@@ -799,9 +799,10 @@ where
     /// different connections are ordered by the repository's acquisition
     /// order. Expected peer faults are contained to their connection. Internal
     /// handler failures are returned after the configured drain deadline.
-    /// An oversized JSON text resource is rejected before frame materialization,
-    /// answered with an uncorrelated [`WireErrorCode::ResourceLimit`], and then
-    /// the connection is closed; it cannot partially commit a domain command.
+    /// Once decrypted plaintext reaches the JSON boundary, an oversized text
+    /// resource is rejected before frame materialization, answered with an
+    /// uncorrelated [`WireErrorCode::ResourceLimit`], and then the connection
+    /// is closed; it cannot partially commit a domain command.
     ///
     /// # Cancellation
     ///
@@ -853,10 +854,11 @@ where
     ///
     /// Commands on one connection are ordered by receive order. A durable
     /// command append may commit before model completion fails, so provider
-    /// errors do not roll back the accepted user event.
-    /// An oversized JSON text resource is rejected before frame materialization,
-    /// answered with an uncorrelated [`WireErrorCode::ResourceLimit`], and then
-    /// the connection is closed without changing domain state.
+    /// errors do not roll back the accepted user event. Once decrypted
+    /// plaintext reaches the JSON boundary, an oversized text resource is
+    /// rejected before frame materialization, answered with an uncorrelated
+    /// [`WireErrorCode::ResourceLimit`], and then the connection is closed
+    /// without changing domain state.
     ///
     /// # Errors
     ///
