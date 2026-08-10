@@ -181,7 +181,60 @@ impl SyncState {
         Ok(state)
     }
 
-    /// Compatibility spelling for [`Self::from_history`].
+    /// Restores a cursor from a complete canonical event history.
+    ///
+    /// This compatibility spelling has the same validation and state
+    /// guarantees as [`Self::from_history`]. The history must be supplied in
+    /// ascending sequence order and must begin with a valid session-started
+    /// event. Every event's session identity, sequence, lifecycle, previous
+    /// hash, and canonical hash are checked before the returned cursor and
+    /// hash index become visible.
+    ///
+    /// The input iterator is consumed and its events are copied into
+    /// temporary in-memory validation state. The method performs no I/O,
+    /// persistence, synchronization, task spawning, or mutation of caller
+    /// state outside consuming the iterator. No partially restored
+    /// `SyncState` is exposed when validation fails.
+    ///
+    /// # Ordering
+    ///
+    /// Events must be presented in their one-based ascending sequence order.
+    /// The returned cursor points immediately after the final event, and its
+    /// hash index preserves each event's sequence-to-hash association.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidEvent`] when the event history fails
+    /// canonical event-log validation, including an invalid session,
+    /// lifecycle, sequence, or hash chain. Returns
+    /// [`ErrorKind::SequenceOverflow`] when the cursor cannot advance beyond
+    /// the final event. The consumed history may not be reused, and no
+    /// partially restored state is returned on error.
+    ///
+    /// # Panics
+    ///
+    /// Never panics for malformed event history or any validation failure.
+    /// A panic originating from caller-provided iterator code is not caught by
+    /// this method and is outside its validation contract.
+    ///
+    /// # Blocking
+    ///
+    /// This is a synchronous, in-memory operation. It performs no filesystem,
+    /// network, database, lock, or executor blocking. The caller-provided
+    /// iterator controls iteration cost and must not perform blocking work if
+    /// the caller requires a non-blocking call.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This method has no implicit deadline and cannot observe asynchronous
+    /// cancellation once iteration has begun. A caller-owned deadline or
+    /// cancellation policy must stop before calling this method or arrange
+    /// execution outside the current task; no partial state is published.
+    ///
+    /// # Cleanup
+    ///
+    /// The method creates no task, connection, transaction, guard, or other
+    /// externally owned resource, so it has no detached cleanup obligation.
     pub fn from_event_history(
         session_id: SessionId,
         history: impl IntoIterator<Item = LogEvent>,
@@ -205,7 +258,55 @@ impl SyncState {
     ///
     /// Returns a semantic error for a wrong session, invalid hash, duplicate
     /// conflict, sequence gap, previous-hash mismatch, or sequence overflow.
-    /// The state is unchanged on error.
+    /// The state is unchanged on error. An exact previously admitted event is
+    /// reported as [`IngestDecision::Duplicate`] without changing the state;
+    /// a valid next event is reported as [`IngestDecision::Applied`] after its
+    /// hash and cursor entry are committed together.
+    ///
+    /// # Validation and invariants
+    ///
+    /// The wire event must belong to this session, be understood by the
+    /// replica conversion boundary, use the next expected sequence, and point
+    /// to the cursor's previous hash. A prior sequence is accepted only when
+    /// its hash exactly matches the recorded hash. The next sequence must fit
+    /// in `u64`; no cursor wraparound is permitted.
+    ///
+    /// # Side Effects
+    ///
+    /// The borrowed wire event is not modified. For `Duplicate` and every
+    /// error, this `SyncState` remains unchanged. For `Applied`, exactly one
+    /// sequence-to-hash entry and the cursor are updated after all validation
+    /// succeeds; no persistence or protocol response is performed here.
+    ///
+    /// # Ordering
+    ///
+    /// Admission is strictly ordered by `cursor.next_sequence`. A gap is
+    /// rejected, a matching earlier event is idempotent, and a conflicting
+    /// earlier event is rejected. The cursor advances only by one event.
+    ///
+    /// # Panics
+    ///
+    /// Never panics for malformed wire input, wrong-session events, hash
+    /// mismatches, duplicate conflicts, sequence gaps, or sequence overflow.
+    ///
+    /// # Blocking
+    ///
+    /// This is a synchronous, in-memory validation operation. It performs no
+    /// filesystem, network, database, lock, or executor blocking and spawns no
+    /// task. The caller-provided wire value controls validation cost.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This method has no implicit deadline and no asynchronous cancellation
+    /// point. A caller-owned deadline or cancellation policy must stop before
+    /// calling it or arrange execution outside the current task; an error or
+    /// cancellation between calls cannot leave a partial cursor update.
+    ///
+    /// # Cleanup
+    ///
+    /// No external resource, guard, transaction, or detached task is acquired,
+    /// so there is no cleanup obligation after success, error, or caller
+    /// cancellation.
     pub fn ingest(&mut self, event: &WireEvent) -> Result<IngestDecision, Error> {
         let session_id = SessionId::from(event.session_id);
         if session_id != self.session_id {
