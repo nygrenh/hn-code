@@ -4,7 +4,10 @@ use std::{
     error::Error as StdError,
     fmt,
     future::Future,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -38,7 +41,8 @@ error_base::define_error!(
         KeyStore,
         Pairing,
         Lifecycle,
-        Model
+        Model,
+        Resource,
     }
 );
 
@@ -48,6 +52,7 @@ pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
 const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MODEL_TIMEOUT: Duration = Duration::from_secs(30);
+const RESUME_PAGE_EVENTS: usize = 32;
 
 /// Resource and deadline limits for a [`MasterEndpoint`].
 ///
@@ -205,9 +210,9 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
 /// Runs the production master until SIGINT or SIGTERM, then drains owned
 /// connection handlers within the configured shutdown deadline.
 ///
-/// The signal watcher is owned and joined by this future. A second signal is
-/// ignored while the endpoint drains; the configured drain deadline aborts
-/// remaining handlers and reports a lifecycle error.
+/// The signal watcher is supervised by this future. A second signal is ignored
+/// while the endpoint drains; the configured drain deadline aborts remaining
+/// handlers and reports a lifecycle error.
 ///
 /// # Errors
 ///
@@ -218,29 +223,25 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
 ///
 /// The caller owns the process lifetime and should allow startup and shutdown
 /// supervision to complete. Once serving begins, SIGINT or SIGTERM initiates
-/// the endpoint's bounded handler and blocking-task drain.
+/// the endpoint's bounded handler and blocking-task drain. If this future is
+/// cancelled, active handler and blocking-task cleanup is transferred to the
+/// process-level supervisor retained by the Tokio runtime; the started work is
+/// joined there rather than detached.
 pub async fn run_master(database_url: &str, address: &str) -> Result<(), Error> {
     let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
-    let signal_task = ::tokio::spawn(async move {
-        let result = wait_for_shutdown_signal().await;
-        let _send_result = shutdown_sender.send(());
-        result
-    });
-    let result = run_master_with_shutdown(database_url, address, async move {
+    let serving = run_master_with_shutdown(database_url, address, async move {
         drop(shutdown_receiver.await);
-    })
-    .await;
-
-    if result.is_err() {
-        signal_task.abort();
-        let _join_result = signal_task.await;
-        return result;
-    }
-
-    match signal_task.await {
-        Ok(Ok(())) => result,
-        Ok(Err(error)) => Err(error),
-        Err(error) => Err(master_err!(Lifecycle, "master signal task failed", error,)),
+    });
+    ::tokio::pin!(serving);
+    ::tokio::select! {
+        result = &mut serving => result,
+        signal = wait_for_shutdown_signal() => match signal {
+            Ok(()) => {
+                let _send_result = shutdown_sender.send(());
+                serving.await
+            }
+            Err(error) => Err(error),
+        },
     }
 }
 
@@ -336,6 +337,34 @@ pub struct MasterTaskOwner {
     blocking_tasks: Arc<BlockingTaskOwner>,
 }
 
+struct RegisteredTaskSupervisor {
+    finished: Arc<AtomicBool>,
+    _task: ::tokio::task::JoinHandle<()>,
+}
+
+static ORPHANED_TASK_SUPERVISORS: OnceLock<Mutex<Vec<RegisteredTaskSupervisor>>> = OnceLock::new();
+
+fn register_task_supervisor(task: ::tokio::task::JoinHandle<()>, finished: Arc<AtomicBool>) {
+    let registry = ORPHANED_TASK_SUPERVISORS.get_or_init(|| Mutex::new(Vec::new()));
+    match registry.lock() {
+        Ok(mut tasks) => {
+            tasks.retain(|task| !task.finished.load(Ordering::SeqCst));
+            tasks.push(RegisteredTaskSupervisor {
+                finished,
+                _task: task,
+            });
+        }
+        Err(poisoned) => {
+            let mut tasks = poisoned.into_inner();
+            tasks.retain(|task| !task.finished.load(Ordering::SeqCst));
+            tasks.push(RegisteredTaskSupervisor {
+                finished,
+                _task: task,
+            });
+        }
+    }
+}
+
 impl fmt::Debug for MasterTaskOwner {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -369,7 +398,9 @@ impl MasterTaskOwner {
     /// # Cancellation
     ///
     /// If this future is cancelled, the owner retains every unjoined handle.
-    /// The caller must keep this owner alive and call [`Self::drain`] again.
+    /// A caller retaining this owner can call [`Self::drain`] again; when the
+    /// last owner is dropped inside a Tokio runtime, the process-level
+    /// supervisor drains the remaining handles.
     pub async fn drain(&self, timeout: Duration) -> Result<(), Error> {
         self.blocking_tasks.drain(timeout).await.map_or(Ok(()), Err)
     }
@@ -382,6 +413,25 @@ impl MasterTaskOwner {
 impl Default for MasterTaskOwner {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Drop for MasterTaskOwner {
+    fn drop(&mut self) {
+        if Arc::strong_count(&self.blocking_tasks) != 1 || !self.blocking_tasks.has_tasks() {
+            return;
+        }
+        let Ok(runtime) = ::tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let blocking_tasks = Arc::clone(&self.blocking_tasks);
+        let finished = Arc::new(AtomicBool::new(false));
+        let supervisor_finished = Arc::clone(&finished);
+        let supervisor = runtime.spawn(async move {
+            let _cleanup_error = blocking_tasks.drain_all().await;
+            supervisor_finished.store(true, Ordering::SeqCst);
+        });
+        register_task_supervisor(supervisor, finished);
     }
 }
 
@@ -549,6 +599,46 @@ impl<R> MasterEndpoint<R> {
     }
 }
 
+struct HandlerTaskOwner {
+    handlers: ::tokio::task::JoinSet<Result<(), Error>>,
+    armed: bool,
+}
+
+impl HandlerTaskOwner {
+    fn new() -> Self {
+        Self {
+            handlers: ::tokio::task::JoinSet::new(),
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for HandlerTaskOwner {
+    fn drop(&mut self) {
+        if !self.armed || self.handlers.is_empty() {
+            return;
+        }
+        self.handlers.abort_all();
+        let mut handlers = std::mem::replace(&mut self.handlers, ::tokio::task::JoinSet::new());
+        let Ok(runtime) = ::tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let finished = Arc::new(AtomicBool::new(false));
+        let supervisor_finished = Arc::clone(&finished);
+        let supervisor = runtime.spawn(async move {
+            while let Some(result) = handlers.join_next().await {
+                let _handler_result = result;
+            }
+            supervisor_finished.store(true, Ordering::SeqCst);
+        });
+        register_task_supervisor(supervisor, finished);
+    }
+}
+
 impl<R> MasterEndpoint<R>
 where
     R: SessionRepository + Clone + Send + Sync + 'static,
@@ -579,9 +669,9 @@ where
     ///
     /// # Cleanup
     ///
-    /// Dropping this future does not provide a graceful drain. Use
-    /// [`Self::serve_with_shutdown`] for supervised handler and blocking-task
-    /// joins.
+    /// Cancellation transfers handler and blocking-task cleanup to the
+    /// process-level supervisor. Use [`Self::serve_with_shutdown`] when a
+    /// caller-controlled shutdown signal and graceful drain are available.
     pub async fn serve(self, server: ServerTransport) -> Result<(), Error> {
         self.serve_with_shutdown(server, std::future::pending::<()>())
             .await
@@ -611,7 +701,10 @@ where
     ///
     /// Shutdown drains every owned handler and blocking task. If the deadline
     /// expires, unstarted blocking tasks are aborted and started operations
-    /// remain owned until their joins complete before this method returns.
+    /// remain owned until their joins complete before this method returns. If
+    /// the serving future itself is cancelled, its handlers and blocking tasks
+    /// are transferred to the process-level supervisor, which joins them after
+    /// aborting cancellable handlers.
     pub async fn serve_with_shutdown<F>(
         self,
         server: ServerTransport,
@@ -623,7 +716,7 @@ where
         let config = self.config;
         let permits = Arc::new(::tokio::sync::Semaphore::new(config.max_connections));
         let (shutdown_sender, shutdown_receiver) = ::tokio::sync::watch::channel(false);
-        let mut handlers = ::tokio::task::JoinSet::new();
+        let mut handler_owner = HandlerTaskOwner::new();
         let mut shutdown = std::pin::pin!(shutdown);
         let mut first_error = None;
         let mut accepting = true;
@@ -634,7 +727,7 @@ where
                 _ = &mut shutdown => {
                     accepting = false;
                 }
-                joined = handlers.join_next(), if !handlers.is_empty() => {
+                joined = handler_owner.handlers.join_next(), if !handler_owner.handlers.is_empty() => {
                     if let Some(result) = joined
                         && let Err(error) = supervised_handler_result(result)
                     {
@@ -672,7 +765,7 @@ where
                     };
                     let endpoint = self.clone();
                     let handler_shutdown = shutdown_receiver.clone();
-                    handlers.spawn(async move {
+                    handler_owner.handlers.spawn(async move {
                         let _permit = permit;
                         endpoint
                             .serve_connection(connection, handler_shutdown)
@@ -685,20 +778,23 @@ where
         let _send_result = shutdown_sender.send(true);
         server.shutdown();
         let (drain_error, blocking_error) = ::tokio::join!(
-            drain_handlers(&mut handlers, config.shutdown_timeout),
+            drain_handlers(&mut handler_owner.handlers, config.shutdown_timeout),
             self.security.drain_blocking_tasks(config.shutdown_timeout),
         );
-        first_error
+        let result = first_error
             .or(drain_error)
             .or(blocking_error)
-            .map_or(Ok(()), Err)
+            .map_or(Ok(()), Err);
+        handler_owner.disarm();
+        result
     }
 
     /// Accepts and serves one client with the configured lifecycle limits.
     ///
     /// The accept and handshake operations are bounded by `io_timeout`.
-    /// Dropping this future closes the owned connection; no background task is
-    /// retained.
+    /// Dropping this future closes the owned connection. If a trust or other
+    /// blocking operation was started, its join remains owned by the
+    /// process-level supervisor.
     ///
     /// # Errors
     ///
@@ -992,52 +1088,116 @@ where
         if !pairing.reserve(&code)? {
             return Err(master_err!(Pairing, "pairing code is invalid or expired"));
         }
+        let reservation = PairingReservation::new(pairing);
         match self.security.trust(peer).await {
             Ok(()) => {
-                pairing.commit()?;
+                reservation.commit()?;
                 Ok(self.security.pairing_response(request_id, peer))
             }
-            Err(error) => {
-                pairing.release()?;
-                Err(error)
-            }
+            Err(error) => Err(error),
         }
     }
 
     async fn handle_resume(&self, request: ResumeRequest) -> Result<Frame, Error> {
-        let events = self
+        let page = self
             .service
-            .events(SessionId::from_uuid(request.session_id))
+            .event_page(
+                SessionId::from_uuid(request.session_id),
+                request.cursor.next_sequence,
+                RESUME_PAGE_EVENTS,
+            )
             .await
-            .map_err(
-                |error| master_err!(Service, "master could not load session events", error,),
-            )?;
-        validate_resume_cursor(&events, request.cursor)?;
-        let events: Vec<_> = events
-            .into_iter()
-            .filter(|event| event.sequence() >= request.cursor.next_sequence)
-            .map(|event| to_wire_event(&event))
-            .collect();
-        let last_hash = events
-            .last()
-            .map(|event| event.hash)
-            .or(request.cursor.last_hash);
-        let next_sequence = events
-            .last()
-            .and_then(|event| event.sequence.checked_add(1))
-            .unwrap_or(request.cursor.next_sequence);
-        Ok(Frame::new(Message::Sync(SyncResponse {
-            session_id: request.session_id,
-            events,
-            cursor: Cursor {
-                next_sequence,
-                last_hash,
-            },
-            complete: true,
-        })))
+            .map_err(|error| {
+                master_err!(Service, "master could not load session event page", error,)
+            })?;
+        if request.cursor.last_hash != page.cursor_hash().map(|hash| *hash.as_bytes()) {
+            return Err(master_err!(
+                Protocol,
+                "resume cursor does not match the master event page",
+            ));
+        }
+
+        let mut events = Vec::with_capacity(page.events().len());
+        for event in page.events() {
+            let wire_event = to_wire_event(event);
+            let mut candidate_events = events.clone();
+            candidate_events.push(wire_event.clone());
+            let candidate = resume_frame(
+                request.session_id,
+                request.cursor,
+                candidate_events,
+                page.has_more(),
+            );
+            match self.codec.encode(&candidate) {
+                Ok(_) => events.push(wire_event),
+                Err(error) if error.kind() == codec_json::ErrorKind::FrameTooLarge => {
+                    let single_event = resume_frame(
+                        request.session_id,
+                        request.cursor,
+                        vec![wire_event],
+                        page.has_more(),
+                    );
+                    if let Err(single_event_error) = self.codec.encode(&single_event) {
+                        if single_event_error.kind() == codec_json::ErrorKind::FrameTooLarge {
+                            return Err(master_err!(
+                                Resource,
+                                "one master event exceeds the resume frame limit",
+                                single_event_error,
+                            ));
+                        }
+                        return Err(master_err!(
+                            Codec,
+                            "master could not preflight a resume event",
+                            single_event_error,
+                        ));
+                    }
+                    break;
+                }
+                Err(error) => {
+                    return Err(master_err!(
+                        Codec,
+                        "master could not preflight a resume response",
+                        error,
+                    ));
+                }
+            }
+        }
+
+        let complete = events.len() == page.events().len() && !page.has_more();
+        let response = resume_frame(request.session_id, request.cursor, events, complete);
+        self.codec.encode(&response).map_err(|error| {
+            master_err!(Codec, "master could not preflight a resume response", error,)
+        })?;
+        Ok(response)
     }
 }
 
+fn resume_frame(
+    session_id: id_base::Id,
+    base_cursor: Cursor,
+    events: Vec<protocol::WireEvent>,
+    complete: bool,
+) -> Frame {
+    let last_hash = events
+        .last()
+        .map(|event| event.hash)
+        .or(base_cursor.last_hash);
+    let next_sequence = events
+        .last()
+        .and_then(|event| event.sequence.checked_add(1))
+        .unwrap_or(base_cursor.next_sequence);
+    Frame::new(Message::Sync(SyncResponse {
+        session_id,
+        events,
+        cursor: Cursor {
+            next_sequence,
+            last_hash,
+        },
+        complete,
+    }))
+}
+
+#[cfg(test)]
 fn validate_resume_cursor(events: &[event_log::LogEvent], cursor: Cursor) -> Result<(), Error> {
     if cursor.next_sequence == 0 {
         return Err(master_err!(
@@ -1097,6 +1257,10 @@ fn wire_error(error: &Error) -> WireError {
         ErrorKind::Protocol => protocol_wire_error(error),
         ErrorKind::Pairing => WireError::new(WireErrorCode::PairingRequired, "pairing is required"),
         ErrorKind::Model => WireError::new(WireErrorCode::Internal, "model request failed"),
+        ErrorKind::Resource => WireError::new(
+            WireErrorCode::ResourceLimit,
+            "resume event exceeds the frame limit",
+        ),
         ErrorKind::Service => service_wire_error(error),
         ErrorKind::Transport
         | ErrorKind::Codec
@@ -1271,6 +1435,34 @@ struct PairingCodeState {
     locked_until: Option<Instant>,
 }
 
+struct PairingReservation {
+    pairing: PairingCode,
+    committed: bool,
+}
+
+impl PairingReservation {
+    fn new(pairing: &PairingCode) -> Self {
+        Self {
+            pairing: pairing.clone(),
+            committed: false,
+        }
+    }
+
+    fn commit(mut self) -> Result<(), Error> {
+        self.pairing.commit()?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for PairingReservation {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _release_result = self.pairing.release();
+        }
+    }
+}
+
 impl PairingCode {
     /// Creates a bounded, expiring, single-use pairing secret.
     ///
@@ -1414,6 +1606,13 @@ impl BlockingTaskOwner {
                 poisoned.into_inner().push(task);
                 Err(master_err!(Lifecycle, "blocking task registry is poisoned"))
             }
+        }
+    }
+
+    fn has_tasks(&self) -> bool {
+        match self.tasks.lock() {
+            Ok(tasks) => !tasks.is_empty(),
+            Err(poisoned) => !poisoned.into_inner().is_empty(),
         }
     }
 
@@ -1972,6 +2171,107 @@ mod tests {
         assert!(!pairing.reserve(&code).unwrap());
         pairing.commit().unwrap();
         assert!(!pairing.reserve(&code).unwrap());
+    }
+
+    #[test]
+    fn pairing_reservation_releases_on_cancellation_drop() {
+        let code = "56".repeat(protocol::PAIRING_CODE_LENGTH / 2);
+        let pairing = PairingCode::new(code.clone(), Duration::from_secs(60)).unwrap();
+        assert!(pairing.reserve(&code).unwrap());
+        {
+            let _reservation = PairingReservation::new(&pairing);
+        }
+        assert!(pairing.reserve(&code).unwrap());
+    }
+
+    #[::tokio::test]
+    async fn resume_returns_bounded_pages_and_truthful_completion() {
+        let session_id = SessionId::new();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        for index in 0..(RESUME_PAGE_EVENTS + 2) {
+            service
+                .append_message(
+                    session_id,
+                    Timestamp::now_utc(),
+                    format!("resume event {index}"),
+                )
+                .await
+                .unwrap();
+        }
+        let provider = RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let mut cursor = Cursor::beginning();
+        let mut sequences = Vec::new();
+        for _ in 0..3 {
+            let response = endpoint
+                .handle_resume(ResumeRequest {
+                    request_id: RequestId::new().into_uuid(),
+                    session_id: session_id.into_uuid(),
+                    cursor,
+                })
+                .await
+                .unwrap();
+            let Message::Sync(sync) = response.message else {
+                panic!("expected bounded sync response");
+            };
+            assert!(sync.events.len() <= RESUME_PAGE_EVENTS);
+            sequences.extend(sync.events.iter().map(|event| event.sequence));
+            cursor = sync.cursor;
+            if sync.complete {
+                assert_eq!(sequences.len(), RESUME_PAGE_EVENTS + 3);
+                break;
+            }
+        }
+
+        assert_eq!(sequences.len(), RESUME_PAGE_EVENTS + 3);
+        assert!(sequences.windows(2).all(|pair| {
+            pair.first()
+                .zip(pair.get(1))
+                .is_some_and(|(previous, current)| *current == *previous + 1)
+        }));
+        assert_eq!(sequences.first(), Some(&1));
+        assert_eq!(sequences.last(), Some(&(RESUME_PAGE_EVENTS as u64 + 3)));
+        assert_eq!(cursor.next_sequence, RESUME_PAGE_EVENTS as u64 + 4);
+    }
+
+    #[::tokio::test]
+    async fn resume_rejects_an_event_that_cannot_fit_a_frame() {
+        let session_id = SessionId::new();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        service
+            .append_message(
+                session_id,
+                Timestamp::now_utc(),
+                "x".repeat(codec_json::DEFAULT_MAX_FRAME_SIZE - 512),
+            )
+            .await
+            .unwrap();
+        let provider = RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let error = endpoint
+            .handle_resume(ResumeRequest {
+                request_id: RequestId::new().into_uuid(),
+                session_id: session_id.into_uuid(),
+                cursor: Cursor::beginning(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Resource);
+        assert_eq!(wire_error(&error).code, WireErrorCode::ResourceLimit);
     }
 
     #[::tokio::test]
@@ -2641,6 +2941,28 @@ mod tests {
     }
 
     #[::tokio::test]
+    async fn dropped_owner_transfers_blocking_join_to_process_supervisor() {
+        let completed = Arc::new(AtomicBool::new(false));
+        let task_completed = Arc::clone(&completed);
+        let owner = MasterTaskOwner::new();
+        let task = ::tokio::task::spawn_blocking(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            task_completed.store(true, Ordering::SeqCst);
+        });
+        owner.blocking_tasks.track(task).unwrap();
+        drop(owner);
+
+        ::tokio::time::timeout(Duration::from_secs(1), async {
+            while !completed.load(Ordering::SeqCst) {
+                ::tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("process supervisor should drain a cancelled owner");
+        assert!(completed.load(Ordering::SeqCst));
+    }
+
+    #[::tokio::test]
     async fn shutdown_cancels_stalled_handshake() {
         let service = open_master("sqlite::memory:").await.unwrap();
         let provider = RecordingProvider {
@@ -2713,6 +3035,57 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(state.dropped.load(Ordering::SeqCst));
+        drop(transport);
+    }
+
+    #[::tokio::test]
+    async fn cancelled_serving_future_supervises_pending_handler() {
+        let session_id = SessionId::new();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let state = Arc::new(PendingState {
+            started: ::tokio::sync::Notify::new(),
+            dropped: AtomicBool::new(false),
+        });
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(
+            service,
+            Arc::new(PendingProvider {
+                state: Arc::clone(&state),
+            }),
+        )
+        .unwrap();
+        let server_task =
+            ::tokio::spawn(endpoint.serve_with_shutdown(server, std::future::pending::<()>()));
+        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        transport
+            .send(
+                channel
+                    .encrypt(
+                        &codec
+                            .encode(&append_frame(RequestId::new(), session_id, "hello"))
+                            .unwrap(),
+                    )
+                    .unwrap()
+                    .into(),
+            )
+            .await
+            .unwrap();
+        state.started.notified().await;
+        server_task.abort();
+        let _join_result = server_task.await;
+
+        ::tokio::time::timeout(Duration::from_secs(1), async {
+            while !state.dropped.load(Ordering::SeqCst) {
+                ::tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("cancelled serving should supervise handler cleanup");
         drop(transport);
     }
 }
