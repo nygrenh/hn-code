@@ -377,7 +377,13 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{ClientTransport, ErrorKind, RawMessage, TransportConfig, is_tls_url};
-    use transport_server::{ErrorKind as ServerErrorKind, ServerTransport};
+    use tokio::{
+        task::{JoinError, JoinHandle},
+        time::timeout,
+    };
+    use transport_server::{ErrorKind as ServerErrorKind, ServerConnection, ServerTransport};
+
+    const FIXTURE_TIMEOUT: Duration = Duration::from_secs(1);
 
     #[test]
     fn identifies_tls_urls_only_by_the_tls_scheme() {
@@ -397,7 +403,7 @@ mod tests {
         let mut client = ClientTransport::connect_with_config(&format!("ws://{address}"), config)
             .await
             .expect("connect loopback");
-        let mut connection = accept.await.expect("accept task");
+        let mut connection = join_accept_fixture(accept).await;
 
         let oversized = RawMessage::from_vec(vec![0_u8; 2]);
         assert_eq!(config.max_message_size(), 1);
@@ -432,7 +438,7 @@ mod tests {
         let mut client = ClientTransport::connect(&format!("ws://{address}"))
             .await
             .expect("connect loopback");
-        let _connection = accept.await.expect("accept task");
+        let _connection = join_accept_fixture(accept).await;
         let error = client
             .recv_until(Instant::now() + Duration::from_millis(1))
             .await
@@ -454,7 +460,7 @@ mod tests {
         let mut client = ClientTransport::connect(&format!("ws://{address}"))
             .await
             .expect("connect loopback");
-        let mut connection = accept.await.expect("accept task");
+        let mut connection = join_accept_fixture(accept).await;
 
         client
             .send(RawMessage::from_vec(vec![0_u8; 2]))
@@ -485,7 +491,7 @@ mod tests {
         let mut client = ClientTransport::connect(&format!("ws://{address}"))
             .await
             .expect("connect loopback");
-        let _connection = accept.await.expect("accept task");
+        let _connection = join_accept_fixture(accept).await;
         {
             let receive = client.recv();
             tokio::pin!(receive);
@@ -513,5 +519,39 @@ mod tests {
 
         assert_send_sync::<ClientTransport>();
         assert_send_sync::<super::Error>();
+    }
+
+    async fn join_accept_fixture(mut task: JoinHandle<ServerConnection>) -> ServerConnection {
+        match timeout(FIXTURE_TIMEOUT, &mut task).await {
+            Ok(result) => result.expect("accept task"),
+            Err(_) => {
+                let result = abort_and_drain_fixture(task).await;
+                match result {
+                    Ok(_) => {}
+                    Err(error) if error.is_cancelled() => {}
+                    Err(error) => panic!("accept task failed during drain: {error:?}"),
+                }
+                panic!("accept fixture join deadline");
+            }
+        }
+    }
+
+    async fn abort_and_drain_fixture<T>(task: JoinHandle<T>) -> Result<T, JoinError> {
+        task.abort();
+        task.await
+    }
+
+    #[tokio::test]
+    async fn accept_fixture_timeout_aborts_and_drains_task() {
+        let server = ServerTransport::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let mut accept = accept;
+        let _timeout = timeout(Duration::from_millis(1), &mut accept)
+            .await
+            .unwrap_err();
+        let result = abort_and_drain_fixture(accept).await;
+        assert!(matches!(result, Err(error) if error.is_cancelled()));
     }
 }

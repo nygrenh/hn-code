@@ -5,6 +5,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     sync::oneshot,
+    task::{JoinError, JoinHandle},
     time::timeout,
 };
 
@@ -116,10 +117,7 @@ async fn timeout_and_cancellation_do_not_leave_provider_work() {
     .await
     .expect("provider timeout test deadline");
     release_sender.send(()).unwrap();
-    timeout(FIXTURE_TIMEOUT, server)
-        .await
-        .expect("mock server join deadline")
-        .unwrap();
+    join_fixture(server).await;
     let error = result.unwrap_err();
     assert_eq!(error.kind(), agent::ErrorKind::Timeout);
 }
@@ -202,9 +200,32 @@ async fn mock_response(
     (base_url, request)
 }
 
-async fn join_fixture(request: tokio::task::JoinHandle<String>) -> String {
-    timeout(FIXTURE_TIMEOUT, request)
+async fn join_fixture<T>(mut task: JoinHandle<T>) -> T {
+    match timeout(FIXTURE_TIMEOUT, &mut task).await {
+        Ok(result) => result.expect("mock server task"),
+        Err(_) => {
+            let result = abort_and_drain_fixture(task).await;
+            match result {
+                Ok(_) => {}
+                Err(error) if error.is_cancelled() => {}
+                Err(error) => panic!("mock server task failed during drain: {error:?}"),
+            }
+            panic!("mock server join deadline");
+        }
+    }
+}
+
+async fn abort_and_drain_fixture<T>(task: JoinHandle<T>) -> Result<T, JoinError> {
+    task.abort();
+    task.await
+}
+
+#[tokio::test]
+async fn fixture_timeout_aborts_and_drains_pending_task() {
+    let mut task = tokio::spawn(std::future::pending::<()>());
+    let _timeout = timeout(Duration::from_millis(1), &mut task)
         .await
-        .expect("mock server join deadline")
-        .expect("mock server task")
+        .unwrap_err();
+    let result = abort_and_drain_fixture(task).await;
+    assert!(matches!(result, Err(error) if error.is_cancelled()));
 }
