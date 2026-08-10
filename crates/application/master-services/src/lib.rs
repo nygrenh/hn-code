@@ -68,6 +68,13 @@ where
     /// # Errors
     ///
     /// Returns an invalid-request or source-preserving repository error.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed while awaiting the repository; before the repository commits,
+    /// no service state is changed, while an adapter whose commit is already
+    /// in progress may leave the create outcome uncertain. Reload the
+    /// repository before retrying after cancellation or an operational error.
+    /// This operation does not block an executor thread itself.
     pub async fn start_session(
         &self,
         session_id: SessionId,
@@ -89,6 +96,10 @@ where
     ///
     /// Returns an invalid-request error when absent, or the repository's
     /// source-preserving error.
+    ///
+    /// This is a read-only operation. The caller owns the deadline; cancellation
+    /// is observed while awaiting the repository and leaves no service-side
+    /// mutation. No cleanup task is spawned.
     pub async fn session(&self, session_id: SessionId) -> Result<SessionSnapshot, Error> {
         let session = self
             .repository
@@ -100,6 +111,17 @@ where
     }
 
     /// Appends a message and returns the new projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error for an absent session,
+    /// invalid lifecycle transition, or persistence failure.
+    ///
+    /// The caller owns the deadline and cancellation policy. The repository
+    /// determines the commit boundary; cancellation before commit leaves the
+    /// prior durable prefix intact, while cancellation during commit makes the
+    /// outcome uncertain. Reload before retrying. Events are committed in
+    /// session order and this method does not spawn detached work.
     pub async fn append_message(
         &self,
         session_id: SessionId,
@@ -119,6 +141,17 @@ where
     }
 
     /// Appends a message and returns the resulting domain event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error for an absent session,
+    /// invalid lifecycle transition, or persistence failure.
+    ///
+    /// The caller owns the deadline. Cancellation is observed while awaiting
+    /// the repository; the append has the repository's transaction/partial-
+    /// commit semantics, so reload before retrying an uncertain operation.
+    /// The returned event is the committed event and no background task is
+    /// retained by the service.
     pub async fn append_message_event(
         &self,
         session_id: SessionId,
@@ -137,6 +170,18 @@ where
         .await
     }
 
+    /// Appends an idempotent message command and returns its event/replay state.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error, including a conflict when
+    /// the request identifier is reused for another command.
+    ///
+    /// The caller owns the deadline and cancellation policy. The repository
+    /// serializes the request identifier and command identity: a completed
+    /// retry replays the original event, while reuse with another identity is
+    /// a conflict. Cancellation during commit leaves the result uncertain;
+    /// reload before retrying. No detached task is created.
     pub async fn append_message_command(
         &self,
         session_id: SessionId,
@@ -159,6 +204,17 @@ where
     }
 
     /// Appends a checkpoint and returns the new projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error for an absent session,
+    /// invalid lifecycle transition, or persistence failure.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed at the repository await; the repository's commit boundary
+    /// controls whether the prior prefix or the new checkpoint is durable.
+    /// Reload before retrying if completion is uncertain. The service creates
+    /// no detached cleanup task.
     pub async fn create_checkpoint(
         &self,
         session_id: SessionId,
@@ -178,6 +234,16 @@ where
     }
 
     /// Appends a checkpoint and returns the resulting domain event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error for an absent session,
+    /// invalid lifecycle transition, or persistence failure.
+    ///
+    /// The caller owns the deadline. Cancellation can occur while the
+    /// repository is committing; reload before retrying an uncertain result.
+    /// Events retain session ordering and no background work outlives this
+    /// future.
     pub async fn create_checkpoint_event(
         &self,
         session_id: SessionId,
@@ -196,6 +262,17 @@ where
         .await
     }
 
+    /// Appends an idempotent checkpoint command and returns its event/replay state.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error, including a conflict when
+    /// the request identifier is reused for another command.
+    ///
+    /// The caller owns the deadline and cancellation policy. Request identity
+    /// determines replay versus conflict. If cancellation races with commit,
+    /// reload before retrying because the durable result is uncertain. No
+    /// detached task is created.
     pub async fn create_checkpoint_command(
         &self,
         session_id: SessionId,
@@ -218,6 +295,16 @@ where
     }
 
     /// Completes a session and returns the new projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error for an absent session,
+    /// invalid lifecycle transition, or persistence failure.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed while awaiting the repository; the session may already be
+    /// completed if cancellation races with commit, so reload before retrying.
+    /// The operation preserves event order and spawns no background work.
     pub async fn complete_session(
         &self,
         session_id: SessionId,
@@ -231,6 +318,15 @@ where
     }
 
     /// Completes a session and returns the resulting domain event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error for an absent session,
+    /// invalid lifecycle transition, or persistence failure.
+    ///
+    /// The caller owns the deadline. Cancellation during the repository
+    /// commit leaves the completion outcome uncertain; reload before retrying.
+    /// No task or cleanup work is detached from this future.
     pub async fn complete_session_event(
         &self,
         session_id: SessionId,
@@ -243,6 +339,17 @@ where
         .await
     }
 
+    /// Completes an idempotent session command and returns its event/replay state.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error, including a conflict when
+    /// the request identifier is reused for another command.
+    ///
+    /// The caller owns the deadline and cancellation policy. Request identity
+    /// provides replay-or-conflict behavior. If cancellation races with the
+    /// commit, reload before retrying because the durable outcome is uncertain.
+    /// No detached task is created.
     pub async fn complete_session_command(
         &self,
         session_id: SessionId,
@@ -258,6 +365,17 @@ where
         .await
     }
 
+    /// Loads a session's complete event history in sequence order.
+    ///
+    /// The caller owns the deadline and cancellation policy. This is read-only
+    /// and cancellation leaves the repository unchanged, but the returned
+    /// vector is materialized before this future completes. No background task
+    /// or cleanup obligation is retained by the service.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-request error when the session does not exist or a
+    /// source-preserving repository error.
     pub async fn events(&self, session_id: SessionId) -> Result<Vec<event_log::LogEvent>, Error> {
         let session = self
             .repository

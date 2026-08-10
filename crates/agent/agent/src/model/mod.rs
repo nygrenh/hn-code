@@ -117,10 +117,22 @@ pub trait ModelProvider: Send + Sync {
     /// available source chain preserved. This port does not prescribe how a
     /// provider maps its failures to those categories.
     ///
-    /// Dropping the returned future is the cancellation boundary. This port
-    /// does not define deadlines, timeout policy, retries, idempotency, or
-    /// concurrency guarantees. Implementations must not detach work from the
-    /// returned future.
+    /// Dropping the returned future is the cancellation boundary. Callers own
+    /// the deadline and must wrap the future in their timeout policy. There
+    /// is no retry or idempotency guarantee at this port, and implementations
+    /// must document their concurrency behavior.
+    ///
+    /// Cancellation is observed at provider-defined I/O or scheduling points.
+    /// Implementations must not detach work from the returned future: any
+    /// task or resource created for this completion remains owned by that
+    /// future until it finishes or is explicitly cleaned up. A provider may
+    /// have an externally-visible request whose outcome is uncertain when
+    /// cancellation races with submission; callers must not retry such a
+    /// request without the provider's idempotency policy.
+    ///
+    /// The port itself does not persist Tau state, so cancellation leaves no
+    /// local partial commit. Provider-side effects and cleanup guarantees are
+    /// implementation-specific and belong in the adapter's contract.
     fn complete<'a>(
         &'a self,
         request: ChatRequest,

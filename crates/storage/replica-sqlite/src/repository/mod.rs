@@ -31,6 +31,13 @@ impl SqliteReplicaStore {
     /// # Panics
     ///
     /// This method does not panic for malformed input.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed at connection and migration await points; SQLx drops the
+    /// connection guard with the future. Migration progress already committed
+    /// by SQLx remains recorded, so rerunning migration is the recovery path.
+    /// The caller must provide an appropriate async runtime and deadline for
+    /// this connection and migration work. No detached task is created.
     pub async fn connect(database_url: &str) -> Result<Self, Error> {
         let options = SqliteConnectOptions::from_str(database_url)
             .map_err(database_error)?
@@ -53,6 +60,11 @@ impl SqliteReplicaStore {
     ///
     /// Returns [`crate::ErrorKind::Database`] if the connection or migration cannot
     /// be configured or applied. SQLx rolls back a failed migration.
+    ///
+    /// The caller owns the deadline. Cancellation releases the acquired
+    /// connection and does not detach cleanup; previously committed migration
+    /// steps remain recorded and can be completed by a later call. The method
+    /// may wait for SQLite's configured busy timeout.
     pub async fn migrate(&self) -> Result<(), Error> {
         let mut connection = self.pool.acquire().await.map_err(database_error)?;
         configure_connection(&mut connection).await?;
@@ -76,6 +88,16 @@ impl SqliteReplicaStore {
     ///
     /// This is read-only. Corrupt rows return `InvalidData`, while a session
     /// identifier for another replica returns `Conflict`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidData`, `Conflict`, or `Database` for invalid rows,
+    /// session mismatch, or SQLite failure.
+    ///
+    /// The caller owns the deadline. This read-only operation observes
+    /// cancellation while querying or validating rows and leaves durable state
+    /// unchanged. The complete history is materialized before success, and the
+    /// pool/connection cleanup remains owned by SQLx when the future is dropped.
     pub async fn load_events(&self, session_id: SessionId) -> Result<Vec<LogEvent>, Error> {
         let metadata = sqlx::query!("SELECT session_id FROM replica_metadata WHERE singleton = 1")
             .fetch_optional(&self.pool)
@@ -110,6 +132,18 @@ impl SqliteReplicaStore {
     /// Invalid batches roll back completely. Duplicate events are ignored by
     /// the log semantics; only a known database uniqueness violation is
     /// classified as `Conflict`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidData` for a malformed or wrong-session event, `Conflict`
+    /// for a known uniqueness violation, or `Database` for another SQLite
+    /// failure.
+    ///
+    /// The caller owns the deadline and cancellation policy. The transaction
+    /// preserves an all-or-nothing append: cancellation before commit rolls
+    /// back the batch, while cancellation during commit makes the durable
+    /// prefix uncertain. Reload before retrying. Events are validated and
+    /// committed in sequence order, and no detached task survives cancellation.
     pub async fn append_events(
         &self,
         session_id: SessionId,

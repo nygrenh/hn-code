@@ -49,6 +49,12 @@ impl<S: ReplicaStore> Client<S> {
     ///
     /// Returns a source-preserving store, sync, or replica error. No client is
     /// returned when the persisted history is invalid.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed while loading the store; because this operation is read-only,
+    /// no client state is committed and the store future owns its connection
+    /// cleanup. The complete persisted history is validated before the client
+    /// is returned, and no task is detached.
     pub async fn load(store: S, session_id: SessionId) -> Result<Self, Error> {
         let events = store.load(session_id).await.map_err(store_error)?;
         let (replica, sync) = if events.is_empty() {
@@ -124,6 +130,14 @@ impl<S: ReplicaStore> Client<S> {
     ///
     /// Returns a sync, replica, or store error. The in-memory cursor and
     /// projection remain unchanged when validation or persistence fails.
+    ///
+    /// The caller owns the deadline. Validation and projection are prepared in
+    /// temporary values before the store await. If cancellation happens before
+    /// the store commit, the client remains unchanged; if the store commit is
+    /// already in progress, disk state may be uncertain while this client's
+    /// in-memory state remains unchanged. Reload before retrying rather than
+    /// appending blindly. The store owns connection cleanup and this method
+    /// creates no detached task.
     pub async fn apply_received_event(&mut self, event: WireEvent) -> Result<ApplyResult, Error> {
         let mut sync = self.sync.clone();
         let decision = sync.ingest(&event).map_err(sync_error)?;
@@ -155,6 +169,15 @@ impl<S: ReplicaStore> Client<S> {
     ///
     /// Returns a sync, replica, or store error; invalid responses are rejected
     /// before persistence begins.
+    ///
+    /// The caller owns the deadline and cancellation policy. Response
+    /// validation is all-or-nothing before the first store call, then events
+    /// are applied in wire order with per-event prefix commits. Cancellation
+    /// between events preserves the successfully committed prefix; cancellation
+    /// during an individual store commit can make that event's durable outcome
+    /// uncertain. The in-memory client reflects only completed event calls, so
+    /// callers must reload before retrying after cancellation or a store error.
+    /// No task is detached by this operation.
     pub async fn apply_sync(&mut self, response: SyncResponse) -> Result<usize, Error> {
         if SessionId::from(response.session_id) != self.session_id {
             return Err(client_core_err!(
@@ -241,6 +264,27 @@ mod tests {
         }
     }
 
+    struct PendingAppendStore;
+
+    impl ReplicaStore for PendingAppendStore {
+        type Error = std::io::Error;
+
+        fn load<'a>(
+            &'a self,
+            _session_id: SessionId,
+        ) -> BoxFuture<'a, Result<Vec<event_log::LogEvent>, Self::Error>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn append<'a>(
+            &'a self,
+            _session_id: SessionId,
+            _events: Vec<event_log::LogEvent>,
+        ) -> BoxFuture<'a, Result<(), Self::Error>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
     #[runtime_base::tokio::test]
     async fn applies_event_and_issues_protocol_command() {
         let session_id = SessionId::new();
@@ -301,6 +345,32 @@ mod tests {
         };
         let error = client.apply_sync(response).await.unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Sync);
+        assert_eq!(client.snapshot().event_count(), 0);
+        assert_eq!(client.cursor(), Cursor::beginning());
+    }
+
+    #[runtime_base::tokio::test]
+    async fn cancelled_store_append_leaves_in_memory_state_uncommitted() {
+        let session_id = SessionId::new();
+        let mut client = Client::from_empty(PendingAppendStore, session_id);
+        let mut log = EventLog::new(session_id);
+        let event = log
+            .append(
+                id_base::EventId::new(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+                EventPayload::SessionStarted,
+            )
+            .unwrap();
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_millis(20),
+            client.apply_received_event(replica::to_wire_event(&event)),
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "pending store append must hit its deadline"
+        );
         assert_eq!(client.snapshot().event_count(), 0);
         assert_eq!(client.cursor(), Cursor::beginning());
     }

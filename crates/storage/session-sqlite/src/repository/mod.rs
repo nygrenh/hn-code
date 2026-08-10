@@ -36,6 +36,14 @@ impl SqliteSessionRepository {
     /// # Panics
     ///
     /// This method does not panic for malformed input.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed at connection and migration await points; a connection that
+    /// has not been returned is dropped with the future. SQLx may have applied
+    /// earlier migration steps before a later step fails, so callers must
+    /// rerun migration or recreate the repository before retrying. The caller
+    /// must provide an appropriate async runtime and deadline for this
+    /// connection and migration work.
     pub async fn connect(database_url: &str) -> Result<Self, Error> {
         let options = SqliteConnectOptions::from_str(database_url)
             .map_err(database_error)?
@@ -58,6 +66,13 @@ impl SqliteSessionRepository {
     ///
     /// Returns [`crate::ErrorKind::Database`] if the connection or migration cannot
     /// be configured or applied. A failed migration is rolled back by SQLx.
+    ///
+    /// The caller owns the deadline. Cancellation is observed while acquiring
+    /// the connection and running migrations; the connection guard is dropped
+    /// on cancellation. Migration steps already committed remain recorded by
+    /// SQLx, so rerunning this method is the cleanup/recovery path. The method
+    /// may wait for SQLite's configured busy timeout, but does not spawn
+    /// detached tasks.
     pub async fn migrate(&self) -> Result<(), Error> {
         let mut connection = self.pool.acquire().await.map_err(database_error)?;
         configure_connection(&mut connection).await?;
@@ -81,6 +96,19 @@ impl SqliteSessionRepository {
     ///
     /// A failure rolls back the complete write. Returns `Conflict` only for a
     /// known uniqueness violation; other SQLite failures are `Database`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Conflict` for a known uniqueness conflict, `InvalidData` for
+    /// an invalid session/event invariant, or `Database` for another SQLite
+    /// failure.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation
+    /// before transaction commit rolls back the complete create; cancellation
+    /// while commit is in progress makes the durable result uncertain. Reload
+    /// or inspect the database before retrying an uncertain call. The method
+    /// performs synchronous SQLite work through async SQLx operations and
+    /// retains no task after its future is dropped.
     pub async fn create_session(&self, session: Session) -> Result<(), Error> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         EventLog::from_events(session.id(), session.events().to_vec()).map_err(event_log_error)?;
@@ -116,6 +144,15 @@ impl SqliteSessionRepository {
     ///
     /// Corrupt rows return `InvalidData`; a session identifier belonging to a
     /// different database returns `Conflict`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidData`, `Conflict`, or `Database` as described above.
+    ///
+    /// The caller owns the deadline. This read-only operation observes
+    /// cancellation at database await points and leaves no durable change or
+    /// detached cleanup work. The connection/transaction guard is released
+    /// when the future is cancelled.
     pub async fn load_session(&self, session_id: SessionId) -> Result<Option<Session>, Error> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         let session = load_session_from(&mut transaction, session_id).await?;
@@ -248,6 +285,17 @@ impl SqliteSessionRepository {
     /// Appends one event and updates the projection in one transaction.
     ///
     /// A failed append leaves the prior committed prefix intact.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` when the session does not exist, a semantic session
+    /// error for an invalid transition, or `Database` for SQLite failure.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation
+    /// before commit rolls back the event and projection together; cancellation
+    /// during commit leaves the result uncertain, so callers must reload before
+    /// retrying. Events remain ordered by the session sequence, and no task
+    /// outlives this future.
     pub async fn append_event(
         &self,
         session_id: SessionId,
@@ -277,6 +325,17 @@ impl SqliteSessionRepository {
     /// reuse with a different identity returns `Conflict`. Cancellation or a
     /// database error may leave no new event, and callers should reload before
     /// retrying an uncertain operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound`, `Conflict`, `InvalidData`, or `Database` for the
+    /// corresponding session, idempotency, validation, or SQLite failure.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation before
+    /// commit rolls back the event and idempotency record together; cancellation
+    /// during commit can make the replay result uncertain. Reload before
+    /// retrying. The transaction owns all cleanup and no detached task remains
+    /// after this future is dropped.
     pub async fn append_idempotent_event(
         &self,
         session_id: SessionId,
