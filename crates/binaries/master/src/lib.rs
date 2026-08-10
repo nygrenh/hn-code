@@ -244,7 +244,9 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
 ///
 /// The signal watcher is supervised by this future. A second signal is ignored
 /// while the endpoint drains; the configured drain deadline aborts remaining
-/// handlers and reports a lifecycle error.
+/// handlers and reports a lifecycle error. If this future is cancelled after
+/// ownership transfers to a process-level supervisor, inspect
+/// [`take_process_supervisor_error`] for failures observed during cleanup.
 ///
 /// # Errors
 ///
@@ -258,7 +260,8 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
 /// the endpoint's bounded handler and blocking-task drain. If this future is
 /// cancelled, active handler and blocking-task cleanup is transferred to the
 /// process-level supervisor retained by the Tokio runtime; the started work is
-/// joined there rather than detached.
+/// joined there rather than detached. Supervisor failures remain available
+/// through [`take_process_supervisor_error`].
 pub async fn run_master(database_url: &str, address: &str) -> Result<(), Error> {
     let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
     let serving = run_master_with_shutdown(database_url, address, async move {
@@ -349,13 +352,24 @@ async fn wait_for_shutdown_signal() -> Result<(), Error> {
     }
 }
 
-#[derive(Clone)]
 pub struct MasterEndpoint<R> {
     service: MasterService<R>,
     provider: Arc<dyn ModelProvider>,
     codec: JsonCodec,
     security: Arc<SecurityState>,
     config: MasterConfig,
+}
+
+impl<R> Clone for MasterEndpoint<R> {
+    fn clone(&self) -> Self {
+        Self {
+            service: self.service.clone(),
+            provider: Arc::clone(&self.provider),
+            codec: self.codec,
+            security: Arc::clone(&self.security),
+            config: self.config,
+        }
+    }
 }
 
 /// Owns blocking master tasks across startup, pairing, and endpoint shutdown.
@@ -375,6 +389,7 @@ struct RegisteredTaskSupervisor {
 }
 
 static ORPHANED_TASK_SUPERVISORS: OnceLock<Mutex<Vec<RegisteredTaskSupervisor>>> = OnceLock::new();
+static ORPHANED_TASK_ERRORS: OnceLock<Mutex<Vec<Error>>> = OnceLock::new();
 
 fn register_task_supervisor(task: ::tokio::task::JoinHandle<()>, finished: Arc<AtomicBool>) {
     let registry = ORPHANED_TASK_SUPERVISORS.get_or_init(|| Mutex::new(Vec::new()));
@@ -394,6 +409,42 @@ fn register_task_supervisor(task: ::tokio::task::JoinHandle<()>, finished: Arc<A
                 _task: task,
             });
         }
+    }
+}
+
+fn record_supervisor_error(error: Error) {
+    let registry = ORPHANED_TASK_ERRORS.get_or_init(|| Mutex::new(Vec::new()));
+    match registry.lock() {
+        Ok(mut errors) => errors.push(error),
+        Err(poisoned) => poisoned.into_inner().push(error),
+    }
+}
+
+/// Takes the oldest failure reported by a process-level cleanup supervisor.
+///
+/// This is intended for callers that cancelled a serving or startup future and
+/// need to inspect failures observed after ownership transferred to the
+/// process-level supervisor. Errors are removed from the process-level queue
+/// when returned; an empty queue returns `Ok(None)`.
+///
+/// # Errors
+///
+/// Returns [`ErrorKind::Lifecycle`] if the process-level error queue is
+/// poisoned. The queued errors are retained in that case.
+pub fn take_process_supervisor_error() -> Result<Option<Error>, Error> {
+    let Some(registry) = ORPHANED_TASK_ERRORS.get() else {
+        return Ok(None);
+    };
+    match registry.lock() {
+        Ok(mut errors) => Ok(if errors.is_empty() {
+            None
+        } else {
+            Some(errors.remove(0))
+        }),
+        Err(_poisoned) => Err(master_err!(
+            Lifecycle,
+            "process supervisor error queue is poisoned",
+        )),
     }
 }
 
@@ -432,7 +483,9 @@ impl MasterTaskOwner {
     /// If this future is cancelled, the owner retains every unjoined handle.
     /// A caller retaining this owner can call [`Self::drain`] again; when the
     /// last owner is dropped inside a Tokio runtime, the process-level
-    /// supervisor drains the remaining handles.
+    /// supervisor drains the remaining handles in repeated finite slices.
+    /// Failures observed by that supervisor are available through
+    /// [`take_process_supervisor_error`].
     pub async fn drain(&self, timeout: Duration) -> Result<(), Error> {
         self.blocking_tasks.drain(timeout).await.map_or(Ok(()), Err)
     }
@@ -460,10 +513,37 @@ impl Drop for MasterTaskOwner {
         let finished = Arc::new(AtomicBool::new(false));
         let supervisor_finished = Arc::clone(&finished);
         let supervisor = runtime.spawn(async move {
-            let _cleanup_error = blocking_tasks.drain_all().await;
+            if let Some(error) = supervise_blocking_tasks(blocking_tasks).await {
+                record_supervisor_error(error);
+            }
             supervisor_finished.store(true, Ordering::SeqCst);
         });
         register_task_supervisor(supervisor, finished);
+    }
+}
+
+async fn supervise_blocking_tasks(tasks: Arc<BlockingTaskOwner>) -> Option<Error> {
+    let mut first_error = None;
+    while tasks.has_tasks() {
+        if let Some(error) = tasks.drain(DEFAULT_SHUTDOWN_TIMEOUT).await
+            && first_error.is_none()
+        {
+            first_error = Some(error);
+        }
+    }
+    first_error
+}
+
+impl<R> fmt::Debug for MasterEndpoint<R> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MasterEndpoint")
+            .field("service", &self.service)
+            .field("provider", &"redacted")
+            .field("codec", &"json")
+            .field("security", &"redacted")
+            .field("config", &self.config)
+            .finish()
     }
 }
 
@@ -565,6 +645,17 @@ impl<R> MasterEndpoint<R> {
     ///
     /// Key-store filesystem operations run on Tokio's blocking pool, not on an
     /// async executor worker.
+    ///
+    /// # Cleanup
+    ///
+    /// The tracked blocking task is joined by `task_owner` or its
+    /// process-level supervisor. A started task is never detached when this
+    /// future is cancelled.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not intentionally panic for key-store,
+    /// cancellation, or task-join failures; they are returned as [`Error`].
     pub async fn with_key_store_async(
         service: MasterService<R>,
         provider: Arc<dyn ModelProvider>,
@@ -662,8 +753,30 @@ impl Drop for HandlerTaskOwner {
         let finished = Arc::new(AtomicBool::new(false));
         let supervisor_finished = Arc::clone(&finished);
         let supervisor = runtime.spawn(async move {
+            let mut first_error = None;
             while let Some(result) = handlers.join_next().await {
-                let _handler_result = result;
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) if is_expected_peer_fault(&error) => {}
+                    Ok(Err(error)) => {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                    }
+                    Err(error) if !error.is_cancelled() => {
+                        if first_error.is_none() {
+                            first_error = Some(master_err!(
+                                Lifecycle,
+                                "master connection handler task failed",
+                                error,
+                            ));
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            if let Some(error) = first_error {
+                record_supervisor_error(error);
             }
             supervisor_finished.store(true, Ordering::SeqCst);
         });
@@ -673,7 +786,7 @@ impl Drop for HandlerTaskOwner {
 
 impl<R> MasterEndpoint<R>
 where
-    R: SessionRepository + Clone + Send + Sync + 'static,
+    R: SessionRepository + Send + Sync + 'static,
 {
     /// Serves clients until the returned future is cancelled.
     ///
@@ -702,8 +815,11 @@ where
     /// # Cleanup
     ///
     /// Cancellation transfers handler and blocking-task cleanup to the
-    /// process-level supervisor. Use [`Self::serve_with_shutdown`] when a
+    /// process-level supervisor, which retains started blocking work and
+    /// drains it in finite slices. Use [`Self::serve_with_shutdown`] when a
     /// caller-controlled shutdown signal and graceful drain are available.
+    /// Failures observed after cancellation are available through
+    /// [`take_process_supervisor_error`].
     ///
     /// # Errors
     ///
@@ -727,9 +843,10 @@ where
     /// while a request is being handled. A request may therefore be dropped
     /// before its service operation commits; callers must use the service's
     /// idempotent request identity when retrying an uncertain command.
-    /// The shutdown timeout bounds the graceful handler drain. Started
-    /// blocking work is retained until it finishes, so cleanup may extend
-    /// beyond that timeout; it is never detached or silently discarded.
+    /// The shutdown timeout bounds the graceful handler and blocking-task
+    /// drain. Started blocking work is retained by the process-level
+    /// supervisor if it cannot be joined before that deadline; it is never
+    /// detached or silently discarded.
     ///
     /// Commands on one connection are ordered by receive order. A durable
     /// command append may commit before model completion fails, so provider
@@ -740,14 +857,26 @@ where
     /// Returns accept, handler, join, or drain errors. A clean peer close and
     /// a clean shutdown are successful outcomes.
     ///
+    /// # Cancellation
+    ///
+    /// Cancellation stops the accept loop and aborts cancellable handlers.
+    /// Started blocking tasks remain owned by the process-level supervisor.
+    /// A request may have committed before cancellation; retry it with its
+    /// idempotent request identity.
+    ///
+    /// # Blocking
+    ///
+    /// Key-store work uses Tokio's blocking pool. Handler and transport work
+    /// remain asynchronous and use the configured I/O deadlines.
+    ///
     /// # Cleanup
     ///
-    /// Shutdown drains every owned handler and blocking task. If the deadline
-    /// expires, unstarted blocking tasks are aborted and started operations
-    /// remain owned until their joins complete before this method returns. If
-    /// the serving future itself is cancelled, its handlers and blocking tasks
-    /// are transferred to the process-level supervisor, which joins them after
-    /// aborting cancellable handlers.
+    /// Shutdown drains every owned handler and blocking task within the
+    /// configured deadline. If it expires, unstarted blocking tasks are
+    /// aborted and started operations remain owned by the process-level
+    /// supervisor for finite follow-up drain slices. If the serving future
+    /// itself is cancelled, its handlers and blocking tasks are transferred to
+    /// that supervisor after aborting cancellable handlers.
     ///
     /// # Panics
     ///
@@ -858,8 +987,20 @@ where
     /// # Cleanup
     ///
     /// The connection and the endpoint's owned blocking tasks are joined or
-    /// drained before this future returns. A started blocking task is allowed
-    /// to finish rather than being detached.
+    /// drained until the configured deadline. A started blocking task that
+    /// outlives the deadline remains owned by the process-level supervisor,
+    /// which continues finite follow-up drain slices rather than detaching it.
+    ///
+    /// # Blocking
+    ///
+    /// Key-store work uses Tokio's blocking pool. Transport and service work
+    /// remain asynchronous and use the configured I/O deadline.
+    ///
+    /// # Panics
+    ///
+    /// This method does not intentionally panic for transport, service, or
+    /// cleanup failures; those are returned as [`Error`] or retained by the
+    /// process-level supervisor after cancellation.
     pub async fn serve_once(self, server: ServerTransport) -> Result<(), Error> {
         let connection = server
             .accept_until(operation_deadline(self.config.io_timeout()))
@@ -1687,18 +1828,16 @@ impl BlockingTaskOwner {
     }
 
     async fn drain(&self, timeout: Duration) -> Option<Error> {
-        self.drain_until(Some(timeout)).await
+        self.drain_until(timeout).await
     }
 
-    async fn drain_all(&self) -> Option<Error> {
-        self.drain_until(None).await
-    }
-
-    async fn drain_until(&self, timeout: Option<Duration>) -> Option<Error> {
+    async fn drain_until(&self, timeout: Duration) -> Option<Error> {
         let (mut tasks, registry_poisoned) = self.take();
         let mut first_error =
             registry_poisoned.then(|| master_err!(Lifecycle, "blocking task registry is poisoned"));
-        let deadline = timeout.and_then(|duration| Instant::now().checked_add(duration));
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .unwrap_or_else(Instant::now);
 
         while let Some(owned) = tasks.tasks.as_mut()
             && !owned.is_empty()
@@ -1707,21 +1846,16 @@ impl BlockingTaskOwner {
                 Some(task) => task,
                 None => break,
             };
-            let result = match deadline {
-                Some(deadline) => {
-                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                        for task in owned.iter_mut() {
-                            task.abort();
-                        }
-                        first_error.get_or_insert_with(|| {
-                            master_err!(Lifecycle, "master blocking task drain timed out")
-                        });
-                        return first_error;
-                    };
-                    ::tokio::time::timeout(remaining, task).await.ok()
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                for task in owned.iter_mut() {
+                    task.abort();
                 }
-                None => Some(task.await),
+                first_error.get_or_insert_with(|| {
+                    master_err!(Lifecycle, "master blocking task drain timed out")
+                });
+                return first_error;
             };
+            let result = ::tokio::time::timeout(remaining, task).await.ok();
 
             let Some(result) = result else {
                 for task in owned.iter_mut() {
@@ -1864,11 +1998,7 @@ impl SecurityState {
     }
 
     async fn drain_blocking_tasks(&self, timeout: Duration) -> Option<Error> {
-        let error = self.task_owner.blocking_tasks.drain(timeout).await;
-        if error.is_some() {
-            let _cleanup_error = self.task_owner.blocking_tasks.drain_all().await;
-        }
-        error
+        self.task_owner.blocking_tasks.drain(timeout).await
     }
 
     fn pairing_response(&self, request_id: RequestId, peer: &PeerIdentity) -> Frame {
@@ -1902,6 +2032,9 @@ mod tests {
     use id_base::{EventId, RequestId, SessionId};
     use replica_sqlite::SqliteReplicaStore;
     use secure_channel::{ClientConfig, ClientHandshake, ServerConfig, ServerHandshake};
+    use session::{
+        AppendResult, EventInput, IdempotencyKey, Session, SessionEventPage, SessionRepository,
+    };
     use std::{
         future::Future,
         pin::Pin,
@@ -1919,6 +2052,62 @@ mod tests {
     struct RecordingProvider {
         calls: Arc<Mutex<Vec<(RequestId, String)>>>,
         result: ProviderResult,
+    }
+
+    struct NonCloneRepository;
+
+    #[derive(Debug)]
+    struct NonCloneRepositoryError;
+
+    impl std::fmt::Display for NonCloneRepositoryError {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("non-clone repository fixture failed")
+        }
+    }
+
+    impl std::error::Error for NonCloneRepositoryError {}
+
+    type TestRepositoryFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+    impl SessionRepository for NonCloneRepository {
+        type Error = NonCloneRepositoryError;
+
+        fn create<'a>(&'a self, _: Session) -> TestRepositoryFuture<'a, Result<(), Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
+        fn load<'a>(
+            &'a self,
+            _: SessionId,
+        ) -> TestRepositoryFuture<'a, Result<Option<Session>, Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
+        fn load_page<'a>(
+            &'a self,
+            _: SessionId,
+            _: u64,
+            _: usize,
+        ) -> TestRepositoryFuture<'a, Result<Option<SessionEventPage>, Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
+        fn append<'a>(
+            &'a self,
+            _: SessionId,
+            _: EventInput,
+        ) -> TestRepositoryFuture<'a, Result<Session, Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
+        fn append_idempotent<'a>(
+            &'a self,
+            _: SessionId,
+            _: IdempotencyKey,
+            _: EventInput,
+        ) -> TestRepositoryFuture<'a, Result<AppendResult, Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
     }
 
     #[derive(Clone)]
@@ -1949,6 +2138,34 @@ mod tests {
                 }
             })
         }
+    }
+
+    #[test]
+    fn endpoint_accepts_non_clone_repositories_and_redacts_debug() {
+        fn assert_serving_api<R>()
+        where
+            R: SessionRepository + Send + Sync + 'static,
+        {
+            let _serve = MasterEndpoint::<R>::serve;
+            let _serve_once = MasterEndpoint::<R>::serve_once;
+        }
+
+        assert_serving_api::<NonCloneRepository>();
+        let endpoint = MasterEndpoint::new(
+            MasterService::new(NonCloneRepository),
+            Arc::new(RecordingProvider {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                result: ProviderResult::Success("unused".to_owned()),
+            }),
+        )
+        .unwrap();
+        let debug = format!("{endpoint:?}");
+        assert!(debug.contains("MasterEndpoint"));
+        assert!(debug.contains("config"));
+        assert!(debug.contains("redacted"));
+        assert!(!debug.contains("pairing"));
+        assert!(!debug.contains("key"));
+        let _cloned = endpoint.clone();
     }
 
     struct PendingProvider {
@@ -2992,6 +3209,79 @@ mod tests {
         assert!(!completed.load(Ordering::SeqCst));
         assert!(owner.drain(Duration::from_secs(1)).await.is_none());
         assert!(completed.load(Ordering::SeqCst));
+    }
+
+    #[::tokio::test]
+    async fn security_drain_returns_at_its_finite_deadline() {
+        let security = SecurityState::development().unwrap();
+        let completed = Arc::new(AtomicBool::new(false));
+        let task_completed = Arc::clone(&completed);
+        let task = ::tokio::task::spawn_blocking(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            task_completed.store(true, Ordering::SeqCst);
+        });
+        security.task_owner.blocking_tasks.track(task).unwrap();
+
+        let started = Instant::now();
+        let error = security
+            .drain_blocking_tasks(Duration::from_millis(10))
+            .await
+            .expect("finite security drain should report its timeout");
+        assert_eq!(error.kind(), ErrorKind::Lifecycle);
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(!completed.load(Ordering::SeqCst));
+
+        security
+            .task_owner
+            .drain(Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert!(completed.load(Ordering::SeqCst));
+    }
+
+    #[::tokio::test]
+    async fn blocking_task_failure_after_timeout_remains_observable() {
+        let owner = BlockingTaskOwner::new();
+        let task = ::tokio::task::spawn_blocking(|| {
+            std::thread::sleep(Duration::from_millis(40));
+            panic!("blocking task failure after timeout fixture");
+        });
+        owner.track(task).unwrap();
+
+        let timeout_error = owner
+            .drain(Duration::from_millis(5))
+            .await
+            .expect("short blocking drain should time out");
+        assert_eq!(timeout_error.kind(), ErrorKind::Lifecycle);
+        ::tokio::time::sleep(Duration::from_millis(60)).await;
+
+        let failure = owner
+            .drain(Duration::from_secs(1))
+            .await
+            .expect("follow-up drain should report the task failure");
+        assert_eq!(failure.kind(), ErrorKind::Lifecycle);
+    }
+
+    #[::tokio::test]
+    async fn dropped_owner_reports_blocking_failure_to_process_supervisor() {
+        let owner = MasterTaskOwner::new();
+        let task = ::tokio::task::spawn_blocking(|| {
+            panic!("process supervisor failure fixture");
+        });
+        owner.blocking_tasks.track(task).unwrap();
+        drop(owner);
+
+        let error = ::tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if let Some(error) = take_process_supervisor_error().unwrap() {
+                    break error;
+                }
+                ::tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("process supervisor should report the blocking failure");
+        assert_eq!(error.kind(), ErrorKind::Lifecycle);
     }
 
     #[::tokio::test]
