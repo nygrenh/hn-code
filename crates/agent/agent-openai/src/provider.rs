@@ -7,6 +7,11 @@ use std::{error::Error as StdError, fmt, sync::Arc};
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 
 /// A bounded, non-streaming OpenAI chat-completions provider.
+///
+/// Each completion uses the configured finite HTTP request timeout and does
+/// not retry or detach work. Callers own any overall deadline around the
+/// returned provider future; cancellation drops the in-progress request and
+/// leaves no Tau-local partial commit.
 pub struct OpenAiProvider {
     config: OpenAiConfig,
     client: Client,
@@ -18,8 +23,14 @@ impl OpenAiProvider {
     /// # Errors
     ///
     /// Returns [`ErrorKind::ClientBuild`] if the local HTTP client cannot be
-    /// constructed. Completion cancellation occurs when its returned future is
-    /// dropped; this provider does not detach work or retry requests.
+    /// constructed. The configuration is retained only on success; no request
+    /// is made and no background work is started on failure.
+    /// The configured timeout applies to each HTTP request made by a later
+    /// completion; this constructor itself performs no blocking I/O.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for a validated [`OpenAiConfig`].
     pub fn new(config: OpenAiConfig) -> Result<Self, Error> {
         let client = Client::builder()
             .timeout(config.timeout())
@@ -50,7 +61,14 @@ impl fmt::Debug for OpenAiProvider {
 /// # Errors
 ///
 /// Returns [`ErrorKind::ClientBuild`] if the local HTTP client cannot be
-/// constructed. No request is made.
+/// constructed. No request is made and no background work is started on
+/// failure.
+/// The returned provider uses the configuration's finite HTTP timeout; the
+/// caller owns any overall deadline and cancellation policy for completion.
+///
+/// # Panics
+///
+/// This function does not panic for a validated [`OpenAiConfig`].
 pub fn model_provider(config: OpenAiConfig) -> Result<Arc<dyn ModelProvider>, Error> {
     Ok(Arc::new(OpenAiProvider::new(config)?))
 }
@@ -60,12 +78,12 @@ impl ModelProvider for OpenAiProvider {
         &'a self,
         request: ChatRequest,
     ) -> base::BoxFuture<'a, Result<ChatResponse, agent::Error>> {
-        Box::pin(async move { self.complete_inner(request).await })
+        Box::pin(async move { self.complete_inner(request).await.map_err(translate_error) })
     }
 }
 
 impl OpenAiProvider {
-    async fn complete_inner(&self, request: ChatRequest) -> Result<ChatResponse, agent::Error> {
+    async fn complete_inner(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
         let url = format!(
             "{}/v1/chat/completions",
             self.config.base_url().trim_end_matches('/')
@@ -90,25 +108,17 @@ impl OpenAiProvider {
             .map_err(map_request_error)?;
         let status = response.status();
         let bytes = collect_bounded(response).await.map_err(|error| {
-            agent::Error::new_with_source(
-                agent::ErrorKind::RequestFailed,
-                "failed to read provider response",
-                Some(error),
-            )
+            agent_openai_err!(RequestFailed, "failed to read provider response", error)
         })?;
         if !status.is_success() {
             return Err(status_error(status));
         }
         let decoded: ResponseBody = json_base::serde_json::from_slice(&bytes).map_err(|error| {
-            agent::Error::new_with_source(
-                agent::ErrorKind::InvalidResponse,
-                "provider response is malformed",
-                Some(error.into()),
-            )
+            agent_openai_err!(InvalidResponse, "provider response is malformed", error)
         })?;
         if decoded.choices.len() != 1 {
-            return Err(agent::Error::new(
-                agent::ErrorKind::InvalidResponse,
+            return Err(agent_openai_err!(
+                InvalidResponse,
                 "provider response is ambiguous",
             ));
         }
@@ -117,13 +127,10 @@ impl OpenAiProvider {
             .into_iter()
             .next()
             .and_then(|choice| choice.message.content)
-            .ok_or_else(|| {
-                agent::Error::new(
-                    agent::ErrorKind::InvalidResponse,
-                    "provider response has no text",
-                )
-            })?;
-        agent::ChatResponse::try_new(content)
+            .ok_or_else(|| agent_openai_err!(InvalidResponse, "provider response has no text",))?;
+        agent::ChatResponse::try_new(content).map_err(|error| {
+            agent_openai_err!(InvalidResponse, "provider response text is invalid", error)
+        })
     }
 }
 
@@ -146,31 +153,45 @@ async fn collect_bounded(response: reqwest::Response) -> Result<Vec<u8>, error_b
     Ok(bytes)
 }
 
-fn map_request_error(error: reqwest::Error) -> agent::Error {
+fn map_request_error(error: reqwest::Error) -> Error {
     let kind = if error.is_timeout() {
-        agent::ErrorKind::Timeout
+        ErrorKind::Timeout
     } else {
-        agent::ErrorKind::RequestFailed
+        ErrorKind::RequestFailed
     };
-    agent::Error::new_with_source(kind, "provider request failed", Some(error.into()))
+    Error::new_with_source(kind, "provider request failed", Some(error.into()))
 }
 
-fn status_error(status: StatusCode) -> agent::Error {
+fn status_error(status: StatusCode) -> Error {
     let kind = match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => agent::ErrorKind::Authentication,
-        StatusCode::TOO_MANY_REQUESTS => agent::ErrorKind::RateLimited,
-        StatusCode::REQUEST_TIMEOUT => agent::ErrorKind::Timeout,
-        status if status.is_server_error() => agent::ErrorKind::Unavailable,
-        _ => agent::ErrorKind::RequestFailed,
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ErrorKind::Authentication,
+        StatusCode::TOO_MANY_REQUESTS => ErrorKind::RateLimited,
+        StatusCode::REQUEST_TIMEOUT => ErrorKind::Timeout,
+        status if status.is_server_error() => ErrorKind::Unavailable,
+        _ => ErrorKind::RequestFailed,
     };
     let message = match kind {
-        agent::ErrorKind::Authentication => "provider authentication failed",
-        agent::ErrorKind::RateLimited => "provider rate limit exceeded",
-        agent::ErrorKind::Timeout => "provider request timed out",
-        agent::ErrorKind::Unavailable => "provider is unavailable",
+        ErrorKind::Authentication => "provider authentication failed",
+        ErrorKind::RateLimited => "provider rate limit exceeded",
+        ErrorKind::Timeout => "provider request timed out",
+        ErrorKind::Unavailable => "provider is unavailable",
         _ => "provider request failed",
     };
-    agent::Error::new(kind, message)
+    Error::new(kind, message)
+}
+
+fn translate_error(error: Error) -> agent::Error {
+    let kind = match error.kind() {
+        ErrorKind::InvalidResponse => agent::ErrorKind::InvalidResponse,
+        ErrorKind::Timeout => agent::ErrorKind::Timeout,
+        ErrorKind::Authentication => agent::ErrorKind::Authentication,
+        ErrorKind::RateLimited => agent::ErrorKind::RateLimited,
+        ErrorKind::Unavailable => agent::ErrorKind::Unavailable,
+        ErrorKind::RequestFailed | ErrorKind::ClientBuild => agent::ErrorKind::RequestFailed,
+        ErrorKind::InvalidConfig | ErrorKind::Internal => agent::ErrorKind::Internal,
+    };
+    let message = error.message().to_owned();
+    error_base::translate(error, kind, message)
 }
 
 #[derive(Debug)]

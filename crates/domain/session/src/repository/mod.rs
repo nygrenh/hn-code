@@ -145,6 +145,14 @@ pub trait SessionRepository: Send + Sync {
     /// Returns a semantic error for an invalid page request or an ahead
     /// cursor, and the adapter's source-preserving persistence error for
     /// operational failures or invalid persisted rows.
+    ///
+    /// The caller owns the deadline. Cancellation may be observed at any
+    /// adapter await point; because this operation is read-only, it has no
+    /// partial commit and leaves the repository unchanged. A successful page
+    /// is ordered by ascending event sequence and contains at most
+    /// `page_events` events. Implementations must not block an async executor
+    /// thread, must not detach work, and must release any transaction or
+    /// guard before the returned future is dropped or completes.
     fn load_page<'a>(
         &'a self,
         session_id: SessionId,

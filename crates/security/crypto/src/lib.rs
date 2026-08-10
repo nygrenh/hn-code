@@ -39,6 +39,18 @@ impl Drop for NoiseKeyPair {
 }
 
 impl NoiseKeyPair {
+    /// Validates and constructs a Noise static keypair.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfiguration`] when either key is not
+    /// exactly 32 bytes or the public key does not correspond to the private
+    /// key. The supplied private key material is zeroized before an error is
+    /// returned; no keypair is produced on failure.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for arbitrary byte vectors.
     pub fn new(mut private: Vec<u8>, public: Vec<u8>) -> Result<Self, Error> {
         if private.len() != 32 || public.len() != 32 {
             use crypto_base::zeroize::Zeroize;
@@ -72,10 +84,18 @@ impl NoiseKeyPair {
         Ok(Self { private, public })
     }
 
+    /// Borrows the private key material.
+    ///
+    /// The returned slice is valid only while `self` is alive. This accessor
+    /// does not allocate, block, or fail.
     pub fn private_key(&self) -> &[u8] {
         &self.private
     }
 
+    /// Borrows the public key material.
+    ///
+    /// This accessor does not allocate, block, or fail. The returned slice is
+    /// valid only while `self` is alive.
     pub fn public_key(&self) -> &[u8] {
         &self.public
     }
@@ -103,6 +123,19 @@ fn derive_public_key(private: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(dh.pubkey().to_vec())
 }
 
+/// Generates a new random Noise static keypair.
+///
+/// # Errors
+///
+/// Returns [`ErrorKind::InvalidConfiguration`] when the built-in Noise
+/// protocol cannot be initialized and [`ErrorKind::KeyGeneration`] when the
+/// cryptographic backend cannot obtain or generate key material. No partially
+/// initialized keypair is returned.
+///
+/// # Panics
+///
+/// This function does not panic for entropy or backend failures; those are
+/// returned as semantic errors.
 pub fn generate_noise_keypair() -> Result<NoiseKeyPair, Error> {
     let params = NOISE_PROTOCOL.parse().map_err(|error| {
         crypto_err!(

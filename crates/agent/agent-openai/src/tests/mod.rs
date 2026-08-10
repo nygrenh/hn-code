@@ -1,6 +1,6 @@
 use crate::prelude::*;
 
-use std::{sync::Arc, time::Duration};
+use std::{error::Error as StdError, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -76,6 +76,24 @@ async fn malformed_and_ambiguous_responses_are_rejected() {
         assert_eq!(error.kind(), agent::ErrorKind::InvalidResponse);
         let _ = join_fixture(request).await;
     }
+}
+
+#[tokio::test]
+async fn provider_translation_preserves_source_chain_and_safe_message() {
+    let (base_url, request) = mock_response("200 OK", "not json", None).await;
+    let provider = provider_for(base_url, Duration::from_secs(2));
+    let error = provider
+        .complete(ChatRequest::try_new(RequestId::new(), "hello").unwrap())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), agent::ErrorKind::InvalidResponse);
+    assert_eq!(error.to_string(), "provider response is malformed");
+    let source = StdError::source(&error).expect("translated provider source");
+    assert_eq!(source.to_string(), "provider response is malformed");
+    assert!(StdError::source(source).is_some());
+    assert!(!error.to_string().contains("not json"));
+    let _ = join_fixture(request).await;
 }
 
 #[tokio::test]

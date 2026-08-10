@@ -61,11 +61,44 @@ impl ServerTransport {
     /// # Errors
     ///
     /// Returns `ErrorKind::Bind` if the address cannot be bound.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This variant has no implicit deadline. Cancellation drops the
+    /// in-progress bind and returns no listener.
+    ///
+    /// # Blocking
+    ///
+    /// Binding is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// A failed or cancelled bind owns no returned listener, task, or cleanup
+    /// obligation.
     pub async fn bind(address: &str) -> Result<Self, Error> {
         Self::bind_with_config(address, TransportConfig::default()).await
     }
 
     /// Binds a listener with a validated transport configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Bind` when the address cannot be bound. No listener
+    /// is returned on error.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This method has no implicit deadline. Cancellation drops the bind
+    /// operation before a listener is returned.
+    ///
+    /// # Blocking
+    ///
+    /// Binding is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// No background work is detached; a cancelled or failed bind leaves no
+    /// resource for the caller to drain.
     pub async fn bind_with_config(address: &str, config: TransportConfig) -> Result<Self, Error> {
         let listener = TcpListener::bind(address).await.map_err(|error| {
             transport_server_err!(Bind, "failed to bind WebSocket server", error,)
@@ -105,6 +138,21 @@ impl ServerTransport {
     /// # Errors
     ///
     /// Returns `ErrorKind::Accept` for TCP or WebSocket handshake failures.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This variant has no implicit deadline. Cancellation drops the current
+    /// accept or handshake attempt while leaving the listener usable.
+    ///
+    /// # Blocking
+    ///
+    /// Accept and handshake work is asynchronous and does not block an
+    /// executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// A failed or cancelled attempt owns no returned connection and leaves
+    /// no detached task; the listener remains owned by `self`.
     pub async fn accept(&self) -> Result<ServerConnection, Error> {
         self.accept_inner().await
     }
@@ -114,6 +162,21 @@ impl ServerTransport {
     /// On timeout or cancellation the in-progress TCP/handshake attempt is
     /// dropped and the listener remains usable. A later call may retry with a
     /// fresh deadline.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Accept` for a TCP or WebSocket failure and `Timeout` when the
+    /// caller-owned deadline expires.
+    ///
+    /// # Blocking
+    ///
+    /// Accept and handshake work is asynchronous and does not block an
+    /// executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Timeout, failure, or cancellation drops only the in-progress attempt;
+    /// the listener remains usable and no task is detached.
     pub async fn accept_until(&self, deadline: Instant) -> Result<ServerConnection, Error> {
         match timeout_at(TokioInstant::from_std(deadline), self.accept_inner()).await {
             Ok(result) => result,
@@ -180,12 +243,46 @@ impl ServerConnection {
     ///
     /// Oversized payloads are rejected before WebSocket message assembly and
     /// leave this connection open. A send failure is terminal.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MessageTooLarge` before any write for an oversized payload,
+    /// or `Send` for an I/O failure. A failed write may have been partially
+    /// delivered, so delivery is uncertain and the connection is terminal.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This variant has no implicit deadline. Dropping the future cancels the
+    /// write and makes the connection terminal.
+    ///
+    /// # Blocking
+    ///
+    /// The write is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Terminal state is recorded by the connection guard; no task is
+    /// detached and retry requires a new connection.
     pub async fn send(&mut self, payload: RawMessage) -> Result<(), Error> {
         self.send_inner(payload, None).await
     }
 
     /// Sends one payload before `deadline`. Timeout or cancellation is
     /// terminal because delivery may be uncertain.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MessageTooLarge`, `Send`, or `Timeout`. Timeout, failure, or
+    /// cancellation makes the connection terminal.
+    ///
+    /// # Blocking
+    ///
+    /// The write is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// The connection guard records terminal state and no detached write
+    /// remains after this future completes or is cancelled.
     pub async fn send_until(
         &mut self,
         payload: RawMessage,
@@ -197,24 +294,88 @@ impl ServerConnection {
     /// Receives the next binary or text payload without imposing a deadline.
     /// Ping and pong control frames are handled internally. `Ok(None)` is a
     /// terminal clean peer-close/EOF result.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Receive` for a framing or I/O failure. A clean peer close is
+    /// returned as `Ok(None)` and is terminal.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This variant has no implicit deadline. Dropping the future cancels the
+    /// receive and makes the connection terminal.
+    ///
+    /// # Blocking
+    ///
+    /// Receiving is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// EOF, failure, or cancellation is recorded by the connection guard; no
+    /// receive task is detached.
     pub async fn recv(&mut self) -> Result<Option<RawMessage>, Error> {
         self.recv_inner(None).await
     }
 
     /// Receives the next payload before `deadline`. Timeout or cancellation is
     /// terminal; retry by creating a new connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Receive`, `Timeout`, or `Ok(None)` for a clean peer close.
+    ///
+    /// # Blocking
+    ///
+    /// Receiving is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Timeout, failure, or cancellation leaves the connection terminal and
+    /// releases the receive future's owned I/O state.
     pub async fn recv_until(&mut self, deadline: Instant) -> Result<Option<RawMessage>, Error> {
         self.recv_inner(Some(deadline)).await
     }
 
     /// Performs a clean close without imposing a deadline. Close is
     /// idempotent after EOF, peer close, or an earlier failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Close` for a WebSocket close failure. A close failure leaves
+    /// the connection terminal.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This variant has no implicit deadline. Dropping the future leaves the
+    /// connection terminal rather than reporting an unconfirmed close.
+    ///
+    /// # Blocking
+    ///
+    /// Closing is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Close owns its I/O through this future and detaches no cleanup task.
     pub async fn close(&mut self) -> Result<(), Error> {
         self.close_inner(None).await
     }
 
     /// Performs a clean close before `deadline`. Timeout, cancellation, or a
     /// close failure leaves this connection terminal.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Close` for a WebSocket failure or `Timeout` when the
+    /// caller-owned deadline expires.
+    ///
+    /// # Blocking
+    ///
+    /// Closing is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Timeout, failure, or cancellation records terminal state and releases
+    /// all close-operation resources without detaching work.
     pub async fn close_until(&mut self, deadline: Instant) -> Result<(), Error> {
         self.close_inner(Some(deadline)).await
     }

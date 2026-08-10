@@ -121,6 +121,10 @@ pub struct WireTimestamp {
 }
 
 impl WireTimestamp {
+    /// Converts a domain timestamp to its wire representation.
+    ///
+    /// This conversion is infallible, does not allocate or block, and does
+    /// not modify the supplied timestamp.
     pub fn from_timestamp(timestamp: Timestamp) -> Self {
         Self {
             seconds: timestamp.unix_timestamp(),
@@ -128,6 +132,18 @@ impl WireTimestamp {
         }
     }
 
+    /// Validates and converts this wire timestamp to a domain timestamp.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidTimestamp`] when the seconds or nanoseconds
+    /// fields cannot represent a valid domain timestamp. The wire value is
+    /// passed by value and remains unchanged for the caller; no partial state
+    /// is committed.
+    ///
+    /// # Panics
+    ///
+    /// This conversion does not panic for arbitrary wire fields.
     pub fn to_timestamp(self) -> Result<Timestamp, Error> {
         Timestamp::from_unix_timestamp(self.seconds)
             .and_then(|timestamp| timestamp.replace_nanosecond(self.nanoseconds))

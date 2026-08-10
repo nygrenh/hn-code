@@ -64,11 +64,46 @@ impl ClientTransport {
     /// Returns `Connect` for URL, DNS, TCP, TLS, or handshake failures.
     /// Cancellation drops the in-progress connection and does not produce a
     /// reusable transport.
+    ///
+    /// # Deadline
+    ///
+    /// This variant has no implicit deadline; the caller must bound the
+    /// returned future when connection establishment must complete.
+    ///
+    /// # Blocking
+    ///
+    /// DNS, TCP, TLS, and WebSocket work is asynchronous and does not block an
+    /// executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Cancellation or failure drops the in-progress socket. No task or
+    /// connection is retained for later cleanup.
     pub async fn connect(url: &str) -> Result<Self, Error> {
         Self::connect_with_config(url, TransportConfig::default()).await
     }
 
     /// Connects with a validated transport configuration and no deadline.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Connect` for URL, DNS, TCP, TLS, or WebSocket handshake
+    /// failures. The configuration is validated before connection state is
+    /// returned.
+    ///
+    /// # Cancellation
+    ///
+    /// Cancellation drops the in-progress connection; no transport is
+    /// returned and no partial connection can be reused.
+    ///
+    /// # Blocking
+    ///
+    /// Connection work is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// The dropped connection attempt owns all of its I/O and leaves no
+    /// detached task or cleanup obligation.
     pub async fn connect_with_config(url: &str, config: TransportConfig) -> Result<Self, Error> {
         connect_inner(url, config, None).await
     }
@@ -77,11 +112,44 @@ impl ClientTransport {
     ///
     /// A timeout or cancellation means that no connection is returned; callers
     /// may start a fresh connection attempt using a new deadline.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Connect` for connection or handshake failures and `Timeout`
+    /// when the caller-owned deadline expires.
+    ///
+    /// # Blocking
+    ///
+    /// Connection work is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// A timeout or cancellation drops the in-progress connection attempt;
+    /// no task or partially usable transport remains.
     pub async fn connect_until(url: &str, deadline: Instant) -> Result<Self, Error> {
         Self::connect_with_config_until(url, TransportConfig::default(), deadline).await
     }
 
     /// Connects with a validated configuration before `deadline`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Connect` for URL, DNS, TCP, TLS, or handshake failures and
+    /// `Timeout` when `deadline` expires. No transport is returned on error.
+    ///
+    /// # Cancellation
+    ///
+    /// Cancellation drops the in-progress attempt and leaves no reusable
+    /// connection or partial commit.
+    ///
+    /// # Blocking
+    ///
+    /// Connection work is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// The attempt is owned by this future and is dropped on cancellation or
+    /// failure; no background task is detached.
     pub async fn connect_with_config_until(
         url: &str,
         config: TransportConfig,
@@ -106,6 +174,27 @@ impl ClientTransport {
     /// A send failure makes the connection terminal. A locally oversized
     /// payload is rejected before it is handed to tungstenite and does not
     /// invalidate the connection, so a smaller retry is safe.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MessageTooLarge` before any write for an oversized payload,
+    /// or `Send` for an I/O failure. A failed write may have been partially
+    /// delivered, so the connection is terminal and the higher-level message
+    /// outcome is uncertain.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This variant has no implicit deadline. Dropping the future cancels the
+    /// write and makes the connection terminal.
+    ///
+    /// # Blocking
+    ///
+    /// The write is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Terminal state is recorded by the connection guard; no send task is
+    /// detached and callers must create a new connection to retry.
     pub async fn send(&mut self, payload: RawMessage) -> Result<(), Error> {
         self.send_inner(payload, None).await
     }
@@ -115,6 +204,20 @@ impl ClientTransport {
     /// If the deadline expires, the connection is terminal because the caller
     /// cannot know whether the peer received a partial write. Dropping this
     /// future has the same terminal-state guarantee.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MessageTooLarge`, `Send`, or `Timeout`. A timeout, I/O error,
+    /// or cancellation makes delivery and the connection state terminal.
+    ///
+    /// # Blocking
+    ///
+    /// The write is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// The connection guard marks the transport terminal on timeout or
+    /// cancellation; no detached write remains.
     pub async fn send_until(
         &mut self,
         payload: RawMessage,
@@ -128,6 +231,25 @@ impl ClientTransport {
     ///
     /// `Ok(None)` is a terminal, clean peer-close/EOF result. Receive errors
     /// also make the connection terminal.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Receive` for a framing or I/O failure. A clean peer close is
+    /// reported as `Ok(None)` and is terminal.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This variant has no implicit deadline. Dropping the future cancels the
+    /// receive and makes the connection terminal.
+    ///
+    /// # Blocking
+    ///
+    /// Receiving is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// The connection guard records EOF, failure, or cancellation; no receive
+    /// task is detached.
     pub async fn recv(&mut self) -> Result<Option<RawMessage>, Error> {
         self.recv_inner(None).await
     }
@@ -136,6 +258,20 @@ impl ClientTransport {
     ///
     /// A timeout or cancellation makes the connection terminal. Callers that
     /// need to retry should create a new connection rather than reuse it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Receive` for a framing or I/O failure, `Timeout` when the
+    /// caller-owned deadline expires, or `Ok(None)` for clean peer close.
+    ///
+    /// # Blocking
+    ///
+    /// Receiving is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Timeout, failure, or cancellation leaves the connection terminal and
+    /// releases the receive future's owned I/O state.
     pub async fn recv_until(&mut self, deadline: Instant) -> Result<Option<RawMessage>, Error> {
         self.recv_inner(Some(deadline)).await
     }
@@ -143,6 +279,25 @@ impl ClientTransport {
     /// Performs a clean close without imposing a deadline.
     ///
     /// Close is idempotent after EOF, peer close, or an earlier failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Close` for a WebSocket close failure. A close error leaves the
+    /// connection terminal and its delivery outcome is not retriable.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This variant has no implicit deadline. Dropping the future leaves the
+    /// connection terminal so callers cannot mistake an interrupted close for
+    /// a completed one.
+    ///
+    /// # Blocking
+    ///
+    /// Closing is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Close is owned by this future and leaves no detached cleanup task.
     pub async fn close(&mut self) -> Result<(), Error> {
         self.close_inner(None).await
     }
@@ -152,6 +307,20 @@ impl ClientTransport {
     /// A close failure, timeout, or cancellation leaves the connection
     /// terminal. A caller may retry the higher-level operation only on a new
     /// connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Close` for a WebSocket failure or `Timeout` when `deadline`
+    /// expires.
+    ///
+    /// # Blocking
+    ///
+    /// Closing is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// Timeout, failure, or cancellation records terminal state and releases
+    /// all close-operation resources without detaching work.
     pub async fn close_until(&mut self, deadline: Instant) -> Result<(), Error> {
         self.close_inner(Some(deadline)).await
     }

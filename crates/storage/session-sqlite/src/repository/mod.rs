@@ -169,6 +169,15 @@ impl SqliteSessionRepository {
     /// metadata, `Conflict` for a different session or an ahead cursor, and
     /// `Database` for SQLite failures. A zero or oversized page request is
     /// rejected before any database work begins.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed at SQLite await points; this operation is read-only and never
+    /// partially commits session state. Successful events are ordered by
+    /// ascending sequence and bounded by `page_events`. Database work is
+    /// asynchronous and does not block an executor thread. The read
+    /// transaction is rolled back on normal completion and is released by
+    /// its guard if the future is cancelled or returns an error; no task is
+    /// detached and no cleanup obligation escapes this method.
     pub async fn load_event_page(
         &self,
         session_id: SessionId,

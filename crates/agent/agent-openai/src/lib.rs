@@ -6,6 +6,12 @@ error_base::define_error!(
     agent_openai_err {
         InvalidConfig,
         ClientBuild,
+        RequestFailed,
+        InvalidResponse,
+        Timeout,
+        Authentication,
+        RateLimited,
+        Unavailable,
         Internal
     }
 );

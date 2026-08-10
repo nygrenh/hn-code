@@ -75,6 +75,11 @@ impl MasterConfig {
     /// # Errors
     ///
     /// Returns [`ErrorKind::Lifecycle`] when `max_connections` is zero.
+    /// No state is constructed and no external work is performed on error.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for any `max_connections` value.
     pub fn new(max_connections: usize) -> Result<Self, Error> {
         if max_connections == 0 {
             return Err(master_err!(
@@ -91,6 +96,15 @@ impl MasterConfig {
     }
 
     /// Sets the finite per-operation transport deadline.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Lifecycle`] when `timeout` is zero. The existing
+    /// configuration is returned unchanged on error.
+    ///
+    /// # Panics
+    ///
+    /// This builder does not panic for any duration.
     pub fn with_io_timeout(mut self, timeout: Duration) -> Result<Self, Error> {
         if timeout.is_zero() {
             return Err(master_err!(
@@ -103,6 +117,15 @@ impl MasterConfig {
     }
 
     /// Sets the finite shutdown drain deadline.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Lifecycle`] when `timeout` is zero. The existing
+    /// configuration is returned unchanged on error.
+    ///
+    /// # Panics
+    ///
+    /// This builder does not panic for any duration.
     pub fn with_shutdown_timeout(mut self, timeout: Duration) -> Result<Self, Error> {
         if timeout.is_zero() {
             return Err(master_err!(
@@ -115,6 +138,15 @@ impl MasterConfig {
     }
 
     /// Sets the finite model completion deadline.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Lifecycle`] when `timeout` is zero. The existing
+    /// configuration is returned unchanged on error.
+    ///
+    /// # Panics
+    ///
+    /// This builder does not panic for any duration.
     pub fn with_model_timeout(mut self, timeout: Duration) -> Result<Self, Error> {
         if timeout.is_zero() {
             return Err(master_err!(
@@ -672,21 +704,32 @@ where
     /// Cancellation transfers handler and blocking-task cleanup to the
     /// process-level supervisor. Use [`Self::serve_with_shutdown`] when a
     /// caller-controlled shutdown signal and graceful drain are available.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport, handler, join, or cleanup error from the serving
+    /// loop. A clean peer close is handled by its supervised connection and
+    /// does not by itself fail this method.
+    ///
+    /// # Panics
+    ///
+    /// This method does not intentionally panic for transport or service
+    /// failures; those are returned as [`Error`].
     pub async fn serve(self, server: ServerTransport) -> Result<(), Error> {
         self.serve_with_shutdown(server, std::future::pending::<()>())
             .await
     }
 
     /// Serves clients until `shutdown` resolves, then closes and joins active
-    /// handlers within the configured shutdown deadline.
+    /// handlers using the configured shutdown deadline.
     ///
     /// Cancellation of `shutdown` is observed between transport operations and
     /// while a request is being handled. A request may therefore be dropped
     /// before its service operation commits; callers must use the service's
     /// idempotent request identity when retrying an uncertain command.
-    /// The shutdown timeout is the caller-visible deadline for draining
-    /// handlers and owned blocking tasks; started blocking work is retained
-    /// until it finishes.
+    /// The shutdown timeout bounds the graceful handler drain. Started
+    /// blocking work is retained until it finishes, so cleanup may extend
+    /// beyond that timeout; it is never detached or silently discarded.
     ///
     /// Commands on one connection are ordered by receive order. A durable
     /// command append may commit before model completion fails, so provider
@@ -705,6 +748,11 @@ where
     /// the serving future itself is cancelled, its handlers and blocking tasks
     /// are transferred to the process-level supervisor, which joins them after
     /// aborting cancellable handlers.
+    ///
+    /// # Panics
+    ///
+    /// This method does not intentionally panic for transport, service, or
+    /// shutdown failures; those are returned as [`Error`].
     pub async fn serve_with_shutdown<F>(
         self,
         server: ServerTransport,

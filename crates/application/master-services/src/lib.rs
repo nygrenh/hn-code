@@ -393,6 +393,13 @@ where
     /// Returns an invalid-request error when the session is absent, or the
     /// repository's source-preserving error for invalid cursors, invalid page
     /// sizes, malformed rows, and operational failures.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed while awaiting the repository and leaves this read-only
+    /// service operation without a partial commit or service-side mutation.
+    /// Results are returned in ascending event-sequence order and are bounded
+    /// by `page_events`; this method does not block an executor thread or
+    /// retain cleanup work after cancellation.
     pub async fn event_page(
         &self,
         session_id: SessionId,

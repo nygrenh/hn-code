@@ -23,6 +23,13 @@ impl OpenAiConfig {
     ///
     /// Returns [`ErrorKind::InvalidConfig`] for invalid or oversized values,
     /// or for a timeout outside the finite one-millisecond to two-minute range.
+    /// No external I/O or background work occurs, and no partially validated
+    /// configuration is returned on error.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for arbitrary string inputs or
+    /// durations.
     pub fn try_new(
         api_key: impl Into<String>,
         model: impl Into<String>,
@@ -37,6 +44,13 @@ impl OpenAiConfig {
     ///
     /// Returns [`ErrorKind::InvalidConfig`] for invalid or oversized values.
     /// This constructor performs no external I/O.
+    /// The timeout is retained as the per-request HTTP timeout; callers own
+    /// any larger overall completion deadline and cancellation policy.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for arbitrary string inputs or
+    /// durations.
     pub fn try_new_with_base_url(
         api_key: impl Into<String>,
         model: impl Into<String>,
