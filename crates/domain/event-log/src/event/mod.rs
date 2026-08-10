@@ -22,6 +22,22 @@ impl EventHash {
     }
 
     /// Converts a raw byte slice into an event hash after checking its length.
+    ///
+    /// This validates only the fixed-width representation. It does not
+    /// recompute or verify the canonical hash for a particular event; callers
+    /// must use the event-log validation APIs for that semantic check.
+    /// The conversion performs no I/O or blocking and does not mutate the
+    /// borrowed input or external state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidEvent`] when `bytes` does not contain
+    /// exactly 32 bytes. The input is borrowed and remains unchanged, and no
+    /// hash value or other state is committed on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed input or any slice length.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         Self::try_from(bytes)
     }
