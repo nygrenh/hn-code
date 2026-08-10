@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 
-use std::time::{Duration, Instant};
+use std::{
+    future::Future,
+    pin::Pin,
+    time::{Duration, Instant},
+};
 
 use client_core::Client;
 use codec_json::JsonCodec;
@@ -157,17 +161,14 @@ async fn run() -> Result<(), Error> {
         save_device_credential(&key_store, credential).await?;
     }
 
-    let resume = client.resume_frame(RequestId::new());
-    send_frame(&mut transport, &mut channel, &codec, &resume).await?;
-    let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
-    if let protocol::Message::Sync(response) = frame.message {
-        client
-            .apply_sync(response)
-            .await
-            .map_err(|error| cli_err!(Protocol, "master sent an invalid sync response", error,))?;
-    } else {
-        return Err(cli_err!(Protocol, "master did not return a sync response"));
-    }
+    let resume_deadline = operation_deadline();
+    let mut resume_exchange = TransportResumeExchange {
+        transport: &mut transport,
+        channel: &mut channel,
+        codec: &codec,
+        deadline: resume_deadline,
+    };
+    resume_until_complete(&mut client, &mut resume_exchange).await?;
 
     if let Some(content) = one_shot_message()? {
         let request_id = RequestId::new();
@@ -195,6 +196,16 @@ async fn send_frame(
     codec: &JsonCodec,
     frame: &protocol::Frame,
 ) -> Result<(), Error> {
+    send_frame_until(transport, channel, codec, frame, operation_deadline()).await
+}
+
+async fn send_frame_until(
+    transport: &mut ClientTransport,
+    channel: &mut SecureChannel,
+    codec: &JsonCodec,
+    frame: &protocol::Frame,
+    deadline: Instant,
+) -> Result<(), Error> {
     frame
         .validate()
         .map_err(|error| cli_err!(Protocol, "protocol frame is invalid", error,))?;
@@ -205,9 +216,68 @@ async fn send_frame(
         .encrypt(&bytes)
         .map_err(|error| cli_err!(SecureChannel, "failed to encrypt protocol frame", error,))?;
     transport
-        .send_until(bytes.into(), operation_deadline())
+        .send_until(bytes.into(), deadline)
         .await
         .map_err(|error| cli_err!(Transport, "failed to send protocol frame", error,))
+}
+
+trait ResumePageExchange {
+    fn exchange<'a>(
+        &'a mut self,
+        frame: protocol::Frame,
+    ) -> Pin<Box<dyn Future<Output = Result<protocol::Frame, Error>> + 'a>>;
+}
+
+struct TransportResumeExchange<'a> {
+    transport: &'a mut ClientTransport,
+    channel: &'a mut SecureChannel,
+    codec: &'a JsonCodec,
+    deadline: Instant,
+}
+
+impl ResumePageExchange for TransportResumeExchange<'_> {
+    fn exchange<'a>(
+        &'a mut self,
+        frame: protocol::Frame,
+    ) -> Pin<Box<dyn Future<Output = Result<protocol::Frame, Error>> + 'a>> {
+        let deadline = self.deadline;
+        Box::pin(async move {
+            send_frame_until(self.transport, self.channel, self.codec, &frame, deadline).await?;
+            receive_frame_until(self.transport, self.channel, self.codec, deadline).await
+        })
+    }
+}
+
+async fn resume_until_complete<S>(
+    client: &mut Client<S>,
+    exchange: &mut impl ResumePageExchange,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    loop {
+        let previous_cursor = client.cursor();
+        let frame = exchange
+            .exchange(client.resume_frame(RequestId::new()))
+            .await?;
+        let Message::Sync(response) = frame.message else {
+            return Err(cli_err!(Protocol, "master did not return a sync response"));
+        };
+        let complete = response.complete;
+        client
+            .apply_sync(response)
+            .await
+            .map_err(|error| cli_err!(Protocol, "master sent an invalid sync response", error,))?;
+        if complete {
+            return Ok(());
+        }
+        if client.cursor() == previous_cursor {
+            return Err(cli_err!(
+                Protocol,
+                "master returned an incomplete sync page without progress"
+            ));
+        }
+    }
 }
 
 fn decode_hex_key(encoded: &str) -> Result<Vec<u8>, Error> {
@@ -250,8 +320,17 @@ async fn receive_frame(
     channel: &mut SecureChannel,
     codec: &JsonCodec,
 ) -> Result<protocol::Frame, Error> {
+    receive_frame_until(transport, channel, codec, operation_deadline()).await
+}
+
+async fn receive_frame_until(
+    transport: &mut ClientTransport,
+    channel: &mut SecureChannel,
+    codec: &JsonCodec,
+    deadline: Instant,
+) -> Result<protocol::Frame, Error> {
     let bytes = transport
-        .recv_until(operation_deadline())
+        .recv_until(deadline)
         .await
         .map_err(|error| cli_err!(Transport, "failed to receive protocol frame", error,))?
         .ok_or_else(|| cli_err!(Transport, "master closed the connection"))?;
@@ -605,5 +684,205 @@ mod tests {
                 .kind(),
             ErrorKind::Protocol
         );
+    }
+
+    #[test]
+    fn consumes_all_resume_pages_in_order_before_returning() {
+        let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let session_id = SessionId::new();
+            let store = SqliteReplicaStore::connect("sqlite::memory:")
+                .await
+                .unwrap();
+            let mut client = Client::from_empty(store, session_id);
+            let mut log = EventLog::new(session_id);
+            log.append(
+                EventId::new(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+                EventPayload::SessionStarted,
+            )
+            .unwrap();
+            for index in 2..=7 {
+                log.append(
+                    EventId::new(),
+                    Timestamp::from_unix_timestamp(index).unwrap(),
+                    EventPayload::Message {
+                        content: format!("message {index}"),
+                    },
+                )
+                .unwrap();
+            }
+            let events = log.events().to_vec();
+            let pages = [
+                sync_page(
+                    session_id,
+                    events.get(0..2).expect("first sync page range"),
+                    false,
+                ),
+                sync_page(
+                    session_id,
+                    events.get(2..4).expect("second sync page range"),
+                    false,
+                ),
+                sync_page(
+                    session_id,
+                    events.get(4..).expect("final sync page range"),
+                    true,
+                ),
+            ];
+            let mut exchange = TestResumeExchange::pages(pages.to_vec());
+            resume_until_complete(&mut client, &mut exchange)
+                .await
+                .unwrap();
+
+            assert_eq!(client.snapshot().event_count(), events.len());
+            assert_eq!(
+                client.snapshot().messages(),
+                &[
+                    "message 2".to_owned(),
+                    "message 3".to_owned(),
+                    "message 4".to_owned(),
+                    "message 5".to_owned(),
+                    "message 6".to_owned(),
+                    "message 7".to_owned(),
+                ]
+            );
+            assert_eq!(exchange.requests.len(), 3);
+            let first_request = exchange.requests.first().expect("first resume request");
+            let second_request = exchange.requests.get(1).expect("second resume request");
+            let final_request = exchange.requests.get(2).expect("final resume request");
+            assert_eq!(first_request.1, protocol::Cursor::beginning());
+            assert_eq!(
+                second_request.1,
+                pages_cursor(events.get(1).expect("first page final event"))
+            );
+            assert_eq!(
+                final_request.1,
+                pages_cursor(events.get(3).expect("second page final event"))
+            );
+            assert_ne!(first_request.0, second_request.0);
+            assert_ne!(second_request.0, final_request.0);
+        });
+    }
+
+    #[test]
+    fn rejects_an_incomplete_resume_page_without_cursor_progress() {
+        let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let session_id = SessionId::new();
+            let store = SqliteReplicaStore::connect("sqlite::memory:")
+                .await
+                .unwrap();
+            let mut client = Client::from_empty(store, session_id);
+            let page = protocol::SyncResponse {
+                session_id: session_id.into_uuid(),
+                events: Vec::new(),
+                cursor: protocol::Cursor::beginning(),
+                complete: false,
+            };
+            let mut exchange = TestResumeExchange::pages(vec![page]);
+            let error = resume_until_complete(&mut client, &mut exchange)
+                .await
+                .unwrap_err();
+
+            assert_eq!(error.kind(), ErrorKind::Protocol);
+            assert_eq!(
+                error.message(),
+                "master returned an incomplete sync page without progress"
+            );
+            assert_eq!(exchange.requests.len(), 1);
+            assert_eq!(client.snapshot().event_count(), 0);
+            assert_eq!(client.cursor(), protocol::Cursor::beginning());
+        });
+    }
+
+    #[test]
+    fn cancellation_during_resume_exchange_preserves_client_state() {
+        let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let session_id = SessionId::new();
+            let store = SqliteReplicaStore::connect("sqlite::memory:")
+                .await
+                .unwrap();
+            let mut client = Client::from_empty(store, session_id);
+
+            let mut exchange = TestResumeExchange::pending();
+            let result = tokio::time::timeout(
+                std::time::Duration::from_millis(20),
+                resume_until_complete(&mut client, &mut exchange),
+            )
+            .await;
+
+            result.unwrap_err();
+            assert_eq!(client.snapshot().event_count(), 0);
+            assert_eq!(client.cursor(), protocol::Cursor::beginning());
+        });
+    }
+
+    struct TestResumeExchange {
+        pages: Vec<protocol::SyncResponse>,
+        requests: Vec<(Id, protocol::Cursor)>,
+        pending: bool,
+    }
+
+    impl TestResumeExchange {
+        fn pages(pages: Vec<protocol::SyncResponse>) -> Self {
+            Self {
+                pages,
+                requests: Vec::new(),
+                pending: false,
+            }
+        }
+
+        fn pending() -> Self {
+            Self {
+                pages: Vec::new(),
+                requests: Vec::new(),
+                pending: true,
+            }
+        }
+    }
+
+    impl ResumePageExchange for TestResumeExchange {
+        fn exchange<'a>(
+            &'a mut self,
+            frame: protocol::Frame,
+        ) -> Pin<Box<dyn Future<Output = Result<protocol::Frame, Error>> + 'a>> {
+            if self.pending {
+                let _ = frame;
+                return Box::pin(std::future::pending());
+            }
+            let Message::Resume(request) = frame.message else {
+                panic!("resume consumer must send a resume request");
+            };
+            self.requests.push((request.request_id, request.cursor));
+            let page = self
+                .pages
+                .first()
+                .cloned()
+                .expect("resume consumer requested too many pages");
+            self.pages.remove(0);
+            Box::pin(async move { Ok(protocol::Frame::new(Message::Sync(page))) })
+        }
+    }
+
+    fn sync_page(
+        session_id: SessionId,
+        events: &[event_log::LogEvent],
+        complete: bool,
+    ) -> protocol::SyncResponse {
+        protocol::SyncResponse {
+            session_id: session_id.into_uuid(),
+            events: events.iter().map(replica::to_wire_event).collect(),
+            cursor: pages_cursor(events.last().expect("sync page must contain an event")),
+            complete,
+        }
+    }
+
+    fn pages_cursor(event: &event_log::LogEvent) -> protocol::Cursor {
+        protocol::Cursor {
+            next_sequence: event.sequence() + 1,
+            last_hash: Some(*event.hash().as_bytes()),
+        }
     }
 }
