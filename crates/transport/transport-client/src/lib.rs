@@ -398,7 +398,12 @@ mod tests {
             .await
             .expect("bind loopback");
         let address = server.local_addr().expect("local address");
-        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let accept = tokio::spawn(async move {
+            server
+                .accept_until(fixture_deadline())
+                .await
+                .expect("accept loopback")
+        });
         let config = TransportConfig::new(1).expect("small config");
         let mut client = ClientTransport::connect_with_config(&format!("ws://{address}"), config)
             .await
@@ -408,24 +413,42 @@ mod tests {
         let oversized = RawMessage::from_vec(vec![0_u8; 2]);
         assert_eq!(config.max_message_size(), 1);
         assert!(
-            matches!(client.send(oversized).await, Err(error) if matches!(error.kind(), ErrorKind::MessageTooLarge { .. }))
+            matches!(client.send_until(oversized, fixture_deadline()).await, Err(error) if matches!(error.kind(), ErrorKind::MessageTooLarge { .. }))
         );
         client
-            .send(RawMessage::from_vec(vec![1]))
+            .send_until(RawMessage::from_vec(vec![1]), fixture_deadline())
             .await
             .expect("retry smaller payload");
         assert_eq!(
-            connection.recv().await.expect("receive").expect("payload"),
+            connection
+                .recv_until(fixture_deadline())
+                .await
+                .expect("receive")
+                .expect("payload"),
             RawMessage::from_vec(vec![1])
         );
 
-        client.close().await.expect("client close");
-        assert!(connection.recv().await.expect("peer EOF").is_none());
+        client
+            .close_until(fixture_deadline())
+            .await
+            .expect("client close");
+        assert!(
+            connection
+                .recv_until(fixture_deadline())
+                .await
+                .expect("peer EOF")
+                .is_none()
+        );
         assert!(matches!(
-            connection.send(RawMessage::from_vec(vec![1])).await,
+            connection
+                .send_until(RawMessage::from_vec(vec![1]), fixture_deadline())
+                .await,
             Err(error) if matches!(error.kind(), ServerErrorKind::Closed)
         ));
-        connection.close().await.expect("server close after EOF");
+        connection
+            .close_until(fixture_deadline())
+            .await
+            .expect("server close after EOF");
     }
 
     #[tokio::test]
@@ -434,7 +457,12 @@ mod tests {
             .await
             .expect("bind loopback");
         let address = server.local_addr().expect("local address");
-        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let accept = tokio::spawn(async move {
+            server
+                .accept_until(fixture_deadline())
+                .await
+                .expect("accept loopback")
+        });
         let mut client = ClientTransport::connect(&format!("ws://{address}"))
             .await
             .expect("connect loopback");
@@ -444,8 +472,9 @@ mod tests {
             .await
             .expect_err("receive should time out");
         assert!(matches!(error.kind(), ErrorKind::Timeout));
+        assert!(client.is_closed());
         assert!(
-            matches!(client.recv().await, Err(error) if matches!(error.kind(), ErrorKind::Closed))
+            matches!(client.recv_until(fixture_deadline()).await, Err(error) if matches!(error.kind(), ErrorKind::Closed))
         );
     }
 
@@ -456,18 +485,23 @@ mod tests {
             .await
             .expect("bind loopback");
         let address = server.local_addr().expect("local address");
-        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let accept = tokio::spawn(async move {
+            server
+                .accept_until(fixture_deadline())
+                .await
+                .expect("accept loopback")
+        });
         let mut client = ClientTransport::connect(&format!("ws://{address}"))
             .await
             .expect("connect loopback");
         let mut connection = join_accept_fixture(accept).await;
 
         client
-            .send(RawMessage::from_vec(vec![0_u8; 2]))
+            .send_until(RawMessage::from_vec(vec![0_u8; 2]), fixture_deadline())
             .await
             .expect("client default limit allows two bytes");
         let error = connection
-            .recv()
+            .recv_until(fixture_deadline())
             .await
             .expect_err("server must reject oversized input");
         assert!(matches!(
@@ -476,7 +510,7 @@ mod tests {
         ));
         assert!(connection.is_closed());
         assert!(matches!(
-            connection.recv().await,
+            connection.recv_until(fixture_deadline()).await,
             Err(error) if matches!(error.kind(), ServerErrorKind::Closed)
         ));
     }
@@ -487,13 +521,18 @@ mod tests {
             .await
             .expect("bind loopback");
         let address = server.local_addr().expect("local address");
-        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let accept = tokio::spawn(async move {
+            server
+                .accept_until(fixture_deadline())
+                .await
+                .expect("accept loopback")
+        });
         let mut client = ClientTransport::connect(&format!("ws://{address}"))
             .await
             .expect("connect loopback");
         let _connection = join_accept_fixture(accept).await;
         {
-            let receive = client.recv();
+            let receive = client.recv_until(fixture_deadline());
             tokio::pin!(receive);
             tokio::select! {
                 _ = &mut receive => panic!("receive unexpectedly completed"),
@@ -501,7 +540,7 @@ mod tests {
             }
         }
         assert!(
-            matches!(client.send(RawMessage::from_vec(vec![1])).await, Err(error) if matches!(error.kind(), ErrorKind::Closed))
+            matches!(client.send_until(RawMessage::from_vec(vec![1]), fixture_deadline()).await, Err(error) if matches!(error.kind(), ErrorKind::Closed))
         );
     }
 
@@ -519,6 +558,10 @@ mod tests {
 
         assert_send_sync::<ClientTransport>();
         assert_send_sync::<super::Error>();
+    }
+
+    fn fixture_deadline() -> Instant {
+        Instant::now() + FIXTURE_TIMEOUT
     }
 
     async fn join_accept_fixture(mut task: JoinHandle<ServerConnection>) -> ServerConnection {
@@ -546,7 +589,12 @@ mod tests {
         let server = ServerTransport::bind("127.0.0.1:0")
             .await
             .expect("bind loopback");
-        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let accept = tokio::spawn(async move {
+            server
+                .accept_until(fixture_deadline())
+                .await
+                .expect("accept loopback")
+        });
         let mut accept = accept;
         let _timeout = timeout(Duration::from_millis(1), &mut accept)
             .await
