@@ -25,6 +25,13 @@ impl SessionEventPage {
     /// Returns [`ErrorKind::InvalidLifecycle`] when the page is too large,
     /// unordered, inconsistent with its persisted end, or has a broken cursor
     /// relationship. The supplied events are not modified.
+    /// This is a pure in-memory validation and performs no I/O or blocking;
+    /// no page is returned or external state changed on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an empty, oversized, unordered, or
+    /// otherwise inconsistent page.
     pub fn new(
         events: Vec<LogEvent>,
         persisted_last_sequence: u64,
@@ -191,6 +198,11 @@ pub trait SessionRepository: Send + Sync {
     /// `page_events` events. Implementations must not block an async executor
     /// thread, must not detach work, and must release any transaction or
     /// guard before the returned future is dropped or completes.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for an invalid page request, malformed
+    /// persisted row, persistence failure, deadline expiry, or cancellation.
     fn load_page<'a>(
         &'a self,
         session_id: SessionId,

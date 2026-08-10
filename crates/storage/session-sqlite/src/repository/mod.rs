@@ -73,6 +73,11 @@ impl SqliteSessionRepository {
     /// SQLx, so rerunning this method is the cleanup/recovery path. The method
     /// may wait for SQLite's configured busy timeout, but does not spawn
     /// detached tasks.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed configuration, SQLite
+    /// failures, deadline expiry, or cancellation.
     pub async fn migrate(&self) -> Result<(), Error> {
         let mut connection = self.pool.acquire().await.map_err(database_error)?;
         configure_connection(&mut connection).await?;
@@ -109,6 +114,11 @@ impl SqliteSessionRepository {
     /// or inspect the database before retrying an uncertain call. The method
     /// performs synchronous SQLite work through async SQLx operations and
     /// retains no task after its future is dropped.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid session data, uniqueness
+    /// conflicts, SQLite failures, deadline expiry, or cancellation.
     pub async fn create_session(&self, session: Session) -> Result<(), Error> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         EventLog::from_events(session.id(), session.events().to_vec()).map_err(event_log_error)?;
@@ -153,6 +163,12 @@ impl SqliteSessionRepository {
     /// cancellation at database await points and leaves no durable change or
     /// detached cleanup work. The connection/transaction guard is released
     /// when the future is cancelled.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for a missing or mismatched session,
+    /// malformed persisted data, SQLite failure, deadline expiry, or
+    /// cancellation.
     pub async fn load_session(&self, session_id: SessionId) -> Result<Option<Session>, Error> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         let session = load_session_from(&mut transaction, session_id).await?;
@@ -178,6 +194,12 @@ impl SqliteSessionRepository {
     /// transaction is rolled back on normal completion and is released by
     /// its guard if the future is cancelled or returns an error; no task is
     /// detached and no cleanup obligation escapes this method.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an invalid page request, malformed
+    /// persisted row, cursor conflict, SQLite failure, deadline expiry, or
+    /// cancellation.
     pub async fn load_event_page(
         &self,
         session_id: SessionId,
@@ -305,6 +327,11 @@ impl SqliteSessionRepository {
     /// during commit leaves the result uncertain, so callers must reload before
     /// retrying. Events remain ordered by the session sequence, and no task
     /// outlives this future.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for a missing session, invalid lifecycle
+    /// transition, SQLite failure, deadline expiry, or cancellation.
     pub async fn append_event(
         &self,
         session_id: SessionId,
@@ -345,6 +372,12 @@ impl SqliteSessionRepository {
     /// during commit can make the replay result uncertain. Reload before
     /// retrying. The transaction owns all cleanup and no detached task remains
     /// after this future is dropped.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an invalid request identity, missing
+    /// session, inconsistent idempotency record, SQLite failure, deadline
+    /// expiry, or cancellation.
     pub async fn append_idempotent_event(
         &self,
         session_id: SessionId,

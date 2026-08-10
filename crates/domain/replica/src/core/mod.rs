@@ -21,6 +21,12 @@ impl Replica {
     ///
     /// Returns a semantic event or projection error and does not expose a
     /// partially projected replica.
+    /// This is a pure in-memory restoration and performs no I/O or blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an empty, malformed, or invalid event
+    /// history.
     pub fn from_events(session_id: SessionId, events: Vec<LogEvent>) -> Result<Self, Error> {
         let log = EventLog::from_events(session_id, events).map_err(event_error)?;
         let mut replica = Self {
@@ -43,6 +49,20 @@ impl Replica {
     /// # Errors
     ///
     /// Returns the source-preserving store or event validation error.
+    ///
+    /// The caller owns the deadline and cancellation policy. Dropping this
+    /// future cancels the store read; no replica is returned and no local
+    /// replica state is partially committed. The store owns its transaction,
+    /// connection, and cleanup guarantees through [`ReplicaStore`]. Events
+    /// are validated in ascending sequence order before the replica is
+    /// exposed. This method does not block an executor thread or detach work;
+    /// concrete stores must preserve those guarantees at their boundary.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for a missing or mismatched session,
+    /// malformed persisted data, store failure, deadline expiry, or
+    /// cancellation.
     pub async fn load<S: ReplicaStore + ?Sized>(
         store: &S,
         session_id: SessionId,
@@ -83,6 +103,14 @@ impl Replica {
     /// # Errors
     ///
     /// Returns an event or projection error and leaves the replica unchanged.
+    /// The candidate projection is committed only after event and projection
+    /// validation succeeds; this is an in-memory operation with no I/O or
+    /// blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for a wrong-session, out-of-order,
+    /// duplicate, or malformed event.
     pub fn apply(&mut self, event: LogEvent) -> Result<bool, Error> {
         let mut next = self.clone();
         let applied = next
@@ -103,6 +131,13 @@ impl Replica {
     ///
     /// Rejects malformed, unknown, or hash-inconsistent wire events without
     /// advancing the replica.
+    /// The replica is unchanged on error and this conversion performs no I/O
+    /// or blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed, unknown, or
+    /// hash-inconsistent wire input.
     pub fn apply_wire_event(&mut self, event: &WireEvent) -> Result<bool, Error> {
         if let protocol::WireEventPayload::Unknown { event_type, .. } = &event.payload {
             return Err(replica_err!(

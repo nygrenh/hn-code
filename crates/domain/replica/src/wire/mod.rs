@@ -12,6 +12,11 @@ use protocol::{WireEvent, WireEventPayload};
 ///
 /// Returns an error for invalid timestamps, hash lengths, or a hash that does
 /// not match the event's canonical contents.
+///
+/// # Panics
+///
+/// This function does not panic for malformed wire fields, invalid timestamps,
+/// invalid hash lengths, or hash-inconsistent event contents.
 pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
     let payload = match &event.payload {
         WireEventPayload::SessionStarted => EventPayload::SessionStarted,

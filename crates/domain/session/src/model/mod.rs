@@ -113,6 +113,16 @@ pub struct Checkpoint {
 
 impl Checkpoint {
     /// Creates a checkpoint with a positive event sequence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidLifecycle`] when `sequence` is zero. No
+    /// checkpoint is returned or externally committed on error; this is a
+    /// pure in-memory conversion.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for any sequence or label.
     pub fn new(sequence: u64, label: impl Into<String>) -> Result<Self, Error> {
         if sequence == 0 {
             return Err(session_err!(

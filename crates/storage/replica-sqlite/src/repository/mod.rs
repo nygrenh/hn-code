@@ -65,6 +65,11 @@ impl SqliteReplicaStore {
     /// connection and does not detach cleanup; previously committed migration
     /// steps remain recorded and can be completed by a later call. The method
     /// may wait for SQLite's configured busy timeout.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed configuration, SQLite
+    /// failures, deadline expiry, or cancellation.
     pub async fn migrate(&self) -> Result<(), Error> {
         let mut connection = self.pool.acquire().await.map_err(database_error)?;
         configure_connection(&mut connection).await?;
@@ -98,6 +103,12 @@ impl SqliteReplicaStore {
     /// cancellation while querying or validating rows and leaves durable state
     /// unchanged. The complete history is materialized before success, and the
     /// pool/connection cleanup remains owned by SQLx when the future is dropped.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for a missing or mismatched session,
+    /// malformed persisted data, SQLite failure, deadline expiry, or
+    /// cancellation.
     pub async fn load_events(&self, session_id: SessionId) -> Result<Vec<LogEvent>, Error> {
         let metadata = sqlx::query!("SELECT session_id FROM replica_metadata WHERE singleton = 1")
             .fetch_optional(&self.pool)
@@ -144,6 +155,12 @@ impl SqliteReplicaStore {
     /// back the batch, while cancellation during commit makes the durable
     /// prefix uncertain. Reload before retrying. Events are validated and
     /// committed in sequence order, and no detached task survives cancellation.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an empty, malformed, wrong-session, or
+    /// duplicate event batch, SQLite failure, deadline expiry, or
+    /// cancellation.
     pub async fn append_events(
         &self,
         session_id: SessionId,

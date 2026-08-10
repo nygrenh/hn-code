@@ -25,6 +25,13 @@ impl EventLog {
     ///
     /// Returns a semantic lifecycle, sequence, or hash error without
     /// modifying the supplied vector.
+    /// The restored log is created only after complete validation; this is a
+    /// pure in-memory operation with no I/O or blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an empty, malformed, or otherwise
+    /// invalid event history.
     pub fn from_events(session_id: SessionId, events: Vec<LogEvent>) -> Result<Self, Error> {
         let log = Self { session_id, events };
         log.validate()?;
@@ -51,6 +58,13 @@ impl EventLog {
     /// # Errors
     ///
     /// Returns a lifecycle or sequence error and leaves the log unchanged.
+    /// The candidate event and validation copy are in-memory only; no
+    /// external state is changed on success or error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an invalid lifecycle, sequence, or
+    /// event payload.
     pub fn append(
         &mut self,
         event_id: EventId,
@@ -83,6 +97,13 @@ impl EventLog {
     /// # Errors
     ///
     /// Returns a semantic validation error and leaves the log unchanged.
+    /// The candidate history is validated before the live log is replaced;
+    /// this operation performs no I/O or blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for a wrong-session, out-of-order,
+    /// duplicate, or hash-inconsistent event.
     pub fn append_verified(&mut self, event: LogEvent) -> Result<bool, Error> {
         event.verify()?;
         if event.session_id() != self.session_id {
@@ -125,6 +146,12 @@ impl EventLog {
     /// # Errors
     ///
     /// Returns the first semantic invariant failure encountered.
+    /// Validation is read-only and performs no I/O or blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an empty, malformed, out-of-order, or
+    /// hash-inconsistent history.
     pub fn validate(&self) -> Result<(), Error> {
         if self.events.is_empty() {
             return Err(event_log_err!(

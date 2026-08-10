@@ -10,6 +10,13 @@ impl Session {
     ///
     /// Returns a lifecycle or event-log error if the initial event cannot be
     /// established.
+    /// This is a pure in-memory construction; no session is returned or
+    /// external state changed on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for any identifier, project, timestamp, or
+    /// initial event value.
     pub fn new(id: SessionId, project_id: ProjectId, created_at: Timestamp) -> Result<Self, Error> {
         let mut session = Self {
             id,
@@ -30,6 +37,13 @@ impl Session {
     ///
     /// Returns an invalid-lifecycle or invalid-event-log error and does not
     /// expose a partially projected session.
+    /// The supplied history is consumed only into a fully validated session;
+    /// this operation performs no I/O or blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an empty, malformed, or invalid event
+    /// history.
     pub fn from_events(
         id: SessionId,
         project_id: ProjectId,
@@ -112,6 +126,12 @@ impl Session {
     /// # Errors
     ///
     /// Returns a lifecycle or event-log error and leaves the session unchanged.
+    /// The append is an in-memory domain operation and performs no I/O or
+    /// blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid content or lifecycle state.
     pub fn append_message(
         &mut self,
         occurred_at: Timestamp,
@@ -130,6 +150,12 @@ impl Session {
     /// # Errors
     ///
     /// Returns a lifecycle or event-log error and leaves the session unchanged.
+    /// The append is an in-memory domain operation and performs no I/O or
+    /// blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid labels or lifecycle state.
     pub fn create_checkpoint(
         &mut self,
         occurred_at: Timestamp,
@@ -149,6 +175,13 @@ impl Session {
     ///
     /// Returns an invalid-lifecycle or event-log error and leaves the session
     /// unchanged.
+    /// This is an in-memory operation with no external side effect, I/O, or
+    /// blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic when the session is already complete or for
+    /// any timestamp.
     pub fn complete(&mut self, occurred_at: Timestamp) -> Result<LogEvent, Error> {
         self.append(EventInput::new(occurred_at, EventPayload::SessionCompleted))
     }
@@ -158,6 +191,12 @@ impl Session {
     /// # Errors
     ///
     /// Returns a lifecycle or event-log error and leaves the session unchanged.
+    /// The domain state is changed only after the event and projection validate;
+    /// no external state is touched and the operation does not block.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid input or lifecycle state.
     pub fn append(&mut self, input: EventInput) -> Result<LogEvent, Error> {
         self.append_internal(input)
     }

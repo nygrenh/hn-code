@@ -128,6 +128,14 @@ impl EventPayload {
     ///
     /// Returns [`ErrorKind::InvalidPayload`] when a known unit event contains
     /// a body. Unknown event kinds are retained as opaque payloads.
+    /// The owned body is consumed only into the returned payload; an error
+    /// returns no partially constructed payload or external state change.
+    /// This conversion performs no I/O or blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for any event kind or body, including
+    /// malformed known-unit combinations.
     pub fn from_storage(kind: &str, body: String) -> Result<Self, Error> {
         match kind {
             "session_started" if body.is_empty() => Ok(Self::SessionStarted),
@@ -178,6 +186,13 @@ impl LogEvent {
     /// # Errors
     ///
     /// Returns [`ErrorKind::SequenceBreak`] when `sequence` is zero.
+    /// No event is returned or externally committed on error. This is a
+    /// pure in-memory conversion and performs no I/O or blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for any sequence, timestamp, hash, or
+    /// payload value.
     pub fn new(
         session_id: SessionId,
         sequence: u64,
@@ -246,6 +261,12 @@ impl LogEvent {
     /// # Errors
     ///
     /// Returns [`ErrorKind::HashBreak`] when the hash does not match.
+    /// Verification is read-only: it does not mutate the event or commit
+    /// external state, and performs no I/O or blocking.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an invalid hash or any event contents.
     pub fn verify(&self) -> Result<(), Error> {
         if self.hash != self.canonical_hash() {
             return Err(event_log_err!(
@@ -291,6 +312,14 @@ impl LogEvent {
     ///
     /// Returns [`ErrorKind::SequenceBreak`] for a zero sequence or
     /// [`ErrorKind::HashBreak`] for a mismatched hash.
+    /// The conversion is read-only with respect to the supplied values and
+    /// performs no I/O or blocking; no partially constructed event is
+    /// exposed on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed persistence values or any
+    /// sequence, timestamp, hash, or payload combination.
     pub fn from_storage(
         session_id: SessionId,
         sequence: u64,
