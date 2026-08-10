@@ -2,9 +2,9 @@
 //!
 //! JSON is the currently defined and supported protocol representation. The
 //! typed [`JsonCodec`] path enforces the bounded frame size, protocol version,
-//! and semantic frame validation. Direct Serde remains available through the
-//! shared DTOs, but its errors are format diagnostics rather than this
-//! codec's stable error categories.
+//! text-resource limit, and semantic frame validation. Direct Serde remains
+//! available through the shared DTOs, but its errors are format diagnostics
+//! rather than this codec's stable error categories.
 
 #![forbid(unsafe_code)]
 
@@ -20,6 +20,7 @@ error_base::define_error!(
     codec_json_err {
         InvalidMaxFrameSize { requested: usize },
         FrameTooLarge,
+        TextResourceTooLarge,
         InvalidJson,
         InvalidFrame,
         UnsupportedVersion,
@@ -137,10 +138,14 @@ impl JsonCodec {
     /// # Errors
     ///
     /// Returns [`ErrorKind::FrameTooLarge`] for an oversized frame,
+    /// [`ErrorKind::TextResourceTooLarge`] for a string value or object key
+    /// exceeding [`protocol::MAX_TEXT_RESOURCE_BYTES`],
     /// [`ErrorKind::InvalidJson`] for malformed JSON or a missing/invalid
     /// version field, [`ErrorKind::UnsupportedVersion`] for a different
     /// protocol version, or [`ErrorKind::InvalidFrame`] for a frame that fails
-    /// protocol validation. The codec remains usable after an error.
+    /// protocol validation. Oversized input is rejected before a protocol
+    /// frame is materialized; no domain state is changed, and the codec
+    /// remains usable after an error.
     ///
     /// # Panics
     ///
@@ -149,6 +154,7 @@ impl JsonCodec {
     pub fn decode_frame(&self, bytes: &[u8]) -> Result<protocol::Frame, Error> {
         self.check_size(bytes.len())?;
         let value: serde_json::Value = serde_json::from_slice(bytes).map_err(json_error)?;
+        validate_text_resources(&value)?;
         let version = value
             .get("version")
             .and_then(serde_json::Value::as_u64)
@@ -229,8 +235,10 @@ impl JsonCodec {
     /// # Errors
     ///
     /// Returns [`ErrorKind::FrameTooLarge`] or [`ErrorKind::InvalidJson`] for
-    /// invalid framing, and otherwise the same version and semantic errors as
-    /// [`JsonCodec::decode_frame`]. The codec remains usable after an error.
+    /// invalid framing, [`ErrorKind::TextResourceTooLarge`] for an oversized
+    /// string value or object key, and otherwise the same version and semantic
+    /// errors as [`JsonCodec::decode_frame`]. The codec remains usable after
+    /// an error.
     ///
     /// # Panics
     ///
@@ -250,6 +258,33 @@ impl JsonCodec {
         }
         Ok(())
     }
+}
+
+fn validate_text_resources(value: &serde_json::Value) -> Result<(), Error> {
+    match value {
+        serde_json::Value::String(value) => validate_text_resource(value),
+        serde_json::Value::Array(values) => values.iter().try_for_each(validate_text_resources),
+        serde_json::Value::Object(values) => {
+            for (key, value) in values {
+                validate_text_resource(key)?;
+                validate_text_resources(value)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            Ok(())
+        }
+    }
+}
+
+fn validate_text_resource(value: &str) -> Result<(), Error> {
+    if value.len() > protocol::MAX_TEXT_RESOURCE_BYTES {
+        return Err(codec_json_err!(
+            TextResourceTooLarge,
+            "json text resource exceeds the protocol limit",
+        ));
+    }
+    Ok(())
 }
 
 fn delimited_payload(frame: &[u8], max_frame_size: usize) -> Result<&[u8], Error> {
@@ -590,5 +625,67 @@ mod tests {
                 .kind(),
             ErrorKind::FrameTooLarge
         );
+    }
+
+    #[test]
+    fn rejects_oversized_command_text_before_materializing_a_frame() {
+        let frame = Frame::new(Message::Command(Command::AppendMessage {
+            request_id: Id::new_v4(),
+            session_id: Id::new_v4(),
+            content: "x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
+        }));
+        let encoded = serde_json::to_vec(&frame).unwrap();
+        assert!(encoded.len() < DEFAULT_MAX_FRAME_SIZE);
+
+        let trusted = serde_json::from_slice::<Frame>(&encoded).unwrap();
+        let Message::Command(Command::AppendMessage { content, .. }) = trusted.message else {
+            panic!("expected append-message command");
+        };
+        assert_eq!(content.len(), protocol::MAX_TEXT_RESOURCE_BYTES + 1);
+
+        let codec = JsonCodec::default();
+        let error = codec.decode_frame(&encoded).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TextResourceTooLarge);
+        let delimited = codec.encode_delimited(&frame).unwrap();
+        assert_eq!(
+            codec.decode_delimited_frame(&delimited).unwrap_err().kind(),
+            ErrorKind::TextResourceTooLarge
+        );
+
+        let valid = Frame::new(Message::Error {
+            request_id: None,
+            error: WireError::new(WireErrorCode::InvalidRequest, "request is invalid"),
+        });
+        assert_eq!(
+            codec.decode_frame(&codec.encode(&valid).unwrap()).unwrap(),
+            valid
+        );
+    }
+
+    #[test]
+    fn rejects_oversized_unknown_event_data_at_the_json_boundary() {
+        let frame = Frame::new(Message::Event(WireEvent {
+            session_id: Id::new_v4(),
+            sequence: 1,
+            event_id: Id::new_v4(),
+            occurred_at: WireTimestamp {
+                seconds: 0,
+                nanoseconds: 0,
+            },
+            previous_hash: None,
+            hash: [0; 32],
+            payload: WireEventPayload::Unknown {
+                event_type: "FutureEvent".into(),
+                data: format!(
+                    "{{\"value\":\"{}\"}}",
+                    "x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1)
+                ),
+            },
+        }));
+        let encoded = serde_json::to_vec(&frame).unwrap();
+        assert!(encoded.len() < DEFAULT_MAX_FRAME_SIZE);
+
+        let error = JsonCodec::default().decode_frame(&encoded).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TextResourceTooLarge);
     }
 }

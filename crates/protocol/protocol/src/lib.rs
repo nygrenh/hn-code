@@ -4,7 +4,9 @@
 //! explicit JSON codec is the authoritative boundary for size and semantic
 //! validation. Direct Serde use is supported as an adapter and reports the
 //! format's own diagnostics; callers should use the codec for untrusted
-//! frames. Postcard support is intentionally not part of this contract yet.
+//! frames. The codec rejects any individual UTF-8 text resource larger than
+//! [`MAX_TEXT_RESOURCE_BYTES`] before materializing a protocol frame. Postcard
+//! support is intentionally not part of this contract yet.
 
 #![forbid(unsafe_code)]
 
@@ -25,8 +27,16 @@ pub const PAIRING_CODE_LENGTH: usize = 64;
 /// Length of a Noise static public key in the pairing credential DTO.
 pub const NOISE_STATIC_KEY_LENGTH: usize = NOISE_STATIC_KEY_BYTES;
 
+/// Maximum UTF-8 byte length of one text resource in a JSON protocol frame.
+///
+/// This is enforced by the untrusted JSON codec for string values and object
+/// keys. It is deliberately a wire-resource limit: domain event payloads keep
+/// their domain-owned representation and may apply a different persistence
+/// policy. Direct trusted Serde adapters do not enforce this limit.
+pub const MAX_TEXT_RESOURCE_BYTES: usize = 256 * 1024;
+
 /// Maximum UTF-8 byte length of model content in a [`ChatResponse`].
-pub const MAX_CHAT_RESPONSE_CONTENT_BYTES: usize = 256 * 1024;
+pub const MAX_CHAT_RESPONSE_CONTENT_BYTES: usize = MAX_TEXT_RESOURCE_BYTES;
 
 /// Stable machine-readable categories for errors sent over the wire.
 ///
