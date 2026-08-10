@@ -40,6 +40,17 @@ pub struct DeviceCredential {
 }
 
 impl DeviceCredential {
+    /// Creates a credential from the device and master Noise static keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidData`] when either key is not exactly 32
+    /// bytes. The input vectors are consumed only after both keys validate;
+    /// no credential is returned on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed key material.
     pub fn new(device_static_key: Vec<u8>, master_static_key: Vec<u8>) -> Result<Self, Error> {
         validate_key(&device_static_key)?;
         validate_key(&master_static_key)?;
@@ -49,21 +60,73 @@ impl DeviceCredential {
         })
     }
 
+    /// Returns the device's public Noise static key.
     pub fn device_static_key(&self) -> &[u8] {
         &self.device_static_key
     }
 
+    /// Returns the master's public Noise static key.
     pub fn master_static_key(&self) -> &[u8] {
         &self.master_static_key
     }
 }
 
 /// Boundary for long-lived identities and paired-device credentials.
+///
+/// Implementations are synchronous and may perform filesystem or platform
+/// secret-store I/O on the caller's thread. Callers own any deadline and must
+/// arrange their own isolation when an implementation can block. Each method
+/// validates aliases and persisted values at the boundary. Read methods do
+/// not mutate persisted state; save methods either publish a complete record
+/// or return an error, although a failed file-backed save may leave a
+/// temporary file for later cleanup. No method is cancellation-aware.
 pub trait KeyStore: Send + Sync {
+    /// Loads the persisted identity for `alias`, if present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidAlias`] for an invalid alias,
+    /// [`ErrorKind::InvalidData`] for a malformed or oversized record,
+    /// [`ErrorKind::Io`] for storage failures, or [`ErrorKind::Crypto`] for
+    /// key material rejected by the crypto boundary. Errors leave persisted
+    /// state unchanged and return no identity.
+    ///
+    /// # Panics
+    ///
+    /// This operation does not panic for malformed input or storage errors.
     fn load_identity(&self, alias: &str) -> Result<Option<NoiseKeyPair>, Error>;
 
+    /// Persists the validated identity for `alias`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidAlias`] for an invalid alias,
+    /// [`ErrorKind::InvalidData`] for invalid key material,
+    /// [`ErrorKind::Io`] for directory, permission, temporary-file, or
+    /// replacement failures, or [`ErrorKind::Crypto`] when an implementation
+    /// rejects the identity. A successful save publishes one complete
+    /// record; an error does not promise that a newly created temporary file
+    /// was removed.
+    ///
+    /// # Panics
+    ///
+    /// This operation does not panic for malformed input or filesystem errors.
     fn save_identity(&self, alias: &str, identity: &NoiseKeyPair) -> Result<(), Error>;
 
+    /// Loads an identity or generates and persists one when absent.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the load and save errors described by [`KeyStore::load_identity`]
+    /// and [`KeyStore::save_identity`], and returns [`ErrorKind::Crypto`] when
+    /// entropy or key generation fails. If generation or saving fails, no
+    /// identity is returned; concurrent callers are not coordinated by this
+    /// trait and may race to create the record.
+    ///
+    /// # Panics
+    ///
+    /// This operation does not panic for storage, entropy, or malformed-input
+    /// failures.
     fn load_or_create_identity(&self, alias: &str) -> Result<NoiseKeyPair, Error> {
         if let Some(identity) = self.load_identity(alias)? {
             return Ok(identity);
@@ -75,16 +138,69 @@ pub trait KeyStore: Send + Sync {
         Ok(identity)
     }
 
+    /// Loads the paired-device credential for `alias`, if present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidAlias`] for an invalid alias,
+    /// [`ErrorKind::InvalidData`] for malformed, oversized, or invalid key
+    /// records, or [`ErrorKind::Io`] for storage failures. A failure leaves
+    /// persisted state unchanged and returns no credential.
+    ///
+    /// # Panics
+    ///
+    /// This operation does not panic for malformed input or storage errors.
     fn load_device_credential(&self, alias: &str) -> Result<Option<DeviceCredential>, Error>;
 
+    /// Persists a paired-device credential for `alias`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidAlias`] for an invalid alias,
+    /// [`ErrorKind::InvalidData`] for invalid credential data, or
+    /// [`ErrorKind::Io`] for directory, permission, temporary-file, or
+    /// replacement failures. A successful save publishes one complete
+    /// credential; an error does not promise that a temporary file was
+    /// removed.
+    ///
+    /// # Panics
+    ///
+    /// This operation does not panic for malformed input or filesystem errors.
     fn save_device_credential(
         &self,
         alias: &str,
         credential: &DeviceCredential,
     ) -> Result<(), Error>;
 
+    /// Loads all distinct trusted peer public keys for `alias`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidAlias`] for an invalid alias,
+    /// [`ErrorKind::InvalidData`] for malformed, duplicate, oversized, or
+    /// invalid records, or [`ErrorKind::Io`] for storage failures. The result
+    /// is assembled before it is returned, so an error exposes no partial
+    /// peer list and does not mutate persisted state.
+    ///
+    /// # Panics
+    ///
+    /// This operation does not panic for malformed input or storage errors.
     fn load_trusted_peers(&self, alias: &str) -> Result<Vec<Vec<u8>>, Error>;
 
+    /// Adds a trusted peer public key for `alias` if it is not already present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidAlias`] for an invalid alias,
+    /// [`ErrorKind::InvalidData`] for an invalid key or a full trust set, or
+    /// [`ErrorKind::Io`] for storage failures. Re-adding an existing key is
+    /// idempotent. A successful call publishes the complete updated record;
+    /// an error leaves the previously published record unchanged, although a
+    /// file-backed implementation may leave a temporary file.
+    ///
+    /// # Panics
+    ///
+    /// This operation does not panic for malformed input or filesystem errors.
     fn trust_peer(&self, alias: &str, static_key: &[u8]) -> Result<(), Error>;
 }
 
@@ -100,10 +216,16 @@ pub struct FileKeyStore {
 }
 
 impl FileKeyStore {
+    /// Creates a plaintext development store rooted at `root`.
+    ///
+    /// The directory is not created and no filesystem access occurs until a
+    /// save operation is called. This constructor is synchronous and does
+    /// not establish locking or an external deadline policy.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
     }
 
+    /// Returns the configured filesystem root without performing I/O.
     pub fn root(&self) -> &Path {
         &self.root
     }

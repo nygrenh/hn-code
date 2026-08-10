@@ -12,6 +12,7 @@ const NOISE_TAG_SIZE: usize = 16;
 const MAX_NOISE_MESSAGE: usize = 65_535;
 const HANDSHAKE_HEADER_SIZE: usize = HANDSHAKE_TAG.len() + 1;
 const DATA_HEADER_SIZE: usize = DATA_TAG.len();
+/// Maximum plaintext payload accepted by [`SecureChannel::encrypt`].
 pub const MAX_PLAINTEXT_SIZE: usize = MAX_NOISE_MESSAGE - NOISE_TAG_SIZE - SEQUENCE_SIZE;
 /// Maximum encoded handshake frame, including its Tau header.
 pub const MAX_HANDSHAKE_FRAME_SIZE: usize = HANDSHAKE_HEADER_SIZE + MAX_NOISE_MESSAGE;
@@ -48,6 +49,7 @@ pub enum HandshakeRole {
 pub struct PeerIdentity(Vec<u8>);
 
 impl PeerIdentity {
+    /// Returns the authenticated peer's public Noise static key.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
@@ -58,6 +60,23 @@ impl PeerIdentity {
 /// long-term identity. Persistent compositions should pin the returned peer
 /// identity or provide this hook from their trust store.
 pub trait PeerAuthenticator: Send + Sync {
+    /// Authenticates a peer during handshake finalization.
+    ///
+    /// Implementations run synchronously on the caller's thread. They must
+    /// not retain or mutate the borrowed key and hash after this call. A
+    /// returned error prevents the channel from being established; the
+    /// consuming handshake is not reusable after that failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns an implementation-defined [`Error`] when the peer is not
+    /// trusted or the authenticator cannot complete its check. The source
+    /// error and category are preserved by the caller's error translation.
+    ///
+    /// # Panics
+    ///
+    /// Panics are implementation-defined; the channel does not catch panics
+    /// from an authenticator.
     fn authenticate(
         &self,
         role: HandshakeRole,
@@ -85,6 +104,10 @@ impl ClientConfig {
     ///
     /// Returns [`ErrorKind::InvalidConfiguration`] if the identity does not
     /// contain 32-byte Noise keys.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for invalid key material.
     pub fn new(static_key: NoiseKeyPair) -> Result<Self, Error> {
         validate_keypair(&static_key)?;
         Ok(Self {
@@ -96,6 +119,19 @@ impl ClientConfig {
         })
     }
 
+    /// Creates a development configuration using generated key material.
+    ///
+    /// This enables unauthenticated peer mode and is intended only for local
+    /// development and loopback fixtures.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfiguration`] when key generation or
+    /// Noise configuration fails. No configuration is returned on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for entropy or Noise configuration errors.
     pub fn development() -> Result<Self, Error> {
         Ok(
             Self::new(crypto::generate_noise_keypair().map_err(crypto_error)?)?
@@ -115,12 +151,20 @@ impl ClientConfig {
     /// Returns [`ErrorKind::InvalidConfiguration`] when `key` is not a
     /// 32-byte Noise static key. A client must call this method or install an
     /// authenticator unless it explicitly opts into development mode.
+    ///
+    /// # Panics
+    ///
+    /// This builder does not panic for invalid key material.
     pub fn expected_server_static_key(mut self, key: Vec<u8>) -> Result<Self, Error> {
         validate_static_key(&key)?;
         self.expected_server_static_key = Some(key);
         Ok(self)
     }
 
+    /// Installs a synchronous peer authenticator.
+    ///
+    /// The authenticator is called during [`ClientHandshake::finish`]. This
+    /// builder does not perform I/O or authentication itself.
     pub fn authenticator(mut self, authenticator: Authenticator) -> Self {
         self.authenticator = Some(authenticator);
         self
@@ -136,6 +180,10 @@ impl ClientConfig {
         self
     }
 
+    /// Sets the Noise prologue used by the handshake.
+    ///
+    /// The bytes are copied into the configuration and are not validated by
+    /// this builder. A mismatch causes handshake failure during use.
     pub fn prologue(mut self, prologue: Vec<u8>) -> Self {
         self.prologue = prologue;
         self
@@ -180,6 +228,10 @@ impl ServerConfig {
     ///
     /// Returns [`ErrorKind::InvalidConfiguration`] if the identity does not
     /// contain 32-byte Noise keys.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for invalid key material.
     pub fn new(static_key: NoiseKeyPair) -> Result<Self, Error> {
         validate_keypair(&static_key)?;
         Ok(Self {
@@ -190,6 +242,16 @@ impl ServerConfig {
         })
     }
 
+    /// Creates a development configuration from generated server key material.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfiguration`] when key generation or
+    /// Noise configuration fails. No configuration is returned on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for entropy or Noise configuration errors.
     pub fn development() -> Result<Self, Error> {
         Self::new(crypto::generate_noise_keypair().map_err(crypto_error)?)
     }
@@ -199,17 +261,36 @@ impl ServerConfig {
         &self.static_key
     }
 
+    /// Pins the client's Noise static key for server-side authentication.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfiguration`] when `key` is not a
+    /// 32-byte Noise static key. The configuration is returned unchanged on
+    /// error.
+    ///
+    /// # Panics
+    ///
+    /// This builder does not panic for invalid key material.
     pub fn expected_client_static_key(mut self, key: Vec<u8>) -> Result<Self, Error> {
         validate_static_key(&key)?;
         self.expected_client_static_key = Some(key);
         Ok(self)
     }
 
+    /// Installs a synchronous server-side peer authenticator.
+    ///
+    /// The authenticator is called during [`ServerHandshake::finish`]. This
+    /// builder does not perform I/O or authentication itself.
     pub fn authenticator(mut self, authenticator: Authenticator) -> Self {
         self.authenticator = Some(authenticator);
         self
     }
 
+    /// Sets the Noise prologue used by the handshake.
+    ///
+    /// The bytes are copied into the configuration and are not validated by
+    /// this builder. A mismatch causes handshake failure during use.
     pub fn prologue(mut self, prologue: Vec<u8>) -> Self {
         self.prologue = prologue;
         self
@@ -234,6 +315,12 @@ impl fmt::Debug for ServerConfig {
     }
 }
 
+/// Stateful client side of a Noise XX handshake.
+///
+/// Handshake methods are synchronous and perform bounded CPU and allocation
+/// work only; they do not perform I/O or own a deadline. On a malformed frame,
+/// Noise error, or authenticator failure, callers should discard the
+/// handshake because the underlying state may have advanced before the error.
 pub struct ClientHandshake {
     state: crypto_base::snow::HandshakeState,
     config: ClientConfig,
@@ -251,6 +338,17 @@ impl fmt::Debug for ClientHandshake {
 }
 
 impl ClientHandshake {
+    /// Creates a client handshake from validated configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfiguration`] when the Noise state cannot
+    /// be built. The configuration is consumed and no handshake is returned
+    /// on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid configuration.
     pub fn new(config: ClientConfig) -> Result<Self, Error> {
         let state = build_state(&config.static_key, &config.prologue, true, None)?;
         Ok(Self {
@@ -261,6 +359,18 @@ impl ClientHandshake {
     }
 
     /// Produces the first Noise XX handshake frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidHandshakeFrame`] if called more than once,
+    /// or [`ErrorKind::Handshake`] if Noise cannot produce the frame. A
+    /// successful call marks the handshake started; after an error callers
+    /// should discard it because the state may be partially advanced.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an invalid lifecycle state or Noise
+    /// failure.
     pub fn start(&mut self) -> Result<Vec<u8>, Error> {
         if self.started {
             return Err(secure_channel_err!(
@@ -274,6 +384,17 @@ impl ClientHandshake {
 
     /// Consumes the server handshake frame. The returned frame is the final
     /// client handshake message and must be sent before `finish`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidHandshakeFrame`] when the lifecycle or
+    /// frame header is invalid, or [`ErrorKind::Handshake`] when Noise rejects
+    /// the message or cannot write the response. The handshake may have
+    /// advanced before a Noise error; discard it after any error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed peer input.
     pub fn receive(&mut self, frame: impl AsRef<[u8]>) -> Result<Option<Vec<u8>>, Error> {
         if !self.started {
             return Err(secure_channel_err!(
@@ -297,6 +418,21 @@ impl ClientHandshake {
         write_handshake(&mut self.state, &[]).map(Some)
     }
 
+    /// Finishes the client handshake and establishes an encrypted channel.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::NotReady`] when the handshake is incomplete,
+    /// [`ErrorKind::Authentication`] when the peer identity or authenticator
+    /// check fails, or [`ErrorKind::Handshake`] when Noise cannot enter
+    /// transport mode. The handshake is consumed on every path and cannot be
+    /// retried after an error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an incomplete or unauthenticated
+    /// handshake. An installed authenticator may panic according to its own
+    /// contract.
     pub fn finish(self) -> Result<SecureChannel, Error> {
         finish_state(
             self.state,
@@ -308,6 +444,12 @@ impl ClientHandshake {
     }
 }
 
+/// Stateful server side of a Noise XX handshake.
+///
+/// Methods are synchronous and perform bounded CPU and allocation work only;
+/// they do not perform I/O or own a deadline. Discard this handshake after a
+/// malformed frame, Noise failure, or authenticator failure because the
+/// underlying state may have advanced before the error.
 pub struct ServerHandshake {
     state: crypto_base::snow::HandshakeState,
     config: ServerConfig,
@@ -323,6 +465,17 @@ impl fmt::Debug for ServerHandshake {
 }
 
 impl ServerHandshake {
+    /// Creates a server handshake from validated configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfiguration`] when the Noise state cannot
+    /// be built. The configuration is consumed and no handshake is returned
+    /// on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid configuration.
     pub fn new(config: ServerConfig) -> Result<Self, Error> {
         let state = build_state(&config.static_key, &config.prologue, false, None)?;
         Ok(Self { state, config })
@@ -331,6 +484,17 @@ impl ServerHandshake {
     /// Consumes a client handshake frame. The first call returns the server
     /// response; the second call consumes the client's final message and
     /// returns `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidHandshakeFrame`] for malformed framing or
+    /// [`ErrorKind::Handshake`] when Noise rejects or cannot produce a
+    /// message. The handshake may have advanced before a Noise error; discard
+    /// it after any error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed peer input.
     pub fn receive(&mut self, frame: impl AsRef<[u8]>) -> Result<Option<Vec<u8>>, Error> {
         let payload = decode_handshake(frame.as_ref())?;
         let mut plaintext = vec![0; MAX_NOISE_MESSAGE];
@@ -345,6 +509,21 @@ impl ServerHandshake {
         write_handshake(&mut self.state, &[]).map(Some)
     }
 
+    /// Finishes the server handshake and establishes an encrypted channel.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::NotReady`] when the handshake is incomplete,
+    /// [`ErrorKind::Authentication`] when the peer identity or authenticator
+    /// check fails, or [`ErrorKind::Handshake`] when Noise cannot enter
+    /// transport mode. The handshake is consumed on every path and cannot be
+    /// retried after an error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an incomplete or unauthenticated
+    /// handshake. An installed authenticator may panic according to its own
+    /// contract.
     pub fn finish(self) -> Result<SecureChannel, Error> {
         finish_state(
             self.state,
@@ -356,6 +535,13 @@ impl ServerHandshake {
     }
 }
 
+/// Established authenticated and encrypted Noise transport state.
+///
+/// The channel is synchronous, bounded by [`MAX_PLAINTEXT_SIZE`] and the
+/// encoded frame constants, and does not perform I/O or own a deadline. An
+/// invalid frame, decryption failure, or ordering failure closes the channel;
+/// callers must not reuse it after such an error except to observe
+/// [`SecureChannel::is_closed`].
 pub struct SecureChannel {
     state: crypto_base::snow::TransportState,
     role: HandshakeRole,
@@ -379,18 +565,37 @@ impl fmt::Debug for SecureChannel {
 }
 
 impl SecureChannel {
+    /// Returns the local role used to establish this channel.
     pub fn role(&self) -> HandshakeRole {
         self.role
     }
 
+    /// Returns the authenticated peer identity.
     pub fn peer_identity(&self) -> &PeerIdentity {
         &self.peer_identity
     }
 
+    /// Reports whether this channel is terminally closed.
     pub fn is_closed(&self) -> bool {
         self.closed
     }
 
+    /// Encrypts one plaintext payload into a bounded Tau data frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Closed`] when the channel is closed,
+    /// [`ErrorKind::Encrypt`] when the plaintext exceeds the limit or Noise
+    /// fails, or [`ErrorKind::SequenceExhausted`] when the application
+    /// sequence cannot advance. Oversized input and sequence exhaustion leave
+    /// the channel open; a Noise write failure closes it. The send sequence is
+    /// reserved before encryption, so callers should discard the channel when
+    /// any encryption error is returned.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for oversized input, closed state, or Noise
+    /// failures.
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
         if self.closed {
             return Err(secure_channel_err!(Closed, "secure channel is closed"));
@@ -427,6 +632,24 @@ impl SecureChannel {
         Ok(frame)
     }
 
+    /// Decrypts and validates one Tau data frame in receive order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Closed`] when already closed,
+    /// [`ErrorKind::InvalidDataFrame`] for an invalid frame or payload,
+    /// [`ErrorKind::Decrypt`] when Noise rejects the ciphertext,
+    /// [`ErrorKind::Replay`] or [`ErrorKind::OutOfOrder`] for an invalid
+    /// application sequence, or [`ErrorKind::SequenceExhausted`] when the
+    /// receive sequence cannot advance. Invalid framing, decryption, and
+    /// ordering errors close the channel; callers must discard it after those
+    /// errors. A successful call advances the receive sequence and returns a
+    /// newly allocated plaintext.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed, replayed, out-of-order, or
+    /// oversized peer input.
     pub fn decrypt(&mut self, frame: impl AsRef<[u8]>) -> Result<Vec<u8>, Error> {
         if self.closed {
             return Err(secure_channel_err!(Closed, "secure channel is closed"));
@@ -503,6 +726,11 @@ impl SecureChannel {
         Ok(payload.to_vec())
     }
 
+    /// Closes the channel and makes subsequent encryption and decryption fail.
+    ///
+    /// This operation is idempotent, synchronous, and has no error or
+    /// cancellation path. It does not perform I/O or erase the already-held
+    /// protocol state.
     pub fn close(&mut self) {
         self.closed = true;
     }

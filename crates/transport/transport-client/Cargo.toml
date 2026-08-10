@@ -28,4 +28,4 @@ tokio = { workspace = true, features = [
   "rt-multi-thread",
   "time",
 ] }
-transport-server = { package = "tau-transport-server", path = "../transport-server" }
+transport-server = { workspace = true }

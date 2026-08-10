@@ -797,6 +797,13 @@ pub enum Message {
     },
 }
 
+/// A versioned protocol frame.
+///
+/// The derived/direct Serde representation is a trusted format adapter: it
+/// checks the wire version during deserialization but does not perform all
+/// semantic validation. Untrusted input must be passed through the owning
+/// codec, such as `tau_codec_json::JsonCodec::decode_frame`, which also calls
+/// [`Frame::validate`].
 #[derive(Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize)]
 #[serde(crate = "serde_base::serde")]
 pub struct Frame {
@@ -805,6 +812,7 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// Creates a frame at the current protocol version.
     pub fn new(message: Message) -> Self {
         Self {
             version: PROTOCOL_VERSION,
@@ -812,6 +820,18 @@ impl Frame {
         }
     }
 
+    /// Validates the protocol version and message-specific invariants.
+    ///
+    /// # Errors
+    ///
+    /// Returns a protocol error when the version is unsupported, a request
+    /// identifier or pairing credential is invalid, an event timestamp is
+    /// malformed, or a message-specific invariant fails. This method does not
+    /// mutate the frame, so callers retain the original value after an error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed DTO values.
     pub fn validate(&self) -> Result<(), Error> {
         if self.version != PROTOCOL_VERSION {
             return Err(protocol_err!(

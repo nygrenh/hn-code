@@ -49,11 +49,25 @@ impl JsonCodec {
     ///
     /// Returns [`ErrorKind::InvalidMaxFrameSize`] for zero or a value above
     /// [`DEFAULT_MAX_FRAME_SIZE`].
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for an invalid size.
     pub fn new(max_frame_size: usize) -> Result<Self, Error> {
         Self::try_new(max_frame_size)
     }
 
     /// Fallibly creates a codec with a bounded total frame size.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidMaxFrameSize`] when `max_frame_size` is
+    /// zero or greater than [`DEFAULT_MAX_FRAME_SIZE`]. The codec is not
+    /// created on error.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for an invalid size.
     pub fn try_new(max_frame_size: usize) -> Result<Self, Error> {
         if max_frame_size == 0 || max_frame_size > DEFAULT_MAX_FRAME_SIZE {
             return Err(codec_json_err!(
@@ -71,17 +85,67 @@ impl JsonCodec {
         self.max_frame_size
     }
 
+    /// Encodes a value as bounded JSON bytes.
+    ///
+    /// This is a trusted format adapter for generic Serde values. It does not
+    /// validate protocol semantics; use [`JsonCodec::encode_delimited`] for
+    /// the length-delimited transport form and construct validated protocol
+    /// frames through the protocol boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidJson`] when Serde cannot encode `value`, or
+    /// [`ErrorKind::FrameTooLarge`] when the encoded bytes exceed this codec's
+    /// configured limit. The codec has no mutable state and remains usable
+    /// after an error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for serialization or size-limit failures.
     pub fn encode<T: Serialize>(&self, value: &T) -> Result<Vec<u8>, Error> {
         let bytes = serde_json::to_vec(value).map_err(json_error)?;
         self.check_size(bytes.len())?;
         Ok(bytes)
     }
 
+    /// Decodes bounded JSON bytes into a trusted Serde value.
+    ///
+    /// This is a trusted format adapter and performs no protocol-version or
+    /// semantic validation. Untrusted protocol frames must use
+    /// [`JsonCodec::decode_frame`] or [`JsonCodec::decode_delimited_frame`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::FrameTooLarge`] when `bytes` exceeds the configured
+    /// limit, or [`ErrorKind::InvalidJson`] when Serde cannot decode it. No
+    /// value is returned and the codec remains usable after an error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed or oversized input.
     pub fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, Error> {
         self.check_size(bytes.len())?;
         serde_json::from_slice(bytes).map_err(json_error)
     }
 
+    /// Decodes and semantically validates one untrusted JSON protocol frame.
+    ///
+    /// Unlike [`JsonCodec::decode`], this method checks the protocol version
+    /// and calls [`protocol::Frame::validate`]. Direct Serde deserialization is
+    /// only a trusted format adapter and is not a substitute for this boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::FrameTooLarge`] for an oversized frame,
+    /// [`ErrorKind::InvalidJson`] for malformed JSON or a missing/invalid
+    /// version field, [`ErrorKind::UnsupportedVersion`] for a different
+    /// protocol version, or [`ErrorKind::InvalidFrame`] for a frame that fails
+    /// protocol validation. The codec remains usable after an error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed, unsupported, or semantically
+    /// invalid input.
     pub fn decode_frame(&self, bytes: &[u8]) -> Result<protocol::Frame, Error> {
         self.check_size(bytes.len())?;
         let value: serde_json::Value = serde_json::from_slice(bytes).map_err(json_error)?;
@@ -105,6 +169,21 @@ impl JsonCodec {
 
     /// Encodes one length-delimited JSON frame using a four-byte big-endian
     /// length prefix. The JSON payload itself remains canonical and unpadded.
+    ///
+    /// This is a trusted format adapter for generic Serde values; it does not
+    /// validate protocol semantics. Use a validated [`protocol::Frame`] and
+    /// [`JsonCodec::decode_delimited_frame`] for untrusted protocol input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidJson`] for serialization failures,
+    /// [`ErrorKind::FrameTooLarge`] when the payload or prefixed frame exceeds
+    /// the configured limit, or when the payload length cannot fit the prefix.
+    /// The codec remains usable after an error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for serialization or size-limit failures.
     pub fn encode_delimited<T: Serialize>(&self, value: &T) -> Result<Vec<u8>, Error> {
         let payload = self.encode(value)?;
         let total_size = payload
@@ -121,11 +200,42 @@ impl JsonCodec {
         Ok(frame)
     }
 
+    /// Decodes one length-delimited JSON value without protocol validation.
+    ///
+    /// This is a trusted format adapter. Untrusted frames must use
+    /// [`JsonCodec::decode_delimited_frame`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::FrameTooLarge`] for an oversized frame or
+    /// [`ErrorKind::InvalidJson`] for a missing, inconsistent, malformed, or
+    /// semantically unvalidated payload. The codec remains usable after an
+    /// error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed or oversized input.
     pub fn decode_delimited<T: DeserializeOwned>(&self, frame: &[u8]) -> Result<T, Error> {
         let payload = delimited_payload(frame, self.max_frame_size)?;
         self.decode(payload)
     }
 
+    /// Decodes and semantically validates one length-delimited protocol frame.
+    ///
+    /// This is the untrusted frame boundary; direct Serde deserialization and
+    /// [`JsonCodec::decode_delimited`] intentionally do not provide the same
+    /// protocol validation guarantee.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::FrameTooLarge`] or [`ErrorKind::InvalidJson`] for
+    /// invalid framing, and otherwise the same version and semantic errors as
+    /// [`JsonCodec::decode_frame`]. The codec remains usable after an error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed, unsupported, or semantically
+    /// invalid input.
     pub fn decode_delimited_frame(&self, frame: &[u8]) -> Result<protocol::Frame, Error> {
         let payload = delimited_payload(frame, self.max_frame_size)?;
         self.decode_frame(payload)
@@ -431,8 +541,10 @@ mod tests {
     }
 
     #[test]
-    fn codec_validation_is_distinct_from_direct_serde_diagnostics() {
+    fn untrusted_decode_frame_rejects_semantically_invalid_direct_serde_frame() {
         let invalid_timestamp = br#"{"version":1,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":1000000000},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}}}}"#;
+        // Direct Serde is intentionally only a trusted format adapter: it
+        // accepts the DTO, while the typed untrusted boundary must validate it.
         let serde_error = serde_json::from_slice::<Frame>(invalid_timestamp).unwrap();
         assert_eq!(serde_error.version, protocol::PROTOCOL_VERSION);
 
