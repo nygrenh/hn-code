@@ -1959,6 +1959,21 @@ mod tests {
         drop(std::fs::remove_dir_all(root));
     }
 
+    #[test]
+    fn pairing_code_is_single_use() {
+        let code = "12".repeat(protocol::PAIRING_CODE_LENGTH / 2);
+        let pairing = PairingCode::new(code.clone(), Duration::from_secs(60)).unwrap();
+        assert!(
+            !pairing
+                .reserve(&"34".repeat(protocol::PAIRING_CODE_LENGTH / 2))
+                .unwrap()
+        );
+        assert!(pairing.reserve(&code).unwrap());
+        assert!(!pairing.reserve(&code).unwrap());
+        pairing.commit().unwrap();
+        assert!(!pairing.reserve(&code).unwrap());
+    }
+
     #[::tokio::test]
     async fn persistent_key_store_load_runs_off_executor_workers() {
         #[derive(Clone)]

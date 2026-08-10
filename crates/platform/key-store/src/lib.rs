@@ -123,7 +123,7 @@ impl FileKeyStore {
         if metadata.len() > MAX_KEY_STORE_FILE_SIZE as u64 {
             return Err(key_store_err!(
                 InvalidData,
-                "key-store file exceeds the maximum size"
+                "key-store file exceeds the configured limit"
             ));
         }
         let file = fs::File::open(path).map_err(io_error)?;
@@ -133,7 +133,7 @@ impl FileKeyStore {
         if bytes.len() > MAX_KEY_STORE_FILE_SIZE {
             return Err(key_store_err!(
                 InvalidData,
-                "key-store file exceeds the maximum size"
+                "key-store file exceeds the configured limit"
             ));
         }
         Ok(Some(bytes))
@@ -236,7 +236,7 @@ impl KeyStore for FileKeyStore {
         if count as usize > MAX_TRUSTED_PEERS {
             return Err(key_store_err!(
                 InvalidData,
-                "trusted peer count exceeds the maximum"
+                "trusted peer count exceeds the configured limit"
             ));
         }
         let expected =
@@ -285,7 +285,7 @@ impl KeyStore for FileKeyStore {
         if peers.len() >= MAX_TRUSTED_PEERS {
             return Err(key_store_err!(
                 InvalidData,
-                "trusted peer count exceeds the maximum"
+                "trusted peer count exceeds the configured limit"
             ));
         }
         peers.push(static_key.to_vec());
