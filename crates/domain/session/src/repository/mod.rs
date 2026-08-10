@@ -116,18 +116,56 @@ pub trait SessionRepository: Send + Sync {
 
     /// Persists a newly-created session.
     ///
+    /// The session and its initial events are persisted as one logical create
+    /// operation. Implementations must either make that operation atomic or
+    /// document the partial state that may remain after an uncertain failure.
+    /// Initial events retain the session's ascending sequence order.
+    ///
     /// # Errors
     ///
     /// Returns the adapter's semantic persistence error without hiding its
-    /// source chain.
+    /// source chain. Errors may represent invalid session data, an existing
+    /// session, or an operational persistence failure; an error does not by
+    /// itself prove that no durable state was written.
+    ///
+    /// The caller owns the deadline and cancellation policy. Implementations
+    /// must observe cancellation at their asynchronous I/O points. Cancellation
+    /// before an atomic commit must leave the repository unchanged; cancellation
+    /// during or after commit may make the durable result uncertain, so callers
+    /// must reload before retrying. Implementations must not block an async
+    /// executor thread, detach work, or leave transaction/connection cleanup to
+    /// the caller after the future is dropped.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for invalid session data, persistence
+    /// failures, deadline expiry, or cancellation. Implementations must
+    /// document any additional private caller precondition rather than using a
+    /// panic for an externally reachable failure.
     fn create<'a>(&'a self, session: Session) -> BoxFuture<'a, Result<(), Self::Error>>;
 
     /// Loads a session, returning `None` when it does not exist.
     ///
+    /// This operation is read-only and returns a validated session projection.
+    /// A successful projection preserves the session's event sequence order.
+    ///
     /// # Errors
     ///
-    /// Returns the adapter's load error. A failed load does not imply that a
-    /// session is absent.
+    /// Returns the adapter's source-preserving load or persistence error. A
+    /// failed load does not imply that a session is absent, and does not grant
+    /// permission to treat malformed persisted data as `None`.
+    ///
+    /// The caller owns the deadline and cancellation policy. Implementations
+    /// must observe cancellation at their asynchronous I/O points. The method
+    /// has no durable partial commit: cancellation or error leaves repository
+    /// state unchanged. Implementations must not block an async executor thread
+    /// and must release any transaction, connection, or guard when the future
+    /// completes, errors, or is dropped; no cleanup task may be detached.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for a missing session, malformed persisted
+    /// data, persistence failure, deadline expiry, or cancellation.
     fn load<'a>(
         &'a self,
         session_id: SessionId,
@@ -162,11 +200,31 @@ pub trait SessionRepository: Send + Sync {
 
     /// Appends one event input and returns the resulting session.
     ///
+    /// A successful append adds the next event in session sequence order and
+    /// updates the corresponding projection. Implementations must describe
+    /// whether the event and projection share one atomic commit; callers must
+    /// reload after an uncertain result rather than assuming that a returned
+    /// error means no change.
+    ///
     /// # Errors
     ///
-    /// Implementations must describe partial-commit behavior for cancellation
-    /// or operational failure; callers should reload before retrying an
-    /// uncertain operation.
+    /// Returns the adapter's source-preserving persistence error, including a
+    /// missing session, invalid lifecycle transition, invalid event data, or
+    /// operational failure. Implementations must preserve the distinction
+    /// between semantic rejection and operational failure in their error type.
+    ///
+    /// The caller owns the deadline and cancellation policy. Implementations
+    /// must observe cancellation at their asynchronous I/O points. Cancellation
+    /// before an atomic commit must leave the prior committed prefix unchanged;
+    /// cancellation during or after commit may leave the append uncertain, so
+    /// callers must reload before retrying. Implementations must not block an
+    /// async executor thread, detach work, or expose transaction/connection
+    /// cleanup to the caller after the future is dropped.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for an invalid session identifier, invalid
+    /// event transition, persistence failure, deadline expiry, or cancellation.
     fn append<'a>(
         &'a self,
         session_id: SessionId,
@@ -175,10 +233,34 @@ pub trait SessionRepository: Send + Sync {
 
     /// Appends an idempotent command and returns its event and replay status.
     ///
+    /// A first use commits the event and its idempotency record as one logical
+    /// operation. Reusing the same request identifier and command identity
+    /// returns the previously committed event without appending another event;
+    /// reusing the identifier for a different command is a conflict. Successful
+    /// new events retain ascending session sequence order.
+    ///
     /// # Errors
     ///
     /// Returns a conflict when a request identifier is reused for a different
-    /// command, or the adapter's source-preserving persistence error.
+    /// command, or the adapter's source-preserving persistence error for a
+    /// missing session, invalid event data, an inconsistent idempotency record,
+    /// or an operational failure. An error does not by itself prove that no
+    /// durable event or idempotency record was written.
+    ///
+    /// The caller owns the deadline and cancellation policy. Implementations
+    /// must observe cancellation at their asynchronous I/O points. Cancellation
+    /// before an atomic commit must roll back the event and idempotency record
+    /// together; cancellation during or after commit may make the replay result
+    /// uncertain. Callers must reload before retrying, using the request identity
+    /// to make a retry safe. Implementations must not block an async executor
+    /// thread, detach work, or leave transaction/connection cleanup to the
+    /// caller after the future is dropped.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for an invalid request identity, invalid
+    /// event transition, inconsistent persisted idempotency data, persistence
+    /// failure, deadline expiry, or cancellation.
     fn append_idempotent<'a>(
         &'a self,
         session_id: SessionId,

@@ -12,9 +12,29 @@ pub trait ReplicaStore: Send + Sync {
 
     /// Loads a session's persisted event history.
     ///
+    /// This operation is read-only and returns the complete validated event
+    /// prefix in ascending sequence order. Implementations may materialize the
+    /// history before returning it, but must document any resource bound or
+    /// stronger paging guarantee provided by a concrete adapter.
+    ///
     /// # Errors
     ///
-    /// Returns the adapter's source-preserving persistence error.
+    /// Returns the adapter's source-preserving persistence error for malformed
+    /// persisted data, a session mismatch, or an operational storage failure.
+    /// A failed load does not imply an empty history or an absent session.
+    ///
+    /// The caller owns the deadline and cancellation policy. Implementations
+    /// must observe cancellation at their asynchronous I/O points. The method
+    /// has no durable partial commit: cancellation or error leaves the replica
+    /// unchanged. Implementations must not block an async executor thread and
+    /// must release any transaction, connection, or guard when the future
+    /// completes, errors, or is dropped; no cleanup task may be detached.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for a missing or mismatched session,
+    /// malformed persisted data, storage failure, deadline expiry, or
+    /// cancellation.
     fn load<'a>(
         &'a self,
         session_id: SessionId,
@@ -22,10 +42,33 @@ pub trait ReplicaStore: Send + Sync {
 
     /// Persists a validated event prefix for a session.
     ///
+    /// A successful append preserves ascending event sequence order and the
+    /// event-log invariants. Duplicate events may be treated as already
+    /// committed when the concrete adapter's event-log semantics allow it;
+    /// out-of-order, wrong-session, or otherwise invalid input must be rejected
+    /// without claiming success. Implementations must document whether the
+    /// batch is all-or-nothing or may leave a durable prefix.
+    ///
     /// # Errors
     ///
-    /// Implementations document whether cancellation can leave a durable
-    /// prefix; callers reload before retrying an uncertain operation.
+    /// Returns the adapter's source-preserving persistence error for invalid or
+    /// wrong-session events, a semantic conflict, or an operational storage
+    /// failure. An error does not by itself prove that no event from the batch
+    /// was durably written.
+    ///
+    /// The caller owns the deadline and cancellation policy. Implementations
+    /// must observe cancellation at their asynchronous I/O points. For an
+    /// all-or-nothing adapter, cancellation before commit must roll back the
+    /// batch; cancellation during or after commit may make the durable prefix
+    /// uncertain. Callers must reload before retrying an uncertain operation.
+    /// Implementations must not block an async executor thread, detach work, or
+    /// leave transaction/connection cleanup to the caller after the future is
+    /// dropped.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for invalid or wrong-session events,
+    /// storage failure, deadline expiry, or cancellation.
     fn append<'a>(
         &'a self,
         session_id: SessionId,
