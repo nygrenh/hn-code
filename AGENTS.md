@@ -281,16 +281,15 @@ nix develop --command ./scripts/verify.sh
 ```
 
 `scripts/verify.sh` runs the commands above, keeps `SQLX_OFFLINE=1`, fails on
-the first finding, and does not edit tracked files. Until it exists, run the
-explicit commands above. `nix flake check --print-build-logs` is an additional
-Nix/hk check; it does not replace the explicit Cargo gates unless its steps are
-shown to be equivalent.
+the first finding, and does not edit tracked files. `nix flake check
+--print-build-logs` is an additional Nix/hk check; it does not replace the
+explicit Cargo gates unless its steps are shown to be equivalent.
 
-The current `scripts/final-check.sh` is the read-only aggregate gate: it keeps
-`SQLX_OFFLINE=1`, runs hk checks, and executes the explicit Cargo, convention,
-test, doctest, Clippy, and diff checks above. Until `scripts/verify.sh` exists,
-use this command or the explicit commands. Fix-capable actions remain in the
-normal hk pre-commit/fix paths and must be kept separate from read-only audits.
+`scripts/final-check.sh` remains a compatibility entry point for existing
+callers and runs the same read-only gate. The `verify.sh` wrapper establishes
+the repository root before invoking it, so the canonical command is stable
+when called from another directory. Fix-capable actions remain in the normal
+hk pre-commit/fix paths and must be kept separate from read-only audits.
 
 ### Hooks
 

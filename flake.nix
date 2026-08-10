@@ -332,7 +332,7 @@
                   reminder = {
                     check = ''
                       printf '%s\n' \
-                        'Task complete? Run: nix develop --command ./scripts/final-check.sh' \
+                        'Task complete? Run: nix develop --command ./scripts/verify.sh' \
                         'It is read-only; remaining findings need manual fixes.'
                     '';
                   };
