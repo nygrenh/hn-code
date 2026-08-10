@@ -149,6 +149,22 @@ impl Default for MasterConfig {
     }
 }
 
+/// Opens the master session service and initializes its SQLite repository.
+///
+/// The caller owns the deadline for this operation; the repository connection
+/// setup may perform blocking database work through its async adapter. Dropping
+/// the future cancels startup before a service is returned and does not commit a
+/// session mutation. No background task is retained by this function.
+///
+/// # Errors
+///
+/// Returns [`ErrorKind::Startup`] when the repository cannot be initialized.
+///
+/// # Cancellation
+///
+/// Cancellation is observed at the repository's async I/O points. No service
+/// is returned after cancellation, and no session write is partially committed
+/// by this function.
 pub async fn open_master(
     database_url: &str,
 ) -> Result<MasterService<SqliteSessionRepository>, Error> {
@@ -197,6 +213,12 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
 ///
 /// Returns startup, signal, accept, handler, or drain errors. Key-store
 /// filesystem work is isolated in supervised blocking tasks.
+///
+/// # Cancellation
+///
+/// The caller owns the process lifetime and should allow startup and shutdown
+/// supervision to complete. Once serving begins, SIGINT or SIGTERM initiates
+/// the endpoint's bounded handler and blocking-task drain.
 pub async fn run_master(database_url: &str, address: &str) -> Result<(), Error> {
     let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
     let signal_task = ::tokio::spawn(async move {
@@ -238,9 +260,29 @@ where
         .ok()
         .map(|code| PairingCode::new(code, Duration::from_secs(10 * 60)))
         .transpose()?;
-    let endpoint =
-        MasterEndpoint::with_key_store_async(service, provider, key_store, "master", pairing)
-            .await?;
+    let task_owner = MasterTaskOwner::new();
+    let endpoint = match MasterEndpoint::with_key_store_async(
+        service,
+        provider,
+        key_store,
+        "master",
+        pairing,
+        &task_owner,
+    )
+    .await
+    {
+        Ok(endpoint) => endpoint,
+        Err(error) => {
+            if let Err(cleanup_error) = task_owner.drain(DEFAULT_SHUTDOWN_TIMEOUT).await {
+                return Err(master_err!(
+                    Lifecycle,
+                    "master startup cleanup failed",
+                    cleanup_error,
+                ));
+            }
+            return Err(error);
+        }
+    };
     let server = ServerTransport::bind(address)
         .await
         .map_err(|error| master_err!(Startup, "failed to bind the master transport", error,))?;
@@ -283,6 +325,66 @@ pub struct MasterEndpoint<R> {
     config: MasterConfig,
 }
 
+/// Owns blocking master tasks across startup, pairing, and endpoint shutdown.
+///
+/// Clone this handle when a cancellable startup wait and the eventual endpoint
+/// need to share ownership. A caller that cancels startup must retain one clone
+/// and call [`Self::drain`] before dropping the owner; started blocking work
+/// cannot be force-aborted.
+#[derive(Clone)]
+pub struct MasterTaskOwner {
+    blocking_tasks: Arc<BlockingTaskOwner>,
+}
+
+impl fmt::Debug for MasterTaskOwner {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MasterTaskOwner")
+            .finish_non_exhaustive()
+    }
+}
+
+impl MasterTaskOwner {
+    /// Creates an empty owner for master blocking tasks.
+    pub fn new() -> Self {
+        Self {
+            blocking_tasks: Arc::new(BlockingTaskOwner::new()),
+        }
+    }
+
+    /// Joins owned blocking tasks within `timeout`.
+    ///
+    /// The timeout is a caller-visible drain deadline. If it expires, tasks
+    /// remain owned by this handle and unstarted tasks are aborted; call this
+    /// method again with a suitable deadline to complete the join. Started
+    /// `spawn_blocking` work is allowed to finish and is never detached by this
+    /// method.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Lifecycle`] when a task fails, the registry is
+    /// poisoned, or the deadline expires. All tasks are still retained or
+    /// joined after an error.
+    ///
+    /// # Cancellation
+    ///
+    /// If this future is cancelled, the owner retains every unjoined handle.
+    /// The caller must keep this owner alive and call [`Self::drain`] again.
+    pub async fn drain(&self, timeout: Duration) -> Result<(), Error> {
+        self.blocking_tasks.drain(timeout).await.map_or(Ok(()), Err)
+    }
+
+    fn blocking_tasks(&self) -> Arc<BlockingTaskOwner> {
+        Arc::clone(&self.blocking_tasks)
+    }
+}
+
+impl Default for MasterTaskOwner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<R> MasterEndpoint<R> {
     #[cfg(test)]
     pub fn new(service: MasterService<R>, provider: Arc<dyn ModelProvider>) -> Result<Self, Error> {
@@ -321,6 +423,17 @@ impl<R> MasterEndpoint<R> {
         self.config
     }
 
+    /// Loads persistent identity and trusted peers synchronously.
+    ///
+    /// # Errors
+    ///
+    /// Returns key-store or validation errors. No endpoint is returned after a
+    /// failed load.
+    ///
+    /// # Blocking
+    ///
+    /// This constructor performs filesystem I/O on the calling thread. Use
+    /// [`Self::with_key_store_async`] from an async context.
     pub fn with_key_store(
         service: MasterService<R>,
         provider: Arc<dyn ModelProvider>,
@@ -339,46 +452,85 @@ impl<R> MasterEndpoint<R> {
         Ok(Self::from_persistent_security(
             service,
             provider,
-            SecurityState::persistent(identity, key_store, alias, trusted_peers, pairing),
+            SecurityState::persistent(
+                identity,
+                key_store,
+                alias,
+                trusted_peers,
+                pairing,
+                MasterTaskOwner::new(),
+            ),
         ))
     }
 
-    /// Loads persistent key material in an owned blocking task before the
-    /// endpoint can serve clients.
+    /// Loads key material in an owned blocking task before the endpoint serves.
+    /// `task_owner` must outlive this future and any cancellation cleanup.
     ///
     /// # Errors
     ///
-    /// Returns a key-store or lifecycle error when loading fails or the
-    /// blocking task cannot be joined. Cancellation while loading drops the
-    /// caller's wait, but the owned blocking operation may finish its current
-    /// filesystem operation before the runtime joins it.
+    /// Returns a key-store, validation, or lifecycle error when loading fails
+    /// or the blocking task cannot be joined. A failed startup retains its task
+    /// in `task_owner` until the caller drains it.
+    ///
+    /// # Cancellation
+    ///
+    /// Cancellation is observed while waiting for the blocking task. It drops
+    /// this future's wait, but does not detach the task: `task_owner` retains
+    /// its handle and must be drained by the caller. Started filesystem work
+    /// may finish before that join completes.
+    ///
+    /// # Blocking
+    ///
+    /// Key-store filesystem operations run on Tokio's blocking pool, not on an
+    /// async executor worker.
     pub async fn with_key_store_async(
         service: MasterService<R>,
         provider: Arc<dyn ModelProvider>,
         key_store: Arc<dyn KeyStore>,
         alias: impl Into<String>,
         pairing: Option<PairingCode>,
+        task_owner: &MasterTaskOwner,
     ) -> Result<Self, Error> {
         let alias = alias.into();
         let loading_store = Arc::clone(&key_store);
         let loading_alias = alias.clone();
-        let (identity, trusted_peers) = ::tokio::task::spawn_blocking(move || {
-            let identity = loading_store
-                .load_or_create_identity(&loading_alias)
-                .map_err(|error| master_err!(KeyStore, "failed to load master identity", error,))?;
-            let trusted_peers = loading_store
-                .load_trusted_peers(&loading_alias)
-                .map_err(|error| master_err!(KeyStore, "failed to load trusted devices", error,))?;
-            Ok::<_, Error>((identity, trusted_peers))
-        })
-        .await
-        .map_err(|error| master_err!(Lifecycle, "master key-store task failed", error,))??;
+        let (result_sender, result_receiver) = ::tokio::sync::oneshot::channel();
+        let task = ::tokio::task::spawn_blocking(move || {
+            let result = (|| {
+                let identity = loading_store
+                    .load_or_create_identity(&loading_alias)
+                    .map_err(|error| {
+                        master_err!(KeyStore, "failed to load master identity", error,)
+                    })?;
+                let trusted_peers =
+                    loading_store
+                        .load_trusted_peers(&loading_alias)
+                        .map_err(|error| {
+                            master_err!(KeyStore, "failed to load trusted devices", error,)
+                        })?;
+                Ok::<_, Error>((identity, trusted_peers))
+            })();
+            let _send_result = result_sender.send(result);
+        });
+        task_owner.blocking_tasks().track(task).map_err(|error| {
+            master_err!(Lifecycle, "master key-store task was not owned", error,)
+        })?;
+        let (identity, trusted_peers) = result_receiver
+            .await
+            .map_err(|error| master_err!(Lifecycle, "master key-store task failed", error,))??;
         validate_trusted_peers(&trusted_peers)?;
 
         Ok(Self::from_persistent_security(
             service,
             provider,
-            SecurityState::persistent(identity, key_store, alias, trusted_peers, pairing),
+            SecurityState::persistent(
+                identity,
+                key_store,
+                alias,
+                trusted_peers,
+                pairing,
+                task_owner.clone(),
+            ),
         ))
     }
 
@@ -412,6 +564,24 @@ where
     /// different connections are ordered by the repository's acquisition
     /// order. Expected peer faults are contained to their connection. Internal
     /// handler failures are returned after the configured drain deadline.
+    ///
+    /// # Cancellation
+    ///
+    /// Cancellation stops accepting and cancels owned handlers at their
+    /// transport or request cancellation points. A request may be partially
+    /// committed before cancellation; retry it with its idempotent request ID.
+    /// The endpoint's blocking-task owner remains responsible for cleanup.
+    ///
+    /// # Blocking
+    ///
+    /// Key-store operations run on Tokio's blocking pool. Handler service and
+    /// transport work is asynchronous and bounded by the configured deadlines.
+    ///
+    /// # Cleanup
+    ///
+    /// Dropping this future does not provide a graceful drain. Use
+    /// [`Self::serve_with_shutdown`] for supervised handler and blocking-task
+    /// joins.
     pub async fn serve(self, server: ServerTransport) -> Result<(), Error> {
         self.serve_with_shutdown(server, std::future::pending::<()>())
             .await
@@ -424,11 +594,24 @@ where
     /// while a request is being handled. A request may therefore be dropped
     /// before its service operation commits; callers must use the service's
     /// idempotent request identity when retrying an uncertain command.
+    /// The shutdown timeout is the caller-visible deadline for draining
+    /// handlers and owned blocking tasks; started blocking work is retained
+    /// until it finishes.
+    ///
+    /// Commands on one connection are ordered by receive order. A durable
+    /// command append may commit before model completion fails, so provider
+    /// errors do not roll back the accepted user event.
     ///
     /// # Errors
     ///
     /// Returns accept, handler, join, or drain errors. A clean peer close and
     /// a clean shutdown are successful outcomes.
+    ///
+    /// # Cleanup
+    ///
+    /// Shutdown drains every owned handler and blocking task. If the deadline
+    /// expires, unstarted blocking tasks are aborted and started operations
+    /// remain owned until their joins complete before this method returns.
     pub async fn serve_with_shutdown<F>(
         self,
         server: ServerTransport,
@@ -521,6 +704,18 @@ where
     ///
     /// Returns an accept, handshake, protocol, transport, or service error.
     /// A peer fault applies only to this connection.
+    ///
+    /// # Cancellation
+    ///
+    /// Cancellation closes the accepted connection at its next transport
+    /// cancellation point. A command may have committed before cancellation;
+    /// retry with its request ID to resolve an uncertain result.
+    ///
+    /// # Cleanup
+    ///
+    /// The connection and the endpoint's owned blocking tasks are joined or
+    /// drained before this future returns. A started blocking task is allowed
+    /// to finish rather than being detached.
     pub async fn serve_once(self, server: ServerTransport) -> Result<(), Error> {
         let connection = server
             .accept_until(operation_deadline(self.config.io_timeout()))
@@ -689,6 +884,9 @@ where
                 // The durable user event is idempotent. Model output is not
                 // persisted, so a replay deliberately recompletes the model
                 // and returns the same committed event with fresh output.
+                let request =
+                    ChatRequest::try_new(RequestId::from_uuid(request_id), content.clone())
+                        .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
                 let outcome = self
                     .service
                     .append_message_command(
@@ -707,8 +905,6 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not append a message", error,)
                     })?;
-                let request = ChatRequest::try_new(RequestId::from_uuid(request_id), content)
-                    .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
                 let completion = ::tokio::time::timeout(
                     self.config.model_timeout(),
                     self.provider.complete(request),
@@ -1181,6 +1377,26 @@ struct BlockingTaskOwner {
     tasks: Mutex<Vec<::tokio::task::JoinHandle<()>>>,
 }
 
+struct OwnedBlockingTasks<'a> {
+    owner: &'a BlockingTaskOwner,
+    tasks: Option<Vec<::tokio::task::JoinHandle<()>>>,
+}
+
+impl Drop for OwnedBlockingTasks<'_> {
+    fn drop(&mut self) {
+        let Some(tasks) = self.tasks.take() else {
+            return;
+        };
+        if tasks.is_empty() {
+            return;
+        }
+        match self.owner.tasks.lock() {
+            Ok(mut owned) => owned.extend(tasks),
+            Err(poisoned) => poisoned.into_inner().extend(tasks),
+        }
+    }
+}
+
 impl BlockingTaskOwner {
     fn new() -> Self {
         Self {
@@ -1188,49 +1404,97 @@ impl BlockingTaskOwner {
         }
     }
 
-    fn track(
-        &self,
-        task: ::tokio::task::JoinHandle<()>,
-    ) -> Result<(), (Error, ::tokio::task::JoinHandle<()>)> {
+    fn track(&self, task: ::tokio::task::JoinHandle<()>) -> Result<(), Error> {
         match self.tasks.lock() {
             Ok(mut tasks) => {
                 tasks.push(task);
                 Ok(())
             }
-            Err(_poison) => Err((
-                master_err!(Lifecycle, "blocking task registry is poisoned"),
-                task,
-            )),
+            Err(poisoned) => {
+                poisoned.into_inner().push(task);
+                Err(master_err!(Lifecycle, "blocking task registry is poisoned"))
+            }
+        }
+    }
+
+    fn take(&self) -> (OwnedBlockingTasks<'_>, bool) {
+        match self.tasks.lock() {
+            Ok(mut tasks) => (
+                OwnedBlockingTasks {
+                    owner: self,
+                    tasks: Some(std::mem::take(&mut *tasks)),
+                },
+                false,
+            ),
+            Err(poisoned) => {
+                let mut tasks = poisoned.into_inner();
+                (
+                    OwnedBlockingTasks {
+                        owner: self,
+                        tasks: Some(std::mem::take(&mut *tasks)),
+                    },
+                    true,
+                )
+            }
         }
     }
 
     async fn drain(&self, timeout: Duration) -> Option<Error> {
-        let mut tasks = match self.tasks.lock() {
-            Ok(mut tasks) => std::mem::take(&mut *tasks),
-            Err(_poison) => {
-                return Some(master_err!(Lifecycle, "blocking task registry is poisoned"));
-            }
-        };
-        let drain = async {
-            while let Some(task) = tasks.pop() {
-                if let Err(error) = task.await
-                    && !error.is_cancelled()
-                {
-                    return Some(master_err!(Lifecycle, "master blocking task failed", error,));
+        self.drain_until(Some(timeout)).await
+    }
+
+    async fn drain_all(&self) -> Option<Error> {
+        self.drain_until(None).await
+    }
+
+    async fn drain_until(&self, timeout: Option<Duration>) -> Option<Error> {
+        let (mut tasks, registry_poisoned) = self.take();
+        let mut first_error =
+            registry_poisoned.then(|| master_err!(Lifecycle, "blocking task registry is poisoned"));
+        let deadline = timeout.and_then(|duration| Instant::now().checked_add(duration));
+
+        while let Some(owned) = tasks.tasks.as_mut()
+            && !owned.is_empty()
+        {
+            let task = match owned.last_mut() {
+                Some(task) => task,
+                None => break,
+            };
+            let result = match deadline {
+                Some(deadline) => {
+                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                        for task in owned.iter_mut() {
+                            task.abort();
+                        }
+                        first_error.get_or_insert_with(|| {
+                            master_err!(Lifecycle, "master blocking task drain timed out")
+                        });
+                        return first_error;
+                    };
+                    ::tokio::time::timeout(remaining, task).await.ok()
                 }
+                None => Some(task.await),
+            };
+
+            let Some(result) = result else {
+                for task in owned.iter_mut() {
+                    task.abort();
+                }
+                first_error.get_or_insert_with(|| {
+                    master_err!(Lifecycle, "master blocking task drain timed out")
+                });
+                return first_error;
+            };
+            let _completed_task = owned.pop();
+            if let Err(error) = result
+                && !error.is_cancelled()
+                && first_error.is_none()
+            {
+                first_error = Some(master_err!(Lifecycle, "master blocking task failed", error,));
             }
-            None
-        };
-        if ::tokio::time::timeout(timeout, drain).await.is_err() {
-            for task in tasks {
-                task.abort();
-            }
-            return Some(master_err!(
-                Lifecycle,
-                "master blocking task drain timed out"
-            ));
         }
-        None
+        tasks.tasks = None;
+        first_error
     }
 }
 
@@ -1241,7 +1505,7 @@ struct SecurityState {
     trusted_peers: Mutex<Vec<Vec<u8>>>,
     pairing: Option<PairingCode>,
     enforce_trust: bool,
-    blocking_tasks: Arc<BlockingTaskOwner>,
+    task_owner: MasterTaskOwner,
 }
 
 impl SecurityState {
@@ -1260,7 +1524,7 @@ impl SecurityState {
             trusted_peers: Mutex::new(Vec::new()),
             pairing: None,
             enforce_trust: false,
-            blocking_tasks: Arc::new(BlockingTaskOwner::new()),
+            task_owner: MasterTaskOwner::new(),
         })
     }
 
@@ -1274,7 +1538,7 @@ impl SecurityState {
             trusted_peers: Mutex::new(Vec::new()),
             pairing: None,
             enforce_trust: false,
-            blocking_tasks: Arc::new(BlockingTaskOwner::new()),
+            task_owner: MasterTaskOwner::new(),
         }
     }
 
@@ -1284,6 +1548,7 @@ impl SecurityState {
         alias: String,
         trusted_peers: Vec<Vec<u8>>,
         pairing: Option<PairingCode>,
+        task_owner: MasterTaskOwner,
     ) -> Self {
         Self {
             server_config: ServerConfig::new(identity)
@@ -1293,7 +1558,7 @@ impl SecurityState {
             trusted_peers: Mutex::new(trusted_peers),
             pairing,
             enforce_trust: true,
-            blocking_tasks: Arc::new(BlockingTaskOwner::new()),
+            task_owner,
         }
     }
 
@@ -1333,10 +1598,7 @@ impl SecurityState {
                 let result = key_store.trust_peer(&alias, &static_key);
                 let _send_result = result_sender.send(result);
             });
-            if let Err((error, task)) = self.blocking_tasks.track(task) {
-                task.abort();
-                return Err(error);
-            }
+            self.task_owner.blocking_tasks().track(task)?;
             result_receiver
                 .await
                 .map_err(|error| master_err!(Lifecycle, "master trust task failed", error,))?
@@ -1355,7 +1617,11 @@ impl SecurityState {
     }
 
     async fn drain_blocking_tasks(&self, timeout: Duration) -> Option<Error> {
-        self.blocking_tasks.drain(timeout).await
+        let error = self.task_owner.blocking_tasks.drain(timeout).await;
+        if error.is_some() {
+            let _cleanup_error = self.task_owner.blocking_tasks.drain_all().await;
+        }
+        error
     }
 
     fn pairing_response(&self, request_id: RequestId, peer: &PeerIdentity) -> Frame {
@@ -1489,6 +1755,18 @@ mod tests {
         let final_handshake = handshake.receive(&handshake_response).unwrap().unwrap();
         transport.send(final_handshake.into()).await.unwrap();
         (transport, handshake.finish().unwrap(), JsonCodec::default())
+    }
+
+    fn test_peer_identity() -> PeerIdentity {
+        let mut client_handshake =
+            ClientHandshake::new(ClientConfig::development().unwrap()).unwrap();
+        let mut server_handshake =
+            ServerHandshake::new(ServerConfig::development().unwrap()).unwrap();
+        let first = client_handshake.start().unwrap();
+        let second = server_handshake.receive(&first).unwrap().unwrap();
+        let third = client_handshake.receive(&second).unwrap().unwrap();
+        assert!(server_handshake.receive(&third).unwrap().is_none());
+        client_handshake.finish().unwrap().peer_identity().clone()
     }
 
     async fn roundtrip(
@@ -1663,8 +1941,14 @@ mod tests {
             std::env::temp_dir().join(format!("tau-master-security-{}", id_base::Id::new_v4()));
         let key_store: Arc<dyn KeyStore> = Arc::new(FileKeyStore::new(&root));
         let identity = ServerConfig::development().unwrap().static_key().clone();
-        let security =
-            SecurityState::persistent(identity, key_store, "master".to_owned(), vec![], None);
+        let security = SecurityState::persistent(
+            identity,
+            key_store,
+            "master".to_owned(),
+            vec![],
+            None,
+            MasterTaskOwner::new(),
+        );
 
         assert_eq!(
             security.require_trusted(&peer).unwrap_err().kind(),
@@ -1681,6 +1965,7 @@ mod tests {
         struct DelayedKeyStore {
             identity: NoiseKeyPair,
             delay: Duration,
+            completed: Arc<AtomicBool>,
         }
 
         impl KeyStore for DelayedKeyStore {
@@ -1710,6 +1995,7 @@ mod tests {
 
             fn load_trusted_peers(&self, _: &str) -> Result<Vec<Vec<u8>>, key_store::Error> {
                 std::thread::sleep(self.delay);
+                self.completed.store(true, Ordering::SeqCst);
                 Ok(Vec::new())
             }
 
@@ -1727,19 +2013,25 @@ mod tests {
         let store = Arc::new(DelayedKeyStore {
             identity,
             delay: Duration::from_millis(100),
+            completed: Arc::new(AtomicBool::new(false)),
         });
+        let store_for_endpoint: Arc<dyn KeyStore> = store.clone();
+        let task_owner = MasterTaskOwner::new();
         let mut endpoint = Box::pin(MasterEndpoint::with_key_store_async(
             service,
             Arc::new(provider),
-            store,
+            store_for_endpoint,
             "master",
             None,
+            &task_owner,
         ));
         ::tokio::select! {
             _result = &mut endpoint => panic!("key-store load unexpectedly completed early"),
             _ = ::tokio::time::sleep(Duration::from_millis(20)) => {}
         }
-        endpoint.await.unwrap();
+        drop(endpoint);
+        task_owner.drain(Duration::from_secs(1)).await.unwrap();
+        assert!(store.completed.load(Ordering::SeqCst));
     }
 
     #[test]
@@ -2002,6 +2294,90 @@ mod tests {
     }
 
     #[::tokio::test]
+    async fn invalid_model_input_is_rejected_before_durable_append() {
+        let session_id = SessionId::new();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let verification_service = service.clone();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let provider = RecordingProvider {
+            calls: Arc::clone(&calls),
+            result: ProviderResult::Success("must not be returned".to_owned()),
+        };
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let server_task = ::tokio::spawn(endpoint.serve_once(server));
+        let (mut transport, mut channel, codec) = connect_test_client(address).await;
+        let empty_request_id = RequestId::new();
+        let response = roundtrip(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &append_frame(empty_request_id, session_id, ""),
+        )
+        .await;
+        let Message::Error {
+            request_id: response_id,
+            error,
+        } = response.message
+        else {
+            panic!("expected invalid model error");
+        };
+        assert_eq!(response_id, Some(empty_request_id.into_uuid()));
+        assert_eq!(error.code, WireErrorCode::Internal);
+        assert_eq!(error.message, "model request failed");
+
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(
+            verification_service.events(session_id).await.unwrap().len(),
+            1
+        );
+        transport.close().await.unwrap();
+        server_task.await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn oversized_model_input_is_rejected_before_durable_append() {
+        let session_id = SessionId::new();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let verification_service = service.clone();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let provider = RecordingProvider {
+            calls: Arc::clone(&calls),
+            result: ProviderResult::Success("must not be returned".to_owned()),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let peer = test_peer_identity();
+        let request_id = RequestId::new();
+        let error = endpoint
+            .handle_command(
+                Command::AppendMessage {
+                    request_id: request_id.into_uuid(),
+                    session_id: session_id.into_uuid(),
+                    content: "x".repeat(64 * 1024 + 1),
+                },
+                &peer,
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::Model);
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(
+            verification_service.events(session_id).await.unwrap().len(),
+            1
+        );
+    }
+
+    #[::tokio::test]
     async fn same_request_replay_reuses_event_but_recompletes_model() {
         let session_id = SessionId::new();
         let service = open_master("sqlite::memory:").await.unwrap();
@@ -2180,6 +2556,71 @@ mod tests {
             task_completed.store(true, Ordering::SeqCst);
         });
         owner.track(task).unwrap();
+        assert!(owner.drain(Duration::from_secs(1)).await.is_none());
+        assert!(completed.load(Ordering::SeqCst));
+    }
+
+    #[::tokio::test]
+    async fn blocking_task_drain_reports_first_failure_and_joins_remaining_tasks() {
+        let owner = BlockingTaskOwner::new();
+        let completed = Arc::new(AtomicBool::new(false));
+        let task_completed = Arc::clone(&completed);
+        let completing = ::tokio::task::spawn_blocking(move || {
+            task_completed.store(true, Ordering::SeqCst);
+        });
+        let panicking = ::tokio::task::spawn_blocking(|| {
+            panic!("blocking task failure fixture");
+        });
+        owner.track(completing).unwrap();
+        owner.track(panicking).unwrap();
+
+        let error = owner
+            .drain(Duration::from_secs(1))
+            .await
+            .expect("panicking blocking task should be reported");
+        assert_eq!(error.kind(), ErrorKind::Lifecycle);
+        assert!(completed.load(Ordering::SeqCst));
+        assert!(owner.drain(Duration::from_secs(1)).await.is_none());
+    }
+
+    #[::tokio::test]
+    async fn poisoned_blocking_registry_retains_task_for_drain() {
+        let owner = Arc::new(BlockingTaskOwner::new());
+        let poisoned_owner = Arc::clone(&owner);
+        let _panic = std::thread::spawn(move || {
+            let _guard = poisoned_owner.tasks.lock().unwrap();
+            panic!("poison blocking task registry fixture");
+        })
+        .join();
+        let completed = Arc::new(AtomicBool::new(false));
+        let task_completed = Arc::clone(&completed);
+        let task = ::tokio::task::spawn_blocking(move || {
+            task_completed.store(true, Ordering::SeqCst);
+        });
+
+        let error = owner.track(task).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Lifecycle);
+        assert!(owner.drain(Duration::from_secs(1)).await.is_some());
+        assert!(completed.load(Ordering::SeqCst));
+    }
+
+    #[::tokio::test]
+    async fn blocking_task_timeout_retains_handles_for_follow_up_drain() {
+        let owner = BlockingTaskOwner::new();
+        let completed = Arc::new(AtomicBool::new(false));
+        let task_completed = Arc::clone(&completed);
+        let task = ::tokio::task::spawn_blocking(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            task_completed.store(true, Ordering::SeqCst);
+        });
+        owner.track(task).unwrap();
+
+        let error = owner
+            .drain(Duration::from_millis(10))
+            .await
+            .expect("short blocking drain should time out");
+        assert_eq!(error.kind(), ErrorKind::Lifecycle);
+        assert!(!completed.load(Ordering::SeqCst));
         assert!(owner.drain(Duration::from_secs(1)).await.is_none());
         assert!(completed.load(Ordering::SeqCst));
     }
