@@ -67,6 +67,27 @@
             ];
           };
 
+          # Nix check derivations run in a network-isolated sandbox and cannot
+          # see a developer's Cargo registry cache. Vendor the locked workspace
+          # dependencies once in the Nix store so hk's per-crate Clippy steps
+          # remain reproducible and offline.
+          cargoVendor = pkgs.rustPlatform.fetchCargoVendor {
+            name = "tau-cargo-vendor";
+            src = ./.;
+            hash = "sha256-tqqmwu1ToYKFLDz2RMc5NgSEGmraiYk7h+N4O4AXMzk=";
+          };
+
+          cargoHome = pkgs.runCommand "tau-cargo-home" { } ''
+            mkdir -p "$out"
+            cat >"$out/config.toml" <<EOF
+            [source.crates-io]
+            replace-with = "vendored-sources"
+
+            [source.vendored-sources]
+            directory = "${cargoVendor}/source-registry-0"
+            EOF
+          '';
+
           # The manual Tau convention checker uses a Nix-provided Python environment so
           # hk-nix and CI never need to install Python packages at hook time.
           conventionPython = pkgs.python3.withPackages (pythonPackages: [
@@ -174,6 +195,8 @@
               package = cargoClippyPackage;
             };
             "cargo-clippy".env.CC = "cc";
+            "cargo-clippy".env.CARGO_HOME = "${cargoHome}";
+            "cargo-clippy".env.CARGO_NET_OFFLINE = "true";
             "cargo-clippy".env.SQLX_OFFLINE = "1";
 
             deadnix.builtin = hk.deadnix.override {
@@ -304,6 +327,21 @@
 
               paths = packages;
             };
+
+          cargoOfflineCheck =
+            pkgs.runCommand "tau-cargo-offline-check"
+              {
+                nativeBuildInputs = [ rustToolchain ];
+                CARGO_HOME = "${cargoHome}";
+                CARGO_NET_OFFLINE = "true";
+              }
+              ''
+                cp -R ${./.} ./src
+                chmod -R +w ./src
+                cd ./src
+                cargo metadata --locked --offline --format-version 1 >/dev/null
+                touch "$out"
+              '';
         in
         {
           # Share this pkgs (with rust-overlay) with hk-nix and other modules.
@@ -388,6 +426,8 @@
 
             full-dev-tools = mkToolEnv "tau-full-dev-tools" fullPackages;
           };
+
+          checks.cargo-offline = cargoOfflineCheck;
         };
     };
 }
