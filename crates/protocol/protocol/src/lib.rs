@@ -575,6 +575,54 @@ mod wire_validation_tests {
     }
 
     #[test]
+    fn client_request_ids_are_validated_at_the_protocol_boundary() {
+        let session_id = Id::new_v4();
+        let resume = ResumeRequest {
+            request_id: Id::nil(),
+            session_id,
+            cursor: Cursor::beginning(),
+        };
+        let frames = [
+            Frame::new(Message::Command(Command::Pair {
+                request_id: Id::nil(),
+                code: "a1".repeat(PAIRING_CODE_LENGTH / 2),
+            })),
+            Frame::new(Message::Command(Command::AppendMessage {
+                request_id: Id::nil(),
+                session_id,
+                content: "hello".into(),
+            })),
+            Frame::new(Message::Command(Command::CreateCheckpoint {
+                request_id: Id::nil(),
+                session_id,
+                label: "checkpoint".into(),
+            })),
+            Frame::new(Message::Command(Command::CompleteSession {
+                request_id: Id::nil(),
+                session_id,
+            })),
+            Frame::new(Message::Command(Command::Resume(resume.clone()))),
+            Frame::new(Message::Resume(resume)),
+        ];
+
+        for frame in frames {
+            assert_eq!(
+                frame.validate().unwrap_err().kind(),
+                ErrorKind::InvalidCorrelation
+            );
+        }
+    }
+
+    #[test]
+    fn valid_pair_request_id_and_code_pass_boundary_validation() {
+        let frame = Frame::new(Message::Command(Command::Pair {
+            request_id: Id::new_v4(),
+            code: "a1".repeat(PAIRING_CODE_LENGTH / 2),
+        }));
+        frame.validate().unwrap();
+    }
+
+    #[test]
     fn chat_response_requires_matching_session_and_bounded_content() {
         let event = WireEvent {
             session_id: Id::from_u128(1),
@@ -777,15 +825,42 @@ impl Frame {
         match &self.message {
             Message::Event(event) => validate_event_timestamp(event),
             Message::ChatResponse(response) => validate_chat_response(response),
-            Message::Command(Command::Pair { code, .. }) => validate_pairing_code(code),
+            Message::Command(command) => validate_command(command),
             Message::Sync(response) => response
                 .events
                 .iter()
                 .try_for_each(validate_event_timestamp),
             Message::Pairing(response) => response.validate_keys(),
-            Message::Command(_) | Message::Resume(_) | Message::Error { .. } => Ok(()),
+            Message::Resume(request) => validate_request_id(request.request_id, "resume request"),
+            Message::Error { .. } => Ok(()),
         }
     }
+}
+
+fn validate_command(command: &Command) -> Result<(), Error> {
+    let request_id = match command {
+        Command::Pair { request_id, .. }
+        | Command::AppendMessage { request_id, .. }
+        | Command::CreateCheckpoint { request_id, .. }
+        | Command::CompleteSession { request_id, .. } => *request_id,
+        Command::Resume(request) => request.request_id,
+    };
+    validate_request_id(request_id, "command")?;
+
+    if let Command::Pair { code, .. } = command {
+        validate_pairing_code(code)?;
+    }
+    Ok(())
+}
+
+fn validate_request_id(request_id: Id, context: &str) -> Result<(), Error> {
+    if request_id == Id::nil() {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            format!("{context} request id is invalid"),
+        ));
+    }
+    Ok(())
 }
 
 fn validate_pairing_code(code: &str) -> Result<(), Error> {
