@@ -314,6 +314,14 @@
               shellHook = ''
                 ${config.hk-nix.shellHook}
 
+                # Keep ordinary Cargo builds in a worktree-local writable
+                # target, separate from hk's Nix-vendored Clippy target.
+                if [ -e .git ]; then
+                  tau_repo_root="$(git rev-parse --show-toplevel)"
+                  export CARGO_TARGET_DIR="''${tau_repo_root}/.local/cargo-target"
+                  unset tau_repo_root
+                fi
+
                 if [ -e .git ] && ! ${./scripts/check-hk-hooks.sh}; then
                   echo "hk-nix: Git hooks missing or stale, installing repository hooks" >&2
                   ${./scripts/install-hk-hooks.sh}
