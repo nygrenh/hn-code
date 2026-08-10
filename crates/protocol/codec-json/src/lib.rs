@@ -109,6 +109,37 @@ impl JsonCodec {
         Ok(bytes)
     }
 
+    /// Encodes one validated protocol frame at the JSON resource boundary.
+    ///
+    /// Unlike [`JsonCodec::encode`], this method validates protocol semantics
+    /// and rejects every oversized text resource before the frame leaves the
+    /// owning endpoint. Generic `encode` remains available as a trusted format
+    /// adapter for non-protocol values.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::TextResourceTooLarge`] for a string or object key
+    /// exceeding [`protocol::MAX_TEXT_RESOURCE_BYTES`],
+    /// [`ErrorKind::FrameTooLarge`] when the encoded frame exceeds the
+    /// configured limit, [`ErrorKind::InvalidFrame`] when protocol validation
+    /// fails, or [`ErrorKind::InvalidJson`] when JSON serialization fails. The
+    /// codec has no mutable state and remains usable after an error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for oversized resources, invalid frames, or
+    /// serialization failures.
+    pub fn encode_frame(&self, frame: &protocol::Frame) -> Result<Vec<u8>, Error> {
+        let bytes = serde_json::to_vec(frame).map_err(json_error)?;
+        self.check_size(bytes.len())?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(json_error)?;
+        validate_text_resources(&value)?;
+        frame.validate().map_err(|error| {
+            codec_json_err!(InvalidFrame, "JSON frame failed protocol validation", error,)
+        })?;
+        Ok(bytes)
+    }
+
     /// Decodes bounded JSON bytes into a trusted Serde value.
     ///
     /// This is a trusted format adapter and performs no protocol-version or
@@ -662,6 +693,18 @@ mod tests {
             codec.decode_frame(&codec.encode(&valid).unwrap()).unwrap(),
             valid
         );
+    }
+
+    #[test]
+    fn outbound_frame_encoding_rejects_oversized_text_resources() {
+        let frame = Frame::new(Message::Command(Command::AppendMessage {
+            request_id: Id::new_v4(),
+            session_id: Id::new_v4(),
+            content: "x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
+        }));
+
+        let error = JsonCodec::default().encode_frame(&frame).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TextResourceTooLarge);
     }
 
     #[test]

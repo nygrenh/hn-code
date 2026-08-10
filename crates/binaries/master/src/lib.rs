@@ -1101,7 +1101,7 @@ where
                     error,
                 )
             })?;
-            let (response, close_after_response) =
+            let (response, mut close_after_response, request_id) =
                 match decode_incoming_frame(&self.codec, &plaintext) {
                     Ok(IncomingFrame::Request(frame)) => {
                         let frame = *frame;
@@ -1110,14 +1110,17 @@ where
                             response = self.handle(frame, channel.peer_identity()) => response,
                             _ = shutdown.changed() => break,
                         };
-                        let response = match response {
-                            Ok(response) => response,
-                            Err(error) => Frame::new(Message::Error {
-                                request_id,
-                                error: wire_error(&error),
-                            }),
+                        let (response, close_after_response) = match response {
+                            Ok(response) => (response, false),
+                            Err(error) => (
+                                Frame::new(Message::Error {
+                                    request_id,
+                                    error: wire_error(&error),
+                                }),
+                                error.kind() == ErrorKind::Resource,
+                            ),
                         };
-                        (response, false)
+                        (response, close_after_response, request_id)
                     }
                     Ok(IncomingFrame::TextResourceLimit(error)) => (
                         Frame::new(Message::Error {
@@ -1125,13 +1128,24 @@ where
                             error,
                         }),
                         true,
+                        None,
                     ),
                     Err(error) => return Err(error),
                 };
-            let plaintext = self
-                .codec
-                .encode(&response)
-                .map_err(|error| master_err!(Codec, "master failed to encode response", error,))?;
+            let plaintext = match encode_outbound_frame(&self.codec, &response) {
+                Ok(plaintext) => plaintext,
+                Err(error) if error.kind() == ErrorKind::Resource => {
+                    close_after_response = true;
+                    let error_response = Frame::new(Message::Error {
+                        request_id,
+                        error: wire_error(&error),
+                    });
+                    encode_outbound_frame(&self.codec, &error_response).map_err(|error| {
+                        master_err!(Codec, "master failed to encode resource error", error,)
+                    })?
+                }
+                Err(error) => return Err(error),
+            };
             let bytes = channel.encrypt(&plaintext).map_err(|error| {
                 master_err!(SecureChannel, "master failed to encrypt response", error,)
             })?;
@@ -1339,29 +1353,16 @@ where
                 candidate_events,
                 page.has_more(),
             );
-            match self.codec.encode(&candidate) {
+            match encode_outbound_frame(&self.codec, &candidate) {
                 Ok(_) => events.push(wire_event),
-                Err(error) if error.kind() == codec_json::ErrorKind::FrameTooLarge => {
+                Err(error) if error.kind() == ErrorKind::Resource => {
                     let single_event = resume_frame(
                         request.session_id,
                         request.cursor,
                         vec![wire_event],
                         page.has_more(),
                     );
-                    if let Err(single_event_error) = self.codec.encode(&single_event) {
-                        if single_event_error.kind() == codec_json::ErrorKind::FrameTooLarge {
-                            return Err(master_err!(
-                                Resource,
-                                "one master event exceeds the resume frame limit",
-                                single_event_error,
-                            ));
-                        }
-                        return Err(master_err!(
-                            Codec,
-                            "master could not preflight a resume event",
-                            single_event_error,
-                        ));
-                    }
+                    encode_outbound_frame(&self.codec, &single_event)?;
                     break;
                 }
                 Err(error) => {
@@ -1376,9 +1377,7 @@ where
 
         let complete = events.len() == page.events().len() && !page.has_more();
         let response = resume_frame(request.session_id, request.cursor, events, complete);
-        self.codec.encode(&response).map_err(|error| {
-            master_err!(Codec, "master could not preflight a resume response", error,)
-        })?;
+        encode_outbound_frame(&self.codec, &response)?;
         Ok(response)
     }
 }
@@ -1406,6 +1405,28 @@ fn resume_frame(
         },
         complete,
     }))
+}
+
+fn encode_outbound_frame(codec: &JsonCodec, frame: &Frame) -> Result<Vec<u8>, Error> {
+    let bytes = codec
+        .encode_frame(frame)
+        .map_err(|error| match error.kind() {
+            codec_json::ErrorKind::FrameTooLarge | codec_json::ErrorKind::TextResourceTooLarge => {
+                master_err!(
+                    Resource,
+                    "outbound protocol resource exceeds its limit",
+                    error,
+                )
+            }
+            _ => master_err!(Codec, "master could not encode an outbound frame", error,),
+        })?;
+    if bytes.len() > secure_channel::MAX_PLAINTEXT_SIZE {
+        return Err(master_err!(
+            Resource,
+            "outbound protocol frame exceeds the secure-channel limit",
+        ));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -1489,7 +1510,7 @@ fn wire_error(error: &Error) -> WireError {
         ErrorKind::Model => WireError::new(WireErrorCode::Internal, "model request failed"),
         ErrorKind::Resource => WireError::new(
             WireErrorCode::ResourceLimit,
-            "resume event exceeds the frame limit",
+            "outbound protocol resource exceeds its limit",
         ),
         ErrorKind::Service => service_wire_error(error),
         ErrorKind::Transport
@@ -2590,6 +2611,44 @@ mod tests {
     }
 
     #[::tokio::test]
+    async fn resume_rejects_an_event_that_exceeds_the_text_resource_limit() {
+        let session_id = SessionId::new();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        service
+            .append_message(
+                session_id,
+                Timestamp::now_utc(),
+                "x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
+            )
+            .await
+            .unwrap();
+        let provider = RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let error = endpoint
+            .handle_resume(ResumeRequest {
+                request_id: RequestId::new().into_uuid(),
+                session_id: session_id.into_uuid(),
+                cursor: Cursor::beginning(),
+            })
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::Resource);
+        assert_eq!(wire_error(&error).code, WireErrorCode::ResourceLimit);
+        assert_eq!(
+            wire_error(&error).message,
+            "outbound protocol resource exceeds its limit"
+        );
+    }
+
+    #[::tokio::test]
     async fn persistent_key_store_load_runs_off_executor_workers() {
         #[derive(Clone)]
         struct DelayedKeyStore {
@@ -3048,6 +3107,32 @@ mod tests {
         };
         assert_eq!(error.code, WireErrorCode::ResourceLimit);
         assert_eq!(error.message, "text resource exceeds protocol limit");
+    }
+
+    #[test]
+    fn outbound_resource_failures_map_to_a_stable_wire_error() {
+        let codec = JsonCodec::default();
+        let oversized_text = Frame::new(Message::Error {
+            request_id: None,
+            error: WireError::new(
+                WireErrorCode::Internal,
+                "x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
+            ),
+        });
+        let error = encode_outbound_frame(&codec, &oversized_text).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Resource);
+        assert_eq!(wire_error(&error).code, WireErrorCode::ResourceLimit);
+
+        let oversized_plaintext = Frame::new(Message::Error {
+            request_id: None,
+            error: WireError::new(
+                WireErrorCode::Internal,
+                "x".repeat(secure_channel::MAX_PLAINTEXT_SIZE),
+            ),
+        });
+        let error = encode_outbound_frame(&codec, &oversized_plaintext).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Resource);
+        assert_eq!(wire_error(&error).code, WireErrorCode::ResourceLimit);
     }
 
     #[::tokio::test]
