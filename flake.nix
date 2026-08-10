@@ -282,14 +282,15 @@
               # SQLx compile-time query macros use checked-in metadata.
               SQLX_OFFLINE = "1";
 
-              # Regenerate hk config, then reinstall Git hooks if missing (hk-nix only
-              # reinstalls when hk.pkl itself is stale).
+              # Regenerate hk config, then repair/install the local Git hooks if
+              # missing or stale. hk 1.51 emits a bypass guard, so the tracked
+              # adapter restores unconditional commands after hk-nix runs.
               shellHook = ''
                 ${config.hk-nix.shellHook}
 
-                if [ -e .git ] && [ -z "$(git config --get hook.hk-pre-commit.command)" ]; then
-                  echo "hk-nix: Git hooks not installed, running hk install" >&2
-                  hk install
+                if [ -e .git ] && ! ${./scripts/check-hk-hooks.sh}; then
+                  echo "hk-nix: Git hooks missing or stale, installing repository hooks" >&2
+                  ${./scripts/install-hk-hooks.sh}
                 fi
               '';
             };

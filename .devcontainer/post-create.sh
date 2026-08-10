@@ -48,6 +48,6 @@ add_line "$HOME/.zshrc" 'eval "$(direnv hook zsh)"'
 
 direnv allow .
 
-# Populate the dev shell (and generate hk.pkl) once up front, then install
-# the Git hooks.
-nix develop --command hk install
+# Populate the dev shell (and generate hk.pkl) once up front, then install and
+# validate the repository-owned Git hook commands.
+nix develop --command ./scripts/install-hk-hooks.sh
