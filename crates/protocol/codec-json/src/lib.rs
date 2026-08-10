@@ -9,7 +9,7 @@
 #![forbid(unsafe_code)]
 
 use json_base::serde_json;
-use serde_base::serde::{Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 
 pub const DEFAULT_MAX_FRAME_SIZE: usize = 1024 * 1024;
 const DELIMITED_PREFIX_BYTES: usize = 4;

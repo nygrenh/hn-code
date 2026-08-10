@@ -65,7 +65,3 @@ where
 pub fn report_error(error: &(dyn Error + Send + Sync + 'static)) {
     eprintln!("tau: {error}");
 }
-
-pub mod prelude;
-
-pub mod re_exports;

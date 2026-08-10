@@ -2,6 +2,8 @@ use crate::prelude::*;
 use id_base::{EventId, Id, SessionId};
 use time_base::Timestamp;
 
+fn assert_send_sync<T: Send + Sync>() {}
+
 fn timestamp() -> Timestamp {
     Timestamp::from_unix_timestamp(1).unwrap()
 }
@@ -27,6 +29,25 @@ fn appends_and_validates_hash_chain() {
     assert_eq!(second.sequence(), 2);
     assert_eq!(second.previous_hash(), Some(first.hash()));
     log.validate().unwrap();
+}
+
+#[test]
+fn event_hash_round_trips_at_the_domain_boundary() {
+    let bytes = [7; 32];
+    let hash = EventHash::from(bytes);
+
+    assert_eq!(hash.as_bytes(), &bytes);
+    assert_eq!(<EventHash as AsRef<[u8; 32]>>::as_ref(&hash), &bytes);
+    assert_eq!(<[u8; 32]>::from(hash), bytes);
+    assert_eq!(EventHash::ZERO.as_bytes(), &[0; 32]);
+    assert_send_sync::<EventHash>();
+}
+
+#[test]
+fn event_hash_rejects_non_32_byte_boundaries() {
+    let error = EventHash::from_bytes(&[0; 31]).unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::InvalidEvent);
 }
 
 #[test]

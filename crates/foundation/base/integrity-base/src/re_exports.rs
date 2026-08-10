@@ -1,1 +1,1 @@
-pub use crate::{Digest, EventHash};
+pub use crate::Digest;

@@ -4,6 +4,13 @@ use id_base::{EventId, SessionId};
 use time_base::Timestamp;
 
 #[test]
+fn event_hash_reexport_preserves_the_event_log_owner() {
+    fn accepts_event_log_hash(_: event_log::EventHash) {}
+
+    accepts_event_log_hash(crate::re_exports::EventHash::ZERO);
+}
+
+#[test]
 fn validates_events_and_updates_projection() {
     let session_id = SessionId::new();
     let mut source = EventLog::new(session_id);

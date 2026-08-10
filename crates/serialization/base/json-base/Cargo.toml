@@ -11,5 +11,4 @@ path = "src/lib.rs"
 
 [dependencies]
 base = { workspace = true }
-serde-base = { workspace = true }
 serde_json = { workspace = true }

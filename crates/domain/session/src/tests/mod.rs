@@ -3,6 +3,13 @@ use event_log::{EventLog, EventPayload, LogEvent};
 use id_base::{EventId, ProjectId, SessionId};
 use time_base::Timestamp;
 
+#[test]
+fn event_hash_reexport_preserves_the_event_log_owner() {
+    fn accepts_event_log_hash(_: event_log::EventHash) {}
+
+    accepts_event_log_hash(crate::re_exports::EventHash::ZERO);
+}
+
 fn timestamp(seconds: i64) -> Timestamp {
     Timestamp::from_unix_timestamp(seconds).unwrap()
 }

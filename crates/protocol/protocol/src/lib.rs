@@ -11,7 +11,7 @@
 use id_base::{CommandIdentity, Id};
 use integrity_base::sha2::{Digest as Sha2Digest, Sha256};
 use json_base::serde_json;
-use serde_base::serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
 pub const PROTOCOL_VERSION: u16 = 1;
@@ -33,10 +33,8 @@ pub const MAX_CHAT_RESPONSE_CONTENT_BYTES: usize = 256 * 1024;
 /// These values are protocol vocabulary, not a serialization of any Tau
 /// crate's internal `ErrorKind`. Adding a variant is a protocol change and
 /// must preserve the existing snake-case spellings.
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde", rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", rename_all = "snake_case")]
 pub enum WireErrorCode {
     InvalidRequest,
     Unauthorized,
@@ -55,10 +53,8 @@ pub enum WireErrorCode {
 /// The message is intended for a remote human and must not contain secrets,
 /// internal error-kind names, or source diagnostics. Callers translate their
 /// local errors to this DTO before constructing a protocol response.
-#[derive(
-    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
 pub struct WireError {
     pub code: WireErrorCode,
     pub message: String,
@@ -117,10 +113,8 @@ error_base::define_error!(
     }
 );
 
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
 pub struct WireTimestamp {
     pub seconds: i64,
     pub nanoseconds: u32,
@@ -141,10 +135,8 @@ impl WireTimestamp {
     }
 }
 
-#[derive(
-    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
 pub struct WireEvent {
     pub session_id: Id,
     pub sequence: u64,
@@ -172,10 +164,8 @@ pub enum WireEventPayload {
     },
 }
 
-#[derive(
-    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde", tag = "type", content = "data")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", tag = "type", content = "data")]
 enum KnownWireEventPayload {
     SessionStarted,
     Message { content: String },
@@ -200,10 +190,10 @@ impl Serialize for WireEventPayload {
             .serialize(serializer),
             Self::SessionCompleted => KnownWireEventPayload::SessionCompleted.serialize(serializer),
             Self::Unknown { event_type, data } => {
-                use serde_base::serde::ser::SerializeStruct;
+                use serde::ser::SerializeStruct;
 
                 let raw_data = serde_json::value::RawValue::from_string(data.clone())
-                    .map_err(serde_base::serde::ser::Error::custom)?;
+                    .map_err(serde::ser::Error::custom)?;
                 let mut payload = serializer.serialize_struct("WireEventPayload", 2)?;
                 payload.serialize_field("type", event_type)?;
                 payload.serialize_field("data", &raw_data)?;
@@ -213,8 +203,8 @@ impl Serialize for WireEventPayload {
     }
 }
 
-#[derive(serde_base::serde::Deserialize)]
-#[serde(crate = "serde_base::serde")]
+#[derive(serde::Deserialize)]
+#[serde(crate = "serde")]
 struct RawWireEventPayload {
     #[serde(rename = "type")]
     event_type: String,
@@ -234,38 +224,28 @@ impl<'de> Deserialize<'de> for WireEventPayload {
                 let data = payload.data;
                 match event_type.as_str() {
                     "SessionStarted" => {
-                        reject_unit_payload(
-                            data,
-                            "SessionStarted",
-                            serde_base::serde::de::Error::custom,
-                        )?;
+                        reject_unit_payload(data, "SessionStarted", serde::de::Error::custom)?;
                         Ok(Self::SessionStarted)
                     }
                     "Message" => Ok(Self::Message {
                         content: decode_payload_string(
                             data.map(|data| data.get().to_owned()),
                             "Message",
-                            serde_base::serde::de::Error::custom,
+                            serde::de::Error::custom,
                         )?,
                     }),
                     "Checkpoint" => Ok(Self::Checkpoint {
                         label: decode_payload_string(
                             data.map(|data| data.get().to_owned()),
                             "Checkpoint",
-                            serde_base::serde::de::Error::custom,
+                            serde::de::Error::custom,
                         )?,
                     }),
                     "SessionCompleted" => {
-                        reject_unit_payload(
-                            data,
-                            "SessionCompleted",
-                            serde_base::serde::de::Error::custom,
-                        )?;
+                        reject_unit_payload(data, "SessionCompleted", serde::de::Error::custom)?;
                         Ok(Self::SessionCompleted)
                     }
-                    _ => Err(serde_base::serde::de::Error::custom(
-                        "unknown known event payload type",
-                    )),
+                    _ => Err(serde::de::Error::custom("unknown known event payload type")),
                 }
             }
             _ => Ok(Self::Unknown {
@@ -311,22 +291,20 @@ fn decode_payload_string<E>(
     }
 }
 
-#[derive(serde_base::serde::Deserialize)]
-#[serde(crate = "serde_base::serde")]
+#[derive(serde::Deserialize)]
+#[serde(crate = "serde")]
 struct MessagePayload {
     content: String,
 }
 
-#[derive(serde_base::serde::Deserialize)]
-#[serde(crate = "serde_base::serde")]
+#[derive(serde::Deserialize)]
+#[serde(crate = "serde")]
 struct CheckpointPayload {
     label: String,
 }
 
-#[derive(
-    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
 pub enum Command {
     Pair {
         request_id: Id,
@@ -683,20 +661,16 @@ fn put_identity_string(output: &mut Vec<u8>, value: impl AsRef<[u8]>) {
     output.extend_from_slice(value);
 }
 
-#[derive(
-    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
 pub struct ResumeRequest {
     pub request_id: Id,
     pub session_id: Id,
     pub cursor: Cursor,
 }
 
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
 pub struct Cursor {
     pub next_sequence: u64,
     pub last_hash: Option<[u8; 32]>,
@@ -711,10 +685,8 @@ impl Cursor {
     }
 }
 
-#[derive(
-    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
 pub struct SyncResponse {
     pub session_id: Id,
     pub events: Vec<WireEvent>,
@@ -722,10 +694,8 @@ pub struct SyncResponse {
     pub complete: bool,
 }
 
-#[derive(
-    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
 pub struct PairingResponse {
     pub request_id: Id,
     pub device_static_key: Vec<u8>,
@@ -745,8 +715,8 @@ impl PairingResponse {
 }
 
 /// Correlated, response-only model output returned after a user event commits.
-#[derive(Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(crate = "serde")]
 pub struct ChatResponse {
     pub request_id: Id,
     pub session_id: Id,
@@ -754,8 +724,8 @@ pub struct ChatResponse {
     pub content: String,
 }
 
-#[derive(serde_base::serde::Deserialize)]
-#[serde(crate = "serde_base::serde")]
+#[derive(serde::Deserialize)]
+#[serde(crate = "serde")]
 struct RawChatResponse {
     request_id: Id,
     session_id: Id,
@@ -770,7 +740,7 @@ impl<'de> Deserialize<'de> for ChatResponse {
     {
         let response = RawChatResponse::deserialize(deserializer)?;
         validate_chat_response_content(&response.content)
-            .map_err(|error| serde_base::serde::de::Error::custom(error.message()))?;
+            .map_err(|error| serde::de::Error::custom(error.message()))?;
         Ok(Self {
             request_id: response.request_id,
             session_id: response.session_id,
@@ -780,10 +750,8 @@ impl<'de> Deserialize<'de> for ChatResponse {
     }
 }
 
-#[derive(
-    Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize, serde_base::serde::Deserialize,
-)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
 pub enum Message {
     Command(Command),
     Pairing(PairingResponse),
@@ -804,8 +772,8 @@ pub enum Message {
 /// semantic validation. Untrusted input must be passed through the owning
 /// codec, such as `tau_codec_json::JsonCodec::decode_frame`, which also calls
 /// [`Frame::validate`].
-#[derive(Clone, Debug, Eq, PartialEq, serde_base::serde::Serialize)]
-#[serde(crate = "serde_base::serde")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(crate = "serde")]
 pub struct Frame {
     pub version: u16,
     pub message: Message,
@@ -940,8 +908,8 @@ fn validate_chat_response_content(content: &str) -> Result<(), Error> {
     Ok(())
 }
 
-#[derive(serde_base::serde::Deserialize)]
-#[serde(crate = "serde_base::serde")]
+#[derive(serde::Deserialize)]
+#[serde(crate = "serde")]
 struct RawFrame {
     version: u16,
     message: Message,
@@ -954,7 +922,7 @@ impl<'de> Deserialize<'de> for Frame {
     {
         let frame = RawFrame::deserialize(deserializer)?;
         if frame.version != PROTOCOL_VERSION {
-            return Err(serde_base::serde::de::Error::custom(format!(
+            return Err(serde::de::Error::custom(format!(
                 "unsupported protocol version {}",
                 frame.version
             )));
