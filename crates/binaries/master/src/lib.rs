@@ -25,6 +25,7 @@ use exec_local::LocalExecutor;
 use id_base::{ProjectId, RequestId, SessionId};
 use key_store::{FileKeyStore, KeyStore, OsKeyStore};
 use master_services::MasterService;
+use observe_base::tracing::{debug, error, info, warn};
 use protocol::{
     Command, CommandEventResponse, Cursor, ExecutionResponse, Frame, Message, PairingResponse,
     ResumeRequest, SyncResponse, WireError, WireErrorCode,
@@ -396,6 +397,7 @@ where
         .ok()
         .map(|code| PairingCode::new(code, Duration::from_secs(10 * 60)))
         .transpose()?;
+    let pairing_active = pairing.is_some();
     let task_owner = MasterTaskOwner::new();
     let endpoint = match MasterEndpoint::with_key_store_async(
         service,
@@ -423,7 +425,17 @@ where
     let server = ServerTransport::bind(address)
         .await
         .map_err(|error| master_err!(Startup, "failed to bind the master transport", error,))?;
-    endpoint.serve_with_shutdown(server, shutdown).await
+    info!(
+        address,
+        pairing_enabled = pairing_active,
+        "master listening"
+    );
+    let result = endpoint.serve_with_shutdown(server, shutdown).await;
+    match &result {
+        Ok(()) => info!("master shut down cleanly"),
+        Err(error) => error!(error = %error.message(), "master shut down with an error"),
+    }
+    result
 }
 
 fn configure_local_execution_from_env<R>(
@@ -477,29 +489,33 @@ fn configure_local_execution_from_env<R>(
 
 async fn wait_for_shutdown_signal() -> Result<(), Error> {
     #[cfg(unix)]
-    {
+    let result = {
         let mut terminate = ::tokio::signal::unix::signal(
             ::tokio::signal::unix::SignalKind::terminate(),
         )
         .map_err(|error| master_err!(Startup, "failed to install SIGTERM handler", error,))?;
         ::tokio::select! {
             result = ::tokio::signal::ctrl_c() => result
-                .map_err(|error| master_err!(Startup, "failed to wait for SIGINT", error,)),
+                .map_err(|error| master_err!(Startup, "failed to wait for SIGINT", error,))
+                .map(|()| "SIGINT"),
             signal = terminate.recv() => {
                 if signal.is_some() {
-                    Ok(())
+                    Ok("SIGTERM")
                 } else {
                     Err(master_err!(Startup, "SIGTERM stream ended unexpectedly"))
                 }
             }
         }
-    }
+    };
     #[cfg(not(unix))]
-    {
-        ::tokio::signal::ctrl_c()
-            .await
-            .map_err(|error| master_err!(Startup, "failed to wait for shutdown signal", error,))
+    let result = ::tokio::signal::ctrl_c()
+        .await
+        .map_err(|error| master_err!(Startup, "failed to wait for shutdown signal", error,))
+        .map(|()| "ctrl-c");
+    if let Ok(signal) = result {
+        info!(signal, "master received shutdown signal");
     }
+    result.map(|_signal| ())
 }
 
 pub struct MasterEndpoint<R> {
@@ -1143,6 +1159,7 @@ where
             ::tokio::select! {
                 biased;
                 _ = &mut shutdown => {
+                    info!("master shutdown requested; draining connections");
                     accepting = false;
                 }
                 joined = handler_owner.handlers.join_next(), if !handler_owner.handlers.is_empty() => {
@@ -1161,6 +1178,7 @@ where
                             continue;
                         }
                         Err(error) => {
+                            error!(error = %error.message(), "master failed to accept a client");
                             first_error = Some(master_err!(
                                 Transport,
                                 "master failed to accept a client",
@@ -1181,6 +1199,10 @@ where
                             continue;
                         }
                     };
+                    debug!(
+                        available_permits = permits.available_permits(),
+                        "master accepted a connection"
+                    );
                     let endpoint = self.clone();
                     let handler_shutdown = shutdown_receiver.clone();
                     handler_owner.handlers.spawn(async move {
@@ -1203,6 +1225,10 @@ where
             .or(drain_error)
             .or(blocking_error)
             .map_or(Ok(()), Err);
+        match &result {
+            Ok(()) => info!("master drained all connections"),
+            Err(error) => error!(error = %error.message(), "master drain finished with an error"),
+        }
         handler_owner.disarm();
         result
     }
@@ -1316,6 +1342,10 @@ where
                 error,
             )
         })?;
+        debug!(
+            peer = %peer_fingerprint(channel.peer_identity()),
+            "master established a secure channel"
+        );
 
         loop {
             let bytes = ::tokio::select! {
@@ -1345,13 +1375,20 @@ where
                         };
                         let (response, close_after_response) = match response {
                             Ok(response) => (response, false),
-                            Err(error) => (
-                                Frame::new(Message::Error {
-                                    request_id,
-                                    error: wire_error(&error),
-                                }),
-                                error.kind() == ErrorKind::Resource,
-                            ),
+                            Err(error) => {
+                                warn!(
+                                    kind = ?error.kind(),
+                                    error = %error.message(),
+                                    "master command handling failed"
+                                );
+                                (
+                                    Frame::new(Message::Error {
+                                        request_id,
+                                        error: wire_error(&error),
+                                    }),
+                                    error.kind() == ErrorKind::Resource,
+                                )
+                            }
                         };
                         (response, close_after_response, request_id)
                     }
@@ -1396,6 +1433,10 @@ where
                 break;
             }
         }
+        debug!(
+            peer = %peer_fingerprint(channel.peer_identity()),
+            "master closing a client connection"
+        );
         ::tokio::select! {
             result = connection.close_until(operation_deadline(self.config.io_timeout())) => result
                 .map_err(|error| master_err!(Transport, "master failed to close a client", error,)),
@@ -1640,6 +1681,13 @@ where
                         "execution workspace is not available"
                     ));
                 }
+                info!(
+                    session = %session_id,
+                    workspace = %workspace,
+                    revision = %revision,
+                    program = %program,
+                    "execution requested"
+                );
                 // This lock covers recovery, execution, and commit so live
                 // duplicates cannot start a second process. Durable storage is
                 // the authority across restarts.
@@ -1765,6 +1813,11 @@ where
                         return Err(master_err!(Service, "local execution failed", error,));
                     }
                 };
+                info!(
+                    session = %session_id,
+                    status = ?command_result.status(),
+                    "execution completed"
+                );
                 let stdout_artifact = match store_execution_output(
                     &runtime.blobs,
                     command_result.stdout(),
@@ -1854,15 +1907,27 @@ where
             .as_ref()
             .ok_or_else(|| master_err!(Pairing, "master pairing is not enabled"))?;
         if !pairing.reserve(&code)? {
+            warn!(
+                peer = %peer_fingerprint(peer),
+                "pairing rejected: code is invalid or expired"
+            );
             return Err(master_err!(Pairing, "pairing code is invalid or expired"));
         }
         let reservation = PairingReservation::new(pairing);
         match self.security.trust(peer).await {
             Ok(()) => {
                 reservation.commit()?;
+                info!(peer = %peer_fingerprint(peer), "peer paired successfully");
                 Ok(self.security.pairing_response(request_id, peer))
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                warn!(
+                    peer = %peer_fingerprint(peer),
+                    error = %error.message(),
+                    "pairing failed to establish trust"
+                );
+                Err(error)
+            }
         }
     }
 
@@ -2088,6 +2153,18 @@ fn validate_resume_cursor(events: &[event_log::LogEvent], cursor: Cursor) -> Res
 fn operation_deadline(timeout: Duration) -> Instant {
     let now = Instant::now();
     now.checked_add(timeout).unwrap_or(now)
+}
+
+/// Formats a short, log-safe fingerprint of a peer's public Noise static key.
+///
+/// The static key is already disclosed to the peer during the handshake, so
+/// this is not secret; only a prefix is kept to keep log lines short.
+fn peer_fingerprint(peer: &PeerIdentity) -> String {
+    peer.as_bytes()
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {

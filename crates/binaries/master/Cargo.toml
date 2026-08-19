@@ -16,6 +16,7 @@ agent-openai = { workspace = true }
 error-base = { workspace = true }
 codec-json = { workspace = true }
 key-store = { workspace = true }
+observe-base = { workspace = true }
 id-base = { workspace = true }
 event-log = { workspace = true }
 exec = { workspace = true }

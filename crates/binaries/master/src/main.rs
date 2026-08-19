@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 fn main() -> Result<(), master::Error> {
+    process_base::init_tracing(0);
     let runtime = runtime_base::tokio::runtime::Runtime::new().map_err(master::startup_error)?;
     runtime.block_on(async {
         let database_url = std::env::var("TAU_SESSION_DATABASE")
