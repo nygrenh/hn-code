@@ -1,6 +1,6 @@
 //! Postcard codec status for Tau protocol.
 //!
-//! Postcard is intentionally unsupported. Tau protocol version 1 is
+//! Postcard is intentionally unsupported. Tau protocol version 2 is
 //! JSON-defined, and this crate remains a reserved compatibility scaffold
 //! until a codec-neutral wire representation and postcard compatibility
 //! policy are designed. Do not use this crate to encode or decode protocol

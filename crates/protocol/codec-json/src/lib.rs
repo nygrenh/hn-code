@@ -1,4 +1,4 @@
-//! JSON codec for the version-1 Tau wire contract.
+//! JSON codec for the version-2 Tau wire contract.
 //!
 //! JSON is the currently defined and supported protocol representation. The
 //! typed [`JsonCodec`] path enforces the bounded frame size, protocol version,
@@ -486,19 +486,26 @@ mod tests {
     #[test]
     fn rejects_unsupported_versions_during_frame_decoding() {
         let codec = JsonCodec::default();
-        let error = codec
-            .decode_frame(
-                br#"{"version":99,"message":{"Error":{"request_id":null,"error":{"code":"internal","message":"future"}}}}"#,
-            )
-            .unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::UnsupportedVersion);
-        assert!(error.message().contains("99"));
+        for (encoded, version) in [
+            (
+                br#"{"version":1,"message":{"Error":{"request_id":null,"error":{"code":"internal","message":"legacy"}}}}"#.as_slice(),
+                "1",
+            ),
+            (
+                br#"{"version":99,"message":{"Error":{"request_id":null,"error":{"code":"internal","message":"future"}}}}"#.as_slice(),
+                "99",
+            ),
+        ] {
+            let error = codec.decode_frame(encoded).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::UnsupportedVersion);
+            assert!(error.message().contains(version));
+        }
     }
 
     #[test]
     fn preserves_unknown_event_payloads() {
         let codec = JsonCodec::default();
-        let encoded = br#"{"version":1,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":2,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"FutureEvent","data":{"new_field":true,"count":3}}}}}"#;
+        let encoded = br#"{"version":2,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":2,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"FutureEvent","data":{"new_field":true,"count":3}}}}}"#;
         let frame = codec.decode_frame(encoded).unwrap();
         let Message::Event(event) = frame.message else {
             panic!("expected event frame");
@@ -526,7 +533,7 @@ mod tests {
         let encoded = JsonCodec::default().encode(&frame).unwrap();
         assert_eq!(
             encoded,
-            br#"{"version":1,"message":{"Error":{"request_id":null,"error":{"code":"invalid_request","message":"request is invalid"}}}}"#
+            br#"{"version":2,"message":{"Error":{"request_id":null,"error":{"code":"invalid_request","message":"request is invalid"}}}}"#
         );
     }
 
@@ -552,7 +559,7 @@ mod tests {
         }));
         assert_eq!(
             JsonCodec::default().encode(&response).unwrap(),
-            br#"{"version":1,"message":{"ChatResponse":{"request_id":"00000000-0000-0000-0000-000000000002","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000003","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"SessionStarted"}},"content":"model response"}}}"#
+            br#"{"version":2,"message":{"ChatResponse":{"request_id":"00000000-0000-0000-0000-000000000002","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000003","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"SessionStarted"}},"content":"model response"}}}"#
         );
     }
 
@@ -610,7 +617,7 @@ mod tests {
 
     #[test]
     fn untrusted_decode_frame_rejects_semantically_invalid_direct_serde_frame() {
-        let invalid_timestamp = br#"{"version":1,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":1000000000},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}}}}"#;
+        let invalid_timestamp = br#"{"version":2,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":1000000000},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}}}}"#;
         // Direct Serde is intentionally only a trusted format adapter: it
         // accepts the DTO, while the typed untrusted boundary must validate it.
         let serde_error = serde_json::from_slice::<Frame>(invalid_timestamp).unwrap();
@@ -737,7 +744,7 @@ mod tests {
     #[test]
     fn rejects_oversized_object_keys_at_the_json_boundary() {
         let encoded = format!(
-            r#"{{"version":1,"message":{{"Error":{{"request_id":null,"error":{{"code":"invalid_request","message":"request is invalid"}}}}}},"{}":true}}"#,
+            r#"{{"version":2,"message":{{"Error":{{"request_id":null,"error":{{"code":"invalid_request","message":"request is invalid"}}}}}},"{}":true}}"#,
             "x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
         )
         .into_bytes();
