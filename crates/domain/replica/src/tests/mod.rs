@@ -11,6 +11,40 @@ fn event_hash_reexport_preserves_the_event_log_owner() {
 }
 
 #[test]
+fn execution_result_round_trips_through_wire_and_projects() {
+    let session_id = SessionId::new().unwrap();
+    let request_id = id_base::RequestId::new().unwrap();
+    let mut log = event_log::EventLog::new(session_id);
+    log.append(
+        EventId::new().unwrap(),
+        Timestamp::UNIX_EPOCH,
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
+    let event = log
+        .append(
+            EventId::new().unwrap(),
+            Timestamp::UNIX_EPOCH,
+            EventPayload::ExecutionResult(
+                event_log::ExecutionResult::try_new(
+                    request_id,
+                    id_base::CommandIdentity::from_bytes([9; 32]),
+                    event_log::ExecutionOutcome::TimedOut,
+                    Some([3; 32]),
+                    None,
+                    true,
+                    false,
+                )
+                .unwrap(),
+            ),
+        )
+        .unwrap()
+        .clone();
+    let wire = crate::to_wire_event(&event);
+    assert_eq!(crate::from_wire_event(&wire).unwrap(), event);
+}
+
+#[test]
 fn restored_replica_rejects_duplicate_event_identifiers() {
     let session_id = SessionId::new().unwrap();
     let event_id = EventId::new().unwrap();

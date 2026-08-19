@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
+    collections::BTreeMap,
     future::Future,
     pin::Pin,
     sync::Arc,
@@ -13,7 +14,7 @@ use codec_json::JsonCodec;
 use command_args::{Cli, Command as CliCommand, CredentialBackend};
 use id_base::{CommandIdentity, Id, RequestId, SessionId};
 use key_store::{DeviceCredential, FileKeyStore, KeyStore, OsKeyStore};
-use output::Output;
+use output::{ExecutionOutput, Output};
 use pending::PendingStore;
 use protocol::{ChatResponse, Message};
 use replica_sqlite::SqliteReplicaStore;
@@ -314,11 +315,95 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             pending_store.clear(request_id, identity).await?;
             write_client_output(command_name, Some(request_id), &client, "committed", None)?;
         }
+        CliCommand::Execute {
+            workspace,
+            revision,
+            directory,
+            environment,
+            timeout_ms,
+            output_limit,
+            request_id: _,
+            mut argv,
+        } => {
+            if argv.is_empty() {
+                return Err(cli_err!(Startup, "execute requires a program"));
+            }
+            let program = argv.remove(0);
+            let environment = parse_execution_environment(environment)?;
+            let template = protocol::Command::Execute {
+                request_id: Id::nil(),
+                session_id: session_id.into_uuid(),
+                workspace: workspace.clone(),
+                revision: revision.clone(),
+                program: program.clone(),
+                arguments: argv.clone(),
+                directory: directory.clone(),
+                environment: environment.clone(),
+                timeout_ms,
+                output_limit,
+            };
+            let identity = template.identity();
+            let request_id = pending_store.acquire(identity, explicit_request_id).await?;
+            context.request_id = Some(request_id);
+            let frame = protocol::Frame::new(Message::Command(protocol::Command::Execute {
+                request_id: request_id.into_uuid(),
+                session_id: session_id.into_uuid(),
+                workspace,
+                revision,
+                program,
+                arguments: argv,
+                directory,
+                environment,
+                timeout_ms,
+                output_limit,
+            }));
+            send_frame(&mut transport, &mut channel, &codec, &frame).await?;
+            let response = correlated_execution_response(
+                receive_frame(&mut transport, &mut channel, &codec).await?,
+                request_id,
+                session_id,
+            )?;
+            client
+                .apply_command_event(
+                    request_id,
+                    protocol::CommandEventResponse {
+                        request_id: response.request_id,
+                        session_id: response.session_id,
+                        event: response.event.clone(),
+                    },
+                )
+                .await
+                .map_err(|error| {
+                    cli_err!(Protocol, "execution response event is invalid", error,)
+                })?;
+            pending_store.clear(request_id, identity).await?;
+            ExecutionOutput::write(&response)?;
+        }
         CliCommand::Status | CliCommand::CreateSession { .. } => {
             return Err(cli_err!(Startup, "command dispatch is invalid"));
         }
     }
     close_transport(&mut transport).await
+}
+
+fn parse_execution_environment(values: Vec<String>) -> Result<BTreeMap<String, String>, Error> {
+    let mut environment = BTreeMap::new();
+    for value in values {
+        let (key, value) = value
+            .split_once('=')
+            .ok_or_else(|| cli_err!(Startup, "execution environment must use KEY=VALUE"))?;
+        if key.is_empty()
+            || environment
+                .insert(key.to_owned(), value.to_owned())
+                .is_some()
+        {
+            return Err(cli_err!(
+                Startup,
+                "execution environment contains an invalid or duplicate key"
+            ));
+        }
+    }
+    Ok(environment)
 }
 
 fn parse_configured_session_id(cli_value: Option<&str>) -> Result<Option<SessionId>, Error> {
@@ -797,8 +882,37 @@ fn correlated_chat_response(
         | Message::Pairing(_)
         | Message::Event(_)
         | Message::CommandEvent(_)
+        | Message::ExecutionResponse(_)
         | Message::Resume(_)
         | Message::Sync(_) => Err(cli_err!(Protocol, "master returned an unexpected response")),
+    }
+}
+
+fn correlated_execution_response(
+    frame: protocol::Frame,
+    request_id: RequestId,
+    session_id: SessionId,
+) -> Result<protocol::ExecutionResponse, Error> {
+    frame
+        .validate()
+        .map_err(|error| cli_err!(Protocol, "master sent an invalid execution response", error,))?;
+    match frame.message {
+        Message::ExecutionResponse(response)
+            if RequestId::from(response.request_id) == request_id
+                && SessionId::from(response.session_id) == session_id =>
+        {
+            Ok(response)
+        }
+        Message::Error {
+            request_id: response_id,
+            error,
+        } if response_id.is_none_or(|value| RequestId::from(value) == request_id) => {
+            Err(cli_err!(Protocol, error.message))
+        }
+        _ => Err(cli_err!(
+            Protocol,
+            "master returned an unexpected execution response"
+        )),
     }
 }
 

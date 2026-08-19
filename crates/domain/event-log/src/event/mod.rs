@@ -8,6 +8,222 @@ use time_base::Timestamp;
 
 const CANONICAL_DOMAIN: &[u8] = b"tau:event-log:v1";
 const ASSISTANT_RESPONSE_KIND: &str = "assistant_response";
+const EXECUTION_RESULT_KIND: &str = "execution_result";
+
+/// Terminal outcome of a supervised local execution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExecutionOutcome {
+    Exited { code: Option<i32> },
+    TimedOut,
+    Cancelled,
+}
+
+/// Durable, retry-correlated execution result. It contains only semantic
+/// status and content identities, never host paths, environment, or output.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExecutionResult {
+    request_id: RequestId,
+    command_identity: id_base::CommandIdentity,
+    outcome: ExecutionOutcome,
+    stdout_artifact: Option<Digest>,
+    stderr_artifact: Option<Digest>,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
+    canonical_body: String,
+}
+
+impl ExecutionResult {
+    /// Creates a terminal result for a validated request and command identity.
+    ///
+    /// # Errors
+    /// Returns [`ErrorKind::InvalidPayload`] for a nil request or zero command
+    /// identity. No external state is changed.
+    ///
+    /// # Panics
+    /// This constructor does not panic for arbitrary values.
+    pub fn try_new(
+        request_id: RequestId,
+        command_identity: id_base::CommandIdentity,
+        outcome: ExecutionOutcome,
+        stdout_artifact: Option<Digest>,
+        stderr_artifact: Option<Digest>,
+        stdout_truncated: bool,
+        stderr_truncated: bool,
+    ) -> Result<Self, Error> {
+        if request_id.into_uuid() == Id::nil() || command_identity == id_base::CommandIdentity::ZERO
+        {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "execution correlation is invalid"
+            ));
+        }
+        let outcome_text = match outcome {
+            ExecutionOutcome::Exited { code: Some(code) } => format!("exit:{code}"),
+            ExecutionOutcome::Exited { code: None } => "exit:none".to_owned(),
+            ExecutionOutcome::TimedOut => "timeout".to_owned(),
+            ExecutionOutcome::Cancelled => "cancelled".to_owned(),
+        };
+        let artifact = |value: Option<Digest>| value.map_or_else(|| "-".to_owned(), hex_digest);
+        let canonical_body = format!(
+            "{request_id}\n{command_identity}\n{outcome_text}\n{}\n{}\n{}\n{}",
+            artifact(stdout_artifact),
+            artifact(stderr_artifact),
+            u8::from(stdout_truncated),
+            u8::from(stderr_truncated)
+        );
+        Ok(Self {
+            request_id,
+            command_identity,
+            outcome,
+            stdout_artifact,
+            stderr_artifact,
+            stdout_truncated,
+            stderr_truncated,
+            canonical_body,
+        })
+    }
+
+    pub const fn request_id(&self) -> RequestId {
+        self.request_id
+    }
+    pub const fn command_identity(&self) -> id_base::CommandIdentity {
+        self.command_identity
+    }
+    pub const fn outcome(&self) -> ExecutionOutcome {
+        self.outcome
+    }
+    pub const fn stdout_artifact(&self) -> Option<Digest> {
+        self.stdout_artifact
+    }
+    pub const fn stderr_artifact(&self) -> Option<Digest> {
+        self.stderr_artifact
+    }
+    pub const fn stdout_truncated(&self) -> bool {
+        self.stdout_truncated
+    }
+    pub const fn stderr_truncated(&self) -> bool {
+        self.stderr_truncated
+    }
+    fn body(&self) -> &str {
+        &self.canonical_body
+    }
+    fn from_storage(body: String) -> Result<Self, Error> {
+        let mut fields = body.split('\n');
+        let mut next = || {
+            fields
+                .next()
+                .ok_or_else(|| event_log_err!(InvalidPayload, "execution result body is invalid"))
+        };
+        let request = next()?;
+        let identity = next()?;
+        let outcome_text = next()?;
+        let stdout_text = next()?;
+        let stderr_text = next()?;
+        let stdout_flag = next()?;
+        let stderr_flag = next()?;
+        if fields.next().is_some() {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "execution result body is invalid"
+            ));
+        }
+        let request_id = request
+            .parse::<Id>()
+            .map(RequestId::from_uuid)
+            .map_err(|error| {
+                event_log_err!(InvalidPayload, "execution request id is invalid", error,)
+            })?;
+        let command_identity = id_base::CommandIdentity::from_bytes(parse_digest(identity)?);
+        let outcome = if outcome_text == "timeout" {
+            ExecutionOutcome::TimedOut
+        } else if outcome_text == "cancelled" {
+            ExecutionOutcome::Cancelled
+        } else if outcome_text == "exit:none" {
+            ExecutionOutcome::Exited { code: None }
+        } else if let Some(code) = outcome_text.strip_prefix("exit:") {
+            ExecutionOutcome::Exited {
+                code: Some(code.parse().map_err(|error| {
+                    event_log_err!(InvalidPayload, "execution exit code is invalid", error,)
+                })?),
+            }
+        } else {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "execution outcome is invalid"
+            ));
+        };
+        let artifact = |value: &str| {
+            if value == "-" {
+                Ok(None)
+            } else {
+                parse_digest(value).map(Some)
+            }
+        };
+        let result = Self::try_new(
+            request_id,
+            command_identity,
+            outcome,
+            artifact(stdout_text)?,
+            artifact(stderr_text)?,
+            parse_flag(stdout_flag)?,
+            parse_flag(stderr_flag)?,
+        )?;
+        if result.canonical_body != body {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "execution result body is not canonical"
+            ));
+        }
+        Ok(result)
+    }
+}
+
+fn hex_digest(value: Digest) -> String {
+    value.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+fn parse_digest(value: &str) -> Result<Digest, Error> {
+    if value.len() != 64 {
+        return Err(event_log_err!(
+            InvalidPayload,
+            "execution digest is invalid"
+        ));
+    }
+    let mut bytes = [0; 32];
+    for (byte, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+        let high = hex_nibble(
+            *pair
+                .first()
+                .ok_or_else(|| event_log_err!(InvalidPayload, "execution digest is invalid"))?,
+        )?;
+        let low = hex_nibble(
+            *pair
+                .get(1)
+                .ok_or_else(|| event_log_err!(InvalidPayload, "execution digest is invalid"))?,
+        )?;
+        *byte = high * 16 + low;
+    }
+    Ok(bytes)
+}
+fn hex_nibble(value: u8) -> Result<u8, Error> {
+    match value {
+        b'0'..=b'9' => Ok(value - b'0'),
+        b'a'..=b'f' => Ok(value - b'a' + 10),
+        _ => Err(event_log_err!(
+            InvalidPayload,
+            "execution digest is invalid"
+        )),
+    }
+}
+fn parse_flag(value: &str) -> Result<bool, Error> {
+    match value {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(event_log_err!(
+            InvalidPayload,
+            "execution truncation flag is invalid"
+        )),
+    }
+}
 
 /// A validated durable model response correlated to its originating request.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -180,6 +396,7 @@ pub enum EventPayload {
         content: String,
     },
     AssistantResponse(AssistantResponse),
+    ExecutionResult(ExecutionResult),
     Checkpoint {
         label: String,
     },
@@ -201,6 +418,7 @@ impl EventPayload {
             Self::SessionStarted => "session_started",
             Self::Message { .. } => "message",
             Self::AssistantResponse(_) => ASSISTANT_RESPONSE_KIND,
+            Self::ExecutionResult(_) => EXECUTION_RESULT_KIND,
             Self::Checkpoint { .. } => "checkpoint",
             Self::SessionCompleted => "session_completed",
             Self::Unknown { event_type, .. } => event_type,
@@ -213,6 +431,7 @@ impl EventPayload {
             Self::SessionStarted | Self::SessionCompleted => "",
             Self::Message { content } | Self::Checkpoint { label: content } => content,
             Self::AssistantResponse(response) => response.body(),
+            Self::ExecutionResult(result) => result.body(),
             Self::Unknown { data, .. } => data,
         }
     }
@@ -249,6 +468,7 @@ impl EventPayload {
                 "session_started"
                     | "message"
                     | ASSISTANT_RESPONSE_KIND
+                    | EXECUTION_RESULT_KIND
                     | "checkpoint"
                     | "session_completed"
             )
@@ -286,6 +506,9 @@ impl EventPayload {
             ASSISTANT_RESPONSE_KIND => Ok(Self::AssistantResponse(
                 AssistantResponse::from_storage(body)?,
             )),
+            EXECUTION_RESULT_KIND => {
+                Ok(Self::ExecutionResult(ExecutionResult::from_storage(body)?))
+            }
             "checkpoint" => Ok(Self::Checkpoint { label: body }),
             "session_completed" if body.is_empty() => Ok(Self::SessionCompleted),
             "session_completed" => Err(event_log_err!(

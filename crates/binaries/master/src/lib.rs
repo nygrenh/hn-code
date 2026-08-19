@@ -15,13 +15,19 @@ use std::{
 
 use agent::{ChatRequest, ModelProvider};
 use agent_openai::{OpenAiConfig, model_provider};
+use blobs::{Blob, BlobStore};
+use blobs_fs::FileBlobStore;
 use codec_json::JsonCodec;
+use exec::{
+    Cancellation, CommandExecutor, CommandRequest, CommandResult, CommandStatus, RelativeDirectory,
+};
+use exec_local::LocalExecutor;
 use id_base::{ProjectId, RequestId, SessionId};
 use key_store::{FileKeyStore, KeyStore, OsKeyStore};
 use master_services::MasterService;
 use protocol::{
-    Command, CommandEventResponse, Cursor, Frame, Message, PairingResponse, ResumeRequest,
-    SyncResponse, WireError, WireErrorCode,
+    Command, CommandEventResponse, Cursor, ExecutionResponse, Frame, Message, PairingResponse,
+    ResumeRequest, SyncResponse, WireError, WireErrorCode,
 };
 use replica::to_wire_event;
 use secure_channel::{PeerIdentity, ServerConfig, ServerHandshake, re_exports::NoiseKeyPair};
@@ -29,6 +35,8 @@ use session::SessionRepository;
 use session_sqlite::SqliteSessionRepository;
 use time_base::Timestamp;
 use transport_server::{ServerConnection, ServerTransport};
+use worktree::{BranchName, OperationControl, Worktree, WorktreeManager, WorktreeRequest};
+use worktree_git::GitWorktreeManager;
 
 error_base::define_error!(
     Error,
@@ -411,10 +419,60 @@ where
             return Err(error);
         }
     };
+    let endpoint = configure_local_execution_from_env(endpoint)?;
     let server = ServerTransport::bind(address)
         .await
         .map_err(|error| master_err!(Startup, "failed to bind the master transport", error,))?;
     endpoint.serve_with_shutdown(server, shutdown).await
+}
+
+fn configure_local_execution_from_env<R>(
+    endpoint: MasterEndpoint<R>,
+) -> Result<MasterEndpoint<R>, Error> {
+    let repository = match std::env::var("TAU_EXEC_REPOSITORY") {
+        Ok(value) => PathBuf::from(value),
+        Err(VarError::NotPresent) => return Ok(endpoint),
+        Err(error) => {
+            return Err(master_err!(
+                Startup,
+                "TAU_EXEC_REPOSITORY is invalid Unicode",
+                error,
+            ));
+        }
+    };
+    let required_path = |name: &str| {
+        std::env::var(name).map(PathBuf::from).map_err(|error| {
+            master_err!(
+                Startup,
+                format!("{name} is required when local execution is enabled"),
+                error,
+            )
+        })
+    };
+    let workspace = std::env::var("TAU_EXEC_WORKSPACE").map_err(|error| {
+        master_err!(
+            Startup,
+            "TAU_EXEC_WORKSPACE is required when local execution is enabled",
+            error,
+        )
+    })?;
+    let worktree_root = required_path("TAU_EXEC_WORKTREE_ROOT")?;
+    let blob_root = required_path("TAU_EXEC_BLOB_ROOT")?;
+    let max_concurrent =
+        std::env::var("TAU_EXEC_MAX_CONCURRENT")
+            .ok()
+            .map_or(Ok(2_usize), |value| {
+                value.parse::<usize>().map_err(|error| {
+                    master_err!(Startup, "TAU_EXEC_MAX_CONCURRENT is invalid", error,)
+                })
+            })?;
+    endpoint.with_local_execution(
+        workspace,
+        repository,
+        worktree_root,
+        blob_root,
+        max_concurrent,
+    )
 }
 
 async fn wait_for_shutdown_signal() -> Result<(), Error> {
@@ -451,6 +509,38 @@ pub struct MasterEndpoint<R> {
     security: Arc<SecurityState>,
     config: MasterConfig,
     chat_commands: Arc<::tokio::sync::Mutex<()>>,
+    execution_commands: Arc<::tokio::sync::Mutex<()>>,
+    execution: Option<Arc<ExecutionRuntime>>,
+}
+
+#[derive(Debug)]
+struct ExecutionRuntime {
+    executor: LocalExecutor,
+    worktrees: GitWorktreeManager,
+    blobs: FileBlobStore,
+    repository: PathBuf,
+    worktree_root: PathBuf,
+    workspace: WorkspaceName,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct WorkspaceName(String);
+
+impl WorkspaceName {
+    fn try_new(value: String) -> Result<Self, Error> {
+        if value.is_empty()
+            || value.len() > 128
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(master_err!(Startup, "execution workspace name is invalid"));
+        }
+        Ok(Self(value))
+    }
+    fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl<R> Clone for MasterEndpoint<R> {
@@ -462,6 +552,8 @@ impl<R> Clone for MasterEndpoint<R> {
             security: Arc::clone(&self.security),
             config: self.config,
             chat_commands: Arc::clone(&self.chat_commands),
+            execution_commands: Arc::clone(&self.execution_commands),
+            execution: self.execution.clone(),
         }
     }
 }
@@ -651,6 +743,8 @@ impl<R> MasterEndpoint<R> {
             security: Arc::new(SecurityState::development()?),
             config: MasterConfig::default(),
             chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
+            execution_commands: Arc::new(::tokio::sync::Mutex::new(())),
+            execution: None,
         })
     }
 
@@ -667,6 +761,8 @@ impl<R> MasterEndpoint<R> {
             security: Arc::new(SecurityState::with_identity(identity)),
             config: MasterConfig::default(),
             chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
+            execution_commands: Arc::new(::tokio::sync::Mutex::new(())),
+            execution: None,
         }
     }
 
@@ -679,6 +775,45 @@ impl<R> MasterEndpoint<R> {
     /// Returns the limits used by newly accepted connections.
     pub const fn config(&self) -> MasterConfig {
         self.config
+    }
+
+    /// Enables the bounded local execution adapter for one named workspace.
+    ///
+    /// # Errors
+    /// Returns a startup error for relative roots, empty workspace names, or
+    /// invalid execution limits. No process or filesystem mutation occurs.
+    ///
+    /// # Panics
+    /// This method does not panic for arbitrary paths or limits.
+    pub fn with_local_execution(
+        mut self,
+        workspace: impl Into<String>,
+        repository: PathBuf,
+        worktree_root: PathBuf,
+        blob_root: PathBuf,
+        max_concurrent: usize,
+    ) -> Result<Self, Error> {
+        let workspace = WorkspaceName::try_new(workspace.into())?;
+        if !repository.is_absolute() || !worktree_root.is_absolute() || !blob_root.is_absolute() {
+            return Err(master_err!(
+                Startup,
+                "local execution configuration is invalid"
+            ));
+        }
+        let executor = LocalExecutor::new(max_concurrent).map_err(|error| {
+            master_err!(Startup, "local executor configuration is invalid", error,)
+        })?;
+        let blobs = FileBlobStore::new(blob_root)
+            .map_err(|error| master_err!(Startup, "blob store configuration is invalid", error,))?;
+        self.execution = Some(Arc::new(ExecutionRuntime {
+            executor,
+            worktrees: GitWorktreeManager::default(),
+            blobs,
+            repository,
+            worktree_root,
+            workspace,
+        }));
+        Ok(self)
     }
 
     /// Loads persistent identity and trusted peers synchronously.
@@ -810,6 +945,8 @@ impl<R> MasterEndpoint<R> {
             security: Arc::new(security),
             config: MasterConfig::default(),
             chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
+            execution_commands: Arc::new(::tokio::sync::Mutex::new(())),
+            execution: None,
         }
     }
 }
@@ -1280,6 +1417,7 @@ where
             | Message::CommandEvent(_)
             | Message::Pairing(_)
             | Message::ChatResponse(_)
+            | Message::ExecutionResponse(_)
             | Message::Sync(_)
             | Message::Error { .. } => {
                 Err(master_err!(Protocol, "message is not a client request"))
@@ -1479,6 +1617,221 @@ where
                     event: to_wire_event(outcome.event()),
                 })))
             }
+            Command::Execute {
+                request_id,
+                session_id,
+                workspace,
+                revision,
+                program,
+                arguments,
+                directory,
+                environment,
+                timeout_ms,
+                output_limit,
+            } => {
+                self.security.require_trusted(peer)?;
+                let runtime = self
+                    .execution
+                    .as_ref()
+                    .ok_or_else(|| master_err!(Unavailable, "local execution is not configured"))?;
+                if workspace != runtime.workspace.as_str() {
+                    return Err(master_err!(
+                        Protocol,
+                        "execution workspace is not available"
+                    ));
+                }
+                // This lock covers recovery, execution, and commit so live
+                // duplicates cannot start a second process. Durable storage is
+                // the authority across restarts.
+                let _execution_command = self.execution_commands.lock().await;
+                let semantic_request = RequestId::from_uuid(request_id);
+                let semantic_session = SessionId::from_uuid(session_id);
+                let identity = Command::Execute {
+                    request_id,
+                    session_id,
+                    workspace: workspace.clone(),
+                    revision: revision.clone(),
+                    program: program.clone(),
+                    arguments: arguments.clone(),
+                    directory: directory.clone(),
+                    environment: environment.clone(),
+                    timeout_ms,
+                    output_limit,
+                }
+                .identity();
+                if let Some(event) = self
+                    .service
+                    .execution_result(semantic_session, semantic_request)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not recover execution result", error,)
+                    })?
+                {
+                    let event_log::EventPayload::ExecutionResult(result) = event.payload() else {
+                        return Err(master_err!(
+                            Service,
+                            "execution lookup returned another event type"
+                        ));
+                    };
+                    if result.command_identity() != identity {
+                        return Err(master_err!(
+                            Service,
+                            "execution request id conflicts with a committed command"
+                        ));
+                    }
+                    return Ok(execution_response_frame(
+                        request_id, session_id, &event, result,
+                    ));
+                }
+                if self
+                    .service
+                    .command_identity(semantic_session, semantic_request)
+                    .await
+                    .map_err(|error| {
+                        master_err!(
+                            Service,
+                            "master could not preflight execution request",
+                            error,
+                        )
+                    })?
+                    .is_some()
+                {
+                    return Err(master_err!(
+                        Service,
+                        "execution request id is already used by another command"
+                    ));
+                }
+                // Admission checks session existence/lifecycle before creating
+                // any worktree or process.
+                let snapshot = self
+                    .service
+                    .session(semantic_session)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "execution session is unavailable", error,)
+                    })?;
+                if snapshot.status() != session::SessionStatus::Active {
+                    return Err(master_err!(Lifecycle, "execution session is complete"));
+                }
+                let mut command = CommandRequest::new(
+                    program,
+                    arguments.into_iter().map(Into::into).collect(),
+                    Duration::from_millis(timeout_ms),
+                    output_limit,
+                )
+                .map_err(|error| master_err!(Protocol, "execution command is invalid", error,))?;
+                if let Some(directory) = directory {
+                    command = command.with_directory(RelativeDirectory::new(directory).map_err(
+                        |error| master_err!(Protocol, "execution directory is invalid", error,),
+                    )?);
+                }
+                for (key, value) in environment {
+                    command = command.with_environment(key, value).map_err(|error| {
+                        master_err!(Protocol, "execution environment is invalid", error,)
+                    })?;
+                }
+                let branch =
+                    BranchName::new(format!("tau/execute/{request_id}")).map_err(|error| {
+                        master_err!(Protocol, "execution branch is invalid", error,)
+                    })?;
+                let worktree_request = WorktreeRequest::new(
+                    runtime.repository.clone(),
+                    runtime.worktree_root.join(request_id.to_string()),
+                    branch,
+                    revision,
+                )
+                .map_err(|error| {
+                    master_err!(Protocol, "execution worktree request is invalid", error,)
+                })?;
+                let control =
+                    OperationControl::new(Duration::from_millis(timeout_ms)).map_err(|error| {
+                        master_err!(Protocol, "execution deadline is invalid", error,)
+                    })?;
+                let worktree = runtime
+                    .worktrees
+                    .create(worktree_request, control)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "execution worktree creation failed", error,)
+                    })?;
+                let command_result = match runtime
+                    .executor
+                    .execute(worktree.path(), command, Cancellation::default())
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(error) => {
+                        cleanup_execution(runtime, &worktree).await?;
+                        return Err(master_err!(Service, "local execution failed", error,));
+                    }
+                };
+                let stdout_artifact = match store_execution_output(
+                    &runtime.blobs,
+                    command_result.stdout(),
+                    output_limit,
+                )
+                .await
+                {
+                    Ok(digest) => digest,
+                    Err(error) => {
+                        cleanup_execution(runtime, &worktree).await?;
+                        return Err(error);
+                    }
+                };
+                let stderr_artifact = match store_execution_output(
+                    &runtime.blobs,
+                    command_result.stderr(),
+                    output_limit,
+                )
+                .await
+                {
+                    Ok(digest) => digest,
+                    Err(error) => {
+                        cleanup_execution(runtime, &worktree).await?;
+                        return Err(error);
+                    }
+                };
+                let result = match execution_event_result(
+                    semantic_request,
+                    identity,
+                    &command_result,
+                    stdout_artifact,
+                    stderr_artifact,
+                ) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        cleanup_execution(runtime, &worktree).await?;
+                        return Err(error);
+                    }
+                };
+                cleanup_execution(runtime, &worktree).await?;
+                let outcome = self
+                    .service
+                    .append_execution_result(
+                        semantic_session,
+                        semantic_request,
+                        identity,
+                        Timestamp::now_utc(),
+                        result,
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not persist execution result", error,)
+                    })?;
+                let event_log::EventPayload::ExecutionResult(result) = outcome.event().payload()
+                else {
+                    return Err(master_err!(
+                        Service,
+                        "execution append returned another event type"
+                    ));
+                };
+                Ok(execution_response_frame(
+                    request_id,
+                    session_id,
+                    outcome.event(),
+                    result,
+                ))
+            }
             Command::Resume(request) => {
                 self.security.require_trusted(peer)?;
                 self.handle_resume(request).await
@@ -1619,6 +1972,83 @@ fn encode_outbound_frame(codec: &JsonCodec, frame: &Frame) -> Result<Vec<u8>, Er
     Ok(bytes)
 }
 
+fn execution_event_result(
+    request_id: RequestId,
+    identity: id_base::CommandIdentity,
+    command_result: &CommandResult,
+    stdout_artifact: Option<[u8; 32]>,
+    stderr_artifact: Option<[u8; 32]>,
+) -> Result<event_log::ExecutionResult, Error> {
+    let outcome = match command_result.status() {
+        CommandStatus::Exited { code } => event_log::ExecutionOutcome::Exited { code },
+        CommandStatus::TimedOut => event_log::ExecutionOutcome::TimedOut,
+        CommandStatus::Cancelled => event_log::ExecutionOutcome::Cancelled,
+    };
+    event_log::ExecutionResult::try_new(
+        request_id,
+        identity,
+        outcome,
+        stdout_artifact,
+        stderr_artifact,
+        command_result.stdout_truncated(),
+        command_result.stderr_truncated(),
+    )
+    .map_err(|error| master_err!(Service, "execution result is invalid", error,))
+}
+
+async fn store_execution_output(
+    store: &FileBlobStore,
+    bytes: &[u8],
+    limit: usize,
+) -> Result<Option<[u8; 32]>, Error> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let blob = Blob::new(bytes.to_vec(), limit)
+        .map_err(|error| master_err!(Resource, "execution output exceeds its bound", error,))?;
+    store
+        .put(blob)
+        .await
+        .map(|digest| Some(*digest.as_bytes()))
+        .map_err(|error| master_err!(Service, "execution artifact storage failed", error,))
+}
+
+async fn cleanup_execution(runtime: &ExecutionRuntime, worktree: &Worktree) -> Result<(), Error> {
+    runtime
+        .worktrees
+        .force_remove_execution(
+            &runtime.repository,
+            worktree,
+            OperationControl::new(Duration::from_secs(30))
+                .map_err(|error| master_err!(Lifecycle, "cleanup deadline is invalid", error,))?,
+        )
+        .await
+        .map_err(|error| master_err!(Lifecycle, "execution worktree cleanup failed", error,))
+}
+
+fn execution_response_frame(
+    request_id: id_base::Id,
+    session_id: id_base::Id,
+    event: &event_log::LogEvent,
+    result: &event_log::ExecutionResult,
+) -> Frame {
+    let outcome = match result.outcome() {
+        event_log::ExecutionOutcome::Exited { code } => protocol::ExecutionOutcome::Exited { code },
+        event_log::ExecutionOutcome::TimedOut => protocol::ExecutionOutcome::TimedOut,
+        event_log::ExecutionOutcome::Cancelled => protocol::ExecutionOutcome::Cancelled,
+    };
+    Frame::new(Message::ExecutionResponse(ExecutionResponse {
+        request_id,
+        session_id,
+        event: to_wire_event(event),
+        outcome,
+        stdout_artifact: result.stdout_artifact(),
+        stderr_artifact: result.stderr_artifact(),
+        stdout_truncated: result.stdout_truncated(),
+        stderr_truncated: result.stderr_truncated(),
+    }))
+}
+
 #[cfg(test)]
 fn validate_resume_cursor(events: &[event_log::LogEvent], cursor: Cursor) -> Result<(), Error> {
     if cursor.next_sequence == 0 {
@@ -1667,7 +2097,8 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
             | Command::CreateSession { request_id }
             | Command::AppendMessage { request_id, .. }
             | Command::CreateCheckpoint { request_id, .. }
-            | Command::CompleteSession { request_id, .. } => *request_id,
+            | Command::CompleteSession { request_id, .. }
+            | Command::Execute { request_id, .. } => *request_id,
             Command::Resume(request) => request.request_id,
         }),
         Message::Resume(request) => Some(request.request_id),
@@ -2504,6 +2935,15 @@ mod tests {
             Box::pin(async { Err(NonCloneRepositoryError) })
         }
 
+        fn load_command_identity<'a>(
+            &'a self,
+            _: SessionId,
+            _: RequestId,
+        ) -> TestRepositoryFuture<'a, Result<Option<id_base::CommandIdentity>, Self::Error>>
+        {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
         fn load_assistant_response<'a>(
             &'a self,
             _: SessionId,
@@ -2581,6 +3021,18 @@ mod tests {
             input: EventInput,
         ) -> TestRepositoryFuture<'a, Result<AppendResult, Self::Error>> {
             Box::pin(self.inner.append_idempotent_event(session_id, key, input))
+        }
+
+        fn load_command_identity<'a>(
+            &'a self,
+            session_id: SessionId,
+            request_id: RequestId,
+        ) -> TestRepositoryFuture<'a, Result<Option<id_base::CommandIdentity>, Self::Error>>
+        {
+            Box::pin(
+                self.inner
+                    .load_command_identity_record(session_id, request_id),
+            )
         }
 
         fn load_assistant_response<'a>(
@@ -3645,6 +4097,226 @@ mod tests {
             verification_service.events(session_id).await.unwrap().len(),
             1
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[::tokio::test]
+    async fn local_execution_persists_artifacts_replays_and_cleans_worktree() {
+        async fn git(root: &std::path::Path, arguments: &[&str]) {
+            let status = ::tokio::time::timeout(
+                FIXTURE_TIMEOUT,
+                ::tokio::process::Command::new("git")
+                    .arg("-C")
+                    .arg(root)
+                    .args(arguments)
+                    .env("GIT_TERMINAL_PROMPT", "0")
+                    .status(),
+            )
+            .await
+            .expect("git fixture deadline")
+            .expect("git fixture spawn");
+            assert!(
+                status.success(),
+                "git fixture command failed: {arguments:?}"
+            );
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "tau-execute-e2e-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
+        let repository = root.join("repository");
+        let worktrees = root.join("worktrees");
+        let blobs = root.join("blobs");
+        ::tokio::fs::create_dir_all(&repository).await.unwrap();
+        git(&repository, &["init", "-b", "main"]).await;
+        git(
+            &repository,
+            &["config", "user.email", "tau@example.invalid"],
+        )
+        .await;
+        git(&repository, &["config", "user.name", "Tau Test"]).await;
+        ::tokio::fs::write(repository.join("README"), b"fixture")
+            .await
+            .unwrap();
+        git(&repository, &["add", "README"]).await;
+        git(&repository, &["commit", "-m", "fixture"]).await;
+
+        let session_id = SessionId::new().unwrap();
+        let database_url = format!("sqlite://{}?mode=rwc", root.join("session.db").display());
+        let service = open_master(&database_url).await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let endpoint = MasterEndpoint::new(
+            service.clone(),
+            Arc::new(RecordingProvider {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                result: ProviderResult::Success("unused".into()),
+            }),
+        )
+        .unwrap()
+        .with_local_execution(
+            "main",
+            repository.clone(),
+            worktrees.clone(),
+            blobs.clone(),
+            2,
+        )
+        .unwrap();
+        let peer = test_peer_identity();
+        let reserved_request = RequestId::new().unwrap();
+        service
+            .create_checkpoint_command(
+                session_id,
+                reserved_request,
+                Command::CreateCheckpoint {
+                    request_id: reserved_request.into_uuid(),
+                    session_id: session_id.into_uuid(),
+                    label: "reserved".into(),
+                }
+                .identity(),
+                Timestamp::now_utc(),
+                "reserved",
+            )
+            .await
+            .unwrap();
+        let preflight_error = endpoint
+            .handle_command(
+                Command::Execute {
+                    request_id: reserved_request.into_uuid(),
+                    session_id: session_id.into_uuid(),
+                    workspace: "main".into(),
+                    revision: "HEAD".into(),
+                    program: "/usr/bin/printf".into(),
+                    arguments: vec!["must-not-run".into()],
+                    directory: None,
+                    environment: std::collections::BTreeMap::new(),
+                    timeout_ms: 5_000,
+                    output_limit: 1024,
+                },
+                &peer,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(preflight_error.kind(), ErrorKind::Service);
+        assert!(
+            !::tokio::fs::try_exists(worktrees.join(reserved_request.into_uuid().to_string()))
+                .await
+                .unwrap()
+        );
+        let request_id = RequestId::new().unwrap();
+        let command = Command::Execute {
+            request_id: request_id.into_uuid(),
+            session_id: session_id.into_uuid(),
+            workspace: "main".into(),
+            revision: "HEAD".into(),
+            program: "/usr/bin/printf".into(),
+            arguments: vec!["tau-output".into()],
+            directory: None,
+            environment: std::collections::BTreeMap::new(),
+            timeout_ms: 5_000,
+            output_limit: 1024,
+        };
+        let first = endpoint
+            .handle_command(command.clone(), &peer)
+            .await
+            .unwrap();
+        let Message::ExecutionResponse(first) = first.message else {
+            panic!("expected execution response");
+        };
+        let digest = first.stdout_artifact.expect("stdout artifact");
+        let digest_text: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(
+            ::tokio::fs::read(blobs.join(digest_text)).await.unwrap(),
+            b"tau-output"
+        );
+        assert!(
+            !::tokio::fs::try_exists(worktrees.join(request_id.into_uuid().to_string()))
+                .await
+                .unwrap()
+        );
+
+        drop(endpoint);
+        drop(service);
+        let replay_service = open_master(&database_url).await.unwrap();
+        let replay_endpoint = MasterEndpoint::new(
+            replay_service.clone(),
+            Arc::new(RecordingProvider {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                result: ProviderResult::Success("unused".into()),
+            }),
+        )
+        .unwrap()
+        .with_local_execution("main", repository, worktrees, blobs, 2)
+        .unwrap();
+        let replay = replay_endpoint
+            .handle_command(command, &peer)
+            .await
+            .unwrap();
+        let Message::ExecutionResponse(replay) = replay.message else {
+            panic!("expected replay response");
+        };
+        assert_eq!(replay.event.sequence, first.event.sequence);
+        let conflict = replay_endpoint
+            .handle_command(
+                Command::Execute {
+                    request_id: request_id.into_uuid(),
+                    session_id: session_id.into_uuid(),
+                    workspace: "main".into(),
+                    revision: "HEAD".into(),
+                    program: "/usr/bin/false".into(),
+                    arguments: Vec::new(),
+                    directory: None,
+                    environment: std::collections::BTreeMap::new(),
+                    timeout_ms: 5_000,
+                    output_limit: 1024,
+                },
+                &peer,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(conflict.kind(), ErrorKind::Service);
+        let timeout_request = RequestId::new().unwrap();
+        let timeout = replay_endpoint
+            .handle_command(
+                Command::Execute {
+                    request_id: timeout_request.into_uuid(),
+                    session_id: session_id.into_uuid(),
+                    workspace: "main".into(),
+                    revision: "HEAD".into(),
+                    program: "/usr/bin/sleep".into(),
+                    arguments: vec!["2".into()],
+                    directory: None,
+                    environment: std::collections::BTreeMap::new(),
+                    timeout_ms: 30,
+                    output_limit: 1024,
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::ExecutionResponse(timeout) = timeout.message else {
+            panic!("expected timeout response");
+        };
+        assert_eq!(timeout.outcome, protocol::ExecutionOutcome::TimedOut);
+        assert!(
+            !::tokio::fs::try_exists(
+                replay_endpoint
+                    .execution
+                    .as_ref()
+                    .unwrap()
+                    .worktree_root
+                    .join(timeout_request.into_uuid().to_string())
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(replay_service.events(session_id).await.unwrap().len(), 4);
+        drop(replay_endpoint);
+        drop(replay_service);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

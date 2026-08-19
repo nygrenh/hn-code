@@ -335,6 +335,23 @@ pub trait SessionRepository: Send + Sync {
         input: EventInput,
     ) -> BoxFuture<'a, Result<AppendResult, Self::Error>>;
 
+    /// Looks up the command identity reserved by a session request identifier.
+    ///
+    /// # Errors
+    /// Returns the adapter's semantic corruption or operational read error.
+    /// The caller owns the deadline. Cancellation is side-effect free; the
+    /// adapter releases read transactions and performs no blocking executor
+    /// work or detached cleanup. Results are scoped to the supplied session.
+    ///
+    /// # Panics
+    /// Implementations must not panic for absent requests, malformed storage,
+    /// deadline expiry, or cancellation.
+    fn load_command_identity<'a>(
+        &'a self,
+        session_id: SessionId,
+        request_id: RequestId,
+    ) -> BoxFuture<'a, Result<Option<CommandIdentity>, Self::Error>>;
+
     /// Loads a durable assistant response correlated to a message request.
     ///
     /// Implementations return `None` only when the session and originating

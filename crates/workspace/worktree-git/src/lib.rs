@@ -62,6 +62,55 @@ impl GitWorktreeManager {
         }
         Ok(Self { git, max_timeout })
     }
+
+    /// Force-removes an execution-owned worktree and its generated branch.
+    ///
+    /// # Errors
+    /// Returns bounded Git, timeout, cancellation, or cleanup errors. The
+    /// worktree may already be removed if branch deletion fails; callers must
+    /// treat that state as explicit partial cleanup.
+    ///
+    /// # Cancellation
+    /// Each Git child is terminated and drained before return. Cancellation
+    /// between removal and branch deletion leaves only the generated branch.
+    /// No task is detached.
+    ///
+    /// # Panics
+    /// This method does not panic for missing or dirty execution worktrees.
+    pub async fn force_remove_execution(
+        &self,
+        repository: &Path,
+        worktree: &Worktree,
+        control: OperationControl,
+    ) -> Result<(), Error> {
+        let deadline = Instant::now() + control.timeout().min(self.max_timeout);
+        run_git(
+            &self.git,
+            repository,
+            &[
+                OsString::from("worktree"),
+                OsString::from("remove"),
+                OsString::from("--force"),
+                worktree.path().as_os_str().to_owned(),
+            ],
+            deadline,
+            &control,
+        )
+        .await?;
+        let deadline = Instant::now() + control.timeout().min(self.max_timeout);
+        run_git(
+            &self.git,
+            repository,
+            &[
+                OsString::from("branch"),
+                OsString::from("-D"),
+                OsString::from(worktree.branch().as_str()),
+            ],
+            deadline,
+            &control,
+        )
+        .await
+    }
 }
 
 impl WorktreeManager for GitWorktreeManager {

@@ -96,6 +96,33 @@ pub(crate) enum Command {
         #[arg(long)]
         request_id: Option<String>,
     },
+    /// Execute an argv command in an isolated worktree on the master.
+    Execute {
+        /// Configured master workspace name.
+        #[arg(long)]
+        workspace: String,
+        /// Git revision used as the isolated worktree start point.
+        #[arg(long)]
+        revision: String,
+        /// Optional normalized directory relative to the worktree.
+        #[arg(long)]
+        directory: Option<String>,
+        /// Explicit environment entry in KEY=VALUE form; inherited environment is disabled.
+        #[arg(long = "env")]
+        environment: Vec<String>,
+        /// Finite execution timeout in milliseconds.
+        #[arg(long, default_value_t = 30_000)]
+        timeout_ms: u64,
+        /// Maximum retained bytes per output stream.
+        #[arg(long, default_value_t = 262_144)]
+        output_limit: usize,
+        /// Stable UUID to use for this request.
+        #[arg(long)]
+        request_id: Option<String>,
+        /// Program followed by arguments. No shell parsing is performed.
+        #[arg(required = true, trailing_var_arg = true)]
+        argv: Vec<String>,
+    },
 }
 
 impl Command {
@@ -107,6 +134,7 @@ impl Command {
             Self::Message { .. } => "message",
             Self::Checkpoint { .. } => "checkpoint",
             Self::Complete { .. } => "complete",
+            Self::Execute { .. } => "execute",
         }
     }
 
@@ -116,6 +144,7 @@ impl Command {
             | Self::Message { request_id, .. }
             | Self::Checkpoint { request_id, .. }
             | Self::Complete { request_id } => request_id.as_deref(),
+            Self::Execute { request_id, .. } => request_id.as_deref(),
             Self::Status | Self::Resume => None,
         }
     }
@@ -134,6 +163,16 @@ mod tests {
             vec!["tau-cli", "message", "hello"],
             vec!["tau-cli", "checkpoint", "ready"],
             vec!["tau-cli", "complete"],
+            vec![
+                "tau-cli",
+                "execute",
+                "--workspace",
+                "main",
+                "--revision",
+                "HEAD",
+                "printf",
+                "tau",
+            ],
         ] {
             Cli::parse_from(arguments).unwrap();
         }

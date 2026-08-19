@@ -47,6 +47,7 @@ pub struct SyncState {
     cursor: Cursor,
     hashes: BTreeMap<u64, EventHash>,
     assistant_response_requests: HashSet<RequestId>,
+    execution_requests: HashSet<RequestId>,
 }
 
 /// Hash-only synchronization metadata that has not been validated against
@@ -70,6 +71,7 @@ impl SyncState {
             cursor: Cursor::beginning(),
             hashes: BTreeMap::new(),
             assistant_response_requests: HashSet::new(),
+            execution_requests: HashSet::new(),
         }
     }
 
@@ -176,6 +178,9 @@ impl SyncState {
                 state
                     .assistant_response_requests
                     .insert(response.request_id());
+            }
+            if let EventPayload::ExecutionResult(result) = event.payload() {
+                state.execution_requests.insert(result.request_id());
             }
             state.hashes.insert(event.sequence(), event.hash());
             state.cursor = Cursor {
@@ -358,6 +363,14 @@ impl SyncState {
                 "assistant response request id is duplicated",
             ));
         }
+        if let EventPayload::ExecutionResult(result) = canonical.payload()
+            && self.execution_requests.contains(&result.request_id())
+        {
+            return Err(sync_err!(
+                InvalidEvent,
+                "execution request id is duplicated"
+            ));
+        }
 
         let next_sequence = event
             .sequence
@@ -367,6 +380,9 @@ impl SyncState {
         if let EventPayload::AssistantResponse(response) = canonical.payload() {
             self.assistant_response_requests
                 .insert(response.request_id());
+        }
+        if let EventPayload::ExecutionResult(result) = canonical.payload() {
+            self.execution_requests.insert(result.request_id());
         }
         self.cursor = Cursor {
             next_sequence,
@@ -433,6 +449,7 @@ impl UnvalidatedSyncState {
             cursor: self.cursor,
             hashes: self.hashes,
             assistant_response_requests: HashSet::new(),
+            execution_requests: HashSet::new(),
         }
     }
 }
@@ -450,6 +467,28 @@ fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
             event_log::AssistantResponse::try_new((*request_id).into(), content.clone()).map_err(
                 |error| sync_err!(InvalidEvent, "assistant response event is invalid", error,),
             )?,
+        ),
+        protocol::WireEventPayload::ExecutionResult {
+            request_id,
+            command_identity,
+            outcome,
+            stdout_artifact,
+            stderr_artifact,
+            stdout_truncated,
+            stderr_truncated,
+        } => EventPayload::ExecutionResult(
+            event_log::ExecutionResult::try_new(
+                (*request_id).into(),
+                (*command_identity).into(),
+                wire_outcome(*outcome),
+                *stdout_artifact,
+                *stderr_artifact,
+                *stdout_truncated,
+                *stderr_truncated,
+            )
+            .map_err(|error| {
+                sync_err!(InvalidEvent, "execution result event is invalid", error,)
+            })?,
         ),
         protocol::WireEventPayload::Checkpoint { label } => EventPayload::Checkpoint {
             label: label.clone(),
@@ -488,6 +527,23 @@ fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
 
 pub mod prelude;
 pub mod re_exports;
+
+fn wire_outcome(outcome: protocol::ExecutionOutcome) -> event_log::ExecutionOutcome {
+    match outcome {
+        protocol::ExecutionOutcome::Exited { code } => event_log::ExecutionOutcome::Exited { code },
+        protocol::ExecutionOutcome::TimedOut => event_log::ExecutionOutcome::TimedOut,
+        protocol::ExecutionOutcome::Cancelled => event_log::ExecutionOutcome::Cancelled,
+    }
+}
+
+#[cfg(test)]
+fn domain_outcome(outcome: event_log::ExecutionOutcome) -> protocol::ExecutionOutcome {
+    match outcome {
+        event_log::ExecutionOutcome::Exited { code } => protocol::ExecutionOutcome::Exited { code },
+        event_log::ExecutionOutcome::TimedOut => protocol::ExecutionOutcome::TimedOut,
+        event_log::ExecutionOutcome::Cancelled => protocol::ExecutionOutcome::Cancelled,
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -531,6 +587,15 @@ mod tests {
                 EventPayload::AssistantResponse(response) => WireEventPayload::AssistantResponse {
                     request_id: response.request_id().into(),
                     content: response.content().to_owned(),
+                },
+                EventPayload::ExecutionResult(result) => WireEventPayload::ExecutionResult {
+                    request_id: result.request_id().into_uuid(),
+                    command_identity: result.command_identity().into_bytes(),
+                    outcome: domain_outcome(result.outcome()),
+                    stdout_artifact: result.stdout_artifact(),
+                    stderr_artifact: result.stderr_artifact(),
+                    stdout_truncated: result.stdout_truncated(),
+                    stderr_truncated: result.stderr_truncated(),
                 },
                 EventPayload::Checkpoint { label } => WireEventPayload::Checkpoint {
                     label: label.clone(),
@@ -692,6 +757,7 @@ mod tests {
             },
             hashes: BTreeMap::new(),
             assistant_response_requests: HashSet::new(),
+            execution_requests: HashSet::new(),
         };
         let error = state.ingest(&wire(&event)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::SequenceOverflow);

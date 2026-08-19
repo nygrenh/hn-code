@@ -174,6 +174,7 @@ impl Replica {
             EventPayload::AssistantResponse(response) => {
                 self.assistant_responses.push(response.clone());
             }
+            EventPayload::ExecutionResult(_) => {}
             EventPayload::Checkpoint { label } => self
                 .checkpoints
                 .push(Checkpoint::new(event.sequence(), label.clone())),

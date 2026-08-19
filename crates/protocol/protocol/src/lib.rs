@@ -1,6 +1,6 @@
 //! Versioned wire DTOs shared by Tau protocol codecs.
 //!
-//! The current wire contract is JSON-defined at protocol version 3. The
+//! The current wire contract is JSON-defined at protocol version 4. The
 //! explicit JSON codec is the authoritative boundary for size and semantic
 //! validation. Direct Serde use is supported as an adapter and reports the
 //! format's own diagnostics; callers should use the codec for untrusted
@@ -10,13 +10,21 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
+
 use id_base::{CommandIdentity, Id};
 use integrity_base::sha2::{Digest as Sha2Digest, Sha256};
 use json_base::serde_json;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
+
+pub const MAX_EXECUTE_ARGUMENTS: usize = 128;
+pub const MAX_EXECUTE_ENVIRONMENT: usize = 64;
+pub const MAX_EXECUTE_ITEM_BYTES: usize = 4096;
+pub const MAX_EXECUTE_OUTPUT_BYTES: usize = 1024 * 1024;
+pub const MAX_EXECUTE_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 
 /// Size of a Noise static public key carried by a pairing response.
 pub const NOISE_STATIC_KEY_BYTES: usize = 32;
@@ -183,6 +191,15 @@ pub enum WireEventPayload {
         request_id: Id,
         content: String,
     },
+    ExecutionResult {
+        request_id: Id,
+        command_identity: [u8; 32],
+        outcome: ExecutionOutcome,
+        stdout_artifact: Option<[u8; 32]>,
+        stderr_artifact: Option<[u8; 32]>,
+        stdout_truncated: bool,
+        stderr_truncated: bool,
+    },
     Checkpoint {
         label: String,
     },
@@ -198,9 +215,25 @@ pub enum WireEventPayload {
 #[serde(crate = "serde", tag = "type", content = "data")]
 enum KnownWireEventPayload {
     SessionStarted,
-    Message { content: String },
-    AssistantResponse { request_id: Id, content: String },
-    Checkpoint { label: String },
+    Message {
+        content: String,
+    },
+    AssistantResponse {
+        request_id: Id,
+        content: String,
+    },
+    ExecutionResult {
+        request_id: Id,
+        command_identity: [u8; 32],
+        outcome: ExecutionOutcome,
+        stdout_artifact: Option<[u8; 32]>,
+        stderr_artifact: Option<[u8; 32]>,
+        stdout_truncated: bool,
+        stderr_truncated: bool,
+    },
+    Checkpoint {
+        label: String,
+    },
     SessionCompleted,
 }
 
@@ -221,6 +254,24 @@ impl Serialize for WireEventPayload {
             } => KnownWireEventPayload::AssistantResponse {
                 request_id: *request_id,
                 content: content.clone(),
+            }
+            .serialize(serializer),
+            Self::ExecutionResult {
+                request_id,
+                command_identity,
+                outcome,
+                stdout_artifact,
+                stderr_artifact,
+                stdout_truncated,
+                stderr_truncated,
+            } => KnownWireEventPayload::ExecutionResult {
+                request_id: *request_id,
+                command_identity: *command_identity,
+                outcome: *outcome,
+                stdout_artifact: *stdout_artifact,
+                stderr_artifact: *stderr_artifact,
+                stdout_truncated: *stdout_truncated,
+                stderr_truncated: *stderr_truncated,
             }
             .serialize(serializer),
             Self::Checkpoint { label } => KnownWireEventPayload::Checkpoint {
@@ -259,8 +310,8 @@ impl<'de> Deserialize<'de> for WireEventPayload {
         let event_type = payload.event_type;
 
         match event_type.as_str() {
-            "SessionStarted" | "Message" | "AssistantResponse" | "Checkpoint"
-            | "SessionCompleted" => {
+            "SessionStarted" | "Message" | "AssistantResponse" | "ExecutionResult"
+            | "Checkpoint" | "SessionCompleted" => {
                 let data = payload.data;
                 match event_type.as_str() {
                     "SessionStarted" => {
@@ -283,6 +334,22 @@ impl<'de> Deserialize<'de> for WireEventPayload {
                         Ok(Self::AssistantResponse {
                             request_id: payload.request_id,
                             content: payload.content,
+                        })
+                    }
+                    "ExecutionResult" => {
+                        let data = data.ok_or_else(|| {
+                            serde::de::Error::custom("ExecutionResult event payload has no data")
+                        })?;
+                        let payload = serde_json::from_str::<ExecutionResultPayload>(data.get())
+                            .map_err(serde::de::Error::custom)?;
+                        Ok(Self::ExecutionResult {
+                            request_id: payload.request_id,
+                            command_identity: payload.command_identity,
+                            outcome: payload.outcome,
+                            stdout_artifact: payload.stdout_artifact,
+                            stderr_artifact: payload.stderr_artifact,
+                            stdout_truncated: payload.stdout_truncated,
+                            stderr_truncated: payload.stderr_truncated,
                         })
                     }
                     "Checkpoint" => Ok(Self::Checkpoint {
@@ -361,6 +428,18 @@ struct AssistantResponsePayload {
     content: String,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(crate = "serde")]
+struct ExecutionResultPayload {
+    request_id: Id,
+    command_identity: [u8; 32],
+    outcome: ExecutionOutcome,
+    stdout_artifact: Option<[u8; 32]>,
+    stderr_artifact: Option<[u8; 32]>,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde")]
 pub enum Command {
@@ -384,6 +463,18 @@ pub enum Command {
     CompleteSession {
         request_id: Id,
         session_id: Id,
+    },
+    Execute {
+        request_id: Id,
+        session_id: Id,
+        workspace: String,
+        revision: String,
+        program: String,
+        arguments: Vec<String>,
+        directory: Option<String>,
+        environment: BTreeMap<String, String>,
+        timeout_ms: u64,
+        output_limit: usize,
     },
     Resume(ResumeRequest),
 }
@@ -419,6 +510,42 @@ impl Command {
             Self::CompleteSession { session_id, .. } => {
                 put_identity_tag(&mut bytes, b"complete-session");
                 put_identity_id(&mut bytes, *session_id);
+            }
+            Self::Execute {
+                session_id,
+                workspace,
+                revision,
+                program,
+                arguments,
+                directory,
+                environment,
+                timeout_ms,
+                output_limit,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"execute");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, workspace);
+                put_identity_string(&mut bytes, revision);
+                put_identity_string(&mut bytes, program);
+                bytes.extend_from_slice(&(arguments.len() as u64).to_le_bytes());
+                for argument in arguments {
+                    put_identity_string(&mut bytes, argument);
+                }
+                match directory {
+                    Some(directory) => {
+                        bytes.push(1);
+                        put_identity_string(&mut bytes, directory);
+                    }
+                    None => bytes.push(0),
+                }
+                bytes.extend_from_slice(&(environment.len() as u64).to_le_bytes());
+                for (key, value) in environment {
+                    put_identity_string(&mut bytes, key);
+                    put_identity_string(&mut bytes, value);
+                }
+                bytes.extend_from_slice(&timeout_ms.to_le_bytes());
+                bytes.extend_from_slice(&(*output_limit as u64).to_le_bytes());
             }
             Self::Resume(request) => {
                 put_identity_tag(&mut bytes, b"resume");
@@ -462,6 +589,29 @@ mod identity_tests {
         };
         assert_eq!(first.identity(), retry.identity());
         assert_ne!(first.identity(), different.identity());
+    }
+
+    #[test]
+    fn execute_identity_covers_every_semantic_input() {
+        let session_id = Id::new_v4().unwrap();
+        let command = Command::Execute {
+            request_id: Id::new_v4().unwrap(),
+            session_id,
+            workspace: "main".into(),
+            revision: "HEAD".into(),
+            program: "printf".into(),
+            arguments: vec!["tau".into()],
+            directory: Some("crates".into()),
+            environment: BTreeMap::from([("LANG".into(), "C".into())]),
+            timeout_ms: 1000,
+            output_limit: 1024,
+        };
+        let mut changed = command.clone();
+        if let Command::Execute { output_limit, .. } = &mut changed {
+            *output_limit += 1;
+        }
+        assert_ne!(command.identity(), changed.identity());
+        Frame::new(Message::Command(command)).validate().unwrap();
     }
 
     #[test]
@@ -668,6 +818,32 @@ mod wire_validation_tests {
     }
 
     #[test]
+    fn execute_boundary_rejects_oversized_and_unbounded_inputs() {
+        let base = Command::Execute {
+            request_id: Id::new_v4().unwrap(),
+            session_id: Id::new_v4().unwrap(),
+            workspace: "main".into(),
+            revision: "HEAD".into(),
+            program: "true".into(),
+            arguments: Vec::new(),
+            directory: None,
+            environment: BTreeMap::new(),
+            timeout_ms: 1000,
+            output_limit: 1024,
+        };
+        let mut oversized = base.clone();
+        if let Command::Execute { arguments, .. } = &mut oversized {
+            arguments.resize(MAX_EXECUTE_ARGUMENTS + 1, "x".into());
+        }
+        assert!(Frame::new(Message::Command(oversized)).validate().is_err());
+        let mut unbounded = base;
+        if let Command::Execute { timeout_ms, .. } = &mut unbounded {
+            *timeout_ms = MAX_EXECUTE_TIMEOUT_MS + 1;
+        }
+        assert!(Frame::new(Message::Command(unbounded)).validate().is_err());
+    }
+
+    #[test]
     fn command_event_response_requires_request_and_session_correlation() {
         let event = WireEvent {
             session_id: Id::from_u128(1),
@@ -803,6 +979,29 @@ pub struct CommandEventResponse {
     pub event: WireEvent,
 }
 
+/// Correlated terminal local-execution result. Artifact identities are SHA-256
+/// digests; host paths and captured output are intentionally absent.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct ExecutionResponse {
+    pub request_id: Id,
+    pub session_id: Id,
+    pub event: WireEvent,
+    pub outcome: ExecutionOutcome,
+    pub stdout_artifact: Option<[u8; 32]>,
+    pub stderr_artifact: Option<[u8; 32]>,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", rename_all = "snake_case")]
+pub enum ExecutionOutcome {
+    Exited { code: Option<i32> },
+    TimedOut,
+    Cancelled,
+}
+
 impl PairingResponse {
     fn validate_keys(&self) -> Result<(), Error> {
         if self.request_id == Id::nil() {
@@ -859,6 +1058,7 @@ pub enum Message {
     Event(WireEvent),
     CommandEvent(CommandEventResponse),
     ChatResponse(ChatResponse),
+    ExecutionResponse(ExecutionResponse),
     Resume(ResumeRequest),
     Sync(SyncResponse),
     Error {
@@ -916,6 +1116,7 @@ impl Frame {
             Message::Event(event) => validate_event_timestamp(event),
             Message::CommandEvent(response) => validate_command_event(response),
             Message::ChatResponse(response) => validate_chat_response(response),
+            Message::ExecutionResponse(response) => validate_execution_response(response),
             Message::Command(command) => validate_command(command),
             Message::Sync(response) => response
                 .events
@@ -935,9 +1136,51 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         | Command::AppendMessage { request_id, .. }
         | Command::CreateCheckpoint { request_id, .. }
         | Command::CompleteSession { request_id, .. } => *request_id,
+        Command::Execute { request_id, .. } => *request_id,
         Command::Resume(request) => request.request_id,
     };
     validate_request_id(request_id, "command")?;
+    if let Command::Execute {
+        session_id,
+        workspace,
+        revision,
+        program,
+        arguments,
+        directory,
+        environment,
+        timeout_ms,
+        output_limit,
+        ..
+    } = command
+    {
+        let valid = *session_id != Id::nil()
+            && !workspace.is_empty()
+            && !revision.is_empty()
+            && !program.is_empty()
+            && arguments.len() <= MAX_EXECUTE_ARGUMENTS
+            && environment.len() <= MAX_EXECUTE_ENVIRONMENT
+            && *timeout_ms > 0
+            && *timeout_ms <= MAX_EXECUTE_TIMEOUT_MS
+            && *output_limit > 0
+            && *output_limit <= MAX_EXECUTE_OUTPUT_BYTES
+            && [workspace.as_str(), revision.as_str(), program.as_str()]
+                .into_iter()
+                .all(valid_execute_item)
+            && arguments.iter().all(|value| valid_execute_item(value))
+            && directory.as_deref().is_none_or(valid_execute_item)
+            && environment.iter().all(|(key, value)| {
+                !key.is_empty()
+                    && !key.contains('=')
+                    && valid_execute_item(key)
+                    && valid_execute_item(value)
+            });
+        if !valid {
+            return Err(protocol_err!(
+                InvalidCorrelation,
+                "execute command is invalid"
+            ));
+        }
+    }
 
     if let Command::Pair { code, .. } = command {
         validate_pairing_code(code)?;
@@ -954,6 +1197,31 @@ fn validate_command_event(response: &CommandEventResponse) -> Result<(), Error> 
         ));
     }
     validate_event_timestamp(&response.event)
+}
+
+fn validate_execution_response(response: &ExecutionResponse) -> Result<(), Error> {
+    validate_request_id(response.request_id, "execution response")?;
+    if response.session_id == Id::nil()
+        || response.session_id != response.event.session_id
+        || !matches!(response.event.payload, WireEventPayload::ExecutionResult {
+            request_id, outcome, stdout_artifact, stderr_artifact, stdout_truncated, stderr_truncated, ..
+        } if request_id == response.request_id
+            && outcome == response.outcome
+            && stdout_artifact == response.stdout_artifact
+            && stderr_artifact == response.stderr_artifact
+            && stdout_truncated == response.stdout_truncated
+            && stderr_truncated == response.stderr_truncated)
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "execution response correlation is invalid"
+        ));
+    }
+    validate_event_timestamp(&response.event)
+}
+
+fn valid_execute_item(value: &str) -> bool {
+    !value.contains('\0') && value.len() <= MAX_EXECUTE_ITEM_BYTES
 }
 
 fn validate_request_id(request_id: Id, context: &str) -> Result<(), Error> {
@@ -1001,6 +1269,9 @@ fn validate_event_timestamp(event: &WireEvent) -> Result<(), Error> {
     {
         validate_request_id(*request_id, "assistant response event")?;
         validate_chat_response_content(content)?;
+    }
+    if let WireEventPayload::ExecutionResult { request_id, .. } = &event.payload {
+        validate_request_id(*request_id, "execution result event")?;
     }
     Ok(())
 }

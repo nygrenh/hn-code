@@ -6,7 +6,7 @@
 //! newtypes; protocol/storage adapters perform explicit raw conversions.
 #![forbid(unsafe_code)]
 
-use event_log::{AssistantResponse, EventPayload};
+use event_log::{AssistantResponse, EventPayload, ExecutionResult};
 use id_base::{ProjectId, RequestId};
 use session::{
     CommandIdentity, CreateResult, EventInput, IdempotencyKey, Session, SessionEventPage,
@@ -334,6 +334,71 @@ where
             .load_assistant_response(session_id, request_id)
             .await
             .map_err(repository_error)
+    }
+
+    /// Loads a durable terminal execution result by request correlation.
+    ///
+    /// # Errors
+    /// Returns a repository error for absent/malformed session state. This is
+    /// read-only; cancellation at the repository await leaves state unchanged.
+    ///
+    /// # Panics
+    /// This method does not panic for missing results or repository failures.
+    pub async fn execution_result(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+    ) -> Result<Option<event_log::LogEvent>, Error> {
+        let session = self
+            .repository
+            .load(session_id)
+            .await
+            .map_err(repository_error)?
+            .ok_or_else(|| master_services_err!(InvalidRequest, "session does not exist"))?;
+        Ok(session.events().iter().find(|event| matches!(event.payload(), EventPayload::ExecutionResult(result) if result.request_id() == request_id)).cloned())
+    }
+
+    /// Returns the durable identity already reserved by a request identifier.
+    /// This read-only preflight lets side-effecting services reject cross-command
+    /// reuse before performing external work.
+    pub async fn command_identity(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+    ) -> Result<Option<CommandIdentity>, Error> {
+        self.repository
+            .load_command_identity(session_id, request_id)
+            .await
+            .map_err(repository_error)
+    }
+
+    /// Atomically commits or replays a terminal execution result.
+    ///
+    /// # Errors
+    /// Returns invalid-request for malformed correlation and repository errors
+    /// for conflicts or persistence failure. A conflicting request identity is
+    /// rejected before append.
+    ///
+    /// Cancellation during the repository transaction creates an uncertain
+    /// commit window; recover with [`Self::execution_result`]. No task is detached.
+    ///
+    /// # Panics
+    /// This method does not panic for malformed input, conflict, or cancellation.
+    pub async fn append_execution_result(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+        occurred_at: Timestamp,
+        result: ExecutionResult,
+    ) -> Result<CommandOutcome, Error> {
+        self.append_idempotent(
+            session_id,
+            IdempotencyKey::new(request_id, command_identity),
+            EventInput::new(occurred_at, EventPayload::ExecutionResult(result))
+                .map_err(invalid_request)?,
+        )
+        .await
     }
 
     /// Atomically appends or replays a durable assistant response.
@@ -883,6 +948,21 @@ mod tests {
                     (key.command_identity(), event.sequence()),
                 );
                 Ok(session::AppendResult::new(session.clone(), event, false))
+            })
+        }
+
+        fn load_command_identity<'a>(
+            &'a self,
+            session_id: SessionId,
+            request_id: RequestId,
+        ) -> BoxFuture<'a, Result<Option<CommandIdentity>, Self::Error>> {
+            Box::pin(async move {
+                Ok(self
+                    .idempotency
+                    .lock()
+                    .unwrap()
+                    .get(&(session_id, request_id))
+                    .map(|value| value.0))
             })
         }
 

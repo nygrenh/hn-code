@@ -31,7 +31,9 @@ error_base::define_error!(
     }
 );
 
-pub use event::{AssistantResponse, EventHash, EventPayload, LogEvent};
+pub use event::{
+    AssistantResponse, EventHash, EventPayload, ExecutionOutcome, ExecutionResult, LogEvent,
+};
 pub use id_base::{EventId, RequestId, SessionId};
 pub use log::EventLog;
 pub use time_base::Timestamp;

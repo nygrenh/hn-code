@@ -543,6 +543,32 @@ impl SqliteSessionRepository {
         Ok(AppendResult::new(session, event, false))
     }
 
+    /// Reads a session-scoped durable command identity without mutation.
+    ///
+    /// # Errors
+    /// Returns a source-preserving database or malformed-record error. Absence
+    /// is returned as `None`.
+    ///
+    /// The caller owns the deadline. The read transaction is rolled back
+    /// before success, preserves event order and all stored state, and releases
+    /// its connection on error or cancellation. SQLx performs asynchronous I/O;
+    /// this method spawns no blocking or detached cleanup work. Cancellation
+    /// cannot partially commit because the operation is read-only.
+    ///
+    /// # Panics
+    /// This method does not panic for absent requests, corrupt identities,
+    /// database failure, deadline expiry, or cancellation.
+    pub async fn load_command_identity_record(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+    ) -> Result<Option<CommandIdentity>, Error> {
+        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let record = load_idempotency(&mut transaction, session_id, request_id).await?;
+        transaction.rollback().await.map_err(database_error)?;
+        Ok(record.map(|record| record.command_identity))
+    }
+
     /// Loads the durable assistant response for an existing message request.
     ///
     /// # Errors
@@ -752,6 +778,14 @@ impl SessionRepository for SqliteSessionRepository {
         input: EventInput,
     ) -> BoxFuture<'a, Result<AppendResult, Self::Error>> {
         Box::pin(self.append_idempotent_event(session_id, key, input))
+    }
+
+    fn load_command_identity<'a>(
+        &'a self,
+        session_id: SessionId,
+        request_id: RequestId,
+    ) -> BoxFuture<'a, Result<Option<CommandIdentity>, Self::Error>> {
+        Box::pin(self.load_command_identity_record(session_id, request_id))
     }
 
     fn load_assistant_response<'a>(

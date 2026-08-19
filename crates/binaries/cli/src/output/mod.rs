@@ -66,6 +66,40 @@ impl<'a> Output<'a> {
     }
 }
 
+#[derive(Serialize)]
+pub(crate) struct ExecutionOutput {
+    command: &'static str,
+    request_id: String,
+    session_id: String,
+    outcome: protocol::ExecutionOutcome,
+    stdout_artifact: Option<String>,
+    stderr_artifact: Option<String>,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
+}
+
+impl ExecutionOutput {
+    pub(crate) fn write(response: &protocol::ExecutionResponse) -> Result<(), Error> {
+        let digest = |value: Option<[u8; 32]>| {
+            value.map(|bytes| bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+        };
+        let output = Self {
+            command: "execute",
+            request_id: response.request_id.to_string(),
+            session_id: response.session_id.to_string(),
+            outcome: response.outcome,
+            stdout_artifact: digest(response.stdout_artifact),
+            stderr_artifact: digest(response.stderr_artifact),
+            stdout_truncated: response.stdout_truncated,
+            stderr_truncated: response.stderr_truncated,
+        };
+        let json = serde_json::to_string(&output)
+            .map_err(|error| cli_err!(Output, "failed to encode execution output", error,))?;
+        println!("{json}");
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

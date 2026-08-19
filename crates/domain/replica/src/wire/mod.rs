@@ -30,6 +30,26 @@ pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
             event_log::AssistantResponse::try_new((*request_id).into(), content.clone())
                 .map_err(event_error)?,
         ),
+        WireEventPayload::ExecutionResult {
+            request_id,
+            command_identity,
+            outcome,
+            stdout_artifact,
+            stderr_artifact,
+            stdout_truncated,
+            stderr_truncated,
+        } => EventPayload::ExecutionResult(
+            event_log::ExecutionResult::try_new(
+                (*request_id).into(),
+                (*command_identity).into(),
+                wire_outcome(*outcome),
+                *stdout_artifact,
+                *stderr_artifact,
+                *stdout_truncated,
+                *stderr_truncated,
+            )
+            .map_err(event_error)?,
+        ),
         WireEventPayload::Checkpoint { label } => EventPayload::Checkpoint {
             label: label.clone(),
         },
@@ -72,6 +92,15 @@ pub fn to_wire_event(event: &LogEvent) -> WireEvent {
             request_id: response.request_id().into(),
             content: response.content().to_owned(),
         },
+        EventPayload::ExecutionResult(result) => WireEventPayload::ExecutionResult {
+            request_id: result.request_id().into_uuid(),
+            command_identity: result.command_identity().into_bytes(),
+            outcome: domain_outcome(result.outcome()),
+            stdout_artifact: result.stdout_artifact(),
+            stderr_artifact: result.stderr_artifact(),
+            stdout_truncated: result.stdout_truncated(),
+            stderr_truncated: result.stderr_truncated(),
+        },
         EventPayload::Checkpoint { label } => WireEventPayload::Checkpoint {
             label: label.clone(),
         },
@@ -94,4 +123,20 @@ pub fn to_wire_event(event: &LogEvent) -> WireEvent {
 
 fn event_error(error: event_log::Error) -> Error {
     replica_err!(InvalidEvent, "replica event failed validation", error,)
+}
+
+fn wire_outcome(outcome: protocol::ExecutionOutcome) -> event_log::ExecutionOutcome {
+    match outcome {
+        protocol::ExecutionOutcome::Exited { code } => event_log::ExecutionOutcome::Exited { code },
+        protocol::ExecutionOutcome::TimedOut => event_log::ExecutionOutcome::TimedOut,
+        protocol::ExecutionOutcome::Cancelled => event_log::ExecutionOutcome::Cancelled,
+    }
+}
+
+fn domain_outcome(outcome: event_log::ExecutionOutcome) -> protocol::ExecutionOutcome {
+    match outcome {
+        event_log::ExecutionOutcome::Exited { code } => protocol::ExecutionOutcome::Exited { code },
+        event_log::ExecutionOutcome::TimedOut => protocol::ExecutionOutcome::TimedOut,
+        event_log::ExecutionOutcome::Cancelled => protocol::ExecutionOutcome::Cancelled,
+    }
 }

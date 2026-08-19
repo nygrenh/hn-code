@@ -302,3 +302,49 @@ fn rejects_duplicate_event_identifiers_in_one_history() {
     assert_eq!(error.kind(), ErrorKind::InvalidEvent);
     assert_eq!(log.events().len(), 1);
 }
+
+#[test]
+fn execution_result_round_trips_and_duplicate_correlation_is_rejected() {
+    let session_id = SessionId::new().unwrap();
+    let request_id = RequestId::new().unwrap();
+    let identity = id_base::CommandIdentity::from_bytes([7; 32]);
+    let result = ExecutionResult::try_new(
+        request_id,
+        identity,
+        ExecutionOutcome::Exited { code: Some(0) },
+        Some([1; 32]),
+        Some([2; 32]),
+        false,
+        true,
+    )
+    .unwrap();
+    let payload = EventPayload::ExecutionResult(result.clone());
+    assert_eq!(
+        EventPayload::from_storage(payload.kind(), payload.body().to_owned()).unwrap(),
+        payload
+    );
+
+    let mut log = EventLog::new(session_id);
+    log.append(
+        EventId::new().unwrap(),
+        timestamp(),
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
+    log.append(
+        EventId::new().unwrap(),
+        timestamp(),
+        EventPayload::ExecutionResult(result.clone()),
+    )
+    .unwrap();
+    let before = log.events().len();
+    let error = log
+        .append(
+            EventId::new().unwrap(),
+            timestamp(),
+            EventPayload::ExecutionResult(result),
+        )
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidEvent);
+    assert_eq!(log.events().len(), before);
+}

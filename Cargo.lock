@@ -2325,11 +2325,15 @@ version = "0.1.0"
 dependencies = [
  "tau-agent",
  "tau-agent-openai",
+ "tau-blobs",
+ "tau-blobs-fs",
  "tau-client-core",
  "tau-codec-json",
  "tau-domain",
  "tau-error-base",
  "tau-event-log",
+ "tau-exec",
+ "tau-exec-local",
  "tau-id-base",
  "tau-key-store",
  "tau-master-services",
@@ -2344,6 +2348,8 @@ dependencies = [
  "tau-time-base",
  "tau-transport-client",
  "tau-transport-server",
+ "tau-worktree",
+ "tau-worktree-git",
  "tokio",
 ]
 

@@ -164,6 +164,7 @@ impl EventLog {
         let mut completed = false;
         let mut event_ids = HashSet::with_capacity(self.events.len());
         let mut assistant_request_ids = HashSet::<RequestId>::with_capacity(self.events.len());
+        let mut execution_request_ids = HashSet::<RequestId>::with_capacity(self.events.len());
         for (index, event) in self.events.iter().enumerate() {
             let expected_sequence = index as u64 + 1;
             if event.session_id() != self.session_id || event.sequence() != expected_sequence {
@@ -194,6 +195,14 @@ impl EventLog {
                 return Err(event_log_err!(
                     InvalidEvent,
                     "assistant response request id is duplicated in the session history",
+                ));
+            }
+            if let EventPayload::ExecutionResult(result) = event.payload()
+                && !execution_request_ids.insert(result.request_id())
+            {
+                return Err(event_log_err!(
+                    InvalidEvent,
+                    "execution request id is duplicated in the session history"
                 ));
             }
             match event.payload() {
