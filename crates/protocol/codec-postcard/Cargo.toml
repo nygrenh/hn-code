@@ -11,5 +11,4 @@ path = "src/lib.rs"
 
 [dependencies]
 base = { workspace = true }
-protocol = { workspace = true }
 error-base = { workspace = true }

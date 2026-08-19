@@ -9,6 +9,3 @@ workspace = true
 [dependencies]
 base = { workspace = true }
 error-base = { workspace = true }
-observe-base = { workspace = true }
-runtime-base = { workspace = true }
-axum = { workspace = true, features = ["tokio", "http1"] }
