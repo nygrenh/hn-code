@@ -124,9 +124,13 @@ esac
 
 require_command nix
 require_command zellij
-[[ -n "${TAU_OPENAI_API_KEY:-}" ]] || die "TAU_OPENAI_API_KEY is required"
-[[ -n "${TAU_OPENAI_MODEL:-}" ]] || die "TAU_OPENAI_MODEL is required"
 [[ "${session_name}" =~ ^[[:alnum:]_-]+$ ]] || die "TAU_ZELLIJ_SESSION contains invalid characters"
+
+# Default to the local ninfer OpenAI-compatible server. Explicit environment
+# values continue to select another provider without changing this script.
+export TAU_OPENAI_API_KEY="${TAU_OPENAI_API_KEY:-local}"
+export TAU_OPENAI_MODEL="${TAU_OPENAI_MODEL:-qwen3.8-27b}"
+export TAU_OPENAI_BASE_URL="${TAU_OPENAI_BASE_URL:-http://127.0.0.1:30000}"
 
 umask 077
 mkdir -p -- "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs"
