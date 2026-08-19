@@ -600,6 +600,11 @@ async fn schema_contains_length_and_range_guards() {
     assert!(event_schema.contains("length(event_hash) = 32"));
     assert!(event_schema.contains("sequence >= 1"));
 
+    let creation_schema = include_str!("../../migrations/0006_session_creation_idempotency.sql");
+    assert!(creation_schema.contains("length(request_id) = 16"));
+    assert!(creation_schema.contains("length(command_identity) = 32"));
+    assert!(creation_schema.contains("length(session_id) = 16"));
+
     let session = Session::new(
         SessionId::new().unwrap(),
         ProjectId::new().unwrap(),
@@ -608,6 +613,25 @@ async fn schema_contains_length_and_range_guards() {
     .unwrap();
     let session_id = session.id();
     repository.create_session(session).await.unwrap();
+    let valid_session_id = session_id.as_bytes().to_vec();
+    for (request_id, command_identity, stored_session_id) in [
+        (vec![0_u8; 15], vec![0_u8; 32], valid_session_id.clone()),
+        (vec![0_u8; 16], vec![0_u8; 31], valid_session_id.clone()),
+        (vec![0_u8; 16], vec![0_u8; 32], vec![0_u8; 15]),
+    ] {
+        let malformed_creation = sqlx::query!(
+            "INSERT INTO session_creation_idempotency
+             (singleton, request_id, command_identity, session_id)
+             VALUES (1, ?, ?, ?)",
+            request_id,
+            command_identity,
+            stored_session_id,
+        )
+        .execute(repository.pool_for_test())
+        .await;
+        malformed_creation.unwrap_err();
+    }
+
     let event_id = vec![0_u8; 15];
     let event_hash = vec![0_u8; 32];
     let kind = "Message".to_owned();
