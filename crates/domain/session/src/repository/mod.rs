@@ -151,6 +151,61 @@ pub trait SessionRepository: Send + Sync {
     /// panic for an externally reachable failure.
     fn create<'a>(&'a self, session: Session) -> BoxFuture<'a, Result<(), Self::Error>>;
 
+    /// Looks up a durable idempotent session-creation result.
+    ///
+    /// A matching request and command identity returns the original session;
+    /// reuse of the request identifier with another identity is an error.
+    /// This read occurs before callers generate candidate identifiers, so a
+    /// committed retry does not depend on entropy.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's typed conflict for identity reuse, invalid-data
+    /// error for a corrupt mapping, or source-preserving operational error.
+    ///
+    /// The caller owns the deadline. Cancellation at an asynchronous I/O point
+    /// leaves storage unchanged. The lookup is read-only, returns a fully
+    /// validated session in event order, must not block an executor thread, and
+    /// releases all resources without detached cleanup when dropped.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for malformed persisted data, conflicts,
+    /// operational failure, deadline expiry, or cancellation.
+    fn load_created<'a>(
+        &'a self,
+        key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<Option<CreateResult>, Self::Error>>;
+
+    /// Atomically creates a session or replays a concurrent/prior create.
+    ///
+    /// The session, initial events, and idempotency record form one atomic
+    /// commit. Implementations must recheck the key inside the serialized write
+    /// boundary. A matching record returns the original session; an incompatible
+    /// identity is an error. Cancellation before commit leaves no result, while
+    /// cancellation racing with commit is recovered through [`Self::load_created`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's typed conflict, invalid-data, or source-preserving
+    /// operational error. An error racing with commit does not prove absence;
+    /// callers retry the lookup with the same key.
+    ///
+    /// The caller owns the deadline. Initial events retain domain order. The
+    /// implementation must not block an executor thread or detach work; dropping
+    /// the future releases transaction resources, with only an already-completed
+    /// atomic commit allowed to remain durable.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for invalid session data, key conflicts,
+    /// persistence failure, deadline expiry, or cancellation.
+    fn create_idempotent<'a>(
+        &'a self,
+        session: Session,
+        key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<CreateResult, Self::Error>>;
+
     /// Loads a session, returning `None` when it does not exist.
     ///
     /// This operation is read-only and returns a validated session projection.

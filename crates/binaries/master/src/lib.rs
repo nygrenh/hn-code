@@ -1200,23 +1200,46 @@ where
             }
             Command::CreateSession { request_id } => {
                 self.security.require_trusted(peer)?;
-                let session_id = SessionId::new().map_err(|error| {
-                    master_err!(Entropy, "failed to generate session identifier", error,)
-                })?;
-                let project_id = ProjectId::new().map_err(|error| {
-                    master_err!(Entropy, "failed to generate project identifier", error,)
-                })?;
-                let event = self
+                let semantic_request_id = RequestId::from_uuid(request_id);
+                let command_identity = Command::CreateSession { request_id }.identity();
+                let result = match self
                     .service
-                    .start_session_event(session_id, project_id, Timestamp::now_utc())
+                    .created_session(semantic_request_id, command_identity)
                     .await
                     .map_err(|error| {
-                        master_err!(Service, "master could not create a session", error,)
+                        master_err!(Service, "master could not recover session creation", error,)
+                    })? {
+                    Some(result) => result,
+                    None => {
+                        let session_id = SessionId::new().map_err(|error| {
+                            master_err!(Entropy, "failed to generate session identifier", error,)
+                        })?;
+                        let project_id = ProjectId::new().map_err(|error| {
+                            master_err!(Entropy, "failed to generate project identifier", error,)
+                        })?;
+                        self.service
+                            .start_session_command(
+                                semantic_request_id,
+                                command_identity,
+                                session_id,
+                                project_id,
+                                Timestamp::now_utc(),
+                            )
+                            .await
+                            .map_err(|error| {
+                                master_err!(Service, "master could not create a session", error,)
+                            })?
+                    }
+                };
+                let session_id = result.session().id();
+                let event =
+                    result.session().events().first().ok_or_else(|| {
+                        master_err!(Service, "created session has no initial event")
                     })?;
                 Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
                     request_id,
                     session_id: session_id.into(),
-                    event: to_wire_event(&event),
+                    event: to_wire_event(event),
                 })))
             }
             Command::AppendMessage {
@@ -2170,7 +2193,8 @@ mod tests {
     use replica_sqlite::SqliteReplicaStore;
     use secure_channel::{ClientConfig, ClientHandshake, ServerConfig, ServerHandshake};
     use session::{
-        AppendResult, EventInput, IdempotencyKey, Session, SessionEventPage, SessionRepository,
+        AppendResult, CreateResult, EventInput, IdempotencyKey, Session, SessionEventPage,
+        SessionRepository,
     };
     use std::{
         future::Future,
@@ -2210,6 +2234,21 @@ mod tests {
         type Error = NonCloneRepositoryError;
 
         fn create<'a>(&'a self, _: Session) -> TestRepositoryFuture<'a, Result<(), Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
+        fn load_created<'a>(
+            &'a self,
+            _: IdempotencyKey,
+        ) -> TestRepositoryFuture<'a, Result<Option<CreateResult>, Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
+        fn create_idempotent<'a>(
+            &'a self,
+            _: Session,
+            _: IdempotencyKey,
+        ) -> TestRepositoryFuture<'a, Result<CreateResult, Self::Error>> {
             Box::pin(async { Err(NonCloneRepositoryError) })
         }
 
@@ -3024,8 +3063,26 @@ mod tests {
         )
         .await;
         let Message::CommandEvent(created) = response.message else {
-            panic!("expected correlated create-session event");
+            panic!(
+                "expected correlated create-session event: {:?}",
+                response.message
+            );
         };
+        let response = roundtrip_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &client_core::create_session_frame(create_request),
+            deadline,
+        )
+        .await;
+        let Message::CommandEvent(replayed) = response.message else {
+            panic!(
+                "expected replayed create-session event: {:?}",
+                response.message
+            );
+        };
+        assert_eq!(replayed, created);
         let mut client =
             Client::from_created_response(replica_store.clone(), create_request, created)
                 .await

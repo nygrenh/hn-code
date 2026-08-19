@@ -9,8 +9,8 @@
 use event_log::EventPayload;
 use id_base::{ProjectId, RequestId};
 use session::{
-    CommandIdentity, EventInput, IdempotencyKey, Session, SessionEventPage, SessionId,
-    SessionRepository, SessionSnapshot,
+    CommandIdentity, CreateResult, EventInput, IdempotencyKey, Session, SessionEventPage,
+    SessionId, SessionRepository, SessionSnapshot,
 };
 use time_base::Timestamp;
 
@@ -64,6 +64,71 @@ impl<R> MasterService<R>
 where
     R: SessionRepository,
 {
+    /// Recovers a previously committed idempotent session creation.
+    ///
+    /// This lookup is intentionally available before generating candidate
+    /// identifiers, so a retry of a committed request does not require entropy.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error for identity conflict,
+    /// corrupt persisted state, or operational failure.
+    ///
+    /// The caller owns the deadline. This read-only operation preserves event
+    /// order, leaves storage unchanged on cancellation, performs no blocking
+    /// work itself, and retains no cleanup task after completion or cancellation.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for conflicts, malformed storage, repository
+    /// failure, deadline expiry, or cancellation.
+    pub async fn created_session(
+        &self,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+    ) -> Result<Option<CreateResult>, Error> {
+        self.repository
+            .load_created(IdempotencyKey::new(request_id, command_identity))
+            .await
+            .map_err(repository_error)
+    }
+
+    /// Atomically creates or replays a session creation command.
+    ///
+    /// The repository rechecks the request inside its write boundary, so
+    /// concurrent callers converge on one committed session. Cancellation
+    /// before commit leaves no result; after an uncertain commit callers recover
+    /// with [`Self::created_session`] using the same request and identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-request error for invalid candidate state or a
+    /// source-preserving repository error for conflicts and persistence failure.
+    ///
+    /// The caller owns the deadline. Session state, ordered initial events, and
+    /// the replay mapping commit atomically. The method performs no blocking work
+    /// itself, creates no detached task, and leaves cleanup to the repository
+    /// future when cancelled.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid identifiers, conflicts, repository
+    /// failure, deadline expiry, or cancellation.
+    pub async fn start_session_command(
+        &self,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+        session_id: SessionId,
+        project_id: ProjectId,
+        created_at: Timestamp,
+    ) -> Result<CreateResult, Error> {
+        let session = Session::new(session_id, project_id, created_at).map_err(invalid_request)?;
+        self.repository
+            .create_idempotent(session, IdempotencyKey::new(request_id, command_identity))
+            .await
+            .map_err(repository_error)
+    }
+
     /// Creates and persists a new session.
     ///
     /// # Errors
@@ -558,6 +623,7 @@ mod tests {
     #[derive(Default)]
     struct MemoryRepository {
         session: Mutex<Option<Session>>,
+        creation: Mutex<Option<(RequestId, CommandIdentity)>>,
         idempotency: Mutex<HashMap<StoredIdempotencyKey, (CommandIdentity, u64)>>,
     }
 
@@ -575,6 +641,63 @@ mod tests {
                 }
                 *stored = Some(session);
                 Ok(())
+            })
+        }
+
+        fn load_created<'a>(
+            &'a self,
+            key: IdempotencyKey,
+        ) -> BoxFuture<'a, Result<Option<CreateResult>, Self::Error>> {
+            Box::pin(async move {
+                let creation = self.creation.lock().unwrap();
+                let Some((request_id, identity)) = *creation else {
+                    return Ok(None);
+                };
+                if request_id != key.request_id() || identity != key.command_identity() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "session creation request conflict",
+                    ));
+                }
+                let session = self
+                    .session
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .ok_or_else(|| std::io::Error::other("created session missing"))?;
+                Ok(Some(CreateResult::new(session, true)))
+            })
+        }
+
+        fn create_idempotent<'a>(
+            &'a self,
+            session: Session,
+            key: IdempotencyKey,
+        ) -> BoxFuture<'a, Result<CreateResult, Self::Error>> {
+            Box::pin(async move {
+                let mut creation = self.creation.lock().unwrap();
+                let mut stored = self.session.lock().unwrap();
+                if let Some((request_id, identity)) = *creation {
+                    if request_id != key.request_id() || identity != key.command_identity() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::AlreadyExists,
+                            "session creation request conflict",
+                        ));
+                    }
+                    return stored
+                        .clone()
+                        .map(|session| CreateResult::new(session, true))
+                        .ok_or_else(|| std::io::Error::other("created session missing"));
+                }
+                if stored.is_some() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "session exists",
+                    ));
+                }
+                *stored = Some(session.clone());
+                *creation = Some((key.request_id(), key.command_identity()));
+                Ok(CreateResult::new(session, false))
             })
         }
 

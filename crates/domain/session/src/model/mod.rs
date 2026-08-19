@@ -40,6 +40,30 @@ pub struct AppendResult {
     replayed: bool,
 }
 
+/// The durable result of an idempotent session creation command.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreateResult {
+    session: Session,
+    replayed: bool,
+}
+
+impl CreateResult {
+    /// Creates a result for a newly committed or replayed session creation.
+    pub fn new(session: Session, replayed: bool) -> Self {
+        Self { session, replayed }
+    }
+
+    /// Returns the created session and its initial event.
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// Reports whether this result was recovered from a prior commit.
+    pub const fn replayed(&self) -> bool {
+        self.replayed
+    }
+}
+
 impl AppendResult {
     /// Creates an append result for a normal or replayed operation.
     pub fn new(session: Session, event: LogEvent, replayed: bool) -> Self {

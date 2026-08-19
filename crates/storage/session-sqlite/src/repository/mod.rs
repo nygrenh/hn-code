@@ -9,7 +9,7 @@ use base::BoxFuture;
 use event_log::{EventHash, EventLog, LogEvent};
 use id_base::{CommandIdentity, RequestId, SessionId};
 use session::{
-    AppendResult, EventInput, IdempotencyKey, MAX_SESSION_EVENT_PAGE_EVENTS, Session,
+    AppendResult, CreateResult, EventInput, IdempotencyKey, MAX_SESSION_EVENT_PAGE_EVENTS, Session,
     SessionEventPage, SessionRepository,
 };
 use sqlx::SqlitePool;
@@ -148,6 +148,104 @@ impl SqliteSessionRepository {
             insert_event(&mut transaction, event).await?;
         }
         transaction.commit().await.map_err(database_error)
+    }
+
+    /// Loads a committed session creation by request identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Conflict` for mismatched identity, `InvalidData` for a corrupt
+    /// mapping, or `Database` with its SQLite source for operational failure.
+    ///
+    /// The caller owns the deadline. Cancellation is read-only and releases the
+    /// transaction guard. Events are returned in order; async SQLx owns the
+    /// SQLite work and no task or cleanup obligation is detached.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed rows, conflicts, SQLite errors,
+    /// deadline expiry, or cancellation.
+    pub async fn load_created_session(
+        &self,
+        key: IdempotencyKey,
+    ) -> Result<Option<CreateResult>, Error> {
+        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let result = load_created_from(&mut transaction, key).await?;
+        transaction.rollback().await.map_err(database_error)?;
+        Ok(result)
+    }
+
+    /// Atomically creates a session and its durable idempotency record.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Conflict` for an existing incompatible session/request,
+    /// `InvalidData` for invalid session state, or source-preserving `Database`
+    /// for another SQLite failure.
+    ///
+    /// The caller owns the deadline. The singleton metadata, ordered events, and
+    /// replay mapping commit in one transaction. Cancellation before commit rolls
+    /// back; cancellation racing with commit is recovered by loading the key.
+    /// SQLx performs the SQLite work without a detached task, and dropping the
+    /// future releases its transaction/connection resources.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid session data, conflicts, SQLite
+    /// failure, deadline expiry, or cancellation.
+    pub async fn create_session_idempotent(
+        &self,
+        session: Session,
+        key: IdempotencyKey,
+    ) -> Result<CreateResult, Error> {
+        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        if let Some(result) = load_created_from(&mut transaction, key).await? {
+            transaction.rollback().await.map_err(database_error)?;
+            return Ok(result);
+        }
+
+        EventLog::from_events(session.id(), session.events().to_vec()).map_err(event_log_error)?;
+        let session_id = session.id().as_bytes().to_vec();
+        let project_id = session.project_id().as_bytes().to_vec();
+        let created_at = session.created_at();
+        let created_seconds = created_at.unix_timestamp();
+        let created_nanos = i64::from(created_at.nanosecond());
+        let status = session.status().as_str().to_owned();
+        sqlx::query!(
+            "INSERT INTO session_metadata
+             (singleton, session_id, project_id, created_seconds, created_nanos, status)
+             VALUES (1, ?, ?, ?, ?, ?)",
+            session_id,
+            project_id,
+            created_seconds,
+            created_nanos,
+            status,
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| {
+            classified_database_error(error, "session already exists or could not be created")
+        })?;
+        for event in session.events() {
+            insert_event(&mut transaction, event).await?;
+        }
+        let request_id = key.request_id().as_bytes().to_vec();
+        let command_identity = key.command_identity().as_bytes().to_vec();
+        sqlx::query!(
+            "INSERT INTO session_creation_idempotency
+             (singleton, request_id, command_identity, session_id)
+             VALUES (1, ?, ?, ?)",
+            request_id,
+            command_identity,
+            session_id,
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| {
+            classified_database_error(error, "could not persist session creation idempotency")
+        })?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(CreateResult::new(session, false))
     }
 
     /// Loads and validates a session projection without changing the database.
@@ -395,6 +493,16 @@ impl SqliteSessionRepository {
             .await?
             .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
 
+        // Creation and in-session commands share the request-ID namespace.
+        // A mismatched identity is reported by the creation lookup before an
+        // append record can be created for the same request.
+        if load_created_from(&mut transaction, key).await?.is_some() {
+            return Err(session_sqlite_err!(
+                Conflict,
+                "session creation request ID cannot be reused for another command",
+            ));
+        }
+
         if let Some(record) =
             load_idempotency(&mut transaction, session_id, key.request_id()).await?
         {
@@ -455,6 +563,21 @@ impl SessionRepository for SqliteSessionRepository {
 
     fn create<'a>(&'a self, session: Session) -> BoxFuture<'a, Result<(), Self::Error>> {
         Box::pin(self.create_session(session))
+    }
+
+    fn load_created<'a>(
+        &'a self,
+        key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<Option<CreateResult>, Self::Error>> {
+        Box::pin(self.load_created_session(key))
+    }
+
+    fn create_idempotent<'a>(
+        &'a self,
+        session: Session,
+        key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<CreateResult, Self::Error>> {
+        Box::pin(self.create_session_idempotent(session, key))
     }
 
     fn load<'a>(
@@ -561,6 +684,46 @@ async fn load_session_from(
         ));
     }
     Ok(Some(session))
+}
+
+async fn load_created_from(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key: IdempotencyKey,
+) -> Result<Option<CreateResult>, Error> {
+    let request_id = key.request_id().as_bytes().to_vec();
+    let Some(row) = sqlx::query!(
+        "SELECT command_identity, session_id
+         FROM session_creation_idempotency WHERE request_id = ?",
+        request_id,
+    )
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(database_error)?
+    else {
+        return Ok(None);
+    };
+    let identity: [u8; 32] = row.command_identity.try_into().map_err(|_bytes| {
+        session_sqlite_err!(
+            InvalidData,
+            "creation command identity must contain 32 bytes"
+        )
+    })?;
+    if CommandIdentity::from_bytes(identity) != key.command_identity() {
+        return Err(session_sqlite_err!(
+            Conflict,
+            "request ID was already used for a different session creation",
+        ));
+    }
+    let session_id = session_id_from_bytes(&row.session_id)?;
+    let session = load_session_from(transaction, session_id)
+        .await?
+        .ok_or_else(|| {
+            session_sqlite_err!(
+                InvalidData,
+                "session creation idempotency refers to a missing session",
+            )
+        })?;
+    Ok(Some(CreateResult::new(session, true)))
 }
 
 async fn insert_event(

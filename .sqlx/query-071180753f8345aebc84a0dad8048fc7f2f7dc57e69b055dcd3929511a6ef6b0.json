@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO session_creation_idempotency\n             (singleton, request_id, command_identity, session_id)\n             VALUES (1, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "071180753f8345aebc84a0dad8048fc7f2f7dc57e69b055dcd3929511a6ef6b0"
+}

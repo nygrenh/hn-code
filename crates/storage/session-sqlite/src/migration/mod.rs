@@ -48,6 +48,15 @@ pub(crate) fn migrator() -> sqlx::migrate::Migrator {
                 )),
                 false,
             ),
+            sqlx::migrate::Migration::new(
+                6,
+                Cow::Borrowed("session_creation_idempotency"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!(
+                    "../../migrations/0006_session_creation_idempotency.sql"
+                )),
+                false,
+            ),
         ]),
         ..sqlx::migrate::Migrator::DEFAULT
     }

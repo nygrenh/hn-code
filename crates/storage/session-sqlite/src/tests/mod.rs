@@ -99,6 +99,164 @@ async fn persists_and_reloads_session_with_projection() {
     assert_eq!(loaded.events().last().unwrap().sequence(), 4);
 }
 
+fn creation_fixture() -> (Session, session::IdempotencyKey) {
+    let session = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        Timestamp::from_unix_timestamp(10).unwrap(),
+    )
+    .unwrap();
+    let key = session::IdempotencyKey::new(
+        RequestId::new().unwrap(),
+        CommandIdentity::from_bytes([7; 32]),
+    );
+    (session, key)
+}
+
+#[tokio::test]
+async fn idempotent_creation_replays_the_exact_session() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let (session, key) = creation_fixture();
+    let first = repository
+        .create_session_idempotent(session.clone(), key)
+        .await
+        .unwrap();
+    let different_candidate = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        Timestamp::from_unix_timestamp(99).unwrap(),
+    )
+    .unwrap();
+    let retry = repository
+        .create_session_idempotent(different_candidate, key)
+        .await
+        .unwrap();
+    assert!(!first.replayed());
+    assert!(retry.replayed());
+    assert_eq!(retry.session(), &session);
+    assert_eq!(
+        repository.load_created_session(key).await.unwrap(),
+        Some(retry)
+    );
+}
+
+#[tokio::test]
+async fn creation_request_reuse_with_another_identity_is_a_conflict() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let (session, key) = creation_fixture();
+    repository
+        .create_session_idempotent(session, key)
+        .await
+        .unwrap();
+    let conflicting_key =
+        session::IdempotencyKey::new(key.request_id(), CommandIdentity::from_bytes([8; 32]));
+    let error = repository
+        .load_created_session(conflicting_key)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+}
+
+#[tokio::test]
+async fn concurrent_creation_retries_converge_on_one_session() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let (first_candidate, key) = creation_fixture();
+    let second_candidate = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        Timestamp::from_unix_timestamp(20).unwrap(),
+    )
+    .unwrap();
+    let (first, second) = tokio::join!(
+        repository.create_session_idempotent(first_candidate, key),
+        repository.create_session_idempotent(second_candidate, key),
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert_ne!(first.replayed(), second.replayed());
+    assert_eq!(first.session(), second.session());
+}
+
+#[tokio::test]
+async fn creation_replay_survives_repository_restart() {
+    let database = TempDatabase::new();
+    let (session, key) = creation_fixture();
+    {
+        let repository = SqliteSessionRepository::connect(&database.url())
+            .await
+            .unwrap();
+        repository
+            .create_session_idempotent(session.clone(), key)
+            .await
+            .unwrap();
+    }
+    let reopened = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let replay = reopened.load_created_session(key).await.unwrap().unwrap();
+    assert!(replay.replayed());
+    assert_eq!(replay.session(), &session);
+}
+
+#[tokio::test]
+async fn unpolled_creation_future_leaves_no_durable_result() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let (session, key) = creation_fixture();
+    let future = repository.create_session_idempotent(session, key);
+    drop(future);
+    assert_eq!(repository.load_created_session(key).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn creation_request_cannot_be_reused_for_an_append() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let (session, creation_key) = creation_fixture();
+    let session_id = session.id();
+    repository
+        .create_session_idempotent(session, creation_key)
+        .await
+        .unwrap();
+    let append_key = session::IdempotencyKey::new(
+        creation_key.request_id(),
+        CommandIdentity::from_bytes([9; 32]),
+    );
+    let error = repository
+        .append_idempotent_event(
+            session_id,
+            append_key,
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(11).unwrap(),
+                event_log::EventPayload::Message {
+                    content: "must conflict".into(),
+                },
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+    assert_eq!(
+        repository
+            .load_session(session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .events()
+            .len(),
+        1
+    );
+}
+
 #[tokio::test]
 async fn event_pages_are_bounded_ordered_and_cursor_aware() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
@@ -242,7 +400,7 @@ async fn migrations_upgrade_and_are_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6]);
     let index_count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'session_events_occurred_at'",
