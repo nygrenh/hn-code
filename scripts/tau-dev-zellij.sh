@@ -8,9 +8,9 @@ state_dir="${repo_root}/.tau"
 master_keys="${state_dir}/master-keys"
 client_keys="${state_dir}/client-keys"
 master_identity="${master_keys}/master.identity"
-client_rc="${state_dir}/client-shell.bash"
 layout_file="${state_dir}/zellij-layout.kdl"
 session_name="${TAU_ZELLIJ_SESSION:-tau-dev}"
+watch_arguments=(-w crates -w Cargo.toml -w Cargo.lock -e rs -e toml -r)
 
 die() {
 	printf 'tau-dev: %s\n' "$*" >&2
@@ -21,66 +21,42 @@ require_command() {
 	command -v "$1" >/dev/null 2>&1 || die "$1 is required"
 }
 
-write_client_rc() {
-	local temporary="${client_rc}.$$"
-	(
-		umask 077
-		cat >"${temporary}" <<'EOF'
-if [[ -f "${HOME}/.bashrc" ]]; then
-	# Preserve the developer's normal interactive shell setup before adding Tau helpers.
-	source "${HOME}/.bashrc"
-fi
-
-tau() {
-	command cargo run --quiet -p tau-cli -- "$@"
-}
-
-tau-new() {
-	local output session_id temporary
-	output="$(tau create-session)" || {
-		printf '%s\n' "${output}"
-		return 1
-	}
-	printf '%s\n' "${output}"
-	session_id="$(printf '%s\n' "${output}" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')"
-	if [[ -z "${session_id}" ]]; then
-		printf 'tau: create-session did not return a session id\n' >&2
-		return 1
+# Reads a saved session id, or pairs and creates one, then exports
+# TAU_SESSION_ID. Runs inside the Nix environment; requires cargo.
+ensure_session_id() {
+	if [[ -f "${TAU_DEV_SESSION_FILE}" ]]; then
+		IFS= read -r TAU_SESSION_ID <"${TAU_DEV_SESSION_FILE}"
+		if [[ "${TAU_SESSION_ID}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+			export TAU_SESSION_ID
+			return
+		fi
+		unset TAU_SESSION_ID
+		printf 'Ignored invalid saved session id\n' >&2
 	fi
-	export TAU_SESSION_ID="${session_id}"
+
+	local output temporary
+	output="$(cargo run --quiet -p tau-cli -- create-session)" || die "create-session failed: ${output}"
+	TAU_SESSION_ID="$(printf '%s\n' "${output}" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')"
+	[[ -n "${TAU_SESSION_ID}" ]] || die "create-session did not return a session id"
+	export TAU_SESSION_ID
+
 	temporary="${TAU_DEV_SESSION_FILE}.$$"
 	(umask 077 && printf '%s\n' "${TAU_SESSION_ID}" >"${temporary}")
 	chmod 600 "${temporary}"
 	mv -f -- "${temporary}" "${TAU_DEV_SESSION_FILE}"
-	printf 'TAU_SESSION_ID=%s is now active in this pane\n' "${TAU_SESSION_ID}"
-}
-
-if [[ -f "${TAU_DEV_SESSION_FILE}" ]]; then
-	IFS= read -r TAU_SESSION_ID <"${TAU_DEV_SESSION_FILE}"
-	if [[ "${TAU_SESSION_ID}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
-		export TAU_SESSION_ID
-		printf 'Restored TAU_SESSION_ID=%s\n' "${TAU_SESSION_ID}"
-	else
-		unset TAU_SESSION_ID
-		printf 'Ignored invalid saved session id\n' >&2
-	fi
-fi
-
-printf '\nTau client is ready. Useful commands:\n'
-printf '  tau-new                 pair and create a session\n'
-printf '  tau message "hello"     send a message after tau-new\n'
-printf '  tau status              inspect the local replica\n'
-printf '  tau execute --workspace tau --revision HEAD -- printf "hello\\n"\n\n'
-EOF
-		chmod 600 "${temporary}"
-		mv -f -- "${temporary}" "${client_rc}"
-	)
 }
 
 master_pane() {
 	cd -- "${repo_root}"
 	export TAU_KEY_STORE="${master_keys}"
-	exec nix develop --command cargo run -p tau-master
+	exec nix develop --command watchexec "${watch_arguments[@]}" -- cargo run -p tau-master
+}
+
+client_chat() {
+	cd -- "${repo_root}"
+	ensure_session_id
+	printf 'TAU_SESSION_ID=%s\n' "${TAU_SESSION_ID}"
+	exec watchexec "${watch_arguments[@]}" -- cargo run --quiet -p tau-cli -- chat
 }
 
 client_pane() {
@@ -102,8 +78,7 @@ client_pane() {
 	export TAU_MASTER_STATIC_KEY="${master_key}"
 
 	printf 'Master public key: %s\n' "${TAU_MASTER_STATIC_KEY}"
-	printf 'The one-time pairing code is already available to tau-cli in this pane.\n'
-	exec nix develop --command bash --noprofile --rcfile "${client_rc}" -i
+	exec nix develop --command bash "${script_path}" __client-chat
 }
 
 case "${1:-}" in
@@ -112,6 +87,9 @@ __master)
 	;;
 __client)
 	client_pane
+	;;
+__client-chat)
+	client_chat
 	;;
 --help | -h)
 	printf 'Usage: %s [--dry-run]\n' "${0##*/}"
@@ -135,7 +113,6 @@ export TAU_OPENAI_BASE_URL="${TAU_OPENAI_BASE_URL:-http://127.0.0.1:30000}"
 umask 077
 mkdir -p -- "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs"
 chmod 700 -- "${state_dir}" "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs"
-write_client_rc
 
 export SQLX_OFFLINE=1
 export CARGO_TARGET_DIR="${repo_root}/.local/cargo-target"
@@ -170,7 +147,7 @@ layout="layout {
             pane name=\"master\" command=\"${escaped_script}\" {
                 args \"__master\"
             }
-            pane name=\"client\" command=\"${escaped_script}\" focus=true {
+            pane name=\"chat\" command=\"${escaped_script}\" focus=true {
                 args \"__client\"
             }
         }

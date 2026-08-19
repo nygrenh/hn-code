@@ -263,6 +263,7 @@
             pkgs.just
             pkgs.nil
             pkgs.sccache
+            pkgs.watchexec
 
             # Python and Tree-sitter for the manual `tau-conventions` hk group.
             conventionPython
