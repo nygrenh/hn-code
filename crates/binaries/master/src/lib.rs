@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
 use std::{
+    env::VarError,
     error::Error as StdError,
     fmt,
     future::Future,
+    path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -15,7 +17,7 @@ use agent::{ChatRequest, ModelProvider};
 use agent_openai::{OpenAiConfig, model_provider};
 use codec_json::JsonCodec;
 use id_base::{ProjectId, RequestId, SessionId};
-use key_store::{FileKeyStore, KeyStore};
+use key_store::{FileKeyStore, KeyStore, OsKeyStore};
 use master_services::MasterService;
 use protocol::{
     Command, CommandEventResponse, Cursor, Frame, Message, PairingResponse, ResumeRequest,
@@ -39,6 +41,7 @@ error_base::define_error!(
         Protocol,
         SecureChannel,
         KeyStore,
+        Unavailable,
         Pairing,
         Lifecycle,
         Model,
@@ -54,6 +57,9 @@ const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MODEL_TIMEOUT: Duration = Duration::from_secs(30);
 const RESUME_PAGE_EVENTS: usize = 32;
+const DEFAULT_FILE_KEY_STORE_PATH: &str = ".tau/keys";
+const KEY_STORE_BACKEND_ENV: &str = "TAU_KEY_STORE_BACKEND";
+const KEY_STORE_PATH_ENV: &str = "TAU_KEY_STORE";
 
 /// Resource and deadline limits for a [`MasterEndpoint`].
 ///
@@ -240,6 +246,90 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
         .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))
 }
 
+#[derive(Debug, Eq, PartialEq)]
+struct CredentialStoreSettings {
+    backend: Option<String>,
+    filesystem_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum ResolvedCredentialStore {
+    Filesystem(PathBuf),
+    Native,
+}
+
+fn optional_environment_value(name: &str) -> Result<Option<String>, Error> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(VarError::NotPresent) => Ok(None),
+        Err(error @ VarError::NotUnicode(_)) => Err(master_err!(
+            Startup,
+            "master credential setting is not valid Unicode",
+            error,
+        )),
+    }
+}
+
+fn credential_store_settings_from_env() -> Result<CredentialStoreSettings, Error> {
+    Ok(CredentialStoreSettings {
+        backend: optional_environment_value(KEY_STORE_BACKEND_ENV)?,
+        filesystem_path: optional_environment_value(KEY_STORE_PATH_ENV)?.map(PathBuf::from),
+    })
+}
+
+fn resolve_credential_store(
+    settings: CredentialStoreSettings,
+) -> Result<ResolvedCredentialStore, Error> {
+    if settings
+        .filesystem_path
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        return Err(master_err!(
+            Startup,
+            "master filesystem credential path must not be empty",
+        ));
+    }
+
+    match (settings.backend.as_deref(), settings.filesystem_path) {
+        (Some("native"), Some(_)) => Err(master_err!(
+            Startup,
+            "native credential backend conflicts with TAU_KEY_STORE",
+        )),
+        (Some("native"), None) => Ok(ResolvedCredentialStore::Native),
+        (Some("filesystem") | None, Some(path)) => Ok(ResolvedCredentialStore::Filesystem(path)),
+        (Some("filesystem"), None) => Ok(ResolvedCredentialStore::Filesystem(PathBuf::from(
+            DEFAULT_FILE_KEY_STORE_PATH,
+        ))),
+        (None, None) if cfg!(target_os = "macos") => Ok(ResolvedCredentialStore::Native),
+        (None, None) => Ok(ResolvedCredentialStore::Filesystem(PathBuf::from(
+            DEFAULT_FILE_KEY_STORE_PATH,
+        ))),
+        (Some(_), _) => Err(master_err!(
+            Startup,
+            "TAU_KEY_STORE_BACKEND must be native or filesystem",
+        )),
+    }
+}
+
+fn key_store_error(message: &'static str, error: key_store::Error) -> Error {
+    match error.kind() {
+        key_store::ErrorKind::Unavailable
+        | key_store::ErrorKind::Locked
+        | key_store::ErrorKind::AccessDenied => master_err!(Unavailable, message, error,),
+        _ => master_err!(KeyStore, message, error,),
+    }
+}
+
+fn production_key_store() -> Result<Arc<dyn KeyStore>, Error> {
+    match resolve_credential_store(credential_store_settings_from_env()?)? {
+        ResolvedCredentialStore::Filesystem(path) => Ok(Arc::new(FileKeyStore::new(path))),
+        ResolvedCredentialStore::Native => OsKeyStore::new()
+            .map(|store| Arc::new(store) as Arc<dyn KeyStore>)
+            .map_err(|error| key_store_error("native credential store is unavailable", error)),
+    }
+}
+
 /// Runs the production master until SIGINT or SIGTERM, then drains owned
 /// connection handlers within the configured shutdown deadline.
 ///
@@ -251,8 +341,10 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
 ///
 /// # Errors
 ///
-/// Returns startup, signal, accept, handler, or drain errors. Key-store
-/// filesystem work is isolated in supervised blocking tasks.
+/// Returns startup, configuration, credential-store, signal, accept, handler,
+/// or drain errors. Credential-store work is isolated in supervised blocking
+/// tasks. Native selection on an unsupported or unavailable platform returns
+/// [`ErrorKind::Unavailable`] and never falls back to filesystem storage.
 ///
 /// # Cancellation
 ///
@@ -289,10 +381,9 @@ async fn run_master_with_shutdown<F>(
 where
     F: Future<Output = ()> + Send,
 {
+    let key_store = production_key_store()?;
     let service = open_master(database_url).await?;
     let provider = openai_provider_from_env()?;
-    let key_store_path = std::env::var("TAU_KEY_STORE").unwrap_or_else(|_| ".tau/keys".to_owned());
-    let key_store = Arc::new(FileKeyStore::new(key_store_path));
     let pairing = std::env::var("TAU_PAIRING_CODE")
         .ok()
         .map(|code| PairingCode::new(code, Duration::from_secs(10 * 60)))
@@ -611,10 +702,10 @@ impl<R> MasterEndpoint<R> {
         let alias = alias.into();
         let identity = key_store
             .load_or_create_identity(&alias)
-            .map_err(|error| master_err!(KeyStore, "failed to load master identity", error,))?;
+            .map_err(|error| key_store_error("failed to load master identity", error))?;
         let trusted_peers = key_store
             .load_trusted_peers(&alias)
-            .map_err(|error| master_err!(KeyStore, "failed to load trusted devices", error,))?;
+            .map_err(|error| key_store_error("failed to load trusted devices", error))?;
         validate_trusted_peers(&trusted_peers)?;
         Ok(Self::from_persistent_security(
             service,
@@ -677,15 +768,10 @@ impl<R> MasterEndpoint<R> {
             let result = (|| {
                 let identity = loading_store
                     .load_or_create_identity(&loading_alias)
-                    .map_err(|error| {
-                        master_err!(KeyStore, "failed to load master identity", error,)
-                    })?;
-                let trusted_peers =
-                    loading_store
-                        .load_trusted_peers(&loading_alias)
-                        .map_err(|error| {
-                            master_err!(KeyStore, "failed to load trusted devices", error,)
-                        })?;
+                    .map_err(|error| key_store_error("failed to load master identity", error))?;
+                let trusted_peers = loading_store
+                    .load_trusted_peers(&loading_alias)
+                    .map_err(|error| key_store_error("failed to load trusted devices", error))?;
                 Ok::<_, Error>((identity, trusted_peers))
             })();
             let _send_result = result_sender.send(result);
@@ -1621,6 +1707,7 @@ fn wire_error(error: &Error) -> WireError {
         ErrorKind::Transport
         | ErrorKind::SecureChannel
         | ErrorKind::KeyStore
+        | ErrorKind::Unavailable
         | ErrorKind::Startup
         | ErrorKind::Lifecycle => WireError::new(WireErrorCode::Internal, "internal server error"),
         ErrorKind::Entropy => WireError::new(WireErrorCode::Internal, "internal server error"),
@@ -2193,9 +2280,7 @@ impl SecurityState {
             result_receiver
                 .await
                 .map_err(|error| master_err!(Lifecycle, "master trust task failed", error,))?
-                .map_err(
-                    |error| master_err!(KeyStore, "failed to persist paired device", error,),
-                )?;
+                .map_err(|error| key_store_error("failed to persist paired device", error))?;
         }
         let mut trusted_peers = self
             .trusted_peers
@@ -2259,6 +2344,16 @@ mod tests {
 
     const FIXTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
+    fn credential_settings(
+        backend: Option<&str>,
+        filesystem_path: Option<&str>,
+    ) -> CredentialStoreSettings {
+        CredentialStoreSettings {
+            backend: backend.map(str::to_owned),
+            filesystem_path: filesystem_path.map(PathBuf::from),
+        }
+    }
+
     #[derive(Clone)]
     struct RecordingProvider {
         calls: Arc<Mutex<Vec<(RequestId, String)>>>,
@@ -2283,6 +2378,74 @@ mod tests {
     }
 
     impl std::error::Error for NonCloneRepositoryError {}
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_defaults_to_private_filesystem_credentials() {
+        assert_eq!(
+            resolve_credential_store(credential_settings(None, None)).unwrap(),
+            ResolvedCredentialStore::Filesystem(PathBuf::from(DEFAULT_FILE_KEY_STORE_PATH))
+        );
+    }
+
+    #[test]
+    fn legacy_key_store_path_explicitly_selects_filesystem_credentials() {
+        assert_eq!(
+            resolve_credential_store(credential_settings(None, Some("private/credentials")))
+                .unwrap(),
+            ResolvedCredentialStore::Filesystem(PathBuf::from("private/credentials"))
+        );
+    }
+
+    #[test]
+    fn filesystem_backend_uses_its_default_or_configured_path() {
+        assert_eq!(
+            resolve_credential_store(credential_settings(Some("filesystem"), None)).unwrap(),
+            ResolvedCredentialStore::Filesystem(PathBuf::from(DEFAULT_FILE_KEY_STORE_PATH))
+        );
+        assert_eq!(
+            resolve_credential_store(credential_settings(
+                Some("filesystem"),
+                Some("private/credentials"),
+            ))
+            .unwrap(),
+            ResolvedCredentialStore::Filesystem(PathBuf::from("private/credentials"))
+        );
+    }
+
+    #[test]
+    fn native_backend_rejects_a_filesystem_path() {
+        let error = resolve_credential_store(credential_settings(
+            Some("native"),
+            Some("private/credentials"),
+        ))
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Startup);
+    }
+
+    #[test]
+    fn credential_backend_rejects_invalid_or_empty_settings() {
+        let backend_error =
+            resolve_credential_store(credential_settings(Some("automatic"), None)).unwrap_err();
+        assert_eq!(backend_error.kind(), ErrorKind::Startup);
+
+        let path_error =
+            resolve_credential_store(credential_settings(Some("filesystem"), Some("")))
+                .unwrap_err();
+        assert_eq!(path_error.kind(), ErrorKind::Startup);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn explicit_native_credentials_are_unavailable_without_fallback_on_linux() {
+        let resolved = resolve_credential_store(credential_settings(Some("native"), None)).unwrap();
+        assert_eq!(resolved, ResolvedCredentialStore::Native);
+
+        let error = OsKeyStore::new().unwrap_err();
+        assert_eq!(error.kind(), key_store::ErrorKind::Unavailable);
+        let master_error = key_store_error("native credential store is unavailable", error);
+        assert_eq!(master_error.kind(), ErrorKind::Unavailable);
+    }
 
     type TestRepositoryFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 

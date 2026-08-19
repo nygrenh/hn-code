@@ -13,10 +13,16 @@
 //!
 //! OpenAI settings are validated before the listener is bound. Other process
 //! settings select the session database (`TAU_SESSION_DATABASE`), listener
-//! address (`TAU_MASTER_ADDRESS`), key-store path (`TAU_KEY_STORE`), and
-//! optional 64-character hexadecimal pairing code (`TAU_PAIRING_CODE`). The
-//! client must receive the master's 32-byte public key out of band before
-//! first pairing and configure it as `TAU_MASTER_STATIC_KEY`.
+//! address (`TAU_MASTER_ADDRESS`), credential backend
+//! (`TAU_KEY_STORE_BACKEND=native|filesystem`), filesystem credential path
+//! (`TAU_KEY_STORE`), and optional 64-character hexadecimal pairing code
+//! (`TAU_PAIRING_CODE`). Linux defaults to the private filesystem adapter at
+//! `.tau/keys`; macOS defaults to its native credential store. Setting
+//! `TAU_KEY_STORE` without a backend explicitly selects the filesystem
+//! adapter for compatibility. Native selection and a filesystem path conflict,
+//! and an unavailable native adapter is an error rather than a silent
+//! fallback. The client must receive the master's 32-byte public key out of
+//! band before first pairing and configure it as `TAU_MASTER_STATIC_KEY`.
 
 #![forbid(unsafe_code)]
 
