@@ -1,0 +1,174 @@
+use crate::prelude::*;
+
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub(crate) enum CredentialBackend {
+    Filesystem,
+    Native,
+}
+
+impl CredentialBackend {
+    pub(crate) const fn platform_default() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Native
+        } else {
+            Self::Filesystem
+        }
+    }
+}
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "tau-cli",
+    about = "Tau command-line client",
+    long_about = "Tau command-line client. Mutating commands record a private pending request before sending. After cancellation or an uncertain transport failure, rerun the exact same command to reuse its request ID; a changed command is rejected until the original receives a committed response."
+)]
+pub(crate) struct Cli {
+    /// Replica database URL. TAU_REPLICA_DATABASE is used when omitted.
+    #[arg(long)]
+    pub(crate) replica_database: Option<String>,
+
+    /// Master WebSocket URL. TAU_MASTER_URL is used when omitted.
+    #[arg(long)]
+    pub(crate) master_url: Option<String>,
+
+    /// Session UUID. TAU_SESSION_ID is used when omitted.
+    #[arg(long, global = true)]
+    pub(crate) session_id: Option<String>,
+
+    /// Credential backend. Linux defaults to filesystem; macOS defaults to native.
+    #[arg(long, value_enum)]
+    pub(crate) credential_backend: Option<CredentialBackend>,
+
+    /// Directory for the explicitly selected filesystem credential backend.
+    #[arg(long)]
+    pub(crate) key_store: Option<PathBuf>,
+
+    /// Durable pending-command record used for retry-stable request IDs.
+    #[arg(long)]
+    pub(crate) pending_file: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+impl Cli {
+    #[cfg(test)]
+    pub(crate) fn parse_from<I, T>(arguments: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        Self::try_parse_from(arguments)
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// Show local state; requires --replica-database or TAU_REPLICA_DATABASE.
+    Status,
+    /// Synchronize the selected session from the master.
+    Resume,
+    /// Create the master's singleton session.
+    CreateSession {
+        /// Stable UUID to use for this request.
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Append a user message and return the durable assistant response.
+    Message {
+        content: String,
+        /// Stable UUID to use for this request.
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Create a named checkpoint.
+    Checkpoint {
+        label: String,
+        /// Stable UUID to use for this request.
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Complete the selected session.
+    Complete {
+        /// Stable UUID to use for this request.
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+}
+
+impl Command {
+    pub(crate) const fn name(&self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Resume => "resume",
+            Self::CreateSession { .. } => "create_session",
+            Self::Message { .. } => "message",
+            Self::Checkpoint { .. } => "checkpoint",
+            Self::Complete { .. } => "complete",
+        }
+    }
+
+    pub(crate) fn request_id(&self) -> Option<&str> {
+        match self {
+            Self::CreateSession { request_id }
+            | Self::Message { request_id, .. }
+            | Self::Checkpoint { request_id, .. }
+            | Self::Complete { request_id } => request_id.as_deref(),
+            Self::Status | Self::Resume => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_each_explicit_command() {
+        for arguments in [
+            vec!["tau-cli", "status"],
+            vec!["tau-cli", "resume"],
+            vec!["tau-cli", "create-session"],
+            vec!["tau-cli", "message", "hello"],
+            vec!["tau-cli", "checkpoint", "ready"],
+            vec!["tau-cli", "complete"],
+        ] {
+            Cli::parse_from(arguments).unwrap();
+        }
+    }
+
+    #[test]
+    fn rejects_the_old_ambiguous_positional_interface() {
+        Cli::parse_from(["tau-cli", "hello"]).unwrap_err();
+    }
+
+    #[test]
+    fn parses_explicit_request_and_linux_credential_configuration() {
+        let request_id = "00000000-0000-4000-8000-000000000001";
+        let cli = Cli::parse_from([
+            "tau-cli",
+            "--credential-backend",
+            "filesystem",
+            "--key-store",
+            "/tmp/tau-keys",
+            "message",
+            "--request-id",
+            request_id,
+            "hello",
+        ])
+        .unwrap();
+        assert_eq!(cli.credential_backend, Some(CredentialBackend::Filesystem));
+        assert_eq!(cli.command.request_id(), Some(request_id));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_defaults_to_the_explicit_filesystem_adapter() {
+        assert_eq!(
+            CredentialBackend::platform_default(),
+            CredentialBackend::Filesystem
+        );
+    }
+}

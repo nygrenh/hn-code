@@ -2145,6 +2145,9 @@ dependencies = [
 name = "tau-cli"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
  "tau-client-core",
  "tau-codec-json",
  "tau-error-base",

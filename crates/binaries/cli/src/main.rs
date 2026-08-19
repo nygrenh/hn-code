@@ -3,13 +3,18 @@
 use std::{
     future::Future,
     pin::Pin,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
+use clap::Parser;
 use client_core::Client;
 use codec_json::JsonCodec;
-use id_base::{Id, RequestId, SessionId};
-use key_store::{DeviceCredential, FileKeyStore, KeyStore};
+use command_args::{Cli, Command as CliCommand, CredentialBackend};
+use id_base::{CommandIdentity, Id, RequestId, SessionId};
+use key_store::{DeviceCredential, FileKeyStore, KeyStore, OsKeyStore};
+use output::Output;
+use pending::PendingStore;
 use protocol::{ChatResponse, Message};
 use replica_sqlite::SqliteReplicaStore;
 use secure_channel::{ClientConfig, ClientHandshake, SecureChannel};
@@ -29,18 +34,64 @@ error_base::define_error!(
         SecureChannel,
         KeyStore,
         Pairing,
-        Entropy
+        Entropy,
+        Pending,
+        Output
     }
 );
 
-async fn run() -> Result<(), Error> {
-    let configured_session_id = parse_optional_session_id(std::env::var("TAU_SESSION_ID"))?;
-    let database_url =
-        std::env::var("TAU_REPLICA_DATABASE").unwrap_or_else(|_| "sqlite::memory:".to_owned());
-    let master_url =
-        std::env::var("TAU_MASTER_URL").unwrap_or_else(|_| "ws://127.0.0.1:4321".to_owned());
-    let key_store_path = std::env::var("TAU_KEY_STORE").unwrap_or_else(|_| ".tau/keys".to_owned());
-    let key_store = FileKeyStore::new(key_store_path);
+#[derive(Default)]
+struct FailureContext {
+    request_id: Option<RequestId>,
+    session_id: Option<SessionId>,
+}
+
+async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
+    let configured_session_id = parse_configured_session_id(cli.session_id.as_deref())?;
+    context.session_id = configured_session_id;
+    let explicit_request_id = parse_explicit_request_id(cli.command.request_id())?;
+    context.request_id = explicit_request_id;
+    let environment_database = match std::env::var("TAU_REPLICA_DATABASE") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => {
+            return Err(cli_err!(
+                Startup,
+                "TAU_REPLICA_DATABASE is not valid Unicode",
+                error,
+            ));
+        }
+    };
+    let command_name = cli.command.name();
+    let database_url = select_replica_database(
+        cli.replica_database,
+        environment_database,
+        matches!(cli.command, CliCommand::Status),
+    )?;
+    let store = SqliteReplicaStore::connect(&database_url)
+        .await
+        .map_err(|error| cli_err!(Replica, "failed to open the replica database", error,))?;
+
+    if matches!(cli.command, CliCommand::Status) {
+        let session_id = configured_session_id.ok_or_else(missing_session_id)?;
+        let client = Client::load(store, session_id)
+            .await
+            .map_err(|error| cli_err!(Replica, "failed to load the client replica", error,))?;
+        return write_client_output(command_name, None, &client, "local", None);
+    }
+    if !matches!(cli.command, CliCommand::CreateSession { .. }) && configured_session_id.is_none() {
+        return Err(missing_session_id());
+    }
+
+    let master_url = cli.master_url.unwrap_or_else(|| {
+        std::env::var("TAU_MASTER_URL").unwrap_or_else(|_| "ws://127.0.0.1:4321".to_owned())
+    });
+    let pending_path = cli
+        .pending_file
+        .or_else(|| std::env::var_os("TAU_PENDING_COMMAND").map(Into::into))
+        .unwrap_or_else(|| ".tau/pending-command.json".into());
+    let pending_store = PendingStore::new(pending_path);
+    let key_store = select_key_store(cli.credential_backend, cli.key_store)?;
     let (key_store, identity, credential) = load_key_material(key_store).await?;
     if let Some(credential) = &credential
         && credential.device_static_key() != identity.public_key()
@@ -74,9 +125,6 @@ async fn run() -> Result<(), Error> {
         decode_hex_key(&encoded)?
     };
 
-    let store = SqliteReplicaStore::connect(&database_url)
-        .await
-        .map_err(|error| cli_err!(Replica, "failed to open the replica database", error,))?;
     let mut transport = ClientTransport::connect_until(&master_url, operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to connect to the master", error,))?;
@@ -155,23 +203,39 @@ async fn run() -> Result<(), Error> {
         save_device_credential(&key_store, credential).await?;
     }
 
-    let mut client = if let Some(session_id) = configured_session_id {
-        Client::load(store, session_id)
-            .await
-            .map_err(|error| cli_err!(Replica, "failed to load the client replica", error,))?
-    } else {
-        let request_id = RequestId::new().map_err(id_error)?;
+    if let CliCommand::CreateSession { request_id: _ } = &cli.command {
+        if configured_session_id.is_some() {
+            return Err(cli_err!(
+                Startup,
+                "create-session does not accept an existing session id"
+            ));
+        }
+        let identity = protocol::Command::CreateSession {
+            request_id: Id::nil(),
+        }
+        .identity();
+        let request_id = pending_store.acquire(identity, explicit_request_id).await?;
+        context.request_id = Some(request_id);
         let command = client_core::create_session_frame(request_id);
         send_frame(&mut transport, &mut channel, &codec, &command).await?;
         let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
         let response = correlated_command_event(frame, request_id)?;
-        Client::from_created_response(store, request_id, response)
+        context.session_id = Some(SessionId::from(response.session_id));
+        let client = Client::from_created_response(store, request_id, response)
             .await
-            .map_err(
-                |error| cli_err!(Replica, "failed to initialize the created session", error,),
-            )?
-    };
-    let session_id = client.session_id();
+            .map_err(|error| {
+                cli_err!(Replica, "failed to initialize the created session", error,)
+            })?;
+        pending_store.clear(request_id, identity).await?;
+        write_client_output(command_name, Some(request_id), &client, "committed", None)?;
+        close_transport(&mut transport).await?;
+        return Ok(());
+    }
+
+    let session_id = configured_session_id.ok_or_else(missing_session_id)?;
+    let mut client = Client::load(store, session_id)
+        .await
+        .map_err(|error| cli_err!(Replica, "failed to load the client replica", error,))?;
 
     let resume_deadline = operation_deadline();
     let mut resume_exchange = TransportResumeExchange {
@@ -182,59 +246,87 @@ async fn run() -> Result<(), Error> {
     };
     resume_until_complete(&mut client, &mut resume_exchange).await?;
 
-    if let Some(content) = one_shot_message()? {
-        let request_id = RequestId::new().map_err(id_error)?;
-        let command = client.append_message_command(request_id, content);
-        send_frame(&mut transport, &mut channel, &codec, &command).await?;
-        let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
-        let content = handle_chat_response(&mut client, frame, request_id, session_id).await?;
-        println!("{content}");
+    match cli.command {
+        CliCommand::Resume => {
+            write_client_output(command_name, None, &client, "synchronized", None)?;
+        }
+        CliCommand::Message {
+            content,
+            request_id: _,
+        } => {
+            let identity = command_identity(
+                client.append_message_command(RequestId::from_uuid(Id::nil()), &content),
+            )?;
+            let request_id = pending_store.acquire(identity, explicit_request_id).await?;
+            context.request_id = Some(request_id);
+            let command = client.append_message_command(request_id, content);
+            send_frame(&mut transport, &mut channel, &codec, &command).await?;
+            let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
+            let content = handle_chat_response(&mut client, frame, request_id, session_id).await?;
+            pending_store.clear(request_id, identity).await?;
+            write_client_output(
+                command_name,
+                Some(request_id),
+                &client,
+                "committed",
+                Some(&content),
+            )?;
+        }
+        CliCommand::Checkpoint {
+            label,
+            request_id: _,
+        } => {
+            let identity = command_identity(
+                client.create_checkpoint_command(RequestId::from_uuid(Id::nil()), &label),
+            )?;
+            let request_id = pending_store.acquire(identity, explicit_request_id).await?;
+            context.request_id = Some(request_id);
+            let command = client.create_checkpoint_command(request_id, label);
+            send_frame(&mut transport, &mut channel, &codec, &command).await?;
+            let response = correlated_command_event(
+                receive_frame(&mut transport, &mut channel, &codec).await?,
+                request_id,
+            )?;
+            client
+                .apply_command_event(request_id, response)
+                .await
+                .map_err(|error| cli_err!(Protocol, "checkpoint response is invalid", error,))?;
+            pending_store.clear(request_id, identity).await?;
+            write_client_output(command_name, Some(request_id), &client, "committed", None)?;
+        }
+        CliCommand::Complete { request_id: _ } => {
+            let identity =
+                command_identity(client.complete_session_command(RequestId::from_uuid(Id::nil())))?;
+            let request_id = pending_store.acquire(identity, explicit_request_id).await?;
+            context.request_id = Some(request_id);
+            let command = client.complete_session_command(request_id);
+            send_frame(&mut transport, &mut channel, &codec, &command).await?;
+            let response = correlated_command_event(
+                receive_frame(&mut transport, &mut channel, &codec).await?,
+                request_id,
+            )?;
+            client
+                .apply_command_event(request_id, response)
+                .await
+                .map_err(|error| {
+                    cli_err!(Protocol, "complete-session response is invalid", error,)
+                })?;
+            pending_store.clear(request_id, identity).await?;
+            write_client_output(command_name, Some(request_id), &client, "committed", None)?;
+        }
+        CliCommand::Status | CliCommand::CreateSession { .. } => {
+            return Err(cli_err!(Startup, "command dispatch is invalid"));
+        }
     }
-
-    if let Ok(label) = std::env::var("TAU_CHECKPOINT_LABEL") {
-        let request_id = RequestId::new().map_err(id_error)?;
-        let command = client.create_checkpoint_command(request_id, label);
-        send_frame(&mut transport, &mut channel, &codec, &command).await?;
-        let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
-        let response = correlated_command_event(frame, request_id)?;
-        client
-            .apply_command_event(request_id, response)
-            .await
-            .map_err(|error| cli_err!(Protocol, "checkpoint response is invalid", error,))?;
-    }
-
-    if std::env::var_os("TAU_COMPLETE_SESSION").is_some() {
-        let request_id = RequestId::new().map_err(id_error)?;
-        let command = client.complete_session_command(request_id);
-        send_frame(&mut transport, &mut channel, &codec, &command).await?;
-        let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
-        let response = correlated_command_event(frame, request_id)?;
-        client
-            .apply_command_event(request_id, response)
-            .await
-            .map_err(|error| cli_err!(Protocol, "complete-session response is invalid", error,))?;
-    }
-
-    eprintln!(
-        "connected to master for session {} ({} events)",
-        client.session_id(),
-        client.snapshot().event_count()
-    );
-    transport
-        .close_until(operation_deadline())
-        .await
-        .map_err(|error| cli_err!(Transport, "failed to close the master connection", error,))
+    close_transport(&mut transport).await
 }
 
-fn parse_optional_session_id(
-    value: Result<String, std::env::VarError>,
-) -> Result<Option<SessionId>, Error> {
-    match value {
-        Ok(value) => value
-            .parse::<Id>()
-            .map(SessionId::from_uuid)
-            .map(Some)
-            .map_err(|error| cli_err!(Startup, "TAU_SESSION_ID is not a UUID", error,)),
+fn parse_configured_session_id(cli_value: Option<&str>) -> Result<Option<SessionId>, Error> {
+    if let Some(value) = cli_value {
+        return parse_session_id(value).map(Some);
+    }
+    match std::env::var("TAU_SESSION_ID") {
+        Ok(value) => parse_session_id(&value).map(Some),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(error) => Err(cli_err!(
             Startup,
@@ -242,6 +334,54 @@ fn parse_optional_session_id(
             error,
         )),
     }
+}
+
+fn parse_session_id(value: &str) -> Result<SessionId, Error> {
+    let id =
+        Id::parse(value).map_err(|error| cli_err!(Startup, "session id is not a UUID", error,))?;
+    if id == Id::nil() {
+        return Err(cli_err!(Startup, "session id must not be nil"));
+    }
+    Ok(SessionId::from_uuid(id))
+}
+
+fn parse_explicit_request_id(value: Option<&str>) -> Result<Option<RequestId>, Error> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let id =
+        Id::parse(value).map_err(|error| cli_err!(Startup, "request id is not a UUID", error,))?;
+    if id == Id::nil() {
+        return Err(cli_err!(Startup, "request id must not be nil"));
+    }
+    Ok(Some(RequestId::from_uuid(id)))
+}
+
+fn missing_session_id() -> Error {
+    cli_err!(
+        Startup,
+        "--session-id or TAU_SESSION_ID is required for this command"
+    )
+}
+
+fn select_replica_database(
+    cli_value: Option<String>,
+    environment_value: Option<String>,
+    required: bool,
+) -> Result<String, Error> {
+    if let Some(value) = cli_value.or(environment_value) {
+        if value.trim().is_empty() {
+            return Err(cli_err!(Startup, "replica database must not be empty"));
+        }
+        return Ok(value);
+    }
+    if required {
+        return Err(cli_err!(
+            Startup,
+            "status requires --replica-database or TAU_REPLICA_DATABASE"
+        ));
+    }
+    Ok("sqlite::memory:".to_owned())
 }
 
 async fn send_frame(
@@ -401,10 +541,10 @@ async fn receive_frame_until(
 }
 
 async fn load_key_material(
-    key_store: FileKeyStore,
+    key_store: Arc<dyn KeyStore>,
 ) -> Result<
     (
-        FileKeyStore,
+        Arc<dyn KeyStore>,
         secure_channel::re_exports::NoiseKeyPair,
         Option<DeviceCredential>,
     ),
@@ -424,10 +564,10 @@ async fn load_key_material(
 }
 
 async fn save_device_credential(
-    key_store: &FileKeyStore,
+    key_store: &Arc<dyn KeyStore>,
     credential: DeviceCredential,
 ) -> Result<(), Error> {
-    let key_store = key_store.clone();
+    let key_store = Arc::clone(key_store);
     tokio::task::spawn_blocking(move || {
         key_store
             .save_device_credential("client", &credential)
@@ -437,10 +577,101 @@ async fn save_device_credential(
     .map_err(|error| cli_err!(KeyStore, "key-store blocking task failed", error,))?
 }
 
-fn main() -> Result<(), Error> {
-    let runtime = runtime_base::tokio::runtime::Runtime::new()
-        .map_err(|error| cli_err!(Startup, "client runtime must start", error,))?;
-    runtime.block_on(run())
+fn select_key_store(
+    cli_backend: Option<CredentialBackend>,
+    cli_path: Option<std::path::PathBuf>,
+) -> Result<Arc<dyn KeyStore>, Error> {
+    let environment_backend = match std::env::var("TAU_CREDENTIAL_BACKEND") {
+        Ok(value) if value == "filesystem" => Some(CredentialBackend::Filesystem),
+        Ok(value) if value == "native" => Some(CredentialBackend::Native),
+        Ok(_) => {
+            return Err(cli_err!(
+                Startup,
+                "TAU_CREDENTIAL_BACKEND must be filesystem or native"
+            ));
+        }
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => {
+            return Err(cli_err!(
+                Startup,
+                "TAU_CREDENTIAL_BACKEND is not valid Unicode",
+                error,
+            ));
+        }
+    };
+    let environment_path = std::env::var_os("TAU_KEY_STORE").map(std::path::PathBuf::from);
+    let backend = cli_backend
+        .or(environment_backend)
+        .or_else(|| {
+            if cli_path.is_some() || environment_path.is_some() {
+                Some(CredentialBackend::Filesystem)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(CredentialBackend::platform_default);
+    let path = cli_path.or(environment_path);
+    instantiate_key_store(backend, path)
+}
+
+fn instantiate_key_store(
+    backend: CredentialBackend,
+    path: Option<std::path::PathBuf>,
+) -> Result<Arc<dyn KeyStore>, Error> {
+    match backend {
+        CredentialBackend::Filesystem => Ok(Arc::new(FileKeyStore::new(
+            path.unwrap_or_else(|| ".tau/keys".into()),
+        ))),
+        CredentialBackend::Native => {
+            if path.is_some() {
+                return Err(cli_err!(
+                    Startup,
+                    "a key-store path cannot be used with native credentials"
+                ));
+            }
+            OsKeyStore::new()
+                .map(|store| Arc::new(store) as Arc<dyn KeyStore>)
+                .map_err(|error| {
+                    cli_err!(
+                        KeyStore,
+                        "native credential storage is unavailable on this platform",
+                        error,
+                    )
+                })
+        }
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _print_result = error.print();
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let command = cli.command.name();
+    let mut context = FailureContext::default();
+    let result = process_base::block_on(run(cli, &mut context))
+        .map_err(|error| cli_err!(Startup, "client runtime must start", error,))
+        .and_then(|result| result);
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            if Output::failure(
+                command,
+                context.request_id,
+                context.session_id,
+                error.message(),
+            )
+            .write()
+            .is_err()
+            {
+                eprintln!("tau: {}", error.message());
+            }
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 fn operation_deadline() -> Instant {
@@ -449,30 +680,44 @@ fn operation_deadline() -> Instant {
         .unwrap_or_else(Instant::now)
 }
 
-fn one_shot_message() -> Result<Option<String>, Error> {
-    let automation = std::env::var("TAU_MESSAGE").ok();
-    let mut arguments = std::env::args_os().skip(1);
-    let positional = arguments
-        .next()
-        .map(|content| content.to_string_lossy().into_owned());
-    select_one_shot_message(automation, positional, arguments.next().is_some())
+fn command_identity(frame: protocol::Frame) -> Result<CommandIdentity, Error> {
+    match frame.message {
+        Message::Command(command) => Ok(command.identity()),
+        _ => Err(cli_err!(
+            Protocol,
+            "command builder returned a non-command frame"
+        )),
+    }
 }
 
-fn select_one_shot_message(
-    automation: Option<String>,
-    positional: Option<String>,
-    has_extra_positional: bool,
-) -> Result<Option<String>, Error> {
-    if automation.is_some() {
-        return Ok(automation);
-    }
-    if has_extra_positional {
-        return Err(cli_err!(
-            Startup,
-            "at most one positional message argument is supported"
-        ));
-    }
-    Ok(positional)
+fn write_client_output<S>(
+    command: &str,
+    request_id: Option<RequestId>,
+    client: &Client<S>,
+    outcome: &str,
+    content: Option<&str>,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let snapshot = client.snapshot();
+    Output::success(
+        command,
+        request_id,
+        client.session_id(),
+        outcome,
+        content,
+        snapshot.event_count(),
+        snapshot.status() == replica::ReplicaStatus::Completed,
+    )
+    .write()
+}
+
+async fn close_transport(transport: &mut ClientTransport) -> Result<(), Error> {
+    transport
+        .close_until(operation_deadline())
+        .await
+        .map_err(|error| cli_err!(Transport, "failed to close the master connection", error,))
 }
 
 fn correlated_command_event(
@@ -573,6 +818,12 @@ where
         .map_err(|error| cli_err!(Protocol, "master sent an invalid committed event", error,))?;
     Ok(response.content)
 }
+
+mod command_args;
+mod output;
+mod pending;
+pub mod prelude;
+pub mod re_exports;
 
 #[cfg(test)]
 mod tests {
@@ -680,21 +931,6 @@ mod tests {
     }
 
     #[test]
-    fn automation_message_takes_precedence_over_positional_validation() {
-        assert_eq!(
-            select_one_shot_message(Some("automation".into()), Some("argument".into()), true)
-                .unwrap(),
-            Some("automation".into())
-        );
-    }
-
-    #[test]
-    fn positional_message_rejects_extra_arguments() {
-        let error = select_one_shot_message(None, Some("argument".into()), true).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Startup);
-    }
-
-    #[test]
     fn master_key_parser_requires_exact_hex_key_material() {
         let encoded = "ab".repeat(protocol::NOISE_STATIC_KEY_LENGTH);
         assert_eq!(decode_hex_key(&encoded).unwrap(), vec![0xab; 32]);
@@ -713,6 +949,21 @@ mod tests {
             .kind(),
             ErrorKind::Pairing
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_native_credentials_fail_without_filesystem_fallback() {
+        let error = match instantiate_key_store(CredentialBackend::Native, None) {
+            Ok(_) => panic!("linux must not silently select a filesystem fallback"),
+            Err(error) => error,
+        };
+        assert_eq!(error.kind(), ErrorKind::KeyStore);
+        instantiate_key_store(
+            CredentialBackend::Filesystem,
+            Some(std::env::temp_dir().join("tau-cli-linux-key-store-selection")),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -985,20 +1236,30 @@ mod tests {
 
     #[test]
     fn session_id_is_optional_and_validated_when_supplied() {
-        assert_eq!(
-            parse_optional_session_id(Err(std::env::VarError::NotPresent)).unwrap(),
-            None
-        );
         let session_id = SessionId::new().unwrap();
         assert_eq!(
-            parse_optional_session_id(Ok(session_id.to_string())).unwrap(),
+            parse_configured_session_id(Some(&session_id.to_string())).unwrap(),
             Some(session_id)
         );
         assert_eq!(
-            parse_optional_session_id(Ok("not-a-uuid".to_owned()))
+            parse_configured_session_id(Some("not-a-uuid"))
                 .unwrap_err()
                 .kind(),
             ErrorKind::Startup
+        );
+    }
+
+    #[test]
+    fn local_status_requires_a_deliberate_replica_database() {
+        let error = select_replica_database(None, None, true).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Startup);
+        assert_eq!(
+            error.message(),
+            "status requires --replica-database or TAU_REPLICA_DATABASE"
+        );
+        assert_eq!(
+            select_replica_database(Some("sqlite://replica.db".into()), None, true).unwrap(),
+            "sqlite://replica.db"
         );
     }
 }
