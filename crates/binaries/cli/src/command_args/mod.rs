@@ -70,6 +70,8 @@ pub(crate) enum Command {
     Status,
     /// Synchronize the selected session from the master.
     Resume,
+    /// Start an interactive chat session with the master.
+    Chat,
     /// Create the master's singleton session.
     CreateSession {
         /// Stable UUID to use for this request.
@@ -130,6 +132,7 @@ impl Command {
         match self {
             Self::Status => "status",
             Self::Resume => "resume",
+            Self::Chat => "chat",
             Self::CreateSession { .. } => "create_session",
             Self::Message { .. } => "message",
             Self::Checkpoint { .. } => "checkpoint",
@@ -145,7 +148,7 @@ impl Command {
             | Self::Checkpoint { request_id, .. }
             | Self::Complete { request_id } => request_id.as_deref(),
             Self::Execute { request_id, .. } => request_id.as_deref(),
-            Self::Status | Self::Resume => None,
+            Self::Status | Self::Resume | Self::Chat => None,
         }
     }
 }
@@ -159,6 +162,7 @@ mod tests {
         for arguments in [
             vec!["tau-cli", "status"],
             vec!["tau-cli", "resume"],
+            vec!["tau-cli", "chat"],
             vec!["tau-cli", "create-session"],
             vec!["tau-cli", "message", "hello"],
             vec!["tau-cli", "checkpoint", "ready"],

@@ -251,6 +251,17 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
         CliCommand::Resume => {
             write_client_output(command_name, None, &client, "synchronized", None)?;
         }
+        CliCommand::Chat => {
+            run_interactive_chat(
+                &mut client,
+                &mut transport,
+                &mut channel,
+                &codec,
+                &pending_store,
+                session_id,
+            )
+            .await?;
+        }
         CliCommand::Message {
             content,
             request_id: _,
@@ -914,6 +925,59 @@ fn correlated_execution_response(
             "master returned an unexpected execution response"
         )),
     }
+}
+
+async fn run_interactive_chat<S>(
+    client: &mut Client<S>,
+    transport: &mut ClientTransport,
+    channel: &mut SecureChannel,
+    codec: &JsonCodec,
+    pending_store: &PendingStore,
+    session_id: SessionId,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    use std::io::Write;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    println!(
+        "connected to session {}; type a message and press enter, /exit to quit",
+        session_id.into_uuid()
+    );
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    loop {
+        print!("> ");
+        std::io::stdout()
+            .flush()
+            .map_err(|error| cli_err!(Output, "failed to flush chat prompt", error,))?;
+        let Some(line) = lines
+            .next_line()
+            .await
+            .map_err(|error| cli_err!(Output, "failed to read chat input", error,))?
+        else {
+            break;
+        };
+        let content = line.trim();
+        if content.is_empty() {
+            continue;
+        }
+        if content == "/exit" || content == "/quit" {
+            break;
+        }
+
+        let identity = command_identity(
+            client.append_message_command(RequestId::from_uuid(Id::nil()), content),
+        )?;
+        let request_id = pending_store.acquire(identity, None).await?;
+        let command = client.append_message_command(request_id, content.to_owned());
+        send_frame(transport, channel, codec, &command).await?;
+        let frame = receive_frame(transport, channel, codec).await?;
+        let response = handle_chat_response(client, frame, request_id, session_id).await?;
+        pending_store.clear(request_id, identity).await?;
+        println!("{response}");
+    }
+    Ok(())
 }
 
 async fn handle_chat_response<S>(

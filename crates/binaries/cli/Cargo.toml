@@ -19,7 +19,11 @@ secure-channel = { workspace = true }
 process-base = { workspace = true }
 protocol = { workspace = true }
 runtime-base = { workspace = true, features = ["rt-multi-thread", "macros"] }
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = [
+  "rt-multi-thread",
+  "io-std",
+  "io-util",
+] }
 clap = { workspace = true, features = ["derive", "std"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
