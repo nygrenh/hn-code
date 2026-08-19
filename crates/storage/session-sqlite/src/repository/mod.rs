@@ -544,6 +544,25 @@ impl SqliteSessionRepository {
     }
 
     /// Loads the durable assistant response for an existing message request.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` when the session or originating request is absent,
+    /// `Conflict` when the request does not identify a message, `InvalidData`
+    /// for malformed or duplicate persisted correlation, and `Database` for a
+    /// source-preserving SQLite failure. An error never means the response is
+    /// safely absent.
+    ///
+    /// The caller owns the deadline. This read-only transaction preserves event
+    /// order and leaves storage unchanged on error or cancellation. SQLx I/O is
+    /// asynchronous and does not block an executor thread. The transaction and
+    /// connection guards are released when this future completes or is dropped;
+    /// no task or cleanup work is detached.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for missing or malformed state, duplicate
+    /// correlation, SQLite failure, deadline expiry, or cancellation.
     pub async fn load_assistant_response_event(
         &self,
         session_id: SessionId,
@@ -560,6 +579,28 @@ impl SqliteSessionRepository {
     }
 
     /// Atomically appends or replays a response correlated to a message request.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` for an absent session or originating request,
+    /// `Conflict` for mismatched/non-message correlation, `InvalidData` for an
+    /// invalid payload or malformed persisted state, and `Database` for a
+    /// source-preserving SQLite failure. A commit-racing error leaves the
+    /// durable outcome uncertain.
+    ///
+    /// The originating message precedes the assistant event in session order.
+    /// Concurrent callers serialize on the repository's single SQLite
+    /// connection and replay the first committed response. The caller owns the
+    /// deadline. Cancellation before transaction commit rolls back the append;
+    /// cancellation during commit requires recovery through
+    /// [`Self::load_assistant_response_event`]. SQLx operations do not block an
+    /// executor thread, and dropping this future releases its transaction and
+    /// connection without detached cleanup.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid input, missing or malformed state,
+    /// conflict, SQLite failure, deadline expiry, or cancellation.
     pub async fn append_assistant_response_event(
         &self,
         session_id: SessionId,

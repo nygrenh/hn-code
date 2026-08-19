@@ -342,9 +342,23 @@ pub trait SessionRepository: Send + Sync {
     /// session, missing request, request belonging to a non-message command,
     /// duplicate response, or malformed correlation is a semantic error.
     ///
-    /// This read is ordered and side-effect free. The caller owns the deadline;
-    /// cancellation leaves storage unchanged and all transaction resources are
-    /// released without detached cleanup.
+    /// # Errors
+    ///
+    /// Returns the adapter's source-preserving semantic error for an absent
+    /// session or request, a request that does not identify a message, duplicate
+    /// correlated responses, malformed persisted state, or operational failure.
+    /// An error never authorizes treating the response as absent.
+    ///
+    /// The caller owns the deadline. This read is side-effect free and returns
+    /// the response in canonical event order. Cancellation at an asynchronous
+    /// I/O point leaves storage unchanged. Implementations must not block an
+    /// executor thread or detach work, and must release transaction, connection,
+    /// and lock resources when the returned future completes or is dropped.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for missing or malformed state, duplicate
+    /// correlation, operational failure, deadline expiry, or cancellation.
     fn load_assistant_response<'a>(
         &'a self,
         session_id: SessionId,
@@ -358,10 +372,26 @@ pub trait SessionRepository: Send + Sync {
     /// a message event, serialize concurrent callers, and return the first
     /// committed response on replay without appending another event.
     ///
-    /// The caller owns the deadline. Cancellation before commit leaves the
-    /// prior prefix unchanged; cancellation racing with commit makes the result
-    /// uncertain and callers recover with [`Self::load_assistant_response`]. No
-    /// blocking or detached cleanup is permitted.
+    /// # Errors
+    ///
+    /// Returns the adapter's source-preserving error for an invalid payload,
+    /// missing session or originating request, non-message correlation,
+    /// malformed persisted state, semantic conflict, or operational failure.
+    /// An error racing with commit does not prove that no response committed.
+    ///
+    /// The caller owns the deadline. The originating user event always precedes
+    /// the assistant event, and concurrent matching calls converge on the first
+    /// committed response. The response append is atomic: cancellation before
+    /// commit leaves the prior prefix unchanged, while cancellation racing with
+    /// commit makes the result uncertain and callers recover with
+    /// [`Self::load_assistant_response`]. Implementations must not block an
+    /// executor thread or detach work; transaction, connection, and lock cleanup
+    /// remains owned by the returned future when it completes or is dropped.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for invalid input, missing or malformed
+    /// state, conflict, persistence failure, deadline expiry, or cancellation.
     fn append_assistant_response<'a>(
         &'a self,
         session_id: SessionId,

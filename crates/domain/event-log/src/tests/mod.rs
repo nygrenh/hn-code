@@ -248,6 +248,41 @@ fn assistant_response_is_bounded_correlated_and_storage_round_trips() {
 }
 
 #[test]
+fn rejects_duplicate_assistant_response_request_ids() {
+    let session_id = SessionId::new().unwrap();
+    let request_id = RequestId::new().unwrap();
+    let started = LogEvent::new(
+        session_id,
+        1,
+        EventId::new().unwrap(),
+        timestamp(),
+        None,
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
+    let first = LogEvent::new(
+        session_id,
+        2,
+        EventId::new().unwrap(),
+        timestamp(),
+        Some(started.hash()),
+        EventPayload::AssistantResponse(AssistantResponse::try_new(request_id, "first").unwrap()),
+    )
+    .unwrap();
+    let duplicate = LogEvent::new(
+        session_id,
+        3,
+        EventId::new().unwrap(),
+        timestamp(),
+        Some(first.hash()),
+        EventPayload::AssistantResponse(AssistantResponse::try_new(request_id, "second").unwrap()),
+    )
+    .unwrap();
+    let error = EventLog::from_events(session_id, vec![started, first, duplicate]).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidEvent);
+}
+
+#[test]
 fn rejects_duplicate_event_identifiers_in_one_history() {
     let session_id = SessionId::new().unwrap();
     let event_id = EventId::new().unwrap();

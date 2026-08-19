@@ -14,7 +14,7 @@
 //! ```
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
 use id_base::{EventId, RequestId, SessionId};
@@ -46,6 +46,7 @@ pub struct SyncState {
     session_id: SessionId,
     cursor: Cursor,
     hashes: BTreeMap<u64, EventHash>,
+    assistant_response_requests: HashSet<RequestId>,
 }
 
 /// Hash-only synchronization metadata that has not been validated against
@@ -68,6 +69,7 @@ impl SyncState {
             session_id,
             cursor: Cursor::beginning(),
             hashes: BTreeMap::new(),
+            assistant_response_requests: HashSet::new(),
         }
     }
 
@@ -170,6 +172,11 @@ impl SyncState {
 
         let mut state = Self::new(session_id);
         for event in events {
+            if let EventPayload::AssistantResponse(response) = event.payload() {
+                state
+                    .assistant_response_requests
+                    .insert(response.request_id());
+            }
             state.hashes.insert(event.sequence(), event.hash());
             state.cursor = Cursor {
                 next_sequence: event.sequence().checked_add(1).ok_or_else(|| {
@@ -317,7 +324,7 @@ impl SyncState {
         // log can preserve opaque records already present in local storage,
         // but a client must not advance its durable cursor for an event it
         // cannot interpret.
-        let _canonical = from_wire_event(event)?;
+        let canonical = from_wire_event(event)?;
         let hash = EventHash::from(event.hash);
         let previous_hash = event.previous_hash.map(EventHash::from);
         if event.sequence < self.cursor.next_sequence {
@@ -341,12 +348,26 @@ impl SyncState {
                 "event does not continue the local cursor",
             ));
         }
+        if let EventPayload::AssistantResponse(response) = canonical.payload()
+            && self
+                .assistant_response_requests
+                .contains(&response.request_id())
+        {
+            return Err(sync_err!(
+                InvalidEvent,
+                "assistant response request id is duplicated",
+            ));
+        }
 
         let next_sequence = event
             .sequence
             .checked_add(1)
             .ok_or_else(|| sync_err!(SequenceOverflow, "sync cursor sequence overflowed"))?;
         self.hashes.insert(event.sequence, hash);
+        if let EventPayload::AssistantResponse(response) = canonical.payload() {
+            self.assistant_response_requests
+                .insert(response.request_id());
+        }
         self.cursor = Cursor {
             next_sequence,
             last_hash: Some(hash.into()),
@@ -411,6 +432,7 @@ impl UnvalidatedSyncState {
             session_id: self.session_id,
             cursor: self.cursor,
             hashes: self.hashes,
+            assistant_response_requests: HashSet::new(),
         }
     }
 }
@@ -543,6 +565,45 @@ mod tests {
     }
 
     #[test]
+    fn rejects_duplicate_assistant_response_request_before_cursor_advance() {
+        let session_id = SessionId::new().unwrap();
+        let request_id = RequestId::new().unwrap();
+        let mut log = EventLog::new(session_id);
+        let started = log
+            .append(
+                EventId::new().unwrap(),
+                time_base::Timestamp::from_unix_timestamp(1).unwrap(),
+                EventPayload::SessionStarted,
+            )
+            .unwrap();
+        let first = log
+            .append(
+                EventId::new().unwrap(),
+                time_base::Timestamp::from_unix_timestamp(2).unwrap(),
+                EventPayload::AssistantResponse(
+                    event_log::AssistantResponse::try_new(request_id, "first").unwrap(),
+                ),
+            )
+            .unwrap();
+        let duplicate = LogEvent::new(
+            session_id,
+            3,
+            EventId::new().unwrap(),
+            time_base::Timestamp::from_unix_timestamp(3).unwrap(),
+            Some(first.hash()),
+            EventPayload::AssistantResponse(
+                event_log::AssistantResponse::try_new(request_id, "second").unwrap(),
+            ),
+        )
+        .unwrap();
+        let mut state = SyncState::from_history(session_id, vec![started, first]).unwrap();
+        let before = state.clone();
+        let error = state.ingest(&wire(&duplicate)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidEvent);
+        assert_eq!(state, before);
+    }
+
+    #[test]
     fn rejects_sequence_gaps() {
         let (session_id, events) = history();
         let (_, second_event) = first_two(&events);
@@ -630,6 +691,7 @@ mod tests {
                 last_hash: Some(previous_hash.into()),
             },
             hashes: BTreeMap::new(),
+            assistant_response_requests: HashSet::new(),
         };
         let error = state.ingest(&wire(&event)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::SequenceOverflow);

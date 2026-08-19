@@ -39,6 +39,45 @@ fn restored_replica_rejects_duplicate_event_identifiers() {
 }
 
 #[test]
+fn restored_replica_rejects_duplicate_assistant_response_requests() {
+    let session_id = SessionId::new().unwrap();
+    let request_id = id_base::RequestId::new().unwrap();
+    let started = LogEvent::new(
+        session_id,
+        1,
+        EventId::new().unwrap(),
+        Timestamp::from_unix_timestamp(1).unwrap(),
+        None,
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
+    let first = LogEvent::new(
+        session_id,
+        2,
+        EventId::new().unwrap(),
+        Timestamp::from_unix_timestamp(2).unwrap(),
+        Some(started.hash()),
+        EventPayload::AssistantResponse(
+            event_log::AssistantResponse::try_new(request_id, "first").unwrap(),
+        ),
+    )
+    .unwrap();
+    let duplicate = LogEvent::new(
+        session_id,
+        3,
+        EventId::new().unwrap(),
+        Timestamp::from_unix_timestamp(3).unwrap(),
+        Some(first.hash()),
+        EventPayload::AssistantResponse(
+            event_log::AssistantResponse::try_new(request_id, "second").unwrap(),
+        ),
+    )
+    .unwrap();
+    let error = Replica::from_events(session_id, vec![started, first, duplicate]).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidEvent);
+}
+
+#[test]
 fn validates_events_and_updates_projection() {
     let session_id = SessionId::new().unwrap();
     let mut source = EventLog::new(session_id);

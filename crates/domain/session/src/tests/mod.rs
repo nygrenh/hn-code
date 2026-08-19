@@ -44,6 +44,51 @@ fn restored_session_rejects_duplicate_event_identifiers() {
     assert_eq!(error.kind(), ErrorKind::InvalidEventLog);
 }
 
+#[test]
+fn restored_session_rejects_duplicate_assistant_response_requests() {
+    let session_id = SessionId::new().unwrap();
+    let request_id = id_base::RequestId::new().unwrap();
+    let started = LogEvent::new(
+        session_id,
+        1,
+        EventId::new().unwrap(),
+        timestamp(1),
+        None,
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
+    let first = LogEvent::new(
+        session_id,
+        2,
+        EventId::new().unwrap(),
+        timestamp(2),
+        Some(started.hash()),
+        EventPayload::AssistantResponse(
+            event_log::AssistantResponse::try_new(request_id, "first").unwrap(),
+        ),
+    )
+    .unwrap();
+    let duplicate = LogEvent::new(
+        session_id,
+        3,
+        EventId::new().unwrap(),
+        timestamp(3),
+        Some(first.hash()),
+        EventPayload::AssistantResponse(
+            event_log::AssistantResponse::try_new(request_id, "second").unwrap(),
+        ),
+    )
+    .unwrap();
+    let error = Session::from_events(
+        session_id,
+        ProjectId::new().unwrap(),
+        timestamp(1),
+        vec![started, first, duplicate],
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidEventLog);
+}
+
 fn timestamp(seconds: i64) -> Timestamp {
     Timestamp::from_unix_timestamp(seconds).unwrap()
 }
