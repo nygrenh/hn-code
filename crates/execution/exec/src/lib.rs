@@ -41,6 +41,9 @@ impl RelativeDirectory {
     /// # Errors
     /// Returns [`ErrorKind::InvalidRequest`] for absolute, empty, current-directory, or traversal
     /// paths. Validation performs no filesystem I/O.
+    ///
+    /// # Panics
+    /// This operation does not panic for platform path input.
     pub fn new(path: impl Into<PathBuf>) -> Result<Self, Error> {
         let path = path.into();
         if path.as_os_str().is_empty()
@@ -94,6 +97,9 @@ impl CommandRequest {
     /// # Errors
     /// Returns [`ErrorKind::InvalidRequest`] for an empty or NUL-bearing program/argument, zero
     /// timeout or output bound, or excessive argv count.
+    ///
+    /// # Panics
+    /// This operation does not panic for argv or resource-limit input.
     pub fn new(
         program: impl Into<OsString>,
         arguments: Vec<OsString>,
@@ -129,6 +135,9 @@ impl CommandRequest {
     ///
     /// # Errors
     /// Returns [`ErrorKind::InvalidRequest`] for malformed or excessive entries.
+    ///
+    /// # Panics
+    /// This operation does not panic for platform-string keys or values.
     pub fn with_environment(
         mut self,
         key: impl Into<OsString>,
@@ -189,21 +198,121 @@ fn contains_nul(value: &std::ffi::OsStr) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 /// Terminal command classification.
 pub enum CommandStatus {
+    /// The direct child exited; `code` is absent when the platform cannot report one.
     Exited { code: Option<i32> },
+    /// The effective caller/configuration deadline elapsed.
     TimedOut,
+    /// The caller's cooperative cancellation signal was observed.
     Cancelled,
+}
+
+/// Whether retained stream bytes represent the complete stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CaptureStatus {
+    /// The stream ended within its retained-byte bound.
+    Complete,
+    /// Additional bytes existed beyond the retained-byte bound.
+    Truncated,
+}
+
+/// Retained bytes for one command output stream.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CapturedOutput {
+    bytes: Vec<u8>,
+    status: CaptureStatus,
+}
+impl CapturedOutput {
+    /// Creates retained output with an explicit completeness classification.
+    pub fn new(bytes: Vec<u8>, status: CaptureStatus) -> Self {
+        Self { bytes, status }
+    }
+    /// Borrows retained bytes.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+    /// Returns the completeness classification.
+    pub const fn status(&self) -> CaptureStatus {
+        self.status
+    }
+    /// Consumes the value and returns retained bytes.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 /// Bounded command output and execution timing.
 pub struct CommandResult {
-    pub status: CommandStatus,
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
-    pub stdout_truncated: bool,
-    pub stderr_truncated: bool,
-    pub started_at: Timestamp,
-    pub finished_at: Timestamp,
+    status: CommandStatus,
+    stdout: CapturedOutput,
+    stderr: CapturedOutput,
+    started_at: Timestamp,
+    finished_at: Timestamp,
+}
+
+impl CommandResult {
+    /// Creates a terminal result after all supervised processes and pipes are drained.
+    ///
+    /// # Errors
+    /// Returns [`ErrorKind::InvalidRequest`] when `finished_at` precedes `started_at`. Inputs are
+    /// otherwise consumed atomically; an error returns no partial result.
+    ///
+    /// # Panics
+    /// This operation does not panic for timestamp or output values.
+    pub fn new(
+        status: CommandStatus,
+        stdout: CapturedOutput,
+        stderr: CapturedOutput,
+        started_at: Timestamp,
+        finished_at: Timestamp,
+    ) -> Result<Self, Error> {
+        if finished_at < started_at {
+            return Err(exec_err!(
+                InvalidRequest,
+                "command result timestamps are invalid"
+            ));
+        }
+        Ok(Self {
+            status,
+            stdout,
+            stderr,
+            started_at,
+            finished_at,
+        })
+    }
+
+    /// Returns the terminal classification.
+    pub const fn status(&self) -> CommandStatus {
+        self.status
+    }
+    /// Returns retained standard output.
+    pub fn stdout(&self) -> &[u8] {
+        self.stdout.bytes()
+    }
+    /// Returns retained standard error.
+    pub fn stderr(&self) -> &[u8] {
+        self.stderr.bytes()
+    }
+    /// Reports whether standard output exceeded its retained-byte limit.
+    pub const fn stdout_truncated(&self) -> bool {
+        matches!(self.stdout.status(), CaptureStatus::Truncated)
+    }
+    /// Reports whether standard error exceeded its retained-byte limit.
+    pub const fn stderr_truncated(&self) -> bool {
+        matches!(self.stderr.status(), CaptureStatus::Truncated)
+    }
+    /// Returns the process start timestamp.
+    pub const fn started_at(&self) -> Timestamp {
+        self.started_at
+    }
+    /// Returns the terminal cleanup timestamp.
+    pub const fn finished_at(&self) -> Timestamp {
+        self.finished_at
+    }
+    /// Consumes the result and returns retained standard output and error.
+    pub fn into_output(self) -> (CapturedOutput, CapturedOutput) {
+        (self.stdout, self.stderr)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -222,16 +331,26 @@ impl Cancellation {
 
 /// Open, object-safe command executor boundary.
 pub trait CommandExecutor: Send + Sync {
+    /// Adapter-owned semantic error type.
     type Error: std::error::Error + Send + Sync + 'static;
     /// Executes one bounded command below `root`.
     ///
     /// # Errors
-    /// Spawn errors start no child. Later errors may occur after start; implementations terminate
-    /// and drain the child before returning.
+    /// Spawn errors start no child. Later errors may occur after start. Before returning a result,
+    /// implementations terminate or observe exit for the direct child and supervised descendants,
+    /// drain retained output, and preserve operational error sources. Results are ordered after
+    /// permit acquisition and process start; implementations may queue requests under bounded
+    /// concurrency. Potentially blocking process work must not run on an async executor worker.
     ///
     /// # Cancellation
-    /// Timeout and explicit cancellation are terminal. Dropping the future requests termination;
-    /// callers that require confirmed cleanup must await a terminal result.
+    /// Timeout and explicit cancellation are terminal and cover queueing, execution, descendant
+    /// lifetime, and pipe drainage. Dropping the future requests termination but cannot report
+    /// cleanup completion; callers that require confirmed cleanup must await a terminal result.
+    /// No successful return may leave a supervised descendant running or an output pipe undrained.
+    ///
+    /// # Panics
+    /// Implementations must not panic for malformed requests, process failures, timeout, or
+    /// cancellation.
     fn execute<'a>(
         &'a self,
         root: &'a Path,
@@ -261,5 +380,27 @@ mod tests {
         let debug = format!("{request:?}");
         assert!(!debug.contains("secret-argument"));
         assert!(!debug.contains("secret-value"));
+
+        let output = CapturedOutput::new(b"out".to_vec(), CaptureStatus::Truncated);
+        let result = CommandResult::new(
+            CommandStatus::Exited { code: Some(0) },
+            output,
+            CapturedOutput::new(Vec::new(), CaptureStatus::Complete),
+            Timestamp::UNIX_EPOCH,
+            Timestamp::from_unix_timestamp(1).expect("timestamp"),
+        )
+        .expect("ordered result");
+        assert_eq!(result.stdout(), b"out");
+        assert!(result.stdout_truncated());
+        let (stdout, _) = result.into_output();
+        assert_eq!(stdout.into_bytes(), b"out");
+    }
+
+    fn assert_send_sync<T: Send + Sync>() {}
+    #[test]
+    fn public_execution_values_are_send_sync() {
+        assert_send_sync::<Cancellation>();
+        assert_send_sync::<CommandResult>();
+        assert_send_sync::<CapturedOutput>();
     }
 }

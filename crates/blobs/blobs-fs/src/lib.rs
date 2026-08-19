@@ -35,6 +35,9 @@ impl FileBlobStore {
     /// # Errors
     /// Returns [`ErrorKind::InvalidRoot`] when `root` is not absolute. The constructor performs no
     /// I/O; directories are created on first publication.
+    ///
+    /// # Panics
+    /// This operation does not panic for arbitrary platform paths.
     pub fn new(root: impl Into<PathBuf>) -> Result<Self, Error> {
         let root = root.into();
         if !root.is_absolute() {

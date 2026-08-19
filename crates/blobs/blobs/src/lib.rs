@@ -74,6 +74,10 @@ impl Blob {
     ///
     /// # Errors
     /// Returns [`ErrorKind::TooLarge`] before hashing when `bytes` exceeds `max_size`.
+    /// Input is consumed only on success and no storage side effect occurs.
+    ///
+    /// # Panics
+    /// This operation does not panic for byte or size input.
     pub fn new(bytes: Vec<u8>, max_size: usize) -> Result<Self, Error> {
         if bytes.len() > max_size {
             return Err(blobs_err!(TooLarge, "blob exceeds size limit"));
@@ -99,10 +103,36 @@ impl Blob {
 
 /// Open asynchronous content-addressed store.
 pub trait BlobStore: Send + Sync {
+    /// Adapter-owned semantic error type.
     type Error: std::error::Error + Send + Sync + 'static;
-    /// Atomically publishes a blob. Cancellation before publication exposes no partial blob.
+    /// Atomically publishes a blob under its content identity.
+    ///
+    /// # Errors
+    /// Returns adapter-specific size, conflict, integrity, or operational errors. A successful
+    /// return occurs after the complete blob becomes readable. Concurrent identical publications
+    /// converge on the same identity; conflicting existing content is never overwritten.
+    ///
+    /// # Cancellation
+    /// Callers own any deadline. Cancellation before atomic publication exposes no partial blob at
+    /// its digest path, but a filesystem adapter may leave a private, non-addressable temporary
+    /// file for later recovery cleanup. Cancellation after publication leaves the complete blob
+    /// visible. Implementations isolate blocking filesystem and hashing work from async workers.
+    ///
+    /// # Panics
+    /// Implementations must not panic for blob, filesystem, deadline, or cancellation failures.
     fn put<'a>(&'a self, blob: Blob) -> BoxFuture<'a, Result<BlobDigest, Self::Error>>;
-    /// Reads and verifies a blob, rejecting oversized stored content before allocation.
+    /// Reads and verifies a blob while enforcing an allocation boundary.
+    ///
+    /// # Errors
+    /// Returns adapter-specific size, integrity, or operational errors. Implementations reject a
+    /// known oversized stored object before allocating its body and return no partial bytes.
+    ///
+    /// # Cancellation
+    /// Callers own any deadline. Cancellation discards partially read bytes and never mutates the
+    /// store. Implementations isolate potentially blocking storage work from async workers.
+    ///
+    /// # Panics
+    /// Implementations must not panic for digest, size, storage, deadline, or cancellation input.
     fn get<'a>(
         &'a self,
         digest: BlobDigest,

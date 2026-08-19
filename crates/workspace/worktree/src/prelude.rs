@@ -1,1 +1,3 @@
-pub use crate::{BranchName, Error, ErrorKind, Worktree, WorktreeManager, WorktreeRequest};
+pub use crate::{
+    BranchName, Error, ErrorKind, OperationControl, Worktree, WorktreeManager, WorktreeRequest,
+};

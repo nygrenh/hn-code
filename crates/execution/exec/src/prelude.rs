@@ -1,4 +1,4 @@
 pub use crate::{
-    Cancellation, CommandExecutor, CommandRequest, CommandResult, CommandStatus, Error, ErrorKind,
-    RelativeDirectory,
+    Cancellation, CaptureStatus, CapturedOutput, CommandExecutor, CommandRequest, CommandResult,
+    CommandStatus, Error, ErrorKind, RelativeDirectory,
 };

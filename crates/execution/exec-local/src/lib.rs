@@ -3,7 +3,10 @@
 
 use base::BoxFuture;
 use blobs::{Blob, BlobDigest, BlobStore};
-use exec::{Cancellation, CommandExecutor, CommandRequest, CommandResult, CommandStatus};
+use exec::{
+    Cancellation, CaptureStatus, CapturedOutput, CommandExecutor, CommandRequest, CommandResult,
+    CommandStatus,
+};
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 use time_base::Timestamp;
 use tokio::{
@@ -11,7 +14,7 @@ use tokio::{
     process::{Child, Command},
     sync::Semaphore,
 };
-use worktree::{Worktree, WorktreeManager, WorktreeRequest};
+use worktree::{OperationControl, Worktree, WorktreeManager, WorktreeRequest};
 
 error_base::define_error!(
     Error,
@@ -39,6 +42,9 @@ impl LocalExecutor {
     ///
     /// # Errors
     /// Returns [`ErrorKind::InvalidConfiguration`] when concurrency is zero.
+    ///
+    /// # Panics
+    /// This constructor does not panic.
     pub fn new(max_concurrent: usize) -> Result<Self, Error> {
         Self::with_limits(max_concurrent, Duration::from_secs(300))
     }
@@ -47,6 +53,9 @@ impl LocalExecutor {
     ///
     /// # Errors
     /// Returns [`ErrorKind::InvalidConfiguration`] when either limit is zero.
+    ///
+    /// # Panics
+    /// This constructor does not panic for duration or concurrency values.
     pub fn with_limits(max_concurrent: usize, max_timeout: Duration) -> Result<Self, Error> {
         if max_concurrent == 0 || max_timeout.is_zero() {
             return Err(exec_local_err!(
@@ -77,14 +86,14 @@ impl CommandExecutor for LocalExecutor {
             let _permit = loop {
                 tokio::select! {
                     permit = &mut acquire => break permit.map_err(|error| exec_local_err!(ResourceLimit, "execution service is closed", error,))?,
-                    () = &mut deadline => return Ok(empty_result(CommandStatus::TimedOut)),
+                    () = &mut deadline => return empty_result(CommandStatus::TimedOut),
                     () = tokio::time::sleep(Duration::from_millis(10)) => {
-                        if cancellation.is_cancelled() { return Ok(empty_result(CommandStatus::Cancelled)); }
+                        if cancellation.is_cancelled() { return empty_result(CommandStatus::Cancelled); }
                     }
                 }
             };
             if cancellation.is_cancelled() {
-                return Ok(empty_result(CommandStatus::Cancelled));
+                return empty_result(CommandStatus::Cancelled);
             }
             let directory = request.directory().map_or_else(
                 || root.to_path_buf(),
@@ -121,6 +130,7 @@ impl CommandExecutor for LocalExecutor {
             let mut child = command
                 .spawn()
                 .map_err(|error| exec_local_err!(Spawn, "failed to start command", error,))?;
+            let process_group = child.id();
             let stdout = child
                 .stdout
                 .take()
@@ -132,32 +142,60 @@ impl CommandExecutor for LocalExecutor {
             let capture = capture_outputs(stdout, stderr, request.output_limit());
             tokio::pin!(capture);
             let mut captured = None;
+            let mut direct_status: Option<std::process::ExitStatus> = None;
             let status = loop {
+                if let (Some(status), true) = (direct_status, captured.is_some()) {
+                    #[cfg(unix)]
+                    terminate_remaining_process_group(process_group).await?;
+                    break CommandStatus::Exited {
+                        code: status.code(),
+                    };
+                }
                 tokio::select! {
-                    result = child.wait() => break CommandStatus::Exited { code: result.map_err(io_error)?.code() },
-                    () = &mut deadline => { terminate_and_drain(&mut child).await?; break CommandStatus::TimedOut; },
+                    result = child.wait(), if direct_status.is_none() => {
+                        direct_status = Some(result.map_err(io_error)?);
+                    },
+                    () = &mut deadline => {
+                        terminate_and_drain(&mut child, process_group, direct_status.is_some()).await?;
+                        captured = Some(drain_capture(&mut capture).await?);
+                        break CommandStatus::TimedOut;
+                    },
                     () = tokio::time::sleep(Duration::from_millis(10)) => {
-                        if cancellation.is_cancelled() { terminate_and_drain(&mut child).await?; break CommandStatus::Cancelled; }
+                        if cancellation.is_cancelled() {
+                            terminate_and_drain(&mut child, process_group, direct_status.is_some()).await?;
+                            captured = Some(drain_capture(&mut capture).await?);
+                            break CommandStatus::Cancelled;
+                        }
                     },
                     result = &mut capture, if captured.is_none() => {
                         captured = Some(result?);
-                        continue;
                     }
                 }
             };
-            let (stdout, stderr, stdout_truncated, stderr_truncated) = match captured {
-                Some(captured) => captured,
-                None => capture.await?,
-            };
-            Ok(CommandResult {
+            let (stdout, stderr, stdout_truncated, stderr_truncated) = captured
+                .ok_or_else(|| exec_local_err!(Internal, "command output was not drained"))?;
+            CommandResult::new(
                 status,
-                stdout,
-                stderr,
-                stdout_truncated,
-                stderr_truncated,
+                CapturedOutput::new(
+                    stdout,
+                    if stdout_truncated {
+                        CaptureStatus::Truncated
+                    } else {
+                        CaptureStatus::Complete
+                    },
+                ),
+                CapturedOutput::new(
+                    stderr,
+                    if stderr_truncated {
+                        CaptureStatus::Truncated
+                    } else {
+                        CaptureStatus::Complete
+                    },
+                ),
                 started_at,
-                finished_at: Timestamp::now_utc(),
-            })
+                Timestamp::now_utc(),
+            )
+            .map_err(|error| exec_local_err!(Internal, "command result is invalid", error,))
         })
     }
 }
@@ -187,39 +225,95 @@ async fn capture_outputs(
     Ok((stdout, stderr, stdout_truncated, stderr_truncated))
 }
 
-async fn terminate_and_drain(child: &mut Child) -> Result<(), Error> {
-    #[cfg(unix)]
-    if let Some(id) = child.id() {
-        let group = format!("-{id}");
-        let _signal_result = Command::new("kill")
-            .args(["-KILL", "--", &group])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-    }
-    child
-        .start_kill()
-        .map_err(|error| exec_local_err!(Cleanup, "failed to terminate command", error,))?;
-    child
-        .wait()
+async fn drain_capture<F>(
+    capture: &mut std::pin::Pin<&mut F>,
+) -> Result<(Vec<u8>, Vec<u8>, bool, bool), Error>
+where
+    F: std::future::Future<Output = Result<(Vec<u8>, Vec<u8>, bool, bool), Error>>,
+{
+    tokio::time::timeout(Duration::from_secs(2), capture)
         .await
-        .map_err(|error| exec_local_err!(Cleanup, "failed to drain command", error,))?;
+        .map_err(|error| exec_local_err!(Cleanup, "timed out draining command output", error,))?
+}
+
+async fn terminate_and_drain(
+    child: &mut Child,
+    process_group: Option<u32>,
+    direct_exited: bool,
+) -> Result<(), Error> {
+    #[cfg(unix)]
+    if let Some(id) = process_group {
+        signal_process_group(id).await?;
+    }
+    if !direct_exited {
+        child
+            .start_kill()
+            .map_err(|error| exec_local_err!(Cleanup, "failed to terminate command", error,))?;
+        child
+            .wait()
+            .await
+            .map_err(|error| exec_local_err!(Cleanup, "failed to drain command", error,))?;
+    }
     Ok(())
 }
 
-fn empty_result(status: CommandStatus) -> CommandResult {
-    let now = Timestamp::now_utc();
-    CommandResult {
-        status,
-        stdout: Vec::new(),
-        stderr: Vec::new(),
-        stdout_truncated: false,
-        stderr_truncated: false,
-        started_at: now,
-        finished_at: now,
+#[cfg(unix)]
+async fn signal_process_group(id: u32) -> Result<(), Error> {
+    let status = run_kill(id, "-KILL").await?;
+    if !status.success() {
+        let source = std::io::Error::other(format!("kill exited with {status}"));
+        return Err(exec_local_err!(
+            Cleanup,
+            "command process-group signal failed",
+            source,
+        ));
     }
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn terminate_remaining_process_group(process_group: Option<u32>) -> Result<(), Error> {
+    if let Some(id) = process_group
+        && run_kill(id, "-0").await?.success()
+    {
+        signal_process_group(id).await?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn run_kill(id: u32, signal: &str) -> Result<std::process::ExitStatus, Error> {
+    let group = format!("-{id}");
+    #[cfg(target_os = "linux")]
+    let kill = "/bin/kill";
+    #[cfg(not(target_os = "linux"))]
+    let kill = "kill";
+    let status = Command::new(kill)
+        .args([signal, "--", &group])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .status()
+        .await
+        .map_err(|error| {
+            exec_local_err!(Cleanup, "failed to signal command process group", error,)
+        })?;
+    Ok(status)
+}
+
+fn empty_result(status: CommandStatus) -> Result<CommandResult, Error> {
+    let now = Timestamp::now_utc();
+    CommandResult::new(
+        status,
+        CapturedOutput::new(Vec::new(), CaptureStatus::Complete),
+        CapturedOutput::new(Vec::new(), CaptureStatus::Complete),
+        now,
+        now,
+    )
+    .map_err(|error| exec_local_err!(Internal, "empty command result is invalid", error,))
 }
 fn io_error(error: std::io::Error) -> Error {
     exec_local_err!(Io, "local execution I/O failed", error,)
@@ -228,10 +322,45 @@ fn io_error(error: std::io::Error) -> Error {
 #[derive(Clone, Debug, Eq, PartialEq)]
 /// Command result together with its isolated worktree and optional output artifacts.
 pub struct ExecutionArtifacts {
-    pub worktree: Worktree,
-    pub result: CommandResult,
-    pub stdout_blob: Option<BlobDigest>,
-    pub stderr_blob: Option<BlobDigest>,
+    worktree: Worktree,
+    result: CommandResult,
+    stdout_blob: Option<BlobDigest>,
+    stderr_blob: Option<BlobDigest>,
+}
+
+impl ExecutionArtifacts {
+    /// Returns the isolated worktree retained for inspection or explicit cleanup.
+    pub const fn worktree(&self) -> &Worktree {
+        &self.worktree
+    }
+    /// Returns the terminal command result.
+    pub const fn result(&self) -> &CommandResult {
+        &self.result
+    }
+    /// Returns the standard-output artifact identity when retained output exceeded the inline limit.
+    pub const fn stdout_blob(&self) -> Option<BlobDigest> {
+        self.stdout_blob
+    }
+    /// Returns the standard-error artifact identity when retained output exceeded the inline limit.
+    pub const fn stderr_blob(&self) -> Option<BlobDigest> {
+        self.stderr_blob
+    }
+    /// Consumes the value into its worktree, result, and optional stream artifact identities.
+    pub fn into_parts(
+        self,
+    ) -> (
+        Worktree,
+        CommandResult,
+        Option<BlobDigest>,
+        Option<BlobDigest>,
+    ) {
+        (
+            self.worktree,
+            self.result,
+            self.stdout_blob,
+            self.stderr_blob,
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -249,6 +378,9 @@ impl<E, W, B> LocalExecutionService<E, W, B> {
     /// # Errors
     /// Returns [`ErrorKind::InvalidConfiguration`] for zero inline capacity or when the blob
     /// capacity is smaller than the inline capacity.
+    ///
+    /// # Panics
+    /// This constructor does not panic for capacity values.
     pub fn new(
         executor: E,
         worktrees: W,
@@ -291,15 +423,19 @@ where
     /// future requests process termination through the adapter, but callers requiring confirmed
     /// cleanup must await a terminal result. Filesystem and Git operations may already have
     /// completed when cancellation is observed. No task is detached.
+    ///
+    /// # Panics
+    /// This operation does not panic for command, storage, Git, timeout, or cancellation failures.
     pub async fn create_and_execute(
         &self,
         worktree_request: WorktreeRequest,
+        worktree_control: OperationControl,
         command: CommandRequest,
         cancellation: Cancellation,
     ) -> Result<ExecutionArtifacts, Error> {
         let worktree = self
             .worktrees
-            .create(worktree_request)
+            .create(worktree_request, worktree_control)
             .await
             .map_err(|error| {
                 exec_local_err!(Worktree, "failed to create execution worktree", error,)
@@ -309,8 +445,8 @@ where
             .execute(worktree.path(), command, cancellation)
             .await
             .map_err(|error| exec_local_err!(Io, "command execution failed", error,))?;
-        let stdout_blob = self.store_if_large(&result.stdout).await?;
-        let stderr_blob = self.store_if_large(&result.stderr).await?;
+        let stdout_blob = self.store_if_large(result.stdout()).await?;
+        let stderr_blob = self.store_if_large(result.stderr()).await?;
         Ok(ExecutionArtifacts {
             worktree,
             result,
@@ -395,9 +531,9 @@ mod tests {
             .execute(Path::new("/tmp"), request, Cancellation::default())
             .await
             .expect("command succeeds");
-        assert_eq!(result.status, CommandStatus::Exited { code: Some(0) });
-        assert_eq!(result.stdout, b"abc");
-        assert!(result.stdout_truncated);
+        assert_eq!(result.status(), CommandStatus::Exited { code: Some(0) });
+        assert_eq!(result.stdout(), b"abc");
+        assert!(result.stdout_truncated());
     }
 
     #[tokio::test]
@@ -417,8 +553,8 @@ mod tests {
             .execute(Path::new("/tmp"), request, Cancellation::default())
             .await
             .expect("timeout is a result");
-        assert_eq!(result.status, CommandStatus::TimedOut);
-        let pid = String::from_utf8(result.stdout)
+        assert_eq!(result.status(), CommandStatus::TimedOut);
+        let pid = String::from_utf8(result.stdout().to_vec())
             .expect("pid output is UTF-8")
             .trim()
             .parse::<u32>()
@@ -427,6 +563,35 @@ mod tests {
         if let Ok(status) = status {
             let state = status.split_whitespace().nth(2).expect("proc state exists");
             assert_eq!(state, "Z", "descendant must not be running after return");
+        }
+    }
+
+    #[tokio::test]
+    async fn parent_exit_does_not_escape_descendant_pipe_supervision() {
+        let executor = LocalExecutor::new(1).expect("valid fixture");
+        let request = CommandRequest::new(
+            "/bin/sh",
+            vec![
+                OsString::from("-c"),
+                OsString::from("sleep 30 & echo $!; exit 0"),
+            ],
+            Duration::from_millis(100),
+            128,
+        )
+        .expect("valid request");
+        let result = executor
+            .execute(Path::new("/tmp"), request, Cancellation::default())
+            .await
+            .expect("descendant timeout is a result");
+        assert_eq!(result.status(), CommandStatus::TimedOut);
+        let pid = String::from_utf8(result.stdout().to_vec())
+            .expect("pid output is UTF-8")
+            .trim()
+            .parse::<u32>()
+            .expect("pid parses");
+        let status = std::fs::read_to_string(PathBuf::from(format!("/proc/{pid}/stat")));
+        if let Ok(status) = status {
+            assert_eq!(status.split_whitespace().nth(2), Some("Z"));
         }
     }
 
@@ -446,7 +611,7 @@ mod tests {
             .execute(Path::new("/tmp"), request, cancellation)
             .await
             .expect("cancel is a result");
-        assert_eq!(result.status, CommandStatus::Cancelled);
+        assert_eq!(result.status(), CommandStatus::Cancelled);
     }
 
     #[tokio::test]
@@ -494,10 +659,15 @@ mod tests {
         )
         .expect("service");
         let artifacts = service
-            .create_and_execute(request, command, Cancellation::default())
+            .create_and_execute(
+                request,
+                OperationControl::new(Duration::from_secs(2)).expect("control"),
+                command,
+                Cancellation::default(),
+            )
             .await
             .expect("vertical slice");
-        let digest = artifacts.stdout_blob.expect("large output is stored");
+        let digest = artifacts.stdout_blob().expect("large output is stored");
         assert_eq!(
             blobs
                 .get(digest, 16)
@@ -508,7 +678,11 @@ mod tests {
             b"artifact"
         );
         worktrees
-            .remove(&repository, &artifacts.worktree)
+            .remove(
+                &repository,
+                artifacts.worktree(),
+                OperationControl::new(Duration::from_secs(2)).expect("control"),
+            )
             .await
             .expect("clean worktree removed");
     }

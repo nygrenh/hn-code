@@ -15,7 +15,13 @@ error-base = { workspace = true }
 observe-base = { workspace = true }
 runtime-base = { workspace = true }
 worktree = { workspace = true }
-tokio = { workspace = true, features = ["fs", "process"] }
+tokio = { workspace = true, features = [
+  "fs",
+  "io-util",
+  "macros",
+  "process",
+  "time",
+] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }
