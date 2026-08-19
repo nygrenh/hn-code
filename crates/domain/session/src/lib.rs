@@ -13,7 +13,8 @@ error_base::define_error!(
     ErrorKind,
     session_err {
         InvalidLifecycle,
-        InvalidEventLog
+        InvalidEventLog,
+        Entropy
     }
 );
 

@@ -209,6 +209,7 @@ impl SqliteReplicaStore {
 
         let mut new_events = Vec::new();
         for event in events {
+            event.payload().validate().map_err(event_log_error)?;
             if event.session_id() != session_id {
                 return Err(replica_sqlite_err!(
                     InvalidData,

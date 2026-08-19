@@ -67,10 +67,10 @@ async fn persists_and_reloads_session_with_projection() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await
         .unwrap();
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut session = Session::new(
         session_id,
-        ProjectId::new(),
+        ProjectId::new().unwrap(),
         Timestamp::from_unix_timestamp(10).unwrap(),
     )
     .unwrap();
@@ -81,13 +81,16 @@ async fn persists_and_reloads_session_with_projection() {
         .create_checkpoint(Timestamp::from_unix_timestamp(12).unwrap(), "saved")
         .unwrap();
     session
-        .append(session::EventInput::new(
-            Timestamp::from_unix_timestamp(13).unwrap(),
-            event_log::EventPayload::Unknown {
-                event_type: "FutureEvent".into(),
-                data: r#"{"value":1}"#.into(),
-            },
-        ))
+        .append(
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(13).unwrap(),
+                event_log::EventPayload::Unknown {
+                    event_type: "FutureEvent".into(),
+                    data: r#"{"value":1}"#.into(),
+                },
+            )
+            .unwrap(),
+        )
         .unwrap();
 
     repository.create_session(session.clone()).await.unwrap();
@@ -101,10 +104,10 @@ async fn event_pages_are_bounded_ordered_and_cursor_aware() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await
         .unwrap();
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut session = Session::new(
         session_id,
-        ProjectId::new(),
+        ProjectId::new().unwrap(),
         Timestamp::from_unix_timestamp(1).unwrap(),
     )
     .unwrap();
@@ -189,6 +192,38 @@ async fn event_pages_are_bounded_ordered_and_cursor_aware() {
 }
 
 #[tokio::test]
+async fn event_page_rejects_metadata_without_initial_event() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let session_id_bytes = session_id.as_bytes().to_vec();
+    let project_id = ProjectId::new().unwrap().as_bytes().to_vec();
+    let created_seconds = 1_i64;
+    let created_nanos = 0_i64;
+    let status = "active".to_owned();
+    sqlx::query!(
+        "INSERT INTO session_metadata
+             (singleton, session_id, project_id, created_seconds, created_nanos, status)
+             VALUES (1, ?, ?, ?, ?, ?)",
+        session_id_bytes,
+        project_id,
+        created_seconds,
+        created_nanos,
+        status,
+    )
+    .execute(repository.pool_for_test())
+    .await
+    .unwrap();
+
+    let error = repository
+        .load_event_page(session_id, 1, 2)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+}
+
+#[tokio::test]
 async fn migrations_upgrade_and_are_idempotent() {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
@@ -223,19 +258,22 @@ async fn retries_return_the_original_event_without_appending() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await
         .unwrap();
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     repository
         .create_session(
             Session::new(
                 session_id,
-                ProjectId::new(),
+                ProjectId::new().unwrap(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
             )
             .unwrap(),
         )
         .await
         .unwrap();
-    let key = session::IdempotencyKey::new(RequestId::new(), CommandIdentity::from_bytes([7; 32]));
+    let key = session::IdempotencyKey::new(
+        RequestId::new().unwrap(),
+        CommandIdentity::from_bytes([7; 32]),
+    );
     let first = repository
         .append_idempotent_event(
             session_id,
@@ -245,7 +283,8 @@ async fn retries_return_the_original_event_without_appending() {
                 event_log::EventPayload::Message {
                     content: "hello".into(),
                 },
-            ),
+            )
+            .unwrap(),
         )
         .await
         .unwrap();
@@ -258,7 +297,8 @@ async fn retries_return_the_original_event_without_appending() {
                 event_log::EventPayload::Message {
                     content: "different retry input is ignored".into(),
                 },
-            ),
+            )
+            .unwrap(),
         )
         .await
         .unwrap();
@@ -273,19 +313,19 @@ async fn mismatched_request_id_reuse_is_rejected() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await
         .unwrap();
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     repository
         .create_session(
             Session::new(
                 session_id,
-                ProjectId::new(),
+                ProjectId::new().unwrap(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
             )
             .unwrap(),
         )
         .await
         .unwrap();
-    let request_id = RequestId::new();
+    let request_id = RequestId::new().unwrap();
     repository
         .append_idempotent_event(
             session_id,
@@ -295,7 +335,8 @@ async fn mismatched_request_id_reuse_is_rejected() {
                 event_log::EventPayload::Message {
                     content: "hello".into(),
                 },
-            ),
+            )
+            .unwrap(),
         )
         .await
         .unwrap();
@@ -308,7 +349,8 @@ async fn mismatched_request_id_reuse_is_rejected() {
                 event_log::EventPayload::Checkpoint {
                     label: "wrong".into(),
                 },
-            ),
+            )
+            .unwrap(),
         )
         .await
         .unwrap_err();
@@ -329,15 +371,18 @@ async fn mismatched_request_id_reuse_is_rejected() {
 async fn idempotency_survives_repository_reload() {
     let database = TempDatabase::new();
     let url = database.url();
-    let session_id = SessionId::new();
-    let key = session::IdempotencyKey::new(RequestId::new(), CommandIdentity::from_bytes([3; 32]));
+    let session_id = SessionId::new().unwrap();
+    let key = session::IdempotencyKey::new(
+        RequestId::new().unwrap(),
+        CommandIdentity::from_bytes([3; 32]),
+    );
     let first = {
         let repository = SqliteSessionRepository::connect(&url).await.unwrap();
         repository
             .create_session(
                 Session::new(
                     session_id,
-                    ProjectId::new(),
+                    ProjectId::new().unwrap(),
                     Timestamp::from_unix_timestamp(1).unwrap(),
                 )
                 .unwrap(),
@@ -353,7 +398,8 @@ async fn idempotency_survives_repository_reload() {
                     event_log::EventPayload::Message {
                         content: "persisted".into(),
                     },
-                ),
+                )
+                .unwrap(),
             )
             .await
             .unwrap()
@@ -369,7 +415,8 @@ async fn idempotency_survives_repository_reload() {
                     event_log::EventPayload::Message {
                         content: "ignored".into(),
                     },
-                ),
+                )
+                .unwrap(),
             )
             .await
             .unwrap()
@@ -396,8 +443,8 @@ async fn schema_contains_length_and_range_guards() {
     assert!(event_schema.contains("sequence >= 1"));
 
     let session = Session::new(
-        SessionId::new(),
-        ProjectId::new(),
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
         Timestamp::from_unix_timestamp(10).unwrap(),
     )
     .unwrap();
@@ -423,7 +470,10 @@ async fn schema_contains_length_and_range_guards() {
     )
     .execute(repository.pool_for_test())
     .await;
-    malformed.unwrap_err();
+    let error =
+        crate::repository::classified_database_error(malformed.unwrap_err(), "invalid event row");
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert!(std::error::Error::source(&error).is_some());
     assert_eq!(
         repository
             .load_session(session_id)
@@ -449,19 +499,22 @@ async fn concurrent_retries_share_one_committed_event() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await
         .unwrap();
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     repository
         .create_session(
             Session::new(
                 session_id,
-                ProjectId::new(),
+                ProjectId::new().unwrap(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
             )
             .unwrap(),
         )
         .await
         .unwrap();
-    let key = session::IdempotencyKey::new(RequestId::new(), CommandIdentity::from_bytes([9; 32]));
+    let key = session::IdempotencyKey::new(
+        RequestId::new().unwrap(),
+        CommandIdentity::from_bytes([9; 32]),
+    );
     let first = repository.clone();
     let second = repository.clone();
     let (left, right) = tokio::join!(
@@ -473,7 +526,8 @@ async fn concurrent_retries_share_one_committed_event() {
                 event_log::EventPayload::Message {
                     content: "left".into(),
                 },
-            ),
+            )
+            .unwrap(),
         ),
         second.append_idempotent_event(
             session_id,
@@ -483,7 +537,8 @@ async fn concurrent_retries_share_one_committed_event() {
                 event_log::EventPayload::Message {
                     content: "right".into(),
                 },
-            ),
+            )
+            .unwrap(),
         )
     );
     let left = left.unwrap();
@@ -530,8 +585,8 @@ async fn enables_foreign_keys_and_uses_single_session_schema() {
     assert!(!event_schema.contains("session_id"));
 
     let session = Session::new(
-        SessionId::new(),
-        ProjectId::new(),
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
         Timestamp::from_unix_timestamp(10).unwrap(),
     )
     .unwrap();
@@ -542,8 +597,8 @@ async fn enables_foreign_keys_and_uses_single_session_schema() {
     delete.unwrap_err();
 
     let second = Session::new(
-        SessionId::new(),
-        ProjectId::new(),
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
         Timestamp::from_unix_timestamp(20).unwrap(),
     )
     .unwrap();
@@ -559,7 +614,10 @@ async fn closed_pool_is_a_database_error() {
         .unwrap();
     repository.pool_for_test().close().await;
 
-    let error = repository.load_session(SessionId::new()).await.unwrap_err();
+    let error = repository
+        .load_session(SessionId::new().unwrap())
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Database);
     assert!(std::error::Error::source(&error).is_some());
 }

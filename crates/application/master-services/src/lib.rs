@@ -19,7 +19,8 @@ error_base::define_error!(
     ErrorKind,
     master_services_err {
         Repository,
-        InvalidRequest
+        InvalidRequest,
+        Entropy
     }
 );
 
@@ -90,6 +91,42 @@ where
         Ok(snapshot)
     }
 
+    /// Creates and persists a new session and returns its initial event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving invalid-request error when the initial
+    /// session cannot be constructed, or a repository error when the singleton
+    /// database is already initialized or persistence fails. No event is
+    /// returned unless the create operation commits.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation
+    /// before repository commit leaves the database unchanged; cancellation
+    /// during commit makes the durable outcome uncertain and callers must
+    /// inspect the singleton before retrying. Creation is atomic, ordered, and
+    /// this method does not detach work or retain cleanup after cancellation.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid identifiers, entropy failures,
+    /// repository conflicts, I/O failures, deadline expiry, or cancellation.
+    pub async fn start_session_event(
+        &self,
+        session_id: SessionId,
+        project_id: ProjectId,
+        created_at: Timestamp,
+    ) -> Result<event_log::LogEvent, Error> {
+        let session = Session::new(session_id, project_id, created_at).map_err(invalid_request)?;
+        let event = session.events().first().cloned().ok_or_else(|| {
+            master_services_err!(InvalidRequest, "new session has no initial event")
+        })?;
+        self.repository
+            .create(session)
+            .await
+            .map_err(repository_error)?;
+        Ok(event)
+    }
+
     /// Loads a session projection.
     ///
     /// # Errors
@@ -135,7 +172,8 @@ where
                 EventPayload::Message {
                     content: content.into(),
                 },
-            ),
+            )
+            .map_err(invalid_request)?,
         )
         .await
     }
@@ -165,7 +203,8 @@ where
                 EventPayload::Message {
                     content: content.into(),
                 },
-            ),
+            )
+            .map_err(invalid_request)?,
         )
         .await
     }
@@ -198,7 +237,8 @@ where
                 EventPayload::Message {
                     content: content.into(),
                 },
-            ),
+            )
+            .map_err(invalid_request)?,
         )
         .await
     }
@@ -228,7 +268,8 @@ where
                 EventPayload::Checkpoint {
                     label: label.into(),
                 },
-            ),
+            )
+            .map_err(invalid_request)?,
         )
         .await
     }
@@ -257,7 +298,8 @@ where
                 EventPayload::Checkpoint {
                     label: label.into(),
                 },
-            ),
+            )
+            .map_err(invalid_request)?,
         )
         .await
     }
@@ -289,7 +331,8 @@ where
                 EventPayload::Checkpoint {
                     label: label.into(),
                 },
-            ),
+            )
+            .map_err(invalid_request)?,
         )
         .await
     }
@@ -312,7 +355,8 @@ where
     ) -> Result<SessionSnapshot, Error> {
         self.append(
             session_id,
-            EventInput::new(occurred_at, EventPayload::SessionCompleted),
+            EventInput::new(occurred_at, EventPayload::SessionCompleted)
+                .map_err(invalid_request)?,
         )
         .await
     }
@@ -334,7 +378,8 @@ where
     ) -> Result<event_log::LogEvent, Error> {
         self.append_event(
             session_id,
-            EventInput::new(occurred_at, EventPayload::SessionCompleted),
+            EventInput::new(occurred_at, EventPayload::SessionCompleted)
+                .map_err(invalid_request)?,
         )
         .await
     }
@@ -360,7 +405,8 @@ where
         self.append_idempotent(
             session_id,
             IdempotencyKey::new(request_id, command_identity),
-            EventInput::new(occurred_at, EventPayload::SessionCompleted),
+            EventInput::new(occurred_at, EventPayload::SessionCompleted)
+                .map_err(invalid_request)?,
         )
         .await
     }
@@ -485,7 +531,11 @@ impl CommandOutcome {
 }
 
 fn invalid_request(error: session::Error) -> Error {
-    master_services_err!(InvalidRequest, "session request is invalid", error,)
+    if error.kind() == session::ErrorKind::Entropy {
+        master_services_err!(Entropy, "session identifier generation failed", error,)
+    } else {
+        master_services_err!(InvalidRequest, "session request is invalid", error,)
+    }
 }
 
 fn repository_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
@@ -645,11 +695,11 @@ mod tests {
     #[runtime_base::tokio::test]
     async fn orchestrates_session_creation_and_events_through_port() {
         let service = MasterService::new(MemoryRepository::default());
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let snapshot = service
             .start_session(
                 session_id,
-                ProjectId::new(),
+                ProjectId::new().unwrap(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
             )
             .await

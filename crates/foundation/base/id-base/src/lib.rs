@@ -7,14 +7,15 @@
 #![forbid(unsafe_code)]
 
 use std::{fmt, str::FromStr};
-use uuid::Uuid;
+use uuid::{Builder, Uuid};
 
 error_base::define_error!(
     IdError,
     IdErrorKind,
     id_err {
         InvalidLength { expected: usize, actual: usize },
-        InvalidFormat
+        InvalidFormat,
+        Entropy
     }
 );
 
@@ -26,9 +27,29 @@ error_base::define_error!(
 pub struct Id(Uuid);
 
 impl Id {
-    /// Creates a fresh version-4 identifier.
-    pub fn new_v4() -> Self {
-        Self(Uuid::new_v4())
+    /// Creates a fresh version-4 identifier using operating-system entropy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IdErrorKind::Entropy`] with the operating-system entropy
+    /// error as its source when secure randomness is unavailable. No
+    /// identifier is returned on error.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic when entropy is unavailable.
+    pub fn new_v4() -> Result<Self, IdError> {
+        Self::new_v4_with(getrandom::fill)
+    }
+
+    fn new_v4_with<E>(mut fill: impl FnMut(&mut [u8]) -> Result<(), E>) -> Result<Self, IdError>
+    where
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        let mut bytes = [0; 16];
+        fill(&mut bytes)
+            .map_err(|error| id_err!(Entropy, "failed to generate identifier", error))?;
+        Ok(Self(Builder::from_random_bytes(bytes).into_uuid()))
     }
 
     /// Returns the nil identifier.
@@ -81,12 +102,6 @@ impl Id {
     /// Returns the identifier as a 128-bit integer.
     pub const fn into_u128(self) -> u128 {
         self.0.as_u128()
-    }
-}
-
-impl Default for Id {
-    fn default() -> Self {
-        Self::new_v4()
     }
 }
 
@@ -146,9 +161,19 @@ pub struct CommandIdentity([u8; 32]);
 macro_rules! impl_identifier {
     ($name:ident, $description:literal) => {
         impl $name {
-            /// Creates a new version-4 identifier.
-            pub fn new() -> Self {
-                Self(Id::new_v4())
+            /// Creates a new version-4 identifier using operating-system entropy.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`IdErrorKind::Entropy`] with the operating-system
+            /// entropy failure as its source. No identifier is returned on
+            /// error.
+            ///
+            /// # Panics
+            ///
+            /// This method does not panic when entropy is unavailable.
+            pub fn new() -> Result<Self, IdError> {
+                Id::new_v4().map(Self)
             }
 
             /// Wraps a raw UUID at an explicit boundary.
@@ -165,12 +190,6 @@ macro_rules! impl_identifier {
             /// Returns the UUID bytes in network order.
             pub const fn as_bytes(&self) -> &[u8; 16] {
                 self.0.as_bytes()
-            }
-        }
-
-        impl Default for $name {
-            fn default() -> Self {
-                Self::new()
             }
         }
 
@@ -343,5 +362,17 @@ mod tests {
         let error = "not-an-id".parse::<Id>().unwrap_err();
         assert_eq!(error.kind(), IdErrorKind::InvalidFormat);
         assert!(!error.to_string().is_empty());
+    }
+
+    #[test]
+    fn raw_identifier_preserves_entropy_failure() {
+        let error =
+            Id::new_v4_with(|_bytes| Err(std::io::Error::other("deterministic entropy failure")))
+                .unwrap_err();
+        assert_eq!(error.kind(), IdErrorKind::Entropy);
+        assert_eq!(
+            std::error::Error::source(&error).map(ToString::to_string),
+            Some("deterministic entropy failure".to_owned())
+        );
     }
 }

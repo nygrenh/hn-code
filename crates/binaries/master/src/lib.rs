@@ -14,12 +14,12 @@ use std::{
 use agent::{ChatRequest, ModelProvider};
 use agent_openai::{OpenAiConfig, model_provider};
 use codec_json::JsonCodec;
-use id_base::{RequestId, SessionId};
+use id_base::{ProjectId, RequestId, SessionId};
 use key_store::{FileKeyStore, KeyStore};
 use master_services::MasterService;
 use protocol::{
-    Command, Cursor, Frame, Message, PairingResponse, ResumeRequest, SyncResponse, WireError,
-    WireErrorCode,
+    Command, CommandEventResponse, Cursor, Frame, Message, PairingResponse, ResumeRequest,
+    SyncResponse, WireError, WireErrorCode,
 };
 use replica::to_wire_event;
 use secure_channel::{PeerIdentity, ServerConfig, ServerHandshake, re_exports::NoiseKeyPair};
@@ -43,6 +43,7 @@ error_base::define_error!(
         Lifecycle,
         Model,
         Resource,
+        Entropy,
     }
 );
 
@@ -1181,6 +1182,7 @@ where
                 self.handle_resume(request).await
             }
             Message::Event(_)
+            | Message::CommandEvent(_)
             | Message::Pairing(_)
             | Message::ChatResponse(_)
             | Message::Sync(_)
@@ -1195,6 +1197,27 @@ where
             Command::Pair { request_id, code } => {
                 self.handle_pair(RequestId::from_uuid(request_id), code, peer)
                     .await
+            }
+            Command::CreateSession { request_id } => {
+                self.security.require_trusted(peer)?;
+                let session_id = SessionId::new().map_err(|error| {
+                    master_err!(Entropy, "failed to generate session identifier", error,)
+                })?;
+                let project_id = ProjectId::new().map_err(|error| {
+                    master_err!(Entropy, "failed to generate project identifier", error,)
+                })?;
+                let event = self
+                    .service
+                    .start_session_event(session_id, project_id, Timestamp::now_utc())
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not create a session", error,)
+                    })?;
+                Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
+                    request_id,
+                    session_id: session_id.into(),
+                    event: to_wire_event(&event),
+                })))
             }
             Command::AppendMessage {
                 request_id,
@@ -1264,7 +1287,11 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not create a checkpoint", error,)
                     })?;
-                Ok(Frame::new(Message::Event(to_wire_event(outcome.event()))))
+                Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
+                    request_id,
+                    session_id,
+                    event: to_wire_event(outcome.event()),
+                })))
             }
             Command::CompleteSession {
                 request_id,
@@ -1287,7 +1314,11 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not complete a session", error,)
                     })?;
-                Ok(Frame::new(Message::Event(to_wire_event(outcome.event()))))
+                Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
+                    request_id,
+                    session_id,
+                    event: to_wire_event(outcome.event()),
+                })))
             }
             Command::Resume(request) => {
                 self.security.require_trusted(peer)?;
@@ -1474,6 +1505,7 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
     match &frame.message {
         Message::Command(command) => Some(match command {
             Command::Pair { request_id, .. }
+            | Command::CreateSession { request_id }
             | Command::AppendMessage { request_id, .. }
             | Command::CreateCheckpoint { request_id, .. }
             | Command::CompleteSession { request_id, .. } => *request_id,
@@ -1518,6 +1550,7 @@ fn wire_error(error: &Error) -> WireError {
         | ErrorKind::KeyStore
         | ErrorKind::Startup
         | ErrorKind::Lifecycle => WireError::new(WireErrorCode::Internal, "internal server error"),
+        ErrorKind::Entropy => WireError::new(WireErrorCode::Internal, "internal server error"),
         ErrorKind::Codec => codec_wire_error(error),
     }
 }
@@ -1594,6 +1627,16 @@ fn service_wire_error(error: &Error) -> WireError {
             WireError::new(WireErrorCode::NotFound, "session was not found")
         }
         master_services::ErrorKind::Repository => {
+            if StdError::source(service_error)
+                .and_then(|error| error.downcast_ref::<session_sqlite::Error>())
+                .is_some_and(|error| error.kind() == session_sqlite::ErrorKind::Conflict)
+            {
+                WireError::new(WireErrorCode::Conflict, "session is already initialized")
+            } else {
+                WireError::new(WireErrorCode::Internal, "request could not be completed")
+            }
+        }
+        master_services::ErrorKind::Entropy => {
             WireError::new(WireErrorCode::Internal, "request could not be completed")
         }
     }
@@ -2385,10 +2428,10 @@ mod tests {
 
     #[test]
     fn rejects_resume_cursors_that_do_not_match_the_log() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let mut log = event_log::EventLog::new(session_id);
         log.append(
-            EventId::new(),
+            EventId::new().unwrap(),
             Timestamp::from_unix_timestamp(1).unwrap(),
             event_log::EventPayload::SessionStarted,
         )
@@ -2472,8 +2515,10 @@ mod tests {
         assert!(server_handshake.receive(&third).unwrap().is_none());
         let peer = client_handshake.finish().unwrap().peer_identity().clone();
 
-        let root =
-            std::env::temp_dir().join(format!("tau-master-security-{}", id_base::Id::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "tau-master-security-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
         let key_store: Arc<dyn KeyStore> = Arc::new(FileKeyStore::new(&root));
         let identity = ServerConfig::development().unwrap().static_key().clone();
         let security = SecurityState::persistent(
@@ -2522,10 +2567,10 @@ mod tests {
 
     #[::tokio::test]
     async fn resume_returns_bounded_pages_and_truthful_completion() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         for index in 0..(RESUME_PAGE_EVENTS + 2) {
@@ -2548,7 +2593,7 @@ mod tests {
         for _ in 0..3 {
             let response = endpoint
                 .handle_resume(ResumeRequest {
-                    request_id: RequestId::new().into_uuid(),
+                    request_id: RequestId::new().unwrap().into_uuid(),
                     session_id: session_id.into_uuid(),
                     cursor,
                 })
@@ -2579,10 +2624,10 @@ mod tests {
 
     #[::tokio::test]
     async fn resume_rejects_an_event_that_cannot_fit_a_frame() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         service
@@ -2600,7 +2645,7 @@ mod tests {
         let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let error = endpoint
             .handle_resume(ResumeRequest {
-                request_id: RequestId::new().into_uuid(),
+                request_id: RequestId::new().unwrap().into_uuid(),
                 session_id: session_id.into_uuid(),
                 cursor: Cursor::beginning(),
             })
@@ -2612,10 +2657,10 @@ mod tests {
 
     #[::tokio::test]
     async fn resume_rejects_an_event_that_exceeds_the_text_resource_limit() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         service
@@ -2633,7 +2678,7 @@ mod tests {
         let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let error = endpoint
             .handle_resume(ResumeRequest {
-                request_id: RequestId::new().into_uuid(),
+                request_id: RequestId::new().unwrap().into_uuid(),
                 session_id: session_id.into_uuid(),
                 cursor: Cursor::beginning(),
             })
@@ -2725,10 +2770,10 @@ mod tests {
 
     #[test]
     fn wire_errors_are_safe_and_keep_command_correlation() {
-        let request_id = id_base::Id::new_v4();
+        let request_id = id_base::Id::new_v4().unwrap();
         let frame = Frame::new(Message::Command(Command::CompleteSession {
             request_id,
-            session_id: id_base::Id::new_v4(),
+            session_id: id_base::Id::new_v4().unwrap(),
         }));
         let error = master_err!(Model, "provider secret must not escape");
         let response = error_frame_for_test(&frame, &error);
@@ -2768,14 +2813,14 @@ mod tests {
 
     #[::tokio::test]
     async fn loopback_append_correlates_exact_request_and_committed_event() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         let verification_service = service.clone();
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().unwrap();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let provider = RecordingProvider {
             calls: Arc::clone(&calls),
@@ -2844,14 +2889,14 @@ mod tests {
 
     #[::tokio::test]
     async fn stage5_loopback_client_replica_proves_committed_user_event() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         let verification_service = service.clone();
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().unwrap();
         let content = "stage 5 message";
         let calls = Arc::new(Mutex::new(Vec::new()));
         let provider = RecordingProvider {
@@ -2877,7 +2922,7 @@ mod tests {
             &mut transport,
             &mut channel,
             &codec,
-            &client.resume_frame(RequestId::new()),
+            &client.resume_frame(RequestId::new().unwrap()),
             deadline,
         )
         .await;
@@ -2951,15 +2996,110 @@ mod tests {
     }
 
     #[::tokio::test]
+    async fn clean_database_creates_session_and_applies_a_followup_command() {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let verification_service = service.clone();
+        let provider = RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let replica_store = SqliteReplicaStore::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let server_task = ::tokio::spawn(endpoint.serve_once(server));
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+
+        let create_request = RequestId::new().unwrap();
+        let response = roundtrip_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &client_core::create_session_frame(create_request),
+            deadline,
+        )
+        .await;
+        let Message::CommandEvent(created) = response.message else {
+            panic!("expected correlated create-session event");
+        };
+        let mut client =
+            Client::from_created_response(replica_store.clone(), create_request, created)
+                .await
+                .unwrap();
+        assert_eq!(client.snapshot().event_count(), 1);
+
+        let conflicting_create = RequestId::new().unwrap();
+        let response = roundtrip_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &client_core::create_session_frame(conflicting_create),
+            deadline,
+        )
+        .await;
+        let Message::Error { request_id, error } = response.message else {
+            panic!("expected singleton create conflict");
+        };
+        assert_eq!(request_id, Some(conflicting_create.into()));
+        assert_eq!(error.code, WireErrorCode::Conflict);
+
+        let checkpoint_request = RequestId::new().unwrap();
+        let response = roundtrip_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &client.create_checkpoint_command(checkpoint_request, "bootstrapped"),
+            deadline,
+        )
+        .await;
+        let Message::CommandEvent(checkpoint) = response.message else {
+            panic!("expected correlated checkpoint event");
+        };
+        client
+            .apply_command_event(checkpoint_request, checkpoint)
+            .await
+            .unwrap();
+        assert_eq!(client.snapshot().event_count(), 2);
+        assert_eq!(
+            client
+                .snapshot()
+                .checkpoints()
+                .first()
+                .expect("checkpoint is projected")
+                .label(),
+            "bootstrapped"
+        );
+
+        let session_id = client.session_id();
+        let durable = verification_service.events(session_id).await.unwrap();
+        assert_eq!(durable.len(), 2);
+        assert!(matches!(
+            durable.get(1).expect("checkpoint event is durable").payload(),
+            event_log::EventPayload::Checkpoint { label } if label == "bootstrapped"
+        ));
+        assert_eq!(
+            replica_store.load_events(session_id).await.unwrap(),
+            durable
+        );
+
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
     async fn loopback_provider_failure_is_safe_and_user_event_is_durable() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         let verification_service = service.clone();
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().unwrap();
         let provider = RecordingProvider {
             calls: Arc::new(Mutex::new(Vec::new())),
             result: ProviderResult::Failure {
@@ -3005,10 +3145,10 @@ mod tests {
 
     #[::tokio::test]
     async fn invalid_model_input_is_rejected_before_durable_append() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         let verification_service = service.clone();
@@ -3024,7 +3164,7 @@ mod tests {
         let deadline = fixture_deadline();
         let (mut transport, mut channel, codec) =
             connect_test_client_until(address, deadline).await;
-        let empty_request_id = RequestId::new();
+        let empty_request_id = RequestId::new().unwrap();
         let response = roundtrip_until(
             &mut transport,
             &mut channel,
@@ -3055,10 +3195,10 @@ mod tests {
 
     #[::tokio::test]
     async fn oversized_model_input_is_rejected_before_durable_append() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         let verification_service = service.clone();
@@ -3069,7 +3209,7 @@ mod tests {
         };
         let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
         let peer = test_peer_identity();
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().unwrap();
         let error = endpoint
             .handle_command(
                 Command::AppendMessage {
@@ -3093,8 +3233,8 @@ mod tests {
     #[test]
     fn oversized_wire_text_maps_to_resource_limit_before_endpoint_dispatch() {
         let frame = append_frame(
-            RequestId::new(),
-            SessionId::new(),
+            RequestId::new().unwrap(),
+            SessionId::new().unwrap(),
             &"x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
         );
         let codec = JsonCodec::default();
@@ -3137,14 +3277,14 @@ mod tests {
 
     #[::tokio::test]
     async fn same_request_replay_reuses_event_but_recompletes_model() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         let verification_service = service.clone();
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().unwrap();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let provider = RecordingProvider {
             calls: Arc::clone(&calls),
@@ -3181,13 +3321,13 @@ mod tests {
 
     #[::tokio::test]
     async fn invalid_provider_response_is_safe_and_correlated() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().unwrap();
         let provider = RecordingProvider {
             calls: Arc::new(Mutex::new(Vec::new())),
             result: ProviderResult::Failure {
@@ -3258,10 +3398,10 @@ mod tests {
 
     #[::tokio::test]
     async fn expected_peer_fault_does_not_stop_other_clients() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         let provider = RecordingProvider {
@@ -3290,7 +3430,7 @@ mod tests {
             &mut valid_transport,
             &mut channel,
             &codec,
-            &append_frame(RequestId::new(), session_id, "still serving"),
+            &append_frame(RequestId::new().unwrap(), session_id, "still serving"),
             deadline,
         )
         .await;
@@ -3508,10 +3648,10 @@ mod tests {
 
     #[::tokio::test]
     async fn shutdown_cancels_pending_provider() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         let state = Arc::new(PendingState {
@@ -3539,7 +3679,11 @@ mod tests {
                 channel
                     .encrypt(
                         &codec
-                            .encode(&append_frame(RequestId::new(), session_id, "hello"))
+                            .encode(&append_frame(
+                                RequestId::new().unwrap(),
+                                session_id,
+                                "hello",
+                            ))
                             .unwrap(),
                     )
                     .unwrap()
@@ -3557,10 +3701,10 @@ mod tests {
 
     #[::tokio::test]
     async fn cancelled_serving_future_supervises_pending_handler() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
-            .start_session(session_id, ProjectId::new(), Timestamp::now_utc())
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
         let state = Arc::new(PendingState {
@@ -3586,7 +3730,11 @@ mod tests {
                 channel
                     .encrypt(
                         &codec
-                            .encode(&append_frame(RequestId::new(), session_id, "hello"))
+                            .encode(&append_frame(
+                                RequestId::new().unwrap(),
+                                session_id,
+                                "hello",
+                            ))
                             .unwrap(),
                     )
                     .unwrap()

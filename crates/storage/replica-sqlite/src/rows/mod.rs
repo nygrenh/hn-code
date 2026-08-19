@@ -75,14 +75,15 @@ pub(crate) fn database_error(error: impl std::error::Error + Send + Sync + 'stat
 }
 
 pub(crate) fn classified_database_error(error: sqlx::Error, message: &'static str) -> Error {
-    if error
-        .as_database_error()
-        .is_some_and(|database_error| database_error.is_unique_violation())
-    {
-        replica_sqlite_err!(Conflict, message, error,)
-    } else {
-        database_error(error)
+    if let Some(database_error) = error.as_database_error() {
+        if database_error.is_unique_violation() {
+            return replica_sqlite_err!(Conflict, message, error,);
+        }
+        if database_error.is_check_violation() || database_error.is_foreign_key_violation() {
+            return replica_sqlite_err!(InvalidData, message, error,);
+        }
     }
+    database_error(error)
 }
 
 pub(crate) fn event_log_error(error: event_log::Error) -> Error {

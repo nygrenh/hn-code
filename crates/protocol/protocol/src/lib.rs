@@ -336,6 +336,9 @@ pub enum Command {
         request_id: Id,
         code: String,
     },
+    CreateSession {
+        request_id: Id,
+    },
     AppendMessage {
         request_id: Id,
         session_id: Id,
@@ -361,6 +364,9 @@ impl Command {
             Self::Pair { code, .. } => {
                 put_identity_tag(&mut bytes, b"pair");
                 put_identity_string(&mut bytes, code);
+            }
+            Self::CreateSession { .. } => {
+                put_identity_tag(&mut bytes, b"create-session");
             }
             Self::AppendMessage {
                 session_id,
@@ -405,13 +411,13 @@ mod identity_tests {
 
     #[test]
     fn identity_excludes_request_id_but_includes_command_payload() {
-        let session_id = Id::new_v4();
+        let session_id = Id::new_v4().unwrap();
         let first = Command::AppendMessage {
-            request_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
             session_id,
             content: "same".into(),
         };
-        let retry_request_id = Id::new_v4();
+        let retry_request_id = Id::new_v4().unwrap();
         let retry = Command::AppendMessage {
             request_id: retry_request_id,
             session_id,
@@ -432,7 +438,7 @@ mod identity_tests {
 
         accepts_shared_identity(
             Command::Pair {
-                request_id: Id::new_v4(),
+                request_id: Id::new_v4().unwrap(),
                 code: "123456".into(),
             }
             .identity(),
@@ -502,7 +508,7 @@ mod wire_validation_tests {
     #[test]
     fn pairing_frames_reject_weak_codes_and_malformed_credentials() {
         let weak = Frame::new(Message::Command(Command::Pair {
-            request_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
             code: "123456".to_owned(),
         }));
         assert_eq!(
@@ -511,7 +517,7 @@ mod wire_validation_tests {
         );
 
         let malformed = Frame::new(Message::Pairing(PairingResponse {
-            request_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
             device_static_key: vec![0; NOISE_STATIC_KEY_LENGTH - 1],
             master_static_key: vec![0; NOISE_STATIC_KEY_LENGTH],
         }));
@@ -521,7 +527,7 @@ mod wire_validation_tests {
         );
 
         let valid = Frame::new(Message::Command(Command::Pair {
-            request_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
             code: "a1".repeat(PAIRING_CODE_LENGTH / 2),
         }));
         valid.validate().unwrap();
@@ -580,7 +586,7 @@ mod wire_validation_tests {
 
     #[test]
     fn client_request_ids_are_validated_at_the_protocol_boundary() {
-        let session_id = Id::new_v4();
+        let session_id = Id::new_v4().unwrap();
         let resume = ResumeRequest {
             request_id: Id::nil(),
             session_id,
@@ -590,6 +596,9 @@ mod wire_validation_tests {
             Frame::new(Message::Command(Command::Pair {
                 request_id: Id::nil(),
                 code: "a1".repeat(PAIRING_CODE_LENGTH / 2),
+            })),
+            Frame::new(Message::Command(Command::CreateSession {
+                request_id: Id::nil(),
             })),
             Frame::new(Message::Command(Command::AppendMessage {
                 request_id: Id::nil(),
@@ -620,10 +629,35 @@ mod wire_validation_tests {
     #[test]
     fn valid_pair_request_id_and_code_pass_boundary_validation() {
         let frame = Frame::new(Message::Command(Command::Pair {
-            request_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
             code: "a1".repeat(PAIRING_CODE_LENGTH / 2),
         }));
         frame.validate().unwrap();
+    }
+
+    #[test]
+    fn command_event_response_requires_request_and_session_correlation() {
+        let event = WireEvent {
+            session_id: Id::from_u128(1),
+            sequence: 1,
+            event_id: Id::from_u128(2),
+            occurred_at: WireTimestamp {
+                seconds: 0,
+                nanoseconds: 0,
+            },
+            previous_hash: None,
+            hash: [0; 32],
+            payload: WireEventPayload::SessionStarted,
+        };
+        let response = CommandEventResponse {
+            request_id: Id::from_u128(3),
+            session_id: Id::from_u128(4),
+            event,
+        };
+        let error = Frame::new(Message::CommandEvent(response))
+            .validate()
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidCorrelation);
     }
 
     #[test]
@@ -728,6 +762,15 @@ pub struct PairingResponse {
     pub master_static_key: Vec<u8>,
 }
 
+/// A correlated event produced by a durable command.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct CommandEventResponse {
+    pub request_id: Id,
+    pub session_id: Id,
+    pub event: WireEvent,
+}
+
 impl PairingResponse {
     fn validate_keys(&self) -> Result<(), Error> {
         if self.request_id == Id::nil() {
@@ -782,6 +825,7 @@ pub enum Message {
     Command(Command),
     Pairing(PairingResponse),
     Event(WireEvent),
+    CommandEvent(CommandEventResponse),
     ChatResponse(ChatResponse),
     Resume(ResumeRequest),
     Sync(SyncResponse),
@@ -838,6 +882,7 @@ impl Frame {
 
         match &self.message {
             Message::Event(event) => validate_event_timestamp(event),
+            Message::CommandEvent(response) => validate_command_event(response),
             Message::ChatResponse(response) => validate_chat_response(response),
             Message::Command(command) => validate_command(command),
             Message::Sync(response) => response
@@ -854,6 +899,7 @@ impl Frame {
 fn validate_command(command: &Command) -> Result<(), Error> {
     let request_id = match command {
         Command::Pair { request_id, .. }
+        | Command::CreateSession { request_id }
         | Command::AppendMessage { request_id, .. }
         | Command::CreateCheckpoint { request_id, .. }
         | Command::CompleteSession { request_id, .. } => *request_id,
@@ -865,6 +911,17 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         validate_pairing_code(code)?;
     }
     Ok(())
+}
+
+fn validate_command_event(response: &CommandEventResponse) -> Result<(), Error> {
+    validate_request_id(response.request_id, "command response")?;
+    if response.session_id == Id::nil() || response.session_id != response.event.session_id {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "command response session does not match its event",
+        ));
+    }
+    validate_event_timestamp(&response.event)
 }
 
 fn validate_request_id(request_id: Id, context: &str) -> Result<(), Error> {

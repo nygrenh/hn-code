@@ -9,7 +9,7 @@
 //! use id_base::SessionId;
 //! use tau_sync::SyncState;
 //!
-//! let state = SyncState::new(SessionId::new());
+//! let state = SyncState::new(SessionId::new().unwrap());
 //! assert_eq!(state.cursor().next_sequence, 1);
 //! ```
 #![forbid(unsafe_code)]
@@ -466,16 +466,16 @@ mod tests {
     use protocol::{WireEventPayload, WireTimestamp};
 
     fn history() -> (SessionId, Vec<LogEvent>) {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let mut log = EventLog::new(session_id);
         log.append(
-            EventId::new(),
+            EventId::new().unwrap(),
             time_base::Timestamp::from_unix_timestamp(1).unwrap(),
             EventPayload::SessionStarted,
         )
         .unwrap();
         log.append(
-            EventId::new(),
+            EventId::new().unwrap(),
             time_base::Timestamp::from_unix_timestamp(2).unwrap(),
             EventPayload::Message {
                 content: "hello".into(),
@@ -603,7 +603,7 @@ mod tests {
         let event = LogEvent::new(
             session_id,
             u64::MAX,
-            EventId::new(),
+            EventId::new().unwrap(),
             first_event.occurred_at(),
             Some(previous_hash),
             EventPayload::Message {
@@ -667,7 +667,7 @@ mod tests {
 
     #[test]
     fn rejects_non_contiguous_hash_metadata() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let error = SyncState::from_unvalidated_hash_history(
             session_id,
             [(2, EventHash::from([0xa5; 32]))],

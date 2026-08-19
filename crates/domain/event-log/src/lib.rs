@@ -10,8 +10,8 @@
 //! use tau_event_log::{EventId, EventLog, EventPayload, SessionId, Timestamp};
 //!
 //! # fn main() -> Result<(), tau_event_log::Error> {
-//! let mut log = EventLog::new(SessionId::new());
-//! log.append(EventId::new(), Timestamp::UNIX_EPOCH, EventPayload::SessionStarted)?;
+//! let mut log = EventLog::new(SessionId::new().unwrap());
+//! log.append(EventId::new().unwrap(), Timestamp::UNIX_EPOCH, EventPayload::SessionStarted)?;
 //! assert_eq!(log.events().len(), 1);
 //! # Ok(())
 //! # }
@@ -35,6 +35,12 @@ pub use event::{EventHash, EventPayload, LogEvent};
 pub use id_base::{EventId, SessionId};
 pub use log::EventLog;
 pub use time_base::Timestamp;
+
+/// Maximum UTF-8 byte length of a persisted event kind.
+pub const MAX_EVENT_KIND_BYTES: usize = 64;
+
+/// Maximum UTF-8 byte length of a persisted event body.
+pub const MAX_EVENT_BODY_BYTES: usize = 1_048_576;
 
 mod event;
 mod log;

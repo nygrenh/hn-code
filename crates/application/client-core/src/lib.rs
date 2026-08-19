@@ -13,7 +13,7 @@
 #![forbid(unsafe_code)]
 
 use id_base::{RequestId, SessionId};
-use protocol::{Command, Cursor, Frame, Message, SyncResponse, WireEvent};
+use protocol::{Command, CommandEventResponse, Cursor, Frame, Message, SyncResponse, WireEvent};
 use replica::{Replica, ReplicaSnapshot, ReplicaStore};
 use sync::{IngestDecision, SyncState};
 
@@ -23,7 +23,8 @@ error_base::define_error!(
     client_core_err {
         Store,
         Sync,
-        Replica
+        Replica,
+        Protocol
     }
 );
 
@@ -32,6 +33,21 @@ error_base::define_error!(
 pub enum ApplyResult {
     Applied,
     Duplicate,
+}
+
+/// Builds a wire pairing command without requiring an initialized session.
+pub fn pair_frame(request_id: RequestId, code: impl Into<String>) -> Frame {
+    Frame::new(Message::Command(Command::Pair {
+        request_id: request_id.into(),
+        code: code.into(),
+    }))
+}
+
+/// Builds the authenticated command that creates the singleton session.
+pub fn create_session_frame(request_id: RequestId) -> Frame {
+    Frame::new(Message::Command(Command::CreateSession {
+        request_id: request_id.into(),
+    }))
 }
 
 /// A client-side replica and synchronization coordinator.
@@ -43,6 +59,52 @@ pub struct Client<S> {
 }
 
 impl<S: ReplicaStore> Client<S> {
+    /// Initializes a client from a correlated, durably created first event.
+    ///
+    /// # Errors
+    ///
+    /// Returns a protocol error for mismatched correlation, a non-start event,
+    /// or malformed response; a replica error for invalid event semantics; or
+    /// a source-preserving store error. No client is returned on error.
+    ///
+    /// The caller owns the deadline and cancellation policy. The complete
+    /// response is validated before the first store await. Cancellation before
+    /// commit leaves the store unchanged; cancellation during commit makes the
+    /// durable outcome uncertain and callers must reload before retrying. The
+    /// initialized in-memory state is exposed only after persistence succeeds,
+    /// and this method detaches no task.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed responses, store failures,
+    /// deadline expiry, or cancellation.
+    pub async fn from_created_response(
+        store: S,
+        request_id: RequestId,
+        response: CommandEventResponse,
+    ) -> Result<Self, Error> {
+        validate_command_event_response(request_id, &response)?;
+        if response.event.sequence != 1
+            || !matches!(
+                response.event.payload,
+                protocol::WireEventPayload::SessionStarted
+            )
+        {
+            return Err(client_core_err!(
+                Protocol,
+                "create-session response does not contain the initial event",
+            ));
+        }
+        let session_id = SessionId::from(response.session_id);
+        let mut client = Self::from_empty(store, session_id);
+        if client.apply_received_event(response.event).await? != ApplyResult::Applied {
+            return Err(client_core_err!(
+                Protocol,
+                "create-session response did not initialize the replica",
+            ));
+        }
+        Ok(client)
+    }
     /// Loads a client from a replica store, validating any existing history.
     ///
     /// # Errors
@@ -105,10 +167,7 @@ impl<S: ReplicaStore> Client<S> {
 
     /// Builds a wire pairing command for a request.
     pub fn pair_frame(&self, request_id: RequestId, code: impl Into<String>) -> Frame {
-        Frame::new(Message::Command(Command::Pair {
-            request_id: request_id.into(),
-            code: code.into(),
-        }))
+        pair_frame(request_id, code)
     }
 
     /// Builds a wire append-message command for a request.
@@ -122,6 +181,60 @@ impl<S: ReplicaStore> Client<S> {
             session_id: self.session_id.into(),
             content: content.into(),
         }))
+    }
+
+    /// Builds a correlated checkpoint command for this session.
+    pub fn create_checkpoint_command(
+        &self,
+        request_id: RequestId,
+        label: impl Into<String>,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::CreateCheckpoint {
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
+            label: label.into(),
+        }))
+    }
+
+    /// Builds a correlated complete-session command for this session.
+    pub fn complete_session_command(&self, request_id: RequestId) -> Frame {
+        Frame::new(Message::Command(Command::CompleteSession {
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
+        }))
+    }
+
+    /// Validates and applies the correlated event returned by a control command.
+    ///
+    /// # Errors
+    ///
+    /// Returns a protocol error for mismatched request/session correlation, or
+    /// the same replica/store errors as [`Self::apply_received_event`]. The
+    /// client remains unchanged when validation or persistence fails.
+    ///
+    /// The caller owns the deadline. Correlation and event semantics are
+    /// validated before the store await. Cancellation before commit leaves the
+    /// client unchanged; cancellation during commit makes durable state
+    /// uncertain, so reload before retrying. Ordering follows the event log and
+    /// no work is detached.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for malformed correlation, store failures,
+    /// deadline expiry, or cancellation.
+    pub async fn apply_command_event(
+        &mut self,
+        request_id: RequestId,
+        response: CommandEventResponse,
+    ) -> Result<ApplyResult, Error> {
+        validate_command_event_response(request_id, &response)?;
+        if SessionId::from(response.session_id) != self.session_id {
+            return Err(client_core_err!(
+                Protocol,
+                "command response belongs to another session",
+            ));
+        }
+        self.apply_received_event(response.event).await
     }
 
     /// Validates, persists, and projects one received wire event.
@@ -186,8 +299,12 @@ impl<S: ReplicaStore> Client<S> {
             ));
         }
         let mut preview = self.sync.clone();
+        let mut replica_preview = self.replica.clone();
         for event in &response.events {
-            preview.ingest(event).map_err(sync_error)?;
+            if preview.ingest(event).map_err(sync_error)? == IngestDecision::Applied {
+                let event = replica::from_wire_event(event).map_err(replica_error)?;
+                replica_preview.apply(event).map_err(replica_error)?;
+            }
         }
         if preview.cursor() != response.cursor {
             return Err(client_core_err!(
@@ -226,6 +343,22 @@ fn sync_error(error: sync::Error) -> Error {
 
 fn replica_error(error: replica::Error) -> Error {
     client_core_err!(Replica, "client replica rejected an event", error,)
+}
+
+fn validate_command_event_response(
+    request_id: RequestId,
+    response: &CommandEventResponse,
+) -> Result<(), Error> {
+    Frame::new(Message::CommandEvent(response.clone()))
+        .validate()
+        .map_err(|error| client_core_err!(Protocol, "command response is invalid", error,))?;
+    if RequestId::from(response.request_id) != request_id {
+        return Err(client_core_err!(
+            Protocol,
+            "command response request id does not match",
+        ));
+    }
+    Ok(())
 }
 
 pub mod prelude;
@@ -287,13 +420,13 @@ mod tests {
 
     #[runtime_base::tokio::test]
     async fn applies_event_and_issues_protocol_command() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let store = MemoryStore::default();
         let mut client = Client::from_empty(store, session_id);
         let mut log = EventLog::new(session_id);
         let event = log
             .append(
-                id_base::EventId::new(),
+                id_base::EventId::new().unwrap(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
                 EventPayload::SessionStarted,
             )
@@ -314,7 +447,7 @@ mod tests {
         );
         assert_eq!(client.snapshot().event_count(), 1);
 
-        let frame = client.append_message_command(RequestId::new(), "hello");
+        let frame = client.append_message_command(RequestId::new().unwrap(), "hello");
         assert!(
             matches!(frame.message, Message::Command(Command::AppendMessage { content, .. }) if content == "hello")
         );
@@ -322,13 +455,13 @@ mod tests {
 
     #[runtime_base::tokio::test]
     async fn rejects_a_sync_response_with_an_inconsistent_cursor_before_persisting() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let store = MemoryStore::default();
         let mut client = Client::from_empty(store, session_id);
         let mut log = EventLog::new(session_id);
         let event = log
             .append(
-                id_base::EventId::new(),
+                id_base::EventId::new().unwrap(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
                 EventPayload::SessionStarted,
             )
@@ -350,13 +483,56 @@ mod tests {
     }
 
     #[runtime_base::tokio::test]
+    async fn rejects_later_lifecycle_error_before_any_sync_event_is_persisted() {
+        let session_id = SessionId::new().unwrap();
+        let store = MemoryStore::default();
+        let mut client = Client::from_empty(store, session_id);
+        let started = event_log::LogEvent::new(
+            session_id,
+            1,
+            id_base::EventId::new().unwrap(),
+            Timestamp::from_unix_timestamp(1).unwrap(),
+            None,
+            EventPayload::SessionStarted,
+        )
+        .unwrap();
+        let invalid_later = event_log::LogEvent::new(
+            session_id,
+            2,
+            id_base::EventId::new().unwrap(),
+            Timestamp::from_unix_timestamp(2).unwrap(),
+            Some(started.hash()),
+            EventPayload::SessionStarted,
+        )
+        .unwrap();
+        let response = SyncResponse {
+            session_id: session_id.into(),
+            events: vec![
+                replica::to_wire_event(&started),
+                replica::to_wire_event(&invalid_later),
+            ],
+            cursor: Cursor {
+                next_sequence: 3,
+                last_hash: Some(*invalid_later.hash().as_bytes()),
+            },
+            complete: true,
+        };
+
+        let error = client.apply_sync(response).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Replica);
+        assert!(client.store.0.lock().unwrap().is_empty());
+        assert_eq!(client.snapshot().event_count(), 0);
+        assert_eq!(client.cursor(), Cursor::beginning());
+    }
+
+    #[runtime_base::tokio::test]
     async fn cancelled_store_append_leaves_in_memory_state_uncommitted() {
-        let session_id = SessionId::new();
+        let session_id = SessionId::new().unwrap();
         let mut client = Client::from_empty(PendingAppendStore, session_id);
         let mut log = EventLog::new(session_id);
         let event = log
             .append(
-                id_base::EventId::new(),
+                id_base::EventId::new().unwrap(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
                 EventPayload::SessionStarted,
             )
@@ -373,5 +549,99 @@ mod tests {
         );
         assert_eq!(client.snapshot().event_count(), 0);
         assert_eq!(client.cursor(), Cursor::beginning());
+    }
+
+    #[runtime_base::tokio::test]
+    async fn initializes_created_session_and_applies_correlated_control_events() {
+        let request_id = RequestId::new().unwrap();
+        let session_id = SessionId::new().unwrap();
+        let mut source = EventLog::new(session_id);
+        let started = source
+            .append(
+                id_base::EventId::new().unwrap(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+                EventPayload::SessionStarted,
+            )
+            .unwrap();
+        let response = CommandEventResponse {
+            request_id: request_id.into(),
+            session_id: session_id.into(),
+            event: replica::to_wire_event(&started),
+        };
+        let mut client =
+            Client::from_created_response(MemoryStore::default(), request_id, response)
+                .await
+                .unwrap();
+        assert_eq!(client.snapshot().event_count(), 1);
+
+        let checkpoint_request = RequestId::new().unwrap();
+        let checkpoint = source
+            .append(
+                id_base::EventId::new().unwrap(),
+                Timestamp::from_unix_timestamp(2).unwrap(),
+                EventPayload::Checkpoint {
+                    label: "ready".into(),
+                },
+            )
+            .unwrap();
+        client
+            .apply_command_event(
+                checkpoint_request,
+                CommandEventResponse {
+                    request_id: checkpoint_request.into(),
+                    session_id: session_id.into(),
+                    event: replica::to_wire_event(&checkpoint),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            client
+                .snapshot()
+                .checkpoints()
+                .first()
+                .expect("checkpoint is projected")
+                .label(),
+            "ready"
+        );
+
+        assert!(matches!(
+            client
+                .create_checkpoint_command(checkpoint_request, "next")
+                .message,
+            Message::Command(Command::CreateCheckpoint { .. })
+        ));
+        assert!(matches!(
+            client.complete_session_command(checkpoint_request).message,
+            Message::Command(Command::CompleteSession { .. })
+        ));
+    }
+
+    #[runtime_base::tokio::test]
+    async fn rejects_mismatched_create_response_before_persistence() {
+        let request_id = RequestId::new().unwrap();
+        let session_id = SessionId::new().unwrap();
+        let event = event_log::LogEvent::new(
+            session_id,
+            1,
+            id_base::EventId::new().unwrap(),
+            Timestamp::from_unix_timestamp(1).unwrap(),
+            None,
+            EventPayload::SessionStarted,
+        )
+        .unwrap();
+        let store = MemoryStore::default();
+        let error = Client::from_created_response(
+            store,
+            request_id,
+            CommandEventResponse {
+                request_id: RequestId::new().unwrap().into(),
+                session_id: session_id.into(),
+                event: replica::to_wire_event(&event),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Protocol);
     }
 }

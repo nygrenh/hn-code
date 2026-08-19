@@ -22,16 +22,16 @@ async fn persists_and_reloads_replica_events() {
     let store = SqliteReplicaStore::connect("sqlite::memory:")
         .await
         .unwrap();
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut log = EventLog::new(session_id);
     log.append(
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(1).unwrap(),
         EventPayload::SessionStarted,
     )
     .unwrap();
     log.append(
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(2).unwrap(),
         EventPayload::Message {
             content: "hello".into(),
@@ -39,7 +39,7 @@ async fn persists_and_reloads_replica_events() {
     )
     .unwrap();
     log.append(
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(3).unwrap(),
         EventPayload::Unknown {
             event_type: "FutureEvent".into(),
@@ -119,10 +119,10 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
     assert!(event_schema.contains("length(event_hash) = 32"));
     assert!(event_schema.contains("sequence >= 1"));
 
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut log = EventLog::new(session_id);
     log.append(
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(1).unwrap(),
         EventPayload::SessionStarted,
     )
@@ -151,7 +151,9 @@ async fn enables_foreign_keys_and_uses_single_replica_schema() {
     )
     .execute(store.pool_for_test())
     .await;
-    malformed.unwrap_err();
+    let error = crate::rows::classified_database_error(malformed.unwrap_err(), "invalid event row");
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert!(std::error::Error::source(&error).is_some());
     assert_eq!(store.load_events(session_id).await.unwrap().len(), 1);
     let delete = sqlx::query!("DELETE FROM replica_metadata")
         .execute(store.pool_for_test())
@@ -164,11 +166,11 @@ async fn rejects_invalid_batches_without_persisting_them() {
     let store = SqliteReplicaStore::connect("sqlite::memory:")
         .await
         .unwrap();
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let invalid = LogEvent::new(
         session_id,
         1,
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(1).unwrap(),
         None,
         EventPayload::Message {
@@ -187,14 +189,14 @@ async fn rejects_invalid_batches_without_persisting_them() {
     let mut valid_log = EventLog::new(session_id);
     valid_log
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             Timestamp::from_unix_timestamp(2).unwrap(),
             EventPayload::SessionStarted,
         )
         .unwrap();
     let completed = valid_log
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             Timestamp::from_unix_timestamp(3).unwrap(),
             EventPayload::SessionCompleted,
         )
@@ -207,7 +209,7 @@ async fn rejects_invalid_batches_without_persisting_them() {
     let late = LogEvent::new(
         session_id,
         3,
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(4).unwrap(),
         Some(completed.hash()),
         EventPayload::Message {
@@ -223,7 +225,7 @@ async fn rejects_invalid_batches_without_persisting_them() {
     let gap = LogEvent::new(
         session_id,
         4,
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(5).unwrap(),
         Some(completed.hash()),
         EventPayload::Message {
@@ -239,7 +241,7 @@ async fn rejects_invalid_batches_without_persisting_them() {
     let corrupt = LogEvent::from_storage(
         session_id,
         3,
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(4).unwrap(),
         Some(completed.hash()),
         EventHash::ZERO,
@@ -249,7 +251,10 @@ async fn rejects_invalid_batches_without_persisting_them() {
     );
     corrupt.unwrap_err();
     assert_eq!(store.load_events(session_id).await.unwrap().len(), 2);
-    store.load_events(SessionId::new()).await.unwrap_err();
+    store
+        .load_events(SessionId::new().unwrap())
+        .await
+        .unwrap_err();
 }
 
 #[test]

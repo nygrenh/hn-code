@@ -11,7 +11,7 @@ use std::{
 
 #[test]
 fn constructors_validate_empty_whitespace_and_utf8_byte_limits() {
-    let request_id = RequestId::new();
+    let request_id = RequestId::new().unwrap();
 
     let empty_request = ChatRequest::try_new(request_id, "").unwrap_err();
     assert_eq!(empty_request.kind(), ErrorKind::InvalidRequest);
@@ -43,7 +43,7 @@ fn constructors_validate_empty_whitespace_and_utf8_byte_limits() {
 
 #[test]
 fn getters_and_consuming_content_accessors_preserve_ownership() {
-    let request_id = RequestId::new();
+    let request_id = RequestId::new().unwrap();
     let request_content = String::from("request text");
     let request = ChatRequest::try_new(request_id, request_content.clone()).unwrap();
     assert_eq!(request.request_id(), request_id);
@@ -58,7 +58,7 @@ fn getters_and_consuming_content_accessors_preserve_ownership() {
 
 #[test]
 fn debug_redacts_content_and_reports_structural_metadata() {
-    let request_id = RequestId::new();
+    let request_id = RequestId::new().unwrap();
     let request_secret = "request secret";
     let request = ChatRequest::try_new(request_id, request_secret).unwrap();
     let request_debug = format!("{request:?}");
@@ -83,13 +83,13 @@ fn model_port_types_and_trait_objects_are_send_sync() {
     assert_send_sync::<Arc<dyn ModelProvider>>();
 
     let provider = SuccessfulProvider;
-    let request = ChatRequest::try_new(RequestId::new(), "hello").unwrap();
+    let request = ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap();
     let provider_object: &dyn ModelProvider = &provider;
     let response = poll_once(provider_object.complete(request)).unwrap();
     assert_eq!(response.content(), "completed");
 
     let provider: Arc<dyn ModelProvider> = Arc::new(SuccessfulProvider);
-    let request = ChatRequest::try_new(RequestId::new(), "hello").unwrap();
+    let request = ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap();
     let response = poll_once(provider.complete(request)).unwrap();
     assert_eq!(response.content(), "completed");
 }
@@ -97,12 +97,12 @@ fn model_port_types_and_trait_objects_are_send_sync() {
 #[test]
 fn fake_provider_returns_success_and_source_bearing_semantic_failure() {
     let success = SuccessfulProvider;
-    let request = ChatRequest::try_new(RequestId::new(), "hello").unwrap();
+    let request = ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap();
     let response = poll_once(success.complete(request)).unwrap();
     assert_eq!(response.into_content(), "completed");
 
     let failure = FailingProvider;
-    let request = ChatRequest::try_new(RequestId::new(), "hello").unwrap();
+    let request = ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap();
     let error = poll_once(failure.complete(request)).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::RequestFailed);
     assert_eq!(error.to_string(), "provider request failed");

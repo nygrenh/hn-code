@@ -361,11 +361,11 @@ mod tests {
 
     #[test]
     fn round_trips_versioned_sync_frame() {
-        let session_id = Id::new_v4();
+        let session_id = Id::new_v4().unwrap();
         let event = WireEvent {
             session_id,
             sequence: 1,
-            event_id: Id::new_v4(),
+            event_id: Id::new_v4().unwrap(),
             occurred_at: WireTimestamp {
                 seconds: 2,
                 nanoseconds: 3,
@@ -375,7 +375,7 @@ mod tests {
             payload: WireEventPayload::SessionStarted,
         };
         let frame = Frame::new(Message::Resume(ResumeRequest {
-            request_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
             session_id,
             cursor: Cursor::beginning(),
         }));
@@ -394,7 +394,7 @@ mod tests {
         );
 
         let command = Command::AppendMessage {
-            request_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
             session_id,
             content: "hello".into(),
         };
@@ -443,7 +443,7 @@ mod tests {
         );
 
         let response_frame = Frame::new(Message::ChatResponse(ChatResponse {
-            request_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
             session_id,
             user_event: event,
             content: "model response".into(),
@@ -663,8 +663,8 @@ mod tests {
     #[test]
     fn rejects_oversized_command_text_before_materializing_a_frame() {
         let frame = Frame::new(Message::Command(Command::AppendMessage {
-            request_id: Id::new_v4(),
-            session_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
+            session_id: Id::new_v4().unwrap(),
             content: "x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
         }));
         let encoded = serde_json::to_vec(&frame).unwrap();
@@ -698,8 +698,8 @@ mod tests {
     #[test]
     fn outbound_frame_encoding_rejects_oversized_text_resources() {
         let frame = Frame::new(Message::Command(Command::AppendMessage {
-            request_id: Id::new_v4(),
-            session_id: Id::new_v4(),
+            request_id: Id::new_v4().unwrap(),
+            session_id: Id::new_v4().unwrap(),
             content: "x".repeat(protocol::MAX_TEXT_RESOURCE_BYTES + 1),
         }));
 
@@ -710,9 +710,9 @@ mod tests {
     #[test]
     fn rejects_oversized_unknown_event_data_at_the_json_boundary() {
         let frame = Frame::new(Message::Event(WireEvent {
-            session_id: Id::new_v4(),
+            session_id: Id::new_v4().unwrap(),
             sequence: 1,
-            event_id: Id::new_v4(),
+            event_id: Id::new_v4().unwrap(),
             occurred_at: WireTimestamp {
                 seconds: 0,
                 nanoseconds: 0,

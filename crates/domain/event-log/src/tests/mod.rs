@@ -10,14 +10,18 @@ fn timestamp() -> Timestamp {
 
 #[test]
 fn appends_and_validates_hash_chain() {
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut log = EventLog::new(session_id);
     let first = log
-        .append(EventId::new(), timestamp(), EventPayload::SessionStarted)
+        .append(
+            EventId::new().unwrap(),
+            timestamp(),
+            EventPayload::SessionStarted,
+        )
         .unwrap();
     let second = log
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             timestamp(),
             EventPayload::Message {
                 content: "hello".into(),
@@ -52,10 +56,14 @@ fn event_hash_rejects_non_32_byte_boundaries() {
 
 #[test]
 fn detects_hash_breaks() {
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut log = EventLog::new(session_id);
-    log.append(EventId::new(), timestamp(), EventPayload::SessionStarted)
-        .unwrap();
+    log.append(
+        EventId::new().unwrap(),
+        timestamp(),
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
     let mut events = log.events.clone();
     events
         .first_mut()
@@ -115,18 +123,26 @@ fn canonical_hash_is_session_bound() {
 
 #[test]
 fn rejects_invalid_lifecycle_history() {
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut log = EventLog::new(session_id);
     let started = log
-        .append(EventId::new(), timestamp(), EventPayload::SessionStarted)
+        .append(
+            EventId::new().unwrap(),
+            timestamp(),
+            EventPayload::SessionStarted,
+        )
         .unwrap();
     let completed = log
-        .append(EventId::new(), timestamp(), EventPayload::SessionCompleted)
+        .append(
+            EventId::new().unwrap(),
+            timestamp(),
+            EventPayload::SessionCompleted,
+        )
         .unwrap();
     let mut duplicate = LogEvent {
         session_id,
         sequence: 3,
-        event_id: EventId::new(),
+        event_id: EventId::new().unwrap(),
         occurred_at: timestamp(),
         previous_hash: Some(completed.hash()),
         hash: EventHash::ZERO,
@@ -140,14 +156,18 @@ fn rejects_invalid_lifecycle_history() {
 
 #[test]
 fn preserves_unknown_payloads_in_the_canonical_log() {
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut log = EventLog::new(session_id);
     let started = log
-        .append(EventId::new(), timestamp(), EventPayload::SessionStarted)
+        .append(
+            EventId::new().unwrap(),
+            timestamp(),
+            EventPayload::SessionStarted,
+        )
         .unwrap();
     let unknown = log
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             timestamp(),
             EventPayload::Unknown {
                 event_type: "future_event".into(),
@@ -163,4 +183,66 @@ fn preserves_unknown_payloads_in_the_canonical_log() {
             .events(),
         log.events()
     );
+}
+
+#[test]
+fn rejects_unknown_payloads_that_alias_reserved_kinds_or_exceed_storage_bounds() {
+    for event_type in [
+        "session_started",
+        "message",
+        "checkpoint",
+        "session_completed",
+    ] {
+        let error = EventPayload::Unknown {
+            event_type: event_type.to_owned(),
+            data: String::new(),
+        }
+        .validate()
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidPayload);
+    }
+
+    let empty = EventPayload::Unknown {
+        event_type: String::new(),
+        data: String::new(),
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(empty.kind(), ErrorKind::InvalidPayload);
+
+    let oversized_kind = EventPayload::Unknown {
+        event_type: "x".repeat(crate::MAX_EVENT_KIND_BYTES + 1),
+        data: String::new(),
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(oversized_kind.kind(), ErrorKind::InvalidPayload);
+
+    let oversized_body = EventPayload::Message {
+        content: "x".repeat(crate::MAX_EVENT_BODY_BYTES + 1),
+    }
+    .validate()
+    .unwrap_err();
+    assert_eq!(oversized_body.kind(), ErrorKind::InvalidPayload);
+}
+
+#[test]
+fn rejects_duplicate_event_identifiers_in_one_history() {
+    let session_id = SessionId::new().unwrap();
+    let event_id = EventId::new().unwrap();
+    let mut log = EventLog::new(session_id);
+    log.append(event_id, timestamp(), EventPayload::SessionStarted)
+        .unwrap();
+
+    let error = log
+        .append(
+            event_id,
+            timestamp(),
+            EventPayload::Message {
+                content: "duplicate id".into(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidEvent);
+    assert_eq!(log.events().len(), 1);
 }

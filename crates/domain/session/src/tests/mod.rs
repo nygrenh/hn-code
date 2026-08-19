@@ -10,13 +10,52 @@ fn event_hash_reexport_preserves_the_event_log_owner() {
     accepts_event_log_hash(crate::re_exports::EventHash::ZERO);
 }
 
+#[test]
+fn restored_session_rejects_duplicate_event_identifiers() {
+    let session_id = SessionId::new().unwrap();
+    let event_id = EventId::new().unwrap();
+    let started = event_log::LogEvent::new(
+        session_id,
+        1,
+        event_id,
+        timestamp(1),
+        None,
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
+    let message = event_log::LogEvent::new(
+        session_id,
+        2,
+        event_id,
+        timestamp(2),
+        Some(started.hash()),
+        EventPayload::Message {
+            content: "duplicate".into(),
+        },
+    )
+    .unwrap();
+    let error = Session::from_events(
+        session_id,
+        ProjectId::new().unwrap(),
+        timestamp(1),
+        vec![started, message],
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidEventLog);
+}
+
 fn timestamp(seconds: i64) -> Timestamp {
     Timestamp::from_unix_timestamp(seconds).unwrap()
 }
 
 #[test]
 fn lifecycle_and_projection_are_event_backed() {
-    let mut session = Session::new(SessionId::new(), ProjectId::new(), timestamp(1)).unwrap();
+    let mut session = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        timestamp(1),
+    )
+    .unwrap();
     session.append_message(timestamp(2), "hello").unwrap();
     session
         .create_checkpoint(timestamp(3), "before tool")
@@ -32,7 +71,12 @@ fn lifecycle_and_projection_are_event_backed() {
 
 #[test]
 fn completed_session_rejects_new_messages() {
-    let mut session = Session::new(SessionId::new(), ProjectId::new(), timestamp(1)).unwrap();
+    let mut session = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        timestamp(1),
+    )
+    .unwrap();
     session.complete(timestamp(2)).unwrap();
 
     let error = session.append_message(timestamp(3), "nope").unwrap_err();
@@ -41,18 +85,26 @@ fn completed_session_rejects_new_messages() {
 
 #[test]
 fn rejects_invalid_persisted_event_before_session_use() {
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut source = EventLog::new(session_id);
     source
-        .append(EventId::new(), timestamp(1), EventPayload::SessionStarted)
+        .append(
+            EventId::new().unwrap(),
+            timestamp(1),
+            EventPayload::SessionStarted,
+        )
         .unwrap();
     let completed = source
-        .append(EventId::new(), timestamp(2), EventPayload::SessionCompleted)
+        .append(
+            EventId::new().unwrap(),
+            timestamp(2),
+            EventPayload::SessionCompleted,
+        )
         .unwrap();
     let error = LogEvent::from_storage(
         session_id,
         3,
-        EventId::new(),
+        EventId::new().unwrap(),
         timestamp(3),
         Some(completed.hash()),
         event_log::EventHash::ZERO,

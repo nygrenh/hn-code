@@ -28,16 +28,13 @@ error_base::define_error!(
         Protocol,
         SecureChannel,
         KeyStore,
-        Pairing
+        Pairing,
+        Entropy
     }
 );
 
 async fn run() -> Result<(), Error> {
-    let session_id = std::env::var("TAU_SESSION_ID")
-        .map_err(|error| cli_err!(Startup, "TAU_SESSION_ID is required", error,))?
-        .parse::<Id>()
-        .map(SessionId::from_uuid)
-        .map_err(|error| cli_err!(Startup, "TAU_SESSION_ID is not a UUID", error,))?;
+    let configured_session_id = parse_optional_session_id(std::env::var("TAU_SESSION_ID"))?;
     let database_url =
         std::env::var("TAU_REPLICA_DATABASE").unwrap_or_else(|_| "sqlite::memory:".to_owned());
     let master_url =
@@ -80,9 +77,6 @@ async fn run() -> Result<(), Error> {
     let store = SqliteReplicaStore::connect(&database_url)
         .await
         .map_err(|error| cli_err!(Replica, "failed to open the replica database", error,))?;
-    let mut client = Client::load(store, session_id)
-        .await
-        .map_err(|error| cli_err!(Replica, "failed to load the client replica", error,))?;
     let mut transport = ClientTransport::connect_until(&master_url, operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to connect to the master", error,))?;
@@ -135,8 +129,8 @@ async fn run() -> Result<(), Error> {
     let codec = JsonCodec::default();
 
     if let Some(pairing_code) = pairing_code {
-        let request_id = RequestId::new();
-        let pair = client.pair_frame(request_id, pairing_code);
+        let request_id = RequestId::new().map_err(id_error)?;
+        let pair = client_core::pair_frame(request_id, pairing_code);
         send_frame(&mut transport, &mut channel, &codec, &pair).await?;
         let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
         let Message::Pairing(response) = frame.message else {
@@ -161,6 +155,24 @@ async fn run() -> Result<(), Error> {
         save_device_credential(&key_store, credential).await?;
     }
 
+    let mut client = if let Some(session_id) = configured_session_id {
+        Client::load(store, session_id)
+            .await
+            .map_err(|error| cli_err!(Replica, "failed to load the client replica", error,))?
+    } else {
+        let request_id = RequestId::new().map_err(id_error)?;
+        let command = client_core::create_session_frame(request_id);
+        send_frame(&mut transport, &mut channel, &codec, &command).await?;
+        let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
+        let response = correlated_command_event(frame, request_id)?;
+        Client::from_created_response(store, request_id, response)
+            .await
+            .map_err(
+                |error| cli_err!(Replica, "failed to initialize the created session", error,),
+            )?
+    };
+    let session_id = client.session_id();
+
     let resume_deadline = operation_deadline();
     let mut resume_exchange = TransportResumeExchange {
         transport: &mut transport,
@@ -171,12 +183,36 @@ async fn run() -> Result<(), Error> {
     resume_until_complete(&mut client, &mut resume_exchange).await?;
 
     if let Some(content) = one_shot_message()? {
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().map_err(id_error)?;
         let command = client.append_message_command(request_id, content);
         send_frame(&mut transport, &mut channel, &codec, &command).await?;
         let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
         let content = handle_chat_response(&mut client, frame, request_id, session_id).await?;
         println!("{content}");
+    }
+
+    if let Ok(label) = std::env::var("TAU_CHECKPOINT_LABEL") {
+        let request_id = RequestId::new().map_err(id_error)?;
+        let command = client.create_checkpoint_command(request_id, label);
+        send_frame(&mut transport, &mut channel, &codec, &command).await?;
+        let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
+        let response = correlated_command_event(frame, request_id)?;
+        client
+            .apply_command_event(request_id, response)
+            .await
+            .map_err(|error| cli_err!(Protocol, "checkpoint response is invalid", error,))?;
+    }
+
+    if std::env::var_os("TAU_COMPLETE_SESSION").is_some() {
+        let request_id = RequestId::new().map_err(id_error)?;
+        let command = client.complete_session_command(request_id);
+        send_frame(&mut transport, &mut channel, &codec, &command).await?;
+        let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
+        let response = correlated_command_event(frame, request_id)?;
+        client
+            .apply_command_event(request_id, response)
+            .await
+            .map_err(|error| cli_err!(Protocol, "complete-session response is invalid", error,))?;
     }
 
     eprintln!(
@@ -188,6 +224,24 @@ async fn run() -> Result<(), Error> {
         .close_until(operation_deadline())
         .await
         .map_err(|error| cli_err!(Transport, "failed to close the master connection", error,))
+}
+
+fn parse_optional_session_id(
+    value: Result<String, std::env::VarError>,
+) -> Result<Option<SessionId>, Error> {
+    match value {
+        Ok(value) => value
+            .parse::<Id>()
+            .map(SessionId::from_uuid)
+            .map(Some)
+            .map_err(|error| cli_err!(Startup, "TAU_SESSION_ID is not a UUID", error,)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(cli_err!(
+            Startup,
+            "TAU_SESSION_ID is not valid Unicode",
+            error,
+        )),
+    }
 }
 
 async fn send_frame(
@@ -258,7 +312,7 @@ where
     loop {
         let previous_cursor = client.cursor();
         let frame = exchange
-            .exchange(client.resume_frame(RequestId::new()))
+            .exchange(client.resume_frame(RequestId::new().map_err(id_error)?))
             .await?;
         let Message::Sync(response) = frame.message else {
             return Err(cli_err!(Protocol, "master did not return a sync response"));
@@ -278,6 +332,10 @@ where
             ));
         }
     }
+}
+
+fn id_error(error: id_base::IdError) -> Error {
+    cli_err!(Entropy, "failed to generate request identifier", error,)
 }
 
 fn decode_hex_key(encoded: &str) -> Result<Vec<u8>, Error> {
@@ -417,6 +475,41 @@ fn select_one_shot_message(
     Ok(positional)
 }
 
+fn correlated_command_event(
+    frame: protocol::Frame,
+    request_id: RequestId,
+) -> Result<protocol::CommandEventResponse, Error> {
+    frame
+        .validate()
+        .map_err(|error| cli_err!(Protocol, "master sent an invalid response", error,))?;
+    match frame.message {
+        Message::CommandEvent(response) => {
+            if RequestId::from(response.request_id) != request_id {
+                return Err(cli_err!(
+                    Protocol,
+                    "master returned a response for another request",
+                ));
+            }
+            Ok(response)
+        }
+        Message::Error {
+            request_id: response_id,
+            error,
+        } => {
+            if let Some(response_id) = response_id
+                && RequestId::from(response_id) != request_id
+            {
+                return Err(cli_err!(
+                    Protocol,
+                    "master returned an error for another request",
+                ));
+            }
+            Err(cli_err!(Protocol, error.message))
+        }
+        _ => Err(cli_err!(Protocol, "master returned an unexpected response")),
+    }
+}
+
 fn correlated_chat_response(
     frame: protocol::Frame,
     request_id: RequestId,
@@ -458,6 +551,7 @@ fn correlated_chat_response(
         Message::Command(_)
         | Message::Pairing(_)
         | Message::Event(_)
+        | Message::CommandEvent(_)
         | Message::Resume(_)
         | Message::Sync(_) => Err(cli_err!(Protocol, "master returned an unexpected response")),
     }
@@ -494,7 +588,7 @@ mod tests {
             user_event: WireEvent {
                 session_id: session_id.into_uuid(),
                 sequence: 1,
-                event_id: Id::new_v4(),
+                event_id: Id::new_v4().unwrap(),
                 occurred_at: WireTimestamp {
                     seconds: 1,
                     nanoseconds: 0,
@@ -511,8 +605,8 @@ mod tests {
 
     #[test]
     fn renders_correlated_model_content() {
-        let request_id = RequestId::new();
-        let session_id = SessionId::new();
+        let request_id = RequestId::new().unwrap();
+        let session_id = SessionId::new().unwrap();
         let result = correlated_chat_response(
             protocol::Frame::new(Message::ChatResponse(response(request_id, session_id))),
             request_id,
@@ -524,10 +618,10 @@ mod tests {
 
     #[test]
     fn rejects_wrong_request_and_session_ids() {
-        let request_id = RequestId::new();
-        let session_id = SessionId::new();
-        let other_request = RequestId::new();
-        let other_session = SessionId::new();
+        let request_id = RequestId::new().unwrap();
+        let session_id = SessionId::new().unwrap();
+        let other_request = RequestId::new().unwrap();
+        let other_session = SessionId::new().unwrap();
         let frame =
             protocol::Frame::new(Message::ChatResponse(response(other_request, session_id)));
         assert_eq!(
@@ -548,34 +642,37 @@ mod tests {
 
     #[test]
     fn renders_correlated_protocol_error_safely() {
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().unwrap();
         let frame = protocol::Frame::new(Message::Error {
             request_id: None,
             error: protocol::WireError::new(protocol::WireErrorCode::InvalidRequest, "bad input"),
         });
-        let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();
+        let error =
+            correlated_chat_response(frame, request_id, SessionId::new().unwrap()).unwrap_err();
         assert_eq!(error.message(), "bad input");
     }
 
     #[test]
     fn renders_correlated_protocol_error_with_matching_request() {
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().unwrap();
         let frame = protocol::Frame::new(Message::Error {
             request_id: Some(request_id.into_uuid()),
             error: protocol::WireError::new(protocol::WireErrorCode::InvalidRequest, "bad input"),
         });
-        let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();
+        let error =
+            correlated_chat_response(frame, request_id, SessionId::new().unwrap()).unwrap_err();
         assert_eq!(error.message(), "bad input");
     }
 
     #[test]
     fn rejects_error_for_another_request() {
-        let request_id = RequestId::new();
+        let request_id = RequestId::new().unwrap();
         let frame = protocol::Frame::new(Message::Error {
-            request_id: Some(RequestId::new().into_uuid()),
+            request_id: Some(RequestId::new().unwrap().into_uuid()),
             error: protocol::WireError::new(protocol::WireErrorCode::Conflict, "conflict"),
         });
-        let error = correlated_chat_response(frame, request_id, SessionId::new()).unwrap_err();
+        let error =
+            correlated_chat_response(frame, request_id, SessionId::new().unwrap()).unwrap_err();
         assert_eq!(
             error.message(),
             "master returned an error for another request"
@@ -622,7 +719,7 @@ mod tests {
     fn applies_and_renders_a_correlated_chat_response() {
         let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
-            let session_id = SessionId::new();
+            let session_id = SessionId::new().unwrap();
             let store = SqliteReplicaStore::connect("sqlite::memory:")
                 .await
                 .unwrap();
@@ -631,14 +728,14 @@ mod tests {
             let mut log = EventLog::new(session_id);
             let started = log
                 .append(
-                    EventId::new(),
+                    EventId::new().unwrap(),
                     Timestamp::from_unix_timestamp(1).unwrap(),
                     EventPayload::SessionStarted,
                 )
                 .unwrap();
             let user_event = log
                 .append(
-                    EventId::new(),
+                    EventId::new().unwrap(),
                     Timestamp::from_unix_timestamp(2).unwrap(),
                     EventPayload::Message {
                         content: "hello".into(),
@@ -649,7 +746,7 @@ mod tests {
                 .apply_received_event(to_wire_event(&started))
                 .await
                 .unwrap();
-            let request_id = RequestId::new();
+            let request_id = RequestId::new().unwrap();
             let frame = protocol::Frame::new(Message::ChatResponse(ChatResponse {
                 request_id: request_id.into_uuid(),
                 session_id: session_id.into_uuid(),
@@ -675,11 +772,11 @@ mod tests {
 
     #[test]
     fn rejects_unexpected_event_response() {
-        let session_id = SessionId::new();
-        let event = response(RequestId::new(), session_id).user_event;
+        let session_id = SessionId::new().unwrap();
+        let event = response(RequestId::new().unwrap(), session_id).user_event;
         let frame = protocol::Frame::new(Message::Event(event));
         assert_eq!(
-            correlated_chat_response(frame, RequestId::new(), session_id)
+            correlated_chat_response(frame, RequestId::new().unwrap(), session_id)
                 .unwrap_err()
                 .kind(),
             ErrorKind::Protocol
@@ -690,21 +787,21 @@ mod tests {
     fn consumes_all_resume_pages_in_order_before_returning() {
         let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
-            let session_id = SessionId::new();
+            let session_id = SessionId::new().unwrap();
             let store = SqliteReplicaStore::connect("sqlite::memory:")
                 .await
                 .unwrap();
             let mut client = Client::from_empty(store, session_id);
             let mut log = EventLog::new(session_id);
             log.append(
-                EventId::new(),
+                EventId::new().unwrap(),
                 Timestamp::from_unix_timestamp(1).unwrap(),
                 EventPayload::SessionStarted,
             )
             .unwrap();
             for index in 2..=7 {
                 log.append(
-                    EventId::new(),
+                    EventId::new().unwrap(),
                     Timestamp::from_unix_timestamp(index).unwrap(),
                     EventPayload::Message {
                         content: format!("message {index}"),
@@ -769,7 +866,7 @@ mod tests {
     fn rejects_an_incomplete_resume_page_without_cursor_progress() {
         let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
-            let session_id = SessionId::new();
+            let session_id = SessionId::new().unwrap();
             let store = SqliteReplicaStore::connect("sqlite::memory:")
                 .await
                 .unwrap();
@@ -800,7 +897,7 @@ mod tests {
     fn cancellation_during_resume_exchange_preserves_client_state() {
         let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
-            let session_id = SessionId::new();
+            let session_id = SessionId::new().unwrap();
             let store = SqliteReplicaStore::connect("sqlite::memory:")
                 .await
                 .unwrap();
@@ -884,5 +981,24 @@ mod tests {
             next_sequence: event.sequence() + 1,
             last_hash: Some(*event.hash().as_bytes()),
         }
+    }
+
+    #[test]
+    fn session_id_is_optional_and_validated_when_supplied() {
+        assert_eq!(
+            parse_optional_session_id(Err(std::env::VarError::NotPresent)).unwrap(),
+            None
+        );
+        let session_id = SessionId::new().unwrap();
+        assert_eq!(
+            parse_optional_session_id(Ok(session_id.to_string())).unwrap(),
+            Some(session_id)
+        );
+        assert_eq!(
+            parse_optional_session_id(Ok("not-a-uuid".to_owned()))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Startup
+        );
     }
 }

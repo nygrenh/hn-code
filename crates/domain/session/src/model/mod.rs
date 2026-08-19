@@ -225,12 +225,23 @@ pub struct EventInput {
 
 impl EventInput {
     /// Creates an append request with a fresh event identifier.
-    pub fn new(occurred_at: Timestamp, payload: EventPayload) -> Self {
-        Self {
-            event_id: EventId::new(),
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Entropy`] with the identifier-generation failure
+    /// as its source. No input is returned on error and no state is changed.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic when operating-system entropy is unavailable.
+    pub fn new(occurred_at: Timestamp, payload: EventPayload) -> Result<Self, Error> {
+        Ok(Self {
+            event_id: EventId::new().map_err(|error| {
+                session_err!(Entropy, "failed to generate event identifier", error,)
+            })?,
             occurred_at,
             payload,
-        }
+        })
     }
 
     /// Creates an append request with an explicit event identifier.

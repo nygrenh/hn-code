@@ -11,19 +11,47 @@ fn event_hash_reexport_preserves_the_event_log_owner() {
 }
 
 #[test]
+fn restored_replica_rejects_duplicate_event_identifiers() {
+    let session_id = SessionId::new().unwrap();
+    let event_id = EventId::new().unwrap();
+    let started = LogEvent::new(
+        session_id,
+        1,
+        event_id,
+        Timestamp::from_unix_timestamp(1).unwrap(),
+        None,
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
+    let message = LogEvent::new(
+        session_id,
+        2,
+        event_id,
+        Timestamp::from_unix_timestamp(2).unwrap(),
+        Some(started.hash()),
+        EventPayload::Message {
+            content: "duplicate".into(),
+        },
+    )
+    .unwrap();
+    let error = Replica::from_events(session_id, vec![started, message]).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidEvent);
+}
+
+#[test]
 fn validates_events_and_updates_projection() {
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut source = EventLog::new(session_id);
     let started = source
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             Timestamp::from_unix_timestamp(1).unwrap(),
             EventPayload::SessionStarted,
         )
         .unwrap();
     let message = source
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             Timestamp::from_unix_timestamp(2).unwrap(),
             EventPayload::Message {
                 content: "hello".into(),
@@ -40,11 +68,11 @@ fn validates_events_and_updates_projection() {
 
 #[test]
 fn rejects_message_first_history() {
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let event = LogEvent::new(
         session_id,
         1,
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(1).unwrap(),
         None,
         EventPayload::Message {
@@ -59,18 +87,18 @@ fn rejects_message_first_history() {
 
 #[test]
 fn rejects_events_after_completion_and_duplicate_completion() {
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut source = EventLog::new(session_id);
     let started = source
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             Timestamp::from_unix_timestamp(1).unwrap(),
             EventPayload::SessionStarted,
         )
         .unwrap();
     let completed = source
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             Timestamp::from_unix_timestamp(2).unwrap(),
             EventPayload::SessionCompleted,
         )
@@ -78,7 +106,7 @@ fn rejects_events_after_completion_and_duplicate_completion() {
     let after_completion = LogEvent::new(
         session_id,
         3,
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(3).unwrap(),
         Some(completed.hash()),
         EventPayload::Message {
@@ -95,7 +123,7 @@ fn rejects_events_after_completion_and_duplicate_completion() {
     let duplicate_completion = LogEvent::new(
         session_id,
         3,
-        EventId::new(),
+        EventId::new().unwrap(),
         Timestamp::from_unix_timestamp(3).unwrap(),
         Some(completed.hash()),
         EventPayload::SessionCompleted,
@@ -106,18 +134,18 @@ fn rejects_events_after_completion_and_duplicate_completion() {
 
 #[test]
 fn round_trips_unknown_wire_events() {
-    let session_id = SessionId::new();
+    let session_id = SessionId::new().unwrap();
     let mut log = EventLog::new(session_id);
     let started = log
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             Timestamp::from_unix_timestamp(1).unwrap(),
             EventPayload::SessionStarted,
         )
         .unwrap();
     let unknown = log
         .append(
-            EventId::new(),
+            EventId::new().unwrap(),
             Timestamp::from_unix_timestamp(2).unwrap(),
             EventPayload::Unknown {
                 event_type: "FutureEvent".into(),

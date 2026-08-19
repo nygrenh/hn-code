@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use id_base::{EventId, SessionId};
+use std::collections::HashSet;
 use time_base::Timestamp;
 
 /// A session-scoped, append-only event log.
@@ -161,6 +162,7 @@ impl EventLog {
         }
         let mut previous_hash = None;
         let mut completed = false;
+        let mut event_ids = HashSet::with_capacity(self.events.len());
         for (index, event) in self.events.iter().enumerate() {
             let expected_sequence = index as u64 + 1;
             if event.session_id() != self.session_id || event.sequence() != expected_sequence {
@@ -179,6 +181,12 @@ impl EventLog {
                 ));
             }
             event.verify()?;
+            if !event_ids.insert(event.event_id()) {
+                return Err(event_log_err!(
+                    InvalidEvent,
+                    "event identifier is duplicated in the session history",
+                ));
+            }
             match event.payload() {
                 EventPayload::SessionStarted if expected_sequence != 1 => {
                     return Err(event_log_err!(

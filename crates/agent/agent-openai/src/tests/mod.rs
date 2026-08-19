@@ -29,7 +29,7 @@ async fn successful_completion_sends_private_auth_and_extracts_one_choice() {
     .unwrap();
     let provider = OpenAiProvider::new(config).unwrap();
     let response = provider
-        .complete(ChatRequest::try_new(RequestId::new(), "hello").unwrap())
+        .complete(ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap())
         .await
         .unwrap();
     let request = join_fixture(request).await;
@@ -50,7 +50,7 @@ async fn status_errors_are_safe_and_semantic() {
         let (base_url, request) = mock_response(status, r#"{"error":"sk-secret"}"#, None).await;
         let provider = provider_for(base_url, Duration::from_secs(2));
         let error = provider
-            .complete(ChatRequest::try_new(RequestId::new(), "hello").unwrap())
+            .complete(ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), kind);
@@ -70,7 +70,7 @@ async fn malformed_and_ambiguous_responses_are_rejected() {
         let (base_url, request) = mock_response("200 OK", body, None).await;
         let provider = provider_for(base_url, Duration::from_secs(2));
         let error = provider
-            .complete(ChatRequest::try_new(RequestId::new(), "hello").unwrap())
+            .complete(ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), agent::ErrorKind::InvalidResponse);
@@ -83,7 +83,7 @@ async fn provider_translation_preserves_source_chain_and_safe_message() {
     let (base_url, request) = mock_response("200 OK", "not json", None).await;
     let provider = provider_for(base_url, Duration::from_secs(2));
     let error = provider
-        .complete(ChatRequest::try_new(RequestId::new(), "hello").unwrap())
+        .complete(ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap())
         .await
         .unwrap_err();
 
@@ -102,7 +102,7 @@ async fn oversized_response_body_is_rejected_before_decode() {
     let (base_url, request) = mock_response("200 OK", &body, None).await;
     let provider = provider_for(base_url, Duration::from_secs(2));
     let error = provider
-        .complete(ChatRequest::try_new(RequestId::new(), "hello").unwrap())
+        .complete(ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap())
         .await
         .unwrap_err();
     assert_eq!(error.kind(), agent::ErrorKind::RequestFailed);
@@ -130,7 +130,7 @@ async fn timeout_and_cancellation_do_not_leave_provider_work() {
     let provider = provider_for(base_url, Duration::from_millis(30));
     let result = timeout(
         FIXTURE_TIMEOUT,
-        provider.complete(ChatRequest::try_new(RequestId::new(), "hello").unwrap()),
+        provider.complete(ChatRequest::try_new(RequestId::new().unwrap(), "hello").unwrap()),
     )
     .await
     .expect("provider timeout test deadline");

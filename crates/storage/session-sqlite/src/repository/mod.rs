@@ -249,6 +249,12 @@ impl SqliteSessionRepository {
                 error,
             )
         })?;
+        if persisted_last_sequence == 0 {
+            return Err(session_sqlite_err!(
+                InvalidData,
+                "session metadata exists without its initial event",
+            ));
+        }
         let persisted_end = persisted_last_sequence.checked_add(1).ok_or_else(|| {
             session_sqlite_err!(InvalidData, "persisted event sequence overflowed")
         })?;
@@ -490,14 +496,15 @@ pub(crate) fn database_error(error: impl std::error::Error + Send + Sync + 'stat
 }
 
 pub(crate) fn classified_database_error(error: sqlx::Error, message: &'static str) -> Error {
-    if error
-        .as_database_error()
-        .is_some_and(|database_error| database_error.is_unique_violation())
-    {
-        session_sqlite_err!(Conflict, message, error,)
-    } else {
-        database_error(error)
+    if let Some(database_error) = error.as_database_error() {
+        if database_error.is_unique_violation() {
+            return session_sqlite_err!(Conflict, message, error,);
+        }
+        if database_error.is_check_violation() || database_error.is_foreign_key_violation() {
+            return session_sqlite_err!(InvalidData, message, error,);
+        }
     }
+    database_error(error)
 }
 
 pub(crate) fn session_error(error: session::Error) -> Error {
@@ -560,6 +567,7 @@ async fn insert_event(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     event: &LogEvent,
 ) -> Result<(), Error> {
+    event.payload().validate().map_err(event_log_error)?;
     let sequence = i64::try_from(event.sequence()).map_err(|error| {
         session_sqlite_err!(
             InvalidData,

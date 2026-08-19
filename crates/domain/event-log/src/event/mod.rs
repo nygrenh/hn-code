@@ -122,6 +122,46 @@ impl EventPayload {
         }
     }
 
+    /// Validates the canonical persistence representation of this payload.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidPayload`] when the kind is empty or exceeds
+    /// [`crate::MAX_EVENT_KIND_BYTES`], the body exceeds
+    /// [`crate::MAX_EVENT_BODY_BYTES`], or an `Unknown` payload aliases a
+    /// reserved known kind. Validation is read-only and performs no I/O.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for any UTF-8 kind or body.
+    pub fn validate(&self) -> Result<(), Error> {
+        let kind = self.kind();
+        if kind.is_empty() || kind.len() > crate::MAX_EVENT_KIND_BYTES {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "event kind length is outside the supported range",
+            ));
+        }
+        if self.body().len() > crate::MAX_EVENT_BODY_BYTES {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "event body exceeds the supported size",
+            ));
+        }
+        if matches!(self, Self::Unknown { .. })
+            && matches!(
+                kind,
+                "session_started" | "message" | "checkpoint" | "session_completed"
+            )
+        {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "unknown event payload aliases a reserved event kind",
+            ));
+        }
+        Ok(())
+    }
+
     /// Decodes a storage kind/body pair into a domain payload.
     ///
     /// # Errors
@@ -137,7 +177,7 @@ impl EventPayload {
     /// This method does not panic for any event kind or body, including
     /// malformed known-unit combinations.
     pub fn from_storage(kind: &str, body: String) -> Result<Self, Error> {
-        match kind {
+        let payload = match kind {
             "session_started" if body.is_empty() => Ok(Self::SessionStarted),
             "session_started" => Err(event_log_err!(
                 InvalidPayload,
@@ -154,7 +194,9 @@ impl EventPayload {
                 event_type: kind.to_owned(),
                 data: body,
             }),
-        }
+        }?;
+        payload.validate()?;
+        Ok(payload)
     }
 
     fn encode_canonical(&self, output: &mut Vec<u8>) {
@@ -207,6 +249,7 @@ impl LogEvent {
                 "event sequence must be positive",
             ));
         }
+        payload.validate()?;
         let mut event = Self {
             session_id,
             sequence,
