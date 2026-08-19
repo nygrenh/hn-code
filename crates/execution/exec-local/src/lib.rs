@@ -1,15 +1,515 @@
+//! Tokio local command adapter and platform-neutral local composition service.
 #![forbid(unsafe_code)]
+
+use base::BoxFuture;
+use blobs::{Blob, BlobDigest, BlobStore};
+use exec::{Cancellation, CommandExecutor, CommandRequest, CommandResult, CommandStatus};
+use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
+use time_base::Timestamp;
+use tokio::{
+    io::AsyncReadExt,
+    process::{Child, Command},
+    sync::Semaphore,
+};
+use worktree::{Worktree, WorktreeManager, WorktreeRequest};
 
 error_base::define_error!(
     Error,
     ErrorKind,
-    #[expect(
-        unused_macros,
-        reason = "the required crate-local error constructor is reserved for future fallible APIs"
-    )]
-    exec_local_err { Internal }
+    exec_local_err {
+        InvalidConfiguration,
+        ResourceLimit,
+        Spawn,
+        Io,
+        Cleanup,
+        Worktree,
+        Blob,
+        Internal
+    }
 );
+
+#[derive(Clone, Debug)]
+/// Bounded Tokio-backed local command executor.
+pub struct LocalExecutor {
+    permits: Arc<Semaphore>,
+    max_timeout: Duration,
+}
+impl LocalExecutor {
+    /// Creates an executor with a five-minute configuration deadline.
+    ///
+    /// # Errors
+    /// Returns [`ErrorKind::InvalidConfiguration`] when concurrency is zero.
+    pub fn new(max_concurrent: usize) -> Result<Self, Error> {
+        Self::with_limits(max_concurrent, Duration::from_secs(300))
+    }
+
+    /// Creates an executor with explicit concurrency and deadline caps.
+    ///
+    /// # Errors
+    /// Returns [`ErrorKind::InvalidConfiguration`] when either limit is zero.
+    pub fn with_limits(max_concurrent: usize, max_timeout: Duration) -> Result<Self, Error> {
+        if max_concurrent == 0 || max_timeout.is_zero() {
+            return Err(exec_local_err!(
+                InvalidConfiguration,
+                "execution limits must be positive"
+            ));
+        }
+        Ok(Self {
+            permits: Arc::new(Semaphore::new(max_concurrent)),
+            max_timeout,
+        })
+    }
+}
+
+impl CommandExecutor for LocalExecutor {
+    type Error = Error;
+    fn execute<'a>(
+        &'a self,
+        root: &'a Path,
+        request: CommandRequest,
+        cancellation: Cancellation,
+    ) -> BoxFuture<'a, Result<CommandResult, Error>> {
+        Box::pin(async move {
+            let deadline = tokio::time::sleep(request.timeout().min(self.max_timeout));
+            tokio::pin!(deadline);
+            let acquire = self.permits.acquire();
+            tokio::pin!(acquire);
+            let _permit = loop {
+                tokio::select! {
+                    permit = &mut acquire => break permit.map_err(|error| exec_local_err!(ResourceLimit, "execution service is closed", error,))?,
+                    () = &mut deadline => return Ok(empty_result(CommandStatus::TimedOut)),
+                    () = tokio::time::sleep(Duration::from_millis(10)) => {
+                        if cancellation.is_cancelled() { return Ok(empty_result(CommandStatus::Cancelled)); }
+                    }
+                }
+            };
+            if cancellation.is_cancelled() {
+                return Ok(empty_result(CommandStatus::Cancelled));
+            }
+            let directory = request.directory().map_or_else(
+                || root.to_path_buf(),
+                |relative| root.join(relative.as_path()),
+            );
+            let canonical_root = tokio::fs::canonicalize(root).await.map_err(io_error)?;
+            let canonical_directory = tokio::fs::canonicalize(&directory)
+                .await
+                .map_err(io_error)?;
+            if !canonical_directory.starts_with(&canonical_root) {
+                return Err(exec_local_err!(
+                    Io,
+                    "working directory escapes execution root"
+                ));
+            }
+            let mut command = Command::new(request.program());
+            command
+                .args(request.arguments())
+                .current_dir(canonical_directory)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            if request.clears_environment() {
+                command.env_clear();
+            }
+            command.envs(request.environment());
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                command.as_std_mut().process_group(0);
+            }
+            let started_at = Timestamp::now_utc();
+            let mut child = command
+                .spawn()
+                .map_err(|error| exec_local_err!(Spawn, "failed to start command", error,))?;
+            let stdout = child
+                .stdout
+                .take()
+                .ok_or_else(|| exec_local_err!(Internal, "command stdout pipe is unavailable"))?;
+            let stderr = child
+                .stderr
+                .take()
+                .ok_or_else(|| exec_local_err!(Internal, "command stderr pipe is unavailable"))?;
+            let capture = capture_outputs(stdout, stderr, request.output_limit());
+            tokio::pin!(capture);
+            let mut captured = None;
+            let status = loop {
+                tokio::select! {
+                    result = child.wait() => break CommandStatus::Exited { code: result.map_err(io_error)?.code() },
+                    () = &mut deadline => { terminate_and_drain(&mut child).await?; break CommandStatus::TimedOut; },
+                    () = tokio::time::sleep(Duration::from_millis(10)) => {
+                        if cancellation.is_cancelled() { terminate_and_drain(&mut child).await?; break CommandStatus::Cancelled; }
+                    },
+                    result = &mut capture, if captured.is_none() => {
+                        captured = Some(result?);
+                        continue;
+                    }
+                }
+            };
+            let (stdout, stderr, stdout_truncated, stderr_truncated) = match captured {
+                Some(captured) => captured,
+                None => capture.await?,
+            };
+            Ok(CommandResult {
+                status,
+                stdout,
+                stderr,
+                stdout_truncated,
+                stderr_truncated,
+                started_at,
+                finished_at: Timestamp::now_utc(),
+            })
+        })
+    }
+}
+
+async fn capture_outputs(
+    stdout: tokio::process::ChildStdout,
+    stderr: tokio::process::ChildStderr,
+    limit: usize,
+) -> Result<(Vec<u8>, Vec<u8>, bool, bool), Error> {
+    async fn read<R: tokio::io::AsyncRead + Unpin>(
+        reader: R,
+        limit: usize,
+    ) -> Result<(Vec<u8>, bool), Error> {
+        let mut bytes = Vec::with_capacity(limit.min(8192));
+        reader
+            .take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1))
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(io_error)?;
+        let truncated = bytes.len() > limit;
+        bytes.truncate(limit);
+        Ok((bytes, truncated))
+    }
+    let (stdout, stderr) = tokio::join!(read(stdout, limit), read(stderr, limit));
+    let (stdout, stdout_truncated) = stdout?;
+    let (stderr, stderr_truncated) = stderr?;
+    Ok((stdout, stderr, stdout_truncated, stderr_truncated))
+}
+
+async fn terminate_and_drain(child: &mut Child) -> Result<(), Error> {
+    #[cfg(unix)]
+    if let Some(id) = child.id() {
+        let group = format!("-{id}");
+        let _signal_result = Command::new("kill")
+            .args(["-KILL", "--", &group])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+    }
+    child
+        .start_kill()
+        .map_err(|error| exec_local_err!(Cleanup, "failed to terminate command", error,))?;
+    child
+        .wait()
+        .await
+        .map_err(|error| exec_local_err!(Cleanup, "failed to drain command", error,))?;
+    Ok(())
+}
+
+fn empty_result(status: CommandStatus) -> CommandResult {
+    let now = Timestamp::now_utc();
+    CommandResult {
+        status,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        stdout_truncated: false,
+        stderr_truncated: false,
+        started_at: now,
+        finished_at: now,
+    }
+}
+fn io_error(error: std::io::Error) -> Error {
+    exec_local_err!(Io, "local execution I/O failed", error,)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+/// Command result together with its isolated worktree and optional output artifacts.
+pub struct ExecutionArtifacts {
+    pub worktree: Worktree,
+    pub result: CommandResult,
+    pub stdout_blob: Option<BlobDigest>,
+    pub stderr_blob: Option<BlobDigest>,
+}
+
+#[derive(Debug)]
+/// Composition root for a worktree, executor, and blob-store vertical slice.
+pub struct LocalExecutionService<E, W, B> {
+    executor: E,
+    worktrees: W,
+    blobs: B,
+    inline_limit: usize,
+    blob_limit: usize,
+}
+impl<E, W, B> LocalExecutionService<E, W, B> {
+    /// Creates a service with inline and persisted artifact bounds.
+    ///
+    /// # Errors
+    /// Returns [`ErrorKind::InvalidConfiguration`] for zero inline capacity or when the blob
+    /// capacity is smaller than the inline capacity.
+    pub fn new(
+        executor: E,
+        worktrees: W,
+        blobs: B,
+        inline_limit: usize,
+        blob_limit: usize,
+    ) -> Result<Self, Error> {
+        if inline_limit == 0 || blob_limit < inline_limit {
+            return Err(exec_local_err!(
+                InvalidConfiguration,
+                "execution artifact limits are invalid"
+            ));
+        }
+        Ok(Self {
+            executor,
+            worktrees,
+            blobs,
+            inline_limit,
+            blob_limit,
+        })
+    }
+}
+impl<E, W, B> LocalExecutionService<E, W, B>
+where
+    E: CommandExecutor,
+    W: WorktreeManager,
+    B: BlobStore,
+{
+    /// Creates a worktree, runs one command, and stores captured streams above the inline limit.
+    ///
+    /// # Errors
+    /// Returns semantic worktree, command, size, or blob-storage errors with their source chain.
+    /// Worktree creation commits before execution begins; a later failure leaves that worktree for
+    /// explicit inspection and cleanup. Blob publication is per stream and is not transactional
+    /// across both streams.
+    ///
+    /// # Cancellation
+    /// The cancellation signal and the effective request/configuration deadline terminate and
+    /// drain a started child. Cancellation before command start creates no process. Dropping this
+    /// future requests process termination through the adapter, but callers requiring confirmed
+    /// cleanup must await a terminal result. Filesystem and Git operations may already have
+    /// completed when cancellation is observed. No task is detached.
+    pub async fn create_and_execute(
+        &self,
+        worktree_request: WorktreeRequest,
+        command: CommandRequest,
+        cancellation: Cancellation,
+    ) -> Result<ExecutionArtifacts, Error> {
+        let worktree = self
+            .worktrees
+            .create(worktree_request)
+            .await
+            .map_err(|error| {
+                exec_local_err!(Worktree, "failed to create execution worktree", error,)
+            })?;
+        let result = self
+            .executor
+            .execute(worktree.path(), command, cancellation)
+            .await
+            .map_err(|error| exec_local_err!(Io, "command execution failed", error,))?;
+        let stdout_blob = self.store_if_large(&result.stdout).await?;
+        let stderr_blob = self.store_if_large(&result.stderr).await?;
+        Ok(ExecutionArtifacts {
+            worktree,
+            result,
+            stdout_blob,
+            stderr_blob,
+        })
+    }
+    async fn store_if_large(&self, bytes: &[u8]) -> Result<Option<BlobDigest>, Error> {
+        if bytes.len() <= self.inline_limit {
+            return Ok(None);
+        }
+        let blob = Blob::new(bytes.to_vec(), self.blob_limit).map_err(|error| {
+            exec_local_err!(Blob, "command output exceeds artifact limit", error,)
+        })?;
+        self.blobs
+            .put(blob)
+            .await
+            .map(Some)
+            .map_err(|error| exec_local_err!(Blob, "failed to store command output", error,))
+    }
+}
+
+fn _assert_send_sync<T: Send + Sync>() {}
+const _: fn() = _assert_send_sync::<LocalExecutor>;
 
 pub mod prelude;
 
 pub mod re_exports;
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use blobs_fs::FileBlobStore;
+    use std::{
+        ffi::OsString,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    use worktree::BranchName;
+    use worktree_git::GitWorktreeManager;
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(format!(
+                "tau-exec-test-{}-{}",
+                std::process::id(),
+                TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
+            )))
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _cleanup = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn git(directory: &Path, arguments: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(directory)
+            .args(arguments)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .status()
+            .await
+            .expect("git starts");
+        assert!(status.success(), "git fixture command failed");
+    }
+
+    #[tokio::test]
+    async fn executes_argv_and_bounds_each_stream() {
+        let executor = LocalExecutor::new(1).expect("valid fixture");
+        let request = CommandRequest::new(
+            "/usr/bin/printf",
+            vec![OsString::from("abcdef")],
+            Duration::from_secs(2),
+            3,
+        )
+        .expect("valid request");
+        let result = executor
+            .execute(Path::new("/tmp"), request, Cancellation::default())
+            .await
+            .expect("command succeeds");
+        assert_eq!(result.status, CommandStatus::Exited { code: Some(0) });
+        assert_eq!(result.stdout, b"abc");
+        assert!(result.stdout_truncated);
+    }
+
+    #[tokio::test]
+    async fn timeout_terminates_process_group_and_drains_output() {
+        let executor = LocalExecutor::new(1).expect("valid fixture");
+        let request = CommandRequest::new(
+            "/bin/sh",
+            vec![
+                OsString::from("-c"),
+                OsString::from("sleep 30 & echo $!; wait"),
+            ],
+            Duration::from_millis(100),
+            128,
+        )
+        .expect("valid request");
+        let result = executor
+            .execute(Path::new("/tmp"), request, Cancellation::default())
+            .await
+            .expect("timeout is a result");
+        assert_eq!(result.status, CommandStatus::TimedOut);
+        let pid = String::from_utf8(result.stdout)
+            .expect("pid output is UTF-8")
+            .trim()
+            .parse::<u32>()
+            .expect("pid parses");
+        let status = std::fs::read_to_string(PathBuf::from(format!("/proc/{pid}/stat")));
+        if let Ok(status) = status {
+            let state = status.split_whitespace().nth(2).expect("proc state exists");
+            assert_eq!(state, "Z", "descendant must not be running after return");
+        }
+    }
+
+    #[tokio::test]
+    async fn explicit_cancellation_is_terminal() {
+        let executor = LocalExecutor::new(1).expect("valid fixture");
+        let request = CommandRequest::new(
+            "/bin/sleep",
+            vec![OsString::from("30")],
+            Duration::from_secs(2),
+            16,
+        )
+        .expect("valid request");
+        let cancellation = Cancellation::default();
+        cancellation.cancel();
+        let result = executor
+            .execute(Path::new("/tmp"), request, cancellation)
+            .await
+            .expect("cancel is a result");
+        assert_eq!(result.status, CommandStatus::Cancelled);
+    }
+
+    #[tokio::test]
+    async fn composes_worktree_execution_and_oversized_artifact_storage() {
+        let fixture = Fixture::new();
+        let repository = fixture.0.join("repository");
+        tokio::fs::create_dir_all(&repository)
+            .await
+            .expect("create repository");
+        git(&repository, &["init", "-q"]).await;
+        git(&repository, &["config", "user.name", "Tau Test"]).await;
+        git(
+            &repository,
+            &["config", "user.email", "tau@example.invalid"],
+        )
+        .await;
+        tokio::fs::write(repository.join("README"), b"fixture")
+            .await
+            .expect("write fixture");
+        git(&repository, &["add", "README"]).await;
+        git(&repository, &["commit", "-qm", "fixture"]).await;
+        let worktree_path = fixture.0.join("worktree");
+        let request = WorktreeRequest::new(
+            &repository,
+            &worktree_path,
+            BranchName::new("tau/execution-e2e").expect("branch"),
+            "HEAD",
+        )
+        .expect("worktree request");
+        let command = CommandRequest::new(
+            "/usr/bin/printf",
+            vec![OsString::from("artifact")],
+            Duration::from_secs(2),
+            16,
+        )
+        .expect("command request");
+        let worktrees = GitWorktreeManager::default();
+        let blobs = FileBlobStore::new(fixture.0.join("blobs")).expect("blob store");
+        let service = LocalExecutionService::new(
+            LocalExecutor::new(1).expect("executor"),
+            worktrees.clone(),
+            blobs.clone(),
+            3,
+            16,
+        )
+        .expect("service");
+        let artifacts = service
+            .create_and_execute(request, command, Cancellation::default())
+            .await
+            .expect("vertical slice");
+        let digest = artifacts.stdout_blob.expect("large output is stored");
+        assert_eq!(
+            blobs
+                .get(digest, 16)
+                .await
+                .expect("blob read")
+                .expect("blob exists")
+                .bytes(),
+            b"artifact"
+        );
+        worktrees
+            .remove(&repository, &artifacts.worktree)
+            .await
+            .expect("clean worktree removed");
+    }
+}

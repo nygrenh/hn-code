@@ -1,1 +1,1 @@
-pub use crate::{Error, ErrorKind};
+pub use crate::{Blob, BlobDigest, BlobStore, Error, ErrorKind};

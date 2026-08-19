@@ -1,1 +1,1 @@
-// Intentionally empty; reserved for stable upstream re-exports.
+pub use base::BoxFuture;

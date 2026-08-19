@@ -15,3 +15,19 @@ error-base = { workspace = true }
 observe-base = { workspace = true }
 runtime-base = { workspace = true }
 exec = { workspace = true }
+blobs = { workspace = true }
+worktree = { workspace = true }
+time-base = { workspace = true }
+tokio = { workspace = true, features = [
+  "fs",
+  "io-util",
+  "macros",
+  "process",
+  "rt",
+  "sync",
+  "time",
+] }
+
+[dev-dependencies]
+blobs-fs = { workspace = true }
+worktree-git = { workspace = true }

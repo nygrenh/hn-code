@@ -2124,6 +2124,7 @@ version = "0.1.0"
 name = "tau-blobs"
 version = "0.1.0"
 dependencies = [
+ "sha2",
  "tau-base",
  "tau-error-base",
  "tau-id-base",
@@ -2139,6 +2140,7 @@ dependencies = [
  "tau-error-base",
  "tau-observe-base",
  "tau-runtime-base",
+ "tokio",
 ]
 
 [[package]]
@@ -2267,10 +2269,16 @@ name = "tau-exec-local"
 version = "0.1.0"
 dependencies = [
  "tau-base",
+ "tau-blobs",
+ "tau-blobs-fs",
  "tau-error-base",
  "tau-exec",
  "tau-observe-base",
  "tau-runtime-base",
+ "tau-time-base",
+ "tau-worktree",
+ "tau-worktree-git",
+ "tokio",
 ]
 
 [[package]]
@@ -2565,6 +2573,7 @@ dependencies = [
  "tau-observe-base",
  "tau-runtime-base",
  "tau-worktree",
+ "tokio",
 ]
 
 [[package]]
