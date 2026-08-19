@@ -1,1 +1,1 @@
-pub use crate::{DeviceCredential, Error, ErrorKind, FileKeyStore, KeyStore};
+pub use crate::{DeviceCredential, Error, ErrorKind, FileKeyStore, KeyStore, OsKeyStore};

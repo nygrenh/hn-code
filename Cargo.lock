@@ -2367,9 +2367,11 @@ dependencies = [
 name = "tau-key-store"
 version = "0.1.0"
 dependencies = [
+ "security-framework",
  "tau-base",
  "tau-crypto",
  "tau-error-base",
+ "zeroize",
 ]
 
 [[package]]

@@ -8,6 +8,8 @@ use std::{
 
 use crypto::NoiseKeyPair;
 
+pub use os_store::OsKeyStore;
+
 const IDENTITY_MAGIC: &[u8; 4] = b"TAUI";
 const CREDENTIAL_MAGIC: &[u8; 4] = b"TAUC";
 const TRUSTED_PEERS_MAGIC: &[u8; 4] = b"TAUT";
@@ -25,7 +27,10 @@ error_base::define_error!(
         InvalidAlias,
         InvalidData,
         Io,
-        Crypto
+        Crypto,
+        Unavailable,
+        Locked,
+        AccessDenied
     }
 );
 
@@ -80,6 +85,10 @@ impl DeviceCredential {
 /// not mutate persisted state; save methods either publish a complete record
 /// or return an error, although a failed file-backed save may leave a
 /// temporary file for later cleanup. No method is cancellation-aware.
+/// Native implementations may additionally return [`ErrorKind::Unavailable`]
+/// when the platform service cannot be used, [`ErrorKind::Locked`] when user
+/// interaction or unlocking is required, and [`ErrorKind::AccessDenied`] when
+/// the operating system denies access. These failures expose no secret data.
 pub trait KeyStore: Send + Sync {
     /// Loads the persisted identity for `alias`, if present.
     ///
@@ -214,6 +223,8 @@ pub trait KeyStore: Send + Sync {
 pub struct FileKeyStore {
     root: PathBuf,
 }
+
+mod os_store;
 
 impl FileKeyStore {
     /// Creates a plaintext development store rooted at `root`.
