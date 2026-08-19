@@ -67,6 +67,36 @@ fn validates_events_and_updates_projection() {
 }
 
 #[test]
+fn assistant_response_round_trips_and_projects() {
+    let session_id = SessionId::new().unwrap();
+    let request_id = id_base::RequestId::new().unwrap();
+    let mut log = EventLog::new(session_id);
+    log.append(
+        EventId::new().unwrap(),
+        Timestamp::from_unix_timestamp(1).unwrap(),
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
+    log.append(
+        EventId::new().unwrap(),
+        Timestamp::from_unix_timestamp(2).unwrap(),
+        EventPayload::AssistantResponse(
+            event_log::AssistantResponse::try_new(request_id, "world").unwrap(),
+        ),
+    )
+    .unwrap();
+    let event = log.events().get(1).unwrap();
+    let wire = crate::to_wire_event(event);
+    assert_eq!(crate::from_wire_event(&wire).unwrap(), *event);
+    let replica = Replica::from_events(session_id, log.events().to_vec()).unwrap();
+    let responses = replica.snapshot().assistant_responses().to_vec();
+    assert_eq!(responses.len(), 1);
+    let response = responses.first().expect("assistant response is projected");
+    assert_eq!(response.request_id(), request_id);
+    assert_eq!(response.content(), "world");
+}
+
+#[test]
 fn rejects_message_first_history() {
     let session_id = SessionId::new().unwrap();
     let event = LogEvent::new(

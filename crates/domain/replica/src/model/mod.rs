@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use event_log::{EventLog, LogEvent};
+use event_log::{AssistantResponse, EventLog, LogEvent};
 use id_base::SessionId;
 
 /// An open, object-compatible persistence port for replica event histories.
@@ -117,6 +117,7 @@ pub struct ReplicaSnapshot {
     pub(crate) event_count: usize,
     pub(crate) last_sequence: u64,
     pub(crate) messages: Vec<String>,
+    pub(crate) assistant_responses: Vec<AssistantResponse>,
     pub(crate) checkpoints: Vec<Checkpoint>,
 }
 
@@ -146,6 +147,11 @@ impl ReplicaSnapshot {
         &self.messages
     }
 
+    /// Borrows projected assistant responses in event order.
+    pub fn assistant_responses(&self) -> &[AssistantResponse] {
+        &self.assistant_responses
+    }
+
     /// Borrows projected checkpoints in event order.
     pub fn checkpoints(&self) -> &[Checkpoint] {
         &self.checkpoints
@@ -159,5 +165,6 @@ pub struct Replica {
     pub(crate) log: EventLog,
     pub(crate) status: ReplicaStatus,
     pub(crate) messages: Vec<String>,
+    pub(crate) assistant_responses: Vec<AssistantResponse>,
     pub(crate) checkpoints: Vec<Checkpoint>,
 }

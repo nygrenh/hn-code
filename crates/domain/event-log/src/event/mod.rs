@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use id_base::{EventId, SessionId};
+use id_base::{EventId, Id, RequestId, SessionId};
 use integrity_base::{
     Digest,
     sha2::{Digest as Sha2Digest, Sha256},
@@ -7,6 +7,98 @@ use integrity_base::{
 use time_base::Timestamp;
 
 const CANONICAL_DOMAIN: &[u8] = b"tau:event-log:v1";
+const ASSISTANT_RESPONSE_KIND: &str = "assistant_response";
+
+/// A validated durable model response correlated to its originating request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AssistantResponse {
+    request_id: RequestId,
+    content: String,
+    canonical_body: String,
+}
+
+impl AssistantResponse {
+    /// Creates a bounded, non-empty response for a non-nil request identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidPayload`] when the request identifier is nil,
+    /// the content is empty, or it exceeds
+    /// [`crate::MAX_ASSISTANT_RESPONSE_CONTENT_BYTES`]. This conversion is
+    /// in-memory and has no partial state or external side effects.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for any request identifier or UTF-8 content.
+    pub fn try_new(request_id: RequestId, content: impl Into<String>) -> Result<Self, Error> {
+        let content = content.into();
+        if request_id.into_uuid() == Id::nil() {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "assistant response request id is invalid",
+            ));
+        }
+        if content.is_empty() {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "assistant response content is empty",
+            ));
+        }
+        if content.len() > crate::MAX_ASSISTANT_RESPONSE_CONTENT_BYTES {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "assistant response content exceeds the supported size",
+            ));
+        }
+        let canonical_body = format!("{request_id}\n{content}");
+        Ok(Self {
+            request_id,
+            content,
+            canonical_body,
+        })
+    }
+
+    /// Returns the originating request identifier.
+    pub const fn request_id(&self) -> RequestId {
+        self.request_id
+    }
+
+    /// Borrows the validated model content.
+    pub fn content(&self) -> &str {
+        &self.content
+    }
+
+    fn from_storage(body: String) -> Result<Self, Error> {
+        let (request_id, content) = body.split_once('\n').ok_or_else(|| {
+            event_log_err!(
+                InvalidPayload,
+                "assistant response body has no request correlation",
+            )
+        })?;
+        let request_id = request_id
+            .parse::<Id>()
+            .map(RequestId::from_uuid)
+            .map_err(|error| {
+                event_log_err!(
+                    InvalidPayload,
+                    "assistant response request correlation is invalid",
+                    error,
+                )
+            })?;
+        let response = Self::try_new(request_id, content.to_owned())?;
+        if response.canonical_body != body {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "assistant response body is not canonical",
+            ));
+        }
+        Ok(response)
+    }
+
+    fn body(&self) -> &str {
+        &self.canonical_body
+    }
+}
 
 /// The canonical SHA-256 hash of a [`LogEvent`].
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -87,6 +179,7 @@ pub enum EventPayload {
     Message {
         content: String,
     },
+    AssistantResponse(AssistantResponse),
     Checkpoint {
         label: String,
     },
@@ -107,6 +200,7 @@ impl EventPayload {
         match self {
             Self::SessionStarted => "session_started",
             Self::Message { .. } => "message",
+            Self::AssistantResponse(_) => ASSISTANT_RESPONSE_KIND,
             Self::Checkpoint { .. } => "checkpoint",
             Self::SessionCompleted => "session_completed",
             Self::Unknown { event_type, .. } => event_type,
@@ -118,6 +212,7 @@ impl EventPayload {
         match self {
             Self::SessionStarted | Self::SessionCompleted => "",
             Self::Message { content } | Self::Checkpoint { label: content } => content,
+            Self::AssistantResponse(response) => response.body(),
             Self::Unknown { data, .. } => data,
         }
     }
@@ -151,7 +246,11 @@ impl EventPayload {
         if matches!(self, Self::Unknown { .. })
             && matches!(
                 kind,
-                "session_started" | "message" | "checkpoint" | "session_completed"
+                "session_started"
+                    | "message"
+                    | ASSISTANT_RESPONSE_KIND
+                    | "checkpoint"
+                    | "session_completed"
             )
         {
             return Err(event_log_err!(
@@ -184,6 +283,9 @@ impl EventPayload {
                 "session-started event must not contain a body",
             )),
             "message" => Ok(Self::Message { content: body }),
+            ASSISTANT_RESPONSE_KIND => Ok(Self::AssistantResponse(
+                AssistantResponse::from_storage(body)?,
+            )),
             "checkpoint" => Ok(Self::Checkpoint { label: body }),
             "session_completed" if body.is_empty() => Ok(Self::SessionCompleted),
             "session_completed" => Err(event_log_err!(

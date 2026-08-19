@@ -359,6 +359,7 @@ pub struct MasterEndpoint<R> {
     codec: JsonCodec,
     security: Arc<SecurityState>,
     config: MasterConfig,
+    chat_commands: Arc<::tokio::sync::Mutex<()>>,
 }
 
 impl<R> Clone for MasterEndpoint<R> {
@@ -369,6 +370,7 @@ impl<R> Clone for MasterEndpoint<R> {
             codec: self.codec,
             security: Arc::clone(&self.security),
             config: self.config,
+            chat_commands: Arc::clone(&self.chat_commands),
         }
     }
 }
@@ -557,6 +559,7 @@ impl<R> MasterEndpoint<R> {
             codec: JsonCodec::default(),
             security: Arc::new(SecurityState::development()?),
             config: MasterConfig::default(),
+            chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
         })
     }
 
@@ -572,6 +575,7 @@ impl<R> MasterEndpoint<R> {
             codec: JsonCodec::default(),
             security: Arc::new(SecurityState::with_identity(identity)),
             config: MasterConfig::default(),
+            chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
         }
     }
 
@@ -719,6 +723,7 @@ impl<R> MasterEndpoint<R> {
             codec: JsonCodec::default(),
             security: Arc::new(security),
             config: MasterConfig::default(),
+            chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
         }
     }
 }
@@ -853,9 +858,13 @@ where
     /// supervisor if it cannot be joined before that deadline; it is never
     /// detached or silently discarded.
     ///
-    /// Commands on one connection are ordered by receive order. A durable
-    /// command append may commit before model completion fails, so provider
-    /// errors do not roll back the accepted user event. Once decrypted
+    /// Commands on one connection are ordered by receive order. The user event
+    /// commits before provider invocation. Provider failure or cancellation
+    /// leaves that user event durable without an assistant event. If provider
+    /// success races with assistant persistence failure or cancellation, the
+    /// external provider effect is uncertain and a retry may invoke it again;
+    /// once the assistant event commits, retries return it without provider
+    /// recall. Once decrypted
     /// plaintext reaches the JSON boundary, an oversized text resource is
     /// rejected before frame materialization, answered with an uncorrelated
     /// [`WireErrorCode::ResourceLimit`], and then the connection is closed
@@ -1248,12 +1257,13 @@ where
                 content,
             } => {
                 self.security.require_trusted(peer)?;
-                // The durable user event is idempotent. Model output is not
-                // persisted, so a replay deliberately recompletes the model
-                // and returns the same committed event with fresh output.
                 let request =
                     ChatRequest::try_new(RequestId::from_uuid(request_id), content.clone())
                         .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
+                // Serialize chat retries within this endpoint. Durable storage
+                // remains the cross-restart authority; this lock prevents live
+                // duplicate callers from invoking the provider concurrently.
+                let _chat_command = self.chat_commands.lock().await;
                 let outcome = self
                     .service
                     .append_message_command(
@@ -1272,18 +1282,58 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not append a message", error,)
                     })?;
-                let completion = ::tokio::time::timeout(
-                    self.config.model_timeout(),
-                    self.provider.complete(request),
-                )
-                .await
-                .map_err(|error| master_err!(Model, "model completion timed out", error,))?
-                .map_err(|error| master_err!(Model, "model provider failed", error,))?;
+                let semantic_request_id = RequestId::from_uuid(request_id);
+                let durable = self
+                    .service
+                    .assistant_response(SessionId::from_uuid(session_id), semantic_request_id)
+                    .await
+                    .map_err(|error| {
+                        master_err!(
+                            Service,
+                            "master could not recover an assistant response",
+                            error,
+                        )
+                    })?;
+                let response_event = if let Some(event) = durable {
+                    event
+                } else {
+                    let completion = ::tokio::time::timeout(
+                        self.config.model_timeout(),
+                        self.provider.complete(request),
+                    )
+                    .await
+                    .map_err(|error| master_err!(Model, "model completion timed out", error,))?
+                    .map_err(|error| master_err!(Model, "model provider failed", error,))?;
+                    self.service
+                        .append_assistant_response(
+                            SessionId::from_uuid(session_id),
+                            semantic_request_id,
+                            Timestamp::now_utc(),
+                            completion.into_content(),
+                        )
+                        .await
+                        .map_err(|error| {
+                            master_err!(
+                                Service,
+                                "master could not persist an assistant response",
+                                error,
+                            )
+                        })?
+                        .event()
+                        .clone()
+                };
+                let event_log::EventPayload::AssistantResponse(response) = response_event.payload()
+                else {
+                    return Err(master_err!(
+                        Service,
+                        "assistant response lookup returned another event type",
+                    ));
+                };
                 Ok(Frame::new(Message::ChatResponse(protocol::ChatResponse {
                     request_id,
                     session_id,
                     user_event: to_wire_event(outcome.event()),
-                    content: completion.into_content(),
+                    content: response.content().to_owned(),
                 })))
             }
             Command::CreateCheckpoint {
@@ -2217,6 +2267,12 @@ mod tests {
 
     struct NonCloneRepository;
 
+    #[derive(Clone)]
+    struct FailNextAssistantRepository {
+        inner: session_sqlite::SqliteSessionRepository,
+        fail_next: Arc<AtomicBool>,
+    }
+
     #[derive(Debug)]
     struct NonCloneRepositoryError;
 
@@ -2283,6 +2339,116 @@ mod tests {
             _: EventInput,
         ) -> TestRepositoryFuture<'a, Result<AppendResult, Self::Error>> {
             Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
+        fn load_assistant_response<'a>(
+            &'a self,
+            _: SessionId,
+            _: RequestId,
+        ) -> TestRepositoryFuture<'a, Result<Option<event_log::LogEvent>, Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
+        fn append_assistant_response<'a>(
+            &'a self,
+            _: SessionId,
+            _: RequestId,
+            _: EventInput,
+        ) -> TestRepositoryFuture<'a, Result<AppendResult, Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+    }
+
+    impl SessionRepository for FailNextAssistantRepository {
+        type Error = session_sqlite::Error;
+
+        fn create<'a>(
+            &'a self,
+            session: Session,
+        ) -> TestRepositoryFuture<'a, Result<(), Self::Error>> {
+            Box::pin(self.inner.create_session(session))
+        }
+
+        fn load_created<'a>(
+            &'a self,
+            key: IdempotencyKey,
+        ) -> TestRepositoryFuture<'a, Result<Option<CreateResult>, Self::Error>> {
+            Box::pin(self.inner.load_created_session(key))
+        }
+
+        fn create_idempotent<'a>(
+            &'a self,
+            session: Session,
+            key: IdempotencyKey,
+        ) -> TestRepositoryFuture<'a, Result<CreateResult, Self::Error>> {
+            Box::pin(self.inner.create_session_idempotent(session, key))
+        }
+
+        fn load<'a>(
+            &'a self,
+            session_id: SessionId,
+        ) -> TestRepositoryFuture<'a, Result<Option<Session>, Self::Error>> {
+            Box::pin(self.inner.load_session(session_id))
+        }
+
+        fn load_page<'a>(
+            &'a self,
+            session_id: SessionId,
+            next_sequence: u64,
+            page_events: usize,
+        ) -> TestRepositoryFuture<'a, Result<Option<SessionEventPage>, Self::Error>> {
+            Box::pin(
+                self.inner
+                    .load_event_page(session_id, next_sequence, page_events),
+            )
+        }
+
+        fn append<'a>(
+            &'a self,
+            session_id: SessionId,
+            input: EventInput,
+        ) -> TestRepositoryFuture<'a, Result<Session, Self::Error>> {
+            Box::pin(self.inner.append_event(session_id, input))
+        }
+
+        fn append_idempotent<'a>(
+            &'a self,
+            session_id: SessionId,
+            key: IdempotencyKey,
+            input: EventInput,
+        ) -> TestRepositoryFuture<'a, Result<AppendResult, Self::Error>> {
+            Box::pin(self.inner.append_idempotent_event(session_id, key, input))
+        }
+
+        fn load_assistant_response<'a>(
+            &'a self,
+            session_id: SessionId,
+            request_id: RequestId,
+        ) -> TestRepositoryFuture<'a, Result<Option<event_log::LogEvent>, Self::Error>> {
+            Box::pin(
+                self.inner
+                    .load_assistant_response_event(session_id, request_id),
+            )
+        }
+
+        fn append_assistant_response<'a>(
+            &'a self,
+            session_id: SessionId,
+            request_id: RequestId,
+            input: EventInput,
+        ) -> TestRepositoryFuture<'a, Result<AppendResult, Self::Error>> {
+            if self.fail_next.swap(false, Ordering::SeqCst) {
+                return Box::pin(async {
+                    Err(session_sqlite::Error::new(
+                        session_sqlite::ErrorKind::Database,
+                        "injected assistant persistence failure",
+                    ))
+                });
+            }
+            Box::pin(
+                self.inner
+                    .append_assistant_response_event(session_id, request_id, input),
+            )
         }
     }
 
@@ -2889,15 +3055,20 @@ mod tests {
         assert_eq!(response.session_id, session_id.into_uuid());
         assert_eq!(response.content, "world");
         let events = verification_service.events(session_id).await.unwrap();
-        assert_eq!(events.len(), 2);
-        let [_, user_event] = events.as_slice() else {
-            panic!("session has exactly two events");
+        assert_eq!(events.len(), 3);
+        let [_, user_event, assistant_event] = events.as_slice() else {
+            panic!("session has exactly three events");
         };
         assert!(matches!(
             user_event.payload(),
             event_log::EventPayload::Message { content } if content == "hello"
         ));
         assert_eq!(response.user_event, to_wire_event(user_event));
+        assert!(matches!(
+            assistant_event.payload(),
+            event_log::EventPayload::AssistantResponse(assistant)
+                if assistant.request_id() == request_id && assistant.content() == "world"
+        ));
         assert_eq!(
             calls.lock().unwrap().as_slice(),
             &[(request_id, String::from("hello"))]
@@ -2991,9 +3162,9 @@ mod tests {
         );
 
         let server_events = verification_service.events(session_id).await.unwrap();
-        assert_eq!(server_events.len(), 2);
-        let [start_event, user_event] = server_events.as_slice() else {
-            panic!("session has exactly two events");
+        assert_eq!(server_events.len(), 3);
+        let [start_event, user_event, assistant_event] = server_events.as_slice() else {
+            panic!("session has exactly three events");
         };
         assert!(matches!(
             start_event.payload(),
@@ -3005,6 +3176,12 @@ mod tests {
                 if event_content == content
         ));
         assert_eq!(response.user_event, to_wire_event(user_event));
+        assert!(matches!(
+            assistant_event.payload(),
+            event_log::EventPayload::AssistantResponse(assistant)
+                if assistant.request_id() == request_id
+                    && assistant.content() == "stage 5 model response"
+        ));
         assert_eq!(
             client
                 .apply_received_event(response.user_event)
@@ -3014,11 +3191,30 @@ mod tests {
         );
         assert_eq!(client.snapshot().event_count(), 2);
 
+        let response = roundtrip_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &client.resume_frame(RequestId::new().unwrap()),
+            deadline,
+        )
+        .await;
+        let Message::Sync(sync) = response.message else {
+            panic!("expected assistant response sync");
+        };
+        assert_eq!(client.apply_sync(sync).await.unwrap(), 1);
+        assert_eq!(client.snapshot().assistant_responses().len(), 1);
+
         let replica_events = replica_store.load_events(session_id).await.unwrap();
         assert_eq!(replica_events, server_events);
-        assert_eq!(replica_events.len(), 2);
-        let [replica_start_event, replica_user_event] = replica_events.as_slice() else {
-            panic!("replica has exactly two events");
+        assert_eq!(replica_events.len(), 3);
+        let [
+            replica_start_event,
+            replica_user_event,
+            replica_assistant_event,
+        ] = replica_events.as_slice()
+        else {
+            panic!("replica has exactly three events");
         };
         assert!(matches!(
             replica_start_event.payload(),
@@ -3029,6 +3225,7 @@ mod tests {
             event_log::EventPayload::Message { content: event_content }
                 if event_content == content
         ));
+        assert_eq!(replica_assistant_event, assistant_event);
 
         transport.close_until(deadline).await.unwrap();
         join_fixture(server_task, deadline).await.unwrap().unwrap();
@@ -3333,7 +3530,7 @@ mod tests {
     }
 
     #[::tokio::test]
-    async fn same_request_replay_reuses_event_but_recompletes_model() {
+    async fn same_request_replay_returns_durable_response_without_provider_recall() {
         let session_id = SessionId::new().unwrap();
         let service = open_master("sqlite::memory:").await.unwrap();
         service
@@ -3368,12 +3565,119 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(
             verification_service.events(session_id).await.unwrap().len(),
-            2
+            3
         );
-        assert_eq!(calls.lock().unwrap().len(), 2);
+        assert_eq!(calls.lock().unwrap().len(), 1);
 
         transport.close_until(deadline).await.unwrap();
         join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn concurrent_duplicate_messages_share_one_provider_completion() {
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let verification_service = service.clone();
+        let request_id = RequestId::new().unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let endpoint = MasterEndpoint::new(
+            service,
+            Arc::new(RecordingProvider {
+                calls: Arc::clone(&calls),
+                result: ProviderResult::Success("world".to_owned()),
+            }),
+        )
+        .unwrap();
+        let command = Command::AppendMessage {
+            request_id: request_id.into_uuid(),
+            session_id: session_id.into_uuid(),
+            content: "hello".to_owned(),
+        };
+        let peer = test_peer_identity();
+        let second_endpoint = endpoint.clone();
+        let (first, second) = ::tokio::join!(
+            endpoint.handle_command(command.clone(), &peer),
+            second_endpoint.handle_command(command, &peer),
+        );
+        assert_eq!(first.unwrap(), second.unwrap());
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert_eq!(
+            verification_service.events(session_id).await.unwrap().len(),
+            3
+        );
+    }
+
+    #[::tokio::test]
+    async fn provider_success_then_persist_failure_is_recoverable_but_may_recall_provider() {
+        let session_id = SessionId::new().unwrap();
+        let inner = session_sqlite::SqliteSessionRepository::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let verification = inner.clone();
+        let service = MasterService::new(FailNextAssistantRepository {
+            inner,
+            fail_next: Arc::new(AtomicBool::new(true)),
+        });
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let request_id = RequestId::new().unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let endpoint = MasterEndpoint::new(
+            service,
+            Arc::new(RecordingProvider {
+                calls: Arc::clone(&calls),
+                result: ProviderResult::Success("world".to_owned()),
+            }),
+        )
+        .unwrap();
+        let command = Command::AppendMessage {
+            request_id: request_id.into_uuid(),
+            session_id: session_id.into_uuid(),
+            content: "hello".to_owned(),
+        };
+        let peer = test_peer_identity();
+
+        let error = endpoint
+            .handle_command(command.clone(), &peer)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Service);
+        assert_eq!(
+            verification
+                .load_session(session_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .events()
+                .len(),
+            2
+        );
+
+        let recovered = endpoint
+            .handle_command(command.clone(), &peer)
+            .await
+            .unwrap();
+        assert!(matches!(recovered.message, Message::ChatResponse(_)));
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        assert_eq!(
+            verification
+                .load_session(session_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .events()
+                .len(),
+            3
+        );
+
+        endpoint.handle_command(command, &peer).await.unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
     #[::tokio::test]
@@ -3711,6 +4015,8 @@ mod tests {
             .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
             .await
             .unwrap();
+        let verification_service = service.clone();
+        let request_id = RequestId::new().unwrap();
         let state = Arc::new(PendingState {
             started: ::tokio::sync::Notify::new(),
             dropped: AtomicBool::new(false),
@@ -3736,11 +4042,7 @@ mod tests {
                 channel
                     .encrypt(
                         &codec
-                            .encode(&append_frame(
-                                RequestId::new().unwrap(),
-                                session_id,
-                                "hello",
-                            ))
+                            .encode(&append_frame(request_id, session_id, "hello"))
                             .unwrap(),
                     )
                     .unwrap()
@@ -3753,6 +4055,13 @@ mod tests {
         shutdown_sender.send(()).unwrap();
         join_fixture(server_task, deadline).await.unwrap().unwrap();
         assert!(state.dropped.load(Ordering::SeqCst));
+        let events = verification_service.events(session_id).await.unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(!events.iter().any(|event| matches!(
+            event.payload(),
+            event_log::EventPayload::AssistantResponse(response)
+                if response.request_id() == request_id
+        )));
         drop(transport);
     }
 

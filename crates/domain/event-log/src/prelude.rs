@@ -1,1 +1,1 @@
-pub use crate::{Error, ErrorKind, EventHash, EventLog, EventPayload, LogEvent};
+pub use crate::{AssistantResponse, Error, ErrorKind, EventHash, EventLog, EventPayload, LogEvent};

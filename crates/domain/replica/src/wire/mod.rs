@@ -23,6 +23,13 @@ pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
         WireEventPayload::Message { content } => EventPayload::Message {
             content: content.clone(),
         },
+        WireEventPayload::AssistantResponse {
+            request_id,
+            content,
+        } => EventPayload::AssistantResponse(
+            event_log::AssistantResponse::try_new((*request_id).into(), content.clone())
+                .map_err(event_error)?,
+        ),
         WireEventPayload::Checkpoint { label } => EventPayload::Checkpoint {
             label: label.clone(),
         },
@@ -60,6 +67,10 @@ pub fn to_wire_event(event: &LogEvent) -> WireEvent {
         EventPayload::SessionStarted => WireEventPayload::SessionStarted,
         EventPayload::Message { content } => WireEventPayload::Message {
             content: content.clone(),
+        },
+        EventPayload::AssistantResponse(response) => WireEventPayload::AssistantResponse {
+            request_id: response.request_id().into(),
+            content: response.content().to_owned(),
         },
         EventPayload::Checkpoint { label } => WireEventPayload::Checkpoint {
             label: label.clone(),

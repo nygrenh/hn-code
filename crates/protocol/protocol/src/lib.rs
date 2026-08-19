@@ -1,6 +1,6 @@
 //! Versioned wire DTOs shared by Tau protocol codecs.
 //!
-//! The current wire contract is JSON-defined at protocol version 2. The
+//! The current wire contract is JSON-defined at protocol version 3. The
 //! explicit JSON codec is the authoritative boundary for size and semantic
 //! validation. Direct Serde use is supported as an adapter and reports the
 //! format's own diagnostics; callers should use the codec for untrusted
@@ -16,7 +16,7 @@ use json_base::serde_json;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// Size of a Noise static public key carried by a pairing response.
 pub const NOISE_STATIC_KEY_BYTES: usize = 32;
@@ -179,6 +179,10 @@ pub enum WireEventPayload {
     Message {
         content: String,
     },
+    AssistantResponse {
+        request_id: Id,
+        content: String,
+    },
     Checkpoint {
         label: String,
     },
@@ -195,6 +199,7 @@ pub enum WireEventPayload {
 enum KnownWireEventPayload {
     SessionStarted,
     Message { content: String },
+    AssistantResponse { request_id: Id, content: String },
     Checkpoint { label: String },
     SessionCompleted,
 }
@@ -207,6 +212,14 @@ impl Serialize for WireEventPayload {
         match self {
             Self::SessionStarted => KnownWireEventPayload::SessionStarted.serialize(serializer),
             Self::Message { content } => KnownWireEventPayload::Message {
+                content: content.clone(),
+            }
+            .serialize(serializer),
+            Self::AssistantResponse {
+                request_id,
+                content,
+            } => KnownWireEventPayload::AssistantResponse {
+                request_id: *request_id,
                 content: content.clone(),
             }
             .serialize(serializer),
@@ -246,7 +259,8 @@ impl<'de> Deserialize<'de> for WireEventPayload {
         let event_type = payload.event_type;
 
         match event_type.as_str() {
-            "SessionStarted" | "Message" | "Checkpoint" | "SessionCompleted" => {
+            "SessionStarted" | "Message" | "AssistantResponse" | "Checkpoint"
+            | "SessionCompleted" => {
                 let data = payload.data;
                 match event_type.as_str() {
                     "SessionStarted" => {
@@ -260,6 +274,17 @@ impl<'de> Deserialize<'de> for WireEventPayload {
                             serde::de::Error::custom,
                         )?,
                     }),
+                    "AssistantResponse" => {
+                        let data = data.ok_or_else(|| {
+                            serde::de::Error::custom("AssistantResponse event payload has no data")
+                        })?;
+                        let payload = serde_json::from_str::<AssistantResponsePayload>(data.get())
+                            .map_err(serde::de::Error::custom)?;
+                        Ok(Self::AssistantResponse {
+                            request_id: payload.request_id,
+                            content: payload.content,
+                        })
+                    }
                     "Checkpoint" => Ok(Self::Checkpoint {
                         label: decode_payload_string(
                             data.map(|data| data.get().to_owned()),
@@ -327,6 +352,13 @@ struct MessagePayload {
 #[serde(crate = "serde")]
 struct CheckpointPayload {
     label: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(crate = "serde")]
+struct AssistantResponsePayload {
+    request_id: Id,
+    content: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -783,7 +815,7 @@ impl PairingResponse {
     }
 }
 
-/// Correlated, response-only model output returned after a user event commits.
+/// Correlated model output returned after both user and assistant events commit.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(crate = "serde")]
 pub struct ChatResponse {
@@ -961,7 +993,16 @@ fn validate_pairing_response(response: &PairingResponse) -> Result<(), Error> {
 }
 
 fn validate_event_timestamp(event: &WireEvent) -> Result<(), Error> {
-    event.occurred_at.to_timestamp().map(|_| ())
+    event.occurred_at.to_timestamp()?;
+    if let WireEventPayload::AssistantResponse {
+        request_id,
+        content,
+    } = &event.payload
+    {
+        validate_request_id(*request_id, "assistant response event")?;
+        validate_chat_response_content(content)?;
+    }
+    Ok(())
 }
 
 fn validate_chat_response(response: &ChatResponse) -> Result<(), Error> {

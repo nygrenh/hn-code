@@ -1,6 +1,6 @@
 use crate::prelude::*;
 use domain::ProjectId;
-use event_log::{EventLog, EventPayload, LogEvent};
+use event_log::{AssistantResponse, EventLog, EventPayload, LogEvent};
 use id_base::{CommandIdentity, EventId, RequestId, SessionId};
 use time_base::Timestamp;
 
@@ -181,6 +181,7 @@ pub struct SessionSnapshot {
     pub(crate) event_count: usize,
     pub(crate) last_sequence: u64,
     pub(crate) messages: Vec<String>,
+    pub(crate) assistant_responses: Vec<AssistantResponse>,
     pub(crate) checkpoints: Vec<Checkpoint>,
 }
 
@@ -220,6 +221,11 @@ impl SessionSnapshot {
         &self.messages
     }
 
+    /// Borrows projected assistant responses in event order.
+    pub fn assistant_responses(&self) -> &[AssistantResponse] {
+        &self.assistant_responses
+    }
+
     /// Borrows projected checkpoints in event order.
     pub fn checkpoints(&self) -> &[Checkpoint] {
         &self.checkpoints
@@ -235,6 +241,7 @@ pub struct Session {
     pub(crate) status: SessionStatus,
     pub(crate) log: EventLog,
     pub(crate) messages: Vec<String>,
+    pub(crate) assistant_responses: Vec<AssistantResponse>,
     pub(crate) checkpoints: Vec<Checkpoint>,
 }
 

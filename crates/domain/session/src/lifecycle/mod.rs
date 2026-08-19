@@ -26,6 +26,7 @@ impl Session {
             status: SessionStatus::Active,
             log: EventLog::new(id),
             messages: Vec::new(),
+            assistant_responses: Vec::new(),
             checkpoints: Vec::new(),
         };
         session.append_internal(EventInput::new(created_at, EventPayload::SessionStarted)?)?;
@@ -74,6 +75,7 @@ impl Session {
             status: SessionStatus::Active,
             log,
             messages: Vec::new(),
+            assistant_responses: Vec::new(),
             checkpoints: Vec::new(),
         };
         let events = session.log.events().to_vec();
@@ -118,6 +120,7 @@ impl Session {
             event_count: self.log.events().len(),
             last_sequence: self.log.events().last().map_or(0, LogEvent::sequence),
             messages: self.messages.clone(),
+            assistant_responses: self.assistant_responses.clone(),
             checkpoints: self.checkpoints.clone(),
         }
     }
@@ -250,6 +253,9 @@ impl Session {
                 }
             }
             EventPayload::Message { content } => self.messages.push(content.clone()),
+            EventPayload::AssistantResponse(response) => {
+                self.assistant_responses.push(response.clone());
+            }
             EventPayload::Checkpoint { label } => {
                 self.checkpoints
                     .push(

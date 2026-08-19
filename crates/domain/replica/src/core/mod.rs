@@ -11,6 +11,7 @@ impl Replica {
             log: EventLog::new(session_id),
             status: ReplicaStatus::Active,
             messages: Vec::new(),
+            assistant_responses: Vec::new(),
             checkpoints: Vec::new(),
         }
     }
@@ -34,6 +35,7 @@ impl Replica {
             log,
             status: ReplicaStatus::Active,
             messages: Vec::new(),
+            assistant_responses: Vec::new(),
             checkpoints: Vec::new(),
         };
         for event in replica.log.events().to_vec() {
@@ -94,6 +96,7 @@ impl Replica {
             event_count: self.events().len(),
             last_sequence: self.events().last().map_or(0, LogEvent::sequence),
             messages: self.messages.clone(),
+            assistant_responses: self.assistant_responses.clone(),
             checkpoints: self.checkpoints.clone(),
         }
     }
@@ -168,6 +171,9 @@ impl Replica {
                 }
             }
             EventPayload::Message { content } => self.messages.push(content.clone()),
+            EventPayload::AssistantResponse(response) => {
+                self.assistant_responses.push(response.clone());
+            }
             EventPayload::Checkpoint { label } => self
                 .checkpoints
                 .push(Checkpoint::new(event.sequence(), label.clone())),

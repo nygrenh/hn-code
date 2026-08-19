@@ -803,3 +803,78 @@ async fn closed_pool_is_a_database_error() {
     assert_eq!(error.kind(), ErrorKind::Database);
     assert!(std::error::Error::source(&error).is_some());
 }
+
+#[tokio::test]
+async fn assistant_response_replays_and_survives_repository_reload() {
+    let database = TempDatabase::new();
+    let session_id = SessionId::new().unwrap();
+    let request_id = RequestId::new().unwrap();
+    let command_identity = CommandIdentity::from_bytes([9; 32]);
+    {
+        let repository = SqliteSessionRepository::connect(&database.url())
+            .await
+            .unwrap();
+        let session = Session::new(
+            session_id,
+            ProjectId::new().unwrap(),
+            Timestamp::from_unix_timestamp(1).unwrap(),
+        )
+        .unwrap();
+        repository.create_session(session).await.unwrap();
+        repository
+            .append_idempotent_event(
+                session_id,
+                session::IdempotencyKey::new(request_id, command_identity),
+                session::EventInput::new(
+                    Timestamp::from_unix_timestamp(2).unwrap(),
+                    event_log::EventPayload::Message {
+                        content: "hello".into(),
+                    },
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let input = session::EventInput::new(
+            Timestamp::from_unix_timestamp(3).unwrap(),
+            event_log::EventPayload::AssistantResponse(
+                event_log::AssistantResponse::try_new(request_id, "world").unwrap(),
+            ),
+        )
+        .unwrap();
+        let first = repository
+            .append_assistant_response_event(session_id, request_id, input.clone())
+            .await
+            .unwrap();
+        let replay = repository
+            .append_assistant_response_event(session_id, request_id, input)
+            .await
+            .unwrap();
+        assert!(!first.replayed());
+        assert!(replay.replayed());
+        assert_eq!(first.event(), replay.event());
+    }
+    let repository = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let recovered = repository
+        .load_assistant_response_event(session_id, request_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        recovered.payload(),
+        event_log::EventPayload::AssistantResponse(response)
+            if response.request_id() == request_id && response.content() == "world"
+    ));
+    assert_eq!(
+        repository
+            .load_session(session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .events()
+            .len(),
+        3
+    );
+}

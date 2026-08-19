@@ -6,7 +6,7 @@ use crate::rows::{
     timestamp_from_columns,
 };
 use base::BoxFuture;
-use event_log::{EventHash, EventLog, LogEvent};
+use event_log::{EventHash, EventLog, EventPayload, LogEvent};
 use id_base::{CommandIdentity, RequestId, SessionId};
 use session::{
     AppendResult, CreateResult, EventInput, IdempotencyKey, MAX_SESSION_EVENT_PAGE_EVENTS, Session,
@@ -542,6 +542,106 @@ impl SqliteSessionRepository {
         transaction.commit().await.map_err(database_error)?;
         Ok(AppendResult::new(session, event, false))
     }
+
+    /// Loads the durable assistant response for an existing message request.
+    pub async fn load_assistant_response_event(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+    ) -> Result<Option<LogEvent>, Error> {
+        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let session = load_session_from(&mut transaction, session_id)
+            .await?
+            .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
+        validate_message_request(&mut transaction, &session, session_id, request_id).await?;
+        let response = find_assistant_response(&session, request_id)?;
+        transaction.rollback().await.map_err(database_error)?;
+        Ok(response)
+    }
+
+    /// Atomically appends or replays a response correlated to a message request.
+    pub async fn append_assistant_response_event(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+        input: EventInput,
+    ) -> Result<AppendResult, Error> {
+        match input.payload() {
+            EventPayload::AssistantResponse(response) if response.request_id() == request_id => {}
+            EventPayload::AssistantResponse(_) => {
+                return Err(session_sqlite_err!(
+                    Conflict,
+                    "assistant response request correlation does not match",
+                ));
+            }
+            _ => {
+                return Err(session_sqlite_err!(
+                    InvalidData,
+                    "assistant response append requires an assistant response event",
+                ));
+            }
+        }
+
+        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let mut session = load_session_from(&mut transaction, session_id)
+            .await?
+            .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
+        validate_message_request(&mut transaction, &session, session_id, request_id).await?;
+        if let Some(event) = find_assistant_response(&session, request_id)? {
+            transaction.rollback().await.map_err(database_error)?;
+            return Ok(AppendResult::new(session, event, true));
+        }
+
+        let event = session.append(input).map_err(session_error)?;
+        insert_event(&mut transaction, &event).await?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(AppendResult::new(session, event, false))
+    }
+}
+
+fn find_assistant_response(
+    session: &Session,
+    request_id: RequestId,
+) -> Result<Option<LogEvent>, Error> {
+    let mut responses = session.events().iter().filter(|event| {
+        matches!(
+            event.payload(),
+            EventPayload::AssistantResponse(response) if response.request_id() == request_id
+        )
+    });
+    let response = responses.next().cloned();
+    if responses.next().is_some() {
+        return Err(session_sqlite_err!(
+            InvalidData,
+            "message request has multiple assistant responses",
+        ));
+    }
+    Ok(response)
+}
+
+async fn validate_message_request(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    session: &Session,
+    session_id: SessionId,
+    request_id: RequestId,
+) -> Result<(), Error> {
+    let record = load_idempotency(transaction, session_id, request_id)
+        .await?
+        .ok_or_else(|| session_sqlite_err!(NotFound, "message request does not exist"))?;
+    let event = session
+        .events()
+        .iter()
+        .find(|event| event.sequence() == record.event_sequence)
+        .ok_or_else(|| {
+            session_sqlite_err!(InvalidData, "message request refers to a missing event")
+        })?;
+    if !matches!(event.payload(), EventPayload::Message { .. }) {
+        return Err(session_sqlite_err!(
+            Conflict,
+            "assistant response request does not identify a message",
+        ));
+    }
+    Ok(())
 }
 
 async fn configure_connection(
@@ -611,6 +711,23 @@ impl SessionRepository for SqliteSessionRepository {
         input: EventInput,
     ) -> BoxFuture<'a, Result<AppendResult, Self::Error>> {
         Box::pin(self.append_idempotent_event(session_id, key, input))
+    }
+
+    fn load_assistant_response<'a>(
+        &'a self,
+        session_id: SessionId,
+        request_id: RequestId,
+    ) -> BoxFuture<'a, Result<Option<LogEvent>, Self::Error>> {
+        Box::pin(self.load_assistant_response_event(session_id, request_id))
+    }
+
+    fn append_assistant_response<'a>(
+        &'a self,
+        session_id: SessionId,
+        request_id: RequestId,
+        input: EventInput,
+    ) -> BoxFuture<'a, Result<AppendResult, Self::Error>> {
+        Box::pin(self.append_assistant_response_event(session_id, request_id, input))
     }
 }
 

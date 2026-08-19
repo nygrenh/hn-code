@@ -31,8 +31,8 @@ error_base::define_error!(
     }
 );
 
-pub use event::{EventHash, EventPayload, LogEvent};
-pub use id_base::{EventId, SessionId};
+pub use event::{AssistantResponse, EventHash, EventPayload, LogEvent};
+pub use id_base::{EventId, RequestId, SessionId};
 pub use log::EventLog;
 pub use time_base::Timestamp;
 
@@ -41,6 +41,9 @@ pub const MAX_EVENT_KIND_BYTES: usize = 64;
 
 /// Maximum UTF-8 byte length of a persisted event body.
 pub const MAX_EVENT_BODY_BYTES: usize = 1_048_576;
+
+/// Maximum UTF-8 byte length of durable assistant response content.
+pub const MAX_ASSISTANT_RESPONSE_CONTENT_BYTES: usize = 256 * 1024;
 
 mod event;
 mod log;

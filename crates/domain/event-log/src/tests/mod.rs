@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use id_base::{EventId, Id, SessionId};
+use id_base::{EventId, Id, RequestId, SessionId};
 use time_base::Timestamp;
 
 fn assert_send_sync<T: Send + Sync>() {}
@@ -190,6 +190,7 @@ fn rejects_unknown_payloads_that_alias_reserved_kinds_or_exceed_storage_bounds()
     for event_type in [
         "session_started",
         "message",
+        "assistant_response",
         "checkpoint",
         "session_completed",
     ] {
@@ -224,6 +225,26 @@ fn rejects_unknown_payloads_that_alias_reserved_kinds_or_exceed_storage_bounds()
     .validate()
     .unwrap_err();
     assert_eq!(oversized_body.kind(), ErrorKind::InvalidPayload);
+}
+
+#[test]
+fn assistant_response_is_bounded_correlated_and_storage_round_trips() {
+    let request_id = RequestId::new().unwrap();
+    let response = AssistantResponse::try_new(request_id, "completed").unwrap();
+    assert_eq!(response.request_id(), request_id);
+    assert_eq!(response.content(), "completed");
+    let payload = EventPayload::AssistantResponse(response);
+    let restored = EventPayload::from_storage(payload.kind(), payload.body().to_owned()).unwrap();
+    assert_eq!(restored, payload);
+
+    AssistantResponse::try_new(RequestId::from_uuid(id_base::Id::nil()), "x").unwrap_err();
+    AssistantResponse::try_new(request_id, "").unwrap_err();
+    AssistantResponse::try_new(
+        request_id,
+        "x".repeat(crate::MAX_ASSISTANT_RESPONSE_CONTENT_BYTES + 1),
+    )
+    .unwrap_err();
+    EventPayload::from_storage("assistant_response", "not-correlated".into()).unwrap_err();
 }
 
 #[test]

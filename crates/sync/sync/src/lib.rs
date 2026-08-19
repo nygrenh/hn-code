@@ -421,6 +421,14 @@ fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
         protocol::WireEventPayload::Message { content } => EventPayload::Message {
             content: content.clone(),
         },
+        protocol::WireEventPayload::AssistantResponse {
+            request_id,
+            content,
+        } => EventPayload::AssistantResponse(
+            event_log::AssistantResponse::try_new((*request_id).into(), content.clone()).map_err(
+                |error| sync_err!(InvalidEvent, "assistant response event is invalid", error,),
+            )?,
+        ),
         protocol::WireEventPayload::Checkpoint { label } => EventPayload::Checkpoint {
             label: label.clone(),
         },
@@ -497,6 +505,10 @@ mod tests {
                 EventPayload::SessionStarted => WireEventPayload::SessionStarted,
                 EventPayload::Message { content } => WireEventPayload::Message {
                     content: content.clone(),
+                },
+                EventPayload::AssistantResponse(response) => WireEventPayload::AssistantResponse {
+                    request_id: response.request_id().into(),
+                    content: response.content().to_owned(),
                 },
                 EventPayload::Checkpoint { label } => WireEventPayload::Checkpoint {
                     label: label.clone(),

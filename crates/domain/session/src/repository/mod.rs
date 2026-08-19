@@ -334,4 +334,38 @@ pub trait SessionRepository: Send + Sync {
         key: IdempotencyKey,
         input: EventInput,
     ) -> BoxFuture<'a, Result<AppendResult, Self::Error>>;
+
+    /// Loads a durable assistant response correlated to a message request.
+    ///
+    /// Implementations return `None` only when the session and originating
+    /// request are valid but no assistant response has committed. A missing
+    /// session, missing request, request belonging to a non-message command,
+    /// duplicate response, or malformed correlation is a semantic error.
+    ///
+    /// This read is ordered and side-effect free. The caller owns the deadline;
+    /// cancellation leaves storage unchanged and all transaction resources are
+    /// released without detached cleanup.
+    fn load_assistant_response<'a>(
+        &'a self,
+        session_id: SessionId,
+        request_id: RequestId,
+    ) -> BoxFuture<'a, Result<Option<LogEvent>, Self::Error>>;
+
+    /// Atomically appends or replays one assistant response for a message request.
+    ///
+    /// The input must contain an assistant-response payload correlated to
+    /// `request_id`. Implementations verify that the request durably identifies
+    /// a message event, serialize concurrent callers, and return the first
+    /// committed response on replay without appending another event.
+    ///
+    /// The caller owns the deadline. Cancellation before commit leaves the
+    /// prior prefix unchanged; cancellation racing with commit makes the result
+    /// uncertain and callers recover with [`Self::load_assistant_response`]. No
+    /// blocking or detached cleanup is permitted.
+    fn append_assistant_response<'a>(
+        &'a self,
+        session_id: SessionId,
+        request_id: RequestId,
+        input: EventInput,
+    ) -> BoxFuture<'a, Result<AppendResult, Self::Error>>;
 }

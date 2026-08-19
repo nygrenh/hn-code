@@ -6,7 +6,7 @@
 //! newtypes; protocol/storage adapters perform explicit raw conversions.
 #![forbid(unsafe_code)]
 
-use event_log::EventPayload;
+use event_log::{AssistantResponse, EventPayload};
 use id_base::{ProjectId, RequestId};
 use session::{
     CommandIdentity, CreateResult, EventInput, IdempotencyKey, Session, SessionEventPage,
@@ -306,6 +306,78 @@ where
             .map_err(invalid_request)?,
         )
         .await
+    }
+
+    /// Loads a previously committed assistant response for a message request.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error when the session or message
+    /// request is absent, the correlation is invalid, stored data is malformed,
+    /// or an operational read fails. A successful `None` means the user event
+    /// exists but its assistant response has not committed.
+    ///
+    /// The caller owns the deadline. This read-only operation observes
+    /// cancellation at repository await points, preserves event ordering, does
+    /// not block, and retains no cleanup task after completion or cancellation.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for missing or malformed state, repository
+    /// failure, deadline expiry, or cancellation.
+    pub async fn assistant_response(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+    ) -> Result<Option<event_log::LogEvent>, Error> {
+        self.repository
+            .load_assistant_response(session_id, request_id)
+            .await
+            .map_err(repository_error)
+    }
+
+    /// Atomically appends or replays a durable assistant response.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-request error for an invalid response payload or a
+    /// source-preserving repository error for absent/mismatched correlation,
+    /// malformed state, conflict, or persistence failure.
+    ///
+    /// The caller owns the deadline. The repository verifies the originating
+    /// message and serializes concurrent appends. Cancellation before commit
+    /// leaves the prior prefix unchanged; cancellation racing with commit makes
+    /// the result uncertain and callers recover with [`Self::assistant_response`].
+    /// This method performs no blocking work and creates no detached task.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid model content, correlation errors,
+    /// repository failure, deadline expiry, or cancellation.
+    pub async fn append_assistant_response(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+        occurred_at: Timestamp,
+        content: impl Into<String>,
+    ) -> Result<CommandOutcome, Error> {
+        let response = AssistantResponse::try_new(request_id, content).map_err(|error| {
+            master_services_err!(InvalidRequest, "assistant response is invalid", error,)
+        })?;
+        let result = self
+            .repository
+            .append_assistant_response(
+                session_id,
+                request_id,
+                EventInput::new(occurred_at, EventPayload::AssistantResponse(response))
+                    .map_err(invalid_request)?,
+            )
+            .await
+            .map_err(repository_error)?;
+        Ok(CommandOutcome::new(
+            result.event().clone(),
+            result.replayed(),
+        ))
     }
 
     /// Appends a checkpoint and returns the new projection.
@@ -810,6 +882,82 @@ mod tests {
                     (session_id, key.request_id()),
                     (key.command_identity(), event.sequence()),
                 );
+                Ok(session::AppendResult::new(session.clone(), event, false))
+            })
+        }
+
+        fn load_assistant_response<'a>(
+            &'a self,
+            session_id: SessionId,
+            request_id: RequestId,
+        ) -> BoxFuture<'a, Result<Option<event_log::LogEvent>, Self::Error>> {
+            Box::pin(async move {
+                let stored = self.session.lock().unwrap();
+                let session = stored.as_ref().ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::NotFound, "session missing")
+                })?;
+                if !self
+                    .idempotency
+                    .lock()
+                    .unwrap()
+                    .contains_key(&(session_id, request_id))
+                {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "message request missing",
+                    ));
+                }
+                Ok(session
+                    .events()
+                    .iter()
+                    .find(|event| {
+                        matches!(
+                            event.payload(),
+                            EventPayload::AssistantResponse(response)
+                                if response.request_id() == request_id
+                        )
+                    })
+                    .cloned())
+            })
+        }
+
+        fn append_assistant_response<'a>(
+            &'a self,
+            session_id: SessionId,
+            request_id: RequestId,
+            input: EventInput,
+        ) -> BoxFuture<'a, Result<session::AppendResult, Self::Error>> {
+            Box::pin(async move {
+                let mut stored = self.session.lock().unwrap();
+                let session = stored.as_mut().ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::NotFound, "session missing")
+                })?;
+                if !self
+                    .idempotency
+                    .lock()
+                    .unwrap()
+                    .contains_key(&(session_id, request_id))
+                {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "message request missing",
+                    ));
+                }
+                if let Some(event) = session
+                    .events()
+                    .iter()
+                    .find(|event| {
+                        matches!(
+                            event.payload(),
+                            EventPayload::AssistantResponse(response)
+                                if response.request_id() == request_id
+                        )
+                    })
+                    .cloned()
+                {
+                    return Ok(session::AppendResult::new(session.clone(), event, true));
+                }
+                let event = session.append(input).map_err(std::io::Error::other)?;
                 Ok(session::AppendResult::new(session.clone(), event, false))
             })
         }
