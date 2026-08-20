@@ -80,7 +80,11 @@ client_chat() {
 	export TAU_LOG_FILE="${state_dir}/logs/chat.log"
 	ensure_session_id
 	printf 'TAU_SESSION_ID=%s\n' "${TAU_SESSION_ID}"
-	exec watchexec "${watch_arguments[@]}" -- cargo run --quiet -p tau-cli -- chat
+	# --no-process-group: watchexec otherwise runs the command in its own
+	# process group, which is never made the terminal's foreground group.
+	# The REPL's stdin reads then raise SIGTTIN and the process silently
+	# stops (visible as state "T" in ps) the moment it waits for input.
+	exec watchexec --no-process-group "${watch_arguments[@]}" -- cargo run --quiet -p tau-cli -- chat
 }
 
 client_pane() {
