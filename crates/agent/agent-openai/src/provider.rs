@@ -96,12 +96,21 @@ impl OpenAiProvider {
             "{}/v1/chat/completions",
             self.config.base_url().trim_end_matches('/')
         );
-        let body = RequestBody {
-            model: self.config.model(),
-            messages: [Message {
+        let messages = request
+            .history()
+            .iter()
+            .map(|turn| Message {
+                role: role_str(turn.role()),
+                content: turn.content(),
+            })
+            .chain(std::iter::once(Message {
                 role: "user",
                 content: request.content(),
-            }],
+            }))
+            .collect();
+        let body = RequestBody {
+            model: self.config.model(),
+            messages,
         };
         let response = self
             .client
@@ -161,6 +170,13 @@ async fn collect_bounded(response: reqwest::Response) -> Result<Vec<u8>, error_b
     Ok(bytes)
 }
 
+const fn role_str(role: ChatRole) -> &'static str {
+    match role {
+        ChatRole::User => "user",
+        ChatRole::Assistant => "assistant",
+    }
+}
+
 fn map_request_error(error: reqwest::Error) -> Error {
     if error.is_timeout() {
         agent_openai_err!(Timeout, "provider request failed", error)
@@ -213,7 +229,7 @@ impl StdError for ResponseTooLarge {}
 #[derive(serde::Serialize)]
 struct RequestBody<'a> {
     model: &'a str,
-    messages: [Message<'a>; 1],
+    messages: Vec<Message<'a>>,
 }
 
 #[derive(serde::Serialize)]

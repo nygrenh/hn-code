@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use agent::{ChatRequest, ModelProvider};
+use agent::{ChatRequest, ChatRole, ChatTurn, ModelProvider};
 use agent_openai::{OpenAiConfig, model_provider};
 use blobs::{Blob, BlobStore};
 use blobs_fs::FileBlobStore;
@@ -66,6 +66,7 @@ const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MODEL_TIMEOUT: Duration = Duration::from_secs(30);
 const RESUME_PAGE_EVENTS: usize = 32;
+const HISTORY_WINDOW_EVENTS: usize = 40;
 const DEFAULT_FILE_KEY_STORE_PATH: &str = ".tau/keys";
 const KEY_STORE_BACKEND_ENV: &str = "TAU_KEY_STORE_BACKEND";
 const KEY_STORE_PATH_ENV: &str = "TAU_KEY_STORE";
@@ -1535,9 +1536,14 @@ where
                     content_length = content.len(),
                     "master received a chat message"
                 );
-                let request =
-                    ChatRequest::try_new(RequestId::from_uuid(request_id), content.clone())
-                        .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
+                // Validate before committing anything durable: invalid input
+                // must never produce a committed message event.
+                ChatRequest::try_new(
+                    RequestId::from_uuid(request_id),
+                    Vec::new(),
+                    content.clone(),
+                )
+                .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
                 // Serialize chat retries within this endpoint. Durable storage
                 // remains the cross-restart authority; this lock prevents live
                 // duplicate callers from invoking the provider concurrently.
@@ -1580,6 +1586,42 @@ where
                     );
                     event
                 } else {
+                    let message_sequence = outcome.event().sequence();
+                    let history_start = message_sequence
+                        .saturating_sub(HISTORY_WINDOW_EVENTS as u64)
+                        .max(1);
+                    let history = if history_start < message_sequence {
+                        let page = self
+                            .service
+                            .event_page(
+                                SessionId::from_uuid(session_id),
+                                history_start,
+                                (message_sequence - history_start) as usize,
+                            )
+                            .await
+                            .map_err(|error| {
+                                master_err!(Service, "master could not load chat history", error,)
+                            })?;
+                        page.events()
+                            .iter()
+                            .filter_map(|event| match event.payload() {
+                                event_log::EventPayload::Message { content } => {
+                                    ChatTurn::try_new(ChatRole::User, content.clone()).ok()
+                                }
+                                event_log::EventPayload::AssistantResponse(response) => {
+                                    ChatTurn::try_new(ChatRole::Assistant, response.content()).ok()
+                                }
+                                _ => None,
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let request =
+                        ChatRequest::try_new(semantic_request_id, history, content.clone())
+                            .map_err(|error| {
+                                master_err!(Model, "model request is invalid", error,)
+                            })?;
                     info!(
                         request_id = %semantic_request_id,
                         session_id = %session_id,
@@ -2910,9 +2952,12 @@ mod tests {
         }
     }
 
+    type RecordedHistory = Vec<(ChatRole, String)>;
+    type RecordedCall = (RequestId, String, RecordedHistory);
+
     #[derive(Clone)]
     struct RecordingProvider {
-        calls: Arc<Mutex<Vec<(RequestId, String)>>>,
+        calls: Arc<Mutex<Vec<RecordedCall>>>,
         result: ProviderResult,
     }
 
@@ -3209,7 +3254,15 @@ mod tests {
             self.calls
                 .lock()
                 .expect("recording provider lock is not poisoned")
-                .push((request.request_id(), request.content().to_owned()));
+                .push((
+                    request.request_id(),
+                    request.content().to_owned(),
+                    request
+                        .history()
+                        .iter()
+                        .map(|turn| (turn.role(), turn.content().to_owned()))
+                        .collect(),
+                ));
             let result = self.result.clone();
             Box::pin(async move {
                 match result {
@@ -3811,11 +3864,102 @@ mod tests {
         ));
         assert_eq!(
             calls.lock().unwrap().as_slice(),
-            &[(request_id, String::from("hello"))]
+            &[(request_id, String::from("hello"), Vec::new())]
         );
 
         transport.close_until(deadline).await.unwrap();
         join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn later_turns_receive_prior_turns_as_ordered_history() {
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let provider = RecordingProvider {
+            calls: Arc::clone(&calls),
+            result: ProviderResult::Success("reply".to_owned()),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let peer = test_peer_identity();
+
+        for content in ["first", "second", "third"] {
+            endpoint
+                .handle_command(
+                    Command::AppendMessage {
+                        request_id: RequestId::new().unwrap().into_uuid(),
+                        session_id: session_id.into_uuid(),
+                        content: content.to_owned(),
+                    },
+                    &peer,
+                )
+                .await
+                .unwrap();
+        }
+
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        let [first_call, second_call, third_call] = calls.as_slice() else {
+            panic!("expected exactly three recorded calls");
+        };
+        assert_eq!(first_call.2, Vec::new());
+        assert_eq!(
+            second_call.2,
+            vec![
+                (ChatRole::User, "first".to_owned()),
+                (ChatRole::Assistant, "reply".to_owned())
+            ]
+        );
+        assert_eq!(
+            third_call.2,
+            vec![
+                (ChatRole::User, "first".to_owned()),
+                (ChatRole::Assistant, "reply".to_owned()),
+                (ChatRole::User, "second".to_owned()),
+                (ChatRole::Assistant, "reply".to_owned()),
+            ]
+        );
+    }
+
+    #[::tokio::test]
+    async fn history_is_bounded_to_the_recent_event_window() {
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let provider = RecordingProvider {
+            calls: Arc::clone(&calls),
+            result: ProviderResult::Success("reply".to_owned()),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let peer = test_peer_identity();
+
+        for round in 0..25 {
+            endpoint
+                .handle_command(
+                    Command::AppendMessage {
+                        request_id: RequestId::new().unwrap().into_uuid(),
+                        session_id: session_id.into_uuid(),
+                        content: format!("turn {round}"),
+                    },
+                    &peer,
+                )
+                .await
+                .unwrap();
+        }
+
+        let calls = calls.lock().unwrap();
+        let last_history = &calls.last().unwrap().2;
+        assert!(last_history.len() <= HISTORY_WINDOW_EVENTS);
+        assert!(!last_history.contains(&(ChatRole::User, "turn 0".to_owned())));
+        assert!(last_history.contains(&(ChatRole::User, "turn 23".to_owned())));
     }
 
     #[::tokio::test]
@@ -3898,7 +4042,7 @@ mod tests {
         assert_eq!(response.content, "stage 5 model response");
         assert_eq!(
             calls.lock().unwrap().as_slice(),
-            &[(request_id, content.to_owned())]
+            &[(request_id, content.to_owned(), Vec::new())]
         );
 
         let server_events = verification_service.events(session_id).await.unwrap();

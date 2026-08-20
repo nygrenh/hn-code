@@ -4,33 +4,88 @@ use std::fmt;
 
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
+const MAX_HISTORY_TURNS: usize = 40;
+const MAX_HISTORY_BYTES: usize = 192 * 1024;
 
-/// A validated request sent to a model provider.
-#[derive(Clone, Eq, PartialEq)]
-pub struct ChatRequest {
-    request_id: RequestId,
+/// Who spoke a prior turn in a chat history.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChatRole {
+    User,
+    Assistant,
+}
+
+/// One validated prior turn of conversation history.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChatTurn {
+    role: ChatRole,
     content: String,
 }
 
-impl ChatRequest {
-    /// Creates a request with validated text and a local correlation id.
+impl ChatTurn {
+    /// Creates a turn with validated text.
     ///
     /// # Errors
     ///
     /// Returns [`ErrorKind::InvalidRequest`] when `content` is empty or
     /// exceeds 64 KiB in UTF-8 bytes. Whitespace-only content is accepted.
-    /// This constructor has no side effects and leaves no partially-created
-    /// request on error.
     ///
     /// # Panics
     ///
     /// This constructor does not panic for any UTF-8 string input.
-    pub fn try_new(request_id: RequestId, content: impl Into<String>) -> Result<Self, Error> {
+    pub fn try_new(role: ChatRole, content: impl Into<String>) -> Result<Self, Error> {
         let content = content.into();
         validate_request_content(&content)?;
 
+        Ok(Self { role, content })
+    }
+
+    /// Returns who spoke this turn.
+    pub const fn role(&self) -> ChatRole {
+        self.role
+    }
+
+    /// Borrows this turn's validated text.
+    pub fn content(&self) -> &str {
+        &self.content
+    }
+}
+
+/// A validated request sent to a model provider.
+#[derive(Clone, Eq, PartialEq)]
+pub struct ChatRequest {
+    request_id: RequestId,
+    history: Vec<ChatTurn>,
+    content: String,
+}
+
+impl ChatRequest {
+    /// Creates a request with validated text, prior history, and a local
+    /// correlation id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidRequest`] when `content` is empty or
+    /// exceeds 64 KiB in UTF-8 bytes, when `history` has more than
+    /// [`MAX_HISTORY_TURNS`] turns, or when the summed byte length of
+    /// `history` turns exceeds [`MAX_HISTORY_BYTES`]. Whitespace-only
+    /// content is accepted. This constructor has no side effects and leaves
+    /// no partially-created request on error.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for any UTF-8 string input.
+    pub fn try_new(
+        request_id: RequestId,
+        history: Vec<ChatTurn>,
+        content: impl Into<String>,
+    ) -> Result<Self, Error> {
+        let content = content.into();
+        validate_request_content(&content)?;
+        validate_history(&history)?;
+
         Ok(Self {
             request_id,
+            history,
             content,
         })
     }
@@ -38,6 +93,11 @@ impl ChatRequest {
     /// Returns the local correlation id.
     pub const fn request_id(&self) -> RequestId {
         self.request_id
+    }
+
+    /// Borrows the validated prior turns, oldest first.
+    pub fn history(&self) -> &[ChatTurn] {
+        &self.history
     }
 
     /// Borrows the validated request text.
@@ -56,6 +116,15 @@ impl fmt::Debug for ChatRequest {
         formatter
             .debug_struct("ChatRequest")
             .field("request_id", &self.request_id)
+            .field("history_turns", &self.history.len())
+            .field(
+                "history_bytes",
+                &self
+                    .history
+                    .iter()
+                    .map(|turn| turn.content.len())
+                    .sum::<usize>(),
+            )
             .field("content_bytes", &self.content.len())
             .finish()
     }
@@ -137,6 +206,17 @@ pub trait ModelProvider: Send + Sync {
         &'a self,
         request: ChatRequest,
     ) -> base::BoxFuture<'a, Result<ChatResponse, Error>>;
+}
+
+fn validate_history(history: &[ChatTurn]) -> Result<(), Error> {
+    if history.len() > MAX_HISTORY_TURNS {
+        return Err(agent_err!(InvalidRequest, "history has too many turns"));
+    }
+    let total_bytes: usize = history.iter().map(|turn| turn.content.len()).sum();
+    if total_bytes > MAX_HISTORY_BYTES {
+        return Err(agent_err!(InvalidRequest, "history is too large"));
+    }
+    Ok(())
 }
 
 fn validate_request_content(content: &str) -> Result<(), Error> {
