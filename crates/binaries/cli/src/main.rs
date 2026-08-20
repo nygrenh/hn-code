@@ -1025,6 +1025,50 @@ struct ChatReconnectConfig<'a> {
     expected_master_key: &'a [u8],
 }
 
+/// The live connection and replica state a chat command acts on.
+///
+/// Bundled so the growing set of chat commands (plain messages, `/status`,
+/// `/checkpoint`, ...) stay under clippy's argument-count limit instead of
+/// each threading client/transport/channel/codec/pending-store separately.
+struct ChatSession<'a, S> {
+    client: &'a mut Client<S>,
+    transport: &'a mut ClientTransport,
+    channel: &'a mut SecureChannel,
+    codec: &'a JsonCodec,
+    pending_store: &'a PendingStore,
+    session_id: SessionId,
+}
+
+type ChatLines = tokio::io::Lines<tokio::io::BufReader<tokio::io::Stdin>>;
+
+/// One line of chat input's effect on the prompt loop.
+enum LoopSignal {
+    Continue,
+    Exit,
+}
+
+/// `(name, args hint, one-line description)` for every `/`-prefixed chat
+/// command; backs `/help` and documents `process_chat_line`'s dispatch.
+const CHAT_COMMANDS: &[(&str, &str, &str)] = &[
+    ("help", "", "list available commands"),
+    ("exit", "", "leave the chat session (alias: /quit)"),
+    ("clear", "", "clear the terminal screen"),
+    ("status", "", "show local session status"),
+    ("resume", "", "force a resync with the master now"),
+    ("checkpoint", "<label>", "create a labeled checkpoint"),
+    (
+        "complete",
+        "confirm",
+        "complete the session; irreversible, requires confirm",
+    ),
+    ("reconnect", "", "force a fresh reconnect to the master"),
+    (
+        "exec",
+        "<workspace> <revision> <program> [args...]",
+        "run a command in an isolated worktree",
+    ),
+];
+
 async fn run_interactive_chat<S>(
     client: &mut Client<S>,
     transport: &mut ClientTransport,
@@ -1042,7 +1086,7 @@ where
 
     info!(session_id = %session_id, "chat session ready");
     println!(
-        "connected to session {}; type a message and press enter, /exit to quit",
+        "connected to session {}; type a message and press enter, /help for commands",
         session_id.into_uuid()
     );
 
@@ -1064,7 +1108,15 @@ where
         );
     }
 
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut ctx = ChatSession {
+        client,
+        transport,
+        channel,
+        codec,
+        pending_store,
+        session_id,
+    };
+    let mut lines: ChatLines = BufReader::new(tokio::io::stdin()).lines();
     loop {
         print!("> ");
         std::io::stdout()
@@ -1081,36 +1133,16 @@ where
         if content.is_empty() {
             continue;
         }
-        if content == "/exit" || content == "/quit" {
-            break;
-        }
 
-        match run_chat_turn(
-            client,
-            transport,
-            channel,
-            codec,
-            pending_store,
-            session_id,
-            content,
-        )
-        .await
-        {
-            Ok(response) => println!("{response}"),
+        match process_chat_line(&mut ctx, &mut lines, reconnect_config, content).await {
+            Ok(LoopSignal::Continue) => {}
+            Ok(LoopSignal::Exit) => break,
             Err(error) => {
-                println!("[message not confirmed: {}]", error.message());
+                println!("[not confirmed: {}]", error.message());
                 if matches!(
                     error.kind(),
                     ErrorKind::Transport | ErrorKind::SecureChannel
-                ) && !reconnect_chat_session(
-                    &mut lines,
-                    client,
-                    transport,
-                    channel,
-                    codec,
-                    reconnect_config,
-                )
-                .await?
+                ) && !reconnect_chat_session(&mut lines, &mut ctx, reconnect_config).await?
                 {
                     break;
                 }
@@ -1120,32 +1152,342 @@ where
     Ok(())
 }
 
-/// Runs one send/receive/apply/resync round trip for a single chat message.
-///
-/// Any failure here is released back to the caller with the local pending
-/// record already cleared (best effort) — the caller decides whether to
-/// warn-and-continue or reconnect, but never needs to worry about this
-/// turn's identity blocking a later, different message.
-async fn run_chat_turn<S>(
-    client: &mut Client<S>,
-    transport: &mut ClientTransport,
-    channel: &mut SecureChannel,
-    codec: &JsonCodec,
-    pending_store: &PendingStore,
-    session_id: SessionId,
+/// Splits a slash command's text (without the leading `/`) into its name and
+/// trimmed remainder, e.g. `"checkpoint ready"` -> `("checkpoint", "ready")`.
+fn split_slash_command(command_line: &str) -> (&str, &str) {
+    let (name, rest) = command_line
+        .split_once(char::is_whitespace)
+        .unwrap_or((command_line, ""));
+    (name, rest.trim())
+}
+
+/// Dispatches one line of chat input: a `/`-prefixed command, or a plain
+/// message. Slash commands that fail return `Err` the same way a failed
+/// message turn does, so the caller's single reconnect-on-transport-error
+/// path in `run_interactive_chat` covers both.
+async fn process_chat_line<S>(
+    ctx: &mut ChatSession<'_, S>,
+    lines: &mut ChatLines,
+    reconnect_config: &ChatReconnectConfig<'_>,
     content: &str,
-) -> Result<String, Error>
+) -> Result<LoopSignal, Error>
 where
     S: client_core::re_exports::ReplicaStore,
 {
-    let identity =
-        command_identity(client.append_message_command(RequestId::from_uuid(Id::nil()), content))?;
-    debug!("acquiring a durable request id for the message");
+    let Some(command_line) = content.strip_prefix('/') else {
+        let response = run_chat_turn(ctx, content).await?;
+        println!("{response}");
+        return Ok(LoopSignal::Continue);
+    };
+    let (name, rest) = split_slash_command(command_line);
+    match name {
+        "exit" | "quit" => Ok(LoopSignal::Exit),
+        "help" => {
+            chat_help();
+            Ok(LoopSignal::Continue)
+        }
+        "clear" => {
+            chat_clear()?;
+            Ok(LoopSignal::Continue)
+        }
+        "status" => {
+            chat_status(ctx, reconnect_config.master_url);
+            Ok(LoopSignal::Continue)
+        }
+        "resume" => {
+            chat_resume(ctx).await?;
+            Ok(LoopSignal::Continue)
+        }
+        "checkpoint" => {
+            chat_checkpoint(ctx, rest).await?;
+            Ok(LoopSignal::Continue)
+        }
+        "complete" => {
+            chat_complete(ctx, rest == "confirm").await?;
+            Ok(LoopSignal::Continue)
+        }
+        "reconnect" => {
+            if reconnect_chat_session(lines, ctx, reconnect_config).await? {
+                Ok(LoopSignal::Continue)
+            } else {
+                Ok(LoopSignal::Exit)
+            }
+        }
+        "exec" => {
+            chat_exec(ctx, rest).await?;
+            Ok(LoopSignal::Continue)
+        }
+        other => {
+            println!("[unknown command /{other}; try /help]");
+            Ok(LoopSignal::Continue)
+        }
+    }
+}
+
+fn chat_help() {
+    println!("available commands:");
+    for (name, args, description) in CHAT_COMMANDS {
+        if args.is_empty() {
+            println!("  /{name} — {description}");
+        } else {
+            println!("  /{name} {args} — {description}");
+        }
+    }
+}
+
+fn chat_clear() -> Result<(), Error> {
+    use std::io::Write;
+    print!("\x1b[2J\x1b[H");
+    std::io::stdout()
+        .flush()
+        .map_err(|error| cli_err!(Output, "failed to clear the terminal", error,))
+}
+
+fn chat_status<S>(ctx: &ChatSession<'_, S>, master_url: &str)
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let snapshot = ctx.client.snapshot();
+    println!("[session {}]", snapshot.session_id().into_uuid());
+    println!("  status: {:?}", snapshot.status());
+    println!("  master: {master_url}");
+    println!(
+        "  events: {} (last sequence {})",
+        snapshot.event_count(),
+        snapshot.last_sequence()
+    );
+    println!(
+        "  messages: {}  assistant responses: {}  checkpoints: {}",
+        snapshot.messages().len(),
+        snapshot.assistant_responses().len(),
+        snapshot.checkpoints().len()
+    );
+}
+
+async fn chat_resume<S>(ctx: &mut ChatSession<'_, S>) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let mut resume_exchange = TransportResumeExchange {
+        transport: ctx.transport,
+        channel: ctx.channel,
+        codec: ctx.codec,
+        deadline: operation_deadline(),
+    };
+    debug!("synchronizing local replica on demand");
+    resume_until_complete(ctx.client, &mut resume_exchange).await?;
+    println!(
+        "[synchronized: {} events]",
+        ctx.client.snapshot().event_count()
+    );
+    Ok(())
+}
+
+async fn chat_checkpoint<S>(ctx: &mut ChatSession<'_, S>, label: &str) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    if label.is_empty() {
+        println!("[usage: /checkpoint <label>]");
+        return Ok(());
+    }
+    let identity = command_identity(
+        ctx.client
+            .create_checkpoint_command(RequestId::from_uuid(Id::nil()), label),
+    )?;
+    run_pending_command(ctx.pending_store, identity, |request_id| {
+        chat_checkpoint_after_acquire(ctx, request_id, label)
+    })
+    .await?;
+    println!("[checkpoint '{label}' created]");
+    Ok(())
+}
+
+async fn chat_checkpoint_after_acquire<S>(
+    ctx: &mut ChatSession<'_, S>,
+    request_id: RequestId,
+    label: &str,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let command = ctx
+        .client
+        .create_checkpoint_command(request_id, label.to_owned());
+    send_frame(ctx.transport, ctx.channel, ctx.codec, &command).await?;
+    let response = correlated_command_event(
+        receive_frame(ctx.transport, ctx.channel, ctx.codec).await?,
+        request_id,
+    )?;
+    ctx.client
+        .apply_command_event(request_id, response)
+        .await
+        .map_err(|error| cli_err!(Protocol, "checkpoint response is invalid", error,))?;
+    Ok(())
+}
+
+async fn chat_complete<S>(ctx: &mut ChatSession<'_, S>, confirmed: bool) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    if !confirmed {
+        println!("[completing the session ends it; run /complete confirm to proceed]");
+        return Ok(());
+    }
+    let identity = command_identity(
+        ctx.client
+            .complete_session_command(RequestId::from_uuid(Id::nil())),
+    )?;
+    run_pending_command(ctx.pending_store, identity, |request_id| {
+        chat_complete_after_acquire(ctx, request_id)
+    })
+    .await?;
+    println!("[session completed]");
+    Ok(())
+}
+
+async fn chat_complete_after_acquire<S>(
+    ctx: &mut ChatSession<'_, S>,
+    request_id: RequestId,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let command = ctx.client.complete_session_command(request_id);
+    send_frame(ctx.transport, ctx.channel, ctx.codec, &command).await?;
+    let response = correlated_command_event(
+        receive_frame(ctx.transport, ctx.channel, ctx.codec).await?,
+        request_id,
+    )?;
+    ctx.client
+        .apply_command_event(request_id, response)
+        .await
+        .map_err(|error| cli_err!(Protocol, "complete-session response is invalid", error,))?;
+    Ok(())
+}
+
+/// Default `Execute` parameters chat's `/exec` can't override (matching the
+/// one-shot `tau execute` CLI's own defaults). Use `tau execute` directly for
+/// a custom directory, environment, timeout, or output limit.
+const CHAT_EXEC_TIMEOUT_MS: u64 = 30_000;
+const CHAT_EXEC_OUTPUT_LIMIT: usize = 262_144;
+
+/// Splits `/exec`'s argument text into `(workspace, revision, program,
+/// arguments)`. Returns `None` when fewer than the three required tokens are
+/// present; extracted as a pure function so this parsing is unit-testable
+/// without a live `ChatSession`.
+fn parse_exec_tokens(rest: &str) -> Option<(String, String, String, Vec<String>)> {
+    let mut tokens = rest.split_whitespace();
+    let workspace = tokens.next()?.to_owned();
+    let revision = tokens.next()?.to_owned();
+    let program = tokens.next()?.to_owned();
+    let arguments = tokens.map(str::to_owned).collect();
+    Some((workspace, revision, program, arguments))
+}
+
+async fn chat_exec<S>(ctx: &mut ChatSession<'_, S>, rest: &str) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let Some((workspace, revision, program, arguments)) = parse_exec_tokens(rest) else {
+        println!("[usage: /exec <workspace> <revision> <program> [args...]]");
+        return Ok(());
+    };
+
+    let template = protocol::Command::Execute {
+        request_id: Id::nil(),
+        session_id: ctx.session_id.into_uuid(),
+        workspace: workspace.clone(),
+        revision: revision.clone(),
+        program: program.clone(),
+        arguments: arguments.clone(),
+        directory: None,
+        environment: BTreeMap::new(),
+        timeout_ms: CHAT_EXEC_TIMEOUT_MS,
+        output_limit: CHAT_EXEC_OUTPUT_LIMIT,
+    };
+    let identity = template.identity();
+    let response = run_pending_command(ctx.pending_store, identity, |request_id| {
+        chat_exec_after_acquire(ctx, request_id, workspace, revision, program, arguments)
+    })
+    .await?;
+
+    let digest = |value: Option<[u8; 32]>| {
+        value.map(|bytes| {
+            bytes
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        })
+    };
+    println!(
+        "[executed: {:?}; stdout={} (truncated: {}); stderr={} (truncated: {})]",
+        response.outcome,
+        digest(response.stdout_artifact).unwrap_or_else(|| "-".to_owned()),
+        response.stdout_truncated,
+        digest(response.stderr_artifact).unwrap_or_else(|| "-".to_owned()),
+        response.stderr_truncated,
+    );
+    Ok(())
+}
+
+async fn chat_exec_after_acquire<S>(
+    ctx: &mut ChatSession<'_, S>,
+    request_id: RequestId,
+    workspace: String,
+    revision: String,
+    program: String,
+    arguments: Vec<String>,
+) -> Result<protocol::ExecutionResponse, Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let frame = protocol::Frame::new(Message::Command(protocol::Command::Execute {
+        request_id: request_id.into_uuid(),
+        session_id: ctx.session_id.into_uuid(),
+        workspace,
+        revision,
+        program,
+        arguments,
+        directory: None,
+        environment: BTreeMap::new(),
+        timeout_ms: CHAT_EXEC_TIMEOUT_MS,
+        output_limit: CHAT_EXEC_OUTPUT_LIMIT,
+    }));
+    send_frame(ctx.transport, ctx.channel, ctx.codec, &frame).await?;
+    let response = correlated_execution_response(
+        receive_frame(ctx.transport, ctx.channel, ctx.codec).await?,
+        request_id,
+        ctx.session_id,
+    )?;
+    ctx.client
+        .apply_command_event(
+            request_id,
+            protocol::CommandEventResponse {
+                request_id: response.request_id,
+                session_id: response.session_id,
+                event: response.event.clone(),
+            },
+        )
+        .await
+        .map_err(|error| cli_err!(Protocol, "execution response event is invalid", error,))?;
+    Ok(response)
+}
+
+/// Runs `acquire → work → clear`, clearing the local pending record on
+/// either outcome (best effort on failure) so this command's identity can
+/// never block a later, different command.
+async fn run_pending_command<F, Fut, T>(
+    pending_store: &PendingStore,
+    identity: CommandIdentity,
+    work: F,
+) -> Result<T, Error>
+where
+    F: FnOnce(RequestId) -> Fut,
+    Fut: Future<Output = Result<T, Error>>,
+{
     let request_id = pending_store.acquire(identity, None).await?;
-    let result = run_chat_turn_after_acquire(
-        client, transport, channel, codec, request_id, content, session_id,
-    )
-    .await;
+    let result = work(request_id).await;
     if result.is_err() {
         let _clear_result = pending_store.clear(request_id, identity).await;
     } else {
@@ -1154,34 +1496,53 @@ where
     result
 }
 
+/// Runs one send/receive/apply/resync round trip for a single chat message.
+///
+/// Any failure here is released back to the caller with the local pending
+/// record already cleared (best effort) — the caller decides whether to
+/// warn-and-continue or reconnect, but never needs to worry about this
+/// turn's identity blocking a later, different message.
+async fn run_chat_turn<S>(ctx: &mut ChatSession<'_, S>, content: &str) -> Result<String, Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let identity = command_identity(
+        ctx.client
+            .append_message_command(RequestId::from_uuid(Id::nil()), content),
+    )?;
+    debug!("acquiring a durable request id for the message");
+    run_pending_command(ctx.pending_store, identity, |request_id| {
+        run_chat_turn_after_acquire(ctx, request_id, content)
+    })
+    .await
+}
+
 async fn run_chat_turn_after_acquire<S>(
-    client: &mut Client<S>,
-    transport: &mut ClientTransport,
-    channel: &mut SecureChannel,
-    codec: &JsonCodec,
+    ctx: &mut ChatSession<'_, S>,
     request_id: RequestId,
     content: &str,
-    session_id: SessionId,
 ) -> Result<String, Error>
 where
     S: client_core::re_exports::ReplicaStore,
 {
     info!(request_id = %request_id, "sending chat message");
-    let command = client.append_message_command(request_id, content.to_owned());
-    send_frame(transport, channel, codec, &command).await?;
+    let command = ctx
+        .client
+        .append_message_command(request_id, content.to_owned());
+    send_frame(ctx.transport, ctx.channel, ctx.codec, &command).await?;
     info!(
         request_id = %request_id,
         timeout_secs = IO_TIMEOUT.as_secs(),
         "waiting for master's reply"
     );
     let started = Instant::now();
-    let frame = receive_frame(transport, channel, codec).await?;
+    let frame = receive_frame(ctx.transport, ctx.channel, ctx.codec).await?;
     info!(
         request_id = %request_id,
         elapsed_ms = started.elapsed().as_millis(),
         "reply received"
     );
-    let response = handle_chat_response(client, frame, request_id, session_id).await?;
+    let response = handle_chat_response(ctx.client, frame, request_id, ctx.session_id).await?;
 
     // The master commits the assistant-response event right after the
     // user's message event, but only the user event rides back on the
@@ -1191,13 +1552,13 @@ where
     // `client.apply_received_event`, failing with "master sent an
     // invalid committed event".
     let mut resume_exchange = TransportResumeExchange {
-        transport,
-        channel,
-        codec,
+        transport: ctx.transport,
+        channel: ctx.channel,
+        codec: ctx.codec,
         deadline: operation_deadline(),
     };
     debug!("synchronizing local replica after chat response");
-    resume_until_complete(client, &mut resume_exchange).await?;
+    resume_until_complete(ctx.client, &mut resume_exchange).await?;
 
     Ok(response)
 }
@@ -1209,11 +1570,8 @@ where
 /// type `/exit` (returns `Ok(false)`) instead of the terminal appearing
 /// frozen. Returns `Ok(true)` once reconnected and resynchronized.
 async fn reconnect_chat_session<S>(
-    lines: &mut tokio::io::Lines<tokio::io::BufReader<tokio::io::Stdin>>,
-    client: &mut Client<S>,
-    transport: &mut ClientTransport,
-    channel: &mut SecureChannel,
-    codec: &JsonCodec,
+    lines: &mut ChatLines,
+    ctx: &mut ChatSession<'_, S>,
     reconnect_config: &ChatReconnectConfig<'_>,
 ) -> Result<bool, Error>
 where
@@ -1254,17 +1612,17 @@ where
             }
         }
     };
-    *transport = new_transport;
-    *channel = new_channel;
+    *ctx.transport = new_transport;
+    *ctx.channel = new_channel;
 
     let mut resume_exchange = TransportResumeExchange {
-        transport,
-        channel,
-        codec,
+        transport: ctx.transport,
+        channel: ctx.channel,
+        codec: ctx.codec,
         deadline: operation_deadline(),
     };
     debug!("synchronizing local replica after reconnect");
-    resume_until_complete(client, &mut resume_exchange).await?;
+    resume_until_complete(ctx.client, &mut resume_exchange).await?;
     println!("[reconnected]");
     Ok(true)
 }
@@ -1728,5 +2086,39 @@ mod tests {
             select_replica_database(Some("sqlite://replica.db".into()), None, true).unwrap(),
             "sqlite://replica.db"
         );
+    }
+
+    #[test]
+    fn splits_a_slash_command_name_from_its_trimmed_argument() {
+        assert_eq!(
+            split_slash_command("checkpoint  ready to ship  "),
+            ("checkpoint", "ready to ship")
+        );
+        assert_eq!(split_slash_command("help"), ("help", ""));
+        assert_eq!(split_slash_command("exit"), ("exit", ""));
+    }
+
+    #[test]
+    fn parses_exec_tokens_or_reports_missing_arguments() {
+        assert_eq!(
+            parse_exec_tokens("main HEAD echo hi there"),
+            Some((
+                "main".to_owned(),
+                "HEAD".to_owned(),
+                "echo".to_owned(),
+                vec!["hi".to_owned(), "there".to_owned()]
+            ))
+        );
+        assert_eq!(
+            parse_exec_tokens("main HEAD echo"),
+            Some((
+                "main".to_owned(),
+                "HEAD".to_owned(),
+                "echo".to_owned(),
+                vec![]
+            ))
+        );
+        assert_eq!(parse_exec_tokens("main HEAD"), None);
+        assert_eq!(parse_exec_tokens(""), None);
     }
 }
