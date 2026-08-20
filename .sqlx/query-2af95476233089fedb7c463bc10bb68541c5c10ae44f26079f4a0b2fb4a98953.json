@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT sequence, event_id, occurred_seconds, occurred_nanos,\n                    previous_hash, event_hash, kind, body\n             FROM session_events\n             WHERE sequence >= ?\n             ORDER BY sequence ASC\n             LIMIT ?",
+  "query": "SELECT sequence, event_id, occurred_seconds, occurred_nanos,\n                previous_hash, event_hash, kind, body\n         FROM session_events WHERE session_ref = ? ORDER BY sequence ASC",
   "describe": {
     "columns": [
       {
@@ -45,9 +45,9 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [false, false, false, false, true, false, false, false]
   },
-  "hash": "47e9bd6c7fc74132cc1228b003cbbac6164c7a0e2b5d9d10543e8fb336887683"
+  "hash": "2af95476233089fedb7c463bc10bb68541c5c10ae44f26079f4a0b2fb4a98953"
 }

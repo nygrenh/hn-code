@@ -7,7 +7,29 @@ use crate::prelude::*;
 use crate::{Error, ErrorKind};
 use event_log::{EventHash, EventPayload, LogEvent};
 use id_base::{EventId, Id, ProjectId, SessionId};
+use session::{SessionStatus, SessionSummary};
 use time_base::Timestamp;
+
+#[derive(Debug)]
+pub(crate) struct SessionSummaryRow {
+    pub session_id: Vec<u8>,
+    pub project_id: Vec<u8>,
+    pub created_seconds: i64,
+    pub created_nanos: i64,
+    pub status: String,
+}
+
+pub(crate) fn row_to_session_summary(row: SessionSummaryRow) -> Result<SessionSummary, Error> {
+    let session_id = session_id_from_bytes(&row.session_id)?;
+    let project_id = project_id_from_bytes(&row.project_id)?;
+    let created_at = timestamp_from_columns(row.created_seconds, row.created_nanos)?;
+    let status = row.status.parse::<SessionStatus>().map_err(|error| {
+        session_sqlite_err!(InvalidData, "persisted session status is invalid", error,)
+    })?;
+    Ok(SessionSummary::new(
+        session_id, project_id, created_at, status,
+    ))
+}
 
 #[derive(Debug)]
 pub(crate) struct SessionEventRow {

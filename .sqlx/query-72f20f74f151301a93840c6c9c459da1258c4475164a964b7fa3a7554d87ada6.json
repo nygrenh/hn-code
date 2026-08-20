@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT session_id, project_id, created_seconds, created_nanos, status\n         FROM session_metadata WHERE singleton = 1",
+  "query": "SELECT session_id, project_id, created_seconds, created_nanos, status\n                 FROM session_metadata\n                 ORDER BY created_seconds, created_nanos, session_id\n                 LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -30,9 +30,9 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [false, false, false, false, false]
   },
-  "hash": "ec731aa50dbfbe589026513ffe5e5de9c8d9f9e1f8cdcd2b12ac3b394b11718c"
+  "hash": "72f20f74f151301a93840c6c9c459da1258c4475164a964b7fa3a7554d87ada6"
 }

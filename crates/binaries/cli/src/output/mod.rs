@@ -100,6 +100,50 @@ impl ExecutionOutput {
     }
 }
 
+#[derive(Serialize)]
+struct SessionListEntry {
+    session_id: String,
+    project_id: String,
+    created_at_seconds: i64,
+    status: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SessionListOutput<'a> {
+    command: &'a str,
+    request_id: String,
+    sessions: Vec<SessionListEntry>,
+    has_more: bool,
+}
+
+impl<'a> SessionListOutput<'a> {
+    pub(crate) fn write(
+        command: &'a str,
+        request_id: RequestId,
+        response: &protocol::SessionListResponse,
+    ) -> Result<(), Error> {
+        let output = Self {
+            command,
+            request_id: request_id.into_uuid().to_string(),
+            sessions: response
+                .sessions
+                .iter()
+                .map(|summary| SessionListEntry {
+                    session_id: summary.session_id.to_string(),
+                    project_id: summary.project_id.to_string(),
+                    created_at_seconds: summary.created_at.seconds,
+                    status: summary.status.clone(),
+                })
+                .collect(),
+            has_more: response.has_more,
+        };
+        let json = serde_json::to_string(&output)
+            .map_err(|error| cli_err!(Output, "failed to encode session list output", error,))?;
+        println!("{json}");
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

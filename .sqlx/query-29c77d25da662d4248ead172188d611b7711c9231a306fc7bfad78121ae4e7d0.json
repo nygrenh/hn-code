@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO session_metadata\n             (session_id, project_id, created_seconds, created_nanos, status)\n             VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "29c77d25da662d4248ead172188d611b7711c9231a306fc7bfad78121ae4e7d0"
+}

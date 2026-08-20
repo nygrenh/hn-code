@@ -50,9 +50,23 @@ wait_for_master_listening() {
 	exec 3>&- 2>/dev/null || true
 }
 
-# Reads a saved session id, or pairs and creates one, then exports
-# TAU_SESSION_ID. Runs inside the Nix environment; requires cargo.
+# Reads a saved session id, reuses the most recently created master session,
+# or creates one as a last resort, then exports TAU_SESSION_ID. Runs inside
+# the Nix environment; requires cargo.
+#
+# A developer intentionally running two shells against two different sessions
+# sets TAU_DEV_SESSION_ID_OVERRIDE, which is used as-is and never written to
+# the shared cache file (so it can't steal the other shell's cached session).
 ensure_session_id() {
+	if [[ -n "${TAU_DEV_SESSION_ID_OVERRIDE:-}" ]]; then
+		if [[ ! "${TAU_DEV_SESSION_ID_OVERRIDE}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+			die "TAU_DEV_SESSION_ID_OVERRIDE is not a valid session id"
+		fi
+		TAU_SESSION_ID="${TAU_DEV_SESSION_ID_OVERRIDE}"
+		export TAU_SESSION_ID
+		return
+	fi
+
 	# A saved session id only means something if the database it names a
 	# session in still exists; a wiped-and-recreated .tau (which this dev
 	# workflow hits often) leaves a validly-formatted but orphaned id that
@@ -70,9 +84,19 @@ ensure_session_id() {
 	fi
 
 	local output temporary
-	output="$(cargo run --quiet -p tau-cli -- create-session 2>&1)" || die "create-session failed: ${output}"
-	TAU_SESSION_ID="$(printf '%s\n' "${output}" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')"
-	[[ -n "${TAU_SESSION_ID}" ]] || die "create-session did not return a session id: ${output}"
+	# The master now allows more than one session, so a missing cache entry
+	# no longer means "no session exists yet": reuse the most recently
+	# created session (list-sessions is ordered oldest-first, so the last
+	# entry of a full listing is the newest) rather than silently
+	# accumulating a fresh throwaway session on every cache miss.
+	output="$(cargo run --quiet -p tau-cli -- list-sessions --page-sessions 128 2>&1)" || die "list-sessions failed: ${output}"
+	TAU_SESSION_ID="$(printf '%s\n' "${output}" | grep -o '"session_id":"[^"]*"' | tail -n1 | sed 's/.*:"//; s/"$//')"
+
+	if [[ -z "${TAU_SESSION_ID:-}" ]]; then
+		output="$(cargo run --quiet -p tau-cli -- create-session 2>&1)" || die "create-session failed: ${output}"
+		TAU_SESSION_ID="$(printf '%s\n' "${output}" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')"
+	fi
+	[[ -n "${TAU_SESSION_ID:-}" ]] || die "could not determine a session id: ${output}"
 	export TAU_SESSION_ID
 
 	temporary="${TAU_DEV_SESSION_FILE}.$$"

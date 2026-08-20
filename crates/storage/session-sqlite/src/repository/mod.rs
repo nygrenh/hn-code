@@ -2,15 +2,15 @@ use crate::prelude::*;
 #[rustfmt::skip]
 use crate::migration::migrator;
 use crate::rows::{
-    SessionEventRow, event_log_error, project_id_from_bytes, row_to_event, session_id_from_bytes,
-    timestamp_from_columns,
+    SessionEventRow, SessionSummaryRow, event_log_error, project_id_from_bytes, row_to_event,
+    row_to_session_summary, session_id_from_bytes, timestamp_from_columns,
 };
 use base::BoxFuture;
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
 use id_base::{CommandIdentity, RequestId, SessionId};
 use session::{
-    AppendResult, CreateResult, EventInput, IdempotencyKey, MAX_SESSION_EVENT_PAGE_EVENTS, Session,
-    SessionEventPage, SessionRepository,
+    AppendResult, CreateResult, EventInput, IdempotencyKey, MAX_SESSION_EVENT_PAGE_EVENTS,
+    MAX_SESSION_LIST_PAGE_SESSIONS, Session, SessionEventPage, SessionListPage, SessionRepository,
 };
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -130,8 +130,8 @@ impl SqliteSessionRepository {
         let status = session.status().as_str().to_owned();
         sqlx::query!(
             "INSERT INTO session_metadata
-             (singleton, session_id, project_id, created_seconds, created_nanos, status)
-             VALUES (1, ?, ?, ?, ?, ?)",
+             (session_id, project_id, created_seconds, created_nanos, status)
+             VALUES (?, ?, ?, ?, ?)",
             session_id,
             project_id,
             created_seconds,
@@ -145,7 +145,7 @@ impl SqliteSessionRepository {
         })?;
 
         for event in session.events() {
-            insert_event(&mut transaction, event).await?;
+            insert_event(&mut transaction, &session_id, event).await?;
         }
         transaction.commit().await.map_err(database_error)
     }
@@ -183,7 +183,7 @@ impl SqliteSessionRepository {
     /// `InvalidData` for invalid session state, or source-preserving `Database`
     /// for another SQLite failure.
     ///
-    /// The caller owns the deadline. The singleton metadata, ordered events, and
+    /// The caller owns the deadline. The session metadata, ordered events, and
     /// replay mapping commit in one transaction. Cancellation before commit rolls
     /// back; cancellation racing with commit is recovered by loading the key.
     /// SQLx performs the SQLite work without a detached task, and dropping the
@@ -213,8 +213,8 @@ impl SqliteSessionRepository {
         let status = session.status().as_str().to_owned();
         sqlx::query!(
             "INSERT INTO session_metadata
-             (singleton, session_id, project_id, created_seconds, created_nanos, status)
-             VALUES (1, ?, ?, ?, ?, ?)",
+             (session_id, project_id, created_seconds, created_nanos, status)
+             VALUES (?, ?, ?, ?, ?)",
             session_id,
             project_id,
             created_seconds,
@@ -227,14 +227,14 @@ impl SqliteSessionRepository {
             classified_database_error(error, "session already exists or could not be created")
         })?;
         for event in session.events() {
-            insert_event(&mut transaction, event).await?;
+            insert_event(&mut transaction, &session_id, event).await?;
         }
         let request_id = key.request_id().as_bytes().to_vec();
         let command_identity = key.command_identity().as_bytes().to_vec();
         sqlx::query!(
             "INSERT INTO session_creation_idempotency
-             (singleton, request_id, command_identity, session_id)
-             VALUES (1, ?, ?, ?)",
+             (request_id, command_identity, session_id)
+             VALUES (?, ?, ?)",
             request_id,
             command_identity,
             session_id,
@@ -317,11 +317,14 @@ impl SqliteSessionRepository {
             ));
         }
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
-        let Some(metadata) =
-            sqlx::query!("SELECT session_id FROM session_metadata WHERE singleton = 1")
-                .fetch_optional(&mut *transaction)
-                .await
-                .map_err(database_error)?
+        let session_id_bytes = session_id.as_bytes().to_vec();
+        let Some(metadata) = sqlx::query!(
+            "SELECT session_id FROM session_metadata WHERE session_id = ?",
+            session_id_bytes,
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(database_error)?
         else {
             transaction.rollback().await.map_err(database_error)?;
             return Ok(None);
@@ -335,7 +338,8 @@ impl SqliteSessionRepository {
 
         let persisted_last_sequence = sqlx::query_scalar!(
             "SELECT COALESCE(MAX(sequence), 0) AS \"last_sequence!: i64\"
-             FROM session_events"
+             FROM session_events WHERE session_ref = ?",
+            session_id_bytes,
         )
         .fetch_one(&mut *transaction)
         .await
@@ -371,7 +375,8 @@ impl SqliteSessionRepository {
             })?;
             let hash = sqlx::query_scalar!(
                 "SELECT event_hash as \"event_hash!: Vec<u8>\"
-                 FROM session_events WHERE sequence = ?",
+                 FROM session_events WHERE session_ref = ? AND sequence = ?",
+                session_id_bytes,
                 sequence,
             )
             .fetch_optional(&mut *transaction)
@@ -393,9 +398,10 @@ impl SqliteSessionRepository {
             "SELECT sequence, event_id, occurred_seconds, occurred_nanos,
                     previous_hash, event_hash, kind, body
              FROM session_events
-             WHERE sequence >= ?
+             WHERE session_ref = ? AND sequence >= ?
              ORDER BY sequence ASC
              LIMIT ?",
+            session_id_bytes,
             first_sequence,
             query_limit,
         )
@@ -415,6 +421,102 @@ impl SqliteSessionRepository {
             .map_err(session_error)?;
         transaction.rollback().await.map_err(database_error)?;
         Ok(Some(page))
+    }
+
+    /// Lists sessions ordered by ascending creation time, bounded and
+    /// cursor-paginated. Does not touch `session_events`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Conflict` for a zero or oversized page request or a cursor
+    /// that does not identify an existing session, `InvalidData` for a
+    /// malformed persisted row, and `Database` for another SQLite failure.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed at SQLite await points; this operation is read-only and never
+    /// partially commits session state. A successful page is ordered by
+    /// ascending creation time and bounded by `page_sessions`. Database work
+    /// is asynchronous and does not block an executor thread. The read
+    /// transaction is rolled back on normal completion and is released by its
+    /// guard if the future is cancelled or returns an error; no task is
+    /// detached and no cleanup obligation escapes this method.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an invalid page request, an unknown
+    /// cursor, a malformed persisted row, SQLite failure, deadline expiry, or
+    /// cancellation.
+    pub async fn list_session_summaries(
+        &self,
+        after: Option<SessionId>,
+        page_sessions: usize,
+    ) -> Result<SessionListPage, Error> {
+        if page_sessions == 0 || page_sessions > MAX_SESSION_LIST_PAGE_SESSIONS {
+            return Err(session_sqlite_err!(
+                Conflict,
+                "session list page size exceeds its configured limit",
+            ));
+        }
+        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let query_limit = i64::try_from(page_sessions + 1).map_err(|error| {
+            session_sqlite_err!(
+                InvalidData,
+                "session list page limit exceeds SQLite range",
+                error,
+            )
+        })?;
+
+        let rows = if let Some(after) = after {
+            let after_bytes = after.as_bytes().to_vec();
+            let cursor = sqlx::query!(
+                "SELECT created_seconds, created_nanos
+                 FROM session_metadata WHERE session_id = ?",
+                after_bytes,
+            )
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(database_error)?
+            .ok_or_else(|| session_sqlite_err!(Conflict, "session list cursor does not exist"))?;
+            sqlx::query_as!(
+                SessionSummaryRow,
+                "SELECT session_id, project_id, created_seconds, created_nanos, status
+                 FROM session_metadata
+                 WHERE (created_seconds, created_nanos, session_id) > (?, ?, ?)
+                 ORDER BY created_seconds, created_nanos, session_id
+                 LIMIT ?",
+                cursor.created_seconds,
+                cursor.created_nanos,
+                after_bytes,
+                query_limit,
+            )
+            .fetch_all(&mut *transaction)
+            .await
+            .map_err(database_error)?
+        } else {
+            sqlx::query_as!(
+                SessionSummaryRow,
+                "SELECT session_id, project_id, created_seconds, created_nanos, status
+                 FROM session_metadata
+                 ORDER BY created_seconds, created_nanos, session_id
+                 LIMIT ?",
+                query_limit,
+            )
+            .fetch_all(&mut *transaction)
+            .await
+            .map_err(database_error)?
+        };
+        let has_more = rows.len() > page_sessions;
+        let mut rows = rows;
+        if has_more {
+            rows.truncate(page_sessions);
+        }
+        let mut sessions = Vec::with_capacity(rows.len());
+        for row in rows {
+            sessions.push(row_to_session_summary(row)?);
+        }
+        let page = SessionListPage::new(sessions, has_more).map_err(session_error)?;
+        transaction.rollback().await.map_err(database_error)?;
+        Ok(page)
     }
 
     /// Appends one event and updates the projection in one transaction.
@@ -446,11 +548,13 @@ impl SqliteSessionRepository {
             .await?
             .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
         let event = session.append(input).map_err(session_error)?;
-        insert_event(&mut transaction, &event).await?;
+        let session_id_bytes = session_id.as_bytes().to_vec();
+        insert_event(&mut transaction, &session_id_bytes, &event).await?;
         let status = session.status().as_str().to_owned();
         sqlx::query!(
-            "UPDATE session_metadata SET status = ? WHERE singleton = 1",
-            status
+            "UPDATE session_metadata SET status = ? WHERE session_id = ?",
+            status,
+            session_id_bytes,
         )
         .execute(&mut *transaction)
         .await
@@ -529,11 +633,13 @@ impl SqliteSessionRepository {
         }
 
         let event = session.append(input).map_err(session_error)?;
-        insert_event(&mut transaction, &event).await?;
+        let session_id_bytes = session_id.as_bytes().to_vec();
+        insert_event(&mut transaction, &session_id_bytes, &event).await?;
         let status = session.status().as_str().to_owned();
         sqlx::query!(
-            "UPDATE session_metadata SET status = ? WHERE singleton = 1",
-            status
+            "UPDATE session_metadata SET status = ? WHERE session_id = ?",
+            status,
+            session_id_bytes,
         )
         .execute(&mut *transaction)
         .await
@@ -660,7 +766,8 @@ impl SqliteSessionRepository {
         }
 
         let event = session.append(input).map_err(session_error)?;
-        insert_event(&mut transaction, &event).await?;
+        let session_id_bytes = session_id.as_bytes().to_vec();
+        insert_event(&mut transaction, &session_id_bytes, &event).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(AppendResult::new(session, event, false))
     }
@@ -763,6 +870,14 @@ impl SessionRepository for SqliteSessionRepository {
         Box::pin(self.load_event_page(session_id, next_sequence, page_events))
     }
 
+    fn list_sessions<'a>(
+        &'a self,
+        after: Option<SessionId>,
+        page_sessions: usize,
+    ) -> BoxFuture<'a, Result<SessionListPage, Self::Error>> {
+        Box::pin(self.list_session_summaries(after, page_sessions))
+    }
+
     fn append<'a>(
         &'a self,
         session_id: SessionId,
@@ -830,9 +945,11 @@ async fn load_session_from(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     session_id: SessionId,
 ) -> Result<Option<Session>, Error> {
+    let session_id_bytes = session_id.as_bytes().to_vec();
     let Some(row) = sqlx::query!(
         "SELECT session_id, project_id, created_seconds, created_nanos, status
-         FROM session_metadata WHERE singleton = 1"
+         FROM session_metadata WHERE session_id = ?",
+        session_id_bytes,
     )
     .fetch_optional(&mut **transaction)
     .await
@@ -856,7 +973,8 @@ async fn load_session_from(
         SessionEventRow,
         "SELECT sequence, event_id, occurred_seconds, occurred_nanos,
                 previous_hash, event_hash, kind, body
-         FROM session_events ORDER BY sequence ASC",
+         FROM session_events WHERE session_ref = ? ORDER BY sequence ASC",
+        session_id_bytes,
     )
     .fetch_all(&mut **transaction)
     .await
@@ -920,6 +1038,7 @@ async fn load_created_from(
 
 async fn insert_event(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    session_ref: &[u8],
     event: &LogEvent,
 ) -> Result<(), Error> {
     event.payload().validate().map_err(event_log_error)?;
@@ -941,7 +1060,8 @@ async fn insert_event(
         "INSERT INTO session_events
          (session_ref, sequence, event_id, occurred_seconds, occurred_nanos,
           previous_hash, event_hash, kind, body)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        session_ref,
         sequence,
         event_id,
         occurred_seconds,
