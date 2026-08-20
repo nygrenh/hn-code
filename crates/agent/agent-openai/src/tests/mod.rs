@@ -368,6 +368,38 @@ async fn stream_ordered_multi_delta_concatenation_is_correct() {
 }
 
 #[tokio::test]
+async fn stream_final_delta_carries_usage_when_reported() {
+    let body = format!(
+        "{}{}{SSE_DONE}",
+        sse_event(r#"{"choices":[{"delta":{"content":"hi"}}]}"#),
+        sse_event(
+            r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}"#
+        ),
+    );
+    let (base_url, request) = mock_sse_response(body).await;
+    let provider = provider_for(base_url, Duration::from_secs(2));
+    let mut stream = provider
+        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .await
+        .unwrap();
+    let first = stream.next().await.unwrap().unwrap();
+    assert_eq!(first.text, "hi");
+    assert_eq!(first.usage, None);
+    let usage_delta = stream.next().await.unwrap().unwrap();
+    assert_eq!(usage_delta.text, "");
+    assert_eq!(
+        usage_delta.usage,
+        Some(agent::ChatUsage {
+            prompt_tokens: 3,
+            completion_tokens: 1,
+            total_tokens: 4,
+        })
+    );
+    assert!(stream.next().await.is_none());
+    join_fixture(request).await;
+}
+
+#[tokio::test]
 async fn stream_clean_done_termination_yields_no_trailing_error() {
     let body = format!(
         "{}{SSE_DONE}",

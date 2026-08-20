@@ -2143,11 +2143,10 @@ where
     /// port and falling back to non-streaming completion when the provider
     /// has no streaming support.
     ///
-    /// Returns the full accumulated content and any usage the non-streaming
-    /// path reported (streamed turns never carry usage; see
-    /// [`Self::stream_assistant_response`]). The caller wraps this in its own
-    /// deadline; this method performs no retry of its own beyond what the
-    /// provider does internally.
+    /// Returns the full accumulated content and any cumulative token usage
+    /// the provider reported, streamed or not. The caller wraps this in its
+    /// own deadline; this method performs no retry of its own beyond what
+    /// the provider does internally.
     async fn generate_assistant_response(
         &self,
         semantic_request_id: RequestId,
@@ -2158,8 +2157,8 @@ where
         channel: &mut SecureChannel,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
         match self.provider.stream(request.clone()).await {
-            Ok(stream) => self
-                .stream_assistant_response(
+            Ok(stream) => {
+                self.stream_assistant_response(
                     semantic_request_id,
                     request_id,
                     session_id,
@@ -2168,7 +2167,7 @@ where
                     channel,
                 )
                 .await
-                .map(|content| (content, None)),
+            }
             Err(error) if error.kind() == agent::ErrorKind::Unavailable => {
                 let completion = self.provider.complete(request).await.map_err(|error| {
                     warn!(
@@ -2195,7 +2194,9 @@ where
     }
 
     /// Drains a provider delta stream to completion, pushing one
-    /// [`Message::ChatResponseChunk`] frame per delta as it arrives.
+    /// [`Message::ChatResponseChunk`] frame per non-empty delta as it
+    /// arrives. Returns the accumulated content and any cumulative token
+    /// usage the provider reported on its final delta.
     ///
     /// A failed chunk send does not abort generation: once a send fails,
     /// remaining deltas are still drained from the provider (so the eventual
@@ -2218,8 +2219,9 @@ where
         mut stream: agent::re_exports::BoxStream<'_, Result<agent::ChatDelta, agent::Error>>,
         connection: &mut ServerConnection,
         channel: &mut SecureChannel,
-    ) -> Result<String, Error> {
+    ) -> Result<(String, Option<agent::ChatUsage>), Error> {
         let mut content = String::new();
+        let mut usage = None;
         let mut sequence: u32 = 0;
         let mut client_send_failed = false;
         while let Some(item) = stream.next().await {
@@ -2232,6 +2234,12 @@ where
                 );
                 master_err!(Model, "model provider failed", error,)
             })?;
+            if delta.usage.is_some() {
+                usage = delta.usage;
+            }
+            if delta.text.is_empty() {
+                continue;
+            }
             content.push_str(&delta.text);
             if !client_send_failed {
                 let chunk = Message::ChatResponseChunk(protocol::ChatResponseChunk {
@@ -2250,7 +2258,7 @@ where
                 sequence = sequence.saturating_add(1);
             }
         }
-        Ok(content)
+        Ok((content, usage))
     }
 
     /// Encodes, encrypts, and sends one frame on an already-established
@@ -3589,6 +3597,9 @@ mod tests {
     #[derive(Clone)]
     struct StreamingProvider {
         deltas: Vec<String>,
+        /// Emitted as a trailing empty-text delta, if set, mirroring a
+        /// provider's usage-only final SSE chunk.
+        final_usage: Option<agent::ChatUsage>,
         hang_at_end: bool,
         stream_calls: Arc<Mutex<u32>>,
     }
@@ -3620,17 +3631,25 @@ mod tests {
                 .stream_calls
                 .lock()
                 .expect("streaming provider lock is not poisoned") += 1;
-            let deltas = self.deltas.clone();
+            let mut deltas: Vec<agent::ChatDelta> = self
+                .deltas
+                .iter()
+                .cloned()
+                .map(|text| agent::ChatDelta { text, usage: None })
+                .collect();
+            if let Some(usage) = self.final_usage {
+                deltas.push(agent::ChatDelta {
+                    text: String::new(),
+                    usage: Some(usage),
+                });
+            }
             let hang_at_end = self.hang_at_end;
             Box::pin(async move {
                 let stream = futures_util::stream::unfold(
                     (0_usize, deltas, hang_at_end),
                     |(index, deltas, hang_at_end)| async move {
-                        if let Some(text) = deltas.get(index).cloned() {
-                            Some((
-                                Ok(agent::ChatDelta { text }),
-                                (index + 1, deltas, hang_at_end),
-                            ))
+                        if let Some(delta) = deltas.get(index).cloned() {
+                            Some((Ok(delta), (index + 1, deltas, hang_at_end)))
                         } else if hang_at_end {
                             std::future::pending::<()>().await;
                             None
@@ -4290,6 +4309,11 @@ mod tests {
         let request_id = RequestId::new().unwrap();
         let provider = StreamingProvider {
             deltas: vec!["Hel".to_owned(), "lo, ".to_owned(), "world".to_owned()],
+            final_usage: Some(agent::ChatUsage {
+                prompt_tokens: 3,
+                completion_tokens: 5,
+                total_tokens: 8,
+            }),
             hang_at_end: false,
             stream_calls: Arc::new(Mutex::new(0)),
         };
@@ -4325,6 +4349,8 @@ mod tests {
             }
         };
 
+        // The fixture also yields a trailing empty-text usage delta; it must
+        // not produce a fourth chunk on the wire.
         assert_eq!(chunks.len(), 3);
         assert_eq!(
             chunks
@@ -4365,6 +4391,7 @@ mod tests {
         let stream_calls = Arc::new(Mutex::new(0));
         let provider = StreamingProvider {
             deltas: vec!["only".to_owned(), " once".to_owned()],
+            final_usage: None,
             hang_at_end: false,
             stream_calls: Arc::clone(&stream_calls),
         };
@@ -4432,6 +4459,7 @@ mod tests {
         let request_id = RequestId::new().unwrap();
         let provider = StreamingProvider {
             deltas: vec!["partial".to_owned(), " text".to_owned()],
+            final_usage: None,
             hang_at_end: true,
             stream_calls: Arc::new(Mutex::new(0)),
         };
@@ -4495,6 +4523,7 @@ mod tests {
         let request_id = RequestId::new().unwrap();
         let provider = StreamingProvider {
             deltas: vec!["one".to_owned(), "two".to_owned(), "three".to_owned()],
+            final_usage: None,
             hang_at_end: false,
             stream_calls: Arc::new(Mutex::new(0)),
         };

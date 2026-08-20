@@ -202,9 +202,14 @@ impl fmt::Debug for ChatResponse {
 }
 
 /// One incremental fragment of assistant text from a streaming completion.
+///
+/// `usage` is set only on a provider's final delta, if the provider reports
+/// cumulative token usage for the completed stream; every other delta leaves
+/// it `None`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChatDelta {
     pub text: String,
+    pub usage: Option<ChatUsage>,
 }
 
 /// A provider-neutral asynchronous completion port.

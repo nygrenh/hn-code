@@ -234,7 +234,9 @@ impl OpenAiProvider {
             max_tokens: self.config.max_tokens(),
             temperature: self.config.temperature(),
             stream: Some(true),
-            stream_options: None,
+            stream_options: Some(StreamOptions {
+                include_usage: true,
+            }),
         };
         let response = self
             .client
@@ -306,7 +308,7 @@ struct StreamState {
 }
 
 enum EventOutcome {
-    Delta(String),
+    Delta(String, Option<ChatUsage>),
     Done,
     Empty,
 }
@@ -324,8 +326,8 @@ async fn pull_next(state: &mut StreamState) -> Option<Result<ChatDelta, Error>> 
         }
         if let Some(event_bytes) = extract_event(&mut state.buffer) {
             match parse_event(&event_bytes) {
-                Ok(EventOutcome::Delta(text)) => {
-                    state.pending.push_back(ChatDelta { text });
+                Ok(EventOutcome::Delta(text, usage)) => {
+                    state.pending.push_back(ChatDelta { text, usage });
                     continue;
                 }
                 Ok(EventOutcome::Done) => {
@@ -406,14 +408,19 @@ fn parse_event(event_bytes: &[u8]) -> Result<EventOutcome, Error> {
         let chunk: StreamChunk = json_base::serde_json::from_str(data).map_err(|error| {
             agent_openai_err!(InvalidResponse, "provider stream event is malformed", error)
         })?;
-        if let Some(content) = chunk
+        let usage = chunk.usage.map(|usage| ChatUsage {
+            prompt_tokens: usage.prompt_tokens,
+            completion_tokens: usage.completion_tokens,
+            total_tokens: usage.total_tokens,
+        });
+        let content = chunk
             .choices
             .into_iter()
             .next()
             .and_then(|choice| choice.delta.content)
-            && !content.is_empty()
-        {
-            outcome = EventOutcome::Delta(content);
+            .filter(|content| !content.is_empty());
+        if content.is_some() || usage.is_some() {
+            outcome = EventOutcome::Delta(content.unwrap_or_default(), usage);
         }
     }
     Ok(outcome)
@@ -553,6 +560,8 @@ struct ResponseMessage {
 #[derive(serde::Deserialize)]
 struct StreamChunk {
     choices: Vec<StreamChoice>,
+    #[serde(default)]
+    usage: Option<Usage>,
 }
 
 #[derive(serde::Deserialize)]
