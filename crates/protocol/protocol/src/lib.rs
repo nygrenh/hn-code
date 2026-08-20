@@ -456,6 +456,13 @@ pub enum Command {
     CreateSession {
         request_id: Id,
     },
+    ListSessions {
+        request_id: Id,
+        /// The identifier of the last session already seen by the caller, or
+        /// [`Id::nil`] to start from the oldest session.
+        after: Id,
+        page_sessions: u32,
+    },
     AppendMessage {
         request_id: Id,
         session_id: Id,
@@ -496,6 +503,15 @@ impl Command {
             }
             Self::CreateSession { .. } => {
                 put_identity_tag(&mut bytes, b"create-session");
+            }
+            Self::ListSessions {
+                after,
+                page_sessions,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"list-sessions");
+                put_identity_id(&mut bytes, *after);
+                bytes.extend_from_slice(&page_sessions.to_le_bytes());
             }
             Self::AppendMessage {
                 session_id,
@@ -788,6 +804,11 @@ mod wire_validation_tests {
             Frame::new(Message::Command(Command::CreateSession {
                 request_id: Id::nil(),
             })),
+            Frame::new(Message::Command(Command::ListSessions {
+                request_id: Id::nil(),
+                after: Id::nil(),
+                page_sessions: 32,
+            })),
             Frame::new(Message::Command(Command::AppendMessage {
                 request_id: Id::nil(),
                 session_id,
@@ -988,6 +1009,64 @@ mod wire_validation_tests {
             ErrorKind::InvalidCorrelation
         );
     }
+
+    #[test]
+    fn list_sessions_round_trips_and_a_nil_cursor_validates() {
+        let command = Command::ListSessions {
+            request_id: Id::new_v4().unwrap(),
+            after: Id::nil(),
+            page_sessions: 64,
+        };
+        let frame = Frame::new(Message::Command(command.clone()));
+        frame.validate().unwrap();
+        let json = serde_json::to_vec(&frame).unwrap();
+        let decoded: Frame = serde_json::from_slice(&json).unwrap();
+        assert_eq!(decoded, frame);
+    }
+
+    #[test]
+    fn list_sessions_rejects_a_zero_page_size() {
+        let frame = Frame::new(Message::Command(Command::ListSessions {
+            request_id: Id::new_v4().unwrap(),
+            after: Id::nil(),
+            page_sessions: 0,
+        }));
+        assert_eq!(
+            frame.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
+
+    #[test]
+    fn session_list_response_round_trips_and_validates_its_request_id() {
+        let response = SessionListResponse {
+            request_id: Id::new_v4().unwrap(),
+            sessions: vec![WireSessionSummary {
+                session_id: Id::new_v4().unwrap(),
+                project_id: Id::new_v4().unwrap(),
+                created_at: WireTimestamp {
+                    seconds: 10,
+                    nanoseconds: 0,
+                },
+                status: "active".into(),
+            }],
+            has_more: false,
+        };
+        let frame = Frame::new(Message::SessionList(response.clone()));
+        frame.validate().unwrap();
+        let json = serde_json::to_vec(&frame).unwrap();
+        let decoded: Frame = serde_json::from_slice(&json).unwrap();
+        assert_eq!(decoded, frame);
+
+        let invalid = Frame::new(Message::SessionList(SessionListResponse {
+            request_id: Id::nil(),
+            ..response
+        }));
+        assert_eq!(
+            invalid.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
 }
 
 fn put_identity_tag(output: &mut Vec<u8>, tag: &[u8]) {
@@ -1026,6 +1105,27 @@ impl Cursor {
             last_hash: None,
         }
     }
+}
+
+/// A cheap-to-materialize summary of one session, for listing purposes.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct WireSessionSummary {
+    pub session_id: Id,
+    pub project_id: Id,
+    pub created_at: WireTimestamp,
+    /// The session's lifecycle status: `"active"` or `"completed"`.
+    pub status: String,
+}
+
+/// A bounded, ordered page of session summaries returned by
+/// [`Command::ListSessions`].
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct SessionListResponse {
+    pub request_id: Id,
+    pub sessions: Vec<WireSessionSummary>,
+    pub has_more: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1151,6 +1251,7 @@ pub enum Message {
     ExecutionResponse(ExecutionResponse),
     Resume(ResumeRequest),
     Sync(SyncResponse),
+    SessionList(SessionListResponse),
     Error {
         request_id: Option<Id>,
         error: WireError,
@@ -1213,6 +1314,9 @@ impl Frame {
                 .events
                 .iter()
                 .try_for_each(validate_event_timestamp),
+            Message::SessionList(response) => {
+                validate_request_id(response.request_id, "session list")
+            }
             Message::Pairing(response) => response.validate_keys(),
             Message::Resume(request) => validate_request_id(request.request_id, "resume request"),
             Message::Error { .. } => Ok(()),
@@ -1224,6 +1328,7 @@ fn validate_command(command: &Command) -> Result<(), Error> {
     let request_id = match command {
         Command::Pair { request_id, .. }
         | Command::CreateSession { request_id }
+        | Command::ListSessions { request_id, .. }
         | Command::AppendMessage { request_id, .. }
         | Command::CreateCheckpoint { request_id, .. }
         | Command::CompleteSession { request_id, .. } => *request_id,
@@ -1231,6 +1336,14 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         Command::Resume(request) => request.request_id,
     };
     validate_request_id(request_id, "command")?;
+    if let Command::ListSessions { page_sessions, .. } = command
+        && *page_sessions == 0
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "list sessions page size must be positive"
+        ));
+    }
     if let Command::Execute {
         session_id,
         workspace,

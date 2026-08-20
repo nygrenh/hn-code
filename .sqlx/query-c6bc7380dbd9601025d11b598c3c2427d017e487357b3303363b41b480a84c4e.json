@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT created_seconds, created_nanos\n                 FROM session_metadata WHERE session_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "created_seconds",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_nanos",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false]
+  },
+  "hash": "c6bc7380dbd9601025d11b598c3c2427d017e487357b3303363b41b480a84c4e"
+}

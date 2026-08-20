@@ -72,11 +72,23 @@ pub(crate) enum Command {
     Resume,
     /// Start an interactive chat session with the master.
     Chat,
-    /// Create the master's singleton session.
+    /// Create a new session.
     CreateSession {
         /// Stable UUID to use for this request.
         #[arg(long)]
         request_id: Option<String>,
+    },
+    /// List sessions known to the master, oldest first.
+    ListSessions {
+        /// Stable UUID to use for this request.
+        #[arg(long)]
+        request_id: Option<String>,
+        /// Session id to resume listing after; omit to start from the oldest.
+        #[arg(long)]
+        after: Option<String>,
+        /// Maximum sessions to return in one page.
+        #[arg(long, default_value_t = 32)]
+        page_sessions: u32,
     },
     /// Append a user message and return the durable assistant response.
     Message {
@@ -134,6 +146,7 @@ impl Command {
             Self::Resume => "resume",
             Self::Chat => "chat",
             Self::CreateSession { .. } => "create_session",
+            Self::ListSessions { .. } => "list_sessions",
             Self::Message { .. } => "message",
             Self::Checkpoint { .. } => "checkpoint",
             Self::Complete { .. } => "complete",
@@ -144,6 +157,7 @@ impl Command {
     pub(crate) fn request_id(&self) -> Option<&str> {
         match self {
             Self::CreateSession { request_id }
+            | Self::ListSessions { request_id, .. }
             | Self::Message { request_id, .. }
             | Self::Checkpoint { request_id, .. }
             | Self::Complete { request_id } => request_id.as_deref(),
@@ -164,6 +178,7 @@ mod tests {
             vec!["tau-cli", "resume"],
             vec!["tau-cli", "chat"],
             vec!["tau-cli", "create-session"],
+            vec!["tau-cli", "list-sessions"],
             vec!["tau-cli", "message", "hello"],
             vec!["tau-cli", "checkpoint", "ready"],
             vec!["tau-cli", "complete"],
@@ -185,6 +200,24 @@ mod tests {
     #[test]
     fn rejects_the_old_ambiguous_positional_interface() {
         Cli::parse_from(["tau-cli", "hello"]).unwrap_err();
+    }
+
+    #[test]
+    fn list_sessions_exposes_its_name_and_request_id() {
+        let request_id = "00000000-0000-4000-8000-000000000002";
+        let cli = Cli::parse_from([
+            "tau-cli",
+            "list-sessions",
+            "--request-id",
+            request_id,
+            "--after",
+            "00000000-0000-4000-8000-000000000003",
+            "--page-sessions",
+            "10",
+        ])
+        .unwrap();
+        assert_eq!(cli.command.name(), "list_sessions");
+        assert_eq!(cli.command.request_id(), Some(request_id));
     }
 
     #[test]

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT session_id, project_id, created_seconds, created_nanos, status\n                 FROM session_metadata\n                 WHERE (created_seconds, created_nanos, session_id) > (?, ?, ?)\n                 ORDER BY created_seconds, created_nanos, session_id\n                 LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "project_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "created_seconds",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_nanos",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "status",
+        "ordinal": 4,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [false, false, false, false, false]
+  },
+  "hash": "0529e68dd906c539860d80014532b3fc4356b4240a31f39aad7a234512cff640"
+}

@@ -161,14 +161,14 @@ where
     /// # Errors
     ///
     /// Returns a source-preserving invalid-request error when the initial
-    /// session cannot be constructed, or a repository error when the singleton
-    /// database is already initialized or persistence fails. No event is
+    /// session cannot be constructed, or a repository error when a session
+    /// with this identifier already exists or persistence fails. No event is
     /// returned unless the create operation commits.
     ///
     /// The caller owns the deadline and cancellation policy. Cancellation
     /// before repository commit leaves the database unchanged; cancellation
     /// during commit makes the durable outcome uncertain and callers must
-    /// inspect the singleton before retrying. Creation is atomic, ordered, and
+    /// inspect the session before retrying. Creation is atomic, ordered, and
     /// this method does not detach work or retain cleanup after cancellation.
     ///
     /// # Panics
@@ -661,6 +661,30 @@ where
             .ok_or_else(|| master_services_err!(InvalidRequest, "session does not exist"))
     }
 
+    /// Lists sessions ordered by ascending creation time, bounded and
+    /// cursor-paginated.
+    ///
+    /// # Errors
+    ///
+    /// Returns the repository's source-preserving error for an unknown cursor,
+    /// invalid page size, malformed rows, or operational failure.
+    ///
+    /// The caller owns the deadline and cancellation policy. Cancellation is
+    /// observed while awaiting the repository and leaves this read-only
+    /// service operation without a partial commit or service-side mutation.
+    /// This method does not block an executor thread or retain cleanup work
+    /// after cancellation.
+    pub async fn list_sessions(
+        &self,
+        after: Option<SessionId>,
+        page_sessions: usize,
+    ) -> Result<session::SessionListPage, Error> {
+        self.repository
+            .list_sessions(after, page_sessions)
+            .await
+            .map_err(repository_error)
+    }
+
     async fn append(
         &self,
         session_id: SessionId,
@@ -891,6 +915,16 @@ mod tests {
                 )
                 .map(Some)
                 .map_err(std::io::Error::other)
+            })
+        }
+
+        fn list_sessions<'a>(
+            &'a self,
+            _after: Option<SessionId>,
+            _page_sessions: usize,
+        ) -> BoxFuture<'a, Result<session::SessionListPage, Self::Error>> {
+            Box::pin(async move {
+                session::SessionListPage::new(Vec::new(), false).map_err(std::io::Error::other)
             })
         }
 

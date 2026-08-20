@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT session_ref, sequence, event_id FROM session_events WHERE session_ref = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_ref",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "sequence",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "event_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false]
+  },
+  "hash": "e87a001f8e45788def25d06593a5e718e344c69de6f7c1acac7add5d8b76026c"
+}

@@ -1,9 +1,108 @@
 use crate::prelude::*;
 use base::BoxFuture;
+use domain::ProjectId;
 use event_log::{EventHash, LogEvent};
+use time_base::Timestamp;
 
 /// The largest event page that a repository may materialize for history reads.
 pub const MAX_SESSION_EVENT_PAGE_EVENTS: usize = 128;
+
+/// The largest session-listing page that a repository may materialize.
+///
+/// This is a separate bound from [`MAX_SESSION_EVENT_PAGE_EVENTS`]: session
+/// listings and event histories operate at different natural scales.
+pub const MAX_SESSION_LIST_PAGE_SESSIONS: usize = 128;
+
+/// A cheap-to-materialize summary of one session, for listing purposes.
+///
+/// Unlike [`SessionSnapshot`], this type never projects event content, so a
+/// listing query can be answered from `session_metadata` alone without
+/// touching `session_events`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionSummary {
+    id: SessionId,
+    project_id: ProjectId,
+    created_at: Timestamp,
+    status: SessionStatus,
+}
+
+impl SessionSummary {
+    /// Creates a session summary from its already-validated components.
+    pub const fn new(
+        id: SessionId,
+        project_id: ProjectId,
+        created_at: Timestamp,
+        status: SessionStatus,
+    ) -> Self {
+        Self {
+            id,
+            project_id,
+            created_at,
+            status,
+        }
+    }
+
+    /// Returns the session identifier.
+    pub const fn id(&self) -> SessionId {
+        self.id
+    }
+
+    /// Returns the owning project identifier.
+    pub const fn project_id(&self) -> ProjectId {
+        self.project_id
+    }
+
+    /// Returns the session creation timestamp.
+    pub const fn created_at(&self) -> Timestamp {
+        self.created_at
+    }
+
+    /// Returns the current lifecycle status.
+    pub const fn status(&self) -> SessionStatus {
+        self.status
+    }
+}
+
+/// A bounded, ordered page of session summaries, cursor-paginated by
+/// [`SessionId`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionListPage {
+    sessions: Vec<SessionSummary>,
+    has_more: bool,
+}
+
+impl SessionListPage {
+    /// Creates a page after checking its resource-bound metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidLifecycle`] when `sessions` exceeds
+    /// [`MAX_SESSION_LIST_PAGE_SESSIONS`]. This is a pure in-memory check and
+    /// performs no I/O; the supplied sessions are not modified.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for an empty or oversized page.
+    pub fn new(sessions: Vec<SessionSummary>, has_more: bool) -> Result<Self, Error> {
+        if sessions.len() > MAX_SESSION_LIST_PAGE_SESSIONS {
+            return Err(session_err!(
+                InvalidLifecycle,
+                "session list page exceeds its configured limit",
+            ));
+        }
+        Ok(Self { sessions, has_more })
+    }
+
+    /// Borrows the session summaries in ascending creation-time order.
+    pub fn sessions(&self) -> &[SessionSummary] {
+        &self.sessions
+    }
+
+    /// Reports whether another bounded page follows this one.
+    pub const fn has_more(&self) -> bool {
+        self.has_more
+    }
+}
 
 /// A bounded, ordered slice of a session event history.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -264,6 +363,42 @@ pub trait SessionRepository: Send + Sync {
         next_sequence: u64,
         page_events: usize,
     ) -> BoxFuture<'a, Result<Option<SessionEventPage>, Self::Error>>;
+
+    /// Lists sessions ordered by ascending creation time, bounded and
+    /// cursor-paginated.
+    ///
+    /// `after` is the identifier of the last session already seen by the
+    /// caller, or `None` to start from the oldest session. `page_sessions`
+    /// must be positive and no larger than [`MAX_SESSION_LIST_PAGE_SESSIONS`].
+    /// Implementations must not materialize the complete session set and must
+    /// not touch `session_events`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a semantic error for an invalid page request or a cursor that
+    /// does not identify an existing session, and the adapter's
+    /// source-preserving persistence error for operational failures or
+    /// invalid persisted rows.
+    ///
+    /// The caller owns the deadline. Cancellation may be observed at any
+    /// adapter await point; because this operation is read-only, it has no
+    /// partial commit and leaves the repository unchanged. A successful page
+    /// is ordered by ascending creation time and contains at most
+    /// `page_sessions` summaries. Implementations must not block an async
+    /// executor thread, must not detach work, and must release any
+    /// transaction or guard before the returned future is dropped or
+    /// completes.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for an invalid page request, an unknown
+    /// cursor, malformed persisted row, persistence failure, deadline expiry,
+    /// or cancellation.
+    fn list_sessions<'a>(
+        &'a self,
+        after: Option<SessionId>,
+        page_sessions: usize,
+    ) -> BoxFuture<'a, Result<SessionListPage, Self::Error>>;
 
     /// Appends one event input and returns the resulting session.
     ///

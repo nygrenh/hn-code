@@ -62,6 +62,129 @@ async fn apply_first_migration(pool: &SqlitePool) {
         .unwrap();
 }
 
+/// Applies migrations in the half-open index range `[start, end)` (0-based).
+/// Callers making multiple calls on the same pool must pass disjoint ranges:
+/// `Migrate::apply` does not check `_sqlx_migrations` and would otherwise
+/// reapply an already-applied migration and fail on its `CREATE TABLE`.
+async fn apply_migrations_range(pool: &SqlitePool, start: usize, end: usize) {
+    let migrations = migrator();
+    let mut connection = pool.acquire().await.unwrap();
+    sqlx::migrate::Migrate::ensure_migrations_table(&mut *connection)
+        .await
+        .unwrap();
+    for migration in migrations.iter().skip(start).take(end - start) {
+        sqlx::migrate::Migrate::apply(&mut *connection, migration)
+            .await
+            .unwrap();
+    }
+}
+
+fn hex_blob(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(bytes.len() * 2 + 3);
+    encoded.push_str("x'");
+    for byte in bytes {
+        encoded.push_str(&format!("{byte:02x}"));
+    }
+    encoded.push('\'');
+    encoded
+}
+
+/// The 0007 migration reshapes every table, so a fixture built on the
+/// pre-migration (singleton) schema cannot be expressed with compile-time
+/// checked `sqlx::query!` macros, which are validated against the final
+/// schema. These fixture inserts intentionally use `sqlx::raw_sql` with
+/// inline literals instead (`raw_sql` is not a prepared-statement API and so
+/// is exempt from the workspace's compile-time-checked-query convention);
+/// the post-migration assertions below use the checked macros as usual.
+#[tokio::test]
+async fn multi_session_migration_reshapes_legacy_data() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    apply_migrations_range(&pool, 0, 6).await;
+
+    let session_id = SessionId::new().unwrap().as_bytes().to_vec();
+    let project_id = ProjectId::new().unwrap().as_bytes().to_vec();
+    let event_id = vec![1_u8; 16];
+    let event_hash = vec![2_u8; 32];
+    let request_id = vec![3_u8; 16];
+    let command_identity = vec![4_u8; 32];
+    let creation_request_id = vec![5_u8; 16];
+    let creation_identity = vec![6_u8; 32];
+
+    let fixture = format!(
+        "INSERT INTO session_metadata
+             (singleton, session_id, project_id, created_seconds, created_nanos, status)
+             VALUES (1, {}, {}, 10, 0, 'active');
+         INSERT INTO session_events
+             (session_ref, sequence, event_id, occurred_seconds, occurred_nanos,
+              previous_hash, event_hash, kind, body)
+             VALUES (1, 1, {}, 10, 0, NULL, {}, 'SessionStarted', 'null');
+         INSERT INTO session_idempotency
+             (session_id, request_id, command_identity, outcome, event_sequence)
+             VALUES ({}, {}, {}, 'event', 1);
+         INSERT INTO session_creation_idempotency
+             (singleton, request_id, command_identity, session_id)
+             VALUES (1, {}, {}, {});",
+        hex_blob(&session_id),
+        hex_blob(&project_id),
+        hex_blob(&event_id),
+        hex_blob(&event_hash),
+        hex_blob(&session_id),
+        hex_blob(&request_id),
+        hex_blob(&command_identity),
+        hex_blob(&creation_request_id),
+        hex_blob(&creation_identity),
+        hex_blob(&session_id),
+    );
+    sqlx::raw_sql(&fixture).execute(&pool).await.unwrap();
+
+    apply_migrations_range(&pool, 6, 7).await;
+
+    let metadata = sqlx::query!(
+        "SELECT session_id, project_id, created_seconds, created_nanos, status
+         FROM session_metadata WHERE session_id = ?",
+        session_id,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(metadata.project_id, project_id);
+    assert_eq!(metadata.status, "active");
+
+    let event = sqlx::query!(
+        "SELECT session_ref, sequence, event_id FROM session_events WHERE session_ref = ?",
+        session_id,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(event.session_ref, session_id);
+    assert_eq!(event.sequence, 1);
+    assert_eq!(event.event_id, event_id);
+
+    let idempotency = sqlx::query!(
+        "SELECT request_id, event_sequence FROM session_idempotency WHERE session_id = ?",
+        session_id,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(idempotency.request_id, request_id);
+    assert_eq!(idempotency.event_sequence, 1);
+
+    let creation = sqlx::query!(
+        "SELECT session_id FROM session_creation_idempotency WHERE request_id = ?",
+        creation_request_id,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(creation.session_id, session_id);
+}
+
 #[tokio::test]
 async fn persists_and_reloads_session_with_projection() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
@@ -362,8 +485,8 @@ async fn event_page_rejects_metadata_without_initial_event() {
     let status = "active".to_owned();
     sqlx::query!(
         "INSERT INTO session_metadata
-             (singleton, session_id, project_id, created_seconds, created_nanos, status)
-             VALUES (1, ?, ?, ?, ?, ?)",
+             (session_id, project_id, created_seconds, created_nanos, status)
+             VALUES (?, ?, ?, ?, ?)",
         session_id_bytes,
         project_id,
         created_seconds,
@@ -400,7 +523,7 @@ async fn migrations_upgrade_and_are_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7]);
     let index_count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'session_events_occurred_at'",
@@ -600,7 +723,13 @@ async fn schema_contains_length_and_range_guards() {
     assert!(event_schema.contains("length(event_hash) = 32"));
     assert!(event_schema.contains("sequence >= 1"));
 
-    let creation_schema = include_str!("../../migrations/0006_session_creation_idempotency.sql");
+    let creation_schema: String = sqlx::query_scalar!(
+        "SELECT sql as \"sql!: String\" FROM sqlite_master
+         WHERE type = 'table' AND name = 'session_creation_idempotency'"
+    )
+    .fetch_one(repository.pool_for_test())
+    .await
+    .unwrap();
     assert!(creation_schema.contains("length(request_id) = 16"));
     assert!(creation_schema.contains("length(command_identity) = 32"));
     assert!(creation_schema.contains("length(session_id) = 16"));
@@ -621,8 +750,8 @@ async fn schema_contains_length_and_range_guards() {
     ] {
         let malformed_creation = sqlx::query!(
             "INSERT INTO session_creation_idempotency
-             (singleton, request_id, command_identity, session_id)
-             VALUES (1, ?, ?, ?)",
+             (request_id, command_identity, session_id)
+             VALUES (?, ?, ?)",
             request_id,
             command_identity,
             stored_session_id,
@@ -640,7 +769,8 @@ async fn schema_contains_length_and_range_guards() {
         "INSERT INTO session_events
          (session_ref, sequence, event_id, occurred_seconds, occurred_nanos,
           previous_hash, event_hash, kind, body)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        valid_session_id,
         99_i64,
         event_id,
         10_i64,
@@ -740,7 +870,7 @@ async fn concurrent_retries_share_one_committed_event() {
 }
 
 #[tokio::test]
-async fn enables_foreign_keys_and_uses_single_session_schema() {
+async fn enables_foreign_keys_and_blocks_deleting_a_referenced_session() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await
         .unwrap();
@@ -757,15 +887,6 @@ async fn enables_foreign_keys_and_uses_single_session_schema() {
         .unwrap();
     assert_eq!(recursive_triggers, 1);
 
-    let event_schema: String = sqlx::query_scalar!(
-        "SELECT sql as \"sql!: String\" FROM sqlite_master
-         WHERE type = 'table' AND name = 'session_events'"
-    )
-    .fetch_one(repository.pool_for_test())
-    .await
-    .unwrap();
-    assert!(!event_schema.contains("session_id"));
-
     let session = Session::new(
         SessionId::new().unwrap(),
         ProjectId::new().unwrap(),
@@ -777,16 +898,174 @@ async fn enables_foreign_keys_and_uses_single_session_schema() {
         .execute(repository.pool_for_test())
         .await;
     delete.unwrap_err();
+}
 
+#[tokio::test]
+async fn recreating_the_same_session_id_conflicts() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        Timestamp::from_unix_timestamp(10).unwrap(),
+    )
+    .unwrap();
+    repository.create_session(session.clone()).await.unwrap();
+    let error = repository.create_session(session).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+    assert!(std::error::Error::source(&error).is_some());
+}
+
+#[tokio::test]
+async fn two_distinct_sessions_coexist_without_conflict() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let first = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        Timestamp::from_unix_timestamp(10).unwrap(),
+    )
+    .unwrap();
     let second = Session::new(
         SessionId::new().unwrap(),
         ProjectId::new().unwrap(),
         Timestamp::from_unix_timestamp(20).unwrap(),
     )
     .unwrap();
-    let error = repository.create_session(second).await.unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Conflict);
-    assert!(std::error::Error::source(&error).is_some());
+    repository.create_session(first.clone()).await.unwrap();
+    repository.create_session(second.clone()).await.unwrap();
+    assert_eq!(
+        repository
+            .load_session(first.id())
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot(),
+        first.snapshot()
+    );
+    assert_eq!(
+        repository
+            .load_session(second.id())
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot(),
+        second.snapshot()
+    );
+}
+
+/// Regression test for the pre-multi-session bug where `load_session_from`
+/// and `load_event_page` had no `session_ref` filter: two sessions whose
+/// sequences collide (both start at 1) must never leak each other's events.
+#[tokio::test]
+async fn sessions_with_colliding_sequences_are_isolated() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut first = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        Timestamp::from_unix_timestamp(1).unwrap(),
+    )
+    .unwrap();
+    first
+        .append_message(Timestamp::from_unix_timestamp(2).unwrap(), "first session")
+        .unwrap();
+    let mut second = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        Timestamp::from_unix_timestamp(1).unwrap(),
+    )
+    .unwrap();
+    second
+        .append_message(Timestamp::from_unix_timestamp(2).unwrap(), "second session")
+        .unwrap();
+    repository.create_session(first.clone()).await.unwrap();
+    repository.create_session(second.clone()).await.unwrap();
+
+    let loaded_first = repository.load_session(first.id()).await.unwrap().unwrap();
+    assert_eq!(loaded_first.events(), first.events());
+    let loaded_second = repository.load_session(second.id()).await.unwrap().unwrap();
+    assert_eq!(loaded_second.events(), second.events());
+
+    let first_page = repository
+        .load_event_page(first.id(), 1, 10)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first_page.events(), first.events());
+    let second_page = repository
+        .load_event_page(second.id(), 1, 10)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second_page.events(), second.events());
+}
+
+#[tokio::test]
+async fn list_sessions_are_bounded_ordered_and_cursor_aware() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for seconds in [10, 20, 30] {
+        let session = Session::new(
+            SessionId::new().unwrap(),
+            ProjectId::new().unwrap(),
+            Timestamp::from_unix_timestamp(seconds).unwrap(),
+        )
+        .unwrap();
+        ids.push(session.id());
+        repository.create_session(session).await.unwrap();
+    }
+    let [first_id, second_id, third_id] = ids[..] else {
+        panic!("expected exactly three session ids");
+    };
+
+    let first_page = repository.list_session_summaries(None, 2).await.unwrap();
+    assert_eq!(
+        first_page
+            .sessions()
+            .iter()
+            .map(session::SessionSummary::id)
+            .collect::<Vec<_>>(),
+        [first_id, second_id]
+    );
+    assert!(first_page.has_more());
+
+    let second_page = repository
+        .list_session_summaries(Some(second_id), 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        second_page
+            .sessions()
+            .iter()
+            .map(session::SessionSummary::id)
+            .collect::<Vec<_>>(),
+        [third_id]
+    );
+    assert!(!second_page.has_more());
+
+    let unknown_cursor = repository
+        .list_session_summaries(Some(SessionId::new().unwrap()), 2)
+        .await
+        .unwrap_err();
+    assert_eq!(unknown_cursor.kind(), ErrorKind::Conflict);
+
+    let zero_limit = repository
+        .list_session_summaries(None, 0)
+        .await
+        .unwrap_err();
+    assert_eq!(zero_limit.kind(), ErrorKind::Conflict);
+
+    let oversized_limit = repository
+        .list_session_summaries(None, session::MAX_SESSION_LIST_PAGE_SESSIONS + 1)
+        .await
+        .unwrap_err();
+    assert_eq!(oversized_limit.kind(), ErrorKind::Conflict);
 }
 
 #[tokio::test]

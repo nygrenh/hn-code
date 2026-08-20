@@ -17,7 +17,7 @@ use command_args::{Cli, Command as CliCommand, CredentialBackend};
 use id_base::{CommandIdentity, Id, RequestId, SessionId};
 use key_store::{DeviceCredential, FileKeyStore, KeyStore, OsKeyStore};
 use observe_base::tracing::{debug, info, warn};
-use output::{ExecutionOutput, Output};
+use output::{ExecutionOutput, Output, SessionListOutput};
 use pending::PendingStore;
 use protocol::{ChatResponse, Message};
 use replica_sqlite::SqliteReplicaStore;
@@ -83,7 +83,11 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             .map_err(|error| cli_err!(Replica, "failed to load the client replica", error,))?;
         return write_client_output(command_name, None, &client, "local", None);
     }
-    if !matches!(cli.command, CliCommand::CreateSession { .. }) && configured_session_id.is_none() {
+    if !matches!(
+        cli.command,
+        CliCommand::CreateSession { .. } | CliCommand::ListSessions { .. }
+    ) && configured_session_id.is_none()
+    {
         return Err(missing_session_id());
     }
 
@@ -190,6 +194,47 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             })?;
         pending_store.clear(request_id, identity).await?;
         write_client_output(command_name, Some(request_id), &client, "committed", None)?;
+        close_transport(&mut transport).await?;
+        return Ok(());
+    }
+
+    if let CliCommand::ListSessions {
+        request_id: _,
+        after,
+        page_sessions,
+    } = &cli.command
+    {
+        let request_id = match explicit_request_id {
+            Some(request_id) => request_id,
+            None => RequestId::new().map_err(id_error)?,
+        };
+        context.request_id = Some(request_id);
+        let after_id = after
+            .as_deref()
+            .map(parse_session_id)
+            .transpose()?
+            .map_or(Id::nil(), Into::into);
+        let list_command =
+            protocol::Frame::new(Message::Command(protocol::Command::ListSessions {
+                request_id: request_id.into(),
+                after: after_id,
+                page_sessions: *page_sessions,
+            }));
+        send_frame(&mut transport, &mut channel, &codec, &list_command).await?;
+        let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
+        let Message::SessionList(response) = frame.message else {
+            return Err(cli_err!(
+                Protocol,
+                "master did not return a session list response"
+            ));
+        };
+        if RequestId::from(response.request_id) != request_id {
+            return Err(cli_err!(
+                Protocol,
+                "session list response request id does not match"
+            ));
+        }
+        SessionListOutput::write(command_name, request_id, &response)?;
         close_transport(&mut transport).await?;
         return Ok(());
     }
@@ -368,7 +413,7 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             pending_store.clear(request_id, identity).await?;
             ExecutionOutput::write(&response)?;
         }
-        CliCommand::Status | CliCommand::CreateSession { .. } => {
+        CliCommand::Status | CliCommand::CreateSession { .. } | CliCommand::ListSessions { .. } => {
             return Err(cli_err!(Startup, "command dispatch is invalid"));
         }
     }
@@ -580,6 +625,7 @@ fn frame_kind(message: &Message) -> &'static str {
         Message::ExecutionResponse(_) => "execution-response",
         Message::Resume(_) => "resume",
         Message::Sync(_) => "sync",
+        Message::SessionList(_) => "session-list",
         Message::ChatResponse(_) => "chat-response",
         Message::ChatResponseChunk(_) => "chat-response-chunk",
         Message::Error { .. } => "error",
@@ -1051,7 +1097,10 @@ fn correlated_chat_response(
         | Message::ChatResponseChunk(_)
         | Message::ExecutionResponse(_)
         | Message::Resume(_)
-        | Message::Sync(_) => Err(cli_err!(Protocol, "master returned an unexpected response")),
+        | Message::Sync(_)
+        | Message::SessionList(_) => {
+            Err(cli_err!(Protocol, "master returned an unexpected response"))
+        }
     }
 }
 
@@ -1122,6 +1171,7 @@ const CHAT_COMMANDS: &[(&str, &str, &str)] = &[
     ("exit", "", "leave the chat session (alias: /quit)"),
     ("clear", "", "clear the terminal screen"),
     ("status", "", "show local session status"),
+    ("sessions", "", "list sessions known to the master"),
     ("resume", "", "force a resync with the master now"),
     ("checkpoint", "<label>", "create a labeled checkpoint"),
     (
@@ -1262,6 +1312,10 @@ where
         }
         "status" => {
             chat_status(ctx, reconnect_config.master_url);
+            Ok(LoopSignal::Continue)
+        }
+        "sessions" => {
+            chat_sessions(ctx).await?;
             Ok(LoopSignal::Continue)
         }
         "resume" => {
@@ -1716,6 +1770,46 @@ where
     resume_until_complete(ctx.client, &mut resume_exchange).await?;
     println!("[reconnected]");
     Ok(true)
+}
+
+async fn chat_sessions<S>(ctx: &mut ChatSession<'_, S>) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let request_id = RequestId::new().map_err(id_error)?;
+    let command = protocol::Frame::new(Message::Command(protocol::Command::ListSessions {
+        request_id: request_id.into(),
+        after: Id::nil(),
+        page_sessions: 32,
+    }));
+    send_frame(ctx.transport, ctx.channel, ctx.codec, &command).await?;
+    let frame = receive_frame(ctx.transport, ctx.channel, ctx.codec).await?;
+    let Message::SessionList(response) = frame.message else {
+        return Err(cli_err!(
+            Protocol,
+            "master did not return a session list response"
+        ));
+    };
+    if RequestId::from(response.request_id) != request_id {
+        return Err(cli_err!(
+            Protocol,
+            "session list response request id does not match"
+        ));
+    }
+    if response.sessions.is_empty() {
+        println!("no sessions");
+    } else {
+        for summary in &response.sessions {
+            println!(
+                "{}  {}  created={}",
+                summary.session_id, summary.status, summary.created_at.seconds
+            );
+        }
+        if response.has_more {
+            println!("(more sessions available)");
+        }
+    }
+    Ok(())
 }
 
 async fn handle_chat_response<S>(

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT session_id FROM session_metadata WHERE singleton = 1",
+  "query": "SELECT session_id FROM session_creation_idempotency WHERE request_id = ?",
   "describe": {
     "columns": [
       {
@@ -10,9 +10,9 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [false]
   },
-  "hash": "f18261d061eb47638a62409631ad11e19c6afaf12ad51d3a6f7de879c830941d"
+  "hash": "560a2426f618d67688c6c6ca2c1716f4fdfc3aed3efa4064f622f2bde9606b9e"
 }

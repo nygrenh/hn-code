@@ -24,7 +24,10 @@ pub use model::{
     AppendResult, Checkpoint, CreateResult, EventInput, IdempotencyKey, Session, SessionSnapshot,
     SessionStatus,
 };
-pub use repository::{MAX_SESSION_EVENT_PAGE_EVENTS, SessionEventPage, SessionRepository};
+pub use repository::{
+    MAX_SESSION_EVENT_PAGE_EVENTS, MAX_SESSION_LIST_PAGE_SESSIONS, SessionEventPage,
+    SessionListPage, SessionRepository, SessionSummary,
+};
 
 mod lifecycle;
 mod model;

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT COALESCE(MAX(sequence), 0) AS \"last_sequence!: i64\"\n             FROM session_events",
+  "query": "SELECT COALESCE(MAX(sequence), 0) AS \"last_sequence!: i64\"\n             FROM session_events WHERE session_ref = ?",
   "describe": {
     "columns": [
       {
@@ -10,9 +10,9 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [false]
   },
-  "hash": "ed99537b636cddf0372103ad2c7543d5d76dd0393c0b1253ae28bf51def6c322"
+  "hash": "8ddea8419720167f2e2db4c75d944ea6c7ff7bfcbec42b663ca59808d434a0e0"
 }

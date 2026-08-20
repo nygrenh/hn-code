@@ -1534,6 +1534,7 @@ where
             | Message::ChatResponseChunk(_)
             | Message::ExecutionResponse(_)
             | Message::Sync(_)
+            | Message::SessionList(_)
             | Message::Error { .. } => {
                 Err(master_err!(Protocol, "message is not a client request"))
             }
@@ -1589,6 +1590,41 @@ where
                     session_id: session_id.into(),
                     event: to_wire_event(event),
                 })))
+            }
+            Command::ListSessions {
+                request_id,
+                after,
+                page_sessions,
+            } => {
+                self.security.require_trusted(peer)?;
+                let after = (after != id_base::Id::nil()).then(|| SessionId::from_uuid(after));
+                let page_sessions = usize::try_from(page_sessions).map_err(|error| {
+                    master_err!(Protocol, "list sessions page size is invalid", error,)
+                })?;
+                let page = self
+                    .service
+                    .list_sessions(after, page_sessions)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not list sessions", error,)
+                    })?;
+                let sessions = page
+                    .sessions()
+                    .iter()
+                    .map(|summary| protocol::WireSessionSummary {
+                        session_id: summary.id().into(),
+                        project_id: summary.project_id().into(),
+                        created_at: protocol::WireTimestamp::from_timestamp(summary.created_at()),
+                        status: summary.status().as_str().to_owned(),
+                    })
+                    .collect();
+                Ok(Frame::new(Message::SessionList(
+                    protocol::SessionListResponse {
+                        request_id,
+                        sessions,
+                        has_more: page.has_more(),
+                    },
+                )))
             }
             Command::AppendMessage {
                 request_id,
@@ -2516,6 +2552,7 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
         Message::Command(command) => Some(match command {
             Command::Pair { request_id, .. }
             | Command::CreateSession { request_id }
+            | Command::ListSessions { request_id, .. }
             | Command::AppendMessage { request_id, .. }
             | Command::CreateCheckpoint { request_id, .. }
             | Command::CompleteSession { request_id, .. }
@@ -3342,6 +3379,14 @@ mod tests {
             Box::pin(async { Err(NonCloneRepositoryError) })
         }
 
+        fn list_sessions<'a>(
+            &'a self,
+            _: Option<SessionId>,
+            _: usize,
+        ) -> TestRepositoryFuture<'a, Result<session::SessionListPage, Self::Error>> {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
         fn append<'a>(
             &'a self,
             _: SessionId,
@@ -3428,6 +3473,14 @@ mod tests {
                 self.inner
                     .load_event_page(session_id, next_sequence, page_events),
             )
+        }
+
+        fn list_sessions<'a>(
+            &'a self,
+            after: Option<SessionId>,
+            page_sessions: usize,
+        ) -> TestRepositoryFuture<'a, Result<session::SessionListPage, Self::Error>> {
+            Box::pin(self.inner.list_session_summaries(after, page_sessions))
         }
 
         fn append<'a>(
@@ -4845,26 +4898,32 @@ mod tests {
             );
         };
         assert_eq!(replayed, created);
+        let created_session_id = created.session_id;
         let mut client =
             Client::from_created_response(replica_store.clone(), create_request, created)
                 .await
                 .unwrap();
         assert_eq!(client.snapshot().event_count(), 1);
 
-        let conflicting_create = RequestId::new().unwrap();
+        // A distinct request id now creates a second, distinct session
+        // instead of conflicting with the first: multi-session support means
+        // "no cached id" no longer implies "the database already has one".
+        let second_create = RequestId::new().unwrap();
         let response = roundtrip_until(
             &mut transport,
             &mut channel,
             &codec,
-            &client_core::create_session_frame(conflicting_create),
+            &client_core::create_session_frame(second_create),
             deadline,
         )
         .await;
-        let Message::Error { request_id, error } = response.message else {
-            panic!("expected singleton create conflict");
+        let Message::CommandEvent(second_created) = response.message else {
+            panic!(
+                "expected correlated create-session event: {:?}",
+                response.message
+            );
         };
-        assert_eq!(request_id, Some(conflicting_create.into()));
-        assert_eq!(error.code, WireErrorCode::Conflict);
+        assert_ne!(second_created.session_id, created_session_id);
 
         let checkpoint_request = RequestId::new().unwrap();
         let response = roundtrip_until(
@@ -5047,6 +5106,100 @@ mod tests {
             verification_service.events(session_id).await.unwrap().len(),
             1
         );
+    }
+
+    #[::tokio::test]
+    async fn list_sessions_returns_created_sessions_in_order() {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let provider = RecordingProvider {
+            calls: Arc::clone(&calls),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let peer = test_peer_identity();
+
+        let first_create = endpoint
+            .handle_command(
+                Command::CreateSession {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::CommandEvent(first) = first_create.message else {
+            panic!("expected correlated create-session event");
+        };
+        let second_create = endpoint
+            .handle_command(
+                Command::CreateSession {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::CommandEvent(second) = second_create.message else {
+            panic!("expected correlated create-session event");
+        };
+        assert_ne!(first.session_id, second.session_id);
+
+        let list_request_id = RequestId::new().unwrap();
+        let response = endpoint
+            .handle_command(
+                Command::ListSessions {
+                    request_id: list_request_id.into_uuid(),
+                    after: id_base::Id::nil(),
+                    page_sessions: 10,
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::SessionList(list) = response.message else {
+            panic!("expected session list response: {:?}", response.message);
+        };
+        assert_eq!(list.request_id, list_request_id.into_uuid());
+        assert!(!list.has_more);
+        let ids: Vec<_> = list
+            .sessions
+            .iter()
+            .map(|summary| summary.session_id)
+            .collect();
+        assert_eq!(ids, [first.session_id, second.session_id]);
+    }
+
+    #[::tokio::test]
+    async fn untrusted_peer_is_rejected_for_list_sessions() {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let provider = RecordingProvider {
+            calls: Arc::clone(&calls),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let root = std::env::temp_dir().join(format!(
+            "tau-master-list-sessions-security-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
+        let key_store: Arc<dyn KeyStore> = Arc::new(FileKeyStore::new(&root));
+        let endpoint =
+            MasterEndpoint::with_key_store(service, Arc::new(provider), key_store, "master", None)
+                .unwrap();
+        let peer = test_peer_identity();
+        let error = endpoint
+            .handle_command(
+                Command::ListSessions {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                    after: id_base::Id::nil(),
+                    page_sessions: 10,
+                },
+                &peer,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Pairing);
+        drop(std::fs::remove_dir_all(root));
     }
 
     #[cfg(target_os = "linux")]
