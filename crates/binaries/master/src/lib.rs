@@ -3967,6 +3967,33 @@ mod tests {
         ));
         assert_eq!(replica_assistant_event, assistant_event);
 
+        // A second message sent right after the first, without the
+        // intervening resync above, would see its user event as a sequence
+        // gap: the master commits an assistant-response event after every
+        // user event, but only the user event rides back on the chat
+        // response, so a client that never resyncs falls one event behind
+        // on every turn.
+        let second_request_id = RequestId::new().unwrap();
+        let second_content = "stage 5 second message";
+        let response = roundtrip_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &client.append_message_command(second_request_id, second_content),
+            deadline,
+        )
+        .await;
+        let Message::ChatResponse(second_response) = response.message else {
+            panic!("expected a second chat response");
+        };
+        assert_eq!(
+            client
+                .apply_received_event(second_response.user_event)
+                .await
+                .unwrap(),
+            client_core::ApplyResult::Applied
+        );
+
         transport.close_until(deadline).await.unwrap();
         join_fixture(server_task, deadline).await.unwrap().unwrap();
     }

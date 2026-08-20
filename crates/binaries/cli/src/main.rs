@@ -1029,6 +1029,23 @@ where
         );
         let response = handle_chat_response(client, frame, request_id, session_id).await?;
         pending_store.clear(request_id, identity).await?;
+
+        // The master commits the assistant-response event right after the
+        // user's message event, but only the user event rides back on the
+        // chat response (see `protocol::ChatResponse`). Without this resync
+        // the replica's cursor stays one event behind after every turn, and
+        // the next turn's user event looks like a sequence gap to
+        // `client.apply_received_event`, failing with "master sent an
+        // invalid committed event".
+        let mut resume_exchange = TransportResumeExchange {
+            transport,
+            channel,
+            codec,
+            deadline: operation_deadline(),
+        };
+        debug!("synchronizing local replica after chat response");
+        resume_until_complete(client, &mut resume_exchange).await?;
+
         println!("{response}");
     }
     Ok(())
