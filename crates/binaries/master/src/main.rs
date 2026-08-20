@@ -26,8 +26,22 @@
 
 #![forbid(unsafe_code)]
 
-fn main() -> Result<(), master::Error> {
+use observe_base::tracing::error;
+
+fn main() -> std::process::ExitCode {
     process_base::init_tracing(0);
+    let result = run();
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(startup_error) => {
+            error!(error = %startup_error.message(), "master exited with a startup error");
+            process_base::report_error(&startup_error);
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), master::Error> {
     let runtime = runtime_base::tokio::runtime::Runtime::new().map_err(master::startup_error)?;
     runtime.block_on(async {
         let database_url = std::env::var("TAU_SESSION_DATABASE")

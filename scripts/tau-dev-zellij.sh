@@ -28,6 +28,13 @@ require_command() {
 # a client can start pairing before the master is ready to accept it, which
 # permanently kills the chat pane (pairing codes are single-use, and nothing
 # restarts a pane whose command has exited).
+#
+# This raw connect-and-immediately-close is exactly the shape of "connection
+# that never completes a handshake" that used to crash the whole master; it
+# stays safe only because crates/binaries/master/src/lib.rs's accept loop
+# treats a per-attempt accept/handshake fault as non-fatal (see the
+# transport_server::ErrorKind::Accept case in serve_with_shutdown). If that
+# ever regresses, this probe will bring the master down on every startup.
 wait_for_master_listening() {
 	local url="$1" host port deadline
 	url="${url#*://}"
@@ -46,20 +53,26 @@ wait_for_master_listening() {
 # Reads a saved session id, or pairs and creates one, then exports
 # TAU_SESSION_ID. Runs inside the Nix environment; requires cargo.
 ensure_session_id() {
-	if [[ -f "${TAU_DEV_SESSION_FILE}" ]]; then
-		IFS= read -r TAU_SESSION_ID <"${TAU_DEV_SESSION_FILE}"
-		if [[ "${TAU_SESSION_ID}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+	# A saved session id only means something if the database it names a
+	# session in still exists; a wiped-and-recreated .tau (which this dev
+	# workflow hits often) leaves a validly-formatted but orphaned id that
+	# would otherwise fail confusingly deep inside replica load/resume.
+	if [[ -f "${TAU_DEV_SESSION_FILE}" && -f "${state_dir}/tau-session.db" ]]; then
+		IFS= read -r TAU_SESSION_ID <"${TAU_DEV_SESSION_FILE}" || true
+		if [[ "${TAU_SESSION_ID:-}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
 			export TAU_SESSION_ID
 			return
 		fi
 		unset TAU_SESSION_ID
 		printf 'Ignored invalid saved session id\n' >&2
+	else
+		rm -f -- "${TAU_DEV_SESSION_FILE}"
 	fi
 
 	local output temporary
-	output="$(cargo run --quiet -p tau-cli -- create-session)" || die "create-session failed: ${output}"
+	output="$(cargo run --quiet -p tau-cli -- create-session 2>&1)" || die "create-session failed: ${output}"
 	TAU_SESSION_ID="$(printf '%s\n' "${output}" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')"
-	[[ -n "${TAU_SESSION_ID}" ]] || die "create-session did not return a session id"
+	[[ -n "${TAU_SESSION_ID}" ]] || die "create-session did not return a session id: ${output}"
 	export TAU_SESSION_ID
 
 	temporary="${TAU_DEV_SESSION_FILE}.$$"
@@ -72,7 +85,7 @@ master_pane() {
 	cd -- "${repo_root}"
 	export TAU_KEY_STORE="${master_keys}"
 	export TAU_LOG_FILE="${state_dir}/logs/master.log"
-	exec nix develop --command watchexec "${watch_arguments[@]}" -- cargo run -p tau-master
+	exec nix develop --command watchexec --no-process-group "${watch_arguments[@]}" -- cargo run -p tau-master
 }
 
 client_chat() {
@@ -122,7 +135,7 @@ __client-chat)
 	;;
 --help | -h)
 	printf 'Usage: %s [--dry-run]\n' "${0##*/}"
-	printf 'Starts or attaches to the %s Zellij development session.\n' "${session_name}"
+	printf 'Starts (always fresh) the %s Zellij development session.\n' "${session_name}"
 	exit 0
 	;;
 "" | --dry-run) ;;
@@ -140,7 +153,9 @@ export TAU_OPENAI_MODEL="${TAU_OPENAI_MODEL:-qwen3.8-27b}"
 export TAU_OPENAI_BASE_URL="${TAU_OPENAI_BASE_URL:-http://127.0.0.1:30000}"
 
 # Debug logging by default in dev so both sides show what's happening.
-export TAU_LOG="${TAU_LOG:-debug}"
+# sqlx's own query tracing is kept at warn: its debug output is multi-KB
+# per query and drowns out everything else in both the logs and the panes.
+export TAU_LOG="${TAU_LOG:-debug,sqlx=warn}"
 
 umask 077
 mkdir -p -- "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs" "${state_dir}/logs"
@@ -198,19 +213,18 @@ if [[ "${1:-}" == "--dry-run" ]]; then
 	exit 0
 fi
 
-session_exists=false
-while IFS= read -r active_session; do
-	if [[ "${active_session}" == "${session_name}" ]]; then
-		session_exists=true
-		break
-	fi
-done < <(zellij list-sessions --short 2>/dev/null || true)
-if [[ "${session_exists}" == true ]]; then
-	# --force-run-commands: a session zellij considers "dead" (its panes'
-	# commands already exited, e.g. after a crash) is resurrected from its
-	# serialized cache with each pane paused at a "Waiting to run" prompt
-	# instead of auto-running. Force it so reattaching always just works.
-	exec zellij attach --force-run-commands "${session_name}"
-fi
+# Never attach to a possibly-existing session. Zellij continuously
+# re-serializes a live session's state for crash recovery (session
+# resurrection), and that serialization *rewrites* each pane's command to
+# whatever leaf binary it discovers running (e.g. the bare compiled
+# tau-master, skipping nix/watchexec/cargo) marked start_suspended. This
+# happens to a healthy session within seconds, not just after a crash: an
+# attach (even forced) then replays that stale, unwrapped command instead
+# of this script's master_pane()/client_chat(), silently losing
+# TAU_KEY_STORE/TAU_LOG_FILE/watchexec live-reload. Always killing and
+# recreating from our own layout file is the only way to guarantee the
+# panes run what this script actually intends.
+zellij kill-session "${session_name}" >/dev/null 2>&1 || true
+zellij delete-session "${session_name}" >/dev/null 2>&1 || true
 
 exec zellij --session "${session_name}" --new-session-with-layout "${layout_file}"
