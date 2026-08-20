@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     future::Future,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::Arc,
     time::{Duration, Instant},
@@ -88,11 +89,14 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
     let master_url = cli.master_url.unwrap_or_else(|| {
         std::env::var("TAU_MASTER_URL").unwrap_or_else(|_| "ws://127.0.0.1:4321".to_owned())
     });
-    let pending_path = cli
+    let pending_file_override = cli
         .pending_file
-        .or_else(|| std::env::var_os("TAU_PENDING_COMMAND").map(Into::into))
-        .unwrap_or_else(|| ".tau/pending-command.json".into());
-    let pending_store = PendingStore::new(pending_path);
+        .clone()
+        .or_else(|| std::env::var_os("TAU_PENDING_COMMAND").map(Into::into));
+    let pending_path = pending_file_override
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(".tau/pending-command.json"));
+    let pending_store = PendingStore::new(pending_path.clone());
     let key_store = select_key_store(cli.credential_backend, cli.key_store)?;
     let (key_store, identity, credential) = load_key_material(key_store).await?;
     if let Some(credential) = &credential
@@ -127,59 +131,8 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
         decode_hex_key(&encoded)?
     };
 
-    info!(master_url = %master_url, "connecting to master");
-    let mut transport = ClientTransport::connect_until(&master_url, operation_deadline())
-        .await
-        .inspect_err(|error| warn!(error = %error.message(), "failed to connect to master"))
-        .map_err(|error| cli_err!(Transport, "failed to connect to the master", error,))?;
-    debug!("transport connected; starting secure-channel handshake");
-    let client_config = ClientConfig::new(identity).map_err(|error| {
-        cli_err!(
-            SecureChannel,
-            "failed to initialize client configuration",
-            error,
-        )
-    })?;
-    let client_config = client_config
-        .expected_server_static_key(expected_master_key)
-        .map_err(|error| {
-            cli_err!(
-                SecureChannel,
-                "failed to initialize client configuration",
-                error,
-            )
-        })?;
-    let mut handshake = ClientHandshake::new(client_config.clone())
-        .map_err(|error| cli_err!(SecureChannel, "failed to initialize secure channel", error,))?;
-    transport
-        .send_until(
-            handshake
-                .start()
-                .map_err(|error| {
-                    cli_err!(SecureChannel, "failed to create client handshake", error,)
-                })?
-                .into(),
-            operation_deadline(),
-        )
-        .await
-        .map_err(|error| cli_err!(Transport, "failed to send client handshake", error,))?;
-    let handshake_response = transport
-        .recv_until(operation_deadline())
-        .await
-        .map_err(|error| cli_err!(Transport, "failed to receive server handshake", error,))?
-        .ok_or_else(|| cli_err!(SecureChannel, "master closed during handshake"))?;
-    let final_handshake = handshake
-        .receive(&handshake_response)
-        .map_err(|error| cli_err!(SecureChannel, "server handshake was rejected", error,))?
-        .ok_or_else(|| cli_err!(SecureChannel, "server sent an incomplete handshake"))?;
-    transport
-        .send_until(final_handshake.into(), operation_deadline())
-        .await
-        .map_err(|error| cli_err!(Transport, "failed to send final handshake", error,))?;
-    let mut channel = handshake
-        .finish()
-        .map_err(|error| cli_err!(SecureChannel, "failed to establish secure channel", error,))?;
-    debug!("secure channel established");
+    let (mut transport, mut channel) =
+        establish_session(&master_url, &identity, &expected_master_key).await?;
     let codec = JsonCodec::default();
 
     if let Some(pairing_code) = pairing_code {
@@ -195,7 +148,7 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             ));
         };
         if RequestId::from(response.request_id) != request_id
-            || response.device_static_key != client_config.static_key().public_key()
+            || response.device_static_key != identity.public_key()
             || response.master_static_key != channel.peer_identity().as_bytes()
         {
             return Err(cli_err!(
@@ -261,13 +214,28 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             write_client_output(command_name, None, &client, "synchronized", None)?;
         }
         CliCommand::Chat => {
+            // Chat gets its own pending-record file rather than sharing
+            // `pending_store` with one-shot commands: the interactive loop
+            // clears a leftover record it can't identify by content (see
+            // `clear_stale`), which is only safe when nothing but a chat
+            // session for this session id could ever have written it.
+            let chat_pending_store = match &pending_file_override {
+                Some(_) => pending_store.clone(),
+                None => PendingStore::new(chat_pending_path(&pending_path, session_id)),
+            };
+            let reconnect_config = ChatReconnectConfig {
+                master_url: &master_url,
+                identity: &identity,
+                expected_master_key: &expected_master_key,
+            };
             run_interactive_chat(
                 &mut client,
                 &mut transport,
                 &mut channel,
                 &codec,
-                &pending_store,
+                &chat_pending_store,
                 session_id,
+                &reconnect_config,
             )
             .await?;
         }
@@ -404,6 +372,86 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
         }
     }
     close_transport(&mut transport).await
+}
+
+/// Connects to the master and completes the secure-channel handshake.
+///
+/// Shared by the initial connection in [`run`] and the chat REPL's
+/// reconnect path, so a dropped connection can be re-established without
+/// re-running pairing (which is a one-time, single-use operation handled by
+/// the caller).
+async fn establish_session(
+    master_url: &str,
+    identity: &secure_channel::re_exports::NoiseKeyPair,
+    expected_master_key: &[u8],
+) -> Result<(ClientTransport, SecureChannel), Error> {
+    info!(master_url = %master_url, "connecting to master");
+    let mut transport = ClientTransport::connect_until(master_url, operation_deadline())
+        .await
+        .inspect_err(|error| warn!(error = %error.message(), "failed to connect to master"))
+        .map_err(|error| cli_err!(Transport, "failed to connect to the master", error,))?;
+    debug!("transport connected; starting secure-channel handshake");
+    let client_config = ClientConfig::new(identity.clone()).map_err(|error| {
+        cli_err!(
+            SecureChannel,
+            "failed to initialize client configuration",
+            error,
+        )
+    })?;
+    let client_config = client_config
+        .expected_server_static_key(expected_master_key.to_vec())
+        .map_err(|error| {
+            cli_err!(
+                SecureChannel,
+                "failed to initialize client configuration",
+                error,
+            )
+        })?;
+    let mut handshake = ClientHandshake::new(client_config)
+        .map_err(|error| cli_err!(SecureChannel, "failed to initialize secure channel", error,))?;
+    transport
+        .send_until(
+            handshake
+                .start()
+                .map_err(|error| {
+                    cli_err!(SecureChannel, "failed to create client handshake", error,)
+                })?
+                .into(),
+            operation_deadline(),
+        )
+        .await
+        .map_err(|error| cli_err!(Transport, "failed to send client handshake", error,))?;
+    let handshake_response = transport
+        .recv_until(operation_deadline())
+        .await
+        .map_err(|error| cli_err!(Transport, "failed to receive server handshake", error,))?
+        .ok_or_else(|| cli_err!(SecureChannel, "master closed during handshake"))?;
+    let final_handshake = handshake
+        .receive(&handshake_response)
+        .map_err(|error| cli_err!(SecureChannel, "server handshake was rejected", error,))?
+        .ok_or_else(|| cli_err!(SecureChannel, "server sent an incomplete handshake"))?;
+    transport
+        .send_until(final_handshake.into(), operation_deadline())
+        .await
+        .map_err(|error| cli_err!(Transport, "failed to send final handshake", error,))?;
+    let channel = handshake
+        .finish()
+        .map_err(|error| cli_err!(SecureChannel, "failed to establish secure channel", error,))?;
+    debug!("secure channel established");
+    Ok((transport, channel))
+}
+
+/// Derives the interactive chat REPL's own pending-record path from the
+/// default one-shot pending path, keyed by session id.
+///
+/// Chat needs a file no other command shares (see the `Chat` arm in
+/// [`run`]) so it can safely clear a record it cannot otherwise identify.
+fn chat_pending_path(pending_path: &Path, session_id: SessionId) -> PathBuf {
+    let parent = pending_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    parent.join(format!("pending-chat-{}.json", session_id.into_uuid()))
 }
 
 fn parse_execution_environment(values: Vec<String>) -> Result<BTreeMap<String, String>, Error> {
@@ -967,6 +1015,16 @@ fn correlated_execution_response(
     }
 }
 
+/// Parameters needed to re-establish a dropped chat connection.
+///
+/// Bundled so `run_interactive_chat` and `reconnect_chat_session` stay under
+/// clippy's argument-count limit.
+struct ChatReconnectConfig<'a> {
+    master_url: &'a str,
+    identity: &'a secure_channel::re_exports::NoiseKeyPair,
+    expected_master_key: &'a [u8],
+}
+
 async fn run_interactive_chat<S>(
     client: &mut Client<S>,
     transport: &mut ClientTransport,
@@ -974,6 +1032,7 @@ async fn run_interactive_chat<S>(
     codec: &JsonCodec,
     pending_store: &PendingStore,
     session_id: SessionId,
+    reconnect_config: &ChatReconnectConfig<'_>,
 ) -> Result<(), Error>
 where
     S: client_core::re_exports::ReplicaStore,
@@ -986,6 +1045,25 @@ where
         "connected to session {}; type a message and press enter, /exit to quit",
         session_id.into_uuid()
     );
+
+    // A record left behind here belongs to a previous `chat` process for
+    // this same session that never got the chance to clear it (crash, kill,
+    // an ungraceful pane restart). This process now owns the terminal, so
+    // nothing could still be relying on that record; drop it so the first
+    // message of this session isn't rejected as "another command has an
+    // uncertain outcome".
+    if pending_store.clear_stale().await.map_err(|error| {
+        cli_err!(
+            Pending,
+            "failed to reconcile a leftover pending command",
+            error,
+        )
+    })? {
+        println!(
+            "[a previous message's delivery could not be confirmed and will not be retried; resend it if it didn't arrive]"
+        );
+    }
+
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     loop {
         print!("> ");
@@ -1007,48 +1085,188 @@ where
             break;
         }
 
-        let identity = command_identity(
-            client.append_message_command(RequestId::from_uuid(Id::nil()), content),
-        )?;
-        debug!("acquiring a durable request id for the message");
-        let request_id = pending_store.acquire(identity, None).await?;
-        info!(request_id = %request_id, "sending chat message");
-        let command = client.append_message_command(request_id, content.to_owned());
-        send_frame(transport, channel, codec, &command).await?;
-        info!(
-            request_id = %request_id,
-            timeout_secs = IO_TIMEOUT.as_secs(),
-            "waiting for master's reply"
-        );
-        let started = Instant::now();
-        let frame = receive_frame(transport, channel, codec).await?;
-        info!(
-            request_id = %request_id,
-            elapsed_ms = started.elapsed().as_millis(),
-            "reply received"
-        );
-        let response = handle_chat_response(client, frame, request_id, session_id).await?;
-        pending_store.clear(request_id, identity).await?;
-
-        // The master commits the assistant-response event right after the
-        // user's message event, but only the user event rides back on the
-        // chat response (see `protocol::ChatResponse`). Without this resync
-        // the replica's cursor stays one event behind after every turn, and
-        // the next turn's user event looks like a sequence gap to
-        // `client.apply_received_event`, failing with "master sent an
-        // invalid committed event".
-        let mut resume_exchange = TransportResumeExchange {
+        match run_chat_turn(
+            client,
             transport,
             channel,
             codec,
-            deadline: operation_deadline(),
-        };
-        debug!("synchronizing local replica after chat response");
-        resume_until_complete(client, &mut resume_exchange).await?;
-
-        println!("{response}");
+            pending_store,
+            session_id,
+            content,
+        )
+        .await
+        {
+            Ok(response) => println!("{response}"),
+            Err(error) => {
+                println!("[message not confirmed: {}]", error.message());
+                if matches!(
+                    error.kind(),
+                    ErrorKind::Transport | ErrorKind::SecureChannel
+                ) && !reconnect_chat_session(
+                    &mut lines,
+                    client,
+                    transport,
+                    channel,
+                    codec,
+                    reconnect_config,
+                )
+                .await?
+                {
+                    break;
+                }
+            }
+        }
     }
     Ok(())
+}
+
+/// Runs one send/receive/apply/resync round trip for a single chat message.
+///
+/// Any failure here is released back to the caller with the local pending
+/// record already cleared (best effort) — the caller decides whether to
+/// warn-and-continue or reconnect, but never needs to worry about this
+/// turn's identity blocking a later, different message.
+async fn run_chat_turn<S>(
+    client: &mut Client<S>,
+    transport: &mut ClientTransport,
+    channel: &mut SecureChannel,
+    codec: &JsonCodec,
+    pending_store: &PendingStore,
+    session_id: SessionId,
+    content: &str,
+) -> Result<String, Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let identity =
+        command_identity(client.append_message_command(RequestId::from_uuid(Id::nil()), content))?;
+    debug!("acquiring a durable request id for the message");
+    let request_id = pending_store.acquire(identity, None).await?;
+    let result = run_chat_turn_after_acquire(
+        client, transport, channel, codec, request_id, content, session_id,
+    )
+    .await;
+    if result.is_err() {
+        let _clear_result = pending_store.clear(request_id, identity).await;
+    } else {
+        pending_store.clear(request_id, identity).await?;
+    }
+    result
+}
+
+async fn run_chat_turn_after_acquire<S>(
+    client: &mut Client<S>,
+    transport: &mut ClientTransport,
+    channel: &mut SecureChannel,
+    codec: &JsonCodec,
+    request_id: RequestId,
+    content: &str,
+    session_id: SessionId,
+) -> Result<String, Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    info!(request_id = %request_id, "sending chat message");
+    let command = client.append_message_command(request_id, content.to_owned());
+    send_frame(transport, channel, codec, &command).await?;
+    info!(
+        request_id = %request_id,
+        timeout_secs = IO_TIMEOUT.as_secs(),
+        "waiting for master's reply"
+    );
+    let started = Instant::now();
+    let frame = receive_frame(transport, channel, codec).await?;
+    info!(
+        request_id = %request_id,
+        elapsed_ms = started.elapsed().as_millis(),
+        "reply received"
+    );
+    let response = handle_chat_response(client, frame, request_id, session_id).await?;
+
+    // The master commits the assistant-response event right after the
+    // user's message event, but only the user event rides back on the
+    // chat response (see `protocol::ChatResponse`). Without this resync
+    // the replica's cursor stays one event behind after every turn, and
+    // the next turn's user event looks like a sequence gap to
+    // `client.apply_received_event`, failing with "master sent an
+    // invalid committed event".
+    let mut resume_exchange = TransportResumeExchange {
+        transport,
+        channel,
+        codec,
+        deadline: operation_deadline(),
+    };
+    debug!("synchronizing local replica after chat response");
+    resume_until_complete(client, &mut resume_exchange).await?;
+
+    Ok(response)
+}
+
+/// Reconnects the chat session's transport and secure channel after a
+/// connection-level failure, without exiting the REPL.
+///
+/// Retries with a short backoff while still reading stdin, so the user can
+/// type `/exit` (returns `Ok(false)`) instead of the terminal appearing
+/// frozen. Returns `Ok(true)` once reconnected and resynchronized.
+async fn reconnect_chat_session<S>(
+    lines: &mut tokio::io::Lines<tokio::io::BufReader<tokio::io::Stdin>>,
+    client: &mut Client<S>,
+    transport: &mut ClientTransport,
+    channel: &mut SecureChannel,
+    codec: &JsonCodec,
+    reconnect_config: &ChatReconnectConfig<'_>,
+) -> Result<bool, Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    println!("[reconnecting to master…]");
+    let mut delay = Duration::from_millis(500);
+    let (new_transport, new_channel) = loop {
+        tokio::select! {
+            biased;
+            line = lines.next_line() => {
+                let Some(line) = line
+                    .map_err(|error| cli_err!(Output, "failed to read chat input", error,))?
+                else {
+                    return Ok(false);
+                };
+                let typed = line.trim();
+                if typed == "/exit" || typed == "/quit" {
+                    return Ok(false);
+                }
+                if !typed.is_empty() {
+                    println!("[still reconnecting to master; message not sent]");
+                }
+            }
+            established = establish_session(
+                reconnect_config.master_url,
+                reconnect_config.identity,
+                reconnect_config.expected_master_key,
+            ) => {
+                match established {
+                    Ok(session) => break session,
+                    Err(error) => {
+                        warn!(error = %error.message(), "reconnect attempt failed");
+                        tokio::time::sleep(delay).await;
+                        delay = (delay * 2).min(Duration::from_secs(10));
+                    }
+                }
+            }
+        }
+    };
+    *transport = new_transport;
+    *channel = new_channel;
+
+    let mut resume_exchange = TransportResumeExchange {
+        transport,
+        channel,
+        codec,
+        deadline: operation_deadline(),
+    };
+    debug!("synchronizing local replica after reconnect");
+    resume_until_complete(client, &mut resume_exchange).await?;
+    println!("[reconnected]");
+    Ok(true)
 }
 
 async fn handle_chat_response<S>(

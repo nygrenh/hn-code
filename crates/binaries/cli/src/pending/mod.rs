@@ -65,6 +65,25 @@ impl PendingStore {
         tokio::task::block_in_place(|| self.clear_blocking(request_id, identity))
     }
 
+    /// Removes whatever record is present, regardless of identity.
+    ///
+    /// Returns whether a record was actually present and removed. Unlike
+    /// [`Self::clear`], this does not require knowing the record's identity
+    /// or request id, so it can reconcile a record left behind by a process
+    /// that never got the chance to `clear` it itself. Only safe to call
+    /// against a store no other process can still be legitimately using.
+    pub(crate) async fn clear_stale(&self) -> Result<bool, Error> {
+        tokio::task::block_in_place(|| self.clear_stale_blocking())
+    }
+
+    fn clear_stale_blocking(&self) -> Result<bool, Error> {
+        match fs::remove_file(&self.path) {
+            Ok(()) => sync_parent(&self.path).map(|()| true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(cli_err!(Pending, "failed to clear pending command", error,)),
+        }
+    }
+
     fn acquire_blocking(
         &self,
         identity: CommandIdentity,
@@ -501,6 +520,19 @@ mod tests {
                 .kind(),
             ErrorKind::Pending
         );
+    }
+
+    #[runtime_base::tokio::test(flavor = "multi_thread")]
+    async fn clear_stale_removes_any_record_and_is_a_no_op_when_absent() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        assert!(!store.clear_stale().await.unwrap());
+        assert!(!fixture.0.join("pending.json").exists());
+
+        store.acquire(identity("hello"), None).await.unwrap();
+        assert!(fixture.0.join("pending.json").exists());
+        assert!(store.clear_stale().await.unwrap());
+        assert!(!fixture.0.join("pending.json").exists());
     }
 
     #[cfg(unix)]
