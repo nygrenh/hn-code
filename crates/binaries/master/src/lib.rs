@@ -1177,6 +1177,13 @@ where
                         Err(error) if error.kind() == transport_server::ErrorKind::Timeout => {
                             continue;
                         }
+                        // A per-attempt accept or handshake fault (a bad or
+                        // abandoned connection) leaves the listener usable;
+                        // only unexpected transport errors are fatal here.
+                        Err(error) if error.kind() == transport_server::ErrorKind::Accept => {
+                            warn!(error = %error.message(), "master rejected a client connection attempt");
+                            continue;
+                        }
                         Err(error) => {
                             error!(error = %error.message(), "master failed to accept a client");
                             first_error = Some(master_err!(

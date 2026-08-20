@@ -291,6 +291,21 @@ the repository root before invoking it, so the canonical command is stable
 when called from another directory. Fix-capable actions remain in the normal
 hk pre-commit/fix paths and must be kept separate from read-only audits.
 
+### Local dev session (`scripts/tau-dev-zellij.sh`)
+
+- The script starts a Zellij session with a master pane and a chat-REPL pane,
+  each auto-rebuilding via `watchexec` on source changes.
+- Both processes call `process_base::init_tracing`, which writes structured
+  logs to stderr and, when `TAU_LOG_FILE` is set, also appends them to a file.
+  The launcher sets this to `.tau/logs/master.log` and `.tau/logs/chat.log`.
+  Read those files (e.g. `tail -f .tau/logs/master.log`) instead of trying to
+  read a Zellij pane's screen — `zellij action dump-screen` requires an
+  attached interactive client and does not work from a non-TTY shell (the
+  kind an agent runs commands in), and scrollback is lossy under
+  high-volume `TAU_LOG=debug` output regardless.
+- `TAU_LOG` (an `EnvFilter` expression, e.g. `debug` or `tau_master=debug`)
+  controls verbosity; the launcher defaults it to `debug`.
+
 ### Hooks
 
 - Repository hooks remain enabled and may run the fast flake pre-commit

@@ -981,6 +981,7 @@ where
     use std::io::Write;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
+    info!(session_id = %session_id, "chat session ready");
     println!(
         "connected to session {}; type a message and press enter, /exit to quit",
         session_id.into_uuid()

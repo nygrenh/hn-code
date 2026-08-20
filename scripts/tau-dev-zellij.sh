@@ -21,6 +21,28 @@ require_command() {
 	command -v "$1" >/dev/null 2>&1 || die "$1 is required"
 }
 
+# Waits until the master's listener actually accepts TCP connections.
+#
+# The master writes its identity file (which client_pane polls for) before
+# it binds its listener, so polling only for that file loses a narrow race:
+# a client can start pairing before the master is ready to accept it, which
+# permanently kills the chat pane (pairing codes are single-use, and nothing
+# restarts a pane whose command has exited).
+wait_for_master_listening() {
+	local url="$1" host port deadline
+	url="${url#*://}"
+	host="${url%%:*}"
+	port="${url##*:}"
+	deadline=$((SECONDS + 180))
+	while ! (exec 3<>"/dev/tcp/${host}/${port}") 2>/dev/null; do
+		if ((SECONDS >= deadline)); then
+			die "master was not accepting connections within 180 seconds"
+		fi
+		sleep 0.2
+	done
+	exec 3>&- 2>/dev/null || true
+}
+
 # Reads a saved session id, or pairs and creates one, then exports
 # TAU_SESSION_ID. Runs inside the Nix environment; requires cargo.
 ensure_session_id() {
@@ -49,11 +71,13 @@ ensure_session_id() {
 master_pane() {
 	cd -- "${repo_root}"
 	export TAU_KEY_STORE="${master_keys}"
+	export TAU_LOG_FILE="${state_dir}/logs/master.log"
 	exec nix develop --command watchexec "${watch_arguments[@]}" -- cargo run -p tau-master
 }
 
 client_chat() {
 	cd -- "${repo_root}"
+	export TAU_LOG_FILE="${state_dir}/logs/chat.log"
 	ensure_session_id
 	printf 'TAU_SESSION_ID=%s\n' "${TAU_SESSION_ID}"
 	exec watchexec "${watch_arguments[@]}" -- cargo run --quiet -p tau-cli -- chat
@@ -70,6 +94,7 @@ client_pane() {
 		fi
 		sleep 1
 	done
+	wait_for_master_listening "${TAU_MASTER_URL}"
 
 	header="$(od -An -v -tx1 -N5 -- "${master_identity}" | tr -d ' \n')"
 	[[ "${header}" == "5441554901" ]] || die "master identity has an unsupported format"
@@ -114,8 +139,8 @@ export TAU_OPENAI_BASE_URL="${TAU_OPENAI_BASE_URL:-http://127.0.0.1:30000}"
 export TAU_LOG="${TAU_LOG:-debug}"
 
 umask 077
-mkdir -p -- "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs"
-chmod 700 -- "${state_dir}" "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs"
+mkdir -p -- "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs" "${state_dir}/logs"
+chmod 700 -- "${state_dir}" "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs" "${state_dir}/logs"
 
 export SQLX_OFFLINE=1
 export CARGO_TARGET_DIR="${repo_root}/.local/cargo-target"
@@ -177,7 +202,11 @@ while IFS= read -r active_session; do
 	fi
 done < <(zellij list-sessions --short 2>/dev/null || true)
 if [[ "${session_exists}" == true ]]; then
-	exec zellij attach "${session_name}"
+	# --force-run-commands: a session zellij considers "dead" (its panes'
+	# commands already exited, e.g. after a crash) is resurrected from its
+	# serialized cache with each pane paused at a "Waiting to run" prompt
+	# instead of auto-running. Force it so reattaching always just works.
+	exec zellij attach --force-run-commands "${session_name}"
 fi
 
 exec zellij --session "${session_name}" --new-session-with-layout "${layout_file}"

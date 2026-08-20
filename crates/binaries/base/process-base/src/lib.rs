@@ -30,20 +30,54 @@ pub fn deadline_after(timeout: Duration) -> Option<Instant> {
 /// `TAU_LOG` may contain a regular `tracing_subscriber` filter expression. If
 /// it is absent, verbosity selects `info`, `debug`, or `trace`. Logs are
 /// written to stderr so they never interleave with a process's own stdout
-/// output (e.g. the CLI's machine-readable JSON or interactive prompts). A
-/// process may call this once; a second call is intentionally ignored so
-/// tests and embedding applications can install their own subscriber first.
+/// output (e.g. the CLI's machine-readable JSON or interactive prompts). If
+/// `TAU_LOG_FILE` names a path, logs are also appended there (parent
+/// directories are created as needed); a file that cannot be opened is
+/// reported once on stderr and otherwise ignored, since a broken log
+/// destination must never stop a process from starting. A process may call
+/// this once; a second call is intentionally ignored so tests and embedding
+/// applications can install their own subscriber first.
 pub fn init_tracing(verbosity: u8) {
+    use tracing_subscriber::fmt::writer::MakeWriterExt;
+
     let default_filter = match verbosity {
         0 => "info",
         1 => "debug",
         _ => "trace",
     };
     let filter = std::env::var("TAU_LOG").unwrap_or_else(|_| default_filter.to_owned());
-    let _initialization_result = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
-        .with_writer(io::stderr)
-        .try_init();
+    let env_filter = tracing_subscriber::EnvFilter::new(filter);
+    let log_file = std::env::var_os("TAU_LOG_FILE").and_then(|path| open_log_file(path.as_ref()));
+
+    let _initialization_result = match log_file {
+        Some(file) => tracing_subscriber::fmt()
+            .with_env_filter(env_filter)
+            .with_writer(io::stderr.and(file))
+            .try_init(),
+        None => tracing_subscriber::fmt()
+            .with_env_filter(env_filter)
+            .with_writer(io::stderr)
+            .try_init(),
+    };
+}
+
+fn open_log_file(path: &std::path::Path) -> Option<std::fs::File> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        eprintln!(
+            "tau: failed to create log directory {}: {error}",
+            parent.display()
+        );
+        return None;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| eprintln!("tau: failed to open log file {}: {error}", path.display()))
+        .ok()
 }
 
 /// Runs one process future on Tau's configured multithreaded runtime.
