@@ -1522,6 +1522,12 @@ where
                 content,
             } => {
                 self.security.require_trusted(peer)?;
+                debug!(
+                    request_id = %request_id,
+                    session_id = %session_id,
+                    content_length = content.len(),
+                    "master received a chat message"
+                );
                 let request =
                     ChatRequest::try_new(RequestId::from_uuid(request_id), content.clone())
                         .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
@@ -1560,15 +1566,50 @@ where
                         )
                     })?;
                 let response_event = if let Some(event) = durable {
+                    debug!(
+                        request_id = %semantic_request_id,
+                        session_id = %session_id,
+                        "master replaying a durable assistant response"
+                    );
                     event
                 } else {
+                    info!(
+                        request_id = %semantic_request_id,
+                        session_id = %session_id,
+                        timeout_ms = self.config.model_timeout().as_millis(),
+                        "master calling the model provider"
+                    );
+                    let call_started = std::time::Instant::now();
                     let completion = ::tokio::time::timeout(
                         self.config.model_timeout(),
                         self.provider.complete(request),
                     )
                     .await
-                    .map_err(|error| master_err!(Model, "model completion timed out", error,))?
-                    .map_err(|error| master_err!(Model, "model provider failed", error,))?;
+                    .map_err(|error| {
+                        warn!(
+                            request_id = %semantic_request_id,
+                            session_id = %session_id,
+                            elapsed_ms = call_started.elapsed().as_millis(),
+                            "model completion timed out"
+                        );
+                        master_err!(Model, "model completion timed out", error,)
+                    })?
+                    .map_err(|error| {
+                        warn!(
+                            request_id = %semantic_request_id,
+                            session_id = %session_id,
+                            elapsed_ms = call_started.elapsed().as_millis(),
+                            error = %error.message(),
+                            "model provider failed"
+                        );
+                        master_err!(Model, "model provider failed", error,)
+                    })?;
+                    info!(
+                        request_id = %semantic_request_id,
+                        session_id = %session_id,
+                        elapsed_ms = call_started.elapsed().as_millis(),
+                        "master received a model response"
+                    );
                     self.service
                         .append_assistant_response(
                             SessionId::from_uuid(session_id),

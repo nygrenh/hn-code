@@ -14,6 +14,7 @@ use codec_json::JsonCodec;
 use command_args::{Cli, Command as CliCommand, CredentialBackend};
 use id_base::{CommandIdentity, Id, RequestId, SessionId};
 use key_store::{DeviceCredential, FileKeyStore, KeyStore, OsKeyStore};
+use observe_base::tracing::{debug, info, warn};
 use output::{ExecutionOutput, Output};
 use pending::PendingStore;
 use protocol::{ChatResponse, Message};
@@ -126,9 +127,12 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
         decode_hex_key(&encoded)?
     };
 
+    info!(master_url = %master_url, "connecting to master");
     let mut transport = ClientTransport::connect_until(&master_url, operation_deadline())
         .await
+        .inspect_err(|error| warn!(error = %error.message(), "failed to connect to master"))
         .map_err(|error| cli_err!(Transport, "failed to connect to the master", error,))?;
+    debug!("transport connected; starting secure-channel handshake");
     let client_config = ClientConfig::new(identity).map_err(|error| {
         cli_err!(
             SecureChannel,
@@ -175,9 +179,11 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
     let mut channel = handshake
         .finish()
         .map_err(|error| cli_err!(SecureChannel, "failed to establish secure channel", error,))?;
+    debug!("secure channel established");
     let codec = JsonCodec::default();
 
     if let Some(pairing_code) = pairing_code {
+        info!("pairing with master");
         let request_id = RequestId::new().map_err(id_error)?;
         let pair = client_core::pair_frame(request_id, pairing_code);
         send_frame(&mut transport, &mut channel, &codec, &pair).await?;
@@ -202,6 +208,7 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
                 |error| cli_err!(KeyStore, "master returned invalid key material", error,),
             )?;
         save_device_credential(&key_store, credential).await?;
+        info!("pairing succeeded");
     }
 
     if let CliCommand::CreateSession { request_id: _ } = &cli.command {
@@ -245,7 +252,9 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
         codec: &codec,
         deadline: resume_deadline,
     };
+    debug!("synchronizing local replica with master");
     resume_until_complete(&mut client, &mut resume_exchange).await?;
+    debug!("replica synchronized");
 
     match cli.command {
         CliCommand::Resume => {
@@ -505,10 +514,26 @@ async fn send_frame_until(
     let bytes = channel
         .encrypt(&bytes)
         .map_err(|error| cli_err!(SecureChannel, "failed to encrypt protocol frame", error,))?;
+    debug!(kind = frame_kind(&frame.message), "sending frame to master");
     transport
         .send_until(bytes.into(), deadline)
         .await
+        .inspect_err(|error| warn!(error = %error.message(), "failed to send frame to master"))
         .map_err(|error| cli_err!(Transport, "failed to send protocol frame", error,))
+}
+
+fn frame_kind(message: &Message) -> &'static str {
+    match message {
+        Message::Command(_) => "command",
+        Message::CommandEvent(_) => "command-event",
+        Message::Pairing(_) => "pairing",
+        Message::Event(_) => "event",
+        Message::ExecutionResponse(_) => "execution-response",
+        Message::Resume(_) => "resume",
+        Message::Sync(_) => "sync",
+        Message::ChatResponse(_) => "chat-response",
+        Message::Error { .. } => "error",
+    }
 }
 
 trait ResumePageExchange {
@@ -623,17 +648,31 @@ async fn receive_frame_until(
     codec: &JsonCodec,
     deadline: Instant,
 ) -> Result<protocol::Frame, Error> {
+    debug!(
+        timeout_ms = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis(),
+        "waiting for a frame from master"
+    );
     let bytes = transport
         .recv_until(deadline)
         .await
+        .inspect_err(|error| {
+            warn!(error = %error.message(), "failed to receive frame from master");
+        })
         .map_err(|error| cli_err!(Transport, "failed to receive protocol frame", error,))?
         .ok_or_else(|| cli_err!(Transport, "master closed the connection"))?;
     let bytes = channel
         .decrypt(&bytes)
         .map_err(|error| cli_err!(SecureChannel, "failed to decrypt protocol frame", error,))?;
-    codec
+    let frame = codec
         .decode_frame(&bytes)
-        .map_err(|error| cli_err!(Codec, "failed to decode protocol frame", error,))
+        .map_err(|error| cli_err!(Codec, "failed to decode protocol frame", error,))?;
+    debug!(
+        kind = frame_kind(&frame.message),
+        "received frame from master"
+    );
+    Ok(frame)
 }
 
 async fn load_key_material(
@@ -739,6 +778,7 @@ fn instantiate_key_store(
 }
 
 fn main() -> std::process::ExitCode {
+    process_base::init_tracing(0);
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
@@ -969,10 +1009,23 @@ where
         let identity = command_identity(
             client.append_message_command(RequestId::from_uuid(Id::nil()), content),
         )?;
+        debug!("acquiring a durable request id for the message");
         let request_id = pending_store.acquire(identity, None).await?;
+        info!(request_id = %request_id, "sending chat message");
         let command = client.append_message_command(request_id, content.to_owned());
         send_frame(transport, channel, codec, &command).await?;
+        info!(
+            request_id = %request_id,
+            timeout_secs = IO_TIMEOUT.as_secs(),
+            "waiting for master's reply"
+        );
+        let started = Instant::now();
         let frame = receive_frame(transport, channel, codec).await?;
+        info!(
+            request_id = %request_id,
+            elapsed_ms = started.elapsed().as_millis(),
+            "reply received"
+        );
         let response = handle_chat_response(client, frame, request_id, session_id).await?;
         pending_store.clear(request_id, identity).await?;
         println!("{response}");

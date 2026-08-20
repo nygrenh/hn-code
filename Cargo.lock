@@ -2156,6 +2156,7 @@ dependencies = [
  "tau-event-log",
  "tau-id-base",
  "tau-key-store",
+ "tau-observe-base",
  "tau-process-base",
  "tau-protocol",
  "tau-replica",

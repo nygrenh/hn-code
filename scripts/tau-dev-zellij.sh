@@ -110,6 +110,9 @@ export TAU_OPENAI_API_KEY="${TAU_OPENAI_API_KEY:-local}"
 export TAU_OPENAI_MODEL="${TAU_OPENAI_MODEL:-qwen3.8-27b}"
 export TAU_OPENAI_BASE_URL="${TAU_OPENAI_BASE_URL:-http://127.0.0.1:30000}"
 
+# Debug logging by default in dev so both sides show what's happening.
+export TAU_LOG="${TAU_LOG:-debug}"
+
 umask 077
 mkdir -p -- "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs"
 chmod 700 -- "${state_dir}" "${master_keys}" "${client_keys}" "${state_dir}/worktrees" "${state_dir}/blobs"

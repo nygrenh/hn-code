@@ -28,9 +28,11 @@ pub fn deadline_after(timeout: Duration) -> Option<Instant> {
 /// Initializes process diagnostics without making logging a startup failure.
 ///
 /// `TAU_LOG` may contain a regular `tracing_subscriber` filter expression. If
-/// it is absent, verbosity selects `info`, `debug`, or `trace`. A process may
-/// call this once; a second call is intentionally ignored so tests and
-/// embedding applications can install their own subscriber first.
+/// it is absent, verbosity selects `info`, `debug`, or `trace`. Logs are
+/// written to stderr so they never interleave with a process's own stdout
+/// output (e.g. the CLI's machine-readable JSON or interactive prompts). A
+/// process may call this once; a second call is intentionally ignored so
+/// tests and embedding applications can install their own subscriber first.
 pub fn init_tracing(verbosity: u8) {
     let default_filter = match verbosity {
         0 => "info",
@@ -40,6 +42,7 @@ pub fn init_tracing(verbosity: u8) {
     let filter = std::env::var("TAU_LOG").unwrap_or_else(|_| default_filter.to_owned());
     let _initialization_result = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
+        .with_writer(io::stderr)
         .try_init();
 }
 
