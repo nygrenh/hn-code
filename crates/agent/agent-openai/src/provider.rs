@@ -2,16 +2,21 @@ use crate::prelude::*;
 
 use futures_util::StreamExt;
 use reqwest::{Client, StatusCode, header};
-use std::{error::Error as StdError, fmt, sync::Arc};
+use std::{error::Error as StdError, fmt, sync::Arc, time::Duration};
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_ATTEMPTS: u32 = 3;
+pub(crate) const RETRY_BACKOFF: [Duration; 2] =
+    [Duration::from_millis(200), Duration::from_millis(800)];
 
 /// A bounded, non-streaming OpenAI chat-completions provider.
 ///
-/// Each completion uses the configured finite HTTP request timeout, performs
-/// one request, and does not retry or detach work. Callers own any overall
-/// deadline around the returned provider future; cancellation drops the
-/// in-progress request and leaves no Tau-local partial commit.
+/// Each completion uses the configured finite HTTP request timeout and
+/// retries a bounded number of times on transient failures (timeout, rate
+/// limiting, server unavailability), with a fixed backoff between attempts.
+/// No work is detached: retries live inside the returned future, so dropping
+/// it (e.g. an overall deadline elsewhere) stops mid-retry and leaves no
+/// Tau-local partial commit.
 ///
 /// The adapter maps transport, HTTP status, response-size, decoding, and
 /// response-validation failures to its local error categories before
@@ -92,17 +97,38 @@ impl ModelProvider for OpenAiProvider {
 
 impl OpenAiProvider {
     async fn complete_inner(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
+        let mut attempt = 1;
+        loop {
+            match self.attempt_once(&request).await {
+                Ok(response) => return Ok(response),
+                Err(error) if attempt < MAX_ATTEMPTS && is_retryable(error.kind()) => {
+                    if let Some(backoff) = RETRY_BACKOFF.get((attempt - 1) as usize) {
+                        tokio::time::sleep(*backoff).await;
+                    }
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn attempt_once(&self, request: &ChatRequest) -> Result<ChatResponse, Error> {
         let url = format!(
             "{}/v1/chat/completions",
             self.config.base_url().trim_end_matches('/')
         );
-        let messages = request
-            .history()
-            .iter()
-            .map(|turn| Message {
+        let messages = self
+            .config
+            .system_prompt()
+            .map(|system_prompt| Message {
+                role: "system",
+                content: system_prompt,
+            })
+            .into_iter()
+            .chain(request.history().iter().map(|turn| Message {
                 role: role_str(turn.role()),
                 content: turn.content(),
-            })
+            }))
             .chain(std::iter::once(Message {
                 role: "user",
                 content: request.content(),
@@ -111,6 +137,8 @@ impl OpenAiProvider {
         let body = RequestBody {
             model: self.config.model(),
             messages,
+            max_tokens: self.config.max_tokens(),
+            temperature: self.config.temperature(),
         };
         let response = self
             .client
@@ -145,10 +173,25 @@ impl OpenAiProvider {
             .next()
             .and_then(|choice| choice.message.content)
             .ok_or_else(|| agent_openai_err!(InvalidResponse, "provider response has no text",))?;
-        agent::ChatResponse::try_new(content).map_err(|error| {
+        let response = agent::ChatResponse::try_new(content).map_err(|error| {
             agent_openai_err!(InvalidResponse, "provider response text is invalid", error)
+        })?;
+        Ok(match decoded.usage {
+            Some(usage) => response.with_usage(agent::ChatUsage {
+                prompt_tokens: usage.prompt_tokens,
+                completion_tokens: usage.completion_tokens,
+                total_tokens: usage.total_tokens,
+            }),
+            None => response,
         })
     }
+}
+
+const fn is_retryable(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::Timeout | ErrorKind::RateLimited | ErrorKind::Unavailable
+    )
 }
 
 async fn collect_bounded(response: reqwest::Response) -> Result<Vec<u8>, error_base::BoxError> {
@@ -230,6 +273,10 @@ impl StdError for ResponseTooLarge {}
 struct RequestBody<'a> {
     model: &'a str,
     messages: Vec<Message<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
 }
 
 #[derive(serde::Serialize)]
@@ -241,6 +288,15 @@ struct Message<'a> {
 #[derive(serde::Deserialize)]
 struct ResponseBody {
     choices: Vec<Choice>,
+    #[serde(default)]
+    usage: Option<Usage>,
+}
+
+#[derive(serde::Deserialize)]
+struct Usage {
+    prompt_tokens: u64,
+    completion_tokens: u64,
+    total_tokens: u64,
 }
 
 #[derive(serde::Deserialize)]

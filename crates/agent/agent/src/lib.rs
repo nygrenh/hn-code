@@ -16,7 +16,7 @@ error_base::define_error!(
 );
 
 pub use id_base::RequestId;
-pub use model::{ChatRequest, ChatResponse, ChatRole, ChatTurn, ModelProvider};
+pub use model::{ChatRequest, ChatResponse, ChatRole, ChatTurn, ChatUsage, ModelProvider};
 
 mod model;
 

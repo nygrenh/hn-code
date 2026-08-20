@@ -130,10 +130,19 @@ impl fmt::Debug for ChatRequest {
     }
 }
 
+/// Token accounting reported by a model provider for one completion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChatUsage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub total_tokens: u64,
+}
+
 /// A validated text response returned by a model provider.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ChatResponse {
     content: String,
+    usage: Option<ChatUsage>,
 }
 
 impl ChatResponse {
@@ -153,12 +162,27 @@ impl ChatResponse {
         let content = content.into();
         validate_response_content(&content)?;
 
-        Ok(Self { content })
+        Ok(Self {
+            content,
+            usage: None,
+        })
+    }
+
+    /// Attaches token usage reported alongside this response.
+    #[must_use]
+    pub const fn with_usage(mut self, usage: ChatUsage) -> Self {
+        self.usage = Some(usage);
+        self
     }
 
     /// Borrows the validated response text.
     pub fn content(&self) -> &str {
         &self.content
+    }
+
+    /// Returns the token usage reported for this response, if any.
+    pub const fn usage(&self) -> Option<ChatUsage> {
+        self.usage
     }
 
     /// Consumes the response and returns its validated text.
@@ -172,6 +196,7 @@ impl fmt::Debug for ChatResponse {
         formatter
             .debug_struct("ChatResponse")
             .field("content_bytes", &self.content.len())
+            .field("usage", &self.usage)
             .finish()
     }
 }

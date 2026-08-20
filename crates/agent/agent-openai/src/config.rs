@@ -5,8 +5,11 @@ use std::{fmt, time::Duration};
 const MAX_API_KEY_BYTES: usize = 4 * 1024;
 const MAX_MODEL_BYTES: usize = 256;
 const MAX_BASE_URL_BYTES: usize = 2 * 1024;
+const MAX_SYSTEM_PROMPT_BYTES: usize = 32 * 1024;
 const MIN_TIMEOUT: Duration = Duration::from_millis(1);
 const MAX_TIMEOUT: Duration = Duration::from_secs(120);
+const MIN_TEMPERATURE: f32 = 0.0;
+const MAX_TEMPERATURE: f32 = 2.0;
 
 /// Validated settings for the OpenAI-compatible chat-completions endpoint.
 pub struct OpenAiConfig {
@@ -14,6 +17,9 @@ pub struct OpenAiConfig {
     model: String,
     base_url: String,
     timeout: Duration,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    system_prompt: Option<String>,
 }
 
 impl OpenAiConfig {
@@ -76,7 +82,56 @@ impl OpenAiConfig {
             model,
             base_url,
             timeout,
+            max_tokens: None,
+            temperature: None,
+            system_prompt: None,
         })
+    }
+
+    /// Sets a maximum completion token count sent with every request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfig`] when `max_tokens` is zero.
+    pub fn with_max_tokens(mut self, max_tokens: u32) -> Result<Self, Error> {
+        if max_tokens == 0 {
+            return Err(agent_openai_err!(
+                InvalidConfig,
+                "max tokens must be nonzero"
+            ));
+        }
+        self.max_tokens = Some(max_tokens);
+        Ok(self)
+    }
+
+    /// Sets a sampling temperature sent with every request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfig`] when `temperature` is not a
+    /// finite value between 0.0 and 2.0 inclusive.
+    pub fn with_temperature(mut self, temperature: f32) -> Result<Self, Error> {
+        if !(MIN_TEMPERATURE..=MAX_TEMPERATURE).contains(&temperature) {
+            return Err(agent_openai_err!(
+                InvalidConfig,
+                "temperature must be between 0.0 and 2.0",
+            ));
+        }
+        self.temperature = Some(temperature);
+        Ok(self)
+    }
+
+    /// Sets a system prompt prepended to every request's messages.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfig`] when `system_prompt` is empty or
+    /// exceeds 32 KiB in UTF-8 bytes.
+    pub fn with_system_prompt(mut self, system_prompt: impl Into<String>) -> Result<Self, Error> {
+        let system_prompt = system_prompt.into();
+        validate_nonempty_bounded(&system_prompt, MAX_SYSTEM_PROMPT_BYTES, "system prompt")?;
+        self.system_prompt = Some(system_prompt);
+        Ok(self)
     }
 
     pub(crate) fn api_key(&self) -> &str {
@@ -97,6 +152,21 @@ impl OpenAiConfig {
     pub const fn timeout(&self) -> Duration {
         self.timeout
     }
+
+    /// Returns the configured maximum completion token count, if any.
+    pub const fn max_tokens(&self) -> Option<u32> {
+        self.max_tokens
+    }
+
+    /// Returns the configured sampling temperature, if any.
+    pub const fn temperature(&self) -> Option<f32> {
+        self.temperature
+    }
+
+    /// Returns the configured system prompt, if any.
+    pub fn system_prompt(&self) -> Option<&str> {
+        self.system_prompt.as_deref()
+    }
 }
 
 impl fmt::Debug for OpenAiConfig {
@@ -107,6 +177,12 @@ impl fmt::Debug for OpenAiConfig {
             .field("model", &self.model)
             .field("base_url", &self.base_url)
             .field("timeout", &self.timeout)
+            .field("max_tokens", &self.max_tokens)
+            .field("temperature", &self.temperature)
+            .field(
+                "system_prompt_bytes",
+                &self.system_prompt.as_ref().map(String::len),
+            )
             .finish()
     }
 }

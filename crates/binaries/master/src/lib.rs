@@ -250,8 +250,31 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
         })
         .transpose()?
         .unwrap_or(DEFAULT_MODEL_TIMEOUT);
-    let config = OpenAiConfig::try_new_with_base_url(api_key, model, base_url, timeout)
+    let mut config = OpenAiConfig::try_new_with_base_url(api_key, model, base_url, timeout)
         .map_err(|error| master_err!(Startup, "invalid OpenAI configuration", error,))?;
+    if let Some(max_tokens) = std::env::var("TAU_OPENAI_MAX_TOKENS").ok().map(|value| {
+        value
+            .parse::<u32>()
+            .map_err(|error| master_err!(Startup, "TAU_OPENAI_MAX_TOKENS is invalid", error,))
+    }) {
+        config = config
+            .with_max_tokens(max_tokens?)
+            .map_err(|error| master_err!(Startup, "invalid OpenAI configuration", error,))?;
+    }
+    if let Some(temperature) = std::env::var("TAU_OPENAI_TEMPERATURE").ok().map(|value| {
+        value
+            .parse::<f32>()
+            .map_err(|error| master_err!(Startup, "TAU_OPENAI_TEMPERATURE is invalid", error,))
+    }) {
+        config = config
+            .with_temperature(temperature?)
+            .map_err(|error| master_err!(Startup, "invalid OpenAI configuration", error,))?;
+    }
+    if let Some(system_prompt) = optional_environment_value("TAU_OPENAI_SYSTEM_PROMPT")? {
+        config = config
+            .with_system_prompt(system_prompt)
+            .map_err(|error| master_err!(Startup, "invalid OpenAI configuration", error,))?;
+    }
     model_provider(config)
         .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))
 }
@@ -1653,10 +1676,14 @@ where
                         );
                         master_err!(Model, "model provider failed", error,)
                     })?;
+                    let usage = completion.usage();
                     info!(
                         request_id = %semantic_request_id,
                         session_id = %session_id,
                         elapsed_ms = call_started.elapsed().as_millis(),
+                        prompt_tokens = ?usage.map(|usage| usage.prompt_tokens),
+                        completion_tokens = ?usage.map(|usage| usage.completion_tokens),
+                        total_tokens = ?usage.map(|usage| usage.total_tokens),
                         "master received a model response"
                     );
                     self.service
