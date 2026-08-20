@@ -1,6 +1,7 @@
 use crate::prelude::*;
 
 use crate::provider::{MAX_ATTEMPTS, RETRY_BACKOFF};
+use futures_util::StreamExt;
 use std::{error::Error as StdError, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -344,6 +345,160 @@ async fn timeout_and_cancellation_do_not_leave_provider_work() {
     assert!(StdError::source(&error).is_some());
 }
 
+#[tokio::test]
+async fn stream_ordered_multi_delta_concatenation_is_correct() {
+    let body = format!(
+        "{}{}{}{SSE_DONE}",
+        sse_event(r#"{"choices":[{"delta":{"content":"Hel"}}]}"#),
+        sse_event(r#"{"choices":[{"delta":{"content":"lo, "}}]}"#),
+        sse_event(r#"{"choices":[{"delta":{"content":"world"}}]}"#),
+    );
+    let (base_url, request) = mock_sse_response(body).await;
+    let provider = provider_for(base_url, Duration::from_secs(2));
+    let mut stream = provider
+        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .await
+        .unwrap();
+    let mut collected = String::new();
+    while let Some(item) = stream.next().await {
+        collected.push_str(&item.unwrap().text);
+    }
+    assert_eq!(collected, "Hello, world");
+    join_fixture(request).await;
+}
+
+#[tokio::test]
+async fn stream_clean_done_termination_yields_no_trailing_error() {
+    let body = format!(
+        "{}{SSE_DONE}",
+        sse_event(r#"{"choices":[{"delta":{"content":"ok"}}]}"#)
+    );
+    let (base_url, request) = mock_sse_response(body).await;
+    let provider = provider_for(base_url, Duration::from_secs(2));
+    let stream = provider
+        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .await
+        .unwrap();
+    let mut items: Vec<_> = stream.collect().await;
+    assert_eq!(items.len(), 1);
+    items.remove(0).unwrap();
+    join_fixture(request).await;
+}
+
+#[tokio::test]
+async fn stream_malformed_fragment_mid_stream_is_terminal_with_no_reconnect() {
+    let body = format!(
+        "{}{}",
+        sse_event(r#"{"choices":[{"delta":{"content":"ok"}}]}"#),
+        sse_event("not json"),
+    );
+    let (base_url, request) = mock_sse_response(body).await;
+    let provider = provider_for(base_url, Duration::from_secs(2));
+    let mut stream = provider
+        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .await
+        .unwrap();
+    let first = stream.next().await.unwrap().unwrap();
+    assert_eq!(first.text, "ok");
+    let error = stream.next().await.unwrap().unwrap_err();
+    assert_eq!(error.kind(), agent::ErrorKind::InvalidResponse);
+    assert!(stream.next().await.is_none());
+    // The mock server only accepts one connection; if the provider
+    // reconnected after the first delta, this join would hang until the
+    // fixture deadline and panic.
+    let _ = join_fixture(request).await;
+}
+
+#[tokio::test]
+async fn stream_connection_failure_before_first_delta_retries() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let sse_body = format!(
+        "{}{SSE_DONE}",
+        sse_event(r#"{"choices":[{"delta":{"content":"recovered"}}]}"#)
+    );
+    let request = tokio::spawn(async move {
+        for attempt in 0..2 {
+            let (mut stream, _) = timeout(FIXTURE_TIMEOUT, listener.accept())
+                .await
+                .expect("mock server accept deadline")
+                .unwrap();
+            let mut buffer = [0_u8; 1024];
+            loop {
+                let count = timeout(FIXTURE_TIMEOUT, stream.read(&mut buffer))
+                    .await
+                    .expect("mock server read deadline")
+                    .unwrap();
+                if count == 0
+                    || buffer
+                        .get(..count)
+                        .unwrap_or(&[])
+                        .windows(4)
+                        .any(|window| window == b"\r\n\r\n")
+                {
+                    break;
+                }
+            }
+            let response = if attempt == 0 {
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_owned()
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse_body}",
+                    sse_body.len()
+                )
+            };
+            timeout(FIXTURE_TIMEOUT, stream.write_all(response.as_bytes()))
+                .await
+                .expect("mock server write deadline")
+                .unwrap();
+        }
+    });
+    let provider = provider_for(base_url, Duration::from_secs(2));
+    let mut stream = provider
+        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .await
+        .unwrap();
+    let first = stream.next().await.unwrap().unwrap();
+    assert_eq!(first.text, "recovered");
+    assert!(stream.next().await.is_none());
+    join_fixture(request).await;
+}
+
+#[tokio::test]
+async fn stream_cumulative_size_bound_is_enforced_across_many_deltas() {
+    // Each event carries a small delta; the total exceeds the 256 KiB
+    // response bound only once enough events have accumulated.
+    let one_event = sse_event(&format!(
+        r#"{{"choices":[{{"delta":{{"content":"{}"}}}}]}}"#,
+        "x".repeat(500)
+    ));
+    let event_count = (256 * 1024 / one_event.len()) + 4;
+    let body: String = std::iter::repeat_n(one_event, event_count).collect();
+    let (base_url, request) = mock_sse_response(body).await;
+    let provider = provider_for(base_url, Duration::from_secs(2));
+    let mut stream = provider
+        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .await
+        .unwrap();
+    let mut saw_error = false;
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(_) => {}
+            Err(error) => {
+                assert_eq!(error.kind(), agent::ErrorKind::RequestFailed);
+                saw_error = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        saw_error,
+        "expected the cumulative size bound to be enforced"
+    );
+    assert!(stream.next().await.is_none());
+    let _ = join_fixture(request).await;
+}
+
 #[test]
 fn config_rejects_invalid_values_and_redacts_secrets() {
     OpenAiConfig::try_new("", "model", Duration::from_secs(1)).unwrap_err();
@@ -465,6 +620,48 @@ async fn mock_response_repeated(
             last_request = request;
         }
         last_request
+    });
+    (base_url, request)
+}
+
+/// Formats one SSE event carrying a `data:` line, terminated by a blank line.
+fn sse_event(json: &str) -> String {
+    format!("data: {json}\n\n")
+}
+
+const SSE_DONE: &str = "data: [DONE]\n\n";
+
+/// Serves one SSE response with the given pre-formatted body.
+async fn mock_sse_response(body: String) -> (String, JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let request = tokio::spawn(async move {
+        let (mut stream, _) = timeout(FIXTURE_TIMEOUT, listener.accept())
+            .await
+            .expect("mock server accept deadline")
+            .unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 1024];
+        loop {
+            let count = timeout(FIXTURE_TIMEOUT, stream.read(&mut buffer))
+                .await
+                .expect("mock server read deadline")
+                .unwrap();
+            request.extend_from_slice(buffer.get(..count).expect("read count fits request buffer"));
+            if request.windows(4).any(|window| window == b"\r\n\r\n") || count == 0 {
+                break;
+            }
+        }
+        let request = String::from_utf8_lossy(&request).into_owned();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        timeout(FIXTURE_TIMEOUT, stream.write_all(response.as_bytes()))
+            .await
+            .expect("mock server write deadline")
+            .unwrap();
+        request
     });
     (base_url, request)
 }

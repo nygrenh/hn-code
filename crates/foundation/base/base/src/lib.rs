@@ -14,6 +14,9 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 /// A boxed, `Send` future whose lifetime is tied to the borrowed port.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// A boxed, `Send` stream whose lifetime is tied to the borrowed port.
+pub type BoxStream<'a, T> = Pin<Box<dyn futures_core::Stream<Item = T> + Send + 'a>>;
+
 /// The intentionally small set of Tau foundation types commonly imported by
 /// implementation crates.
 pub mod prelude;

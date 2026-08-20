@@ -46,6 +46,12 @@ pub const MAX_TEXT_RESOURCE_BYTES: usize = 256 * 1024;
 /// Maximum UTF-8 byte length of model content in a [`ChatResponse`].
 pub const MAX_CHAT_RESPONSE_CONTENT_BYTES: usize = MAX_TEXT_RESOURCE_BYTES;
 
+/// Maximum UTF-8 byte length of one delta in a [`ChatResponseChunk`].
+///
+/// Smaller than [`MAX_CHAT_RESPONSE_CONTENT_BYTES`] because a chunk carries
+/// one incremental fragment of a streamed response, not the full content.
+pub const MAX_CHAT_CHUNK_DELTA_BYTES: usize = 16 * 1024;
+
 /// Stable machine-readable categories for errors sent over the wire.
 ///
 /// These values are protocol vocabulary, not a serialization of any Tau
@@ -913,6 +919,75 @@ mod wire_validation_tests {
         let json = r#"{"request_id":"00000000-0000-0000-0000-000000000003","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":0},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}},"content":""}"#;
         serde_json::from_str::<ChatResponse>(json).unwrap_err();
     }
+
+    #[test]
+    fn chat_response_chunk_round_trips_through_json() {
+        let chunk = ChatResponseChunk {
+            request_id: Id::new_v4().unwrap(),
+            session_id: Id::new_v4().unwrap(),
+            sequence: 3,
+            delta: "some text".into(),
+        };
+        let frame = Frame::new(Message::ChatResponseChunk(chunk.clone()));
+        frame.validate().unwrap();
+        let encoded = serde_json::to_vec(&frame).unwrap();
+        let decoded: Frame = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded, frame);
+        match decoded.message {
+            Message::ChatResponseChunk(decoded_chunk) => assert_eq!(decoded_chunk, chunk),
+            other => panic!("unexpected message variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chat_response_chunk_rejects_empty_or_oversized_delta_and_bad_correlation() {
+        let base = ChatResponseChunk {
+            request_id: Id::new_v4().unwrap(),
+            session_id: Id::new_v4().unwrap(),
+            sequence: 0,
+            delta: "hi".into(),
+        };
+
+        let mut empty = base.clone();
+        empty.delta = String::new();
+        assert_eq!(
+            Frame::new(Message::ChatResponseChunk(empty))
+                .validate()
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidChatResponse
+        );
+
+        let mut oversized = base.clone();
+        oversized.delta = "x".repeat(MAX_CHAT_CHUNK_DELTA_BYTES + 1);
+        assert_eq!(
+            Frame::new(Message::ChatResponseChunk(oversized))
+                .validate()
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidChatResponse
+        );
+
+        let mut nil_request = base.clone();
+        nil_request.request_id = Id::nil();
+        assert_eq!(
+            Frame::new(Message::ChatResponseChunk(nil_request))
+                .validate()
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let mut nil_session = base;
+        nil_session.session_id = Id::nil();
+        assert_eq!(
+            Frame::new(Message::ChatResponseChunk(nil_session))
+                .validate()
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
 }
 
 fn put_identity_tag(output: &mut Vec<u8>, tag: &[u8]) {
@@ -1050,6 +1125,20 @@ impl<'de> Deserialize<'de> for ChatResponse {
     }
 }
 
+/// One incremental fragment of an in-progress streamed chat response.
+///
+/// Chunks carry only incremental text, no completion signal: the stream
+/// always ends with an ordinary [`ChatResponse`] carrying the full
+/// accumulated content and the correlated user event.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct ChatResponseChunk {
+    pub request_id: Id,
+    pub session_id: Id,
+    pub sequence: u32,
+    pub delta: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde")]
 pub enum Message {
@@ -1058,6 +1147,7 @@ pub enum Message {
     Event(WireEvent),
     CommandEvent(CommandEventResponse),
     ChatResponse(ChatResponse),
+    ChatResponseChunk(ChatResponseChunk),
     ExecutionResponse(ExecutionResponse),
     Resume(ResumeRequest),
     Sync(SyncResponse),
@@ -1116,6 +1206,7 @@ impl Frame {
             Message::Event(event) => validate_event_timestamp(event),
             Message::CommandEvent(response) => validate_command_event(response),
             Message::ChatResponse(response) => validate_chat_response(response),
+            Message::ChatResponseChunk(chunk) => validate_chat_response_chunk(chunk),
             Message::ExecutionResponse(response) => validate_execution_response(response),
             Message::Command(command) => validate_command(command),
             Message::Sync(response) => response
@@ -1285,6 +1376,29 @@ fn validate_chat_response(response: &ChatResponse) -> Result<(), Error> {
         ));
     }
     validate_event_timestamp(&response.user_event)
+}
+
+fn validate_chat_response_chunk(chunk: &ChatResponseChunk) -> Result<(), Error> {
+    validate_request_id(chunk.request_id, "chat response chunk")?;
+    if chunk.session_id == Id::nil() {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "chat response chunk session id is invalid"
+        ));
+    }
+    if chunk.delta.is_empty() {
+        return Err(protocol_err!(
+            InvalidChatResponse,
+            "chat response chunk delta is empty"
+        ));
+    }
+    if chunk.delta.len() > MAX_CHAT_CHUNK_DELTA_BYTES {
+        return Err(protocol_err!(
+            InvalidChatResponse,
+            "chat response chunk delta is too large"
+        ));
+    }
+    Ok(())
 }
 
 fn validate_chat_response_content(content: &str) -> Result<(), Error> {

@@ -42,6 +42,7 @@ tokio = { workspace = true, features = [
 ] }
 transport-server = { workspace = true }
 time-base = { workspace = true }
+futures-util = { workspace = true }
 
 [dev-dependencies]
 client-core = { workspace = true }

@@ -2,7 +2,7 @@ use crate::prelude::*;
 
 use futures_util::StreamExt;
 use reqwest::{Client, StatusCode, header};
-use std::{error::Error as StdError, fmt, sync::Arc, time::Duration};
+use std::{collections::VecDeque, error::Error as StdError, fmt, sync::Arc, time::Duration};
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_ATTEMPTS: u32 = 3;
@@ -93,6 +93,20 @@ impl ModelProvider for OpenAiProvider {
     ) -> base::BoxFuture<'a, Result<ChatResponse, agent::Error>> {
         Box::pin(async move { self.complete_inner(request).await.map_err(translate_error) })
     }
+
+    fn stream<'a>(
+        &'a self,
+        request: ChatRequest,
+    ) -> base::BoxFuture<
+        'a,
+        Result<base::BoxStream<'a, Result<ChatDelta, agent::Error>>, agent::Error>,
+    > {
+        Box::pin(async move {
+            let stream = self.stream_inner(request).await.map_err(translate_error)?;
+            let stream = stream.map(|item| item.map_err(translate_error));
+            Ok(Box::pin(stream) as base::BoxStream<'a, Result<ChatDelta, agent::Error>>)
+        })
+    }
 }
 
 impl OpenAiProvider {
@@ -117,28 +131,13 @@ impl OpenAiProvider {
             "{}/v1/chat/completions",
             self.config.base_url().trim_end_matches('/')
         );
-        let messages = self
-            .config
-            .system_prompt()
-            .map(|system_prompt| Message {
-                role: "system",
-                content: system_prompt,
-            })
-            .into_iter()
-            .chain(request.history().iter().map(|turn| Message {
-                role: role_str(turn.role()),
-                content: turn.content(),
-            }))
-            .chain(std::iter::once(Message {
-                role: "user",
-                content: request.content(),
-            }))
-            .collect();
         let body = RequestBody {
             model: self.config.model(),
-            messages,
+            messages: build_messages(&self.config, request),
             max_tokens: self.config.max_tokens(),
             temperature: self.config.temperature(),
+            stream: None,
+            stream_options: None,
         };
         let response = self
             .client
@@ -185,6 +184,239 @@ impl OpenAiProvider {
             None => response,
         })
     }
+}
+
+impl OpenAiProvider {
+    /// Retries connecting and receiving the first SSE delta. Once a delta has
+    /// been yielded from the returned stream, any further failure is
+    /// terminal: a client that already rendered partial tokens cannot safely
+    /// have the request silently restarted underneath it.
+    async fn stream_inner(
+        &self,
+        request: ChatRequest,
+    ) -> Result<base::BoxStream<'_, Result<ChatDelta, Error>>, Error> {
+        let mut attempt = 1;
+        loop {
+            match self.attempt_stream_once(&request).await {
+                Ok(FirstOutcome::Delta(first, state)) => {
+                    let stream = futures_util::stream::unfold(
+                        (Some(Ok(first)), state),
+                        |(queued, mut state)| async move {
+                            if let Some(item) = queued {
+                                return Some((item, (None, state)));
+                            }
+                            let item = pull_next(&mut state).await?;
+                            Some((item, (None, state)))
+                        },
+                    );
+                    return Ok(Box::pin(stream));
+                }
+                Ok(FirstOutcome::Empty) => return Ok(Box::pin(futures_util::stream::empty())),
+                Err(error) if attempt < MAX_ATTEMPTS && is_retryable(error.kind()) => {
+                    if let Some(backoff) = RETRY_BACKOFF.get((attempt - 1) as usize) {
+                        tokio::time::sleep(*backoff).await;
+                    }
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn attempt_stream_once(&self, request: &ChatRequest) -> Result<FirstOutcome, Error> {
+        let url = format!(
+            "{}/v1/chat/completions",
+            self.config.base_url().trim_end_matches('/')
+        );
+        let body = RequestBody {
+            model: self.config.model(),
+            messages: build_messages(&self.config, request),
+            max_tokens: self.config.max_tokens(),
+            temperature: self.config.temperature(),
+            stream: Some(true),
+            stream_options: None,
+        };
+        let response = self
+            .client
+            .post(url)
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", self.config.api_key()),
+            )
+            .json(&body)
+            .send()
+            .await
+            .map_err(map_request_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(status_error(status));
+        }
+        let mut state = StreamState {
+            body: Box::pin(response.bytes_stream()),
+            buffer: Vec::new(),
+            pending: VecDeque::new(),
+            total_bytes: 0,
+            done: false,
+        };
+        match pull_next(&mut state).await {
+            Some(Ok(delta)) => Ok(FirstOutcome::Delta(delta, state)),
+            Some(Err(error)) => Err(error),
+            None => Ok(FirstOutcome::Empty),
+        }
+    }
+}
+
+fn build_messages<'a>(config: &'a OpenAiConfig, request: &'a ChatRequest) -> Vec<Message<'a>> {
+    config
+        .system_prompt()
+        .map(|system_prompt| Message {
+            role: "system",
+            content: system_prompt,
+        })
+        .into_iter()
+        .chain(request.history().iter().map(|turn| Message {
+            role: role_str(turn.role()),
+            content: turn.content(),
+        }))
+        .chain(std::iter::once(Message {
+            role: "user",
+            content: request.content(),
+        }))
+        .collect()
+}
+
+/// Outcome of connecting and reading up to the first streamed delta.
+enum FirstOutcome {
+    Delta(ChatDelta, StreamState),
+    /// The provider closed the stream (a clean `[DONE]`) before any delta.
+    Empty,
+}
+
+type ByteStream =
+    std::pin::Pin<Box<dyn futures_util::Stream<Item = reqwest::Result<bytes::Bytes>> + Send>>;
+
+/// In-progress SSE stream state: raw bytes not yet split into events, and
+/// events already parsed into deltas waiting to be yielded.
+struct StreamState {
+    body: ByteStream,
+    buffer: Vec<u8>,
+    pending: VecDeque<ChatDelta>,
+    total_bytes: usize,
+    done: bool,
+}
+
+enum EventOutcome {
+    Delta(String),
+    Done,
+    Empty,
+}
+
+/// Pulls the next delta out of `state`, reading more of the response body as
+/// needed. Returns `None` once the stream is exhausted or has terminally
+/// errored.
+async fn pull_next(state: &mut StreamState) -> Option<Result<ChatDelta, Error>> {
+    loop {
+        if let Some(delta) = state.pending.pop_front() {
+            return Some(Ok(delta));
+        }
+        if state.done {
+            return None;
+        }
+        if let Some(event_bytes) = extract_event(&mut state.buffer) {
+            match parse_event(&event_bytes) {
+                Ok(EventOutcome::Delta(text)) => {
+                    state.pending.push_back(ChatDelta { text });
+                    continue;
+                }
+                Ok(EventOutcome::Done) => {
+                    state.done = true;
+                    continue;
+                }
+                Ok(EventOutcome::Empty) => continue,
+                Err(error) => {
+                    state.done = true;
+                    return Some(Err(error));
+                }
+            }
+        }
+        match state.body.next().await {
+            Some(Ok(chunk)) => {
+                state.total_bytes = state.total_bytes.saturating_add(chunk.len());
+                if state.total_bytes > MAX_RESPONSE_BYTES {
+                    state.done = true;
+                    return Some(Err(agent_openai_err!(
+                        RequestFailed,
+                        "failed to read provider response",
+                        ResponseTooLarge,
+                    )));
+                }
+                state.buffer.extend_from_slice(&chunk);
+            }
+            Some(Err(error)) => {
+                state.done = true;
+                return Some(Err(agent_openai_err!(
+                    RequestFailed,
+                    "failed to read provider response",
+                    error,
+                )));
+            }
+            None => {
+                state.done = true;
+                return None;
+            }
+        }
+    }
+}
+
+/// Extracts one complete SSE event (without its trailing blank-line
+/// separator) from the front of `buffer`, if one is fully buffered.
+fn extract_event(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let (event_len, separator_len) = find_boundary(buffer)?;
+    let event = buffer.get(..event_len)?.to_vec();
+    buffer.drain(..event_len + separator_len);
+    Some(event)
+}
+
+fn find_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
+    for index in 0..buffer.len() {
+        let rest = buffer.get(index..)?;
+        if rest.starts_with(b"\r\n\r\n") {
+            return Some((index, 4));
+        }
+        if rest.starts_with(b"\n\n") {
+            return Some((index, 2));
+        }
+    }
+    None
+}
+
+/// Parses one SSE event's `data:` line(s) into a delta, `[DONE]`, or empty.
+fn parse_event(event_bytes: &[u8]) -> Result<EventOutcome, Error> {
+    let text = String::from_utf8_lossy(event_bytes);
+    let mut outcome = EventOutcome::Empty;
+    for line in text.lines() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.strip_prefix(' ').unwrap_or(data);
+        if data == "[DONE]" {
+            return Ok(EventOutcome::Done);
+        }
+        let chunk: StreamChunk = json_base::serde_json::from_str(data).map_err(|error| {
+            agent_openai_err!(InvalidResponse, "provider stream event is malformed", error)
+        })?;
+        if let Some(content) = chunk
+            .choices
+            .into_iter()
+            .next()
+            .and_then(|choice| choice.delta.content)
+            && !content.is_empty()
+        {
+            outcome = EventOutcome::Delta(content);
+        }
+    }
+    Ok(outcome)
 }
 
 const fn is_retryable(kind: ErrorKind) -> bool {
@@ -277,6 +509,15 @@ struct RequestBody<'a> {
     max_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<StreamOptions>,
+}
+
+#[derive(serde::Serialize)]
+struct StreamOptions {
+    include_usage: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -306,5 +547,21 @@ struct Choice {
 
 #[derive(serde::Deserialize)]
 struct ResponseMessage {
+    content: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct StreamChunk {
+    choices: Vec<StreamChoice>,
+}
+
+#[derive(serde::Deserialize)]
+struct StreamChoice {
+    delta: StreamDelta,
+}
+
+#[derive(serde::Deserialize)]
+struct StreamDelta {
+    #[serde(default)]
     content: Option<String>,
 }

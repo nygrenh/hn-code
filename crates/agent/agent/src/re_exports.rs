@@ -1,2 +1,2 @@
-pub use base::BoxFuture;
+pub use base::{BoxFuture, BoxStream};
 pub use id_base::RequestId;

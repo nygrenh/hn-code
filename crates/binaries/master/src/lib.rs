@@ -22,6 +22,7 @@ use exec::{
     Cancellation, CommandExecutor, CommandRequest, CommandResult, CommandStatus, RelativeDirectory,
 };
 use exec_local::LocalExecutor;
+use futures_util::StreamExt;
 use id_base::{ProjectId, RequestId, SessionId};
 use key_store::{FileKeyStore, KeyStore, OsKeyStore};
 use master_services::MasterService;
@@ -31,7 +32,9 @@ use protocol::{
     ResumeRequest, SyncResponse, WireError, WireErrorCode,
 };
 use replica::to_wire_event;
-use secure_channel::{PeerIdentity, ServerConfig, ServerHandshake, re_exports::NoiseKeyPair};
+use secure_channel::{
+    PeerIdentity, SecureChannel, ServerConfig, ServerHandshake, re_exports::NoiseKeyPair,
+};
 use session::SessionRepository;
 use session_sqlite::SqliteSessionRepository;
 use time_base::Timestamp;
@@ -1053,6 +1056,19 @@ impl Drop for HandlerTaskOwner {
     }
 }
 
+/// How [`MasterEndpoint::handle_append_message`] should generate the model
+/// turn: over an established client connection (able to push
+/// [`Message::ChatResponseChunk`] frames as they arrive) or without one
+/// (always falls back to non-streaming completion; used when a command
+/// arrives without an in-flight connection, e.g. direct in-process calls).
+enum AppendMessageMode<'a> {
+    NonStreaming,
+    Streaming {
+        connection: &'a mut ServerConnection,
+        channel: &'a mut SecureChannel,
+    },
+}
+
 impl<R> MasterEndpoint<R>
 where
     R: SessionRepository + Send + Sync + 'static,
@@ -1395,44 +1411,47 @@ where
                     error,
                 )
             })?;
-            let (response, mut close_after_response, request_id) =
-                match decode_incoming_frame(&self.codec, &plaintext) {
-                    Ok(IncomingFrame::Request(frame)) => {
-                        let frame = *frame;
-                        let request_id = request_id_for_frame(&frame);
-                        let response = ::tokio::select! {
-                            response = self.handle(frame, channel.peer_identity()) => response,
-                            _ = shutdown.changed() => break,
-                        };
-                        let (response, close_after_response) = match response {
-                            Ok(response) => (response, false),
-                            Err(error) => {
-                                warn!(
-                                    kind = ?error.kind(),
-                                    error = %error.message(),
-                                    "master command handling failed"
-                                );
-                                (
-                                    Frame::new(Message::Error {
-                                        request_id,
-                                        error: wire_error(&error),
-                                    }),
-                                    error.kind() == ErrorKind::Resource,
-                                )
-                            }
-                        };
-                        (response, close_after_response, request_id)
-                    }
-                    Ok(IncomingFrame::TextResourceLimit(error)) => (
-                        Frame::new(Message::Error {
-                            request_id: None,
-                            error,
-                        }),
-                        true,
-                        None,
-                    ),
-                    Err(error) => return Err(error),
-                };
+            let (response, mut close_after_response, request_id) = match decode_incoming_frame(
+                &self.codec,
+                &plaintext,
+            ) {
+                Ok(IncomingFrame::Request(frame)) => {
+                    let frame = *frame;
+                    let request_id = request_id_for_frame(&frame);
+                    let peer = channel.peer_identity().clone();
+                    let response = ::tokio::select! {
+                        response = self.handle(frame, &peer, &mut connection, &mut channel) => response,
+                        _ = shutdown.changed() => break,
+                    };
+                    let (response, close_after_response) = match response {
+                        Ok(response) => (response, false),
+                        Err(error) => {
+                            warn!(
+                                kind = ?error.kind(),
+                                error = %error.message(),
+                                "master command handling failed"
+                            );
+                            (
+                                Frame::new(Message::Error {
+                                    request_id,
+                                    error: wire_error(&error),
+                                }),
+                                error.kind() == ErrorKind::Resource,
+                            )
+                        }
+                    };
+                    (response, close_after_response, request_id)
+                }
+                Ok(IncomingFrame::TextResourceLimit(error)) => (
+                    Frame::new(Message::Error {
+                        request_id: None,
+                        error,
+                    }),
+                    true,
+                    None,
+                ),
+                Err(error) => return Err(error),
+            };
             let plaintext = match encode_outbound_frame(&self.codec, &response) {
                 Ok(plaintext) => plaintext,
                 Err(error) if error.kind() == ErrorKind::Resource => {
@@ -1475,11 +1494,34 @@ where
         }
     }
 
-    async fn handle(&self, frame: Frame, peer: &PeerIdentity) -> Result<Frame, Error> {
+    async fn handle(
+        &self,
+        frame: Frame,
+        peer: &PeerIdentity,
+        connection: &mut ServerConnection,
+        channel: &mut SecureChannel,
+    ) -> Result<Frame, Error> {
         frame
             .validate()
             .map_err(|error| master_err!(Protocol, "master rejected protocol frame", error,))?;
         match frame.message {
+            Message::Command(Command::AppendMessage {
+                request_id,
+                session_id,
+                content,
+            }) => {
+                self.security.require_trusted(peer)?;
+                self.handle_append_message(
+                    request_id,
+                    session_id,
+                    content,
+                    AppendMessageMode::Streaming {
+                        connection,
+                        channel,
+                    },
+                )
+                .await
+            }
             Message::Command(command) => self.handle_command(command, peer).await,
             Message::Resume(request) => {
                 self.security.require_trusted(peer)?;
@@ -1489,6 +1531,7 @@ where
             | Message::CommandEvent(_)
             | Message::Pairing(_)
             | Message::ChatResponse(_)
+            | Message::ChatResponseChunk(_)
             | Message::ExecutionResponse(_)
             | Message::Sync(_)
             | Message::Error { .. } => {
@@ -1553,170 +1596,13 @@ where
                 content,
             } => {
                 self.security.require_trusted(peer)?;
-                debug!(
-                    request_id = %request_id,
-                    session_id = %session_id,
-                    content_length = content.len(),
-                    "master received a chat message"
-                );
-                // Validate before committing anything durable: invalid input
-                // must never produce a committed message event.
-                ChatRequest::try_new(
-                    RequestId::from_uuid(request_id),
-                    Vec::new(),
-                    content.clone(),
-                )
-                .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
-                // Serialize chat retries within this endpoint. Durable storage
-                // remains the cross-restart authority; this lock prevents live
-                // duplicate callers from invoking the provider concurrently.
-                let _chat_command = self.chat_commands.lock().await;
-                let outcome = self
-                    .service
-                    .append_message_command(
-                        SessionId::from_uuid(session_id),
-                        RequestId::from_uuid(request_id),
-                        Command::AppendMessage {
-                            request_id,
-                            session_id,
-                            content: content.clone(),
-                        }
-                        .identity(),
-                        Timestamp::now_utc(),
-                        content.clone(),
-                    )
-                    .await
-                    .map_err(|error| {
-                        master_err!(Service, "master could not append a message", error,)
-                    })?;
-                let semantic_request_id = RequestId::from_uuid(request_id);
-                let durable = self
-                    .service
-                    .assistant_response(SessionId::from_uuid(session_id), semantic_request_id)
-                    .await
-                    .map_err(|error| {
-                        master_err!(
-                            Service,
-                            "master could not recover an assistant response",
-                            error,
-                        )
-                    })?;
-                let response_event = if let Some(event) = durable {
-                    debug!(
-                        request_id = %semantic_request_id,
-                        session_id = %session_id,
-                        "master replaying a durable assistant response"
-                    );
-                    event
-                } else {
-                    let message_sequence = outcome.event().sequence();
-                    let history_start = message_sequence
-                        .saturating_sub(HISTORY_WINDOW_EVENTS as u64)
-                        .max(1);
-                    let history = if history_start < message_sequence {
-                        let page = self
-                            .service
-                            .event_page(
-                                SessionId::from_uuid(session_id),
-                                history_start,
-                                (message_sequence - history_start) as usize,
-                            )
-                            .await
-                            .map_err(|error| {
-                                master_err!(Service, "master could not load chat history", error,)
-                            })?;
-                        page.events()
-                            .iter()
-                            .filter_map(|event| match event.payload() {
-                                event_log::EventPayload::Message { content } => {
-                                    ChatTurn::try_new(ChatRole::User, content.clone()).ok()
-                                }
-                                event_log::EventPayload::AssistantResponse(response) => {
-                                    ChatTurn::try_new(ChatRole::Assistant, response.content()).ok()
-                                }
-                                _ => None,
-                            })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    let request =
-                        ChatRequest::try_new(semantic_request_id, history, content.clone())
-                            .map_err(|error| {
-                                master_err!(Model, "model request is invalid", error,)
-                            })?;
-                    info!(
-                        request_id = %semantic_request_id,
-                        session_id = %session_id,
-                        timeout_ms = self.config.model_timeout().as_millis(),
-                        "master calling the model provider"
-                    );
-                    let call_started = std::time::Instant::now();
-                    let completion = ::tokio::time::timeout(
-                        self.config.model_timeout(),
-                        self.provider.complete(request),
-                    )
-                    .await
-                    .map_err(|error| {
-                        warn!(
-                            request_id = %semantic_request_id,
-                            session_id = %session_id,
-                            elapsed_ms = call_started.elapsed().as_millis(),
-                            "model completion timed out"
-                        );
-                        master_err!(Model, "model completion timed out", error,)
-                    })?
-                    .map_err(|error| {
-                        warn!(
-                            request_id = %semantic_request_id,
-                            session_id = %session_id,
-                            elapsed_ms = call_started.elapsed().as_millis(),
-                            error = %error.message(),
-                            "model provider failed"
-                        );
-                        master_err!(Model, "model provider failed", error,)
-                    })?;
-                    let usage = completion.usage();
-                    info!(
-                        request_id = %semantic_request_id,
-                        session_id = %session_id,
-                        elapsed_ms = call_started.elapsed().as_millis(),
-                        prompt_tokens = ?usage.map(|usage| usage.prompt_tokens),
-                        completion_tokens = ?usage.map(|usage| usage.completion_tokens),
-                        total_tokens = ?usage.map(|usage| usage.total_tokens),
-                        "master received a model response"
-                    );
-                    self.service
-                        .append_assistant_response(
-                            SessionId::from_uuid(session_id),
-                            semantic_request_id,
-                            Timestamp::now_utc(),
-                            completion.into_content(),
-                        )
-                        .await
-                        .map_err(|error| {
-                            master_err!(
-                                Service,
-                                "master could not persist an assistant response",
-                                error,
-                            )
-                        })?
-                        .event()
-                        .clone()
-                };
-                let event_log::EventPayload::AssistantResponse(response) = response_event.payload()
-                else {
-                    return Err(master_err!(
-                        Service,
-                        "assistant response lookup returned another event type",
-                    ));
-                };
-                Ok(Frame::new(Message::ChatResponse(protocol::ChatResponse {
+                self.handle_append_message(
                     request_id,
                     session_id,
-                    user_event: to_wire_event(outcome.event()),
-                    content: response.content().to_owned(),
-                })))
+                    content,
+                    AppendMessageMode::NonStreaming,
+                )
+                .await
             }
             Command::CreateCheckpoint {
                 request_id,
@@ -2007,6 +1893,347 @@ where
                 self.handle_resume(request).await
             }
         }
+    }
+
+    /// Handles one `AppendMessage` command: commits the user event, then
+    /// either replays an already-durable assistant response or generates a
+    /// new one and persists it.
+    ///
+    /// `mode` selects how generation happens. [`AppendMessageMode::Streaming`]
+    /// pushes [`Message::ChatResponseChunk`] frames on `connection` as the
+    /// provider yields deltas, falling back to non-streaming completion when
+    /// the provider has no streaming support (see
+    /// [`Self::generate_assistant_response`]). [`AppendMessageMode::NonStreaming`]
+    /// always calls the provider's non-streaming port directly: there is no
+    /// connection available to push chunks over, so a streaming attempt
+    /// would have nowhere to send its deltas.
+    async fn handle_append_message(
+        &self,
+        request_id: id_base::Id,
+        session_id: id_base::Id,
+        content: String,
+        mode: AppendMessageMode<'_>,
+    ) -> Result<Frame, Error> {
+        debug!(
+            request_id = %request_id,
+            session_id = %session_id,
+            content_length = content.len(),
+            "master received a chat message"
+        );
+        // Validate before committing anything durable: invalid input must
+        // never produce a committed message event.
+        ChatRequest::try_new(
+            RequestId::from_uuid(request_id),
+            Vec::new(),
+            content.clone(),
+        )
+        .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
+        // Serialize chat retries within this endpoint. Durable storage
+        // remains the cross-restart authority; this lock prevents live
+        // duplicate callers from invoking the provider concurrently.
+        let _chat_command = self.chat_commands.lock().await;
+        let outcome = self
+            .service
+            .append_message_command(
+                SessionId::from_uuid(session_id),
+                RequestId::from_uuid(request_id),
+                Command::AppendMessage {
+                    request_id,
+                    session_id,
+                    content: content.clone(),
+                }
+                .identity(),
+                Timestamp::now_utc(),
+                content.clone(),
+            )
+            .await
+            .map_err(|error| master_err!(Service, "master could not append a message", error,))?;
+        let semantic_request_id = RequestId::from_uuid(request_id);
+        let durable = self
+            .service
+            .assistant_response(SessionId::from_uuid(session_id), semantic_request_id)
+            .await
+            .map_err(|error| {
+                master_err!(
+                    Service,
+                    "master could not recover an assistant response",
+                    error,
+                )
+            })?;
+        let response_event = if let Some(event) = durable {
+            debug!(
+                request_id = %semantic_request_id,
+                session_id = %session_id,
+                "master replaying a durable assistant response"
+            );
+            event
+        } else {
+            let message_sequence = outcome.event().sequence();
+            let history_start = message_sequence
+                .saturating_sub(HISTORY_WINDOW_EVENTS as u64)
+                .max(1);
+            let history = if history_start < message_sequence {
+                let page = self
+                    .service
+                    .event_page(
+                        SessionId::from_uuid(session_id),
+                        history_start,
+                        (message_sequence - history_start) as usize,
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not load chat history", error,)
+                    })?;
+                page.events()
+                    .iter()
+                    .filter_map(|event| match event.payload() {
+                        event_log::EventPayload::Message { content } => {
+                            ChatTurn::try_new(ChatRole::User, content.clone()).ok()
+                        }
+                        event_log::EventPayload::AssistantResponse(response) => {
+                            ChatTurn::try_new(ChatRole::Assistant, response.content()).ok()
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let request = ChatRequest::try_new(semantic_request_id, history, content.clone())
+                .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
+            info!(
+                request_id = %semantic_request_id,
+                session_id = %session_id,
+                timeout_ms = self.config.model_timeout().as_millis(),
+                "master calling the model provider"
+            );
+            let call_started = std::time::Instant::now();
+            let (content, usage) = match mode {
+                AppendMessageMode::NonStreaming => ::tokio::time::timeout(
+                    self.config.model_timeout(),
+                    self.provider.complete(request),
+                )
+                .await
+                .map_err(|error| {
+                    warn!(
+                        request_id = %semantic_request_id,
+                        session_id = %session_id,
+                        elapsed_ms = call_started.elapsed().as_millis(),
+                        "model completion timed out"
+                    );
+                    master_err!(Model, "model completion timed out", error,)
+                })?
+                .map_err(|error| {
+                    warn!(
+                        request_id = %semantic_request_id,
+                        session_id = %session_id,
+                        elapsed_ms = call_started.elapsed().as_millis(),
+                        error = %error.message(),
+                        "model provider failed"
+                    );
+                    master_err!(Model, "model provider failed", error,)
+                })
+                .map(|completion| {
+                    let usage = completion.usage();
+                    (completion.into_content(), usage)
+                })?,
+                AppendMessageMode::Streaming {
+                    connection,
+                    channel,
+                } => ::tokio::time::timeout(
+                    self.config.model_timeout(),
+                    self.generate_assistant_response(
+                        semantic_request_id,
+                        request_id,
+                        session_id,
+                        request,
+                        connection,
+                        channel,
+                    ),
+                )
+                .await
+                .map_err(|error| {
+                    warn!(
+                        request_id = %semantic_request_id,
+                        session_id = %session_id,
+                        elapsed_ms = call_started.elapsed().as_millis(),
+                        "model completion timed out"
+                    );
+                    master_err!(Model, "model completion timed out", error,)
+                })??,
+            };
+            info!(
+                request_id = %semantic_request_id,
+                session_id = %session_id,
+                elapsed_ms = call_started.elapsed().as_millis(),
+                prompt_tokens = ?usage.map(|usage| usage.prompt_tokens),
+                completion_tokens = ?usage.map(|usage| usage.completion_tokens),
+                total_tokens = ?usage.map(|usage| usage.total_tokens),
+                "master received a model response"
+            );
+            self.service
+                .append_assistant_response(
+                    SessionId::from_uuid(session_id),
+                    semantic_request_id,
+                    Timestamp::now_utc(),
+                    content,
+                )
+                .await
+                .map_err(|error| {
+                    master_err!(
+                        Service,
+                        "master could not persist an assistant response",
+                        error,
+                    )
+                })?
+                .event()
+                .clone()
+        };
+        let event_log::EventPayload::AssistantResponse(response) = response_event.payload() else {
+            return Err(master_err!(
+                Service,
+                "assistant response lookup returned another event type",
+            ));
+        };
+        Ok(Frame::new(Message::ChatResponse(protocol::ChatResponse {
+            request_id,
+            session_id,
+            user_event: to_wire_event(outcome.event()),
+            content: response.content().to_owned(),
+        })))
+    }
+
+    /// Generates one assistant turn, preferring the provider's streaming
+    /// port and falling back to non-streaming completion when the provider
+    /// has no streaming support.
+    ///
+    /// Returns the full accumulated content and any usage the non-streaming
+    /// path reported (streamed turns never carry usage; see
+    /// [`Self::stream_assistant_response`]). The caller wraps this in its own
+    /// deadline; this method performs no retry of its own beyond what the
+    /// provider does internally.
+    async fn generate_assistant_response(
+        &self,
+        semantic_request_id: RequestId,
+        request_id: id_base::Id,
+        session_id: id_base::Id,
+        request: ChatRequest,
+        connection: &mut ServerConnection,
+        channel: &mut SecureChannel,
+    ) -> Result<(String, Option<agent::ChatUsage>), Error> {
+        match self.provider.stream(request.clone()).await {
+            Ok(stream) => self
+                .stream_assistant_response(
+                    semantic_request_id,
+                    request_id,
+                    session_id,
+                    stream,
+                    connection,
+                    channel,
+                )
+                .await
+                .map(|content| (content, None)),
+            Err(error) if error.kind() == agent::ErrorKind::Unavailable => {
+                let completion = self.provider.complete(request).await.map_err(|error| {
+                    warn!(
+                        request_id = %semantic_request_id,
+                        session_id = %session_id,
+                        error = %error.message(),
+                        "model provider failed"
+                    );
+                    master_err!(Model, "model provider failed", error,)
+                })?;
+                let usage = completion.usage();
+                Ok((completion.into_content(), usage))
+            }
+            Err(error) => {
+                warn!(
+                    request_id = %semantic_request_id,
+                    session_id = %session_id,
+                    error = %error.message(),
+                    "model provider failed to start a stream"
+                );
+                Err(master_err!(Model, "model provider failed", error,))
+            }
+        }
+    }
+
+    /// Drains a provider delta stream to completion, pushing one
+    /// [`Message::ChatResponseChunk`] frame per delta as it arrives.
+    ///
+    /// A failed chunk send does not abort generation: once a send fails,
+    /// remaining deltas are still drained from the provider (so the eventual
+    /// durable commit matches what the model actually produced) but are no
+    /// longer sent to this connection. The caller's own frame-send for the
+    /// terminal response naturally fails afterward on the dead connection,
+    /// which the existing connection loop already handles. No task is
+    /// detached: draining happens in this same async call.
+    ///
+    /// # Errors
+    ///
+    /// Returns a semantic [`Error`] if the provider stream itself yields a
+    /// terminal error (translated to [`ErrorKind::Model`]). The caller must
+    /// not persist a durable assistant response in that case.
+    async fn stream_assistant_response(
+        &self,
+        semantic_request_id: RequestId,
+        request_id: id_base::Id,
+        session_id: id_base::Id,
+        mut stream: agent::re_exports::BoxStream<'_, Result<agent::ChatDelta, agent::Error>>,
+        connection: &mut ServerConnection,
+        channel: &mut SecureChannel,
+    ) -> Result<String, Error> {
+        let mut content = String::new();
+        let mut sequence: u32 = 0;
+        let mut client_send_failed = false;
+        while let Some(item) = stream.next().await {
+            let delta = item.map_err(|error| {
+                warn!(
+                    request_id = %semantic_request_id,
+                    session_id = %session_id,
+                    error = %error.message(),
+                    "model provider stream failed"
+                );
+                master_err!(Model, "model provider failed", error,)
+            })?;
+            content.push_str(&delta.text);
+            if !client_send_failed {
+                let chunk = Message::ChatResponseChunk(protocol::ChatResponseChunk {
+                    request_id,
+                    session_id,
+                    sequence,
+                    delta: delta.text,
+                });
+                if self
+                    .send_frame_to(connection, channel, chunk)
+                    .await
+                    .is_err()
+                {
+                    client_send_failed = true;
+                }
+                sequence = sequence.saturating_add(1);
+            }
+        }
+        Ok(content)
+    }
+
+    /// Encodes, encrypts, and sends one frame on an already-established
+    /// connection, outside the main request/response cycle.
+    async fn send_frame_to(
+        &self,
+        connection: &mut ServerConnection,
+        channel: &mut SecureChannel,
+        message: Message,
+    ) -> Result<(), Error> {
+        let frame = Frame::new(message);
+        let plaintext = encode_outbound_frame(&self.codec, &frame)?;
+        let bytes = channel.encrypt(&plaintext).map_err(|error| {
+            master_err!(SecureChannel, "master failed to encrypt response", error,)
+        })?;
+        connection
+            .send_until(bytes.into(), operation_deadline(self.config.io_timeout()))
+            .await
+            .map_err(|error| master_err!(Transport, "master failed to send a response", error,))
     }
 
     async fn handle_pair(
@@ -3302,6 +3529,72 @@ mod tests {
         }
     }
 
+    /// A fake streaming provider: yields a fixed sequence of deltas, then
+    /// either ends cleanly or hangs forever (to drive a deadline timeout).
+    /// Never falls back to `complete`, so a test using it fails loudly if
+    /// the master ever calls the non-streaming port instead.
+    #[derive(Clone)]
+    struct StreamingProvider {
+        deltas: Vec<String>,
+        hang_at_end: bool,
+        stream_calls: Arc<Mutex<u32>>,
+    }
+
+    impl ModelProvider for StreamingProvider {
+        fn complete<'a>(
+            &'a self,
+            _request: ChatRequest,
+        ) -> agent::re_exports::BoxFuture<'a, Result<AgentChatResponse, agent::Error>> {
+            Box::pin(async move {
+                Err(agent::Error::new(
+                    agent::ErrorKind::Internal,
+                    "streaming fixture does not support non-streaming completion",
+                ))
+            })
+        }
+
+        fn stream<'a>(
+            &'a self,
+            _request: ChatRequest,
+        ) -> agent::re_exports::BoxFuture<
+            'a,
+            Result<
+                agent::re_exports::BoxStream<'a, Result<agent::ChatDelta, agent::Error>>,
+                agent::Error,
+            >,
+        > {
+            *self
+                .stream_calls
+                .lock()
+                .expect("streaming provider lock is not poisoned") += 1;
+            let deltas = self.deltas.clone();
+            let hang_at_end = self.hang_at_end;
+            Box::pin(async move {
+                let stream = futures_util::stream::unfold(
+                    (0_usize, deltas, hang_at_end),
+                    |(index, deltas, hang_at_end)| async move {
+                        if let Some(text) = deltas.get(index).cloned() {
+                            Some((
+                                Ok(agent::ChatDelta { text }),
+                                (index + 1, deltas, hang_at_end),
+                            ))
+                        } else if hang_at_end {
+                            std::future::pending::<()>().await;
+                            None
+                        } else {
+                            None
+                        }
+                    },
+                );
+                Ok(Box::pin(stream)
+                    as agent::re_exports::BoxStream<
+                        '_,
+                        Result<agent::ChatDelta, agent::Error>,
+                    >)
+            })
+        }
+    }
+
     #[test]
     fn endpoint_accepts_non_clone_repositories_and_redacts_debug() {
         fn assert_serving_api<R>()
@@ -3423,6 +3716,40 @@ mod tests {
             )
             .await
             .unwrap();
+        codec
+            .decode_frame(
+                &channel
+                    .decrypt(transport.recv_until(deadline).await.unwrap().unwrap())
+                    .unwrap(),
+            )
+            .unwrap()
+    }
+
+    async fn send_frame_until(
+        transport: &mut ClientTransport,
+        channel: &mut secure_channel::SecureChannel,
+        codec: &JsonCodec,
+        frame: &Frame,
+        deadline: Instant,
+    ) {
+        transport
+            .send_until(
+                channel
+                    .encrypt(&codec.encode(frame).unwrap())
+                    .unwrap()
+                    .into(),
+                deadline,
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn recv_frame_until(
+        transport: &mut ClientTransport,
+        channel: &mut secure_channel::SecureChannel,
+        codec: &JsonCodec,
+        deadline: Instant,
+    ) -> Frame {
         codec
             .decode_frame(
                 &channel
@@ -3896,6 +4223,306 @@ mod tests {
 
         transport.close_until(deadline).await.unwrap();
         join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn streaming_loopback_delivers_ordered_chunks_then_terminal_response() {
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let verification_service = service.clone();
+        let request_id = RequestId::new().unwrap();
+        let provider = StreamingProvider {
+            deltas: vec!["Hel".to_owned(), "lo, ".to_owned(), "world".to_owned()],
+            hang_at_end: false,
+            stream_calls: Arc::new(Mutex::new(0)),
+        };
+
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let server_task = ::tokio::spawn(endpoint.serve_once(server));
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &append_frame(request_id, session_id, "hi"),
+            deadline,
+        )
+        .await;
+
+        let mut chunks = Vec::new();
+        let response = loop {
+            let frame = recv_frame_until(&mut transport, &mut channel, &codec, deadline).await;
+            match frame.message {
+                Message::ChatResponseChunk(chunk) => {
+                    assert_eq!(chunk.request_id, request_id.into_uuid());
+                    assert_eq!(chunk.session_id, session_id.into_uuid());
+                    chunks.push(chunk);
+                }
+                Message::ChatResponse(response) => break response,
+                other => panic!("unexpected message while streaming: {other:?}"),
+            }
+        };
+
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(
+            chunks
+                .iter()
+                .map(|chunk| chunk.sequence)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        let concatenated: String = chunks.iter().map(|chunk| chunk.delta.clone()).collect();
+        assert_eq!(concatenated, "Hello, world");
+        assert_eq!(response.content, "Hello, world");
+        assert_eq!(response.request_id, request_id.into_uuid());
+        assert_eq!(response.session_id, session_id.into_uuid());
+
+        let events = verification_service.events(session_id).await.unwrap();
+        let assistant = events
+            .iter()
+            .find_map(|event| match event.payload() {
+                event_log::EventPayload::AssistantResponse(assistant) => Some(assistant),
+                _ => None,
+            })
+            .expect("assistant response event is durable");
+        assert_eq!(assistant.content(), "Hello, world");
+
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn streaming_durable_replay_sends_zero_chunks() {
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let request_id = RequestId::new().unwrap();
+        let stream_calls = Arc::new(Mutex::new(0));
+        let provider = StreamingProvider {
+            deltas: vec!["only".to_owned(), " once".to_owned()],
+            hang_at_end: false,
+            stream_calls: Arc::clone(&stream_calls),
+        };
+
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let server_task = ::tokio::spawn(endpoint.serve_once(server));
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+
+        // First round: drains the stream and commits durably.
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &append_frame(request_id, session_id, "hi"),
+            deadline,
+        )
+        .await;
+        let first_response = loop {
+            let frame = recv_frame_until(&mut transport, &mut channel, &codec, deadline).await;
+            match frame.message {
+                Message::ChatResponseChunk(_) => {}
+                Message::ChatResponse(response) => break response,
+                other => panic!("unexpected message while streaming: {other:?}"),
+            }
+        };
+        assert_eq!(first_response.content, "only once");
+        assert_eq!(*stream_calls.lock().unwrap(), 1);
+
+        // Second round: the exact same request_id/content must replay the
+        // durable response as one frame, with zero chunks and no second
+        // provider stream call.
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &append_frame(request_id, session_id, "hi"),
+            deadline,
+        )
+        .await;
+        let replay_frame = recv_frame_until(&mut transport, &mut channel, &codec, deadline).await;
+        let Message::ChatResponse(replay_response) = replay_frame.message else {
+            panic!("expected a single non-streamed chat response on replay");
+        };
+        assert_eq!(replay_response.content, "only once");
+        assert_eq!(replay_response.user_event, first_response.user_event);
+        assert_eq!(*stream_calls.lock().unwrap(), 1);
+
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn streaming_timeout_mid_stream_sends_error_and_does_not_persist() {
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let verification_service = service.clone();
+        let request_id = RequestId::new().unwrap();
+        let provider = StreamingProvider {
+            deltas: vec!["partial".to_owned(), " text".to_owned()],
+            hang_at_end: true,
+            stream_calls: Arc::new(Mutex::new(0)),
+        };
+        let config = MasterConfig::new(4)
+            .unwrap()
+            .with_model_timeout(Duration::from_millis(80))
+            .unwrap();
+
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider))
+            .unwrap()
+            .with_config(config);
+        let server_task = ::tokio::spawn(endpoint.serve_once(server));
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &append_frame(request_id, session_id, "hi"),
+            deadline,
+        )
+        .await;
+
+        let mut chunks = Vec::new();
+        let error = loop {
+            let frame = recv_frame_until(&mut transport, &mut channel, &codec, deadline).await;
+            match frame.message {
+                Message::ChatResponseChunk(chunk) => chunks.push(chunk),
+                Message::Error { error, .. } => break error,
+                other => panic!("unexpected message while streaming: {other:?}"),
+            }
+        };
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(error.code, WireErrorCode::Internal);
+
+        assert!(
+            verification_service
+                .assistant_response(session_id, request_id)
+                .await
+                .unwrap()
+                .is_none(),
+            "a timed-out generation must not be durably committed"
+        );
+
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn streaming_client_disconnect_mid_stream_still_commits_durably() {
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let request_id = RequestId::new().unwrap();
+        let provider = StreamingProvider {
+            deltas: vec!["one".to_owned(), "two".to_owned(), "three".to_owned()],
+            hang_at_end: false,
+            stream_calls: Arc::new(Mutex::new(0)),
+        };
+
+        let first_server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let first_address = first_server.local_addr().unwrap();
+        let first_endpoint = MasterEndpoint::new(service.clone(), Arc::new(provider)).unwrap();
+        let first_task = ::tokio::spawn(first_endpoint.serve_once(first_server));
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(first_address, deadline).await;
+
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &append_frame(request_id, session_id, "hi"),
+            deadline,
+        )
+        .await;
+
+        // Read exactly one chunk, then drop the connection mid-stream. The
+        // master must keep draining the provider and commit the durable
+        // response anyway; the terminal frame send will simply fail on the
+        // now-dead connection, which the existing connection loop already
+        // tolerates as an ordinary disconnect.
+        let first_frame = recv_frame_until(&mut transport, &mut channel, &codec, deadline).await;
+        assert!(matches!(first_frame.message, Message::ChatResponseChunk(_)));
+        drop(transport);
+        // The first server task will end (its final frame send fails on the
+        // dropped connection); tolerate whatever it returns and just wait
+        // for it to finish so persistence has had a chance to complete.
+        match join_fixture(first_task, deadline).await {
+            Ok(_) | Err(_) => {}
+        }
+
+        // Reconnect with a fresh client and a provider that must not be
+        // called: the durable response should already be committed.
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let second_provider = RecordingProvider {
+            calls: Arc::clone(&calls),
+            result: ProviderResult::Success("must-not-be-used".to_owned()),
+        };
+        let second_server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let second_address = second_server.local_addr().unwrap();
+        let second_endpoint =
+            MasterEndpoint::new(service.clone(), Arc::new(second_provider)).unwrap();
+        let second_task = ::tokio::spawn(second_endpoint.serve_once(second_server));
+        let deadline = fixture_deadline();
+        let (mut second_transport, mut second_channel, second_codec) =
+            connect_test_client_until(second_address, deadline).await;
+
+        let replay = roundtrip_until(
+            &mut second_transport,
+            &mut second_channel,
+            &second_codec,
+            &append_frame(request_id, session_id, "hi"),
+            deadline,
+        )
+        .await;
+        let Message::ChatResponse(replay_response) = replay.message else {
+            panic!("expected the durable response to replay as one frame");
+        };
+        assert_eq!(replay_response.content, "onetwothree");
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "reconnecting must not re-invoke the provider once the response is durable"
+        );
+
+        let events = service.events(session_id).await.unwrap();
+        let assistant = events
+            .iter()
+            .find_map(|event| match event.payload() {
+                event_log::EventPayload::AssistantResponse(assistant) => Some(assistant),
+                _ => None,
+            })
+            .expect("assistant response event is durable");
+        assert_eq!(assistant.content(), "onetwothree");
+
+        second_transport.close_until(deadline).await.unwrap();
+        join_fixture(second_task, deadline).await.unwrap().unwrap();
     }
 
     #[::tokio::test]

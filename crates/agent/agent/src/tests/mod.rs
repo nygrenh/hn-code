@@ -149,6 +149,18 @@ fn fake_provider_returns_success_and_source_bearing_semantic_failure() {
     );
 }
 
+#[test]
+fn default_stream_is_unavailable_and_performs_no_io() {
+    let provider = SuccessfulProvider;
+    let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
+    let provider_object: &dyn ModelProvider = &provider;
+    let result = poll_once(provider_object.stream(request));
+    let Err(error) = result else {
+        panic!("expected the default stream implementation to fail");
+    };
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+}
+
 fn assert_send_sync<T: Send + Sync + ?Sized>() {}
 
 fn poll_once<'a, T>(future: base::BoxFuture<'a, T>) -> T {

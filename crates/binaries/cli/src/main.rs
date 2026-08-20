@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     future::Future,
+    io::Write,
     path::{Path, PathBuf},
     pin::Pin,
     sync::Arc,
@@ -580,6 +581,7 @@ fn frame_kind(message: &Message) -> &'static str {
         Message::Resume(_) => "resume",
         Message::Sync(_) => "sync",
         Message::ChatResponse(_) => "chat-response",
+        Message::ChatResponseChunk(_) => "chat-response-chunk",
         Message::Error { .. } => "error",
     }
 }
@@ -721,6 +723,71 @@ async fn receive_frame_until(
         "received frame from master"
     );
     Ok(frame)
+}
+
+/// A source of incoming protocol frames for one chat turn's reply.
+///
+/// Exists so [`receive_chat_frames_until_terminal`] can be driven by a fake
+/// frame sequence in tests instead of a live [`ClientTransport`].
+trait ChatFrameSource {
+    fn recv_frame<'a>(
+        &'a mut self,
+    ) -> Pin<Box<dyn Future<Output = Result<protocol::Frame, Error>> + 'a>>;
+}
+
+struct TransportChatFrameSource<'a> {
+    transport: &'a mut ClientTransport,
+    channel: &'a mut SecureChannel,
+    codec: &'a JsonCodec,
+}
+
+impl ChatFrameSource for TransportChatFrameSource<'_> {
+    fn recv_frame<'a>(
+        &'a mut self,
+    ) -> Pin<Box<dyn Future<Output = Result<protocol::Frame, Error>> + 'a>> {
+        Box::pin(async move { receive_frame(self.transport, self.channel, self.codec).await })
+    }
+}
+
+/// Reads frames for one chat turn, printing+flushing each
+/// [`Message::ChatResponseChunk`]'s delta incrementally to `output` as it
+/// arrives, until a terminal frame (anything else — ordinarily
+/// [`Message::ChatResponse`] or [`Message::Error`]) arrives. That terminal
+/// frame is returned unhandled for the caller's existing
+/// correlation/replica-apply logic; this function only owns the loop leading
+/// up to it, not the terminal frame's own handling.
+///
+/// Returns the terminal frame and whether any chunk was printed, so the
+/// caller knows whether the content was already rendered incrementally.
+async fn receive_chat_frames_until_terminal(
+    source: &mut impl ChatFrameSource,
+    output: &mut impl Write,
+    request_id: RequestId,
+    session_id: SessionId,
+) -> Result<(protocol::Frame, bool), Error> {
+    let mut streamed_any = false;
+    loop {
+        let frame = source.recv_frame().await?;
+        let Message::ChatResponseChunk(chunk) = &frame.message else {
+            return Ok((frame, streamed_any));
+        };
+        if RequestId::from(chunk.request_id) != request_id {
+            return Err(cli_err!(
+                Protocol,
+                "master returned a chunk for another request"
+            ));
+        }
+        if SessionId::from(chunk.session_id) != session_id {
+            return Err(cli_err!(
+                Protocol,
+                "master returned a chunk for another session"
+            ));
+        }
+        write!(output, "{}", chunk.delta)
+            .and_then(|()| output.flush())
+            .map_err(|error| cli_err!(Output, "failed to write chat output", error,))?;
+        streamed_any = true;
+    }
 }
 
 async fn load_key_material(
@@ -981,6 +1048,7 @@ fn correlated_chat_response(
         | Message::Pairing(_)
         | Message::Event(_)
         | Message::CommandEvent(_)
+        | Message::ChatResponseChunk(_)
         | Message::ExecutionResponse(_)
         | Message::Resume(_)
         | Message::Sync(_) => Err(cli_err!(Protocol, "master returned an unexpected response")),
@@ -1175,8 +1243,10 @@ where
     S: client_core::re_exports::ReplicaStore,
 {
     let Some(command_line) = content.strip_prefix('/') else {
-        let response = run_chat_turn(ctx, content).await?;
-        println!("{response}");
+        // Printing (incremental chunks, or the full content as a fallback)
+        // happens inside `run_chat_turn` itself, since only it knows whether
+        // any chunks streamed in before the terminal response arrived.
+        run_chat_turn(ctx, content).await?;
         return Ok(LoopSignal::Continue);
     };
     let (name, rest) = split_slash_command(command_line);
@@ -1536,13 +1606,34 @@ where
         "waiting for master's reply"
     );
     let started = Instant::now();
-    let frame = receive_frame(ctx.transport, ctx.channel, ctx.codec).await?;
+    let mut source = TransportChatFrameSource {
+        transport: ctx.transport,
+        channel: ctx.channel,
+        codec: ctx.codec,
+    };
+    let (terminal_frame, streamed_any) = receive_chat_frames_until_terminal(
+        &mut source,
+        &mut std::io::stdout(),
+        request_id,
+        ctx.session_id,
+    )
+    .await?;
     info!(
         request_id = %request_id,
         elapsed_ms = started.elapsed().as_millis(),
         "reply received"
     );
-    let response = handle_chat_response(ctx.client, frame, request_id, ctx.session_id).await?;
+    let response =
+        handle_chat_response(ctx.client, terminal_frame, request_id, ctx.session_id).await?;
+    // Chunks already rendered the content incrementally as it streamed in;
+    // printing it again here would duplicate it. A turn with zero chunks
+    // (no streaming support, or a durable replay) still prints the content
+    // as a single line, exactly as before streaming existed.
+    if streamed_any {
+        println!();
+    } else {
+        println!("{response}");
+    }
 
     // The master commits the assistant-response event right after the
     // user's message event, but only the user event rides back on the
@@ -1714,6 +1805,125 @@ mod tests {
                 .kind(),
             ErrorKind::Protocol
         );
+    }
+
+    struct FakeChatFrameSource {
+        frames: std::collections::VecDeque<protocol::Frame>,
+    }
+
+    impl ChatFrameSource for FakeChatFrameSource {
+        fn recv_frame<'a>(
+            &'a mut self,
+        ) -> Pin<Box<dyn Future<Output = Result<protocol::Frame, Error>> + 'a>> {
+            Box::pin(async move {
+                self.frames
+                    .pop_front()
+                    .ok_or_else(|| cli_err!(Protocol, "no more fake frames queued"))
+            })
+        }
+    }
+
+    fn chunk_frame(
+        request_id: RequestId,
+        session_id: SessionId,
+        sequence: u32,
+        delta: &str,
+    ) -> protocol::Frame {
+        protocol::Frame::new(Message::ChatResponseChunk(protocol::ChatResponseChunk {
+            request_id: request_id.into_uuid(),
+            session_id: session_id.into_uuid(),
+            sequence,
+            delta: delta.to_owned(),
+        }))
+    }
+
+    #[test]
+    fn streaming_chunks_print_incrementally_with_no_double_print_of_the_final_content() {
+        let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let request_id = RequestId::new().unwrap();
+            let session_id = SessionId::new().unwrap();
+            let mut terminal_response = response(request_id, session_id);
+            terminal_response.content = "Hello, world".into();
+            let mut source = FakeChatFrameSource {
+                frames: std::collections::VecDeque::from([
+                    chunk_frame(request_id, session_id, 0, "Hel"),
+                    chunk_frame(request_id, session_id, 1, "lo, "),
+                    chunk_frame(request_id, session_id, 2, "world"),
+                    protocol::Frame::new(Message::ChatResponse(terminal_response)),
+                ]),
+            };
+            let mut output = Vec::new();
+            let (frame, streamed_any) = receive_chat_frames_until_terminal(
+                &mut source,
+                &mut output,
+                request_id,
+                session_id,
+            )
+            .await
+            .unwrap();
+            // The chunks alone must fully render the content: the terminal
+            // frame's own content must never be printed again on top of this.
+            assert!(streamed_any);
+            assert_eq!(String::from_utf8(output).unwrap(), "Hello, world");
+            let Message::ChatResponse(response) = frame.message else {
+                panic!("expected the terminal chat response frame");
+            };
+            assert_eq!(response.content, "Hello, world");
+        });
+    }
+
+    #[test]
+    fn no_chunks_leaves_output_empty_and_reports_no_streaming() {
+        let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let request_id = RequestId::new().unwrap();
+            let session_id = SessionId::new().unwrap();
+            let mut source = FakeChatFrameSource {
+                frames: std::collections::VecDeque::from([protocol::Frame::new(
+                    Message::ChatResponse(response(request_id, session_id)),
+                )]),
+            };
+            let mut output = Vec::new();
+            let (frame, streamed_any) = receive_chat_frames_until_terminal(
+                &mut source,
+                &mut output,
+                request_id,
+                session_id,
+            )
+            .await
+            .unwrap();
+            assert!(!streamed_any);
+            assert!(output.is_empty());
+            assert!(matches!(frame.message, Message::ChatResponse(_)));
+        });
+    }
+
+    #[test]
+    fn rejects_a_chunk_for_another_request_or_session() {
+        let runtime = runtime_base::tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let request_id = RequestId::new().unwrap();
+            let session_id = SessionId::new().unwrap();
+            let mut source = FakeChatFrameSource {
+                frames: std::collections::VecDeque::from([chunk_frame(
+                    RequestId::new().unwrap(),
+                    session_id,
+                    0,
+                    "x",
+                )]),
+            };
+            let mut output = Vec::new();
+            let error = receive_chat_frames_until_terminal(
+                &mut source,
+                &mut output,
+                request_id,
+                session_id,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Protocol);
+        });
     }
 
     #[test]

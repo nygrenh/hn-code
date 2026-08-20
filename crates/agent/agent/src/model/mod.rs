@@ -201,6 +201,12 @@ impl fmt::Debug for ChatResponse {
     }
 }
 
+/// One incremental fragment of assistant text from a streaming completion.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChatDelta {
+    pub text: String,
+}
+
 /// A provider-neutral asynchronous completion port.
 pub trait ModelProvider: Send + Sync {
     /// Completes one request using this provider.
@@ -231,6 +237,45 @@ pub trait ModelProvider: Send + Sync {
         &'a self,
         request: ChatRequest,
     ) -> base::BoxFuture<'a, Result<ChatResponse, Error>>;
+
+    /// Streams a completion as incremental text deltas.
+    ///
+    /// # Errors
+    ///
+    /// The outer future fails the same way [`ModelProvider::complete`] does
+    /// for any failure before the first delta is available (connecting,
+    /// authentication, malformed setup). Once the returned stream has
+    /// started, each yielded `Result` carries its own semantic [`ErrorKind`];
+    /// a mid-stream error is terminal for that stream (no further items
+    /// follow it) but does not fail the outer future retroactively.
+    ///
+    /// The default implementation returns [`ErrorKind::Unavailable`] without
+    /// performing any I/O, signaling that this provider has no streaming
+    /// support; callers fall back to [`ModelProvider::complete`].
+    ///
+    /// Dropping the returned future, or the yielded stream, is the
+    /// cancellation boundary; callers own any deadline. Implementations must
+    /// not detach work: any task or resource created for this stream remains
+    /// owned by the stream until it finishes, is fully drained, or is
+    /// dropped. There is no retry or idempotency guarantee once the stream
+    /// has yielded its first item; a caller that has already observed a
+    /// delta must not blindly retry the whole request.
+    ///
+    /// The port itself does not persist Tau state, so cancellation leaves no
+    /// local partial commit. Provider-side effects and cleanup guarantees are
+    /// implementation-specific and belong in the adapter's contract.
+    fn stream<'a>(
+        &'a self,
+        request: ChatRequest,
+    ) -> base::BoxFuture<'a, Result<base::BoxStream<'a, Result<ChatDelta, Error>>, Error>> {
+        let _ = request;
+        Box::pin(async move {
+            Err(agent_err!(
+                Unavailable,
+                "provider does not support streaming"
+            ))
+        })
+    }
 }
 
 fn validate_history(history: &[ChatTurn]) -> Result<(), Error> {

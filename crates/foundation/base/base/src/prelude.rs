@@ -1,1 +1,1 @@
-pub use crate::{BoxError, BoxFuture};
+pub use crate::{BoxError, BoxFuture, BoxStream};

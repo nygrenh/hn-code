@@ -2106,6 +2106,7 @@ dependencies = [
 name = "tau-agent-openai"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "futures-util",
  "reqwest",
  "serde",
@@ -2119,6 +2120,9 @@ dependencies = [
 [[package]]
 name = "tau-base"
 version = "0.1.0"
+dependencies = [
+ "futures-core",
+]
 
 [[package]]
 name = "tau-blobs"
@@ -2324,6 +2328,7 @@ dependencies = [
 name = "tau-master"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "tau-agent",
  "tau-agent-openai",
  "tau-blobs",
