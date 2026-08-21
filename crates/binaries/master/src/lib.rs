@@ -239,12 +239,14 @@ pub async fn open_master(
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ModelConfigFile {
     default_profile: String,
     profiles: BTreeMap<String, ModelConfigProfile>,
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ModelConfigProfile {
     provider: ConfiguredProviderKind,
     model: String,
@@ -323,9 +325,13 @@ impl ModelProfileRegistry {
     }
 }
 
-fn model_profile_registry_from_env() -> Result<ModelProfileRegistry, Error> {
+async fn model_profile_registry_from_env() -> Result<ModelProfileRegistry, Error> {
     match optional_environment_value("TAU_MODEL_CONFIG")? {
-        Some(path) => model_profile_registry_from_file(PathBuf::from(path)),
+        Some(path) => ::tokio::task::spawn_blocking(move || {
+            model_profile_registry_from_file(PathBuf::from(path))
+        })
+        .await
+        .map_err(|error| master_err!(Startup, "model profile configuration task failed", error,))?,
         None => {
             let provider = openai_provider_from_env()?;
             Ok(ModelProfileRegistry::implicit(provider))
@@ -378,9 +384,9 @@ fn model_profile_registry_from_file(path: PathBuf) -> Result<ModelProfileRegistr
 fn validate_profile_alias(alias: &str) -> Result<(), Error> {
     if alias.is_empty()
         || alias.len() > 128
-        || !alias
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        || !alias.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+        })
     {
         return Err(master_err!(Startup, "model profile alias is invalid"));
     }
@@ -596,7 +602,7 @@ where
 {
     let key_store = production_key_store()?;
     let service = open_master(database_url).await?;
-    let model_profiles = model_profile_registry_from_env()?;
+    let model_profiles = model_profile_registry_from_env().await?;
     let provider = model_profiles.default_provider()?;
     let pairing = std::env::var("TAU_PAIRING_CODE")
         .ok()
@@ -3773,8 +3779,24 @@ mod tests {
     #[test]
     fn model_profile_aliases_reject_untrusted_wire_input() {
         validate_profile_alias("openrouter-main").expect("safe profile alias should be accepted");
+        assert!(validate_profile_alias("OpenRouter").is_err());
         assert!(validate_profile_alias("../../secret").is_err());
         assert!(validate_profile_alias("").is_err());
+    }
+
+    #[test]
+    fn model_profile_configuration_rejects_unknown_fields() {
+        let configuration = r#"
+default_profile = "openai-main"
+
+[profiles.openai-main]
+provider = "openai-compatible"
+model = "gpt-5"
+api_key_env = "TEST_API_KEY"
+base-url = "https://provider.example"
+"#;
+        toml::from_str::<ModelConfigFile>(configuration)
+            .expect_err("unknown model profile configuration fields should be rejected");
     }
 
     #[test]

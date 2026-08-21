@@ -950,6 +950,28 @@ mod wire_validation_tests {
         Frame::new(Message::ModelProfileList(list))
             .validate()
             .unwrap();
+        let multiple_active = Frame::new(Message::ModelProfileList(ModelProfileListResponse {
+            request_id,
+            session_id,
+            profiles: vec![
+                ModelProfile {
+                    alias: "openrouter-main".into(),
+                    provider: ModelProviderKind::OpenRouter,
+                    model: "openai/gpt-5".into(),
+                    active: true,
+                },
+                ModelProfile {
+                    alias: "openai-main".into(),
+                    provider: ModelProviderKind::OpenAiCompatible,
+                    model: "gpt-5".into(),
+                    active: true,
+                },
+            ],
+        }));
+        assert_eq!(
+            multiple_active.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
         let invalid = Frame::new(Message::Command(Command::SelectModelProfile {
             request_id,
             session_id,
@@ -1553,6 +1575,12 @@ fn validate_command_event(response: &CommandEventResponse) -> Result<(), Error> 
 fn validate_model_profile_list(response: &ModelProfileListResponse) -> Result<(), Error> {
     validate_request_id(response.request_id, "model profile list")?;
     if response.session_id == Id::nil()
+        || response
+            .profiles
+            .iter()
+            .filter(|profile| profile.active)
+            .count()
+            > 1
         || response.profiles.iter().any(|profile| {
             !valid_model_profile_alias(&profile.alias)
                 || profile.model.is_empty()
