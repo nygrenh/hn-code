@@ -21,6 +21,8 @@ use tokio::{
 
 const FIXTURE_TIMEOUT: Duration = Duration::from_secs(1);
 
+mod snapshots;
+
 fn expect_message(outcome: ChatOutcome) -> ChatResponse {
     let ChatOutcome::Message(response) = outcome else {
         panic!("expected a message outcome, got tool calls");

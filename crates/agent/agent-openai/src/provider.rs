@@ -183,54 +183,57 @@ impl OpenAiProvider {
         if !status.is_success() {
             return Err(status_error(status));
         }
-        let decoded: ResponseBody = json_base::serde_json::from_slice(&bytes).map_err(|error| {
-            agent_openai_err!(InvalidResponse, "provider response is malformed", error)
-        })?;
-        let mut choices = decoded.choices;
-        if choices.len() != 1 {
-            return Err(agent_openai_err!(
-                InvalidResponse,
-                "provider response is ambiguous",
-            ));
-        }
-        let message = choices
-            .pop()
-            .ok_or_else(|| agent_openai_err!(InvalidResponse, "provider response is ambiguous",))?
-            .message;
-        if let Some(tool_calls) = message.tool_calls.filter(|calls| !calls.is_empty()) {
-            let tool_calls = tool_calls
-                .into_iter()
-                .map(|call| {
-                    agent::ToolCall::try_new(call.id, call.function.name, call.function.arguments)
-                        .map_err(|error| {
-                            agent_openai_err!(
-                                InvalidResponse,
-                                "provider tool call is invalid",
-                                error
-                            )
-                        })
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            return agent::ChatOutcome::try_tool_calls(tool_calls).map_err(|error| {
-                agent_openai_err!(InvalidResponse, "provider tool calls are invalid", error)
-            });
-        }
-        let content = message
-            .content
-            .ok_or_else(|| agent_openai_err!(InvalidResponse, "provider response has no text",))?;
-        let response = agent::ChatResponse::try_new(content).map_err(|error| {
-            agent_openai_err!(InvalidResponse, "provider response text is invalid", error)
-        })?;
-        let response = match decoded.usage {
-            Some(usage) => response.with_usage(agent::ChatUsage {
-                prompt_tokens: usage.prompt_tokens,
-                completion_tokens: usage.completion_tokens,
-                total_tokens: usage.total_tokens,
-            }),
-            None => response,
-        };
-        Ok(ChatOutcome::Message(response))
+        parse_response_body(&bytes)
     }
+}
+
+/// Parses one chat-completions response body into a provider-neutral
+/// [`ChatOutcome`]. Shared by the live request path and tests so the mapping
+/// from wire types to `agent` types is exercised identically in both.
+pub(crate) fn parse_response_body(bytes: &[u8]) -> Result<ChatOutcome, Error> {
+    let decoded: ResponseBody = json_base::serde_json::from_slice(bytes).map_err(|error| {
+        agent_openai_err!(InvalidResponse, "provider response is malformed", error)
+    })?;
+    let mut choices = decoded.choices;
+    if choices.len() != 1 {
+        return Err(agent_openai_err!(
+            InvalidResponse,
+            "provider response is ambiguous",
+        ));
+    }
+    let message = choices
+        .pop()
+        .ok_or_else(|| agent_openai_err!(InvalidResponse, "provider response is ambiguous",))?
+        .message;
+    if let Some(tool_calls) = message.tool_calls.filter(|calls| !calls.is_empty()) {
+        let tool_calls = tool_calls
+            .into_iter()
+            .map(|call| {
+                agent::ToolCall::try_new(call.id, call.function.name, call.function.arguments)
+                    .map_err(|error| {
+                        agent_openai_err!(InvalidResponse, "provider tool call is invalid", error)
+                    })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        return agent::ChatOutcome::try_tool_calls(tool_calls).map_err(|error| {
+            agent_openai_err!(InvalidResponse, "provider tool calls are invalid", error)
+        });
+    }
+    let content = message
+        .content
+        .ok_or_else(|| agent_openai_err!(InvalidResponse, "provider response has no text",))?;
+    let response = agent::ChatResponse::try_new(content).map_err(|error| {
+        agent_openai_err!(InvalidResponse, "provider response text is invalid", error)
+    })?;
+    let response = match decoded.usage {
+        Some(usage) => response.with_usage(agent::ChatUsage {
+            prompt_tokens: usage.prompt_tokens,
+            completion_tokens: usage.completion_tokens,
+            total_tokens: usage.total_tokens,
+        }),
+        None => response,
+    };
+    Ok(ChatOutcome::Message(response))
 }
 
 impl OpenAiProvider {
@@ -304,7 +307,10 @@ impl OpenAiProvider {
     }
 }
 
-fn build_messages<'a>(config: &'a OpenAiConfig, request: &'a ChatRequest) -> Vec<Message<'a>> {
+pub(crate) fn build_messages<'a>(
+    config: &'a OpenAiConfig,
+    request: &'a ChatRequest,
+) -> Vec<Message<'a>> {
     let mut messages: Vec<Message<'a>> = config
         .system_prompt()
         .map(|system_prompt| text_message(WireRole::System, system_prompt))
@@ -366,7 +372,9 @@ fn text_message(role: WireRole, content: &str) -> Message<'_> {
     }
 }
 
-fn build_tools(tools: &[agent::ToolDefinition]) -> Result<Vec<WireToolDefinition<'_>>, Error> {
+pub(crate) fn build_tools(
+    tools: &[agent::ToolDefinition],
+) -> Result<Vec<WireToolDefinition<'_>>, Error> {
     tools
         .iter()
         .map(|tool| {
@@ -412,7 +420,8 @@ struct StreamState {
     done: bool,
 }
 
-enum EventOutcome {
+#[derive(Debug, PartialEq)]
+pub(crate) enum EventOutcome {
     Delta(String, Option<ChatUsage>),
     Done,
     Empty,
@@ -498,7 +507,7 @@ fn find_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
 }
 
 /// Parses one SSE event's `data:` line(s) into a delta, `[DONE]`, or empty.
-fn parse_event(event_bytes: &[u8]) -> Result<EventOutcome, Error> {
+pub(crate) fn parse_event(event_bytes: &[u8]) -> Result<EventOutcome, Error> {
     let text = String::from_utf8_lossy(event_bytes);
     let mut outcome = EventOutcome::Empty;
     for line in text.lines() {
@@ -613,8 +622,8 @@ impl fmt::Display for ResponseTooLarge {
 
 impl StdError for ResponseTooLarge {}
 
-#[derive(serde::Serialize)]
-struct RequestBody<'a> {
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct RequestBody<'a> {
     model: &'a str,
     messages: Vec<Message<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -630,7 +639,7 @@ struct RequestBody<'a> {
 }
 
 impl<'a> RequestBody<'a> {
-    fn new(
+    pub(crate) fn new(
         config: &'a OpenAiConfig,
         messages: Vec<Message<'a>>,
         tools: Vec<WireToolDefinition<'a>>,
@@ -650,13 +659,13 @@ impl<'a> RequestBody<'a> {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 struct StreamOptions {
     include_usage: bool,
 }
 
-#[derive(serde::Serialize)]
-struct Message<'a> {
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct Message<'a> {
     role: WireRole,
     #[serde(skip_serializing_if = "Option::is_none")]
     content: Option<&'a str>,
@@ -669,28 +678,28 @@ struct Message<'a> {
 /// Wire-protocol role string for a chat message.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
-enum WireRole {
+pub(crate) enum WireRole {
     System,
     User,
     Assistant,
     Tool,
 }
 
-#[derive(serde::Serialize)]
-struct WireToolDefinition<'a> {
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct WireToolDefinition<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
     function: WireFunctionDefinition<'a>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 struct WireFunctionDefinition<'a> {
     name: &'a str,
     description: &'a str,
     parameters: Box<json_base::serde_json::value::RawValue>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 struct WireToolCallOut<'a> {
     id: &'a str,
     #[serde(rename = "type")]
@@ -698,64 +707,64 @@ struct WireToolCallOut<'a> {
     function: WireFunctionCall<'a>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 struct WireFunctionCall<'a> {
     name: &'a str,
     arguments: &'a str,
 }
 
-#[derive(serde::Deserialize)]
-struct ResponseBody {
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct ResponseBody {
     choices: Vec<Choice>,
     #[serde(default)]
     usage: Option<Usage>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct Usage {
     prompt_tokens: u64,
     completion_tokens: u64,
     total_tokens: u64,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct Choice {
     message: ResponseMessage,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct ResponseMessage {
     content: Option<String>,
     #[serde(default)]
     tool_calls: Option<Vec<WireToolCallIn>>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct WireToolCallIn {
     id: String,
     function: WireFunctionCallIn,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct WireFunctionCallIn {
     name: String,
     #[serde(default)]
     arguments: String,
 }
 
-#[derive(serde::Deserialize)]
-struct StreamChunk {
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct StreamChunk {
     choices: Vec<StreamChoice>,
     #[serde(default)]
     usage: Option<Usage>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct StreamChoice {
     delta: StreamDelta,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct StreamDelta {
     #[serde(default)]
     content: Option<String>,

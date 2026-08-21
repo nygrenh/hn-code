@@ -1,0 +1,26 @@
+---
+source: crates/agent/agent-openai/src/tests/snapshots.rs
+assertion_line: 133
+expression: events
+---
+[
+    Delta(
+        "the ",
+        None,
+    ),
+    Delta(
+        "weather",
+        None,
+    ),
+    Delta(
+        "",
+        Some(
+            ChatUsage {
+                prompt_tokens: 3,
+                completion_tokens: 2,
+                total_tokens: 5,
+            },
+        ),
+    ),
+    Done,
+]

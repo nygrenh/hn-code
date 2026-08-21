@@ -1,0 +1,15 @@
+---
+source: crates/agent/agent-openai/src/tests/snapshots.rs
+assertion_line: 94
+expression: "(response.content(), response.usage())"
+---
+(
+    "the weather is fine",
+    Some(
+        ChatUsage {
+            prompt_tokens: 12,
+            completion_tokens: 5,
+            total_tokens: 17,
+        },
+    ),
+)

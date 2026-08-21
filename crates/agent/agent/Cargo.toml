@@ -13,3 +13,6 @@ path = "src/lib.rs"
 base = { workspace = true }
 error-base = { workspace = true }
 id-base = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

@@ -18,3 +18,4 @@ error-base = { workspace = true }
 
 [dev-dependencies]
 id-base = { workspace = true }
+proptest = { workspace = true }

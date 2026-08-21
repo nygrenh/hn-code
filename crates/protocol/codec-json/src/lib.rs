@@ -761,4 +761,42 @@ mod tests {
             "json text resource exceeds the protocol limit"
         );
     }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct SampleValue {
+            text: String,
+            count: i64,
+            flag: bool,
+            tags: Vec<String>,
+            note: Option<String>,
+        }
+
+        proptest! {
+            /// `decode(encode(value)) == value` for arbitrary structured
+            /// values, through both the direct and length-delimited forms.
+            #[test]
+            fn decode_of_encode_round_trips_arbitrary_values(
+                text in ".{0,64}",
+                count in any::<i64>(),
+                flag in any::<bool>(),
+                tags in proptest::collection::vec(".{0,16}", 0..4),
+                note in proptest::option::of(".{0,16}"),
+            ) {
+                let value = SampleValue { text, count, flag, tags, note };
+                let codec = JsonCodec::default();
+
+                let encoded = codec.encode(&value).unwrap();
+                let decoded: SampleValue = codec.decode(&encoded).unwrap();
+                prop_assert_eq!(&decoded, &value);
+
+                let delimited = codec.encode_delimited(&value).unwrap();
+                let decoded: SampleValue = codec.decode_delimited(&delimited).unwrap();
+                prop_assert_eq!(decoded, value);
+            }
+        }
+    }
 }

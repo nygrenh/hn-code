@@ -74,7 +74,7 @@
           cargoVendor = pkgs.rustPlatform.fetchCargoVendor {
             name = "tau-cargo-vendor";
             src = ./.;
-            hash = "sha256-tqqmwu1ToYKFLDz2RMc5NgSEGmraiYk7h+N4O4AXMzk=";
+            hash = "sha256-NSsO5g89cbB5wNOFe5wdK4J+qbIfTqbgrzC9+rNZvgo=";
           };
 
           cargoHome = pkgs.runCommand "tau-cargo-home" { } ''
@@ -255,6 +255,7 @@
             # Common development tools.
             pkgs.bacon
             pkgs.cargo-edit
+            pkgs.cargo-insta
             pkgs.cargo-nextest
             # SQLx CLI with nixpkgs' SQLite support for offline metadata.
             pkgs.sqlx-cli
@@ -282,7 +283,6 @@
               pkgs.cargo-audit
               pkgs.cargo-deny
               pkgs.cargo-expand
-              pkgs.cargo-insta
               pkgs.cargo-llvm-cov
               pkgs.cargo-outdated
 
