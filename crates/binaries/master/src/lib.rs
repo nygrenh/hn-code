@@ -75,6 +75,9 @@ const DEFAULT_FILE_KEY_STORE_PATH: &str = ".tau/keys";
 const KEY_STORE_BACKEND_ENV: &str = "TAU_KEY_STORE_BACKEND";
 const KEY_STORE_PATH_ENV: &str = "TAU_KEY_STORE";
 
+#[cfg(test)]
+static FAIL_MODEL_PROFILE_CONFIG_APPLY: AtomicBool = AtomicBool::new(false);
+
 /// Resource and deadline limits for a [`MasterEndpoint`].
 ///
 /// The connection limit applies to handshakes and active handlers together:
@@ -277,6 +280,27 @@ struct ModelCredential {
     api_key: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelProfileTransactionJournal {
+    config_path: PathBuf,
+    credentials_path: PathBuf,
+    config: String,
+    credentials: String,
+}
+
+impl fmt::Debug for ModelProfileTransactionJournal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ModelProfileTransactionJournal")
+            .field("config_path", &self.config_path)
+            .field("credentials_path", &self.credentials_path)
+            .field("config", &"[REDACTED]")
+            .field("credentials", &"[REDACTED]")
+            .finish()
+    }
+}
+
 impl fmt::Debug for ModelCredential {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("ModelCredential { api_key: [REDACTED] }")
@@ -371,6 +395,19 @@ fn model_profile_registry_from_file(
     path: PathBuf,
     credentials_path: Option<PathBuf>,
 ) -> Result<ModelProfileRegistry, Error> {
+    if let Some(credentials_path) = credentials_path.as_deref() {
+        return with_model_profile_lock(&path.clone(), || {
+            recover_model_profile_transaction(&path, credentials_path)?;
+            model_profile_registry_from_file_unlocked(path, Some(credentials_path.to_owned()))
+        });
+    }
+    model_profile_registry_from_file_unlocked(path, None)
+}
+
+fn model_profile_registry_from_file_unlocked(
+    path: PathBuf,
+    credentials_path: Option<PathBuf>,
+) -> Result<ModelProfileRegistry, Error> {
     let content = std::fs::read_to_string(&path).map_err(|error| {
         master_err!(Startup, "failed to read model profile configuration", error,)
     })?;
@@ -435,10 +472,30 @@ fn model_profile_registry_from_file(
 }
 
 fn read_model_credentials(path: &std::path::Path) -> Result<ModelCredentialsFile, Error> {
+    ensure_private_credentials_file(path)?;
     let content = std::fs::read_to_string(path)
         .map_err(|error| master_err!(Startup, "failed to read model credentials", error,))?;
     toml::from_str(&content)
         .map_err(|error| master_err!(Startup, "model credentials are invalid", error,))
+}
+
+fn ensure_private_credentials_file(path: &Path) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .map_err(|error| master_err!(Startup, "failed to inspect model credentials", error,))?
+            .permissions()
+            .mode()
+            & 0o777;
+        if mode != 0o600 {
+            return Err(master_err!(
+                Startup,
+                "model credentials file permissions are insecure"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn configured_model_paths() -> Result<(PathBuf, PathBuf), Error> {
@@ -458,6 +515,19 @@ fn configured_model_paths() -> Result<(PathBuf, PathBuf), Error> {
 }
 
 fn add_openrouter_model_profile(
+    config_path: PathBuf,
+    credentials_path: PathBuf,
+    alias: String,
+    model: String,
+    api_key: String,
+) -> Result<ModelProfileRegistry, Error> {
+    with_model_profile_lock(&config_path.clone(), || {
+        recover_model_profile_transaction(&config_path, &credentials_path)?;
+        add_openrouter_model_profile_unlocked(config_path, credentials_path, alias, model, api_key)
+    })
+}
+
+fn add_openrouter_model_profile_unlocked(
     config_path: PathBuf,
     credentials_path: PathBuf,
     alias: String,
@@ -503,9 +573,164 @@ fn add_openrouter_model_profile(
     let staged_credentials = toml::to_string_pretty(&credentials)
         .map_err(|error| master_err!(Startup, "failed to encode model credentials", error,))?;
     let staged_registry = model_profile_registry_from_data(&staged_config, &staged_credentials)?;
-    atomic_write(&credentials_path, staged_credentials.as_bytes(), true)?;
-    atomic_write(&config_path, staged_config.as_bytes(), false)?;
+    write_model_profile_transaction(
+        &config_path,
+        &credentials_path,
+        &staged_config,
+        &staged_credentials,
+    )?;
     Ok(staged_registry)
+}
+
+fn model_profile_journal_path(config_path: &Path) -> PathBuf {
+    let parent = config_path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = config_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("tau");
+    parent.join(format!(".{file_name}.model-profile.journal"))
+}
+
+fn model_profile_lock_path(config_path: &Path) -> PathBuf {
+    let parent = config_path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = config_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("tau");
+    parent.join(format!(".{file_name}.model-profile.lock"))
+}
+
+struct ModelProfileLock {
+    path: PathBuf,
+}
+
+impl Drop for ModelProfileLock {
+    fn drop(&mut self) {
+        let _remove_result = std::fs::remove_file(&self.path);
+    }
+}
+
+fn with_model_profile_lock<T>(
+    config_path: &Path,
+    action: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let lock_path = model_profile_lock_path(config_path);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
+            Ok(file) => {
+                file.sync_all().map_err(|error| {
+                    master_err!(Startup, "failed to sync model profile lock", error,)
+                })?;
+                let _lock = ModelProfileLock { path: lock_path };
+                return action();
+            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(master_err!(
+                    Resource,
+                    "timed out waiting for model profile configuration lock"
+                ));
+            }
+            Err(error) => {
+                return Err(master_err!(
+                    Startup,
+                    "failed to acquire model profile configuration lock",
+                    error,
+                ));
+            }
+        }
+    }
+}
+
+fn write_model_profile_transaction(
+    config_path: &Path,
+    credentials_path: &Path,
+    config: &str,
+    credentials: &str,
+) -> Result<(), Error> {
+    let journal_path = model_profile_journal_path(config_path);
+    let journal = ModelProfileTransactionJournal {
+        config_path: config_path.to_owned(),
+        credentials_path: credentials_path.to_owned(),
+        config: config.to_owned(),
+        credentials: credentials.to_owned(),
+    };
+    let journal_contents = toml::to_string(&journal).map_err(|error| {
+        master_err!(Startup, "failed to encode model profile transaction", error,)
+    })?;
+    atomic_write(&journal_path, journal_contents.as_bytes(), true)?;
+    apply_model_profile_transaction(config_path, credentials_path, config, credentials)?;
+    std::fs::remove_file(&journal_path).map_err(|error| {
+        master_err!(
+            Startup,
+            "failed to finalize model profile transaction",
+            error,
+        )
+    })?;
+    sync_parent_directory(&journal_path)
+}
+
+fn recover_model_profile_transaction(
+    config_path: &Path,
+    credentials_path: &Path,
+) -> Result<(), Error> {
+    let journal_path = model_profile_journal_path(config_path);
+    if !journal_path.exists() {
+        return Ok(());
+    }
+    ensure_private_credentials_file(&journal_path)?;
+    let content = std::fs::read_to_string(&journal_path).map_err(|error| {
+        master_err!(Startup, "failed to read model profile transaction", error,)
+    })?;
+    let journal: ModelProfileTransactionJournal = toml::from_str(&content)
+        .map_err(|error| master_err!(Startup, "model profile transaction is invalid", error,))?;
+    if journal.config_path != config_path || journal.credentials_path != credentials_path {
+        return Err(master_err!(
+            Startup,
+            "model profile transaction targets are invalid"
+        ));
+    }
+    apply_model_profile_transaction(
+        config_path,
+        credentials_path,
+        &journal.config,
+        &journal.credentials,
+    )?;
+    std::fs::remove_file(&journal_path).map_err(|error| {
+        master_err!(
+            Startup,
+            "failed to finalize model profile transaction",
+            error,
+        )
+    })?;
+    sync_parent_directory(&journal_path)
+}
+
+fn apply_model_profile_transaction(
+    config_path: &Path,
+    credentials_path: &Path,
+    config: &str,
+    credentials: &str,
+) -> Result<(), Error> {
+    atomic_write(credentials_path, credentials.as_bytes(), true)?;
+    #[cfg(test)]
+    if FAIL_MODEL_PROFILE_CONFIG_APPLY.swap(false, Ordering::SeqCst) {
+        return Err(master_err!(
+            Startup,
+            "injected model profile configuration write failure"
+        ));
+    }
+    atomic_write(config_path, config.as_bytes(), false)
 }
 
 fn model_profile_registry_from_data(
@@ -613,6 +838,14 @@ fn atomic_write(path: &std::path::Path, content: &[u8], secret: bool) -> Result<
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
             .map_err(|error| master_err!(Startup, "failed to secure model credentials", error,))?;
     }
+    sync_parent_directory(path)
+}
+
+fn sync_parent_directory(path: &Path) -> Result<(), Error> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     std::fs::File::open(parent)
         .and_then(|directory| directory.sync_all())
         .map_err(|error| {
@@ -981,6 +1214,7 @@ pub struct MasterEndpoint<R> {
     security: Arc<SecurityState>,
     config: MasterConfig,
     chat_commands: Arc<::tokio::sync::Mutex<()>>,
+    model_profile_configuration: Arc<::tokio::sync::Mutex<()>>,
     execution_commands: Arc<::tokio::sync::Mutex<()>>,
     execution: Option<Arc<ExecutionRuntime>>,
     approval_policy: Arc<dyn agent::ApprovalPolicy>,
@@ -1027,6 +1261,7 @@ impl<R> Clone for MasterEndpoint<R> {
             security: Arc::clone(&self.security),
             config: self.config,
             chat_commands: Arc::clone(&self.chat_commands),
+            model_profile_configuration: Arc::clone(&self.model_profile_configuration),
             execution_commands: Arc::clone(&self.execution_commands),
             execution: self.execution.clone(),
             approval_policy: Arc::clone(&self.approval_policy),
@@ -1229,6 +1464,7 @@ impl<R> MasterEndpoint<R> {
             security: Arc::new(security),
             config: MasterConfig::default(),
             chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
+            model_profile_configuration: Arc::new(::tokio::sync::Mutex::new(())),
             execution_commands: Arc::new(::tokio::sync::Mutex::new(())),
             execution: None,
             approval_policy: Arc::new(agent::AutoApprove),
@@ -2163,6 +2399,13 @@ where
                 api_key,
             } => {
                 self.security.require_trusted(peer)?;
+                let _configuration = self.model_profile_configuration.lock().await;
+                self.service
+                    .session(SessionId::from_uuid(session_id))
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not load the session", error,)
+                    })?;
                 let (config_path, credentials_path) = configured_model_paths()?;
                 let registry = ::tokio::task::spawn_blocking(move || {
                     add_openrouter_model_profile(
@@ -4060,6 +4303,7 @@ mod tests {
     const FIXTURE_TIMEOUT: Duration = Duration::from_secs(5);
     static MODEL_CONFIG_FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
     static CURRENT_DIRECTORY_LOCK: Mutex<()> = Mutex::new(());
+    static MODEL_PROFILE_MUTATION_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     struct ModelConfigFixture {
         path: PathBuf,
@@ -4171,15 +4415,96 @@ base-url = "https://provider.example"
     }
 
     #[test]
+    fn interrupted_model_profile_transaction_recovers_both_files() {
+        let _test_lock = MODEL_PROFILE_MUTATION_TEST_LOCK
+            .lock()
+            .expect("model profile mutation test lock should be available");
+        let fixture = ModelConfigFixture::new();
+        let config = fixture.file("models.toml");
+        let credentials = fixture.file("credentials.toml");
+        std::fs::write(&config, "default_profile = \"\"\n[profiles]\n")
+            .expect("configuration fixture should write");
+        FAIL_MODEL_PROFILE_CONFIG_APPLY.store(true, Ordering::SeqCst);
+        let result = add_openrouter_model_profile(
+            config.clone(),
+            credentials.clone(),
+            "router".to_owned(),
+            "openai/gpt-4.1".to_owned(),
+            "sk-or-v1-test-secret".to_owned(),
+        );
+        let Err(error) = result else {
+            panic!("injected second target failure should interrupt the transaction");
+        };
+        assert!(!error.message().contains("sk-or-v1-test-secret"));
+        assert!(model_profile_journal_path(&config).exists());
+
+        let recovered = model_profile_registry_from_file(config.clone(), Some(credentials))
+            .expect("startup recovery should replay the intended transaction");
+        assert!(recovered.contains("router"));
+        assert!(!model_profile_journal_path(&config).exists());
+    }
+
+    #[test]
+    fn concurrent_adds_preserve_both_profiles() {
+        let _test_lock = MODEL_PROFILE_MUTATION_TEST_LOCK
+            .lock()
+            .expect("model profile mutation test lock should be available");
+        let fixture = ModelConfigFixture::new();
+        let config = fixture.file("models.toml");
+        let credentials = fixture.file("credentials.toml");
+        std::fs::write(&config, "default_profile = \"\"\n[profiles]\n")
+            .expect("configuration fixture should write");
+        std::thread::scope(|scope| {
+            for alias in ["router-a", "router-b"] {
+                let config = config.clone();
+                let credentials = credentials.clone();
+                scope.spawn(move || {
+                    add_openrouter_model_profile(
+                        config,
+                        credentials,
+                        alias.to_owned(),
+                        "openai/gpt-4.1".to_owned(),
+                        "sk-or-v1-test-secret".to_owned(),
+                    )
+                    .expect("concurrent profile add should succeed");
+                });
+            }
+        });
+        let registry = model_profile_registry_from_file(config, Some(credentials))
+            .expect("concurrently updated configuration should load");
+        assert!(registry.contains("router-a"));
+        assert!(registry.contains("router-b"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn credentials_file_requires_exact_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = ModelConfigFixture::new();
+        let credentials = fixture.file("credentials.toml");
+        std::fs::write(&credentials, "[credentials]\n").expect("credentials fixture should write");
+        std::fs::set_permissions(&credentials, std::fs::Permissions::from_mode(0o640))
+            .expect("fixture permissions should update");
+        let error = read_model_credentials(&credentials)
+            .expect_err("group-readable credentials should be rejected");
+        assert_eq!(error.kind(), ErrorKind::Startup);
+        atomic_write(&credentials, b"[credentials]\n", true)
+            .expect("private credential replacement should succeed");
+        read_model_credentials(&credentials).expect("0600 credentials should load");
+    }
+
+    #[test]
     fn unknown_or_invalid_credentials_fail_without_exposing_the_secret() {
         let fixture = ModelConfigFixture::new();
         let config = fixture.file("models.toml");
         let credentials = fixture.file("credentials.toml");
         std::fs::write(&config, "default_profile = \"router\"\n[profiles.router]\nprovider = \"openrouter\"\nmodel = \"openai/gpt-4.1\"\ncredential = \"missing\"\n")
             .expect("configuration fixture should write");
-        std::fs::write(
+        atomic_write(
             &credentials,
-            "[credentials.other]\napi_key = \"sk-or-v1-test-secret\"\n",
+            b"[credentials.other]\napi_key = \"sk-or-v1-test-secret\"\n",
+            true,
         )
         .expect("credentials fixture should write");
         let Err(error) =
@@ -4188,8 +4513,12 @@ base-url = "https://provider.example"
             panic!("unknown credential should fail");
         };
         assert!(!error.message().contains("sk-or-v1-test-secret"));
-        std::fs::write(&credentials, "credentials = [\"sk-or-v1-test-secret\"]\n")
-            .expect("invalid credentials fixture should write");
+        atomic_write(
+            &credentials,
+            b"credentials = [\"sk-or-v1-test-secret\"]\n",
+            true,
+        )
+        .expect("invalid credentials fixture should write");
         let Err(error) = model_profile_registry_from_file(config, Some(credentials)) else {
             panic!("invalid credential file should fail");
         };
