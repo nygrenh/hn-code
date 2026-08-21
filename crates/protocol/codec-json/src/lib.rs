@@ -1,4 +1,4 @@
-//! JSON codec for the version-3 Tau wire contract.
+//! JSON codec for the versioned Tau wire contract.
 //!
 //! JSON is the currently defined and supported protocol representation. The
 //! typed [`JsonCodec`] path enforces the bounded frame size, protocol version,
@@ -355,8 +355,9 @@ mod tests {
     use super::*;
     use id_base::Id;
     use protocol::{
-        ChatResponse, Command, Cursor, Frame, Message, PairingResponse, ResumeRequest,
-        SyncResponse, WireError, WireErrorCode, WireEvent, WireEventPayload, WireTimestamp,
+        ChatResponse, Command, Cursor, Frame, Message, ModelProfileApiKey, PairingResponse,
+        ResumeRequest, SyncResponse, WireError, WireErrorCode, WireEvent, WireEventPayload,
+        WireTimestamp,
     };
 
     #[test]
@@ -509,7 +510,7 @@ mod tests {
     #[test]
     fn preserves_unknown_event_payloads() {
         let codec = JsonCodec::default();
-        let encoded = br#"{"version":5,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":2,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"FutureEvent","data":{"new_field":true,"count":3}}}}}"#;
+        let encoded = br#"{"version":6,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":2,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"FutureEvent","data":{"new_field":true,"count":3}}}}}"#;
         let frame = codec.decode_frame(encoded).unwrap();
         let Message::Event(event) = frame.message else {
             panic!("expected event frame");
@@ -537,7 +538,24 @@ mod tests {
         let encoded = JsonCodec::default().encode(&frame).unwrap();
         assert_eq!(
             encoded,
-            br#"{"version":5,"message":{"Error":{"request_id":null,"error":{"code":"invalid_request","message":"request is invalid"}}}}"#
+            br#"{"version":6,"message":{"Error":{"request_id":null,"error":{"code":"invalid_request","message":"request is invalid"}}}}"#
+        );
+    }
+
+    #[test]
+    fn openrouter_configuration_command_has_a_stable_json_vector() {
+        let api_key = ModelProfileApiKey::try_from("transient-test-key".to_owned())
+            .expect("test API key should be valid");
+        let frame = Frame::new(Message::Command(Command::AddOpenRouterModelProfile {
+            request_id: Id::from_u128(1),
+            session_id: Id::from_u128(2),
+            profile: "router".into(),
+            model: "openai/gpt-4.1".into(),
+            api_key,
+        }));
+        assert_eq!(
+            JsonCodec::default().encode(&frame).unwrap(),
+            br#"{"version":6,"message":{"Command":{"AddOpenRouterModelProfile":{"request_id":"00000000-0000-0000-0000-000000000001","session_id":"00000000-0000-0000-0000-000000000002","profile":"router","model":"openai/gpt-4.1","api_key":"transient-test-key"}}}}"#
         );
     }
 
@@ -563,7 +581,7 @@ mod tests {
         }));
         assert_eq!(
             JsonCodec::default().encode(&response).unwrap(),
-            br#"{"version":5,"message":{"ChatResponse":{"request_id":"00000000-0000-0000-0000-000000000002","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000003","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"SessionStarted"}},"content":"model response"}}}"#
+            br#"{"version":6,"message":{"ChatResponse":{"request_id":"00000000-0000-0000-0000-000000000002","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000003","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"SessionStarted"}},"content":"model response"}}}"#
         );
     }
 
@@ -621,7 +639,7 @@ mod tests {
 
     #[test]
     fn untrusted_decode_frame_rejects_semantically_invalid_direct_serde_frame() {
-        let invalid_timestamp = br#"{"version":5,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":1000000000},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}}}}"#;
+        let invalid_timestamp = br#"{"version":6,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":1000000000},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}}}}"#;
         // Direct Serde is intentionally only a trusted format adapter: it
         // accepts the DTO, while the typed untrusted boundary must validate it.
         let serde_error = serde_json::from_slice::<Frame>(invalid_timestamp).unwrap();
