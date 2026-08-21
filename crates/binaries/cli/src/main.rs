@@ -1218,7 +1218,11 @@ const CHAT_COMMANDS: &[(&str, &str, &str)] = &[
     ("clear", "", "clear the terminal screen"),
     ("status", "", "show local session status"),
     ("sessions", "", "list sessions known to the master"),
-    ("model", "[alias]", "list configured models or select one"),
+    (
+        "model",
+        "[alias] | add openrouter <alias> <model>",
+        "list, configure, or select a model profile",
+    ),
     ("resume", "", "force a resync with the master now"),
     ("checkpoint", "<label>", "create a labeled checkpoint"),
     (
@@ -1863,8 +1867,9 @@ where
     Ok(())
 }
 
-/// Lists configured models when `rest` is empty, or selects the single alias
-/// supplied by `/model <alias>`.
+/// Lists configured models when `rest` is empty, configures an OpenRouter
+/// profile with `/model add openrouter <alias> <model>`, or selects the single
+/// alias supplied by `/model <alias>`.
 async fn chat_model<S>(ctx: &mut ChatSession<'_, S>, rest: &str) -> Result<(), Error>
 where
     S: client_core::re_exports::ReplicaStore,
@@ -1872,11 +1877,11 @@ where
     if rest.is_empty() {
         return chat_model_list(ctx).await;
     }
-    if let Some((alias, model, api_key)) = parse_openrouter_profile(rest) {
-        return chat_model_add_openrouter(ctx, alias, model, api_key).await;
+    if let Some((alias, model)) = parse_openrouter_profile(rest) {
+        return chat_model_add_openrouter(ctx, alias, model).await;
     }
     let Some(profile) = parse_model_profile_alias(rest) else {
-        println!("[usage: /model <alias> | /model add openrouter <alias> <model> <api-key>]");
+        println!("[usage: /model <alias> | /model add openrouter <alias> <model>]");
         return Ok(());
     };
 
@@ -1892,12 +1897,12 @@ where
     Ok(())
 }
 
-fn parse_openrouter_profile(rest: &str) -> Option<(&str, &str, &str)> {
+fn parse_openrouter_profile(rest: &str) -> Option<(&str, &str)> {
     let mut items = rest.split_whitespace();
     if items.next()? != "add" || items.next()? != "openrouter" {
         return None;
     }
-    let result = (items.next()?, items.next()?, items.next()?);
+    let result = (items.next()?, items.next()?);
     items.next().is_none().then_some(result)
 }
 
@@ -1905,12 +1910,16 @@ async fn chat_model_add_openrouter<S>(
     ctx: &mut ChatSession<'_, S>,
     alias: &str,
     model: &str,
-    api_key: &str,
 ) -> Result<(), Error>
 where
     S: client_core::re_exports::ReplicaStore,
 {
-    let api_key = protocol::ModelProfileApiKey::try_from(api_key.to_owned())
+    let api_key =
+        ::tokio::task::spawn_blocking(|| rpassword::prompt_password("OpenRouter API key: "))
+            .await
+            .map_err(|error| cli_err!(Startup, "OpenRouter API key prompt task failed", error,))?
+            .map_err(|error| cli_err!(Startup, "failed to read OpenRouter API key", error,))?;
+    let api_key = protocol::ModelProfileApiKey::try_from(api_key)
         .map_err(|error| cli_err!(Protocol, "OpenRouter API key is invalid", error,))?;
     let request_id = RequestId::new().map_err(id_error)?;
     let command = ctx
@@ -1922,7 +1931,7 @@ where
         request_id,
         ctx.session_id,
     )?;
-    println!("[OpenRouter model profile '{alias}' configured]");
+    println!("[OpenRouter model profile '{alias}' configured; select it with /model {alias}]");
     Ok(())
 }
 
@@ -2117,7 +2126,19 @@ mod tests {
         );
         assert_eq!(parse_model_profile_alias(""), None);
         assert_eq!(parse_model_profile_alias("openrouter extra"), None);
-        assert!(CHAT_COMMANDS.iter().any(|(name, _, _)| *name == "model"));
+        assert!(CHAT_COMMANDS.iter().any(|(name, args, _)| {
+            *name == "model" && *args == "[alias] | add openrouter <alias> <model>"
+        }));
+    }
+
+    #[test]
+    fn openrouter_add_command_never_parses_an_inline_api_key() {
+        assert_eq!(
+            parse_openrouter_profile("add openrouter router openai/gpt-5"),
+            Some(("router", "openai/gpt-5"))
+        );
+        assert!(parse_openrouter_profile("add openrouter router openai/gpt-5 sk-secret").is_none());
+        assert!(parse_openrouter_profile("add openrouter router").is_none());
     }
 
     #[test]
