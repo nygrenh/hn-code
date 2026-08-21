@@ -6,7 +6,7 @@ use std::{
     error::Error as StdError,
     fmt,
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, Ordering},
@@ -577,7 +577,8 @@ fn atomic_write(path: &std::path::Path, content: &[u8], secret: bool) -> Result<
     use std::io::Write;
     let parent = path
         .parent()
-        .ok_or_else(|| master_err!(Startup, "model configuration path has no parent"))?;
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let temp = parent.join(format!(
         ".{}.{}.tmp",
         path.file_name()
@@ -4050,13 +4051,61 @@ mod tests {
         pin::Pin,
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         task::{Context, Poll},
     };
     use transport_client::{ClientTransport, ErrorKind as TransportErrorKind};
 
     const FIXTURE_TIMEOUT: Duration = Duration::from_secs(5);
+    static MODEL_CONFIG_FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
+    static CURRENT_DIRECTORY_LOCK: Mutex<()> = Mutex::new(());
+
+    struct ModelConfigFixture {
+        path: PathBuf,
+    }
+
+    impl ModelConfigFixture {
+        fn new() -> Self {
+            let identifier = MODEL_CONFIG_FIXTURE_ID.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "tau-master-model-config-{}-{identifier}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&path)
+                .expect("model configuration fixture directory should create");
+            Self { path }
+        }
+
+        fn file(&self, name: &str) -> PathBuf {
+            self.path.join(name)
+        }
+    }
+
+    impl Drop for ModelConfigFixture {
+        fn drop(&mut self) {
+            let _remove_result = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    struct CurrentDirectoryGuard {
+        original: PathBuf,
+    }
+
+    impl CurrentDirectoryGuard {
+        fn enter(path: &Path) -> Self {
+            let original = std::env::current_dir().expect("current directory should be available");
+            std::env::set_current_dir(path)
+                .expect("fixture current directory should be selectable");
+            Self { original }
+        }
+    }
+
+    impl Drop for CurrentDirectoryGuard {
+        fn drop(&mut self) {
+            let _restore_result = std::env::set_current_dir(&self.original);
+        }
+    }
 
     #[test]
     fn configured_openrouter_uses_the_canonical_endpoint() {
@@ -4091,6 +4140,75 @@ base-url = "https://provider.example"
 "#;
         toml::from_str::<ModelConfigFile>(configuration)
             .expect_err("unknown model profile configuration fields should be rejected");
+    }
+
+    #[test]
+    fn openrouter_profiles_load_from_a_separate_credentials_file() {
+        let fixture = ModelConfigFixture::new();
+        let config = fixture.file("models.toml");
+        let credentials = fixture.file("credentials.toml");
+        std::fs::write(&config, "default_profile = \"\"\n[profiles]\n")
+            .expect("configuration fixture should write");
+        let registry = add_openrouter_model_profile(
+            config.clone(),
+            credentials.clone(),
+            "router".to_owned(),
+            "openai/gpt-4.1".to_owned(),
+            "sk-or-v1-test-secret".to_owned(),
+        )
+        .expect("OpenRouter profile should persist and initialize");
+        assert!(registry.contains("router"));
+        let config_text =
+            std::fs::read_to_string(&config).expect("configuration should be readable");
+        assert!(config_text.contains("credential = \"router\""));
+        assert!(!config_text.contains("sk-or-v1-test-secret"));
+        let credential_text =
+            std::fs::read_to_string(&credentials).expect("credentials should be readable");
+        assert!(credential_text.contains("sk-or-v1-test-secret"));
+        let reloaded = model_profile_registry_from_file(config, Some(credentials))
+            .expect("credentials-backed profile should reload");
+        assert!(reloaded.contains("router"));
+    }
+
+    #[test]
+    fn unknown_or_invalid_credentials_fail_without_exposing_the_secret() {
+        let fixture = ModelConfigFixture::new();
+        let config = fixture.file("models.toml");
+        let credentials = fixture.file("credentials.toml");
+        std::fs::write(&config, "default_profile = \"router\"\n[profiles.router]\nprovider = \"openrouter\"\nmodel = \"openai/gpt-4.1\"\ncredential = \"missing\"\n")
+            .expect("configuration fixture should write");
+        std::fs::write(
+            &credentials,
+            "[credentials.other]\napi_key = \"sk-or-v1-test-secret\"\n",
+        )
+        .expect("credentials fixture should write");
+        let Err(error) =
+            model_profile_registry_from_file(config.clone(), Some(credentials.clone()))
+        else {
+            panic!("unknown credential should fail");
+        };
+        assert!(!error.message().contains("sk-or-v1-test-secret"));
+        std::fs::write(&credentials, "credentials = [\"sk-or-v1-test-secret\"]\n")
+            .expect("invalid credentials fixture should write");
+        let Err(error) = model_profile_registry_from_file(config, Some(credentials)) else {
+            panic!("invalid credential file should fail");
+        };
+        assert!(!error.message().contains("sk-or-v1-test-secret"));
+    }
+
+    #[test]
+    fn atomic_write_uses_current_directory_for_a_bare_filename() {
+        let _current_directory = CURRENT_DIRECTORY_LOCK
+            .lock()
+            .expect("current directory lock should be available");
+        let fixture = ModelConfigFixture::new();
+        let _directory = CurrentDirectoryGuard::enter(&fixture.path);
+        atomic_write(Path::new("models.toml"), b"configured", false)
+            .expect("bare filename should atomically write in the current directory");
+        assert_eq!(
+            std::fs::read_to_string("models.toml").expect("bare filename should be readable"),
+            "configured"
+        );
     }
 
     #[test]
