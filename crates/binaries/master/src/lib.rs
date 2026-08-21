@@ -2037,6 +2037,13 @@ where
             };
             let request = ChatRequest::try_new(semantic_request_id, history, content.clone())
                 .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
+            let request = if self.execution.is_some() {
+                request
+                    .with_tools(vec![run_command_tool_definition()?])
+                    .map_err(|error| master_err!(Model, "chat tools are invalid", error,))?
+            } else {
+                request
+            };
             info!(
                 request_id = %semantic_request_id,
                 session_id = %session_id,
@@ -2047,7 +2054,7 @@ where
             let (content, usage) = match mode {
                 AppendMessageMode::NonStreaming => ::tokio::time::timeout(
                     self.config.model_timeout(),
-                    self.provider.complete(request),
+                    self.complete_with_tools(semantic_request_id, session_id, request),
                 )
                 .await
                 .map_err(|error| {
@@ -2058,21 +2065,7 @@ where
                         "model completion timed out"
                     );
                     master_err!(Model, "model completion timed out", error,)
-                })?
-                .map_err(|error| {
-                    warn!(
-                        request_id = %semantic_request_id,
-                        session_id = %session_id,
-                        elapsed_ms = call_started.elapsed().as_millis(),
-                        error = %error.message(),
-                        "model provider failed"
-                    );
-                    master_err!(Model, "model provider failed", error,)
-                })
-                .map(|completion| {
-                    let usage = completion.usage();
-                    (completion.into_content(), usage)
-                })?,
+                })??,
                 AppendMessageMode::Streaming {
                     connection,
                     channel,
@@ -2139,6 +2132,104 @@ where
         })))
     }
 
+    /// Resolves one chat turn to a final assistant message, running any
+    /// model-requested tool calls along the way.
+    ///
+    /// Each round calls the provider's non-streaming port. A
+    /// [`agent::ChatOutcome::ToolCalls`] round runs every requested call
+    /// (subject to the approval policy), attaches the results as one more
+    /// [`agent::ToolActivity`] on the request, and calls the provider again.
+    /// A [`agent::ChatOutcome::Message`] round ends the turn.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Model`] if the provider fails, if resolved tool
+    /// activity cannot be attached to the request, or if the model has not
+    /// produced a final message after [`MAX_TOOL_ROUNDS`] rounds. Reaching
+    /// the round limit does not undo any tool call that already ran; those
+    /// effects (if any) are real and are not part of Tau's durable state.
+    async fn complete_with_tools(
+        &self,
+        semantic_request_id: RequestId,
+        session_id: id_base::Id,
+        mut request: ChatRequest,
+    ) -> Result<(String, Option<agent::ChatUsage>), Error> {
+        let mut usage = None;
+        for _round in 0..MAX_TOOL_ROUNDS {
+            let outcome = self
+                .provider
+                .complete(request.clone())
+                .await
+                .map_err(|error| {
+                    warn!(
+                        request_id = %semantic_request_id,
+                        session_id = %session_id,
+                        error = %error.message(),
+                        "model provider failed"
+                    );
+                    master_err!(Model, "model provider failed", error,)
+                })?;
+            match outcome {
+                agent::ChatOutcome::Message(response) => {
+                    usage = response.usage().or(usage);
+                    return Ok((response.into_content(), usage));
+                }
+                agent::ChatOutcome::ToolCalls(calls) => {
+                    let mut results = Vec::with_capacity(calls.len());
+                    for call in &calls {
+                        results.push(self.run_tool_call(session_id, call).await?);
+                    }
+                    let activity = agent::ToolActivity::try_new(calls, results)
+                        .map_err(|error| master_err!(Model, "tool activity is invalid", error,))?;
+                    request = request.with_tool_activity(activity).map_err(|error| {
+                        master_err!(Model, "tool activity exceeds request bounds", error,)
+                    })?;
+                }
+            }
+        }
+        Err(master_err!(
+            Model,
+            "model did not produce a final response within the tool-call round limit"
+        ))
+    }
+
+    /// Approves and runs one model-requested tool call.
+    ///
+    /// A denial or an unavailable/unknown tool is reported as a successful
+    /// [`agent::ToolResult`] carrying a description, not as an [`Error`]: the
+    /// model can see and react to why its call did not run. This method
+    /// returns [`Err`] only if building that result itself fails.
+    async fn run_tool_call(
+        &self,
+        session_id: id_base::Id,
+        call: &agent::ToolCall,
+    ) -> Result<agent::ToolResult, Error> {
+        if !agent::ApprovalPolicy::approve(&agent::AutoApprove, call) {
+            return agent::ToolResult::try_new(call.id(), "tool call was not approved")
+                .map_err(|error| master_err!(Model, "tool denial result is invalid", error,));
+        }
+        let Some(execution) = self.execution.as_ref() else {
+            return agent::ToolResult::try_new(call.id(), "local execution is not configured")
+                .map_err(|error| master_err!(Model, "tool result is invalid", error,));
+        };
+        if call.name() != "run_command" {
+            return agent::ToolResult::try_new(call.id(), format!("unknown tool: {}", call.name()))
+                .map_err(|error| master_err!(Model, "tool result is invalid", error,));
+        }
+        info!(
+            session = %session_id,
+            tool = %call.name(),
+            "running a model-requested tool call"
+        );
+        let tool = RunCommandTool {
+            runtime: Arc::clone(execution),
+            definition: run_command_tool_definition()?,
+        };
+        agent::Tool::invoke(&tool, call)
+            .await
+            .map_err(|error| master_err!(Model, "tool invocation failed", error,))
+    }
+
     /// Generates one assistant turn, preferring the provider's streaming
     /// port and falling back to non-streaming completion when the provider
     /// has no streaming support.
@@ -2156,6 +2247,17 @@ where
         connection: &mut ServerConnection,
         channel: &mut SecureChannel,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
+        // A tool-enabled turn always resolves through the non-streaming
+        // tool loop: token streaming has no representation for a model's
+        // tool-call deltas, so a turn that may call a tool is never worth
+        // starting a token stream for. The client still receives the final
+        // answer as one `Message::ChatResponse` frame; it simply sees no
+        // `Message::ChatResponseChunk` frames for that turn.
+        if !request.tools().is_empty() {
+            return self
+                .complete_with_tools(semantic_request_id, session_id, request)
+                .await;
+        }
         match self.provider.stream(request.clone()).await {
             Ok(stream) => {
                 self.stream_assistant_response(
@@ -2169,17 +2271,8 @@ where
                 .await
             }
             Err(error) if error.kind() == agent::ErrorKind::Unavailable => {
-                let completion = self.provider.complete(request).await.map_err(|error| {
-                    warn!(
-                        request_id = %semantic_request_id,
-                        session_id = %session_id,
-                        error = %error.message(),
-                        "model provider failed"
-                    );
-                    master_err!(Model, "model provider failed", error,)
-                })?;
-                let usage = completion.usage();
-                Ok((completion.into_content(), usage))
+                self.complete_with_tools(semantic_request_id, session_id, request)
+                    .await
             }
             Err(error) => {
                 warn!(
@@ -2500,6 +2593,137 @@ fn execution_response_frame(
         stdout_truncated: result.stdout_truncated(),
         stderr_truncated: result.stderr_truncated(),
     }))
+}
+
+/// Bounded deadline for one model-requested tool invocation, including
+/// worktree creation, the command itself, and worktree cleanup.
+const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// Bounded stdout/stderr capture kept per tool invocation before truncation.
+const TOOL_OUTPUT_LIMIT: usize = 64 * 1024;
+/// Bounded total text (stdout, stderr, and status framing combined) fed back
+/// to the model as one tool result.
+const TOOL_RESULT_TEXT_LIMIT: usize = 32 * 1024;
+/// Bounded number of model/tool round trips resolved for one chat turn.
+/// Reaching this limit without a final message is a model-side failure to
+/// converge, not a Tau resource leak: every round already ran under
+/// [`TOOL_CALL_TIMEOUT`] and was cleaned up before the next one started.
+const MAX_TOOL_ROUNDS: usize = 6;
+
+/// Builds the provider-facing definition for Tau's one built-in tool.
+///
+/// `run_command` runs a shell command line in a fresh checkout of the
+/// repository at `HEAD` using `/bin/sh -c`. The checkout is not shared
+/// between calls or across turns: this MVP tool does not yet give the model
+/// a persistent workspace, so file changes made by one call are not visible
+/// to a later call.
+fn run_command_tool_definition() -> Result<agent::ToolDefinition, Error> {
+    agent::ToolDefinition::try_new(
+        "run_command",
+        "Runs a shell command line (via `/bin/sh -c`) in a fresh checkout of \
+         the repository at HEAD. File changes do not persist between calls \
+         or across turns.",
+        r#"{"type":"object","properties":{"command":{"type":"string","description":"a shell command line to run"}},"required":["command"],"additionalProperties":false}"#,
+    )
+    .map_err(|error| master_err!(Model, "run_command tool definition is invalid", error,))
+}
+
+/// The `agent::Tool` implementation backing `run_command`, bound to the
+/// local execution runtime configured for this master.
+struct RunCommandTool {
+    runtime: Arc<ExecutionRuntime>,
+    definition: agent::ToolDefinition,
+}
+
+impl agent::Tool for RunCommandTool {
+    fn definition(&self) -> &agent::ToolDefinition {
+        &self.definition
+    }
+
+    fn invoke<'a>(
+        &'a self,
+        call: &'a agent::ToolCall,
+    ) -> agent::re_exports::BoxFuture<'a, Result<agent::ToolResult, agent::Error>> {
+        Box::pin(async move {
+            let text = match run_command_tool_call(&self.runtime, call).await {
+                Ok(text) => text,
+                Err(error) => format!("tool execution failed: {}", error.message()),
+            };
+            agent::ToolResult::try_new(call.id(), truncate_tool_text(text))
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct RunCommandArguments {
+    command: String,
+}
+
+/// Runs one `run_command` tool call end to end: parses its arguments,
+/// creates a throwaway worktree at `HEAD`, runs the command through the
+/// configured executor, and always cleans the worktree up before returning.
+async fn run_command_tool_call(
+    runtime: &ExecutionRuntime,
+    call: &agent::ToolCall,
+) -> Result<String, Error> {
+    let arguments: RunCommandArguments = json_base::serde_json::from_str(call.arguments())
+        .map_err(|error| master_err!(Protocol, "run_command arguments are invalid", error,))?;
+    let branch = BranchName::new(format!("tau/tool/{}", call.id()))
+        .map_err(|error| master_err!(Protocol, "tool worktree branch is invalid", error,))?;
+    let worktree_request = WorktreeRequest::new(
+        runtime.repository.clone(),
+        runtime.worktree_root.join(format!("tool-{}", call.id())),
+        branch,
+        "HEAD",
+    )
+    .map_err(|error| master_err!(Protocol, "tool worktree request is invalid", error,))?;
+    let control = OperationControl::new(TOOL_CALL_TIMEOUT)
+        .map_err(|error| master_err!(Protocol, "tool call deadline is invalid", error,))?;
+    let worktree = runtime
+        .worktrees
+        .create(worktree_request, control)
+        .await
+        .map_err(|error| master_err!(Service, "tool worktree creation failed", error,))?;
+    let command = CommandRequest::new(
+        "/bin/sh",
+        vec![std::ffi::OsString::from("-c"), arguments.command.into()],
+        TOOL_CALL_TIMEOUT,
+        TOOL_OUTPUT_LIMIT,
+    )
+    .map_err(|error| master_err!(Protocol, "tool command is invalid", error,))?;
+    let result = runtime
+        .executor
+        .execute(worktree.path(), command, Cancellation::default())
+        .await;
+    cleanup_execution(runtime, &worktree).await?;
+    let result = result.map_err(|error| master_err!(Service, "tool execution failed", error,))?;
+    Ok(format_tool_output(&result))
+}
+
+fn format_tool_output(result: &CommandResult) -> String {
+    let status = match result.status() {
+        CommandStatus::Exited { code: Some(code) } => format!("exit code {code}"),
+        CommandStatus::Exited { code: None } => "exited with no reported code".to_owned(),
+        CommandStatus::TimedOut => "timed out".to_owned(),
+        CommandStatus::Cancelled => "cancelled".to_owned(),
+    };
+    format!(
+        "status: {status}\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(result.stdout()),
+        String::from_utf8_lossy(result.stderr()),
+    )
+}
+
+/// Truncates tool-result text to a bound safe for feeding back to the model.
+fn truncate_tool_text(text: String) -> String {
+    if text.len() <= TOOL_RESULT_TEXT_LIMIT {
+        return text;
+    }
+    let mut truncated = text;
+    while truncated.len() > TOOL_RESULT_TEXT_LIMIT {
+        truncated.pop();
+    }
+    truncated.push_str("\n...output truncated...");
+    truncated
 }
 
 #[cfg(test)]
@@ -3565,7 +3789,7 @@ mod tests {
         fn complete<'a>(
             &'a self,
             request: ChatRequest,
-        ) -> agent::re_exports::BoxFuture<'a, Result<AgentChatResponse, agent::Error>> {
+        ) -> agent::re_exports::BoxFuture<'a, Result<agent::ChatOutcome, agent::Error>> {
             self.calls
                 .lock()
                 .expect("recording provider lock is not poisoned")
@@ -3581,7 +3805,9 @@ mod tests {
             let result = self.result.clone();
             Box::pin(async move {
                 match result {
-                    ProviderResult::Success(content) => AgentChatResponse::try_new(content),
+                    ProviderResult::Success(content) => {
+                        AgentChatResponse::try_new(content).map(agent::ChatOutcome::Message)
+                    }
                     ProviderResult::Failure { kind, message } => {
                         Err(agent::Error::new(kind, message))
                     }
@@ -3608,7 +3834,7 @@ mod tests {
         fn complete<'a>(
             &'a self,
             _request: ChatRequest,
-        ) -> agent::re_exports::BoxFuture<'a, Result<AgentChatResponse, agent::Error>> {
+        ) -> agent::re_exports::BoxFuture<'a, Result<agent::ChatOutcome, agent::Error>> {
             Box::pin(async move {
                 Err(agent::Error::new(
                     agent::ErrorKind::Internal,
@@ -3709,7 +3935,7 @@ mod tests {
     }
 
     impl Future for PendingCompletion {
-        type Output = Result<AgentChatResponse, agent::Error>;
+        type Output = Result<agent::ChatOutcome, agent::Error>;
 
         fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
             Poll::Pending
@@ -3726,7 +3952,7 @@ mod tests {
         fn complete<'a>(
             &'a self,
             _: ChatRequest,
-        ) -> agent::re_exports::BoxFuture<'a, Result<AgentChatResponse, agent::Error>> {
+        ) -> agent::re_exports::BoxFuture<'a, Result<agent::ChatOutcome, agent::Error>> {
             self.state.started.notify_one();
             Box::pin(PendingCompletion {
                 state: Arc::clone(&self.state),
@@ -5232,25 +5458,30 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    async fn git_fixture(root: &std::path::Path, arguments: &[&str]) {
+        let status = ::tokio::time::timeout(
+            FIXTURE_TIMEOUT,
+            ::tokio::process::Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(arguments)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .status(),
+        )
+        .await
+        .expect("git fixture deadline")
+        .expect("git fixture spawn");
+        assert!(
+            status.success(),
+            "git fixture command failed: {arguments:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
     #[::tokio::test]
     async fn local_execution_persists_artifacts_replays_and_cleans_worktree() {
         async fn git(root: &std::path::Path, arguments: &[&str]) {
-            let status = ::tokio::time::timeout(
-                FIXTURE_TIMEOUT,
-                ::tokio::process::Command::new("git")
-                    .arg("-C")
-                    .arg(root)
-                    .args(arguments)
-                    .env("GIT_TERMINAL_PROMPT", "0")
-                    .status(),
-            )
-            .await
-            .expect("git fixture deadline")
-            .expect("git fixture spawn");
-            assert!(
-                status.success(),
-                "git fixture command failed: {arguments:?}"
-            );
+            git_fixture(root, arguments).await;
         }
 
         let root = std::env::temp_dir().join(format!(
@@ -5448,6 +5679,120 @@ mod tests {
         assert_eq!(replay_service.events(session_id).await.unwrap().len(), 4);
         drop(replay_endpoint);
         drop(replay_service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A fake provider that requests one `run_command` tool call on its
+    /// first invocation for a given request id, then returns a final message
+    /// once that request carries tool activity. Records every request it
+    /// sees so a test can inspect what tool result master fed back.
+    #[derive(Clone, Default)]
+    struct ToolCallingProvider {
+        calls: Arc<Mutex<Vec<ChatRequest>>>,
+    }
+
+    impl ModelProvider for ToolCallingProvider {
+        fn complete<'a>(
+            &'a self,
+            request: ChatRequest,
+        ) -> agent::re_exports::BoxFuture<'a, Result<agent::ChatOutcome, agent::Error>> {
+            let has_tool_activity = !request.tool_activity().is_empty();
+            self.calls
+                .lock()
+                .expect("tool calling provider lock is not poisoned")
+                .push(request);
+            Box::pin(async move {
+                if has_tool_activity {
+                    agent::ChatResponse::try_new("final answer").map(agent::ChatOutcome::Message)
+                } else {
+                    let call = agent::ToolCall::try_new(
+                        "call-1",
+                        "run_command",
+                        r#"{"command":"printf tau-tool-output"}"#,
+                    )
+                    .unwrap();
+                    agent::ChatOutcome::try_tool_calls(vec![call])
+                }
+            })
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[::tokio::test]
+    async fn tool_call_runs_a_command_and_resolves_to_a_final_message() {
+        let root = std::env::temp_dir().join(format!(
+            "tau-tool-call-e2e-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
+        let repository = root.join("repository");
+        let worktrees = root.join("worktrees");
+        let blobs = root.join("blobs");
+        ::tokio::fs::create_dir_all(&repository).await.unwrap();
+        git_fixture(&repository, &["init", "-b", "main"]).await;
+        git_fixture(
+            &repository,
+            &["config", "user.email", "tau@example.invalid"],
+        )
+        .await;
+        git_fixture(&repository, &["config", "user.name", "Tau Test"]).await;
+        ::tokio::fs::write(repository.join("README"), b"fixture")
+            .await
+            .unwrap();
+        git_fixture(&repository, &["add", "README"]).await;
+        git_fixture(&repository, &["commit", "-m", "fixture"]).await;
+
+        let session_id = SessionId::new().unwrap();
+        let database_url = format!("sqlite://{}?mode=rwc", root.join("session.db").display());
+        let service = open_master(&database_url).await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let provider = ToolCallingProvider::default();
+        let endpoint = MasterEndpoint::new(service.clone(), Arc::new(provider.clone()))
+            .unwrap()
+            .with_local_execution("main", repository.clone(), worktrees, blobs, 2)
+            .unwrap();
+        let peer = test_peer_identity();
+        let request_id = RequestId::new().unwrap();
+        let response = endpoint
+            .handle_command(
+                Command::AppendMessage {
+                    request_id: request_id.into_uuid(),
+                    session_id: session_id.into_uuid(),
+                    content: "please run a command".into(),
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::ChatResponse(response) = response.message else {
+            panic!("expected a chat response: {:?}", response.message);
+        };
+        assert_eq!(response.content, "final answer");
+
+        let calls = provider.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        let first_round = calls.first().expect("first round request");
+        assert!(
+            first_round
+                .tools()
+                .iter()
+                .any(|tool| tool.name() == "run_command")
+        );
+        assert!(first_round.tool_activity().is_empty());
+        let second_round = calls.get(1).expect("second round request");
+        let activity = second_round
+            .tool_activity()
+            .first()
+            .expect("second round carries the resolved tool activity");
+        let result = activity.results().first().expect("one tool result");
+        assert_eq!(result.call_id(), "call-1");
+        assert!(result.content().contains("tau-tool-output"));
+        drop(calls);
+
+        drop(endpoint);
+        drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
 

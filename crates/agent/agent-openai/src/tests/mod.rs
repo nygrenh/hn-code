@@ -13,6 +13,13 @@ use tokio::{
 
 const FIXTURE_TIMEOUT: Duration = Duration::from_secs(1);
 
+fn expect_message(outcome: ChatOutcome) -> ChatResponse {
+    let ChatOutcome::Message(response) = outcome else {
+        panic!("expected a message outcome, got tool calls");
+    };
+    response
+}
+
 #[tokio::test]
 async fn successful_completion_sends_private_auth_and_extracts_one_choice() {
     let secret = "sk-test-secret";
@@ -30,10 +37,12 @@ async fn successful_completion_sends_private_auth_and_extracts_one_choice() {
     )
     .unwrap();
     let provider = OpenAiProvider::new(config).unwrap();
-    let response = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
-        .await
-        .unwrap();
+    let response = expect_message(
+        provider
+            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .await
+            .unwrap(),
+    );
     let request = join_fixture(request).await;
     assert_eq!(response.content(), "hello from the model");
     assert!(request.contains("authorization: Bearer sk-test-secret"));
@@ -75,10 +84,12 @@ async fn set_model_parameters_are_sent_and_usage_is_parsed() {
             .with_temperature(0.5)
             .unwrap();
     let provider = OpenAiProvider::new(config).unwrap();
-    let response = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
-        .await
-        .unwrap();
+    let response = expect_message(
+        provider
+            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .await
+            .unwrap(),
+    );
     let request = join_fixture(request).await;
     assert!(request.contains(r#""max_tokens":512"#));
     assert!(request.contains(r#""temperature":0.5"#));
@@ -97,10 +108,12 @@ async fn missing_usage_is_tolerated() {
     )
     .await;
     let provider = provider_for(base_url, Duration::from_secs(2));
-    let response = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
-        .await
-        .unwrap();
+    let response = expect_message(
+        provider
+            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .await
+            .unwrap(),
+    );
     assert!(response.usage().is_none());
     let _ = join_fixture(request).await;
 }
@@ -157,6 +170,85 @@ async fn history_turns_are_sent_in_order_with_mapped_roles() {
     assert!(final_index.is_some());
     assert!(user_index < assistant_index);
     assert!(assistant_index < final_index);
+}
+
+#[tokio::test]
+async fn tools_are_sent_and_tool_calls_are_parsed_from_the_response() {
+    let (base_url, request) = mock_response(
+        "200 OK",
+        r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"call-1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"ls\"}"}}]}}]}"#,
+        None,
+    )
+    .await;
+    let provider = provider_for(base_url, Duration::from_secs(2));
+    let tool = ToolDefinition::try_new(
+        "run_command",
+        "runs a shell command",
+        r#"{"type":"object","properties":{"command":{"type":"string"}}}"#,
+    )
+    .unwrap();
+    let outcome = provider
+        .complete(
+            ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "list files")
+                .unwrap()
+                .with_tools(vec![tool])
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let ChatOutcome::ToolCalls(calls) = outcome else {
+        panic!("expected a tool-call outcome");
+    };
+    assert_eq!(calls.len(), 1);
+    let call = calls.first().expect("one tool call");
+    assert_eq!(call.id(), "call-1");
+    assert_eq!(call.name(), "run_command");
+    assert_eq!(call.arguments(), r#"{"command":"ls"}"#);
+
+    let sent = join_fixture(request).await;
+    assert!(sent.contains(r#""name":"run_command""#));
+    assert!(sent.contains(r#""type":"function""#));
+    assert!(sent.contains(r#""properties":{"command":{"type":"string"}}"#));
+}
+
+#[tokio::test]
+async fn tool_activity_is_sent_as_assistant_and_tool_messages() {
+    let (base_url, request) = mock_response(
+        "200 OK",
+        r#"{"choices":[{"message":{"content":"done"}}]}"#,
+        None,
+    )
+    .await;
+    let provider = provider_for(base_url, Duration::from_secs(2));
+    let call = agent::ToolCall::try_new("call-1", "run_command", r#"{"command":"ls"}"#).unwrap();
+    let result = agent::ToolResult::try_new("call-1", "file.txt").unwrap();
+    let activity = agent::ToolActivity::try_new(vec![call], vec![result]).unwrap();
+    let request_value = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "list files")
+        .unwrap()
+        .with_tool_activity(activity)
+        .unwrap();
+    let response = expect_message(provider.complete(request_value).await.unwrap());
+    assert_eq!(response.content(), "done");
+
+    let sent = join_fixture(request).await;
+    assert!(sent.contains(r#""role":"assistant","tool_calls":[{"id":"call-1""#));
+    assert!(sent.contains(r#""role":"tool","content":"file.txt","tool_call_id":"call-1""#));
+}
+
+#[tokio::test]
+async fn invalid_tool_parameters_schema_is_rejected_before_the_request_is_sent() {
+    let provider = provider_for("http://127.0.0.1:1".to_owned(), Duration::from_secs(2));
+    let tool = ToolDefinition::try_new("run_command", "runs a shell command", "not json").unwrap();
+    let error = provider
+        .complete(
+            ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello")
+                .unwrap()
+                .with_tools(vec![tool])
+                .unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), agent::ErrorKind::Internal);
 }
 
 #[tokio::test]
@@ -232,10 +324,12 @@ async fn retryable_failure_recovers_on_a_later_attempt() {
         }
     });
     let provider = provider_for(base_url, Duration::from_secs(2));
-    let response = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
-        .await
-        .unwrap();
+    let response = expect_message(
+        provider
+            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .await
+            .unwrap(),
+    );
     assert_eq!(response.content(), "recovered");
     join_fixture(request).await;
 }

@@ -6,6 +6,8 @@ const MAX_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const MAX_HISTORY_TURNS: usize = 40;
 const MAX_HISTORY_BYTES: usize = 192 * 1024;
+const MAX_TOOLS: usize = 16;
+const MAX_TOOL_ACTIVITY_ROUNDS: usize = 8;
 
 /// Who spoke a prior turn in a chat history.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,6 +58,8 @@ pub struct ChatRequest {
     request_id: RequestId,
     history: Vec<ChatTurn>,
     content: String,
+    tools: Vec<ToolDefinition>,
+    tool_activity: Vec<ToolActivity>,
 }
 
 impl ChatRequest {
@@ -87,6 +91,8 @@ impl ChatRequest {
             request_id,
             history,
             content,
+            tools: Vec::new(),
+            tool_activity: Vec::new(),
         })
     }
 
@@ -109,6 +115,62 @@ impl ChatRequest {
     pub fn into_content(self) -> String {
         self.content
     }
+
+    /// Attaches the tools available for the model to call on this request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidRequest`] when `tools` has more than the
+    /// maximum number of tools accepted per request or contains a duplicate
+    /// tool name.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for any input.
+    pub fn with_tools(mut self, tools: Vec<ToolDefinition>) -> Result<Self, Error> {
+        if tools.len() > MAX_TOOLS {
+            return Err(agent_err!(InvalidRequest, "too many tools"));
+        }
+        for (index, tool) in tools.iter().enumerate() {
+            if tools
+                .iter()
+                .take(index)
+                .any(|earlier| earlier.name() == tool.name())
+            {
+                return Err(agent_err!(InvalidRequest, "duplicate tool name"));
+            }
+        }
+        self.tools = tools;
+        Ok(self)
+    }
+
+    /// Borrows the tools available for the model to call on this request.
+    pub fn tools(&self) -> &[ToolDefinition] {
+        &self.tools
+    }
+
+    /// Appends one resolved round of tool use, in the order it happened.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidRequest`] when this request already
+    /// carries the maximum number of tool-activity rounds.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for any input.
+    pub fn with_tool_activity(mut self, activity: ToolActivity) -> Result<Self, Error> {
+        if self.tool_activity.len() >= MAX_TOOL_ACTIVITY_ROUNDS {
+            return Err(agent_err!(InvalidRequest, "too many tool-activity rounds"));
+        }
+        self.tool_activity.push(activity);
+        Ok(self)
+    }
+
+    /// Borrows the resolved tool-activity rounds so far, oldest first.
+    pub fn tool_activity(&self) -> &[ToolActivity] {
+        &self.tool_activity
+    }
 }
 
 impl fmt::Debug for ChatRequest {
@@ -126,6 +188,8 @@ impl fmt::Debug for ChatRequest {
                     .sum::<usize>(),
             )
             .field("content_bytes", &self.content.len())
+            .field("tools", &self.tools.len())
+            .field("tool_activity_rounds", &self.tool_activity.len())
             .finish()
     }
 }
@@ -216,6 +280,12 @@ pub struct ChatDelta {
 pub trait ModelProvider: Send + Sync {
     /// Completes one request using this provider.
     ///
+    /// When `request` carries tools, the returned [`ChatOutcome`] may be
+    /// [`ChatOutcome::ToolCalls`] instead of a final message; the caller
+    /// resolves those calls, attaches the result via
+    /// [`ChatRequest::with_tool_activity`], and calls `complete` again for
+    /// the same logical turn.
+    ///
     /// # Errors
     ///
     /// The implementation returns a semantic [`ErrorKind`] with any
@@ -241,7 +311,7 @@ pub trait ModelProvider: Send + Sync {
     fn complete<'a>(
         &'a self,
         request: ChatRequest,
-    ) -> base::BoxFuture<'a, Result<ChatResponse, Error>>;
+    ) -> base::BoxFuture<'a, Result<ChatOutcome, Error>>;
 
     /// Streams a completion as incremental text deltas.
     ///

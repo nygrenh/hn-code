@@ -116,18 +116,33 @@ fn history_is_bounded_by_turn_count_and_total_bytes() {
 fn model_port_types_and_trait_objects_are_send_sync() {
     assert_send_sync::<ChatRequest>();
     assert_send_sync::<ChatResponse>();
+    assert_send_sync::<ChatOutcome>();
     assert_send_sync::<dyn ModelProvider>();
     assert_send_sync::<Arc<dyn ModelProvider>>();
+    assert_send_sync::<ToolDefinition>();
+    assert_send_sync::<ToolCall>();
+    assert_send_sync::<ToolResult>();
+    assert_send_sync::<ToolActivity>();
+    assert_send_sync::<dyn Tool>();
+    assert_send_sync::<Arc<dyn Tool>>();
+    assert_send_sync::<dyn ApprovalPolicy>();
+    assert_send_sync::<Arc<dyn ApprovalPolicy>>();
 
     let provider = SuccessfulProvider;
     let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
     let provider_object: &dyn ModelProvider = &provider;
-    let response = poll_once(provider_object.complete(request)).unwrap();
+    let outcome = poll_once(provider_object.complete(request)).unwrap();
+    let ChatOutcome::Message(response) = outcome else {
+        panic!("expected a message outcome");
+    };
     assert_eq!(response.content(), "completed");
 
     let provider: Arc<dyn ModelProvider> = Arc::new(SuccessfulProvider);
     let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
-    let response = poll_once(provider.complete(request)).unwrap();
+    let outcome = poll_once(provider.complete(request)).unwrap();
+    let ChatOutcome::Message(response) = outcome else {
+        panic!("expected a message outcome");
+    };
     assert_eq!(response.content(), "completed");
 }
 
@@ -135,7 +150,10 @@ fn model_port_types_and_trait_objects_are_send_sync() {
 fn fake_provider_returns_success_and_source_bearing_semantic_failure() {
     let success = SuccessfulProvider;
     let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
-    let response = poll_once(success.complete(request)).unwrap();
+    let outcome = poll_once(success.complete(request)).unwrap();
+    let ChatOutcome::Message(response) = outcome else {
+        panic!("expected a message outcome");
+    };
     assert_eq!(response.into_content(), "completed");
 
     let failure = FailingProvider;
@@ -147,6 +165,74 @@ fn fake_provider_returns_success_and_source_bearing_semantic_failure() {
         error.source().expect("source").to_string(),
         "upstream failed"
     );
+}
+
+#[test]
+fn tool_types_validate_bounds_and_pair_calls_with_results() {
+    let call = ToolCall::try_new("call-1", "run_command", "{\"command\":\"ls\"}").unwrap();
+    assert_eq!(call.id(), "call-1");
+    assert_eq!(call.name(), "run_command");
+    assert_eq!(call.arguments(), "{\"command\":\"ls\"}");
+
+    let empty_id = ToolCall::try_new("", "run_command", "{}").unwrap_err();
+    assert_eq!(empty_id.kind(), ErrorKind::InvalidResponse);
+
+    let result = ToolResult::try_new("call-1", "output").unwrap();
+    assert_eq!(result.call_id(), "call-1");
+    assert_eq!(result.content(), "output");
+
+    let mismatched_id = ToolResult::try_new("", "output").unwrap_err();
+    assert_eq!(mismatched_id.kind(), ErrorKind::InvalidRequest);
+
+    let activity = ToolActivity::try_new(vec![call.clone()], vec![result.clone()]).unwrap();
+    assert_eq!(activity.calls().len(), 1);
+    assert_eq!(activity.results().len(), 1);
+
+    let unmatched_result = ToolResult::try_new("call-2", "output").unwrap();
+    let mismatch = ToolActivity::try_new(vec![call], vec![unmatched_result]).unwrap_err();
+    assert_eq!(mismatch.kind(), ErrorKind::InvalidRequest);
+
+    let empty_activity = ToolActivity::try_new(Vec::new(), Vec::new()).unwrap_err();
+    assert_eq!(empty_activity.kind(), ErrorKind::InvalidRequest);
+
+    let definition = ToolDefinition::try_new("run_command", "runs a shell command", "{}").unwrap();
+    assert_eq!(definition.name(), "run_command");
+    let empty_name = ToolDefinition::try_new("", "description", "{}").unwrap_err();
+    assert_eq!(empty_name.kind(), ErrorKind::InvalidRequest);
+}
+
+#[test]
+fn chat_request_bounds_tools_and_tool_activity() {
+    let request_id = RequestId::new().unwrap();
+    let tool = ToolDefinition::try_new("run_command", "runs a shell command", "{}").unwrap();
+    let request = ChatRequest::try_new(request_id, Vec::new(), "hello")
+        .unwrap()
+        .with_tools(vec![tool.clone()])
+        .unwrap();
+    assert_eq!(request.tools().len(), 1);
+
+    let duplicate = ChatRequest::try_new(request_id, Vec::new(), "hello")
+        .unwrap()
+        .with_tools(vec![tool.clone(), tool])
+        .unwrap_err();
+    assert_eq!(duplicate.kind(), ErrorKind::InvalidRequest);
+
+    let call = ToolCall::try_new("call-1", "run_command", "{}").unwrap();
+    let result = ToolResult::try_new("call-1", "ok").unwrap();
+    let activity = ToolActivity::try_new(vec![call], vec![result]).unwrap();
+    let mut request = ChatRequest::try_new(request_id, Vec::new(), "hello").unwrap();
+    for _ in 0..8 {
+        request = request.with_tool_activity(activity.clone()).unwrap();
+    }
+    assert_eq!(request.tool_activity().len(), 8);
+    let overflow = request.with_tool_activity(activity).unwrap_err();
+    assert_eq!(overflow.kind(), ErrorKind::InvalidRequest);
+}
+
+#[test]
+fn auto_approve_approves_every_call() {
+    let call = ToolCall::try_new("call-1", "run_command", "{}").unwrap();
+    assert!(AutoApprove.approve(&call));
 }
 
 #[test]
@@ -178,10 +264,10 @@ impl ModelProvider for SuccessfulProvider {
     fn complete<'a>(
         &'a self,
         request: ChatRequest,
-    ) -> base::BoxFuture<'a, Result<ChatResponse, Error>> {
+    ) -> base::BoxFuture<'a, Result<ChatOutcome, Error>> {
         Box::pin(async move {
             let _ = request.into_content();
-            ChatResponse::try_new("completed")
+            ChatResponse::try_new("completed").map(ChatOutcome::Message)
         })
     }
 }
@@ -192,7 +278,7 @@ impl ModelProvider for FailingProvider {
     fn complete<'a>(
         &'a self,
         _request: ChatRequest,
-    ) -> base::BoxFuture<'a, Result<ChatResponse, Error>> {
+    ) -> base::BoxFuture<'a, Result<ChatOutcome, Error>> {
         Box::pin(async {
             Err(agent_err!(
                 RequestFailed,

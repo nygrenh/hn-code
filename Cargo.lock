@@ -2329,6 +2329,7 @@ name = "tau-master"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "serde",
  "tau-agent",
  "tau-agent-openai",
  "tau-blobs",
@@ -2341,6 +2342,7 @@ dependencies = [
  "tau-exec",
  "tau-exec-local",
  "tau-id-base",
+ "tau-json-base",
  "tau-key-store",
  "tau-master-services",
  "tau-observe-base",

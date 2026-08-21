@@ -21,6 +21,8 @@ id-base = { workspace = true }
 event-log = { workspace = true }
 exec = { workspace = true }
 exec-local = { workspace = true }
+json-base = { workspace = true }
+serde = { workspace = true }
 blobs = { workspace = true }
 blobs-fs = { workspace = true }
 worktree = { workspace = true }
