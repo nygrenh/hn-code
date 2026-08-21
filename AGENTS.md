@@ -265,8 +265,8 @@ script commands:
 ```text
 nix develop --command cargo fmt --all -- --check
 nix develop --command cargo check --workspace --all-targets
-nix develop --command cargo test --workspace --all-targets
-nix develop --command cargo test --workspace --all-features --all-targets
+nix develop --command cargo nextest run --workspace --all-targets
+nix develop --command cargo nextest run --workspace --all-features --all-targets
 nix develop --command cargo test --workspace --doc --all-features
 nix develop --command cargo clippy --workspace --all-targets --all-features -- -D warnings
 nix develop --command hk run tau-conventions --all --check
