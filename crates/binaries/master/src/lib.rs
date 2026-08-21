@@ -8,7 +8,7 @@ use std::{
     future::Future,
     path::PathBuf,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -238,27 +238,49 @@ pub async fn open_master(
     Ok(MasterService::new(repository))
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ModelConfigFile {
     default_profile: String,
     profiles: BTreeMap<String, ModelConfigProfile>,
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ModelConfigProfile {
     provider: ConfiguredProviderKind,
     model: String,
-    api_key_env: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    api_key_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential: Option<String>,
     base_url: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum ConfiguredProviderKind {
     OpenAiCompatible,
     OpenRouter,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelCredentialsFile {
+    #[serde(default)]
+    credentials: BTreeMap<String, ModelCredential>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelCredential {
+    api_key: String,
+}
+
+impl fmt::Debug for ModelCredential {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ModelCredential { api_key: [REDACTED] }")
+    }
 }
 
 impl ConfiguredProviderKind {
@@ -327,11 +349,17 @@ impl ModelProfileRegistry {
 
 async fn model_profile_registry_from_env() -> Result<ModelProfileRegistry, Error> {
     match optional_environment_value("TAU_MODEL_CONFIG")? {
-        Some(path) => ::tokio::task::spawn_blocking(move || {
-            model_profile_registry_from_file(PathBuf::from(path))
-        })
-        .await
-        .map_err(|error| master_err!(Startup, "model profile configuration task failed", error,))?,
+        Some(path) => {
+            let credentials =
+                optional_environment_value("TAU_MODEL_CREDENTIALS")?.map(PathBuf::from);
+            ::tokio::task::spawn_blocking(move || {
+                model_profile_registry_from_file(PathBuf::from(path), credentials)
+            })
+            .await
+            .map_err(|error| {
+                master_err!(Startup, "model profile configuration task failed", error,)
+            })?
+        }
         None => {
             let provider = openai_provider_from_env()?;
             Ok(ModelProfileRegistry::implicit(provider))
@@ -339,7 +367,10 @@ async fn model_profile_registry_from_env() -> Result<ModelProfileRegistry, Error
     }
 }
 
-fn model_profile_registry_from_file(path: PathBuf) -> Result<ModelProfileRegistry, Error> {
+fn model_profile_registry_from_file(
+    path: PathBuf,
+    credentials_path: Option<PathBuf>,
+) -> Result<ModelProfileRegistry, Error> {
     let content = std::fs::read_to_string(&path).map_err(|error| {
         master_err!(Startup, "failed to read model profile configuration", error,)
     })?;
@@ -351,12 +382,34 @@ fn model_profile_registry_from_file(path: PathBuf) -> Result<ModelProfileRegistr
             "model profile default is not configured"
         ));
     }
+    let credentials = match credentials_path {
+        Some(path) => read_model_credentials(&path)?,
+        None => ModelCredentialsFile::default(),
+    };
     let mut profiles = BTreeMap::new();
     for (alias, profile) in file.profiles {
         validate_profile_alias(&alias)?;
-        let api_key = optional_environment_value(&profile.api_key_env)?.ok_or_else(|| {
-            master_err!(Startup, "configured model profile API key is unavailable")
-        })?;
+        let api_key = match (
+            profile.credential.as_deref(),
+            profile.api_key_env.as_deref(),
+        ) {
+            (Some(alias), None) => credentials
+                .credentials
+                .get(alias)
+                .map(|value| value.api_key.clone())
+                .ok_or_else(|| {
+                    master_err!(Startup, "configured model profile API key is unavailable")
+                })?,
+            (None, Some(name)) => optional_environment_value(name)?.ok_or_else(|| {
+                master_err!(Startup, "configured model profile API key is unavailable")
+            })?,
+            _ => {
+                return Err(master_err!(
+                    Startup,
+                    "configured model profile credential is invalid"
+                ));
+            }
+        };
         let config = openai_config(
             profile.provider,
             api_key,
@@ -379,6 +432,195 @@ fn model_profile_registry_from_file(path: PathBuf) -> Result<ModelProfileRegistr
         default_profile: file.default_profile,
         profiles,
     })
+}
+
+fn read_model_credentials(path: &std::path::Path) -> Result<ModelCredentialsFile, Error> {
+    let content = std::fs::read_to_string(path)
+        .map_err(|error| master_err!(Startup, "failed to read model credentials", error,))?;
+    toml::from_str(&content)
+        .map_err(|error| master_err!(Startup, "model credentials are invalid", error,))
+}
+
+fn configured_model_paths() -> Result<(PathBuf, PathBuf), Error> {
+    let config = optional_environment_value("TAU_MODEL_CONFIG")?.ok_or_else(|| {
+        master_err!(
+            Unavailable,
+            "TAU_MODEL_CONFIG is required to add a model profile"
+        )
+    })?;
+    let credentials = optional_environment_value("TAU_MODEL_CREDENTIALS")?.ok_or_else(|| {
+        master_err!(
+            Unavailable,
+            "TAU_MODEL_CREDENTIALS is required to add a model profile"
+        )
+    })?;
+    Ok((PathBuf::from(config), PathBuf::from(credentials)))
+}
+
+fn add_openrouter_model_profile(
+    config_path: PathBuf,
+    credentials_path: PathBuf,
+    alias: String,
+    model: String,
+    api_key: String,
+) -> Result<ModelProfileRegistry, Error> {
+    validate_profile_alias(&alias)?;
+    let config_text = std::fs::read_to_string(&config_path).map_err(|error| {
+        master_err!(Startup, "failed to read model profile configuration", error,)
+    })?;
+    let mut config: ModelConfigFile = toml::from_str(&config_text)
+        .map_err(|error| master_err!(Startup, "model profile configuration is invalid", error,))?;
+    let mut credentials = if credentials_path.exists() {
+        read_model_credentials(&credentials_path)?
+    } else {
+        ModelCredentialsFile::default()
+    };
+    let credential = alias.clone();
+    config.profiles.insert(
+        alias.clone(),
+        ModelConfigProfile {
+            provider: ConfiguredProviderKind::OpenRouter,
+            model,
+            api_key_env: None,
+            credential: Some(credential.clone()),
+            base_url: None,
+        },
+    );
+    if config.default_profile.is_empty() {
+        config.default_profile = alias.clone();
+    }
+    credentials
+        .credentials
+        .insert(credential, ModelCredential { api_key });
+    // Validate provider initialization before changing either durable file.
+    let staged_config = toml::to_string_pretty(&config).map_err(|error| {
+        master_err!(
+            Startup,
+            "failed to encode model profile configuration",
+            error,
+        )
+    })?;
+    let staged_credentials = toml::to_string_pretty(&credentials)
+        .map_err(|error| master_err!(Startup, "failed to encode model credentials", error,))?;
+    let staged_registry = model_profile_registry_from_data(&staged_config, &staged_credentials)?;
+    atomic_write(&credentials_path, staged_credentials.as_bytes(), true)?;
+    atomic_write(&config_path, staged_config.as_bytes(), false)?;
+    Ok(staged_registry)
+}
+
+fn model_profile_registry_from_data(
+    config: &str,
+    credentials: &str,
+) -> Result<ModelProfileRegistry, Error> {
+    let config_file: ModelConfigFile = toml::from_str(config)
+        .map_err(|error| master_err!(Startup, "model profile configuration is invalid", error,))?;
+    let credential_file: ModelCredentialsFile = toml::from_str(credentials)
+        .map_err(|error| master_err!(Startup, "model credentials are invalid", error,))?;
+    // Avoid filesystem staging: build equivalent registry directly from the parsed data.
+    let mut profiles = BTreeMap::new();
+    if config_file.default_profile.is_empty()
+        || !config_file
+            .profiles
+            .contains_key(&config_file.default_profile)
+    {
+        return Err(master_err!(
+            Startup,
+            "model profile default is not configured"
+        ));
+    }
+    for (alias, profile) in config_file.profiles {
+        validate_profile_alias(&alias)?;
+        let api_key = match (
+            profile.credential.as_deref(),
+            profile.api_key_env.as_deref(),
+        ) {
+            (Some(alias), None) => credential_file
+                .credentials
+                .get(alias)
+                .map(|c| c.api_key.clone())
+                .ok_or_else(|| {
+                    master_err!(Startup, "configured model profile API key is unavailable")
+                })?,
+            (None, Some(name)) => optional_environment_value(name)?.ok_or_else(|| {
+                master_err!(Startup, "configured model profile API key is unavailable")
+            })?,
+            _ => {
+                return Err(master_err!(
+                    Startup,
+                    "configured model profile credential is invalid"
+                ));
+            }
+        };
+        let provider = model_provider(openai_config(
+            profile.provider,
+            api_key,
+            profile.model.clone(),
+            profile.base_url,
+        )?)
+        .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))?;
+        profiles.insert(
+            alias,
+            ConfiguredModelProfile {
+                provider: profile.provider.wire_kind(),
+                model: profile.model,
+                model_provider: provider,
+            },
+        );
+    }
+    Ok(ModelProfileRegistry {
+        default_profile: config_file.default_profile,
+        profiles,
+    })
+}
+
+fn atomic_write(path: &std::path::Path, content: &[u8], secret: bool) -> Result<(), Error> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .ok_or_else(|| master_err!(Startup, "model configuration path has no parent"))?;
+    let temp = parent.join(format!(
+        ".{}.{}.tmp",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("tau"),
+        std::process::id()
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        if secret {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+    }
+    let mut file = options.open(&temp).map_err(|error| {
+        master_err!(
+            Startup,
+            "failed to create model configuration temporary file",
+            error,
+        )
+    })?;
+    file.write_all(content)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| master_err!(Startup, "failed to write model configuration", error,))?;
+    std::fs::rename(&temp, path)
+        .map_err(|error| master_err!(Startup, "failed to replace model configuration", error,))?;
+    #[cfg(unix)]
+    if secret {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|error| master_err!(Startup, "failed to secure model credentials", error,))?;
+    }
+    std::fs::File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| {
+            master_err!(
+                Startup,
+                "failed to sync model configuration directory",
+                error,
+            )
+        })
 }
 
 fn validate_profile_alias(alias: &str) -> Result<(), Error> {
@@ -733,7 +975,7 @@ async fn wait_for_shutdown_signal() -> Result<(), Error> {
 pub struct MasterEndpoint<R> {
     service: MasterService<R>,
     provider: Arc<dyn ModelProvider>,
-    model_profiles: Arc<ModelProfileRegistry>,
+    model_profiles: Arc<RwLock<ModelProfileRegistry>>,
     codec: JsonCodec,
     security: Arc<SecurityState>,
     config: MasterConfig,
@@ -978,7 +1220,9 @@ impl<R> MasterEndpoint<R> {
     ) -> Self {
         Self {
             service,
-            model_profiles: Arc::new(ModelProfileRegistry::implicit(Arc::clone(&provider))),
+            model_profiles: Arc::new(RwLock::new(ModelProfileRegistry::implicit(Arc::clone(
+                &provider,
+            )))),
             provider,
             codec: JsonCodec::default(),
             security: Arc::new(security),
@@ -1020,7 +1264,7 @@ impl<R> MasterEndpoint<R> {
 
     fn with_model_profiles(mut self, profiles: ModelProfileRegistry) -> Result<Self, Error> {
         self.provider = profiles.default_provider()?;
-        self.model_profiles = Arc::new(profiles);
+        self.model_profiles = Arc::new(RwLock::new(profiles));
         Ok(self)
     }
 
@@ -1852,14 +2096,17 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not load the session", error,)
                     })?;
+                let profiles = self.model_profiles.read().map_err(|_lock_error| {
+                    master_err!(Lifecycle, "model profile registry lock is poisoned")
+                })?;
                 let active = snapshot
                     .model_profile()
-                    .unwrap_or(self.model_profiles.default_profile.as_str());
+                    .unwrap_or(profiles.default_profile.as_str());
                 Ok(Frame::new(Message::ModelProfileList(
                     protocol::ModelProfileListResponse {
                         request_id,
                         session_id,
-                        profiles: self.model_profiles.wire_profiles(Some(active)),
+                        profiles: profiles.wire_profiles(Some(active)),
                     },
                 )))
             }
@@ -1869,7 +2116,14 @@ where
                 profile,
             } => {
                 self.security.require_trusted(peer)?;
-                if !self.model_profiles.contains(&profile) {
+                if !self
+                    .model_profiles
+                    .read()
+                    .map_err(|_lock_error| {
+                        master_err!(Lifecycle, "model profile registry lock is poisoned")
+                    })?
+                    .contains(&profile)
+                {
                     return Err(master_err!(
                         Unavailable,
                         "selected model profile is not configured"
@@ -1899,6 +2153,41 @@ where
                     session_id,
                     event: to_wire_event(outcome.event()),
                 })))
+            }
+            Command::AddOpenRouterModelProfile {
+                request_id,
+                session_id,
+                profile,
+                model,
+                api_key,
+            } => {
+                self.security.require_trusted(peer)?;
+                let (config_path, credentials_path) = configured_model_paths()?;
+                let registry = ::tokio::task::spawn_blocking(move || {
+                    add_openrouter_model_profile(
+                        config_path,
+                        credentials_path,
+                        profile,
+                        model,
+                        api_key.as_str().to_owned(),
+                    )
+                })
+                .await
+                .map_err(|error| {
+                    master_err!(Startup, "model profile configuration task failed", error,)
+                })??;
+                let mut active = self.model_profiles.write().map_err(|_lock_error| {
+                    master_err!(Lifecycle, "model profile registry lock is poisoned")
+                })?;
+                *active = registry;
+                let profiles = active.wire_profiles(None);
+                Ok(Frame::new(Message::ModelProfileList(
+                    protocol::ModelProfileListResponse {
+                        request_id,
+                        session_id,
+                        profiles,
+                    },
+                )))
             }
             Command::AppendMessage {
                 request_id,
@@ -2241,13 +2530,17 @@ where
             .session(SessionId::from_uuid(session_id))
             .await
             .map_err(|error| master_err!(Service, "master could not load the session", error,))?;
-        let profile = snapshot
-            .model_profile()
-            .unwrap_or(self.model_profiles.default_profile.as_str());
-        let provider = self
-            .model_profiles
-            .provider(profile)
-            .ok_or_else(|| master_err!(Unavailable, "selected model profile is not configured"))?;
+        let provider = {
+            let profiles = self.model_profiles.read().map_err(|_lock_error| {
+                master_err!(Lifecycle, "model profile registry lock is poisoned")
+            })?;
+            let profile = snapshot
+                .model_profile()
+                .unwrap_or(profiles.default_profile.as_str());
+            profiles.provider(profile).cloned().ok_or_else(|| {
+                master_err!(Unavailable, "selected model profile is not configured")
+            })?
+        };
         let outcome = self
             .service
             .append_message_command(
@@ -3084,6 +3377,7 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
             | Command::ListSessions { request_id, .. }
             | Command::ListModelProfiles { request_id, .. }
             | Command::SelectModelProfile { request_id, .. }
+            | Command::AddOpenRouterModelProfile { request_id, .. }
             | Command::AppendMessage { request_id, .. }
             | Command::CreateCheckpoint { request_id, .. }
             | Command::CompleteSession { request_id, .. }

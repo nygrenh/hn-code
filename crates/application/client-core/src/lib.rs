@@ -225,6 +225,23 @@ impl<S: ReplicaStore> Client<S> {
         }))
     }
 
+    /// Builds a correlated request to persist and activate an OpenRouter profile.
+    pub fn add_openrouter_model_profile_command(
+        &self,
+        request_id: RequestId,
+        profile: impl Into<String>,
+        model: impl Into<String>,
+        api_key: protocol::ModelProfileApiKey,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::AddOpenRouterModelProfile {
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
+            profile: profile.into(),
+            model: model.into(),
+            api_key,
+        }))
+    }
+
     /// Validates and applies the correlated event returned by a control command.
     ///
     /// # Errors
