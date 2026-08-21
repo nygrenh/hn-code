@@ -341,72 +341,7 @@ impl KeyStore for FileKeyStore {
         let Some(bytes) = self.read(alias, "trusted")? else {
             return Ok(Vec::new());
         };
-        let Some(header) = bytes.get(..9) else {
-            return Err(key_store_err!(
-                InvalidData,
-                "trusted peer file has an invalid format"
-            ));
-        };
-        if header.get(..4) != Some(TRUSTED_PEERS_MAGIC.as_slice())
-            || header.get(4) != Some(&FORMAT_VERSION)
-        {
-            return Err(key_store_err!(
-                InvalidData,
-                "trusted peer file has an invalid format"
-            ));
-        }
-        let count_bytes = header.get(5..9).ok_or_else(|| {
-            key_store_err!(InvalidData, "trusted peer file has an invalid format")
-        })?;
-        let count_bytes: [u8; 4] = count_bytes.try_into().map_err(|error| {
-            key_store_err!(
-                InvalidData,
-                "trusted peer file has an invalid format",
-                error,
-            )
-        })?;
-        let count = u32::from_be_bytes(count_bytes);
-        if count as usize > MAX_TRUSTED_PEERS {
-            return Err(key_store_err!(
-                InvalidData,
-                "trusted peer count exceeds the configured limit"
-            ));
-        }
-        let expected =
-            9usize
-                .checked_add((count as usize).checked_mul(KEY_SIZE).ok_or_else(|| {
-                    key_store_err!(InvalidData, "trusted peer count is too large")
-                })?)
-                .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is too large"))?;
-        if bytes.len() != expected {
-            return Err(key_store_err!(
-                InvalidData,
-                "trusted peer file is truncated"
-            ));
-        }
-        let mut peers: Vec<Vec<u8>> = Vec::with_capacity(count as usize);
-        for index in 0..count as usize {
-            let start =
-                9usize
-                    .checked_add(index.checked_mul(KEY_SIZE).ok_or_else(|| {
-                        key_store_err!(InvalidData, "trusted peer file is too large")
-                    })?)
-                    .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is too large"))?;
-            let end = start
-                .checked_add(KEY_SIZE)
-                .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is too large"))?;
-            let peer = bytes
-                .get(start..end)
-                .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is truncated"))?;
-            if peers.iter().any(|known| known.as_slice() == peer) {
-                return Err(key_store_err!(
-                    InvalidData,
-                    "trusted peer file contains a duplicate key"
-                ));
-            }
-            peers.push(peer.to_vec());
-        }
-        Ok(peers)
+        parse_trusted_peers(&bytes)
     }
 
     fn trust_peer(&self, alias: &str, static_key: &[u8]) -> Result<(), Error> {
@@ -433,6 +368,79 @@ impl KeyStore for FileKeyStore {
         }
         self.write(alias, "trusted", &bytes)
     }
+}
+
+/// Parses the trusted-peers binary record format: a magic/version/count
+/// header followed by fixed-size keys.
+fn parse_trusted_peers(bytes: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
+    let Some(header) = bytes.get(..9) else {
+        return Err(key_store_err!(
+            InvalidData,
+            "trusted peer file has an invalid format"
+        ));
+    };
+    if header.get(..4) != Some(TRUSTED_PEERS_MAGIC.as_slice())
+        || header.get(4) != Some(&FORMAT_VERSION)
+    {
+        return Err(key_store_err!(
+            InvalidData,
+            "trusted peer file has an invalid format"
+        ));
+    }
+    let count_bytes = header
+        .get(5..9)
+        .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file has an invalid format"))?;
+    let count_bytes: [u8; 4] = count_bytes.try_into().map_err(|error| {
+        key_store_err!(
+            InvalidData,
+            "trusted peer file has an invalid format",
+            error,
+        )
+    })?;
+    let count = u32::from_be_bytes(count_bytes);
+    if count as usize > MAX_TRUSTED_PEERS {
+        return Err(key_store_err!(
+            InvalidData,
+            "trusted peer count exceeds the configured limit"
+        ));
+    }
+    let expected = 9usize
+        .checked_add(
+            (count as usize)
+                .checked_mul(KEY_SIZE)
+                .ok_or_else(|| key_store_err!(InvalidData, "trusted peer count is too large"))?,
+        )
+        .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is too large"))?;
+    if bytes.len() != expected {
+        return Err(key_store_err!(
+            InvalidData,
+            "trusted peer file is truncated"
+        ));
+    }
+    let mut peers: Vec<Vec<u8>> = Vec::with_capacity(count as usize);
+    for index in 0..count as usize {
+        let start = 9usize
+            .checked_add(
+                index
+                    .checked_mul(KEY_SIZE)
+                    .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is too large"))?,
+            )
+            .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is too large"))?;
+        let end = start
+            .checked_add(KEY_SIZE)
+            .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is too large"))?;
+        let peer = bytes
+            .get(start..end)
+            .ok_or_else(|| key_store_err!(InvalidData, "trusted peer file is truncated"))?;
+        if peers.iter().any(|known| known.as_slice() == peer) {
+            return Err(key_store_err!(
+                InvalidData,
+                "trusted peer file contains a duplicate key"
+            ));
+        }
+        peers.push(peer.to_vec());
+    }
+    Ok(peers)
 }
 
 fn validate_alias(alias: &str) -> Result<(), Error> {
@@ -481,6 +489,28 @@ fn parse_key_pair_record(
         .get(5 + KEY_SIZE..expected_len)
         .ok_or_else(|| key_store_err!(InvalidData, invalid_format_message))?;
     Ok((private.to_vec(), public.to_vec()))
+}
+
+/// Fuzz-only access to private record parsers, gated behind the `fuzzing`
+/// feature so it never ships in the production API.
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzz_support {
+    use super::{FORMAT_VERSION, IDENTITY_MAGIC, parse_key_pair_record, parse_trusted_peers};
+
+    /// Mirrors `load_identity`/`load_device_credential`'s record parse.
+    pub fn parse_key_pair_record_bytes(bytes: &[u8]) {
+        let _ = parse_key_pair_record(bytes, IDENTITY_MAGIC, "identity has an invalid format");
+    }
+
+    /// Mirrors `load_trusted_peers`'s record parse.
+    pub fn parse_trusted_peers_bytes(bytes: &[u8]) {
+        let _ = parse_trusted_peers(bytes);
+    }
+
+    /// The on-disk format version, for harnesses that want to craft
+    /// otherwise-valid records.
+    pub const FORMAT_VERSION_BYTE: u8 = FORMAT_VERSION;
 }
 
 fn io_error(error: io::Error) -> Error {

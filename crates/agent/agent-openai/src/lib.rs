@@ -17,6 +17,8 @@ error_base::define_error!(
 );
 
 pub use config::OpenAiConfig;
+#[cfg(feature = "fuzzing")]
+pub use provider::fuzz_support;
 pub use provider::{OpenAiProvider, model_provider};
 mod config;
 mod provider;

@@ -1,5 +1,8 @@
 [workspace]
 members = ["crates/*/[!b]*", "crates/blobs/blobs*", "crates/*/base/*"]
+# fuzz/ is a standalone nightly-only cargo-fuzz crate with its own
+# [workspace]; keep it out of the stable workspace build.
+exclude = ["fuzz"]
 resolver = "2"
 
 [workspace.lints.rust]
