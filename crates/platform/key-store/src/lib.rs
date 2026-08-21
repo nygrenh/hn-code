@@ -841,4 +841,44 @@ mod tests {
             assert_eq!(mode, 0o600, "unexpected mode for {alias}.{suffix}");
         }
     }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            /// A non-empty alias made only of ASCII alphanumerics, `-`, and
+            /// `_` is accepted and resolves to a path that stays a direct
+            /// child of the store root.
+            #[test]
+            fn simple_aliases_are_accepted_and_stay_inside_the_root(
+                alias in "[a-zA-Z0-9_-]{1,64}",
+            ) {
+                prop_assert!(validate_alias(&alias).is_ok());
+
+                let fixture = TempDir::new();
+                let store = FileKeyStore::new(fixture.path());
+                let path = store.path(&alias, "identity").unwrap();
+                prop_assert_eq!(path.parent(), Some(fixture.path()));
+            }
+
+            /// Any alias containing a character outside that set (including
+            /// a path separator or `.`) is rejected.
+            #[test]
+            fn aliases_with_disallowed_characters_are_rejected(
+                prefix in "[a-zA-Z0-9_-]{0,16}",
+                bad_char in prop::char::range('\u{0}', '\u{7f}')
+                    .prop_filter("must be disallowed in an alias", |c| {
+                        !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                    }),
+                suffix in "[a-zA-Z0-9_-]{0,16}",
+            ) {
+                let alias = format!("{prefix}{bad_char}{suffix}");
+                prop_assert_eq!(
+                    validate_alias(&alias).unwrap_err().kind(),
+                    ErrorKind::InvalidAlias
+                );
+            }
+        }
+    }
 }

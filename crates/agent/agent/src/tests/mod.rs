@@ -9,6 +9,8 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+mod tool_properties;
+
 #[test]
 fn constructors_validate_empty_whitespace_and_utf8_byte_limits() {
     let request_id = RequestId::new().unwrap();

@@ -1,0 +1,12 @@
+---
+source: crates/agent/agent-openai/src/tests/snapshots.rs
+assertion_line: 117
+expression: calls
+---
+[
+    (
+        "call_1",
+        "get_weather",
+        "{\"city\":\"Oslo\"}",
+    ),
+]

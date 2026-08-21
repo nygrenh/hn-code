@@ -1,0 +1,66 @@
+---
+source: crates/agent/agent-openai/src/tests/snapshots.rs
+assertion_line: 67
+expression: to_json_value(&body)
+---
+{
+  "max_tokens": 512,
+  "messages": [
+    {
+      "content": "be terse and helpful",
+      "role": "system"
+    },
+    {
+      "content": "what is the weather in Oslo?",
+      "role": "user"
+    },
+    {
+      "content": "let me check that for you",
+      "role": "assistant"
+    },
+    {
+      "content": "so what should I wear?",
+      "role": "user"
+    },
+    {
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "function": {
+            "arguments": "{\"city\":\"Oslo\"}",
+            "name": "get_weather"
+          },
+          "id": "call_1",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "content": "{\"tempC\":14}",
+      "role": "tool",
+      "tool_call_id": "call_1"
+    }
+  ],
+  "model": "gpt-test",
+  "temperature": 0.4,
+  "tools": [
+    {
+      "function": {
+        "description": "Looks up the current weather for a city.",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "city": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "city"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    }
+  ]
+}
