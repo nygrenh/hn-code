@@ -13,10 +13,10 @@ echo "Checking the workspace..."
 cargo check --workspace --all-targets
 
 echo "Running default-feature tests..."
-cargo test --workspace --all-targets
+cargo nextest run --workspace --all-targets
 
 echo "Running all-feature tests..."
-cargo test --workspace --all-features --all-targets
+cargo nextest run --workspace --all-features --all-targets
 
 echo "Running all-feature doctests..."
 cargo test --workspace --all-features --doc

@@ -2,9 +2,17 @@ use crate::prelude::*;
 
 use crate::provider::{MAX_ATTEMPTS, RETRY_BACKOFF};
 use futures_util::StreamExt;
-use std::{error::Error as StdError, sync::Arc, time::Duration};
+use httpmock::{HttpMockRequest, HttpMockResponse, Method::POST, MockServer};
+use std::{
+    error::Error as StdError,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::AsyncReadExt,
     net::TcpListener,
     sync::oneshot,
     task::{JoinError, JoinHandle},
@@ -23,16 +31,15 @@ fn expect_message(outcome: ChatOutcome) -> ChatResponse {
 #[tokio::test]
 async fn successful_completion_sends_private_auth_and_extracts_one_choice() {
     let secret = "sk-test-secret";
-    let (base_url, request) = mock_response(
-        "200 OK",
+    let (server, captured) = mock_json(
+        200,
         r#"{"choices":[{"message":{"content":"hello from the model"}}]}"#,
-        Some(secret),
     )
     .await;
     let config = OpenAiConfig::try_new_with_base_url(
         secret,
         "gpt-test",
-        Some(base_url),
+        Some(server.base_url()),
         Duration::from_secs(2),
     )
     .unwrap();
@@ -43,7 +50,7 @@ async fn successful_completion_sends_private_auth_and_extracts_one_choice() {
             .await
             .unwrap(),
     );
-    let request = join_fixture(request).await;
+    let request = last_request(&captured);
     assert_eq!(response.content(), "hello from the model");
     assert!(request.contains("authorization: Bearer sk-test-secret"));
     assert!(request.contains(r#""model":"gpt-test""#));
@@ -52,37 +59,35 @@ async fn successful_completion_sends_private_auth_and_extracts_one_choice() {
 
 #[tokio::test]
 async fn unset_model_parameters_are_omitted_from_the_request_body() {
-    let (base_url, request) = mock_response(
-        "200 OK",
-        r#"{"choices":[{"message":{"content":"ok"}}]}"#,
-        None,
-    )
-    .await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, captured) = mock_json(200, r#"{"choices":[{"message":{"content":"ok"}}]}"#).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let _response = provider
         .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
-    let request = join_fixture(request).await;
+    let request = last_request(&captured);
     assert!(!request.contains("max_tokens"));
     assert!(!request.contains("temperature"));
 }
 
 #[tokio::test]
 async fn set_model_parameters_are_sent_and_usage_is_parsed() {
-    let (base_url, request) = mock_response(
-        "200 OK",
+    let (server, captured) = mock_json(
+        200,
         r#"{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":11,"completion_tokens":22,"total_tokens":33}}"#,
-        None,
     )
     .await;
-    let config =
-        OpenAiConfig::try_new_with_base_url("key", "model", Some(base_url), Duration::from_secs(2))
-            .unwrap()
-            .with_max_tokens(512)
-            .unwrap()
-            .with_temperature(0.5)
-            .unwrap();
+    let config = OpenAiConfig::try_new_with_base_url(
+        "key",
+        "model",
+        Some(server.base_url()),
+        Duration::from_secs(2),
+    )
+    .unwrap()
+    .with_max_tokens(512)
+    .unwrap()
+    .with_temperature(0.5)
+    .unwrap();
     let provider = OpenAiProvider::new(config).unwrap();
     let response = expect_message(
         provider
@@ -90,7 +95,7 @@ async fn set_model_parameters_are_sent_and_usage_is_parsed() {
             .await
             .unwrap(),
     );
-    let request = join_fixture(request).await;
+    let request = last_request(&captured);
     assert!(request.contains(r#""max_tokens":512"#));
     assert!(request.contains(r#""temperature":0.5"#));
     let usage = response.usage().expect("usage should be parsed");
@@ -101,13 +106,8 @@ async fn set_model_parameters_are_sent_and_usage_is_parsed() {
 
 #[tokio::test]
 async fn missing_usage_is_tolerated() {
-    let (base_url, request) = mock_response(
-        "200 OK",
-        r#"{"choices":[{"message":{"content":"ok"}}]}"#,
-        None,
-    )
-    .await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, _captured) = mock_json(200, r#"{"choices":[{"message":{"content":"ok"}}]}"#).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let response = expect_message(
         provider
             .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
@@ -115,28 +115,26 @@ async fn missing_usage_is_tolerated() {
             .unwrap(),
     );
     assert!(response.usage().is_none());
-    let _ = join_fixture(request).await;
 }
 
 #[tokio::test]
 async fn system_prompt_is_sent_first_when_configured() {
-    let (base_url, request) = mock_response(
-        "200 OK",
-        r#"{"choices":[{"message":{"content":"ok"}}]}"#,
-        None,
+    let (server, captured) = mock_json(200, r#"{"choices":[{"message":{"content":"ok"}}]}"#).await;
+    let config = OpenAiConfig::try_new_with_base_url(
+        "key",
+        "model",
+        Some(server.base_url()),
+        Duration::from_secs(2),
     )
-    .await;
-    let config =
-        OpenAiConfig::try_new_with_base_url("key", "model", Some(base_url), Duration::from_secs(2))
-            .unwrap()
-            .with_system_prompt("be terse")
-            .unwrap();
+    .unwrap()
+    .with_system_prompt("be terse")
+    .unwrap();
     let provider = OpenAiProvider::new(config).unwrap();
     let _response = provider
         .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
-    let request = join_fixture(request).await;
+    let request = last_request(&captured);
     let system_index = request.find(r#""role":"system","content":"be terse""#);
     let user_index = request.find(r#""role":"user","content":"hello""#);
     assert!(system_index.is_some());
@@ -146,13 +144,8 @@ async fn system_prompt_is_sent_first_when_configured() {
 
 #[tokio::test]
 async fn history_turns_are_sent_in_order_with_mapped_roles() {
-    let (base_url, request) = mock_response(
-        "200 OK",
-        r#"{"choices":[{"message":{"content":"ok"}}]}"#,
-        None,
-    )
-    .await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, captured) = mock_json(200, r#"{"choices":[{"message":{"content":"ok"}}]}"#).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let history = vec![
         agent::ChatTurn::try_new(ChatRole::User, "what is the capital of France?").unwrap(),
         agent::ChatTurn::try_new(ChatRole::Assistant, "Paris.").unwrap(),
@@ -161,7 +154,7 @@ async fn history_turns_are_sent_in_order_with_mapped_roles() {
         .complete(ChatRequest::try_new(RequestId::new().unwrap(), history, "and Germany?").unwrap())
         .await
         .unwrap();
-    let request = join_fixture(request).await;
+    let request = last_request(&captured);
     let user_index = request.find(r#""role":"user","content":"what is the capital of France?""#);
     let assistant_index = request.find(r#""role":"assistant","content":"Paris.""#);
     let final_index = request.find(r#""role":"user","content":"and Germany?""#);
@@ -174,13 +167,12 @@ async fn history_turns_are_sent_in_order_with_mapped_roles() {
 
 #[tokio::test]
 async fn tools_are_sent_and_tool_calls_are_parsed_from_the_response() {
-    let (base_url, request) = mock_response(
-        "200 OK",
+    let (server, captured) = mock_json(
+        200,
         r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"call-1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"ls\"}"}}]}}]}"#,
-        None,
     )
     .await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let tool = ToolDefinition::try_new(
         "run_command",
         "runs a shell command",
@@ -205,7 +197,7 @@ async fn tools_are_sent_and_tool_calls_are_parsed_from_the_response() {
     assert_eq!(call.name(), "run_command");
     assert_eq!(call.arguments(), r#"{"command":"ls"}"#);
 
-    let sent = join_fixture(request).await;
+    let sent = last_request(&captured);
     assert!(sent.contains(r#""name":"run_command""#));
     assert!(sent.contains(r#""type":"function""#));
     assert!(sent.contains(r#""properties":{"command":{"type":"string"}}"#));
@@ -213,13 +205,9 @@ async fn tools_are_sent_and_tool_calls_are_parsed_from_the_response() {
 
 #[tokio::test]
 async fn tool_activity_is_sent_as_assistant_and_tool_messages() {
-    let (base_url, request) = mock_response(
-        "200 OK",
-        r#"{"choices":[{"message":{"content":"done"}}]}"#,
-        None,
-    )
-    .await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, captured) =
+        mock_json(200, r#"{"choices":[{"message":{"content":"done"}}]}"#).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let call = agent::ToolCall::try_new("call-1", "run_command", r#"{"command":"ls"}"#).unwrap();
     let result = agent::ToolResult::try_new("call-1", "file.txt").unwrap();
     let activity = agent::ToolActivity::try_new(vec![call], vec![result]).unwrap();
@@ -230,7 +218,7 @@ async fn tool_activity_is_sent_as_assistant_and_tool_messages() {
     let response = expect_message(provider.complete(request_value).await.unwrap());
     assert_eq!(response.content(), "done");
 
-    let sent = join_fixture(request).await;
+    let sent = last_request(&captured);
     assert!(sent.contains(r#""role":"assistant","tool_calls":[{"id":"call-1""#));
     assert!(sent.contains(r#""role":"tool","content":"file.txt","tool_call_id":"call-1""#));
 }
@@ -254,76 +242,34 @@ async fn invalid_tool_parameters_schema_is_rejected_before_the_request_is_sent()
 #[tokio::test]
 async fn status_errors_are_safe_and_semantic() {
     for (status, kind, connections) in [
-        ("401 Unauthorized", agent::ErrorKind::Authentication, 1),
-        (
-            "429 Too Many Requests",
-            agent::ErrorKind::RateLimited,
-            MAX_ATTEMPTS,
-        ),
-        (
-            "500 Internal Server Error",
-            agent::ErrorKind::Unavailable,
-            MAX_ATTEMPTS,
-        ),
-        ("400 Bad Request", agent::ErrorKind::RequestFailed, 1),
+        (401_u16, agent::ErrorKind::Authentication, 1_u32),
+        (429, agent::ErrorKind::RateLimited, MAX_ATTEMPTS),
+        (500, agent::ErrorKind::Unavailable, MAX_ATTEMPTS),
+        (400, agent::ErrorKind::RequestFailed, 1),
     ] {
-        let (base_url, request) =
-            mock_response_repeated(status, r#"{"error":"sk-secret"}"#, None, connections).await;
-        let provider = provider_for(base_url, Duration::from_secs(2));
+        let (server, captured) = mock_json(status, r#"{"error":"sk-secret"}"#).await;
+        let provider = provider_for(server.base_url(), Duration::from_secs(2));
         let error = provider
             .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), kind);
         assert!(!error.to_string().contains("sk-secret"));
-        let _ = join_fixture(request).await;
+        assert_eq!(captured.lock().unwrap().len(), connections as usize);
     }
 }
 
 #[tokio::test]
 async fn retryable_failure_recovers_on_a_later_attempt() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
-    let request = tokio::spawn(async move {
-        for status in ["503 Service Unavailable", "200 OK"] {
-            let (mut stream, _) = timeout(FIXTURE_TIMEOUT, listener.accept())
-                .await
-                .expect("mock server accept deadline")
-                .unwrap();
-            let body = if status == "200 OK" {
-                r#"{"choices":[{"message":{"content":"recovered"}}]}"#
-            } else {
-                "{}"
-            };
-            let mut buffer = [0_u8; 1024];
-            loop {
-                let count = timeout(FIXTURE_TIMEOUT, stream.read(&mut buffer))
-                    .await
-                    .expect("mock server read deadline")
-                    .unwrap();
-                if count == 0 {
-                    break;
-                }
-                if buffer
-                    .get(..count)
-                    .unwrap_or(&[])
-                    .windows(4)
-                    .any(|window| window == b"\r\n\r\n")
-                {
-                    break;
-                }
-            }
-            let response = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            timeout(FIXTURE_TIMEOUT, stream.write_all(response.as_bytes()))
-                .await
-                .expect("mock server write deadline")
-                .unwrap();
+    let (server, _captured) = mock_endpoint(|call| {
+        if call == 1 {
+            json_response(503, "{}")
+        } else {
+            json_response(200, r#"{"choices":[{"message":{"content":"recovered"}}]}"#)
         }
-    });
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    })
+    .await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let response = expect_message(
         provider
             .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
@@ -331,21 +277,39 @@ async fn retryable_failure_recovers_on_a_later_attempt() {
             .unwrap(),
     );
     assert_eq!(response.content(), "recovered");
-    join_fixture(request).await;
+}
+
+#[tokio::test]
+async fn rate_limited_failure_recovers_on_a_later_attempt() {
+    let (server, captured) = mock_endpoint(|call| {
+        if call == 1 {
+            json_response(429, "{}")
+        } else {
+            json_response(200, r#"{"choices":[{"message":{"content":"recovered"}}]}"#)
+        }
+    })
+    .await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
+    let response = expect_message(
+        provider
+            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .await
+            .unwrap(),
+    );
+    assert_eq!(response.content(), "recovered");
+    assert_eq!(captured.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
 async fn non_retryable_failure_does_not_reconnect() {
-    let (base_url, request) = mock_response("401 Unauthorized", "{}", None).await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, captured) = mock_json(401, "{}").await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let error = provider
         .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap_err();
     assert_eq!(error.kind(), agent::ErrorKind::Authentication);
-    // The mock server only accepts one connection; if the provider retried,
-    // this join would hang until the fixture deadline and panic.
-    let _ = join_fixture(request).await;
+    assert_eq!(captured.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -356,21 +320,20 @@ async fn malformed_and_ambiguous_responses_are_rejected() {
         r#"{"choices":[{"message":{"content":"a"}},{"message":{"content":"b"}}]}"#,
         r#"{"choices":[{"message":{"content":null}}]}"#,
     ] {
-        let (base_url, request) = mock_response("200 OK", body, None).await;
-        let provider = provider_for(base_url, Duration::from_secs(2));
+        let (server, _captured) = mock_json(200, body).await;
+        let provider = provider_for(server.base_url(), Duration::from_secs(2));
         let error = provider
             .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), agent::ErrorKind::InvalidResponse);
-        let _ = join_fixture(request).await;
     }
 }
 
 #[tokio::test]
 async fn provider_translation_preserves_source_chain_and_safe_message() {
-    let (base_url, request) = mock_response("200 OK", "not json", None).await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, _captured) = mock_json(200, "not json").await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let error = provider
         .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
@@ -382,21 +345,19 @@ async fn provider_translation_preserves_source_chain_and_safe_message() {
     assert_eq!(source.to_string(), "provider response is malformed");
     assert!(StdError::source(source).is_some());
     assert!(!error.to_string().contains("not json"));
-    let _ = join_fixture(request).await;
 }
 
 #[tokio::test]
 async fn oversized_response_body_is_rejected_before_decode() {
     let body = format!("{{\"choices\":[]}}{}", "x".repeat(256 * 1024));
-    let (base_url, request) = mock_response("200 OK", &body, None).await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, _captured) = mock_json(200, &body).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let error = provider
         .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap_err();
     assert_eq!(error.kind(), agent::ErrorKind::RequestFailed);
     assert!(!error.to_string().contains(&body));
-    let _ = join_fixture(request).await;
 }
 
 #[tokio::test]
@@ -404,7 +365,9 @@ async fn timeout_and_cancellation_do_not_leave_provider_work() {
     // Every retry attempt reaches the same still-listening socket (the OS
     // backlog accepts the TCP handshake even though the fixture never calls
     // `accept()` again), so this must budget for all MAX_ATTEMPTS timeouts
-    // plus the full retry backoff, not just one attempt.
+    // plus the full retry backoff, not just one attempt. httpmock's server
+    // accepts and answers every connection it receives, so it cannot produce
+    // this backlog-only-accepts-once behavior; a raw socket stays here.
     let retry_budget: Duration = Duration::from_millis(200)
         + RETRY_BACKOFF.iter().sum::<Duration>()
         + Duration::from_secs(2);
@@ -447,8 +410,8 @@ async fn stream_ordered_multi_delta_concatenation_is_correct() {
         sse_event(r#"{"choices":[{"delta":{"content":"lo, "}}]}"#),
         sse_event(r#"{"choices":[{"delta":{"content":"world"}}]}"#),
     );
-    let (base_url, request) = mock_sse_response(body).await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, _captured) = mock_sse(&body).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
         .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
@@ -458,7 +421,6 @@ async fn stream_ordered_multi_delta_concatenation_is_correct() {
         collected.push_str(&item.unwrap().text);
     }
     assert_eq!(collected, "Hello, world");
-    join_fixture(request).await;
 }
 
 #[tokio::test]
@@ -470,8 +432,8 @@ async fn stream_final_delta_carries_usage_when_reported() {
             r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}"#
         ),
     );
-    let (base_url, request) = mock_sse_response(body).await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, _captured) = mock_sse(&body).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
         .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
@@ -490,7 +452,6 @@ async fn stream_final_delta_carries_usage_when_reported() {
         })
     );
     assert!(stream.next().await.is_none());
-    join_fixture(request).await;
 }
 
 #[tokio::test]
@@ -499,8 +460,8 @@ async fn stream_clean_done_termination_yields_no_trailing_error() {
         "{}{SSE_DONE}",
         sse_event(r#"{"choices":[{"delta":{"content":"ok"}}]}"#)
     );
-    let (base_url, request) = mock_sse_response(body).await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, _captured) = mock_sse(&body).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let stream = provider
         .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
@@ -508,7 +469,6 @@ async fn stream_clean_done_termination_yields_no_trailing_error() {
     let mut items: Vec<_> = stream.collect().await;
     assert_eq!(items.len(), 1);
     items.remove(0).unwrap();
-    join_fixture(request).await;
 }
 
 #[tokio::test]
@@ -518,8 +478,8 @@ async fn stream_malformed_fragment_mid_stream_is_terminal_with_no_reconnect() {
         sse_event(r#"{"choices":[{"delta":{"content":"ok"}}]}"#),
         sse_event("not json"),
     );
-    let (base_url, request) = mock_sse_response(body).await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, captured) = mock_sse(&body).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
         .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
@@ -529,57 +489,26 @@ async fn stream_malformed_fragment_mid_stream_is_terminal_with_no_reconnect() {
     let error = stream.next().await.unwrap().unwrap_err();
     assert_eq!(error.kind(), agent::ErrorKind::InvalidResponse);
     assert!(stream.next().await.is_none());
-    // The mock server only accepts one connection; if the provider
-    // reconnected after the first delta, this join would hang until the
-    // fixture deadline and panic.
-    let _ = join_fixture(request).await;
+    // If the provider reconnected after the first delta, the mock would have
+    // recorded a second request.
+    assert_eq!(captured.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn stream_connection_failure_before_first_delta_retries() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
     let sse_body = format!(
         "{}{SSE_DONE}",
         sse_event(r#"{"choices":[{"delta":{"content":"recovered"}}]}"#)
     );
-    let request = tokio::spawn(async move {
-        for attempt in 0..2 {
-            let (mut stream, _) = timeout(FIXTURE_TIMEOUT, listener.accept())
-                .await
-                .expect("mock server accept deadline")
-                .unwrap();
-            let mut buffer = [0_u8; 1024];
-            loop {
-                let count = timeout(FIXTURE_TIMEOUT, stream.read(&mut buffer))
-                    .await
-                    .expect("mock server read deadline")
-                    .unwrap();
-                if count == 0
-                    || buffer
-                        .get(..count)
-                        .unwrap_or(&[])
-                        .windows(4)
-                        .any(|window| window == b"\r\n\r\n")
-                {
-                    break;
-                }
-            }
-            let response = if attempt == 0 {
-                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_owned()
-            } else {
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse_body}",
-                    sse_body.len()
-                )
-            };
-            timeout(FIXTURE_TIMEOUT, stream.write_all(response.as_bytes()))
-                .await
-                .expect("mock server write deadline")
-                .unwrap();
+    let (server, captured) = mock_endpoint(move |call| {
+        if call == 1 {
+            json_response(503, "{}")
+        } else {
+            sse_response(&sse_body)
         }
-    });
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    })
+    .await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
         .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
@@ -587,7 +516,7 @@ async fn stream_connection_failure_before_first_delta_retries() {
     let first = stream.next().await.unwrap().unwrap();
     assert_eq!(first.text, "recovered");
     assert!(stream.next().await.is_none());
-    join_fixture(request).await;
+    assert_eq!(captured.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -600,8 +529,8 @@ async fn stream_cumulative_size_bound_is_enforced_across_many_deltas() {
     ));
     let event_count = (256 * 1024 / one_event.len()) + 4;
     let body: String = std::iter::repeat_n(one_event, event_count).collect();
-    let (base_url, request) = mock_sse_response(body).await;
-    let provider = provider_for(base_url, Duration::from_secs(2));
+    let (server, _captured) = mock_sse(&body).await;
+    let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
         .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
         .await
@@ -622,7 +551,6 @@ async fn stream_cumulative_size_bound_is_enforced_across_many_deltas() {
         "expected the cumulative size bound to be enforced"
     );
     assert!(stream.next().await.is_none());
-    let _ = join_fixture(request).await;
 }
 
 #[test]
@@ -687,67 +615,81 @@ fn provider_for(base_url: String, timeout: Duration) -> OpenAiProvider {
     .unwrap()
 }
 
-async fn mock_response(
-    status: &str,
-    body: &str,
-    expected_secret: Option<&str>,
-) -> (String, tokio::task::JoinHandle<String>) {
-    let (base_url, request) = mock_response_repeated(status, body, expected_secret, 1).await;
-    (base_url, request)
+/// Each entry is one received request's headers (lowercase name) and body,
+/// captured in the order the mock server handled them.
+type Captured = Arc<Mutex<Vec<String>>>;
+
+/// Formats a mocked request's headers and body as one text blob, matching
+/// the shape the tests search substrings in.
+fn request_text(request: &HttpMockRequest) -> String {
+    let mut text: String = request
+        .headers_vec()
+        .iter()
+        .map(|(name, value)| format!("{}: {value}\n", name.to_ascii_lowercase()))
+        .collect();
+    text.push_str(&request.body_string());
+    text
 }
 
-/// Serves `connections` sequential requests with the same status/body,
-/// returning the last captured request. Used for retryable statuses, where
-/// the provider reconnects once per attempt.
-async fn mock_response_repeated(
-    status: &str,
-    body: &str,
-    expected_secret: Option<&str>,
-    connections: u32,
-) -> (String, tokio::task::JoinHandle<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
-    let status = status.to_owned();
+fn json_response(status: u16, body: &str) -> HttpMockResponse {
+    HttpMockResponse::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .body(body.to_owned())
+        .build()
+}
+
+fn sse_response(body: &str) -> HttpMockResponse {
+    HttpMockResponse::builder()
+        .status(200)
+        .header("content-type", "text/event-stream")
+        .body(body.to_owned())
+        .build()
+}
+
+/// Starts a mock server whose `POST /v1/chat/completions` handler calls
+/// `respond` with the 1-based request number, capturing each request's
+/// headers and body as text in call order.
+async fn mock_endpoint<F>(respond: F) -> (MockServer, Captured)
+where
+    F: Fn(u32) -> HttpMockResponse + Send + Sync + 'static,
+{
+    let server = MockServer::start_async().await;
+    let captured: Captured = Arc::new(Mutex::new(Vec::new()));
+    let capture = captured.clone();
+    let counter = AtomicU32::new(0);
+    server
+        .mock_async(|when, then| {
+            when.method(POST).path("/v1/chat/completions");
+            then.respond_with(move |request| {
+                capture.lock().unwrap().push(request_text(request));
+                let call = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                respond(call)
+            });
+        })
+        .await;
+    (server, captured)
+}
+
+/// Mocks a single fixed JSON response.
+async fn mock_json(status: u16, body: &str) -> (MockServer, Captured) {
     let body = body.to_owned();
-    let expected_secret = expected_secret.map(str::to_owned);
-    let request = tokio::spawn(async move {
-        let mut last_request = String::new();
-        for _ in 0..connections {
-            let (mut stream, _) = timeout(FIXTURE_TIMEOUT, listener.accept())
-                .await
-                .expect("mock server accept deadline")
-                .unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0_u8; 1024];
-            loop {
-                let count = timeout(FIXTURE_TIMEOUT, stream.read(&mut buffer))
-                    .await
-                    .expect("mock server read deadline")
-                    .unwrap();
-                request.extend_from_slice(
-                    buffer.get(..count).expect("read count fits request buffer"),
-                );
-                if request.windows(4).any(|window| window == b"\r\n\r\n") || count == 0 {
-                    break;
-                }
-            }
-            let request = String::from_utf8_lossy(&request).into_owned();
-            if let Some(secret) = &expected_secret {
-                assert!(request.contains(&format!("authorization: Bearer {secret}")));
-            }
-            let response = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            timeout(FIXTURE_TIMEOUT, stream.write_all(response.as_bytes()))
-                .await
-                .expect("mock server write deadline")
-                .unwrap();
-            last_request = request;
-        }
-        last_request
-    });
-    (base_url, request)
+    mock_endpoint(move |_| json_response(status, &body)).await
+}
+
+/// Mocks a single fixed SSE response.
+async fn mock_sse(body: &str) -> (MockServer, Captured) {
+    let body = body.to_owned();
+    mock_endpoint(move |_| sse_response(&body)).await
+}
+
+fn last_request(captured: &Captured) -> String {
+    captured
+        .lock()
+        .unwrap()
+        .last()
+        .cloned()
+        .expect("mock server received a request")
 }
 
 /// Formats one SSE event carrying a `data:` line, terminated by a blank line.
@@ -756,41 +698,6 @@ fn sse_event(json: &str) -> String {
 }
 
 const SSE_DONE: &str = "data: [DONE]\n\n";
-
-/// Serves one SSE response with the given pre-formatted body.
-async fn mock_sse_response(body: String) -> (String, JoinHandle<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
-    let request = tokio::spawn(async move {
-        let (mut stream, _) = timeout(FIXTURE_TIMEOUT, listener.accept())
-            .await
-            .expect("mock server accept deadline")
-            .unwrap();
-        let mut request = Vec::new();
-        let mut buffer = [0_u8; 1024];
-        loop {
-            let count = timeout(FIXTURE_TIMEOUT, stream.read(&mut buffer))
-                .await
-                .expect("mock server read deadline")
-                .unwrap();
-            request.extend_from_slice(buffer.get(..count).expect("read count fits request buffer"));
-            if request.windows(4).any(|window| window == b"\r\n\r\n") || count == 0 {
-                break;
-            }
-        }
-        let request = String::from_utf8_lossy(&request).into_owned();
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        timeout(FIXTURE_TIMEOUT, stream.write_all(response.as_bytes()))
-            .await
-            .expect("mock server write deadline")
-            .unwrap();
-        request
-    });
-    (base_url, request)
-}
 
 async fn join_fixture<T>(mut task: JoinHandle<T>) -> T {
     match timeout(FIXTURE_TIMEOUT, &mut task).await {

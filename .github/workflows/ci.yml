@@ -46,10 +46,10 @@ jobs:
         run: nix develop --command cargo check --workspace --all-targets
 
       - name: Test
-        run: nix develop --command cargo test --workspace --all-targets
+        run: nix develop --command cargo nextest run --workspace --all-targets
 
       - name: All-feature test
-        run: nix develop --command cargo test --workspace --all-features --all-targets
+        run: nix develop --command cargo nextest run --workspace --all-features --all-targets
 
       - name: Doctests
         run: nix develop --command cargo test --workspace --doc --all-features
