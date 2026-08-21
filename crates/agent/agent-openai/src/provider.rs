@@ -551,13 +551,13 @@ pub mod fuzz_support {
     pub fn parse_sse_bytes(bytes: &[u8]) {
         let mut buffer = bytes.to_vec();
         while let Some(event) = extract_event(&mut buffer) {
-            let _ = parse_event(&event);
+            let _result = parse_event(&event);
         }
     }
 
     /// Mirrors `attempt_once`'s non-streaming response decode.
     pub fn parse_response_bytes(bytes: &[u8]) {
-        let _: Result<ResponseBody, _> = json_base::serde_json::from_slice(bytes);
+        let _result: Result<ResponseBody, _> = json_base::serde_json::from_slice(bytes);
     }
 }
 

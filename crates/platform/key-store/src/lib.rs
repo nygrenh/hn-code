@@ -500,12 +500,13 @@ pub mod fuzz_support {
 
     /// Mirrors `load_identity`/`load_device_credential`'s record parse.
     pub fn parse_key_pair_record_bytes(bytes: &[u8]) {
-        let _ = parse_key_pair_record(bytes, IDENTITY_MAGIC, "identity has an invalid format");
+        let _result =
+            parse_key_pair_record(bytes, IDENTITY_MAGIC, "identity has an invalid format");
     }
 
     /// Mirrors `load_trusted_peers`'s record parse.
     pub fn parse_trusted_peers_bytes(bytes: &[u8]) {
-        let _ = parse_trusted_peers(bytes);
+        let _result = parse_trusted_peers(bytes);
     }
 
     /// The on-disk format version, for harnesses that want to craft

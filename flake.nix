@@ -74,7 +74,7 @@
           cargoVendor = pkgs.rustPlatform.fetchCargoVendor {
             name = "tau-cargo-vendor";
             src = ./.;
-            hash = "sha256-NSsO5g89cbB5wNOFe5wdK4J+qbIfTqbgrzC9+rNZvgo=";
+            hash = "sha256-17nkdk6X2SrKa8MfiIBFgM3RMnFyDciNBVbKfjjGUMU=";
           };
 
           cargoHome = pkgs.runCommand "tau-cargo-home" { } ''
@@ -365,6 +365,11 @@
 
           hk-nix.settings = {
             fail_fast = true;
+
+            # fuzz/ is a standalone nightly-only cargo-fuzz workspace (see
+            # Cargo.toml's `exclude`); hk's stable Nix-vendored toolchain
+            # cannot lint or format it.
+            exclude = [ "fuzz/**" ];
 
             hooks = {
               # Fix and re-stage only committed content; no pre-push hook, run

@@ -40,8 +40,8 @@ pub mod fuzz_support {
         if record.version != FORMAT_VERSION {
             return;
         }
-        let _ = Id::parse(&record.request_id);
-        let _ = parse_identity(&record.command_identity);
+        let _request_id = Id::parse(&record.request_id);
+        let _identity = parse_identity(&record.command_identity);
     }
 
     /// Mirrors `pending::mod::parse_identity`'s hex decode.
