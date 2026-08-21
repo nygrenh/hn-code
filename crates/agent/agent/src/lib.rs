@@ -20,8 +20,8 @@ pub use model::{
     ChatDelta, ChatRequest, ChatResponse, ChatRole, ChatTurn, ChatUsage, ModelProvider,
 };
 pub use tool::{
-    ApprovalPolicy, AutoApprove, ChatOutcome, Tool, ToolActivity, ToolCall, ToolDefinition,
-    ToolResult,
+    Approval, ApprovalPolicy, AutoApprove, ChatOutcome, Tool, ToolActivity, ToolCall, ToolCallId,
+    ToolDefinition, ToolResult,
 };
 
 mod model;

@@ -85,10 +85,58 @@ impl fmt::Debug for ToolDefinition {
     }
 }
 
+/// A validated correlation id for one [`ToolCall`] and its matching
+/// [`ToolResult`].
+#[derive(Clone, Eq, PartialEq, Hash)]
+pub struct ToolCallId(String);
+
+impl ToolCallId {
+    /// Creates a tool call id with validated bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidResponse`] when `id` is empty or exceeds
+    /// its byte bound.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for any UTF-8 string input.
+    pub fn try_new(id: impl Into<String>) -> Result<Self, Error> {
+        let id = id.into();
+        if id.is_empty() || id.len() > MAX_TOOL_CALL_ID_BYTES {
+            return Err(agent_err!(InvalidResponse, "tool call id is invalid"));
+        }
+        Ok(Self(id))
+    }
+
+    /// Borrows the validated id text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ToolCallId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, formatter)
+    }
+}
+
+impl fmt::Display for ToolCallId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, formatter)
+    }
+}
+
+impl From<ToolCallId> for String {
+    fn from(id: ToolCallId) -> Self {
+        id.0
+    }
+}
+
 /// A model-requested invocation of one tool.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ToolCall {
-    id: String,
+    id: ToolCallId,
     name: String,
     arguments: String,
 }
@@ -110,12 +158,9 @@ impl ToolCall {
         name: impl Into<String>,
         arguments: impl Into<String>,
     ) -> Result<Self, Error> {
-        let id = id.into();
+        let id = ToolCallId::try_new(id)?;
         let name = name.into();
         let arguments = arguments.into();
-        if id.is_empty() || id.len() > MAX_TOOL_CALL_ID_BYTES {
-            return Err(agent_err!(InvalidResponse, "tool call id is invalid"));
-        }
         if name.is_empty() || name.len() > MAX_TOOL_NAME_BYTES {
             return Err(agent_err!(InvalidResponse, "tool call name is invalid"));
         }
@@ -133,7 +178,7 @@ impl ToolCall {
     }
 
     /// Returns the provider-assigned call correlation id.
-    pub fn id(&self) -> &str {
+    pub fn id(&self) -> &ToolCallId {
         &self.id
     }
 
@@ -162,7 +207,7 @@ impl fmt::Debug for ToolCall {
 /// A caller-produced outcome of running one [`ToolCall`].
 #[derive(Clone, Eq, PartialEq)]
 pub struct ToolResult {
-    call_id: String,
+    call_id: ToolCallId,
     content: String,
 }
 
@@ -173,17 +218,18 @@ impl ToolResult {
     ///
     /// Returns [`ErrorKind::InvalidRequest`] when `call_id` is empty or
     /// exceeds its byte bound, or when `content` exceeds its byte bound.
-    /// Empty `content` is accepted (a tool that produced no output).
+    /// Empty `content` is accepted (a tool that produced no output). On the
+    /// oversized-content error, `content` is dropped; call
+    /// [`ToolResult::try_new_or_recover`] instead when the caller wants the
+    /// value back to truncate and retry.
     ///
     /// # Panics
     ///
     /// This constructor does not panic for any UTF-8 string input.
     pub fn try_new(call_id: impl Into<String>, content: impl Into<String>) -> Result<Self, Error> {
-        let call_id = call_id.into();
+        let call_id = ToolCallId::try_new(call_id)
+            .map_err(|_error| agent_err!(InvalidRequest, "tool result call id is invalid"))?;
         let content = content.into();
-        if call_id.is_empty() || call_id.len() > MAX_TOOL_CALL_ID_BYTES {
-            return Err(agent_err!(InvalidRequest, "tool result call id is invalid"));
-        }
         if content.len() > MAX_TOOL_RESULT_BYTES {
             return Err(agent_err!(
                 InvalidRequest,
@@ -193,8 +239,46 @@ impl ToolResult {
         Ok(Self { call_id, content })
     }
 
+    /// Creates a tool result, returning `content` back to the caller on
+    /// failure instead of dropping it.
+    ///
+    /// This is the same validation as [`ToolResult::try_new`]; use it when
+    /// the caller wants to truncate oversized content and retry rather than
+    /// losing it on the first failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns `(content, error)` with the same [`ErrorKind`]s as
+    /// [`ToolResult::try_new`].
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for any UTF-8 string input.
+    pub fn try_new_or_recover(
+        call_id: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Result<Self, (String, Error)> {
+        let call_id = match ToolCallId::try_new(call_id) {
+            Ok(call_id) => call_id,
+            Err(_error) => {
+                return Err((
+                    content.into(),
+                    agent_err!(InvalidRequest, "tool result call id is invalid"),
+                ));
+            }
+        };
+        let content = content.into();
+        if content.len() > MAX_TOOL_RESULT_BYTES {
+            return Err((
+                content,
+                agent_err!(InvalidRequest, "tool result content is too large"),
+            ));
+        }
+        Ok(Self { call_id, content })
+    }
+
     /// Returns the id of the [`ToolCall`] this result answers.
-    pub fn call_id(&self) -> &str {
+    pub fn call_id(&self) -> &ToolCallId {
         &self.call_id
     }
 
@@ -332,10 +416,17 @@ pub trait Tool: Send + Sync {
     fn invoke<'a>(&'a self, call: &'a ToolCall) -> base::BoxFuture<'a, Result<ToolResult, Error>>;
 }
 
+/// The outcome of evaluating an [`ApprovalPolicy`] against one tool call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Approval {
+    Approved,
+    Denied,
+}
+
 /// Approves or denies one model-requested tool call before it runs.
 pub trait ApprovalPolicy: Send + Sync {
     /// Reports whether `call` may run.
-    fn approve(&self, call: &ToolCall) -> bool;
+    fn approve(&self, call: &ToolCall) -> Approval;
 }
 
 /// An [`ApprovalPolicy`] that approves every call unconditionally.
@@ -347,7 +438,7 @@ pub trait ApprovalPolicy: Send + Sync {
 pub struct AutoApprove;
 
 impl ApprovalPolicy for AutoApprove {
-    fn approve(&self, _call: &ToolCall) -> bool {
-        true
+    fn approve(&self, _call: &ToolCall) -> Approval {
+        Approval::Approved
     }
 }

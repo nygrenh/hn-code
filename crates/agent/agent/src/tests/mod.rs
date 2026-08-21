@@ -120,6 +120,7 @@ fn model_port_types_and_trait_objects_are_send_sync() {
     assert_send_sync::<dyn ModelProvider>();
     assert_send_sync::<Arc<dyn ModelProvider>>();
     assert_send_sync::<ToolDefinition>();
+    assert_send_sync::<ToolCallId>();
     assert_send_sync::<ToolCall>();
     assert_send_sync::<ToolResult>();
     assert_send_sync::<ToolActivity>();
@@ -170,7 +171,7 @@ fn fake_provider_returns_success_and_source_bearing_semantic_failure() {
 #[test]
 fn tool_types_validate_bounds_and_pair_calls_with_results() {
     let call = ToolCall::try_new("call-1", "run_command", "{\"command\":\"ls\"}").unwrap();
-    assert_eq!(call.id(), "call-1");
+    assert_eq!(call.id().as_str(), "call-1");
     assert_eq!(call.name(), "run_command");
     assert_eq!(call.arguments(), "{\"command\":\"ls\"}");
 
@@ -178,7 +179,7 @@ fn tool_types_validate_bounds_and_pair_calls_with_results() {
     assert_eq!(empty_id.kind(), ErrorKind::InvalidResponse);
 
     let result = ToolResult::try_new("call-1", "output").unwrap();
-    assert_eq!(result.call_id(), "call-1");
+    assert_eq!(result.call_id().as_str(), "call-1");
     assert_eq!(result.content(), "output");
 
     let mismatched_id = ToolResult::try_new("", "output").unwrap_err();
@@ -232,7 +233,7 @@ fn chat_request_bounds_tools_and_tool_activity() {
 #[test]
 fn auto_approve_approves_every_call() {
     let call = ToolCall::try_new("call-1", "run_command", "{}").unwrap();
-    assert!(AutoApprove.approve(&call));
+    assert_eq!(AutoApprove.approve(&call), Approval::Approved);
 }
 
 #[test]
