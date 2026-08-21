@@ -531,6 +531,27 @@ fn parse_event(event_bytes: &[u8]) -> Result<EventOutcome, Error> {
     Ok(outcome)
 }
 
+/// Fuzz-only access to private SSE/response parsing, gated behind the
+/// `fuzzing` feature so it never ships in the production API.
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzz_support {
+    use super::{ResponseBody, extract_event, parse_event};
+
+    /// Mirrors the streaming loop's per-chunk framing and event parse.
+    pub fn parse_sse_bytes(bytes: &[u8]) {
+        let mut buffer = bytes.to_vec();
+        while let Some(event) = extract_event(&mut buffer) {
+            let _ = parse_event(&event);
+        }
+    }
+
+    /// Mirrors `attempt_once`'s non-streaming response decode.
+    pub fn parse_response_bytes(bytes: &[u8]) {
+        let _: Result<ResponseBody, _> = json_base::serde_json::from_slice(bytes);
+    }
+}
+
 const fn is_retryable(kind: ErrorKind) -> bool {
     matches!(
         kind,

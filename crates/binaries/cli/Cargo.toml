@@ -6,6 +6,13 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+# Fuzz-only; empty unless the `fuzzing` feature is enabled. See src/lib.rs.
+path = "src/lib.rs"
+
+[features]
+fuzzing = []
+
 [dependencies]
 error-base = { workspace = true }
 client-core = { workspace = true }

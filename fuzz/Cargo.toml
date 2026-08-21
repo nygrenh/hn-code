@@ -1,0 +1,93 @@
+[package]
+name = "tau-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+
+agent-openai = { path = "../crates/agent/agent-openai", package = "tau-agent-openai", features = [
+  "fuzzing",
+] }
+codec-json = { path = "../crates/protocol/codec-json", package = "tau-codec-json" }
+secure-channel = { path = "../crates/security/secure-channel", package = "tau-secure-channel" }
+key-store = { path = "../crates/platform/key-store", package = "tau-key-store", features = [
+  "fuzzing",
+] }
+worktree = { path = "../crates/workspace/worktree", package = "tau-worktree" }
+id-base = { path = "../crates/foundation/base/id-base", package = "tau-id-base" }
+cli = { path = "../crates/binaries/cli", package = "tau-cli", features = [
+  "fuzzing",
+] }
+
+[[bin]]
+name = "sse_parse"
+path = "fuzz_targets/sse_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "openai_response_parse"
+path = "fuzz_targets/openai_response_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_frame_decode"
+path = "fuzz_targets/codec_frame_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secure_channel_handshake"
+path = "fuzz_targets/secure_channel_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secure_channel_decrypt"
+path = "fuzz_targets/secure_channel_decrypt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keystore_record"
+path = "fuzz_targets/keystore_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "worktree_branch_name"
+path = "fuzz_targets/worktree_branch_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "id_parse"
+path = "fuzz_targets/id_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cli_pending_record"
+path = "fuzz_targets/cli_pending_record.rs"
+test = false
+doc = false
+bench = false
+
+# Standalone workspace: this crate deliberately stays out of the root
+# workspace (nightly-only, not part of the stable build in ../Cargo.toml).
+[workspace]
