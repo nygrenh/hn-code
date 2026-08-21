@@ -115,6 +115,29 @@ fn lifecycle_and_projection_are_event_backed() {
 }
 
 #[test]
+fn model_profile_selection_is_durable_session_state() {
+    let mut session = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        timestamp(1),
+    )
+    .unwrap();
+    assert_eq!(session.snapshot().model_profile(), None);
+    session
+        .select_model_profile(timestamp(2), "openrouter-main")
+        .unwrap();
+    assert_eq!(session.snapshot().model_profile(), Some("openrouter-main"));
+    let restored = Session::from_events(
+        session.id(),
+        session.project_id(),
+        session.created_at(),
+        session.events().to_vec(),
+    )
+    .unwrap();
+    assert_eq!(restored.snapshot().model_profile(), Some("openrouter-main"));
+}
+
+#[test]
 fn completed_session_rejects_new_messages() {
     let mut session = Session::new(
         SessionId::new().unwrap(),

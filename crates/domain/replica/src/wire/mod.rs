@@ -53,6 +53,9 @@ pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
         WireEventPayload::Checkpoint { label } => EventPayload::Checkpoint {
             label: label.clone(),
         },
+        WireEventPayload::ModelProfileSelected { profile } => EventPayload::ModelProfileSelected {
+            profile: profile.clone(),
+        },
         WireEventPayload::SessionCompleted => EventPayload::SessionCompleted,
         WireEventPayload::Unknown { event_type, data } => EventPayload::Unknown {
             event_type: event_type.clone(),
@@ -103,6 +106,9 @@ pub fn to_wire_event(event: &LogEvent) -> WireEvent {
         },
         EventPayload::Checkpoint { label } => WireEventPayload::Checkpoint {
             label: label.clone(),
+        },
+        EventPayload::ModelProfileSelected { profile } => WireEventPayload::ModelProfileSelected {
+            profile: profile.clone(),
         },
         EventPayload::SessionCompleted => WireEventPayload::SessionCompleted,
         EventPayload::Unknown { event_type, data } => WireEventPayload::Unknown {

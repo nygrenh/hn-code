@@ -493,6 +493,11 @@ fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
         protocol::WireEventPayload::Checkpoint { label } => EventPayload::Checkpoint {
             label: label.clone(),
         },
+        protocol::WireEventPayload::ModelProfileSelected { profile } => {
+            EventPayload::ModelProfileSelected {
+                profile: profile.clone(),
+            }
+        }
         protocol::WireEventPayload::SessionCompleted => EventPayload::SessionCompleted,
         protocol::WireEventPayload::Unknown { event_type, .. } => {
             return Err(sync_err!(
@@ -600,6 +605,11 @@ mod tests {
                 EventPayload::Checkpoint { label } => WireEventPayload::Checkpoint {
                     label: label.clone(),
                 },
+                EventPayload::ModelProfileSelected { profile } => {
+                    WireEventPayload::ModelProfileSelected {
+                        profile: profile.clone(),
+                    }
+                }
                 EventPayload::SessionCompleted => WireEventPayload::SessionCompleted,
                 EventPayload::Unknown { event_type, data } => WireEventPayload::Unknown {
                     event_type: event_type.clone(),

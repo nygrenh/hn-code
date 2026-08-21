@@ -6,6 +6,8 @@ const MAX_API_KEY_BYTES: usize = 4 * 1024;
 const MAX_MODEL_BYTES: usize = 256;
 const MAX_BASE_URL_BYTES: usize = 2 * 1024;
 const MAX_SYSTEM_PROMPT_BYTES: usize = 32 * 1024;
+const OPENAI_BASE_URL: &str = "https://api.openai.com";
+const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api";
 const MIN_TIMEOUT: Duration = Duration::from_millis(1);
 const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 const MIN_TEMPERATURE: f32 = 0.0;
@@ -57,6 +59,49 @@ impl OpenAiConfig {
         Self::try_new_with_base_url(api_key, model, None::<String>, timeout)
     }
 
+    /// Creates settings for OpenRouter's OpenAI-compatible API.
+    ///
+    /// This constructor fixes the endpoint to OpenRouter's API base while the
+    /// provider adds its required `/v1/chat/completions` path. Use this rather
+    /// than [`Self::try_new_with_base_url`] with OpenRouter's documented
+    /// `/api/v1` URL, which would otherwise duplicate the version path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidConfig`] for invalid or oversized values,
+    /// or for a timeout outside the finite one-millisecond to two-minute range.
+    /// No external I/O or background work occurs, and no partially validated
+    /// configuration is returned on error.
+    ///
+    /// # Panics
+    ///
+    /// This constructor does not panic for arbitrary string inputs or
+    /// durations.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tau_agent_openai::OpenAiConfig;
+    ///
+    /// # fn main() -> Result<(), tau_agent_openai::Error> {
+    /// let config = OpenAiConfig::try_new_openrouter(
+    ///     "sk-or-v1-test-key",
+    ///     "openai/gpt-4o-mini",
+    ///     Duration::from_secs(30),
+    /// )?;
+    /// assert_eq!(config.base_url(), "https://openrouter.ai/api");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn try_new_openrouter(
+        api_key: impl Into<String>,
+        model: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<Self, Error> {
+        Self::try_new_with_base_url(api_key, model, Some(OPENROUTER_BASE_URL), timeout)
+    }
+
     /// Creates settings for an OpenAI-compatible HTTP(S) endpoint.
     ///
     /// # Errors
@@ -98,10 +143,11 @@ impl OpenAiConfig {
         let model = model.into();
         let base_url = base_url
             .map(Into::into)
-            .unwrap_or_else(|| String::from("https://api.openai.com"));
+            .unwrap_or_else(|| String::from(OPENAI_BASE_URL));
         validate_api_key(&api_key)?;
         validate_nonempty_bounded(&model, MAX_MODEL_BYTES, "model")?;
         validate_base_url(&base_url)?;
+        validate_openrouter_base_url(&base_url)?;
         if timeout < MIN_TIMEOUT || timeout > MAX_TIMEOUT {
             return Err(agent_openai_err!(
                 InvalidConfig,
@@ -195,6 +241,13 @@ impl OpenAiConfig {
         &self.base_url
     }
 
+    pub(crate) fn chat_completions_url(&self) -> String {
+        format!(
+            "{}/v1/chat/completions",
+            self.base_url.trim_end_matches('/')
+        )
+    }
+
     /// Returns the request timeout.
     pub const fn timeout(&self) -> Duration {
         self.timeout
@@ -273,6 +326,19 @@ fn validate_base_url(value: &str) -> Result<(), Error> {
         || parsed.fragment().is_some()
     {
         return Err(agent_openai_err!(InvalidConfig, "base URL is invalid"));
+    }
+    Ok(())
+}
+
+fn validate_openrouter_base_url(value: &str) -> Result<(), Error> {
+    let parsed = reqwest::Url::parse(value)
+        .map_err(|error| agent_openai_err!(InvalidConfig, "base URL is invalid", error))?;
+    if parsed.host_str() == Some("openrouter.ai") && matches!(parsed.path(), "/api/v1" | "/api/v1/")
+    {
+        return Err(agent_openai_err!(
+            InvalidConfig,
+            "use the OpenRouter configuration constructor",
+        ));
     }
     Ok(())
 }

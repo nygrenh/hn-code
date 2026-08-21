@@ -539,6 +539,32 @@ where
         .await
     }
 
+    /// Selects a configured model profile and returns its durable event.
+    ///
+    /// Reusing a request identifier with the same command identity replays the
+    /// original selection; reusing it for another command is a conflict.
+    pub async fn select_model_profile_command(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+        occurred_at: Timestamp,
+        profile: impl Into<String>,
+    ) -> Result<CommandOutcome, Error> {
+        self.append_idempotent(
+            session_id,
+            IdempotencyKey::new(request_id, command_identity),
+            EventInput::new(
+                occurred_at,
+                EventPayload::ModelProfileSelected {
+                    profile: profile.into(),
+                },
+            )
+            .map_err(invalid_request)?,
+        )
+        .await
+    }
+
     /// Completes a session and returns the new projection.
     ///
     /// # Errors
@@ -1123,5 +1149,44 @@ mod tests {
         );
         assert!(!page.has_more());
         assert_eq!(page.persisted_last_sequence(), 3);
+    }
+
+    #[runtime_base::tokio::test]
+    async fn model_profile_selection_command_is_idempotent() {
+        let service = MasterService::new(MemoryRepository::default());
+        let session_id = SessionId::new().unwrap();
+        service
+            .start_session(
+                session_id,
+                ProjectId::new().unwrap(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .await
+            .unwrap();
+        let request_id = RequestId::new().unwrap();
+        let identity = CommandIdentity::from_bytes([1; 32]);
+        let first = service
+            .select_model_profile_command(
+                session_id,
+                request_id,
+                identity,
+                Timestamp::from_unix_timestamp(2).unwrap(),
+                "primary",
+            )
+            .await
+            .unwrap();
+        let replay = service
+            .select_model_profile_command(
+                session_id,
+                request_id,
+                identity,
+                Timestamp::from_unix_timestamp(3).unwrap(),
+                "primary",
+            )
+            .await
+            .unwrap();
+        assert!(!first.replayed());
+        assert!(replay.replayed());
+        assert_eq!(first.event(), replay.event());
     }
 }

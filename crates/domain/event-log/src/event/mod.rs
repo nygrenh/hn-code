@@ -9,6 +9,8 @@ use time_base::Timestamp;
 const CANONICAL_DOMAIN: &[u8] = b"tau:event-log:v1";
 const ASSISTANT_RESPONSE_KIND: &str = "assistant_response";
 const EXECUTION_RESULT_KIND: &str = "execution_result";
+const MODEL_PROFILE_SELECTED_KIND: &str = "model_profile_selected";
+const MAX_MODEL_PROFILE_ALIAS_BYTES: usize = 128;
 
 /// Terminal outcome of a supervised local execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -400,6 +402,10 @@ pub enum EventPayload {
     Checkpoint {
         label: String,
     },
+    /// Selects the server-configured model profile for subsequent turns.
+    ModelProfileSelected {
+        profile: String,
+    },
     SessionCompleted,
     /// An event introduced by a newer protocol version.
     ///
@@ -420,6 +426,7 @@ impl EventPayload {
             Self::AssistantResponse(_) => ASSISTANT_RESPONSE_KIND,
             Self::ExecutionResult(_) => EXECUTION_RESULT_KIND,
             Self::Checkpoint { .. } => "checkpoint",
+            Self::ModelProfileSelected { .. } => MODEL_PROFILE_SELECTED_KIND,
             Self::SessionCompleted => "session_completed",
             Self::Unknown { event_type, .. } => event_type,
         }
@@ -429,7 +436,9 @@ impl EventPayload {
     pub fn body(&self) -> &str {
         match self {
             Self::SessionStarted | Self::SessionCompleted => "",
-            Self::Message { content } | Self::Checkpoint { label: content } => content,
+            Self::Message { content }
+            | Self::Checkpoint { label: content }
+            | Self::ModelProfileSelected { profile: content } => content,
             Self::AssistantResponse(response) => response.body(),
             Self::ExecutionResult(result) => result.body(),
             Self::Unknown { data, .. } => data,
@@ -462,6 +471,14 @@ impl EventPayload {
                 "event body exceeds the supported size",
             ));
         }
+        if let Self::ModelProfileSelected { profile } = self
+            && !valid_model_profile_alias(profile)
+        {
+            return Err(event_log_err!(
+                InvalidPayload,
+                "model profile alias is invalid",
+            ));
+        }
         if matches!(self, Self::Unknown { .. })
             && matches!(
                 kind,
@@ -470,6 +487,7 @@ impl EventPayload {
                     | ASSISTANT_RESPONSE_KIND
                     | EXECUTION_RESULT_KIND
                     | "checkpoint"
+                    | MODEL_PROFILE_SELECTED_KIND
                     | "session_completed"
             )
         {
@@ -510,6 +528,13 @@ impl EventPayload {
                 Ok(Self::ExecutionResult(ExecutionResult::from_storage(body)?))
             }
             "checkpoint" => Ok(Self::Checkpoint { label: body }),
+            MODEL_PROFILE_SELECTED_KIND if !body.is_empty() => {
+                Ok(Self::ModelProfileSelected { profile: body })
+            }
+            MODEL_PROFILE_SELECTED_KIND => Err(event_log_err!(
+                InvalidPayload,
+                "model-profile-selected event must contain a profile",
+            )),
             "session_completed" if body.is_empty() => Ok(Self::SessionCompleted),
             "session_completed" => Err(event_log_err!(
                 InvalidPayload,
@@ -528,6 +553,14 @@ impl EventPayload {
         put_bytes(output, self.kind().as_bytes());
         put_bytes(output, self.body().as_bytes());
     }
+}
+
+fn valid_model_profile_alias(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_MODEL_PROFILE_ALIAS_BYTES
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+        })
 }
 
 /// A domain event with a validated intrinsic hash.

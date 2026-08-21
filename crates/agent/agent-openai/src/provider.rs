@@ -155,10 +155,7 @@ impl OpenAiProvider {
     }
 
     async fn attempt_once(&self, request: &ChatRequest) -> Result<ChatOutcome, Error> {
-        let url = format!(
-            "{}/v1/chat/completions",
-            self.config.base_url().trim_end_matches('/')
-        );
+        let url = self.config.chat_completions_url();
         let body = RequestBody::new(
             &self.config,
             build_messages(&self.config, request),
@@ -267,10 +264,7 @@ impl OpenAiProvider {
     }
 
     async fn attempt_stream_once(&self, request: &ChatRequest) -> Result<FirstOutcome, Error> {
-        let url = format!(
-            "{}/v1/chat/completions",
-            self.config.base_url().trim_end_matches('/')
-        );
+        let url = self.config.chat_completions_url();
         let body = RequestBody::new(
             &self.config,
             build_messages(&self.config, request),

@@ -570,6 +570,13 @@ fn config_rejects_invalid_values_and_redacts_secrets() {
         Duration::from_secs(1),
     )
     .unwrap_err();
+    OpenAiConfig::try_new_with_base_url(
+        "key",
+        "model",
+        Some("https://openrouter.ai/api/v1"),
+        Duration::from_secs(1),
+    )
+    .unwrap_err();
     OpenAiConfig::try_new("key", "x".repeat(257), Duration::from_secs(1)).unwrap_err();
     OpenAiConfig::try_new("key", "model", Duration::from_secs(1))
         .unwrap()
@@ -608,6 +615,26 @@ fn config_rejects_invalid_values_and_redacts_secrets() {
     let _provider: Arc<dyn ModelProvider> =
         model_provider(OpenAiConfig::try_new("key", "model", Duration::from_secs(1)).unwrap())
             .unwrap();
+}
+
+#[test]
+fn openrouter_configuration_uses_the_canonical_completion_endpoint_and_redacts_secrets() {
+    let config = OpenAiConfig::try_new_openrouter(
+        "sk-or-v1-super-secret",
+        "openai/gpt-4o-mini",
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    assert_eq!(config.base_url(), "https://openrouter.ai/api");
+    assert_eq!(
+        config.chat_completions_url(),
+        "https://openrouter.ai/api/v1/chat/completions"
+    );
+
+    let debug = format!("{config:?}");
+    assert!(debug.contains("openai/gpt-4o-mini"));
+    assert!(debug.contains("https://openrouter.ai/api"));
+    assert!(!debug.contains("sk-or-v1-super-secret"));
 }
 
 fn provider_for(base_url: String, timeout: Duration) -> OpenAiProvider {
