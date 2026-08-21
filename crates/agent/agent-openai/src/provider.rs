@@ -312,7 +312,7 @@ fn build_messages<'a>(config: &'a OpenAiConfig, request: &'a ChatRequest) -> Vec
                 .calls()
                 .iter()
                 .map(|call| WireToolCallOut {
-                    id: call.id(),
+                    id: call.id().as_str(),
                     kind: "function",
                     function: WireFunctionCall {
                         name: call.name(),
@@ -334,7 +334,7 @@ fn build_messages<'a>(config: &'a OpenAiConfig, request: &'a ChatRequest) -> Vec
                 role: "tool",
                 content: Some(result.content()),
                 tool_calls: Vec::new(),
-                tool_call_id: Some(call.id()),
+                tool_call_id: Some(call.id().as_str()),
             });
         }
     }

@@ -195,7 +195,7 @@ impl fmt::Debug for ChatRequest {
 }
 
 /// Token accounting reported by a model provider for one completion.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ChatUsage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,

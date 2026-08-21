@@ -2204,17 +2204,23 @@ where
         session_id: id_base::Id,
         call: &agent::ToolCall,
     ) -> Result<agent::ToolResult, Error> {
-        if !agent::ApprovalPolicy::approve(&agent::AutoApprove, call) {
-            return agent::ToolResult::try_new(call.id(), "tool call was not approved")
+        if agent::ApprovalPolicy::approve(&agent::AutoApprove, call) == agent::Approval::Denied {
+            return agent::ToolResult::try_new(call.id().clone(), "tool call was not approved")
                 .map_err(|error| master_err!(Model, "tool denial result is invalid", error,));
         }
         let Some(execution) = self.execution.as_ref() else {
-            return agent::ToolResult::try_new(call.id(), "local execution is not configured")
-                .map_err(|error| master_err!(Model, "tool result is invalid", error,));
+            return agent::ToolResult::try_new(
+                call.id().clone(),
+                "local execution is not configured",
+            )
+            .map_err(|error| master_err!(Model, "tool result is invalid", error,));
         };
         if call.name() != "run_command" {
-            return agent::ToolResult::try_new(call.id(), format!("unknown tool: {}", call.name()))
-                .map_err(|error| master_err!(Model, "tool result is invalid", error,));
+            return agent::ToolResult::try_new(
+                call.id().clone(),
+                format!("unknown tool: {}", call.name()),
+            )
+            .map_err(|error| master_err!(Model, "tool result is invalid", error,));
         }
         info!(
             session = %session_id,
@@ -2648,7 +2654,7 @@ impl agent::Tool for RunCommandTool {
                 Ok(text) => text,
                 Err(error) => format!("tool execution failed: {}", error.message()),
             };
-            agent::ToolResult::try_new(call.id(), truncate_tool_text(text))
+            agent::ToolResult::try_new(call.id().clone(), truncate_tool_text(text))
         })
     }
 }
@@ -5787,7 +5793,7 @@ mod tests {
             .first()
             .expect("second round carries the resolved tool activity");
         let result = activity.results().first().expect("one tool result");
-        assert_eq!(result.call_id(), "call-1");
+        assert_eq!(result.call_id().as_str(), "call-1");
         assert!(result.content().contains("tau-tool-output"));
         drop(calls);
 

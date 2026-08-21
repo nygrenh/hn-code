@@ -201,7 +201,7 @@ async fn tools_are_sent_and_tool_calls_are_parsed_from_the_response() {
     };
     assert_eq!(calls.len(), 1);
     let call = calls.first().expect("one tool call");
-    assert_eq!(call.id(), "call-1");
+    assert_eq!(call.id().as_str(), "call-1");
     assert_eq!(call.name(), "run_command");
     assert_eq!(call.arguments(), r#"{"command":"ls"}"#);
 
