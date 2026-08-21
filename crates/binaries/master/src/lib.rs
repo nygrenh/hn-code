@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     env::VarError,
     error::Error as StdError,
     fmt,
@@ -29,8 +29,8 @@ use key_store::{FileKeyStore, KeyStore, OsKeyStore};
 use master_services::MasterService;
 use observe_base::tracing::{debug, error, info, warn};
 use protocol::{
-    Command, CommandEventResponse, Cursor, ExecutionResponse, Frame, Message, PairingResponse,
-    ResumeRequest, SyncResponse, WireError, WireErrorCode,
+    Command, CommandEventResponse, Cursor, ExecutionResponse, Frame, Message, ModelProfile,
+    ModelProviderKind, PairingResponse, ResumeRequest, SyncResponse, WireError, WireErrorCode,
 };
 use replica::to_wire_event;
 use secure_channel::{
@@ -238,12 +238,176 @@ pub async fn open_master(
     Ok(MasterService::new(repository))
 }
 
+#[derive(Clone, Debug, serde::Deserialize)]
+struct ModelConfigFile {
+    default_profile: String,
+    profiles: BTreeMap<String, ModelConfigProfile>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct ModelConfigProfile {
+    provider: ConfiguredProviderKind,
+    model: String,
+    api_key_env: String,
+    base_url: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum ConfiguredProviderKind {
+    OpenAiCompatible,
+    OpenRouter,
+}
+
+impl ConfiguredProviderKind {
+    const fn wire_kind(self) -> ModelProviderKind {
+        match self {
+            Self::OpenAiCompatible => ModelProviderKind::OpenAiCompatible,
+            Self::OpenRouter => ModelProviderKind::OpenRouter,
+        }
+    }
+}
+
+struct ConfiguredModelProfile {
+    provider: ModelProviderKind,
+    model: String,
+    model_provider: Arc<dyn ModelProvider>,
+}
+
+struct ModelProfileRegistry {
+    default_profile: String,
+    profiles: BTreeMap<String, ConfiguredModelProfile>,
+}
+
+impl ModelProfileRegistry {
+    fn provider(&self, alias: &str) -> Option<&Arc<dyn ModelProvider>> {
+        self.profiles
+            .get(alias)
+            .map(|profile| &profile.model_provider)
+    }
+
+    fn contains(&self, alias: &str) -> bool {
+        self.profiles.contains_key(alias)
+    }
+
+    fn default_provider(&self) -> Result<Arc<dyn ModelProvider>, Error> {
+        self.provider(&self.default_profile)
+            .cloned()
+            .ok_or_else(|| master_err!(Startup, "configured default model profile is unavailable"))
+    }
+
+    fn wire_profiles(&self, active: Option<&str>) -> Vec<ModelProfile> {
+        self.profiles
+            .iter()
+            .map(|(alias, profile)| ModelProfile {
+                alias: alias.clone(),
+                provider: profile.provider,
+                model: profile.model.clone(),
+                active: active == Some(alias.as_str()),
+            })
+            .collect()
+    }
+
+    fn implicit(provider: Arc<dyn ModelProvider>) -> Self {
+        Self {
+            default_profile: "default".to_owned(),
+            profiles: BTreeMap::from([(
+                "default".to_owned(),
+                ConfiguredModelProfile {
+                    provider: ModelProviderKind::OpenAiCompatible,
+                    model: "configured".to_owned(),
+                    model_provider: provider,
+                },
+            )]),
+        }
+    }
+}
+
+fn model_profile_registry_from_env() -> Result<ModelProfileRegistry, Error> {
+    match optional_environment_value("TAU_MODEL_CONFIG")? {
+        Some(path) => model_profile_registry_from_file(PathBuf::from(path)),
+        None => {
+            let provider = openai_provider_from_env()?;
+            Ok(ModelProfileRegistry::implicit(provider))
+        }
+    }
+}
+
+fn model_profile_registry_from_file(path: PathBuf) -> Result<ModelProfileRegistry, Error> {
+    let content = std::fs::read_to_string(&path).map_err(|error| {
+        master_err!(Startup, "failed to read model profile configuration", error,)
+    })?;
+    let file: ModelConfigFile = toml::from_str(&content)
+        .map_err(|error| master_err!(Startup, "model profile configuration is invalid", error,))?;
+    if file.default_profile.is_empty() || !file.profiles.contains_key(&file.default_profile) {
+        return Err(master_err!(
+            Startup,
+            "model profile default is not configured"
+        ));
+    }
+    let mut profiles = BTreeMap::new();
+    for (alias, profile) in file.profiles {
+        validate_profile_alias(&alias)?;
+        let api_key = optional_environment_value(&profile.api_key_env)?.ok_or_else(|| {
+            master_err!(Startup, "configured model profile API key is unavailable")
+        })?;
+        let config = openai_config(
+            profile.provider,
+            api_key,
+            profile.model.clone(),
+            profile.base_url,
+        )?;
+        let provider = model_provider(config)
+            .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))?;
+        let old = profiles.insert(
+            alias,
+            ConfiguredModelProfile {
+                provider: profile.provider.wire_kind(),
+                model: profile.model,
+                model_provider: provider,
+            },
+        );
+        debug_assert!(old.is_none(), "BTreeMap profile aliases are unique");
+    }
+    Ok(ModelProfileRegistry {
+        default_profile: file.default_profile,
+        profiles,
+    })
+}
+
+fn validate_profile_alias(alias: &str) -> Result<(), Error> {
+    if alias.is_empty()
+        || alias.len() > 128
+        || !alias
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(master_err!(Startup, "model profile alias is invalid"));
+    }
+    Ok(())
+}
+
 fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
     let api_key = std::env::var("TAU_OPENAI_API_KEY")
         .map_err(|error| master_err!(Startup, "TAU_OPENAI_API_KEY is required", error,))?;
     let model = std::env::var("TAU_OPENAI_MODEL")
         .map_err(|error| master_err!(Startup, "TAU_OPENAI_MODEL is required", error,))?;
     let base_url = std::env::var("TAU_OPENAI_BASE_URL").ok();
+    model_provider(openai_config(
+        ConfiguredProviderKind::OpenAiCompatible,
+        api_key,
+        model,
+        base_url,
+    )?)
+    .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))
+}
+
+fn openai_config(
+    provider: ConfiguredProviderKind,
+    api_key: String,
+    model: String,
+    base_url: Option<String>,
+) -> Result<OpenAiConfig, Error> {
     let timeout = std::env::var("TAU_OPENAI_TIMEOUT_MS")
         .ok()
         .map(|value| {
@@ -254,8 +418,21 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
         })
         .transpose()?
         .unwrap_or(DEFAULT_MODEL_TIMEOUT);
-    let mut config = OpenAiConfig::try_new_with_base_url(api_key, model, base_url, timeout)
-        .map_err(|error| master_err!(Startup, "invalid OpenAI configuration", error,))?;
+    if matches!(provider, ConfiguredProviderKind::OpenRouter) && base_url.is_some() {
+        return Err(master_err!(
+            Startup,
+            "OpenRouter model profiles must not set base_url"
+        ));
+    }
+    let mut config = match provider {
+        ConfiguredProviderKind::OpenAiCompatible => {
+            OpenAiConfig::try_new_with_base_url(api_key, model, base_url, timeout)
+        }
+        ConfiguredProviderKind::OpenRouter => {
+            OpenAiConfig::try_new_openrouter(api_key, model, timeout)
+        }
+    }
+    .map_err(|error| master_err!(Startup, "invalid OpenAI configuration", error,))?;
     if let Some(max_tokens) = std::env::var("TAU_OPENAI_MAX_TOKENS").ok().map(|value| {
         value
             .parse::<u32>()
@@ -279,8 +456,7 @@ fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
             .with_system_prompt(system_prompt)
             .map_err(|error| master_err!(Startup, "invalid OpenAI configuration", error,))?;
     }
-    model_provider(config)
-        .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))
+    Ok(config)
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -420,7 +596,8 @@ where
 {
     let key_store = production_key_store()?;
     let service = open_master(database_url).await?;
-    let provider = openai_provider_from_env()?;
+    let model_profiles = model_profile_registry_from_env()?;
+    let provider = model_profiles.default_provider()?;
     let pairing = std::env::var("TAU_PAIRING_CODE")
         .ok()
         .map(|code| PairingCode::new(code, Duration::from_secs(10 * 60)))
@@ -449,6 +626,7 @@ where
             return Err(error);
         }
     };
+    let endpoint = endpoint.with_model_profiles(model_profiles)?;
     let endpoint = configure_local_execution_from_env(endpoint)?;
     let server = ServerTransport::bind(address)
         .await
@@ -549,6 +727,7 @@ async fn wait_for_shutdown_signal() -> Result<(), Error> {
 pub struct MasterEndpoint<R> {
     service: MasterService<R>,
     provider: Arc<dyn ModelProvider>,
+    model_profiles: Arc<ModelProfileRegistry>,
     codec: JsonCodec,
     security: Arc<SecurityState>,
     config: MasterConfig,
@@ -594,6 +773,7 @@ impl<R> Clone for MasterEndpoint<R> {
         Self {
             service: self.service.clone(),
             provider: Arc::clone(&self.provider),
+            model_profiles: Arc::clone(&self.model_profiles),
             codec: self.codec,
             security: Arc::clone(&self.security),
             config: self.config,
@@ -792,6 +972,7 @@ impl<R> MasterEndpoint<R> {
     ) -> Self {
         Self {
             service,
+            model_profiles: Arc::new(ModelProfileRegistry::implicit(Arc::clone(&provider))),
             provider,
             codec: JsonCodec::default(),
             security: Arc::new(security),
@@ -829,6 +1010,12 @@ impl<R> MasterEndpoint<R> {
     pub fn with_config(mut self, config: MasterConfig) -> Self {
         self.config = config;
         self
+    }
+
+    fn with_model_profiles(mut self, profiles: ModelProfileRegistry) -> Result<Self, Error> {
+        self.provider = profiles.default_provider()?;
+        self.model_profiles = Arc::new(profiles);
+        Ok(self)
     }
 
     /// Returns the limits used by newly accepted connections.
@@ -1082,6 +1269,11 @@ enum AppendMessageMode<'a> {
         connection: &'a mut ServerConnection,
         channel: &'a mut SecureChannel,
     },
+}
+
+struct StreamingTarget<'a> {
+    connection: &'a mut ServerConnection,
+    channel: &'a mut SecureChannel,
 }
 
 impl<R> MasterEndpoint<R>
@@ -1550,6 +1742,7 @@ where
             | Message::ExecutionResponse(_)
             | Message::Sync(_)
             | Message::SessionList(_)
+            | Message::ModelProfileList(_)
             | Message::Error { .. } => {
                 Err(master_err!(Protocol, "message is not a client request"))
             }
@@ -1640,6 +1833,66 @@ where
                         has_more: page.has_more(),
                     },
                 )))
+            }
+            Command::ListModelProfiles {
+                request_id,
+                session_id,
+            } => {
+                self.security.require_trusted(peer)?;
+                let snapshot = self
+                    .service
+                    .session(SessionId::from_uuid(session_id))
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not load the session", error,)
+                    })?;
+                let active = snapshot
+                    .model_profile()
+                    .unwrap_or(self.model_profiles.default_profile.as_str());
+                Ok(Frame::new(Message::ModelProfileList(
+                    protocol::ModelProfileListResponse {
+                        request_id,
+                        session_id,
+                        profiles: self.model_profiles.wire_profiles(Some(active)),
+                    },
+                )))
+            }
+            Command::SelectModelProfile {
+                request_id,
+                session_id,
+                profile,
+            } => {
+                self.security.require_trusted(peer)?;
+                if !self.model_profiles.contains(&profile) {
+                    return Err(master_err!(
+                        Unavailable,
+                        "selected model profile is not configured"
+                    ));
+                }
+                let _chat_command = self.chat_commands.lock().await;
+                let outcome = self
+                    .service
+                    .select_model_profile_command(
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
+                        Command::SelectModelProfile {
+                            request_id,
+                            session_id,
+                            profile: profile.clone(),
+                        }
+                        .identity(),
+                        Timestamp::now_utc(),
+                        profile,
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not select a model profile", error,)
+                    })?;
+                Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
+                    request_id,
+                    session_id,
+                    event: to_wire_event(outcome.event()),
+                })))
             }
             Command::AppendMessage {
                 request_id,
@@ -1977,6 +2230,18 @@ where
         // remains the cross-restart authority; this lock prevents live
         // duplicate callers from invoking the provider concurrently.
         let _chat_command = self.chat_commands.lock().await;
+        let snapshot = self
+            .service
+            .session(SessionId::from_uuid(session_id))
+            .await
+            .map_err(|error| master_err!(Service, "master could not load the session", error,))?;
+        let profile = snapshot
+            .model_profile()
+            .unwrap_or(self.model_profiles.default_profile.as_str());
+        let provider = self
+            .model_profiles
+            .provider(profile)
+            .ok_or_else(|| master_err!(Unavailable, "selected model profile is not configured"))?;
         let outcome = self
             .service
             .append_message_command(
@@ -2063,7 +2328,12 @@ where
             let (content, usage) = match mode {
                 AppendMessageMode::NonStreaming => ::tokio::time::timeout(
                     self.config.model_timeout(),
-                    self.complete_with_tools(semantic_request_id, session_id, request),
+                    self.complete_with_tools(
+                        provider.as_ref(),
+                        semantic_request_id,
+                        session_id,
+                        request,
+                    ),
                 )
                 .await
                 .map_err(|error| {
@@ -2081,12 +2351,15 @@ where
                 } => ::tokio::time::timeout(
                     self.config.model_timeout(),
                     self.generate_assistant_response(
+                        provider.as_ref(),
                         semantic_request_id,
                         request_id,
                         session_id,
                         request,
-                        connection,
-                        channel,
+                        StreamingTarget {
+                            connection,
+                            channel,
+                        },
                     ),
                 )
                 .await
@@ -2159,25 +2432,22 @@ where
     /// effects (if any) are real and are not part of Tau's durable state.
     async fn complete_with_tools(
         &self,
+        provider: &dyn ModelProvider,
         semantic_request_id: RequestId,
         session_id: id_base::Id,
         mut request: ChatRequest,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
         let mut usage = None;
         for _round in 0..MAX_TOOL_ROUNDS {
-            let outcome = self
-                .provider
-                .complete(request.clone())
-                .await
-                .map_err(|error| {
-                    warn!(
-                        request_id = %semantic_request_id,
-                        session_id = %session_id,
-                        error = %error.message(),
-                        "model provider failed"
-                    );
-                    master_err!(Model, "model provider failed", error,)
-                })?;
+            let outcome = provider.complete(request.clone()).await.map_err(|error| {
+                warn!(
+                    request_id = %semantic_request_id,
+                    session_id = %session_id,
+                    error = %error.message(),
+                    "model provider failed"
+                );
+                master_err!(Model, "model provider failed", error,)
+            })?;
             match outcome {
                 agent::ChatOutcome::Message(response) => {
                     usage = response.usage().or(usage);
@@ -2244,12 +2514,12 @@ where
     /// the provider does internally.
     async fn generate_assistant_response(
         &self,
+        provider: &dyn ModelProvider,
         semantic_request_id: RequestId,
         request_id: id_base::Id,
         session_id: id_base::Id,
         request: ChatRequest,
-        connection: &mut ServerConnection,
-        channel: &mut SecureChannel,
+        target: StreamingTarget<'_>,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
         // A tool-enabled turn always resolves through the non-streaming
         // tool loop: token streaming has no representation for a model's
@@ -2259,23 +2529,23 @@ where
         // `Message::ChatResponseChunk` frames for that turn.
         if !request.tools().is_empty() {
             return self
-                .complete_with_tools(semantic_request_id, session_id, request)
+                .complete_with_tools(provider, semantic_request_id, session_id, request)
                 .await;
         }
-        match self.provider.stream(request.clone()).await {
+        match provider.stream(request.clone()).await {
             Ok(stream) => {
                 self.stream_assistant_response(
                     semantic_request_id,
                     request_id,
                     session_id,
                     stream,
-                    connection,
-                    channel,
+                    target.connection,
+                    target.channel,
                 )
                 .await
             }
             Err(error) if error.kind() == agent::ErrorKind::Unavailable => {
-                self.complete_with_tools(semantic_request_id, session_id, request)
+                self.complete_with_tools(provider, semantic_request_id, session_id, request)
                     .await
             }
             Err(error) => {
@@ -2806,6 +3076,8 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
             Command::Pair { request_id, .. }
             | Command::CreateSession { request_id }
             | Command::ListSessions { request_id, .. }
+            | Command::ListModelProfiles { request_id, .. }
+            | Command::SelectModelProfile { request_id, .. }
             | Command::AppendMessage { request_id, .. }
             | Command::CreateCheckpoint { request_id, .. }
             | Command::CompleteSession { request_id, .. }
@@ -3485,6 +3757,45 @@ mod tests {
     use transport_client::{ClientTransport, ErrorKind as TransportErrorKind};
 
     const FIXTURE_TIMEOUT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn configured_openrouter_uses_the_canonical_endpoint() {
+        let config = openai_config(
+            ConfiguredProviderKind::OpenRouter,
+            "test-key".to_owned(),
+            "openai/gpt-4o-mini".to_owned(),
+            None,
+        )
+        .expect("OpenRouter test configuration should be valid");
+        assert_eq!(config.base_url(), "https://openrouter.ai/api");
+    }
+
+    #[test]
+    fn model_profile_aliases_reject_untrusted_wire_input() {
+        validate_profile_alias("openrouter-main").expect("safe profile alias should be accepted");
+        assert!(validate_profile_alias("../../secret").is_err());
+        assert!(validate_profile_alias("").is_err());
+    }
+
+    #[test]
+    fn implicit_profile_is_the_legacy_default() {
+        let provider = model_provider(
+            OpenAiConfig::try_new("test-key", "gpt-4o-mini", Duration::from_secs(30))
+                .expect("test configuration should be valid"),
+        )
+        .expect("test provider should initialize");
+        let registry = ModelProfileRegistry::implicit(provider);
+        assert_eq!(registry.default_profile, "default");
+        assert!(registry.provider("default").is_some());
+        assert_eq!(
+            registry
+                .wire_profiles(Some("default"))
+                .first()
+                .expect("implicit registry should contain its default profile")
+                .alias,
+            "default"
+        );
+    }
 
     fn credential_settings(
         backend: Option<&str>,

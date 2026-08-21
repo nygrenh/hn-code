@@ -3,7 +3,14 @@
 //! The backend reads these process-local settings; it never forwards them to
 //! clients or includes them in protocol errors:
 //!
-//! - `TAU_OPENAI_API_KEY` and `TAU_OPENAI_MODEL` are required.
+//! - Without `TAU_MODEL_CONFIG`, `TAU_OPENAI_API_KEY` and `TAU_OPENAI_MODEL`
+//!   define the legacy implicit `default` profile.
+//! - `TAU_MODEL_CONFIG`, when set, names a TOML registry with a
+//!   `default_profile` and `[profiles.<alias>]` tables. Each table sets
+//!   `provider = "openai-compatible"|"openrouter"`, `model`, and
+//!   `api_key_env`; OpenAI-compatible entries may also set `base_url`.
+//!   Credentials remain in their named environment variables and are never
+//!   exposed to clients. An absent durable selection uses `default_profile`.
 //! - `TAU_OPENAI_BASE_URL` is optional and defaults to the official OpenAI
 //!   endpoint.
 //! - `TAU_OPENAI_TIMEOUT_MS` is optional, defaults to 30,000 milliseconds,
