@@ -1,6 +1,6 @@
 //! Versioned wire DTOs shared by Tau protocol codecs.
 //!
-//! The current wire contract is JSON-defined at protocol version 4. The
+//! The current wire contract is JSON-defined at protocol version 5. The
 //! explicit JSON codec is the authoritative boundary for size and semantic
 //! validation. Direct Serde use is supported as an adapter and reports the
 //! format's own diagnostics; callers should use the codec for untrusted
@@ -18,7 +18,10 @@ use json_base::serde_json;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
+
+/// Maximum UTF-8 byte length for an administrator-defined model profile alias.
+pub const MAX_MODEL_PROFILE_ALIAS_BYTES: usize = 128;
 
 pub const MAX_EXECUTE_ARGUMENTS: usize = 128;
 pub const MAX_EXECUTE_ENVIRONMENT: usize = 64;
@@ -144,6 +147,25 @@ pub struct WireTimestamp {
     pub nanoseconds: u32,
 }
 
+/// Safe provider classification exposed for configured model profiles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", rename_all = "snake_case")]
+pub enum ModelProviderKind {
+    OpenAiCompatible,
+    OpenRouter,
+}
+
+/// Safe metadata for a configured profile. Credentials and endpoints are never
+/// represented on the wire.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct ModelProfile {
+    pub alias: String,
+    pub provider: ModelProviderKind,
+    pub model: String,
+    pub active: bool,
+}
+
 impl WireTimestamp {
     /// Converts a domain timestamp to its wire representation.
     ///
@@ -209,6 +231,9 @@ pub enum WireEventPayload {
     Checkpoint {
         label: String,
     },
+    ModelProfileSelected {
+        profile: String,
+    },
     SessionCompleted,
     Unknown {
         event_type: String,
@@ -239,6 +264,9 @@ enum KnownWireEventPayload {
     },
     Checkpoint {
         label: String,
+    },
+    ModelProfileSelected {
+        profile: String,
     },
     SessionCompleted,
 }
@@ -284,6 +312,10 @@ impl Serialize for WireEventPayload {
                 label: label.clone(),
             }
             .serialize(serializer),
+            Self::ModelProfileSelected { profile } => KnownWireEventPayload::ModelProfileSelected {
+                profile: profile.clone(),
+            }
+            .serialize(serializer),
             Self::SessionCompleted => KnownWireEventPayload::SessionCompleted.serialize(serializer),
             Self::Unknown { event_type, data } => {
                 use serde::ser::SerializeStruct;
@@ -316,8 +348,13 @@ impl<'de> Deserialize<'de> for WireEventPayload {
         let event_type = payload.event_type;
 
         match event_type.as_str() {
-            "SessionStarted" | "Message" | "AssistantResponse" | "ExecutionResult"
-            | "Checkpoint" | "SessionCompleted" => {
+            "SessionStarted"
+            | "Message"
+            | "AssistantResponse"
+            | "ExecutionResult"
+            | "Checkpoint"
+            | "ModelProfileSelected"
+            | "SessionCompleted" => {
                 let data = payload.data;
                 match event_type.as_str() {
                     "SessionStarted" => {
@@ -365,6 +402,13 @@ impl<'de> Deserialize<'de> for WireEventPayload {
                             serde::de::Error::custom,
                         )?,
                     }),
+                    "ModelProfileSelected" => Ok(Self::ModelProfileSelected {
+                        profile: decode_payload_string(
+                            data.map(|data| data.get().to_owned()),
+                            "ModelProfileSelected",
+                            serde::de::Error::custom,
+                        )?,
+                    }),
                     "SessionCompleted" => {
                         reject_unit_payload(data, "SessionCompleted", serde::de::Error::custom)?;
                         Ok(Self::SessionCompleted)
@@ -409,6 +453,9 @@ fn decode_payload_string<E>(
         "Checkpoint" => serde_json::from_str::<CheckpointPayload>(&data)
             .map(|payload| payload.label)
             .map_err(|decode_error| error(decode_error.to_string())),
+        "ModelProfileSelected" => serde_json::from_str::<ModelProfileSelectedPayload>(&data)
+            .map(|payload| payload.profile)
+            .map_err(|decode_error| error(decode_error.to_string())),
         _ => Err(error(format!(
             "unsupported string event payload: {event_type}"
         ))),
@@ -425,6 +472,12 @@ struct MessagePayload {
 #[serde(crate = "serde")]
 struct CheckpointPayload {
     label: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(crate = "serde")]
+struct ModelProfileSelectedPayload {
+    profile: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -462,6 +515,15 @@ pub enum Command {
         /// [`Id::nil`] to start from the oldest session.
         after: Id,
         page_sessions: u32,
+    },
+    ListModelProfiles {
+        request_id: Id,
+        session_id: Id,
+    },
+    SelectModelProfile {
+        request_id: Id,
+        session_id: Id,
+        profile: String,
     },
     AppendMessage {
         request_id: Id,
@@ -512,6 +574,19 @@ impl Command {
                 put_identity_tag(&mut bytes, b"list-sessions");
                 put_identity_id(&mut bytes, *after);
                 bytes.extend_from_slice(&page_sessions.to_le_bytes());
+            }
+            Self::ListModelProfiles { session_id, .. } => {
+                put_identity_tag(&mut bytes, b"list-model-profiles");
+                put_identity_id(&mut bytes, *session_id);
+            }
+            Self::SelectModelProfile {
+                session_id,
+                profile,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"select-model-profile");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, profile);
             }
             Self::AppendMessage {
                 session_id,
@@ -845,6 +920,48 @@ mod wire_validation_tests {
     }
 
     #[test]
+    fn model_profile_frames_validate_safe_metadata_and_selection_identity() {
+        let request_id = Id::new_v4().unwrap();
+        let session_id = Id::new_v4().unwrap();
+        let command = Command::SelectModelProfile {
+            request_id,
+            session_id,
+            profile: "openrouter-main".into(),
+        };
+        Frame::new(Message::Command(command.clone()))
+            .validate()
+            .unwrap();
+        let retry = Command::SelectModelProfile {
+            request_id: Id::new_v4().unwrap(),
+            session_id,
+            profile: "openrouter-main".into(),
+        };
+        assert_eq!(command.identity(), retry.identity());
+        let list = ModelProfileListResponse {
+            request_id,
+            session_id,
+            profiles: vec![ModelProfile {
+                alias: "openrouter-main".into(),
+                provider: ModelProviderKind::OpenRouter,
+                model: "openai/gpt-5".into(),
+                active: true,
+            }],
+        };
+        Frame::new(Message::ModelProfileList(list))
+            .validate()
+            .unwrap();
+        let invalid = Frame::new(Message::Command(Command::SelectModelProfile {
+            request_id,
+            session_id,
+            profile: "OpenRouter".into(),
+        }));
+        assert_eq!(
+            invalid.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
+
+    #[test]
     fn execute_boundary_rejects_oversized_and_unbounded_inputs() {
         let base = Command::Execute {
             request_id: Id::new_v4().unwrap(),
@@ -1128,6 +1245,15 @@ pub struct SessionListResponse {
     pub has_more: bool,
 }
 
+/// Correlated safe metadata returned by [`Command::ListModelProfiles`].
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct ModelProfileListResponse {
+    pub request_id: Id,
+    pub session_id: Id,
+    pub profiles: Vec<ModelProfile>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde")]
 pub struct SyncResponse {
@@ -1252,6 +1378,7 @@ pub enum Message {
     Resume(ResumeRequest),
     Sync(SyncResponse),
     SessionList(SessionListResponse),
+    ModelProfileList(ModelProfileListResponse),
     Error {
         request_id: Option<Id>,
         error: WireError,
@@ -1317,6 +1444,7 @@ impl Frame {
             Message::SessionList(response) => {
                 validate_request_id(response.request_id, "session list")
             }
+            Message::ModelProfileList(response) => validate_model_profile_list(response),
             Message::Pairing(response) => response.validate_keys(),
             Message::Resume(request) => validate_request_id(request.request_id, "resume request"),
             Message::Error { .. } => Ok(()),
@@ -1329,6 +1457,8 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         Command::Pair { request_id, .. }
         | Command::CreateSession { request_id }
         | Command::ListSessions { request_id, .. }
+        | Command::ListModelProfiles { request_id, .. }
+        | Command::SelectModelProfile { request_id, .. }
         | Command::AppendMessage { request_id, .. }
         | Command::CreateCheckpoint { request_id, .. }
         | Command::CompleteSession { request_id, .. } => *request_id,
@@ -1342,6 +1472,23 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         return Err(protocol_err!(
             InvalidCorrelation,
             "list sessions page size must be positive"
+        ));
+    }
+    if let Command::ListModelProfiles { session_id, .. }
+    | Command::SelectModelProfile { session_id, .. } = command
+        && *session_id == Id::nil()
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "model profile session id is invalid"
+        ));
+    }
+    if let Command::SelectModelProfile { profile, .. } = command
+        && !valid_model_profile_alias(profile)
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "model profile alias is invalid"
         ));
     }
     if let Command::Execute {
@@ -1401,6 +1548,31 @@ fn validate_command_event(response: &CommandEventResponse) -> Result<(), Error> 
         ));
     }
     validate_event_timestamp(&response.event)
+}
+
+fn validate_model_profile_list(response: &ModelProfileListResponse) -> Result<(), Error> {
+    validate_request_id(response.request_id, "model profile list")?;
+    if response.session_id == Id::nil()
+        || response.profiles.iter().any(|profile| {
+            !valid_model_profile_alias(&profile.alias)
+                || profile.model.is_empty()
+                || profile.model.len() > MAX_TEXT_RESOURCE_BYTES
+        })
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "model profile list is invalid"
+        ));
+    }
+    Ok(())
+}
+
+fn valid_model_profile_alias(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_MODEL_PROFILE_ALIAS_BYTES
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+        })
 }
 
 fn validate_execution_response(response: &ExecutionResponse) -> Result<(), Error> {
@@ -1476,6 +1648,14 @@ fn validate_event_timestamp(event: &WireEvent) -> Result<(), Error> {
     }
     if let WireEventPayload::ExecutionResult { request_id, .. } = &event.payload {
         validate_request_id(*request_id, "execution result event")?;
+    }
+    if let WireEventPayload::ModelProfileSelected { profile } = &event.payload
+        && !valid_model_profile_alias(profile)
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "model profile event is invalid"
+        ));
     }
     Ok(())
 }

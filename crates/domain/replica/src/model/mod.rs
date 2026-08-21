@@ -119,6 +119,7 @@ pub struct ReplicaSnapshot {
     pub(crate) messages: Vec<String>,
     pub(crate) assistant_responses: Vec<AssistantResponse>,
     pub(crate) checkpoints: Vec<Checkpoint>,
+    pub(crate) model_profile: Option<String>,
 }
 
 impl ReplicaSnapshot {
@@ -156,6 +157,11 @@ impl ReplicaSnapshot {
     pub fn checkpoints(&self) -> &[Checkpoint] {
         &self.checkpoints
     }
+
+    /// Returns the selected configured model profile, if received from the master.
+    pub fn model_profile(&self) -> Option<&str> {
+        self.model_profile.as_deref()
+    }
 }
 
 /// A validated replica aggregate. Its state is private to this crate.
@@ -167,4 +173,5 @@ pub struct Replica {
     pub(crate) messages: Vec<String>,
     pub(crate) assistant_responses: Vec<AssistantResponse>,
     pub(crate) checkpoints: Vec<Checkpoint>,
+    pub(crate) model_profile: Option<String>,
 }

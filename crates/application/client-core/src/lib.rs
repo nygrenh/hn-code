@@ -204,6 +204,27 @@ impl<S: ReplicaStore> Client<S> {
         }))
     }
 
+    /// Builds a correlated request for safe configured model-profile metadata.
+    pub fn list_model_profiles_command(&self, request_id: RequestId) -> Frame {
+        Frame::new(Message::Command(Command::ListModelProfiles {
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
+        }))
+    }
+
+    /// Builds a correlated durable model-profile selection command.
+    pub fn select_model_profile_command(
+        &self,
+        request_id: RequestId,
+        profile: impl Into<String>,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::SelectModelProfile {
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
+            profile: profile.into(),
+        }))
+    }
+
     /// Validates and applies the correlated event returned by a control command.
     ///
     /// # Errors

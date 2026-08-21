@@ -265,3 +265,27 @@ fn round_trips_unknown_wire_events() {
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidEvent);
 }
+
+#[test]
+fn model_profile_selection_converges_in_replica_projection() {
+    let session_id = SessionId::new().unwrap();
+    let mut log = EventLog::new(session_id);
+    let started = log
+        .append(
+            EventId::new().unwrap(),
+            Timestamp::from_unix_timestamp(1).unwrap(),
+            EventPayload::SessionStarted,
+        )
+        .unwrap();
+    let selected = log
+        .append(
+            EventId::new().unwrap(),
+            Timestamp::from_unix_timestamp(2).unwrap(),
+            EventPayload::ModelProfileSelected {
+                profile: "openrouter-main".into(),
+            },
+        )
+        .unwrap();
+    let replica = Replica::from_events(session_id, vec![started, selected]).unwrap();
+    assert_eq!(replica.snapshot().model_profile(), Some("openrouter-main"));
+}

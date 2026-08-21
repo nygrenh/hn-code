@@ -28,6 +28,7 @@ impl Session {
             messages: Vec::new(),
             assistant_responses: Vec::new(),
             checkpoints: Vec::new(),
+            model_profile: None,
         };
         session.append_internal(EventInput::new(created_at, EventPayload::SessionStarted)?)?;
         Ok(session)
@@ -77,6 +78,7 @@ impl Session {
             messages: Vec::new(),
             assistant_responses: Vec::new(),
             checkpoints: Vec::new(),
+            model_profile: None,
         };
         let events = session.log.events().to_vec();
         for event in events {
@@ -122,6 +124,7 @@ impl Session {
             messages: self.messages.clone(),
             assistant_responses: self.assistant_responses.clone(),
             checkpoints: self.checkpoints.clone(),
+            model_profile: self.model_profile.clone(),
         }
     }
 
@@ -170,6 +173,22 @@ impl Session {
             EventPayload::Checkpoint {
                 label: label.into(),
             },
+        )?)
+    }
+
+    /// Durably selects a configured model profile for subsequent turns.
+    pub fn select_model_profile(
+        &mut self,
+        occurred_at: Timestamp,
+        profile: impl Into<String>,
+    ) -> Result<LogEvent, Error> {
+        let profile = profile.into();
+        if profile.is_empty() {
+            return Err(session_err!(InvalidLifecycle, "model profile is empty"));
+        }
+        self.append(EventInput::new(
+            occurred_at,
+            EventPayload::ModelProfileSelected { profile },
         )?)
     }
 
@@ -264,6 +283,12 @@ impl Session {
                             session_err!(InvalidLifecycle, "invalid checkpoint projection", error,)
                         })?,
                     )
+            }
+            EventPayload::ModelProfileSelected { profile } => {
+                if profile.is_empty() {
+                    return Err(session_err!(InvalidLifecycle, "model profile is empty"));
+                }
+                self.model_profile = Some(profile.clone());
             }
             EventPayload::SessionCompleted => self.status = SessionStatus::Completed,
             EventPayload::Unknown { .. } => {}

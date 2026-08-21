@@ -348,3 +348,21 @@ fn execution_result_round_trips_and_duplicate_correlation_is_rejected() {
     assert_eq!(error.kind(), ErrorKind::InvalidEvent);
     assert_eq!(log.events().len(), before);
 }
+
+#[test]
+fn model_profile_selection_requires_a_safe_alias_and_round_trips() {
+    let payload = EventPayload::ModelProfileSelected {
+        profile: "openrouter-main".into(),
+    };
+    assert_eq!(
+        EventPayload::from_storage(payload.kind(), payload.body().to_owned()).unwrap(),
+        payload
+    );
+    assert!(
+        EventPayload::ModelProfileSelected {
+            profile: "OpenRouter".into(),
+        }
+        .validate()
+        .is_err()
+    );
+}

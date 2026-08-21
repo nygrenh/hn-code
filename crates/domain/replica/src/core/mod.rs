@@ -13,6 +13,7 @@ impl Replica {
             messages: Vec::new(),
             assistant_responses: Vec::new(),
             checkpoints: Vec::new(),
+            model_profile: None,
         }
     }
 
@@ -37,6 +38,7 @@ impl Replica {
             messages: Vec::new(),
             assistant_responses: Vec::new(),
             checkpoints: Vec::new(),
+            model_profile: None,
         };
         for event in replica.log.events().to_vec() {
             replica.apply_projection(&event)?;
@@ -98,6 +100,7 @@ impl Replica {
             messages: self.messages.clone(),
             assistant_responses: self.assistant_responses.clone(),
             checkpoints: self.checkpoints.clone(),
+            model_profile: self.model_profile.clone(),
         }
     }
 
@@ -178,6 +181,12 @@ impl Replica {
             EventPayload::Checkpoint { label } => self
                 .checkpoints
                 .push(Checkpoint::new(event.sequence(), label.clone())),
+            EventPayload::ModelProfileSelected { profile } => {
+                if profile.is_empty() {
+                    return Err(replica_err!(InvalidEvent, "model profile is empty"));
+                }
+                self.model_profile = Some(profile.clone());
+            }
             EventPayload::SessionCompleted => self.status = ReplicaStatus::Completed,
             EventPayload::Unknown { .. } => {}
         }
