@@ -626,6 +626,7 @@ fn frame_kind(message: &Message) -> &'static str {
         Message::Resume(_) => "resume",
         Message::Sync(_) => "sync",
         Message::SessionList(_) => "session-list",
+        Message::ModelProfileList(_) => "model-profile-list",
         Message::ChatResponse(_) => "chat-response",
         Message::ChatResponseChunk(_) => "chat-response-chunk",
         Message::Error { .. } => "error",
@@ -1098,9 +1099,54 @@ fn correlated_chat_response(
         | Message::ExecutionResponse(_)
         | Message::Resume(_)
         | Message::Sync(_)
-        | Message::SessionList(_) => {
+        | Message::SessionList(_)
+        | Message::ModelProfileList(_) => {
             Err(cli_err!(Protocol, "master returned an unexpected response"))
         }
+    }
+}
+
+/// Validates a model-profile list response and confirms it belongs to this
+/// request and chat session.
+fn correlated_model_profile_list(
+    frame: protocol::Frame,
+    request_id: RequestId,
+    session_id: SessionId,
+) -> Result<protocol::ModelProfileListResponse, Error> {
+    frame
+        .validate()
+        .map_err(|error| cli_err!(Protocol, "master sent an invalid response", error,))?;
+    match frame.message {
+        Message::ModelProfileList(response) => {
+            if RequestId::from(response.request_id) != request_id {
+                return Err(cli_err!(
+                    Protocol,
+                    "master returned a response for another request",
+                ));
+            }
+            if SessionId::from(response.session_id) != session_id {
+                return Err(cli_err!(
+                    Protocol,
+                    "master returned a response for another session",
+                ));
+            }
+            Ok(response)
+        }
+        Message::Error {
+            request_id: response_id,
+            error,
+        } => {
+            if let Some(response_id) = response_id
+                && RequestId::from(response_id) != request_id
+            {
+                return Err(cli_err!(
+                    Protocol,
+                    "master returned an error for another request",
+                ));
+            }
+            Err(cli_err!(Protocol, error.message))
+        }
+        _ => Err(cli_err!(Protocol, "master returned an unexpected response")),
     }
 }
 
@@ -1172,6 +1218,7 @@ const CHAT_COMMANDS: &[(&str, &str, &str)] = &[
     ("clear", "", "clear the terminal screen"),
     ("status", "", "show local session status"),
     ("sessions", "", "list sessions known to the master"),
+    ("model", "[alias]", "list configured models or select one"),
     ("resume", "", "force a resync with the master now"),
     ("checkpoint", "<label>", "create a labeled checkpoint"),
     (
@@ -1316,6 +1363,10 @@ where
         }
         "sessions" => {
             chat_sessions(ctx).await?;
+            Ok(LoopSignal::Continue)
+        }
+        "model" => {
+            chat_model(ctx, rest).await?;
             Ok(LoopSignal::Continue)
         }
         "resume" => {
@@ -1812,6 +1863,98 @@ where
     Ok(())
 }
 
+/// Lists configured models when `rest` is empty, or selects the single alias
+/// supplied by `/model <alias>`.
+async fn chat_model<S>(ctx: &mut ChatSession<'_, S>, rest: &str) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    if rest.is_empty() {
+        return chat_model_list(ctx).await;
+    }
+    let Some(profile) = parse_model_profile_alias(rest) else {
+        println!("[usage: /model <alias>]");
+        return Ok(());
+    };
+
+    let identity = command_identity(
+        ctx.client
+            .select_model_profile_command(RequestId::from_uuid(Id::nil()), profile),
+    )?;
+    run_pending_command(ctx.pending_store, identity, |request_id| {
+        chat_model_select_after_acquire(ctx, request_id, profile)
+    })
+    .await?;
+    println!("[model profile '{profile}' selected]");
+    Ok(())
+}
+
+/// Parses exactly one model-profile alias for `/model <alias>`.
+fn parse_model_profile_alias(rest: &str) -> Option<&str> {
+    let mut aliases = rest.split_whitespace();
+    let profile = aliases.next()?;
+    aliases.next().is_none().then_some(profile)
+}
+
+async fn chat_model_list<S>(ctx: &mut ChatSession<'_, S>) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let request_id = RequestId::new().map_err(id_error)?;
+    let command = ctx.client.list_model_profiles_command(request_id);
+    send_frame(ctx.transport, ctx.channel, ctx.codec, &command).await?;
+    let response = correlated_model_profile_list(
+        receive_frame(ctx.transport, ctx.channel, ctx.codec).await?,
+        request_id,
+        ctx.session_id,
+    )?;
+    if response.profiles.is_empty() {
+        println!("no model profiles configured");
+    } else {
+        println!("configured model profiles:");
+        for profile in response.profiles {
+            let active = if profile.active { "*" } else { " " };
+            println!(
+                "{active} {}  {}  {}",
+                profile.alias,
+                model_provider_name(profile.provider),
+                profile.model,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn model_provider_name(provider: protocol::ModelProviderKind) -> &'static str {
+    match provider {
+        protocol::ModelProviderKind::OpenAiCompatible => "openai-compatible",
+        protocol::ModelProviderKind::OpenRouter => "openrouter",
+    }
+}
+
+async fn chat_model_select_after_acquire<S>(
+    ctx: &mut ChatSession<'_, S>,
+    request_id: RequestId,
+    profile: &str,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let command = ctx
+        .client
+        .select_model_profile_command(request_id, profile.to_owned());
+    send_frame(ctx.transport, ctx.channel, ctx.codec, &command).await?;
+    let response = correlated_command_event(
+        receive_frame(ctx.transport, ctx.channel, ctx.codec).await?,
+        request_id,
+    )?;
+    ctx.client
+        .apply_command_event(request_id, response)
+        .await
+        .map_err(|error| cli_err!(Protocol, "model-profile response is invalid", error,))?;
+    Ok(())
+}
+
 async fn handle_chat_response<S>(
     client: &mut Client<S>,
     frame: protocol::Frame,
@@ -1875,6 +2018,69 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.content, "model answer");
+    }
+
+    #[test]
+    fn correlates_model_profile_lists_to_the_active_chat_session() {
+        let request_id = RequestId::new().unwrap();
+        let session_id = SessionId::new().unwrap();
+        let response = protocol::ModelProfileListResponse {
+            request_id: request_id.into_uuid(),
+            session_id: session_id.into_uuid(),
+            profiles: vec![protocol::ModelProfile {
+                alias: "openrouter".into(),
+                provider: protocol::ModelProviderKind::OpenRouter,
+                model: "openai/gpt-5".into(),
+                active: true,
+            }],
+        };
+        let response = correlated_model_profile_list(
+            protocol::Frame::new(Message::ModelProfileList(response)),
+            request_id,
+            session_id,
+        )
+        .unwrap();
+
+        assert_eq!(response.profiles.len(), 1);
+        let profile = response
+            .profiles
+            .first()
+            .expect("list response contains the asserted profile");
+        assert!(profile.active);
+        assert_eq!(model_provider_name(profile.provider), "openrouter");
+    }
+
+    #[test]
+    fn rejects_model_profile_list_for_another_session() {
+        let request_id = RequestId::new().unwrap();
+        let response = protocol::ModelProfileListResponse {
+            request_id: request_id.into_uuid(),
+            session_id: SessionId::new().unwrap().into_uuid(),
+            profiles: Vec::new(),
+        };
+        let error = correlated_model_profile_list(
+            protocol::Frame::new(Message::ModelProfileList(response)),
+            request_id,
+            SessionId::new().unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Protocol);
+        assert_eq!(
+            error.message(),
+            "master returned a response for another session"
+        );
+    }
+
+    #[test]
+    fn model_command_accepts_exactly_one_alias() {
+        assert_eq!(parse_model_profile_alias("openrouter"), Some("openrouter"));
+        assert_eq!(
+            parse_model_profile_alias(" openrouter "),
+            Some("openrouter")
+        );
+        assert_eq!(parse_model_profile_alias(""), None);
+        assert_eq!(parse_model_profile_alias("openrouter extra"), None);
+        assert!(CHAT_COMMANDS.iter().any(|(name, _, _)| *name == "model"));
     }
 
     #[test]
