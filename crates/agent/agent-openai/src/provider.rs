@@ -2,7 +2,9 @@ use crate::prelude::*;
 
 use futures_util::StreamExt;
 use reqwest::{Client, StatusCode, header};
-use std::{collections::VecDeque, error::Error as StdError, fmt, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque, error::Error as StdError, fmt, future::Future, sync::Arc, time::Duration,
+};
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_ATTEMPTS: u32 = 3;
@@ -42,6 +44,20 @@ impl OpenAiProvider {
     /// # Panics
     ///
     /// This constructor does not panic for a validated [`OpenAiConfig`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tau_agent_openai::{OpenAiConfig, OpenAiProvider};
+    ///
+    /// # fn main() -> Result<(), tau_agent_openai::Error> {
+    /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini", Duration::from_secs(30))?;
+    /// let provider = OpenAiProvider::new(config)?;
+    /// assert_eq!(provider.config().model(), "gpt-4o-mini");
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn new(config: OpenAiConfig) -> Result<Self, Error> {
         let client = Client::builder()
             .timeout(config.timeout())
@@ -110,20 +126,32 @@ impl ModelProvider for OpenAiProvider {
 }
 
 impl OpenAiProvider {
-    async fn complete_inner(&self, request: ChatRequest) -> Result<ChatOutcome, Error> {
-        let mut attempt = 1;
+    /// Retries `attempt` a bounded number of times with fixed backoff,
+    /// stopping at the first success, the first non-retryable error, or once
+    /// [`MAX_ATTEMPTS`] have been made.
+    async fn retry_with_backoff<T, F, Fut>(&self, mut attempt: F) -> Result<T, Error>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<T, Error>>,
+    {
+        let mut attempt_count = 1;
         loop {
-            match self.attempt_once(&request).await {
-                Ok(outcome) => return Ok(outcome),
-                Err(error) if attempt < MAX_ATTEMPTS && is_retryable(error.kind()) => {
-                    if let Some(backoff) = RETRY_BACKOFF.get((attempt - 1) as usize) {
+            match attempt().await {
+                Ok(value) => return Ok(value),
+                Err(error) if attempt_count < MAX_ATTEMPTS && is_retryable(error.kind()) => {
+                    if let Some(backoff) = RETRY_BACKOFF.get((attempt_count - 1) as usize) {
                         tokio::time::sleep(*backoff).await;
                     }
-                    attempt += 1;
+                    attempt_count += 1;
                 }
                 Err(error) => return Err(error),
             }
         }
+    }
+
+    async fn complete_inner(&self, request: ChatRequest) -> Result<ChatOutcome, Error> {
+        self.retry_with_backoff(|| self.attempt_once(&request))
+            .await
     }
 
     async fn attempt_once(&self, request: &ChatRequest) -> Result<ChatOutcome, Error> {
@@ -131,15 +159,12 @@ impl OpenAiProvider {
             "{}/v1/chat/completions",
             self.config.base_url().trim_end_matches('/')
         );
-        let body = RequestBody {
-            model: self.config.model(),
-            messages: build_messages(&self.config, request),
-            max_tokens: self.config.max_tokens(),
-            temperature: self.config.temperature(),
-            stream: None,
-            stream_options: None,
-            tools: build_tools(request.tools())?,
-        };
+        let body = RequestBody::new(
+            &self.config,
+            build_messages(&self.config, request),
+            build_tools(request.tools())?,
+            false,
+        );
         let response = self
             .client
             .post(url)
@@ -217,31 +242,24 @@ impl OpenAiProvider {
         &self,
         request: ChatRequest,
     ) -> Result<base::BoxStream<'_, Result<ChatDelta, Error>>, Error> {
-        let mut attempt = 1;
-        loop {
-            match self.attempt_stream_once(&request).await {
-                Ok(FirstOutcome::Delta(first, state)) => {
-                    let stream = futures_util::stream::unfold(
-                        (Some(Ok(first)), state),
-                        |(queued, mut state)| async move {
-                            if let Some(item) = queued {
-                                return Some((item, (None, state)));
-                            }
-                            let item = pull_next(&mut state).await?;
-                            Some((item, (None, state)))
-                        },
-                    );
-                    return Ok(Box::pin(stream));
-                }
-                Ok(FirstOutcome::Empty) => return Ok(Box::pin(futures_util::stream::empty())),
-                Err(error) if attempt < MAX_ATTEMPTS && is_retryable(error.kind()) => {
-                    if let Some(backoff) = RETRY_BACKOFF.get((attempt - 1) as usize) {
-                        tokio::time::sleep(*backoff).await;
-                    }
-                    attempt += 1;
-                }
-                Err(error) => return Err(error),
+        match self
+            .retry_with_backoff(|| self.attempt_stream_once(&request))
+            .await?
+        {
+            FirstOutcome::Delta(first, state) => {
+                let stream = futures_util::stream::unfold(
+                    (Some(Ok(first)), state),
+                    |(queued, mut state)| async move {
+                        if let Some(item) = queued {
+                            return Some((item, (None, state)));
+                        }
+                        let item = pull_next(&mut state).await?;
+                        Some((item, (None, state)))
+                    },
+                );
+                Ok(Box::pin(stream))
             }
+            FirstOutcome::Empty => Ok(Box::pin(futures_util::stream::empty())),
         }
     }
 
@@ -250,17 +268,12 @@ impl OpenAiProvider {
             "{}/v1/chat/completions",
             self.config.base_url().trim_end_matches('/')
         );
-        let body = RequestBody {
-            model: self.config.model(),
-            messages: build_messages(&self.config, request),
-            max_tokens: self.config.max_tokens(),
-            temperature: self.config.temperature(),
-            stream: Some(true),
-            stream_options: Some(StreamOptions {
-                include_usage: true,
-            }),
-            tools: build_tools(request.tools())?,
-        };
+        let body = RequestBody::new(
+            &self.config,
+            build_messages(&self.config, request),
+            build_tools(request.tools())?,
+            true,
+        );
         let response = self
             .client
             .post(url)
@@ -294,19 +307,22 @@ impl OpenAiProvider {
 fn build_messages<'a>(config: &'a OpenAiConfig, request: &'a ChatRequest) -> Vec<Message<'a>> {
     let mut messages: Vec<Message<'a>> = config
         .system_prompt()
-        .map(|system_prompt| text_message("system", system_prompt))
+        .map(|system_prompt| text_message(WireRole::System, system_prompt))
         .into_iter()
         .chain(
             request
                 .history()
                 .iter()
-                .map(|turn| text_message(role_str(turn.role()), turn.content())),
+                .map(|turn| text_message(wire_role(turn.role()), turn.content())),
         )
-        .chain(std::iter::once(text_message("user", request.content())))
+        .chain(std::iter::once(text_message(
+            WireRole::User,
+            request.content(),
+        )))
         .collect();
     for activity in request.tool_activity() {
         messages.push(Message {
-            role: "assistant",
+            role: WireRole::Assistant,
             content: None,
             tool_calls: activity
                 .calls()
@@ -331,7 +347,7 @@ fn build_messages<'a>(config: &'a OpenAiConfig, request: &'a ChatRequest) -> Vec
                 continue;
             };
             messages.push(Message {
-                role: "tool",
+                role: WireRole::Tool,
                 content: Some(result.content()),
                 tool_calls: Vec::new(),
                 tool_call_id: Some(call.id()),
@@ -341,7 +357,7 @@ fn build_messages<'a>(config: &'a OpenAiConfig, request: &'a ChatRequest) -> Vec
     messages
 }
 
-fn text_message<'a>(role: &'a str, content: &'a str) -> Message<'a> {
+fn text_message(role: WireRole, content: &str) -> Message<'_> {
     Message {
         role,
         content: Some(content),
@@ -541,10 +557,10 @@ async fn collect_bounded(response: reqwest::Response) -> Result<Vec<u8>, error_b
     Ok(bytes)
 }
 
-const fn role_str(role: ChatRole) -> &'static str {
+const fn wire_role(role: ChatRole) -> WireRole {
     match role {
-        ChatRole::User => "user",
-        ChatRole::Assistant => "assistant",
+        ChatRole::User => WireRole::User,
+        ChatRole::Assistant => WireRole::Assistant,
     }
 }
 
@@ -613,6 +629,27 @@ struct RequestBody<'a> {
     tools: Vec<WireToolDefinition<'a>>,
 }
 
+impl<'a> RequestBody<'a> {
+    fn new(
+        config: &'a OpenAiConfig,
+        messages: Vec<Message<'a>>,
+        tools: Vec<WireToolDefinition<'a>>,
+        streaming: bool,
+    ) -> Self {
+        Self {
+            model: config.model(),
+            messages,
+            max_tokens: config.max_tokens(),
+            temperature: config.temperature(),
+            stream: streaming.then_some(true),
+            stream_options: streaming.then_some(StreamOptions {
+                include_usage: true,
+            }),
+            tools,
+        }
+    }
+}
+
 #[derive(serde::Serialize)]
 struct StreamOptions {
     include_usage: bool,
@@ -620,13 +657,23 @@ struct StreamOptions {
 
 #[derive(serde::Serialize)]
 struct Message<'a> {
-    role: &'a str,
+    role: WireRole,
     #[serde(skip_serializing_if = "Option::is_none")]
     content: Option<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tool_calls: Vec<WireToolCallOut<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_call_id: Option<&'a str>,
+}
+
+/// Wire-protocol role string for a chat message.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum WireRole {
+    System,
+    User,
+    Assistant,
+    Tool,
 }
 
 #[derive(serde::Serialize)]

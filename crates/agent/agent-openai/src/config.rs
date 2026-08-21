@@ -36,6 +36,19 @@ impl OpenAiConfig {
     ///
     /// This constructor does not panic for arbitrary string inputs or
     /// durations.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tau_agent_openai::OpenAiConfig;
+    ///
+    /// # fn main() -> Result<(), tau_agent_openai::Error> {
+    /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini", Duration::from_secs(30))?;
+    /// assert_eq!(config.model(), "gpt-4o-mini");
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn try_new(
         api_key: impl Into<String>,
         model: impl Into<String>,
@@ -57,6 +70,24 @@ impl OpenAiConfig {
     ///
     /// This constructor does not panic for arbitrary string inputs or
     /// durations.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tau_agent_openai::OpenAiConfig;
+    ///
+    /// # fn main() -> Result<(), tau_agent_openai::Error> {
+    /// let config = OpenAiConfig::try_new_with_base_url(
+    ///     "sk-test-key",
+    ///     "gpt-4o-mini",
+    ///     Some("https://api.example.com"),
+    ///     Duration::from_secs(30),
+    /// )?;
+    /// assert_eq!(config.base_url(), "https://api.example.com");
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn try_new_with_base_url(
         api_key: impl Into<String>,
         model: impl Into<String>,
@@ -93,6 +124,22 @@ impl OpenAiConfig {
     /// # Errors
     ///
     /// Returns [`ErrorKind::InvalidConfig`] when `max_tokens` is zero.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tau_agent_openai::OpenAiConfig;
+    ///
+    /// # fn main() -> Result<(), tau_agent_openai::Error> {
+    /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini", Duration::from_secs(30))?
+    ///     .with_max_tokens(512)?
+    ///     .with_temperature(0.7)?
+    ///     .with_system_prompt("be terse")?;
+    /// assert_eq!(config.max_tokens(), Some(512));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn with_max_tokens(mut self, max_tokens: u32) -> Result<Self, Error> {
         if max_tokens == 0 {
             return Err(agent_openai_err!(
