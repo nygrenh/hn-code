@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
+    collections::HashMap,
     env::VarError,
     error::Error as StdError,
     fmt,
@@ -554,6 +555,8 @@ pub struct MasterEndpoint<R> {
     chat_commands: Arc<::tokio::sync::Mutex<()>>,
     execution_commands: Arc<::tokio::sync::Mutex<()>>,
     execution: Option<Arc<ExecutionRuntime>>,
+    approval_policy: Arc<dyn agent::ApprovalPolicy>,
+    tools: HashMap<String, Arc<dyn agent::Tool>>,
 }
 
 #[derive(Debug)]
@@ -597,6 +600,8 @@ impl<R> Clone for MasterEndpoint<R> {
             chat_commands: Arc::clone(&self.chat_commands),
             execution_commands: Arc::clone(&self.execution_commands),
             execution: self.execution.clone(),
+            approval_policy: Arc::clone(&self.approval_policy),
+            tools: self.tools.clone(),
         }
     }
 }
@@ -777,18 +782,31 @@ impl<R> fmt::Debug for MasterEndpoint<R> {
 }
 
 impl<R> MasterEndpoint<R> {
-    #[cfg(test)]
-    pub fn new(service: MasterService<R>, provider: Arc<dyn ModelProvider>) -> Result<Self, Error> {
-        Ok(Self {
+    /// Builds an endpoint with every always-default field filled in, leaving
+    /// only `security` (and, through the public builders, `execution`) to
+    /// vary between constructors.
+    fn bare(
+        service: MasterService<R>,
+        provider: Arc<dyn ModelProvider>,
+        security: SecurityState,
+    ) -> Self {
+        Self {
             service,
             provider,
             codec: JsonCodec::default(),
-            security: Arc::new(SecurityState::development()?),
+            security: Arc::new(security),
             config: MasterConfig::default(),
             chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
             execution_commands: Arc::new(::tokio::sync::Mutex::new(())),
             execution: None,
-        })
+            approval_policy: Arc::new(agent::AutoApprove),
+            tools: HashMap::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn new(service: MasterService<R>, provider: Arc<dyn ModelProvider>) -> Result<Self, Error> {
+        Ok(Self::bare(service, provider, SecurityState::development()?))
     }
 
     #[cfg(test)]
@@ -797,16 +815,14 @@ impl<R> MasterEndpoint<R> {
         provider: Arc<dyn ModelProvider>,
         identity: NoiseKeyPair,
     ) -> Self {
-        Self {
-            service,
-            provider,
-            codec: JsonCodec::default(),
-            security: Arc::new(SecurityState::with_identity(identity)),
-            config: MasterConfig::default(),
-            chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
-            execution_commands: Arc::new(::tokio::sync::Mutex::new(())),
-            execution: None,
-        }
+        Self::bare(service, provider, SecurityState::with_identity(identity))
+    }
+
+    /// Sets the approval policy consulted before running a model-requested
+    /// tool call. Not yet wired to any external configuration surface.
+    pub fn with_approval_policy(mut self, policy: Arc<dyn agent::ApprovalPolicy>) -> Self {
+        self.approval_policy = policy;
+        self
     }
 
     /// Applies resource and deadline limits to this endpoint.
@@ -848,14 +864,22 @@ impl<R> MasterEndpoint<R> {
         })?;
         let blobs = FileBlobStore::new(blob_root)
             .map_err(|error| master_err!(Startup, "blob store configuration is invalid", error,))?;
-        self.execution = Some(Arc::new(ExecutionRuntime {
+        let execution = Arc::new(ExecutionRuntime {
             executor,
             worktrees: GitWorktreeManager::default(),
             blobs,
             repository,
             worktree_root,
             workspace,
-        }));
+        });
+        let run_command_tool = RunCommandTool {
+            runtime: Arc::clone(&execution),
+            definition: run_command_tool_definition()?,
+        };
+        let mut tools: HashMap<String, Arc<dyn agent::Tool>> = HashMap::new();
+        tools.insert("run_command".to_owned(), Arc::new(run_command_tool));
+        self.execution = Some(execution);
+        self.tools = tools;
         Ok(self)
     }
 
@@ -981,16 +1005,7 @@ impl<R> MasterEndpoint<R> {
         provider: Arc<dyn ModelProvider>,
         security: SecurityState,
     ) -> Self {
-        Self {
-            service,
-            provider,
-            codec: JsonCodec::default(),
-            security: Arc::new(security),
-            config: MasterConfig::default(),
-            chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
-            execution_commands: Arc::new(::tokio::sync::Mutex::new(())),
-            execution: None,
-        }
+        Self::bare(service, provider, security)
     }
 }
 
@@ -1733,19 +1748,36 @@ where
                 let _execution_command = self.execution_commands.lock().await;
                 let semantic_request = RequestId::from_uuid(request_id);
                 let semantic_session = SessionId::from_uuid(session_id);
-                let identity = Command::Execute {
+                // Round-trip the payload through one `Command::Execute` value
+                // to compute its identity, then reclaim the owned fields for
+                // the rest of this arm instead of cloning each of them.
+                let identity_command = Command::Execute {
                     request_id,
                     session_id,
-                    workspace: workspace.clone(),
-                    revision: revision.clone(),
-                    program: program.clone(),
-                    arguments: arguments.clone(),
-                    directory: directory.clone(),
-                    environment: environment.clone(),
+                    workspace,
+                    revision,
+                    program,
+                    arguments,
+                    directory,
+                    environment,
                     timeout_ms,
                     output_limit,
-                }
-                .identity();
+                };
+                let identity = identity_command.identity();
+                let Command::Execute {
+                    revision,
+                    program,
+                    arguments,
+                    directory,
+                    environment,
+                    ..
+                } = identity_command
+                else {
+                    return Err(master_err!(
+                        Lifecycle,
+                        "execution identity round-trip lost its command variant"
+                    ));
+                };
                 if let Some(event) = self
                     .service
                     .execution_result(semantic_session, semantic_request)
@@ -1841,62 +1873,38 @@ where
                     .map_err(|error| {
                         master_err!(Service, "execution worktree creation failed", error,)
                     })?;
-                let command_result = match runtime
-                    .executor
-                    .execute(worktree.path(), command, Cancellation::default())
-                    .await
-                {
-                    Ok(result) => result,
-                    Err(error) => {
-                        cleanup_execution(runtime, &worktree).await?;
-                        return Err(master_err!(Service, "local execution failed", error,));
-                    }
-                };
-                info!(
-                    session = %session_id,
-                    status = ?command_result.status(),
-                    "execution completed"
-                );
-                let stdout_artifact = match store_execution_output(
-                    &runtime.blobs,
-                    command_result.stdout(),
-                    output_limit,
-                )
-                .await
-                {
-                    Ok(digest) => digest,
-                    Err(error) => {
-                        cleanup_execution(runtime, &worktree).await?;
-                        return Err(error);
-                    }
-                };
-                let stderr_artifact = match store_execution_output(
-                    &runtime.blobs,
-                    command_result.stderr(),
-                    output_limit,
-                )
-                .await
-                {
-                    Ok(digest) => digest,
-                    Err(error) => {
-                        cleanup_execution(runtime, &worktree).await?;
-                        return Err(error);
-                    }
-                };
-                let result = match execution_event_result(
-                    semantic_request,
-                    identity,
-                    &command_result,
-                    stdout_artifact,
-                    stderr_artifact,
-                ) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        cleanup_execution(runtime, &worktree).await?;
-                        return Err(error);
-                    }
-                };
-                cleanup_execution(runtime, &worktree).await?;
+                let result = with_worktree(runtime, worktree, async |worktree| {
+                    let command_result = runtime
+                        .executor
+                        .execute(worktree.path(), command, Cancellation::default())
+                        .await
+                        .map_err(|error| master_err!(Service, "local execution failed", error,))?;
+                    info!(
+                        session = %session_id,
+                        status = ?command_result.status(),
+                        "execution completed"
+                    );
+                    let stdout_artifact = store_execution_output(
+                        &runtime.blobs,
+                        command_result.stdout(),
+                        output_limit,
+                    )
+                    .await?;
+                    let stderr_artifact = store_execution_output(
+                        &runtime.blobs,
+                        command_result.stderr(),
+                        output_limit,
+                    )
+                    .await?;
+                    execution_event_result(
+                        semantic_request,
+                        identity,
+                        &command_result,
+                        stdout_artifact,
+                        stderr_artifact,
+                    )
+                })
+                .await?;
                 let outcome = self
                     .service
                     .append_execution_result(
@@ -1957,11 +1965,12 @@ where
             "master received a chat message"
         );
         // Validate before committing anything durable: invalid input must
-        // never produce a committed message event.
+        // never produce a committed message event. Borrowed, since the
+        // constructed request itself is discarded here.
         ChatRequest::try_new(
             RequestId::from_uuid(request_id),
             Vec::new(),
-            content.clone(),
+            content.as_str(),
         )
         .map_err(|error| master_err!(Model, "model request is invalid", error,))?;
         // Serialize chat retries within this endpoint. Durable storage
@@ -2204,34 +2213,23 @@ where
         session_id: id_base::Id,
         call: &agent::ToolCall,
     ) -> Result<agent::ToolResult, Error> {
-        if agent::ApprovalPolicy::approve(&agent::AutoApprove, call) == agent::Approval::Denied {
+        if self.approval_policy.approve(call) == agent::Approval::Denied {
             return agent::ToolResult::try_new(call.id().clone(), "tool call was not approved")
                 .map_err(|error| master_err!(Model, "tool denial result is invalid", error,));
         }
-        let Some(execution) = self.execution.as_ref() else {
-            return agent::ToolResult::try_new(
-                call.id().clone(),
-                "local execution is not configured",
-            )
-            .map_err(|error| master_err!(Model, "tool result is invalid", error,));
-        };
-        if call.name() != "run_command" {
+        let Some(tool) = self.tools.get(call.name()) else {
             return agent::ToolResult::try_new(
                 call.id().clone(),
                 format!("unknown tool: {}", call.name()),
             )
             .map_err(|error| master_err!(Model, "tool result is invalid", error,));
-        }
+        };
         info!(
             session = %session_id,
             tool = %call.name(),
             "running a model-requested tool call"
         );
-        let tool = RunCommandTool {
-            runtime: Arc::clone(execution),
-            definition: run_command_tool_definition()?,
-        };
-        agent::Tool::invoke(&tool, call)
+        agent::Tool::invoke(tool.as_ref(), call)
             .await
             .map_err(|error| master_err!(Model, "tool invocation failed", error,))
     }
@@ -2578,6 +2576,21 @@ async fn cleanup_execution(runtime: &ExecutionRuntime, worktree: &Worktree) -> R
         .map_err(|error| master_err!(Lifecycle, "execution worktree cleanup failed", error,))
 }
 
+/// Runs `body` against a just-created worktree, then always cleans the
+/// worktree up before returning. A cleanup failure takes priority over
+/// `body`'s own result, matching the pre-refactor call sites this replaces:
+/// each ran its fallible step, called [`cleanup_execution`], propagated a
+/// cleanup failure via `?`, and otherwise returned the step's own result.
+async fn with_worktree<T>(
+    runtime: &ExecutionRuntime,
+    worktree: Worktree,
+    body: impl AsyncFnOnce(&Worktree) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let result = body(&worktree).await;
+    cleanup_execution(runtime, &worktree).await?;
+    result
+}
+
 fn execution_response_frame(
     request_id: id_base::Id,
     session_id: id_base::Id,
@@ -2689,19 +2702,21 @@ async fn run_command_tool_call(
         .create(worktree_request, control)
         .await
         .map_err(|error| master_err!(Service, "tool worktree creation failed", error,))?;
-    let command = CommandRequest::new(
-        "/bin/sh",
-        vec![std::ffi::OsString::from("-c"), arguments.command.into()],
-        TOOL_CALL_TIMEOUT,
-        TOOL_OUTPUT_LIMIT,
-    )
-    .map_err(|error| master_err!(Protocol, "tool command is invalid", error,))?;
-    let result = runtime
-        .executor
-        .execute(worktree.path(), command, Cancellation::default())
-        .await;
-    cleanup_execution(runtime, &worktree).await?;
-    let result = result.map_err(|error| master_err!(Service, "tool execution failed", error,))?;
+    let result = with_worktree(runtime, worktree, async |worktree| {
+        let command = CommandRequest::new(
+            "/bin/sh",
+            vec![std::ffi::OsString::from("-c"), arguments.command.into()],
+            TOOL_CALL_TIMEOUT,
+            TOOL_OUTPUT_LIMIT,
+        )
+        .map_err(|error| master_err!(Protocol, "tool command is invalid", error,))?;
+        runtime
+            .executor
+            .execute(worktree.path(), command, Cancellation::default())
+            .await
+            .map_err(|error| master_err!(Service, "tool execution failed", error,))
+    })
+    .await?;
     Ok(format_tool_output(&result))
 }
 
