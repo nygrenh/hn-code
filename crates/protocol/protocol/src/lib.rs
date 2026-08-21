@@ -1,6 +1,6 @@
 //! Versioned wire DTOs shared by Tau protocol codecs.
 //!
-//! The current wire contract is JSON-defined at protocol version 5. The
+//! The current wire contract is JSON-defined at protocol version 6. The
 //! explicit JSON codec is the authoritative boundary for size and semantic
 //! validation. Direct Serde use is supported as an adapter and reports the
 //! format's own diagnostics; callers should use the codec for untrusted
@@ -10,7 +10,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 use id_base::{CommandIdentity, Id};
 use integrity_base::sha2::{Digest as Sha2Digest, Sha256};
@@ -18,10 +18,12 @@ use json_base::serde_json;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 
 /// Maximum UTF-8 byte length for an administrator-defined model profile alias.
 pub const MAX_MODEL_PROFILE_ALIAS_BYTES: usize = 128;
+/// Maximum UTF-8 byte length for an API key supplied while configuring a profile.
+pub const MAX_MODEL_PROFILE_API_KEY_BYTES: usize = 512;
 
 pub const MAX_EXECUTE_ARGUMENTS: usize = 128;
 pub const MAX_EXECUTE_ENVIRONMENT: usize = 64;
@@ -139,6 +141,42 @@ error_base::define_error!(
         UnsupportedVersion { version: u16 },
     }
 );
+
+/// A transient API key for a model-provider configuration command.
+///
+/// Its [`Debug`] implementation deliberately redacts the key. It is only
+/// transported in the authenticated encrypted command and never returned in a
+/// response or represented by an event.
+#[derive(Clone, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", transparent)]
+pub struct ModelProfileApiKey(String);
+
+impl ModelProfileApiKey {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ModelProfileApiKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ModelProfileApiKey([REDACTED])")
+    }
+}
+
+impl TryFrom<String> for ModelProfileApiKey {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if valid_model_profile_api_key(&value) {
+            Ok(Self(value))
+        } else {
+            Err(protocol_err!(
+                InvalidCorrelation,
+                "model profile API key is invalid"
+            ))
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde")]
@@ -525,6 +563,13 @@ pub enum Command {
         session_id: Id,
         profile: String,
     },
+    AddOpenRouterModelProfile {
+        request_id: Id,
+        session_id: Id,
+        profile: String,
+        model: String,
+        api_key: ModelProfileApiKey,
+    },
     AppendMessage {
         request_id: Id,
         session_id: Id,
@@ -587,6 +632,19 @@ impl Command {
                 put_identity_tag(&mut bytes, b"select-model-profile");
                 put_identity_id(&mut bytes, *session_id);
                 put_identity_string(&mut bytes, profile);
+            }
+            Self::AddOpenRouterModelProfile {
+                session_id,
+                profile,
+                model,
+                api_key,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"add-openrouter-model-profile");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, profile);
+                put_identity_string(&mut bytes, model);
+                put_identity_string(&mut bytes, api_key.as_str());
             }
             Self::AppendMessage {
                 session_id,
@@ -981,6 +1039,21 @@ mod wire_validation_tests {
             invalid.validate().unwrap_err().kind(),
             ErrorKind::InvalidCorrelation
         );
+    }
+
+    #[test]
+    fn openrouter_configuration_key_is_bounded_and_redacted() {
+        let key = ModelProfileApiKey::try_from("sk-or-v1-example".to_owned()).unwrap();
+        assert!(!format!("{key:?}").contains(key.as_str()));
+        let frame = Frame::new(Message::Command(Command::AddOpenRouterModelProfile {
+            request_id: Id::new_v4().unwrap(),
+            session_id: Id::new_v4().unwrap(),
+            profile: "router".into(),
+            model: "openai/gpt-4.1".into(),
+            api_key: key,
+        }));
+        frame.validate().unwrap();
+        ModelProfileApiKey::try_from("bad key".to_owned()).unwrap_err();
     }
 
     #[test]
@@ -1481,6 +1554,7 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         | Command::ListSessions { request_id, .. }
         | Command::ListModelProfiles { request_id, .. }
         | Command::SelectModelProfile { request_id, .. }
+        | Command::AddOpenRouterModelProfile { request_id, .. }
         | Command::AppendMessage { request_id, .. }
         | Command::CreateCheckpoint { request_id, .. }
         | Command::CompleteSession { request_id, .. } => *request_id,
@@ -1497,7 +1571,8 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         ));
     }
     if let Command::ListModelProfiles { session_id, .. }
-    | Command::SelectModelProfile { session_id, .. } = command
+    | Command::SelectModelProfile { session_id, .. }
+    | Command::AddOpenRouterModelProfile { session_id, .. } = command
         && *session_id == Id::nil()
     {
         return Err(protocol_err!(
@@ -1511,6 +1586,22 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         return Err(protocol_err!(
             InvalidCorrelation,
             "model profile alias is invalid"
+        ));
+    }
+    if let Command::AddOpenRouterModelProfile {
+        profile,
+        model,
+        api_key,
+        ..
+    } = command
+        && (!valid_model_profile_alias(profile)
+            || model.is_empty()
+            || model.len() > MAX_TEXT_RESOURCE_BYTES
+            || !valid_model_profile_api_key(api_key.as_str()))
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "OpenRouter model profile is invalid"
         ));
     }
     if let Command::Execute {
@@ -1601,6 +1692,12 @@ fn valid_model_profile_alias(value: &str) -> bool {
         && value.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
         })
+}
+
+fn valid_model_profile_api_key(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_MODEL_PROFILE_API_KEY_BYTES
+        && value.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 fn validate_execution_response(response: &ExecutionResponse) -> Result<(), Error> {

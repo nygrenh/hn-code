@@ -1872,8 +1872,11 @@ where
     if rest.is_empty() {
         return chat_model_list(ctx).await;
     }
+    if let Some((alias, model, api_key)) = parse_openrouter_profile(rest) {
+        return chat_model_add_openrouter(ctx, alias, model, api_key).await;
+    }
     let Some(profile) = parse_model_profile_alias(rest) else {
-        println!("[usage: /model <alias>]");
+        println!("[usage: /model <alias> | /model add openrouter <alias> <model> <api-key>]");
         return Ok(());
     };
 
@@ -1886,6 +1889,40 @@ where
     })
     .await?;
     println!("[model profile '{profile}' selected]");
+    Ok(())
+}
+
+fn parse_openrouter_profile(rest: &str) -> Option<(&str, &str, &str)> {
+    let mut items = rest.split_whitespace();
+    if items.next()? != "add" || items.next()? != "openrouter" {
+        return None;
+    }
+    let result = (items.next()?, items.next()?, items.next()?);
+    items.next().is_none().then_some(result)
+}
+
+async fn chat_model_add_openrouter<S>(
+    ctx: &mut ChatSession<'_, S>,
+    alias: &str,
+    model: &str,
+    api_key: &str,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let api_key = protocol::ModelProfileApiKey::try_from(api_key.to_owned())
+        .map_err(|error| cli_err!(Protocol, "OpenRouter API key is invalid", error,))?;
+    let request_id = RequestId::new().map_err(id_error)?;
+    let command = ctx
+        .client
+        .add_openrouter_model_profile_command(request_id, alias, model, api_key);
+    send_frame(ctx.transport, ctx.channel, ctx.codec, &command).await?;
+    let _response = correlated_model_profile_list(
+        receive_frame(ctx.transport, ctx.channel, ctx.codec).await?,
+        request_id,
+        ctx.session_id,
+    )?;
+    println!("[OpenRouter model profile '{alias}' configured]");
     Ok(())
 }
 
