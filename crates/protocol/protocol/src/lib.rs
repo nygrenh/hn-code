@@ -1,6 +1,6 @@
 //! Versioned wire DTOs shared by Tau protocol codecs.
 //!
-//! The current wire contract is JSON-defined at protocol version 6. The
+//! The current wire contract is JSON-defined at protocol version 7. The
 //! explicit JSON codec is the authoritative boundary for size and semantic
 //! validation. Direct Serde use is supported as an adapter and reports the
 //! format's own diagnostics; callers should use the codec for untrusted
@@ -18,12 +18,14 @@ use json_base::serde_json;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
 
 /// Maximum UTF-8 byte length for an administrator-defined model profile alias.
 pub const MAX_MODEL_PROFILE_ALIAS_BYTES: usize = 128;
 /// Maximum UTF-8 byte length for an API key supplied while configuring a profile.
 pub const MAX_MODEL_PROFILE_API_KEY_BYTES: usize = 512;
+/// Maximum UTF-8 byte length of a custom OpenAI-compatible API base URL.
+pub const MAX_MODEL_PROFILE_BASE_URL_BYTES: usize = 2048;
 
 pub const MAX_EXECUTE_ARGUMENTS: usize = 128;
 pub const MAX_EXECUTE_ENVIRONMENT: usize = 64;
@@ -191,6 +193,34 @@ pub struct WireTimestamp {
 pub enum ModelProviderKind {
     OpenAiCompatible,
     OpenRouter,
+}
+
+/// Provider-specific, safe configuration supplied when adding a model profile.
+///
+/// Credentials are intentionally carried separately in [`ModelProfileApiKey`].
+/// The OpenRouter route has a canonical endpoint and therefore accepts only a
+/// model identifier; custom compatible endpoints must explicitly provide an
+/// HTTPS API base URL, never a full chat-completions URL.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", rename_all = "snake_case")]
+pub enum ModelProfileConfiguration {
+    OpenRouter { model: String },
+    OpenAiCompatible { model: String, base_url: String },
+}
+
+impl ModelProfileConfiguration {
+    pub fn provider_kind(&self) -> ModelProviderKind {
+        match self {
+            Self::OpenRouter { .. } => ModelProviderKind::OpenRouter,
+            Self::OpenAiCompatible { .. } => ModelProviderKind::OpenAiCompatible,
+        }
+    }
+
+    pub fn model(&self) -> &str {
+        match self {
+            Self::OpenRouter { model } | Self::OpenAiCompatible { model, .. } => model,
+        }
+    }
 }
 
 /// Safe metadata for a configured profile. Credentials and endpoints are never
@@ -570,6 +600,17 @@ pub enum Command {
         model: String,
         api_key: ModelProfileApiKey,
     },
+    /// Adds a provider-tagged model profile.
+    ///
+    /// [`Command::AddOpenRouterModelProfile`] remains available so older Tau
+    /// clients can continue their OpenRouter-only setup flow.
+    AddModelProfile {
+        request_id: Id,
+        session_id: Id,
+        profile: String,
+        configuration: ModelProfileConfiguration,
+        api_key: ModelProfileApiKey,
+    },
     AppendMessage {
         request_id: Id,
         session_id: Id,
@@ -644,6 +685,29 @@ impl Command {
                 put_identity_id(&mut bytes, *session_id);
                 put_identity_string(&mut bytes, profile);
                 put_identity_string(&mut bytes, model);
+                put_identity_string(&mut bytes, api_key.as_str());
+            }
+            Self::AddModelProfile {
+                session_id,
+                profile,
+                configuration,
+                api_key,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"add-model-profile");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, profile);
+                match configuration {
+                    ModelProfileConfiguration::OpenRouter { model } => {
+                        put_identity_tag(&mut bytes, b"openrouter");
+                        put_identity_string(&mut bytes, model);
+                    }
+                    ModelProfileConfiguration::OpenAiCompatible { model, base_url } => {
+                        put_identity_tag(&mut bytes, b"openai-compatible");
+                        put_identity_string(&mut bytes, model);
+                        put_identity_string(&mut bytes, base_url);
+                    }
+                }
                 put_identity_string(&mut bytes, api_key.as_str());
             }
             Self::AppendMessage {
@@ -1054,6 +1118,76 @@ mod wire_validation_tests {
         }));
         frame.validate().unwrap();
         ModelProfileApiKey::try_from("bad key".to_owned()).unwrap_err();
+    }
+
+    #[test]
+    fn provider_tagged_model_profile_configurations_validate_and_identify() {
+        let request_id = Id::new_v4().unwrap();
+        let session_id = Id::new_v4().unwrap();
+        let api_key = ModelProfileApiKey::try_from("compatible-test-key".to_owned()).unwrap();
+        let command = Command::AddModelProfile {
+            request_id,
+            session_id,
+            profile: "compatible-main".into(),
+            configuration: ModelProfileConfiguration::OpenAiCompatible {
+                model: "local-model".into(),
+                base_url: "https://gateway.example.test/openai".into(),
+            },
+            api_key,
+        };
+        Frame::new(Message::Command(command.clone()))
+            .validate()
+            .unwrap();
+        assert_eq!(
+            command.identity(),
+            Command::AddModelProfile {
+                request_id: Id::new_v4().unwrap(),
+                session_id,
+                profile: "compatible-main".into(),
+                configuration: ModelProfileConfiguration::OpenAiCompatible {
+                    model: "local-model".into(),
+                    base_url: "https://gateway.example.test/openai".into(),
+                },
+                api_key: ModelProfileApiKey::try_from("compatible-test-key".to_owned()).unwrap(),
+            }
+            .identity()
+        );
+        assert!(matches!(
+            command,
+            Command::AddModelProfile {
+                configuration: ModelProfileConfiguration::OpenAiCompatible { ref model, ref base_url },
+                ..
+            } if model == "local-model" && base_url == "https://gateway.example.test/openai"
+        ));
+    }
+
+    #[test]
+    fn compatible_model_profile_rejects_unsafe_or_full_completion_urls() {
+        for base_url in [
+            "http://gateway.example.test",
+            "https://user@gateway.example.test",
+            "https://gateway.example.test/openai?debug=true",
+            "https://gateway.example.test/openai#fragment",
+            "https://gateway.example.test/v1/chat/completions",
+            "https://openrouter.ai/api/v1",
+            "https://openrouter.ai:8443/api/v1",
+        ] {
+            let frame = Frame::new(Message::Command(Command::AddModelProfile {
+                request_id: Id::new_v4().unwrap(),
+                session_id: Id::new_v4().unwrap(),
+                profile: "compatible".into(),
+                configuration: ModelProfileConfiguration::OpenAiCompatible {
+                    model: "model".into(),
+                    base_url: base_url.into(),
+                },
+                api_key: ModelProfileApiKey::try_from("compatible-test-key".to_owned()).unwrap(),
+            }));
+            assert_eq!(
+                frame.validate().unwrap_err().kind(),
+                ErrorKind::InvalidCorrelation,
+                "{base_url} should be rejected"
+            );
+        }
     }
 
     #[test]
@@ -1555,6 +1689,7 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         | Command::ListModelProfiles { request_id, .. }
         | Command::SelectModelProfile { request_id, .. }
         | Command::AddOpenRouterModelProfile { request_id, .. }
+        | Command::AddModelProfile { request_id, .. }
         | Command::AppendMessage { request_id, .. }
         | Command::CreateCheckpoint { request_id, .. }
         | Command::CompleteSession { request_id, .. } => *request_id,
@@ -1572,7 +1707,8 @@ fn validate_command(command: &Command) -> Result<(), Error> {
     }
     if let Command::ListModelProfiles { session_id, .. }
     | Command::SelectModelProfile { session_id, .. }
-    | Command::AddOpenRouterModelProfile { session_id, .. } = command
+    | Command::AddOpenRouterModelProfile { session_id, .. }
+    | Command::AddModelProfile { session_id, .. } = command
         && *session_id == Id::nil()
     {
         return Err(protocol_err!(
@@ -1602,6 +1738,21 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         return Err(protocol_err!(
             InvalidCorrelation,
             "OpenRouter model profile is invalid"
+        ));
+    }
+    if let Command::AddModelProfile {
+        profile,
+        configuration,
+        api_key,
+        ..
+    } = command
+        && (!valid_model_profile_alias(profile)
+            || !valid_model_profile_configuration(configuration)
+            || !valid_model_profile_api_key(api_key.as_str()))
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "model profile configuration is invalid"
         ));
     }
     if let Command::Execute {
@@ -1698,6 +1849,59 @@ fn valid_model_profile_api_key(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_MODEL_PROFILE_API_KEY_BYTES
         && value.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+fn valid_model_profile_configuration(configuration: &ModelProfileConfiguration) -> bool {
+    match configuration {
+        ModelProfileConfiguration::OpenRouter { model } => valid_model_identifier(model),
+        ModelProfileConfiguration::OpenAiCompatible { model, base_url } => {
+            valid_model_identifier(model) && valid_openai_compatible_base_url(base_url)
+        }
+    }
+}
+
+fn valid_model_identifier(value: &str) -> bool {
+    !value.is_empty() && value.len() <= MAX_TEXT_RESOURCE_BYTES
+}
+
+fn valid_openai_compatible_base_url(value: &str) -> bool {
+    if value.len() > MAX_MODEL_PROFILE_BASE_URL_BYTES
+        || !value.starts_with("https://")
+        || value
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+    {
+        return false;
+    }
+
+    let Some(authority_and_path) = value.strip_prefix("https://") else {
+        return false;
+    };
+    let Some((authority, path)) = authority_and_path
+        .split_once('/')
+        .or(Some((authority_and_path, "")))
+    else {
+        return false;
+    };
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('?')
+        || authority.contains('#')
+        || path.contains('?')
+        || path.contains('#')
+        || authority
+            .split_once(':')
+            .map_or(authority, |(host, _)| host)
+            .eq_ignore_ascii_case("openrouter.ai")
+    {
+        return false;
+    }
+
+    let normalized_path = path.trim_end_matches('/');
+    !normalized_path.eq_ignore_ascii_case("chat/completions")
+        && !normalized_path
+            .to_ascii_lowercase()
+            .ends_with("/chat/completions")
 }
 
 fn validate_execution_response(response: &ExecutionResponse) -> Result<(), Error> {
