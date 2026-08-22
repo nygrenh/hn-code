@@ -242,10 +242,12 @@ impl OpenAiConfig {
     }
 
     pub(crate) fn chat_completions_url(&self) -> String {
-        format!(
-            "{}/v1/chat/completions",
-            self.base_url.trim_end_matches('/')
-        )
+        let base_url = self.base_url.trim_end_matches('/');
+        if base_url.ends_with("/v1") {
+            format!("{base_url}/chat/completions")
+        } else {
+            format!("{base_url}/v1/chat/completions")
+        }
     }
 
     /// Returns the request timeout.
@@ -333,7 +335,10 @@ fn validate_base_url(value: &str) -> Result<(), Error> {
 fn validate_openrouter_base_url(value: &str) -> Result<(), Error> {
     let parsed = reqwest::Url::parse(value)
         .map_err(|error| agent_openai_err!(InvalidConfig, "base URL is invalid", error))?;
-    if parsed.host_str() == Some("openrouter.ai") && matches!(parsed.path(), "/api/v1" | "/api/v1/")
+    if parsed.host_str().is_some_and(|host| {
+        host.trim_end_matches('.')
+            .eq_ignore_ascii_case("openrouter.ai")
+    }) && matches!(parsed.path(), "/api/v1" | "/api/v1/")
     {
         return Err(agent_openai_err!(
             InvalidConfig,

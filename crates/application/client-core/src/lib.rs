@@ -242,6 +242,25 @@ impl<S: ReplicaStore> Client<S> {
         }))
     }
 
+    /// Builds a correlated request to persist and activate a provider-tagged
+    /// model profile. The API key is transient and is never returned by the
+    /// master or stored in session events.
+    pub fn add_model_profile_command(
+        &self,
+        request_id: RequestId,
+        profile: impl Into<String>,
+        configuration: protocol::ModelProfileConfiguration,
+        api_key: protocol::ModelProfileApiKey,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::AddModelProfile {
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
+            profile: profile.into(),
+            configuration,
+            api_key,
+        }))
+    }
+
     /// Validates and applies the correlated event returned by a control command.
     ///
     /// # Errors

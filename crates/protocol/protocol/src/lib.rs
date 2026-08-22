@@ -202,7 +202,7 @@ pub enum ModelProviderKind {
 /// model identifier; custom compatible endpoints must explicitly provide an
 /// HTTPS API base URL, never a full chat-completions URL.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(crate = "serde", rename_all = "snake_case")]
+#[serde(crate = "serde", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModelProfileConfiguration {
     OpenRouter { model: String },
     OpenAiCompatible { model: String, base_url: String },
@@ -678,20 +678,17 @@ impl Command {
                 session_id,
                 profile,
                 model,
-                api_key,
                 ..
             } => {
                 put_identity_tag(&mut bytes, b"add-openrouter-model-profile");
                 put_identity_id(&mut bytes, *session_id);
                 put_identity_string(&mut bytes, profile);
                 put_identity_string(&mut bytes, model);
-                put_identity_string(&mut bytes, api_key.as_str());
             }
             Self::AddModelProfile {
                 session_id,
                 profile,
                 configuration,
-                api_key,
                 ..
             } => {
                 put_identity_tag(&mut bytes, b"add-model-profile");
@@ -708,7 +705,6 @@ impl Command {
                         put_identity_string(&mut bytes, base_url);
                     }
                 }
-                put_identity_string(&mut bytes, api_key.as_str());
             }
             Self::AppendMessage {
                 session_id,
@@ -1892,6 +1888,7 @@ fn valid_openai_compatible_base_url(value: &str) -> bool {
         || authority
             .split_once(':')
             .map_or(authority, |(host, _)| host)
+            .trim_end_matches('.')
             .eq_ignore_ascii_case("openrouter.ai")
     {
         return false;

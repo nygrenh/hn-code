@@ -30,7 +30,8 @@ use master_services::MasterService;
 use observe_base::tracing::{debug, error, info, warn};
 use protocol::{
     Command, CommandEventResponse, Cursor, ExecutionResponse, Frame, Message, ModelProfile,
-    ModelProviderKind, PairingResponse, ResumeRequest, SyncResponse, WireError, WireErrorCode,
+    ModelProfileConfiguration, ModelProviderKind, PairingResponse, ResumeRequest, SyncResponse,
+    WireError, WireErrorCode,
 };
 use replica::to_wire_event;
 use secure_channel::{
@@ -527,11 +528,40 @@ fn add_openrouter_model_profile(
     })
 }
 
+fn add_model_profile(
+    config_path: PathBuf,
+    credentials_path: PathBuf,
+    alias: String,
+    configuration: ModelProfileConfiguration,
+    api_key: String,
+) -> Result<ModelProfileRegistry, Error> {
+    with_model_profile_lock(&config_path.clone(), || {
+        recover_model_profile_transaction(&config_path, &credentials_path)?;
+        add_model_profile_unlocked(config_path, credentials_path, alias, configuration, api_key)
+    })
+}
+
 fn add_openrouter_model_profile_unlocked(
     config_path: PathBuf,
     credentials_path: PathBuf,
     alias: String,
     model: String,
+    api_key: String,
+) -> Result<ModelProfileRegistry, Error> {
+    add_model_profile_unlocked(
+        config_path,
+        credentials_path,
+        alias,
+        ModelProfileConfiguration::OpenRouter { model },
+        api_key,
+    )
+}
+
+fn add_model_profile_unlocked(
+    config_path: PathBuf,
+    credentials_path: PathBuf,
+    alias: String,
+    configuration: ModelProfileConfiguration,
     api_key: String,
 ) -> Result<ModelProfileRegistry, Error> {
     validate_profile_alias(&alias)?;
@@ -545,15 +575,31 @@ fn add_openrouter_model_profile_unlocked(
     } else {
         ModelCredentialsFile::default()
     };
+    if config.profiles.contains_key(&alias) || credentials.credentials.contains_key(&alias) {
+        return Err(master_err!(
+            Unavailable,
+            "model profile alias is already configured"
+        ));
+    }
     let credential = alias.clone();
+    let (provider, model, base_url) = match configuration {
+        ModelProfileConfiguration::OpenRouter { model } => {
+            (ConfiguredProviderKind::OpenRouter, model, None)
+        }
+        ModelProfileConfiguration::OpenAiCompatible { model, base_url } => (
+            ConfiguredProviderKind::OpenAiCompatible,
+            model,
+            Some(base_url.trim_end_matches('/').to_owned()),
+        ),
+    };
     config.profiles.insert(
         alias.clone(),
         ModelConfigProfile {
-            provider: ConfiguredProviderKind::OpenRouter,
+            provider,
             model,
             api_key_env: None,
             credential: Some(credential.clone()),
-            base_url: None,
+            base_url,
         },
     );
     if config.default_profile.is_empty() {
@@ -622,10 +668,18 @@ fn with_model_profile_lock<T>(
             .create_new(true)
             .open(&lock_path)
         {
-            Ok(file) => {
-                file.sync_all().map_err(|error| {
-                    master_err!(Startup, "failed to sync model profile lock", error,)
-                })?;
+            Ok(mut file) => {
+                use std::io::Write;
+
+                file.write_all(std::process::id().to_string().as_bytes())
+                    .and_then(|()| file.sync_all())
+                    .map_err(|error| {
+                        master_err!(
+                            Startup,
+                            "failed to initialize model profile configuration lock",
+                            error
+                        )
+                    })?;
                 let _lock = ModelProfileLock { path: lock_path };
                 return action();
             }
@@ -633,7 +687,21 @@ fn with_model_profile_lock<T>(
                 if error.kind() == std::io::ErrorKind::AlreadyExists
                     && Instant::now() < deadline =>
             {
-                std::thread::sleep(Duration::from_millis(25));
+                if stale_model_profile_lock(&lock_path)? {
+                    match std::fs::remove_file(&lock_path) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Err(master_err!(
+                                Startup,
+                                "failed to reclaim stale model profile configuration lock",
+                                error
+                            ));
+                        }
+                    }
+                } else {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 return Err(master_err!(
@@ -649,6 +717,35 @@ fn with_model_profile_lock<T>(
                 ));
             }
         }
+    }
+}
+
+/// Returns whether a lock written by a prior Tau process can be safely
+/// reclaimed.  Locks from older versions without an owner PID remain
+/// conservative and time out rather than being deleted blindly.
+fn stale_model_profile_lock(path: &Path) -> Result<bool, Error> {
+    let owner = match std::fs::read_to_string(path) {
+        Ok(value) => match value.trim().parse::<u32>() {
+            Ok(owner) if owner > 0 => owner,
+            _ => return Ok(false),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(master_err!(
+                Startup,
+                "failed to inspect model profile configuration lock",
+                error
+            ));
+        }
+    };
+    #[cfg(target_os = "linux")]
+    {
+        Ok(!Path::new("/proc").join(owner.to_string()).exists())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _owner = owner;
+        Ok(false)
     }
 }
 
@@ -2400,6 +2497,15 @@ where
             } => {
                 self.security.require_trusted(peer)?;
                 let _configuration = self.model_profile_configuration.lock().await;
+                let command_identity = Command::AddOpenRouterModelProfile {
+                    request_id,
+                    session_id,
+                    profile: profile.clone(),
+                    model: model.clone(),
+                    api_key: api_key.clone(),
+                }
+                .identity();
+                let selection_profile = profile.clone();
                 self.service
                     .session(SessionId::from_uuid(session_id))
                     .await
@@ -2420,18 +2526,140 @@ where
                 .map_err(|error| {
                     master_err!(Startup, "model profile configuration task failed", error,)
                 })??;
-                let mut active = self.model_profiles.write().map_err(|_lock_error| {
-                    master_err!(Lifecycle, "model profile registry lock is poisoned")
-                })?;
-                *active = registry;
-                let profiles = active.wire_profiles(None);
-                Ok(Frame::new(Message::ModelProfileList(
-                    protocol::ModelProfileListResponse {
+                {
+                    let mut active = self.model_profiles.write().map_err(|_lock_error| {
+                        master_err!(Lifecycle, "model profile registry lock is poisoned")
+                    })?;
+                    *active = registry;
+                }
+                let _chat_command = self.chat_commands.lock().await;
+                let outcome = self
+                    .service
+                    .select_model_profile_command(
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
+                        command_identity,
+                        Timestamp::now_utc(),
+                        selection_profile,
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "profile saved, but model selection failed", error)
+                    })?;
+                Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
+                    request_id,
+                    session_id,
+                    event: to_wire_event(outcome.event()),
+                })))
+            }
+            Command::AddModelProfile {
+                request_id,
+                session_id,
+                profile,
+                configuration,
+                api_key,
+            } => {
+                self.security.require_trusted(peer)?;
+                let _configuration_lock = self.model_profile_configuration.lock().await;
+                let command_identity = Command::AddModelProfile {
+                    request_id,
+                    session_id,
+                    profile: profile.clone(),
+                    configuration: configuration.clone(),
+                    api_key: api_key.clone(),
+                }
+                .identity();
+                let selection_profile = profile.clone();
+                self.service
+                    .session(SessionId::from_uuid(session_id))
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not load the session", error)
+                    })?;
+                if let Some(existing_identity) = self
+                    .service
+                    .command_identity(
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(
+                            Service,
+                            "master could not recover model profile selection",
+                            error
+                        )
+                    })?
+                {
+                    if existing_identity != command_identity {
+                        return Err(master_err!(
+                            Service,
+                            "model profile request id conflicts with a prior command"
+                        ));
+                    }
+                    let _chat_command = self.chat_commands.lock().await;
+                    let outcome = self
+                        .service
+                        .select_model_profile_command(
+                            SessionId::from_uuid(session_id),
+                            RequestId::from_uuid(request_id),
+                            command_identity,
+                            Timestamp::now_utc(),
+                            selection_profile,
+                        )
+                        .await
+                        .map_err(|error| {
+                            master_err!(
+                                Service,
+                                "master could not replay model profile selection",
+                                error
+                            )
+                        })?;
+                    return Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
                         request_id,
                         session_id,
-                        profiles,
-                    },
-                )))
+                        event: to_wire_event(outcome.event()),
+                    })));
+                }
+                let (config_path, credentials_path) = configured_model_paths()?;
+                let registry = ::tokio::task::spawn_blocking(move || {
+                    add_model_profile(
+                        config_path,
+                        credentials_path,
+                        profile,
+                        configuration,
+                        api_key.as_str().to_owned(),
+                    )
+                })
+                .await
+                .map_err(|error| {
+                    master_err!(Startup, "model profile configuration task failed", error)
+                })??;
+                {
+                    let mut active = self.model_profiles.write().map_err(|_lock_error| {
+                        master_err!(Lifecycle, "model profile registry lock is poisoned")
+                    })?;
+                    *active = registry;
+                }
+                let _chat_command = self.chat_commands.lock().await;
+                let outcome = self
+                    .service
+                    .select_model_profile_command(
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
+                        command_identity,
+                        Timestamp::now_utc(),
+                        selection_profile,
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "profile saved, but model selection failed", error)
+                    })?;
+                Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
+                    request_id,
+                    session_id,
+                    event: to_wire_event(outcome.event()),
+                })))
             }
             Command::AppendMessage {
                 request_id,
@@ -3622,6 +3850,7 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
             | Command::ListModelProfiles { request_id, .. }
             | Command::SelectModelProfile { request_id, .. }
             | Command::AddOpenRouterModelProfile { request_id, .. }
+            | Command::AddModelProfile { request_id, .. }
             | Command::AppendMessage { request_id, .. }
             | Command::CreateCheckpoint { request_id, .. }
             | Command::CompleteSession { request_id, .. }

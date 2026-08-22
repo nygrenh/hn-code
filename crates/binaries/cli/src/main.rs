@@ -1202,7 +1202,24 @@ struct ChatSession<'a, S> {
     session_id: SessionId,
 }
 
-type ChatLines = tokio::io::Lines<tokio::io::BufReader<tokio::io::Stdin>>;
+/// Owns normal REPL input without retaining a read-ahead buffer.  Secret entry
+/// uses `rpassword` on the same stdin device, so keeping a `BufReader` alive
+/// here could otherwise retain a pasted secret and later submit it as chat.
+struct ChatLines;
+
+impl ChatLines {
+    async fn next_line(&mut self) -> std::io::Result<Option<String>> {
+        ::tokio::task::spawn_blocking(|| {
+            use std::io::BufRead;
+
+            let mut value = String::new();
+            let read = std::io::stdin().lock().read_line(&mut value)?;
+            if read == 0 { Ok(None) } else { Ok(Some(value)) }
+        })
+        .await
+        .map_err(|error| std::io::Error::other(format!("chat input task failed: {error}")))?
+    }
+}
 
 /// One line of chat input's effect on the prompt loop.
 enum LoopSignal {
@@ -1251,7 +1268,6 @@ where
     S: client_core::re_exports::ReplicaStore,
 {
     use std::io::Write;
-    use tokio::io::{AsyncBufReadExt, BufReader};
 
     info!(session_id = %session_id, "chat session ready");
     println!(
@@ -1285,7 +1301,7 @@ where
         pending_store,
         session_id,
     };
-    let mut lines: ChatLines = BufReader::new(tokio::io::stdin()).lines();
+    let mut lines = ChatLines;
     loop {
         print!("> ");
         std::io::stdout()
@@ -1370,7 +1386,7 @@ where
             Ok(LoopSignal::Continue)
         }
         "model" => {
-            chat_model(ctx, rest).await?;
+            chat_model(ctx, lines, rest).await?;
             Ok(LoopSignal::Continue)
         }
         "resume" => {
@@ -1870,18 +1886,25 @@ where
 /// Lists configured models when `rest` is empty, configures an OpenRouter
 /// profile with `/model add openrouter <alias> <model>`, or selects the single
 /// alias supplied by `/model <alias>`.
-async fn chat_model<S>(ctx: &mut ChatSession<'_, S>, rest: &str) -> Result<(), Error>
+async fn chat_model<S>(
+    ctx: &mut ChatSession<'_, S>,
+    lines: &mut ChatLines,
+    rest: &str,
+) -> Result<(), Error>
 where
     S: client_core::re_exports::ReplicaStore,
 {
     if rest.is_empty() {
         return chat_model_list(ctx).await;
     }
+    if rest == "add" {
+        return chat_model_add_wizard(ctx, lines).await;
+    }
     if let Some((alias, model)) = parse_openrouter_profile(rest) {
-        return chat_model_add_openrouter(ctx, alias, model).await;
+        return chat_model_add_openrouter(ctx, lines, alias, model).await;
     }
     let Some(profile) = parse_model_profile_alias(rest) else {
-        println!("[usage: /model <alias> | /model add openrouter <alias> <model>]");
+        println!("[usage: /model <alias> | /model add [openrouter <alias> <model>]]");
         return Ok(());
     };
 
@@ -1908,6 +1931,7 @@ fn parse_openrouter_profile(rest: &str) -> Option<(&str, &str)> {
 
 async fn chat_model_add_openrouter<S>(
     ctx: &mut ChatSession<'_, S>,
+    lines: &mut ChatLines,
     alias: &str,
     model: &str,
 ) -> Result<(), Error>
@@ -1921,18 +1945,202 @@ where
             .map_err(|error| cli_err!(Startup, "failed to read OpenRouter API key", error,))?;
     let api_key = protocol::ModelProfileApiKey::try_from(api_key)
         .map_err(|error| cli_err!(Protocol, "OpenRouter API key is invalid", error,))?;
+    println!(
+        "Review profile:\n  Alias: {alias}\n  Provider: OpenRouter\n  Model: {model}\n  API key: supplied and hidden"
+    );
+    if !wizard_confirm(lines).await? {
+        println!("[model setup cancelled]");
+        return Ok(());
+    }
+    chat_model_add_profile(
+        ctx,
+        alias,
+        protocol::ModelProfileConfiguration::OpenRouter {
+            model: model.to_owned(),
+        },
+        api_key,
+    )
+    .await
+}
+
+async fn chat_model_add_profile<S>(
+    ctx: &mut ChatSession<'_, S>,
+    alias: &str,
+    configuration: protocol::ModelProfileConfiguration,
+    api_key: protocol::ModelProfileApiKey,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
     let request_id = RequestId::new().map_err(id_error)?;
     let command = ctx
         .client
-        .add_openrouter_model_profile_command(request_id, alias, model, api_key);
+        .add_model_profile_command(request_id, alias, configuration, api_key);
     send_frame(ctx.transport, ctx.channel, ctx.codec, &command).await?;
-    let _response = correlated_model_profile_list(
+    let response = correlated_command_event(
         receive_frame(ctx.transport, ctx.channel, ctx.codec).await?,
         request_id,
-        ctx.session_id,
     )?;
-    println!("[OpenRouter model profile '{alias}' configured; select it with /model {alias}]");
+    ctx.client
+        .apply_command_event(request_id, response)
+        .await
+        .map_err(|error| cli_err!(Protocol, "model profile response is invalid", error))?;
+    println!("[model profile '{alias}' configured and selected]");
     Ok(())
+}
+
+async fn chat_model_add_wizard<S>(
+    ctx: &mut ChatSession<'_, S>,
+    lines: &mut ChatLines,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    println!(
+        "Add a model provider:\n\n1. OpenRouter\n   One key for a large model catalog and routing.\n\n2. Custom OpenAI-compatible endpoint\n   A Bearer-authenticated Chat Completions API at your HTTPS base URL."
+    );
+    let Some(provider) = wizard_prompt(lines, "Choose [1-2]: ").await? else {
+        println!("[model setup cancelled]");
+        return Ok(());
+    };
+    let (default_alias, configuration) = match provider.as_str() {
+        "1" => {
+            let Some(alias) = wizard_prompt(lines, "Profile alias [openrouter-main]: ").await?
+            else {
+                println!("[model setup cancelled]");
+                return Ok(());
+            };
+            if is_wizard_back(&alias) {
+                return Box::pin(chat_model_add_wizard(ctx, lines)).await;
+            }
+            let Some(model) = wizard_prompt(lines, "Model ID: ").await? else {
+                println!("[model setup cancelled]");
+                return Ok(());
+            };
+            if is_wizard_back(&model) {
+                return Box::pin(chat_model_add_wizard(ctx, lines)).await;
+            }
+            (
+                if alias.is_empty() {
+                    "openrouter-main".to_owned()
+                } else {
+                    alias
+                },
+                protocol::ModelProfileConfiguration::OpenRouter { model },
+            )
+        }
+        "2" => {
+            println!(
+                "Use an HTTPS API base URL, for example https://gateway.example.com/openai. Do not paste a full /chat/completions URL."
+            );
+            let Some(alias) = wizard_prompt(lines, "Profile alias [compatible-main]: ").await?
+            else {
+                println!("[model setup cancelled]");
+                return Ok(());
+            };
+            if is_wizard_back(&alias) {
+                return Box::pin(chat_model_add_wizard(ctx, lines)).await;
+            }
+            let Some(model) = wizard_prompt(lines, "Model ID: ").await? else {
+                println!("[model setup cancelled]");
+                return Ok(());
+            };
+            if is_wizard_back(&model) {
+                return Box::pin(chat_model_add_wizard(ctx, lines)).await;
+            }
+            let Some(base_url) = wizard_prompt(lines, "API base URL: ").await? else {
+                println!("[model setup cancelled]");
+                return Ok(());
+            };
+            if is_wizard_back(&base_url) {
+                return Box::pin(chat_model_add_wizard(ctx, lines)).await;
+            }
+            (
+                if alias.is_empty() {
+                    "compatible-main".to_owned()
+                } else {
+                    alias
+                },
+                protocol::ModelProfileConfiguration::OpenAiCompatible { model, base_url },
+            )
+        }
+        _ => {
+            println!("[choose 1 or 2]");
+            return Ok(());
+        }
+    };
+    let api_key =
+        ::tokio::task::spawn_blocking(|| rpassword::prompt_password("API key (hidden): "))
+            .await
+            .map_err(|error| cli_err!(Startup, "API key prompt task failed", error))?
+            .map_err(|error| cli_err!(Startup, "failed to read API key", error))?;
+    let api_key = protocol::ModelProfileApiKey::try_from(api_key)
+        .map_err(|error| cli_err!(Protocol, "API key is invalid", error))?;
+    println!(
+        "Review profile:\n  Alias: {default_alias}\n  Provider: {}\n  Model: {}{}\n  API key: supplied and hidden",
+        match &configuration {
+            protocol::ModelProfileConfiguration::OpenRouter { .. } => "OpenRouter",
+            protocol::ModelProfileConfiguration::OpenAiCompatible { .. } =>
+                "Custom OpenAI-compatible",
+        },
+        configuration.model(),
+        match &configuration {
+            protocol::ModelProfileConfiguration::OpenAiCompatible { base_url, .. } =>
+                format!("\n  API base URL: {base_url}"),
+            protocol::ModelProfileConfiguration::OpenRouter { .. } => String::new(),
+        }
+    );
+    if !wizard_confirm(lines).await? {
+        println!("[model setup cancelled]");
+        return Ok(());
+    }
+    chat_model_add_profile(ctx, &default_alias, configuration, api_key).await
+}
+
+/// Reads an explicit wizard confirmation. Empty input defaults to yes, while
+/// unknown input remains local to the wizard and can never commit a profile.
+async fn wizard_confirm(lines: &mut ChatLines) -> Result<bool, Error> {
+    loop {
+        let Some(value) =
+            wizard_prompt(lines, "Save and select for this chat session? [Y/n]: ").await?
+        else {
+            return Ok(false);
+        };
+        match value.to_ascii_lowercase().as_str() {
+            "" | "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => println!("[enter y or n, or cancel]"),
+        }
+    }
+}
+
+async fn wizard_prompt(lines: &mut ChatLines, prompt: &str) -> Result<Option<String>, Error> {
+    loop {
+        print!("{prompt}");
+        std::io::stdout()
+            .flush()
+            .map_err(|error| cli_err!(Output, "failed to flush model setup prompt", error))?;
+        let value = lines
+            .next_line()
+            .await
+            .map_err(|error| cli_err!(Output, "failed to read model setup input", error))?;
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        let value = value.trim().to_owned();
+        if value.eq_ignore_ascii_case("cancel") {
+            return Ok(None);
+        }
+        if value.eq_ignore_ascii_case("help") {
+            println!("[enter a value; use back to restart setup or cancel to discard it]");
+            continue;
+        }
+        return Ok(Some(value));
+    }
+}
+
+fn is_wizard_back(value: &str) -> bool {
+    value.eq_ignore_ascii_case("back")
 }
 
 /// Parses exactly one model-profile alias for `/model <alias>`.
