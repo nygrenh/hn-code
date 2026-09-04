@@ -595,6 +595,35 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn in_flight_cancellation_terminates_process_group() {
+        let executor = Arc::new(LocalExecutor::new(1).expect("valid fixture"));
+        let request = CommandRequest::new(
+            "/bin/sh",
+            vec![OsString::from("-c"), OsString::from("sleep 30 & wait")],
+            Duration::from_secs(30),
+            16,
+        )
+        .expect("valid request");
+        let cancellation = Cancellation::default();
+        let task_executor = Arc::clone(&executor);
+        let task_cancellation = cancellation.clone();
+        let task = tokio::spawn(async move {
+            task_executor
+                .execute(Path::new("/tmp"), request, task_cancellation)
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancellation.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("in-flight cancellation should finish")
+            .expect("execution task should join")
+            .expect("cancellation is a result");
+        assert_eq!(result.status(), CommandStatus::Cancelled);
+    }
+
     #[tokio::test]
     async fn explicit_cancellation_is_terminal() {
         let executor = LocalExecutor::new(1).expect("valid fixture");

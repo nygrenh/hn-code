@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    fs,
-    io::{self, Read},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use crypto::NoiseKeyPair;
@@ -17,6 +18,7 @@ const FORMAT_VERSION: u8 = 1;
 const KEY_SIZE: usize = 32;
 const MAX_TRUSTED_PEERS: usize = 1024;
 const MAX_KEY_STORE_FILE_SIZE: usize = 9 + MAX_TRUSTED_PEERS * KEY_SIZE;
+static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[cfg(test)]
 const MAX_TRUSTED_FILE_SIZE: u64 = MAX_KEY_STORE_FILE_SIZE as u64;
 
@@ -219,6 +221,12 @@ pub trait KeyStore: Send + Sync {
 /// modes. Production integrations should replace this implementation with an
 /// OS-backed secret store; this implementation is intentionally explicit about
 /// being a plaintext development fallback.
+///
+/// The configured root and its parent must be controlled by the caller. This
+/// adapter rejects paths observed as symlinks, but standard portable filesystem
+/// APIs cannot prevent replacement between metadata inspection and opening a
+/// path. Use an OS-backed store when an untrusted local actor can modify those
+/// directories.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileKeyStore {
     root: PathBuf,
@@ -247,19 +255,28 @@ impl FileKeyStore {
     }
 
     fn read(&self, alias: &str, suffix: &str) -> Result<Option<Vec<u8>>, Error> {
+        if !self.validate_existing_root()? {
+            return Ok(None);
+        }
         let path = self.path(alias, suffix)?;
-        let metadata = match fs::metadata(&path) {
+        let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(io_error(error)),
         };
+        if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+            return Err(key_store_err!(
+                InvalidData,
+                "key-store file is not a regular file"
+            ));
+        }
         if metadata.len() > MAX_KEY_STORE_FILE_SIZE as u64 {
             return Err(key_store_err!(
                 InvalidData,
                 "key-store file exceeds the configured limit"
             ));
         }
-        let file = fs::File::open(path).map_err(io_error)?;
+        let file = File::open(path).map_err(io_error)?;
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
         let mut bounded = file.take((MAX_KEY_STORE_FILE_SIZE as u64) + 1);
         bounded.read_to_end(&mut bytes).map_err(io_error)?;
@@ -274,13 +291,76 @@ impl FileKeyStore {
 
     fn write(&self, alias: &str, suffix: &str, bytes: &[u8]) -> Result<(), Error> {
         validate_alias(alias)?;
-        fs::create_dir_all(&self.root).map_err(io_error)?;
-        set_private_mode(&self.root, true)?;
+        if bytes.len() > MAX_KEY_STORE_FILE_SIZE {
+            return Err(key_store_err!(
+                InvalidData,
+                "key-store file exceeds the configured limit"
+            ));
+        }
+        self.ensure_private_root()?;
         let path = self.path(alias, suffix)?;
-        let temporary = path.with_extension(format!("{suffix}.{}.tmp", std::process::id()));
-        fs::write(&temporary, bytes).map_err(io_error)?;
-        set_private_mode(&temporary, false)?;
-        fs::rename(&temporary, &path).map_err(io_error)
+        let (temporary, mut file) = self.create_private_temporary(&path, suffix)?;
+        let write_result = (|| {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary, &path)?;
+            sync_directory(&self.root)
+        })();
+        if write_result.is_err() {
+            let _cleanup_result = fs::remove_file(&temporary);
+        }
+        write_result.map_err(io_error)
+    }
+
+    fn ensure_private_root(&self) -> Result<(), Error> {
+        create_missing_root_directories(&self.root)?;
+        let _root_exists = self.validate_existing_root()?;
+        set_private_mode(&self.root, true)?;
+        // Persist the root's permissions and, when newly created, its
+        // directory metadata after every parent-entry sync below.
+        sync_directory(&self.root).map_err(io_error)
+    }
+
+    fn validate_existing_root(&self) -> Result<bool, Error> {
+        let metadata = match fs::symlink_metadata(&self.root) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(io_error(error)),
+        };
+        validate_directory_metadata(&metadata)?;
+        Ok(true)
+    }
+
+    fn create_private_temporary(
+        &self,
+        path: &Path,
+        suffix: &str,
+    ) -> Result<(PathBuf, File), Error> {
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| key_store_err!(InvalidAlias, "key-store path is invalid"))?;
+        for _attempt in 0..32 {
+            let counter = TEMPORARY_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let temporary = self.root.join(format!(
+                ".{file_name}.{suffix}.{}.{}.tmp",
+                std::process::id(),
+                counter
+            ));
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            set_private_file_options(&mut options);
+            match options.open(&temporary) {
+                Ok(file) => return Ok((temporary, file)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(io_error(error)),
+            }
+        }
+        Err(key_store_err!(
+            Io,
+            "unable to allocate a private temporary key-store file"
+        ))
     }
 }
 
@@ -514,6 +594,75 @@ pub mod fuzz_support {
     pub const FORMAT_VERSION_BYTE: u8 = FORMAT_VERSION;
 }
 
+/// Creates missing root components one at a time. Each successful creation is
+/// followed by syncing its parent, so a successful first write does not
+/// acknowledge a newly created root entry before it is durable on Unix.
+fn create_missing_root_directories(root: &Path) -> Result<(), Error> {
+    let mut missing = Vec::new();
+    let mut current = root;
+    loop {
+        match fs::symlink_metadata(current) {
+            Ok(metadata) => {
+                validate_directory_metadata(&metadata)?;
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                missing.push(current.to_path_buf());
+                current = current
+                    .parent()
+                    .ok_or_else(|| key_store_err!(InvalidData, "key-store root has no parent"))?;
+            }
+            Err(error) => return Err(io_error(error)),
+        }
+    }
+    for directory in missing.iter().rev() {
+        match fs::create_dir(directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let metadata = fs::symlink_metadata(directory).map_err(io_error)?;
+                validate_directory_metadata(&metadata)?;
+            }
+            Err(error) => return Err(io_error(error)),
+        }
+        let parent = directory
+            .parent()
+            .ok_or_else(|| key_store_err!(InvalidData, "key-store root has no parent"))?;
+        sync_directory(parent).map_err(io_error)?;
+    }
+    Ok(())
+}
+
+fn validate_directory_metadata(metadata: &fs::Metadata) -> Result<(), Error> {
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+        return Err(key_store_err!(
+            InvalidData,
+            "key-store root is not a directory"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> io::Result<()> {
+    // std does not expose a portable directory fsync on non-Unix targets.
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_private_file_options(options: &mut OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    options.mode(0o600);
+}
+
+#[cfg(not(unix))]
+fn set_private_file_options(_options: &mut OpenOptions) {}
+
 fn io_error(error: io::Error) -> Error {
     key_store_err!(Io, "key-store filesystem operation failed", error)
 }
@@ -658,6 +807,66 @@ mod tests {
                 "alias should be rejected: {alias:?}"
             );
         }
+    }
+
+    #[test]
+    fn first_write_creates_nested_root() {
+        let fixture = TempDir::new();
+        let root = fixture.path().join("first").join("second");
+        let store = FileKeyStore::new(&root);
+
+        let identity = store
+            .load_or_create_identity("client")
+            .expect("first identity write");
+        assert!(root.is_dir(), "nested root was created");
+        assert_eq!(
+            store
+                .load_identity("client")
+                .expect("read nested identity")
+                .expect("identity is present"),
+            identity
+        );
+        // This verifies the creation path reaches publication. Power-loss
+        // durability is provided by the Unix parent-directory syncs, not by
+        // ordinary process-level tests.
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_root_is_rejected() {
+        let fixture = TempDir::new();
+        let root = fixture.path().join("key-store");
+        let outside = fixture.path().join("outside");
+        fs::create_dir(&outside).expect("create outside fixture");
+        std::os::unix::fs::symlink(&outside, &root).expect("create root symlink fixture");
+        let store = FileKeyStore::new(root);
+
+        assert_eq!(
+            store
+                .load_identity("client")
+                .expect_err("root symlink rejected")
+                .kind(),
+            ErrorKind::InvalidData
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_records_are_rejected() {
+        let fixture = TempDir::new();
+        let store = FileKeyStore::new(fixture.path());
+        let target = fixture.path().join("outside");
+        fs::write(&target, b"not a key-store record").expect("write target fixture");
+        std::os::unix::fs::symlink(&target, store.path("client", "identity").unwrap())
+            .expect("create symlink fixture");
+
+        assert_eq!(
+            store
+                .load_identity("client")
+                .expect_err("symlink rejected")
+                .kind(),
+            ErrorKind::InvalidData
+        );
     }
 
     #[test]
@@ -871,6 +1080,16 @@ mod tests {
                 & 0o777;
             assert_eq!(mode, 0o600, "unexpected mode for {alias}.{suffix}");
         }
+        assert!(
+            fs::read_dir(fixture.path())
+                .expect("read private fixture")
+                .all(|entry| !entry
+                    .expect("fixture entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")),
+            "successful writes clean up their owned temporary files"
+        );
     }
 
     mod proptests {

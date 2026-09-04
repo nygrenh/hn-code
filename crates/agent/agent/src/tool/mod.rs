@@ -1,6 +1,6 @@
 use crate::prelude::*;
 
-use std::fmt;
+use std::{collections::HashSet, fmt};
 
 const MAX_TOOL_NAME_BYTES: usize = 128;
 const MAX_TOOL_DESCRIPTION_BYTES: usize = 4 * 1024;
@@ -328,13 +328,19 @@ impl ToolActivity {
                 "tool activity results do not match its calls"
             ));
         }
-        for call in &calls {
-            if !results.iter().any(|result| result.call_id() == call.id()) {
-                return Err(agent_err!(
-                    InvalidRequest,
-                    "tool activity is missing a result for a call"
-                ));
-            }
+        let call_ids: HashSet<_> = calls.iter().map(ToolCall::id).collect();
+        if call_ids.len() != calls.len() {
+            return Err(agent_err!(
+                InvalidRequest,
+                "tool activity contains duplicate call ids"
+            ));
+        }
+        let result_ids: HashSet<_> = results.iter().map(ToolResult::call_id).collect();
+        if result_ids.len() != results.len() || result_ids != call_ids {
+            return Err(agent_err!(
+                InvalidRequest,
+                "tool activity results do not map one-to-one to its calls"
+            ));
         }
         Ok(Self { calls, results })
     }
@@ -374,8 +380,9 @@ impl ChatOutcome {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::InvalidResponse`] when `tool_calls` is empty or
-    /// exceeds the maximum number of calls accepted per response.
+    /// Returns [`ErrorKind::InvalidResponse`] when `tool_calls` is empty,
+    /// exceeds the maximum number of calls accepted per response, or contains
+    /// duplicate provider call ids.
     pub fn try_tool_calls(tool_calls: Vec<ToolCall>) -> Result<Self, Error> {
         if tool_calls.is_empty() {
             return Err(agent_err!(
@@ -387,6 +394,18 @@ impl ChatOutcome {
             return Err(agent_err!(
                 InvalidResponse,
                 "provider returned too many tool calls"
+            ));
+        }
+        if tool_calls
+            .iter()
+            .map(ToolCall::id)
+            .collect::<HashSet<_>>()
+            .len()
+            != tool_calls.len()
+        {
+            return Err(agent_err!(
+                InvalidResponse,
+                "provider returned duplicate tool call ids"
             ));
         }
         Ok(Self::ToolCalls(tool_calls))

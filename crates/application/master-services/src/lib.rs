@@ -9,8 +9,8 @@
 use event_log::{AssistantResponse, EventPayload, ExecutionResult};
 use id_base::{ProjectId, RequestId};
 use session::{
-    CommandIdentity, CreateResult, EventInput, IdempotencyKey, Session, SessionEventPage,
-    SessionId, SessionRepository, SessionSnapshot,
+    CommandIdentity, CreateResult, EventInput, ExecutionAttemptReservation, IdempotencyKey,
+    Session, SessionEventPage, SessionId, SessionRepository, SessionSnapshot,
 };
 use time_base::Timestamp;
 
@@ -372,7 +372,48 @@ where
             .map_err(repository_error)
     }
 
+    /// Durably reserves an externally effectful execution attempt.
+    ///
+    /// `New` authorizes one process launch. `Existing` means a matching prior
+    /// launch may have completed without a terminal event, so callers must
+    /// return an uncertain outcome and must not launch again. A different
+    /// identity for the same request is rejected as a repository conflict.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source-preserving repository error for missing sessions,
+    /// identity conflicts, corruption, or operational failure. A commit-racing
+    /// cancellation/error is uncertain; retry this reservation with the same
+    /// request and identity before launching any process.
+    ///
+    /// The caller owns deadlines and cancellation. Reservation is atomic and
+    /// creates no task or background cleanup.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for invalid state, persistence failure,
+    /// deadlines, or cancellation.
+    pub async fn reserve_execution_attempt(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+    ) -> Result<ExecutionAttemptReservation, Error> {
+        self.repository
+            .reserve_execution_attempt(
+                session_id,
+                IdempotencyKey::new(request_id, command_identity),
+            )
+            .await
+            .map_err(repository_error)
+    }
+
     /// Atomically commits or replays a terminal execution result.
+    ///
+    /// Callers must first obtain [`Self::reserve_execution_attempt`] with the
+    /// same request and identity. The SQLite adapter rejects an unreserved
+    /// terminal execution result so the durable reservation remains the sole
+    /// authority for whether a process may launch.
     ///
     /// # Errors
     /// Returns invalid-request for malformed correlation and repository errors
@@ -392,6 +433,12 @@ where
         occurred_at: Timestamp,
         result: ExecutionResult,
     ) -> Result<CommandOutcome, Error> {
+        if result.request_id() != request_id || result.command_identity() != command_identity {
+            return Err(master_services_err!(
+                InvalidRequest,
+                "execution result correlation does not match its reservation"
+            ));
+        }
         self.append_idempotent(
             session_id,
             IdempotencyKey::new(request_id, command_identity),
@@ -812,6 +859,7 @@ mod tests {
         session: Mutex<Option<Session>>,
         creation: Mutex<Option<(RequestId, CommandIdentity)>>,
         idempotency: Mutex<HashMap<StoredIdempotencyKey, (CommandIdentity, u64)>>,
+        execution_attempts: Mutex<HashMap<StoredIdempotencyKey, CommandIdentity>>,
     }
 
     impl SessionRepository for MemoryRepository {
@@ -1011,6 +1059,42 @@ mod tests {
             })
         }
 
+        fn reserve_execution_attempt<'a>(
+            &'a self,
+            session_id: SessionId,
+            key: IdempotencyKey,
+        ) -> BoxFuture<'a, Result<ExecutionAttemptReservation, Self::Error>> {
+            Box::pin(async move {
+                if self.session.lock().unwrap().is_none() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "session missing",
+                    ));
+                }
+                let request = (session_id, key.request_id());
+                if self.idempotency.lock().unwrap().contains_key(&request) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "execution request already has a committed command",
+                    ));
+                }
+                let mut attempts = self.execution_attempts.lock().unwrap();
+                match attempts.get(&request) {
+                    Some(identity) if *identity == key.command_identity() => {
+                        Ok(ExecutionAttemptReservation::Existing)
+                    }
+                    Some(_) => Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "execution request was reused for a different command",
+                    )),
+                    None => {
+                        attempts.insert(request, key.command_identity());
+                        Ok(ExecutionAttemptReservation::New)
+                    }
+                }
+            })
+        }
+
         fn load_command_identity<'a>(
             &'a self,
             session_id: SessionId,
@@ -1149,6 +1233,62 @@ mod tests {
         );
         assert!(!page.has_more());
         assert_eq!(page.persisted_last_sequence(), 3);
+    }
+
+    #[runtime_base::tokio::test]
+    async fn execution_attempt_reservation_returns_existing_without_authorizing_a_rerun() {
+        let service = MasterService::new(MemoryRepository::default());
+        let session_id = SessionId::new().unwrap();
+        service
+            .start_session(
+                session_id,
+                ProjectId::new().unwrap(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .await
+            .unwrap();
+        let request_id = RequestId::new().unwrap();
+        let identity = CommandIdentity::from_bytes([2; 32]);
+        assert_eq!(
+            service
+                .reserve_execution_attempt(session_id, request_id, identity)
+                .await
+                .unwrap(),
+            ExecutionAttemptReservation::New
+        );
+        assert_eq!(
+            service
+                .reserve_execution_attempt(session_id, request_id, identity)
+                .await
+                .unwrap(),
+            ExecutionAttemptReservation::Existing
+        );
+        let _conflict = service
+            .reserve_execution_attempt(session_id, request_id, CommandIdentity::from_bytes([3; 32]))
+            .await
+            .unwrap_err();
+
+        let mismatched_result = ExecutionResult::try_new(
+            RequestId::new().unwrap(),
+            CommandIdentity::from_bytes([3; 32]),
+            event_log::ExecutionOutcome::Exited { code: Some(0) },
+            None,
+            None,
+            false,
+            false,
+        )
+        .unwrap();
+        let error = service
+            .append_execution_result(
+                session_id,
+                request_id,
+                identity,
+                Timestamp::from_unix_timestamp(2).unwrap(),
+                mismatched_result,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidRequest);
     }
 
     #[runtime_base::tokio::test]

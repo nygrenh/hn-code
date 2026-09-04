@@ -260,15 +260,16 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             write_client_output(command_name, None, &client, "synchronized", None)?;
         }
         CliCommand::Chat => {
-            // Chat gets its own pending-record file rather than sharing
-            // `pending_store` with one-shot commands: the interactive loop
-            // clears a leftover record it can't identify by content (see
-            // `clear_stale`), which is only safe when nothing but a chat
-            // session for this session id could ever have written it.
-            let chat_pending_store = match &pending_file_override {
-                Some(_) => pending_store.clone(),
-                None => PendingStore::new(chat_pending_path(&pending_path, session_id)),
-            };
+            // The default chat path is session-specific. An explicit pending-file
+            // override deliberately shares its record with one-shot commands, so
+            // an uncertain command remains retryable instead of being discarded
+            // merely by entering the chat REPL.
+            let chat_pending_store = chat_pending_store(
+                &pending_store,
+                pending_file_override.as_ref(),
+                &pending_path,
+                session_id,
+            );
             let reconnect_config = ChatReconnectConfig {
                 master_url: &master_url,
                 identity: &identity,
@@ -487,11 +488,25 @@ async fn establish_session(
     Ok((transport, channel))
 }
 
+/// Selects the interactive chat REPL's pending record.
+///
+/// The default is session-specific so separate chats do not block each other.
+/// An explicit override intentionally shares the caller-selected record with
+/// one-shot commands; it is never automatically abandoned by the REPL.
+fn chat_pending_store(
+    pending_store: &PendingStore,
+    pending_file_override: Option<&PathBuf>,
+    pending_path: &Path,
+    session_id: SessionId,
+) -> PendingStore {
+    pending_file_override.map_or_else(
+        || PendingStore::new(chat_pending_path(pending_path, session_id)),
+        |_| pending_store.clone(),
+    )
+}
+
 /// Derives the interactive chat REPL's own pending-record path from the
 /// default one-shot pending path, keyed by session id.
-///
-/// Chat needs a file no other command shares (see the `Chat` arm in
-/// [`run`]) so it can safely clear a record it cannot otherwise identify.
 fn chat_pending_path(pending_path: &Path, session_id: SessionId) -> PathBuf {
     let parent = pending_path
         .parent()
@@ -1253,6 +1268,11 @@ const CHAT_COMMANDS: &[(&str, &str, &str)] = &[
         "<workspace> <revision> <program> [args...]",
         "run a command in an isolated worktree",
     ),
+    (
+        "abandon",
+        "confirm",
+        "discard an uncertain pending command after deliberate reconciliation",
+    ),
 ];
 
 async fn run_interactive_chat<S>(
@@ -1274,24 +1294,6 @@ where
         "connected to session {}; type a message and press enter, /help for commands",
         session_id.into_uuid()
     );
-
-    // A record left behind here belongs to a previous `chat` process for
-    // this same session that never got the chance to clear it (crash, kill,
-    // an ungraceful pane restart). This process now owns the terminal, so
-    // nothing could still be relying on that record; drop it so the first
-    // message of this session isn't rejected as "another command has an
-    // uncertain outcome".
-    if pending_store.clear_stale().await.map_err(|error| {
-        cli_err!(
-            Pending,
-            "failed to reconcile a leftover pending command",
-            error,
-        )
-    })? {
-        println!(
-            "[a previous message's delivery could not be confirmed and will not be retried; resend it if it didn't arrive]"
-        );
-    }
 
     let mut ctx = ChatSession {
         client,
@@ -1412,6 +1414,10 @@ where
             chat_exec(ctx, rest).await?;
             Ok(LoopSignal::Continue)
         }
+        "abandon" => {
+            chat_abandon(ctx.pending_store, rest == "confirm").await?;
+            Ok(LoopSignal::Continue)
+        }
         other => {
             println!("[unknown command /{other}; try /help]");
             Ok(LoopSignal::Continue)
@@ -1428,6 +1434,21 @@ fn chat_help() {
             println!("  /{name} {args} — {description}");
         }
     }
+}
+
+async fn chat_abandon(pending_store: &PendingStore, confirmed: bool) -> Result<(), Error> {
+    if !confirmed {
+        println!(
+            "[abandonment discards an uncertain command's retry identity; run /abandon confirm to proceed]"
+        );
+        return Ok(());
+    }
+    if pending_store.clear_stale().await? {
+        println!("[discarded the uncertain pending command]");
+    } else {
+        println!("[no pending command to discard]");
+    }
+    Ok(())
 }
 
 fn chat_clear() -> Result<(), Error> {
@@ -1669,9 +1690,13 @@ where
     Ok(response)
 }
 
-/// Runs `acquire → work → clear`, clearing the local pending record on
-/// either outcome (best effort on failure) so this command's identity can
-/// never block a later, different command.
+/// Runs `acquire → work → clear`, retaining the local pending record when
+/// `work` fails because the command may already have committed remotely.
+///
+/// A successful `work` has received and locally applied a correlated durable
+/// result, so only that outcome clears the record. An uncertain command stays
+/// retryable with its original request identity until the user explicitly
+/// abandons it with `/abandon confirm`.
 async fn run_pending_command<F, Fut, T>(
     pending_store: &PendingStore,
     identity: CommandIdentity,
@@ -1683,9 +1708,7 @@ where
 {
     let request_id = pending_store.acquire(identity, None).await?;
     let result = work(request_id).await;
-    if result.is_err() {
-        let _clear_result = pending_store.clear(request_id, identity).await;
-    } else {
+    if result.is_ok() {
         pending_store.clear(request_id, identity).await?;
     }
     result
@@ -1693,10 +1716,10 @@ where
 
 /// Runs one send/receive/apply/resync round trip for a single chat message.
 ///
-/// Any failure here is released back to the caller with the local pending
-/// record already cleared (best effort) — the caller decides whether to
-/// warn-and-continue or reconnect, but never needs to worry about this
-/// turn's identity blocking a later, different message.
+/// Any failure leaves the pending record intact because transport, response
+/// correlation, local application, and resynchronization failures cannot
+/// prove that the master did not commit the command. The next attempt reuses
+/// the original request identity.
 async fn run_chat_turn<S>(ctx: &mut ChatSession<'_, S>, content: &str) -> Result<String, Error>
 where
     S: client_core::re_exports::ReplicaStore,
@@ -1799,17 +1822,8 @@ where
         tokio::select! {
             biased;
             line = lines.next_line() => {
-                let Some(line) = line
-                    .map_err(|error| cli_err!(Output, "failed to read chat input", error,))?
-                else {
+                if !handle_reconnect_input(line)? {
                     return Ok(false);
-                };
-                let typed = line.trim();
-                if typed == "/exit" || typed == "/quit" {
-                    return Ok(false);
-                }
-                if !typed.is_empty() {
-                    println!("[still reconnecting to master; message not sent]");
                 }
             }
             established = establish_session(
@@ -1821,8 +1835,16 @@ where
                     Ok(session) => break session,
                     Err(error) => {
                         warn!(error = %error.message(), "reconnect attempt failed");
-                        tokio::time::sleep(delay).await;
-                        delay = (delay * 2).min(Duration::from_secs(10));
+                        loop {
+                            match wait_for_reconnect_backoff(lines.next_line(), delay).await? {
+                                ReconnectBackoff::Exit => return Ok(false),
+                                ReconnectBackoff::Continue => {}
+                                ReconnectBackoff::Elapsed => {
+                                    delay = (delay * 2).min(Duration::from_secs(10));
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1841,6 +1863,44 @@ where
     resume_until_complete(ctx.client, &mut resume_exchange).await?;
     println!("[reconnected]");
     Ok(true)
+}
+
+enum ReconnectBackoff {
+    Continue,
+    Exit,
+    Elapsed,
+}
+
+fn handle_reconnect_input(line: std::io::Result<Option<String>>) -> Result<bool, Error> {
+    let Some(line) = line.map_err(|error| cli_err!(Output, "failed to read chat input", error,))?
+    else {
+        return Ok(false);
+    };
+    let typed = line.trim();
+    if typed == "/exit" || typed == "/quit" {
+        return Ok(false);
+    }
+    if !typed.is_empty() {
+        println!("[still reconnecting to master; message not sent]");
+    }
+    Ok(true)
+}
+
+async fn wait_for_reconnect_backoff<F>(input: F, delay: Duration) -> Result<ReconnectBackoff, Error>
+where
+    F: Future<Output = std::io::Result<Option<String>>>,
+{
+    tokio::select! {
+        biased;
+        line = input => {
+            if handle_reconnect_input(line)? {
+                Ok(ReconnectBackoff::Continue)
+            } else {
+                Ok(ReconnectBackoff::Exit)
+            }
+        }
+        () = tokio::time::sleep(delay) => Ok(ReconnectBackoff::Elapsed),
+    }
 }
 
 async fn chat_sessions<S>(ctx: &mut ChatSession<'_, S>) -> Result<(), Error>
@@ -2239,6 +2299,44 @@ mod tests {
     use protocol::{WireEvent, WireEventPayload, WireTimestamp};
     use replica::to_wire_event;
 
+    struct PendingCommandFixture {
+        directory: PathBuf,
+    }
+
+    impl PendingCommandFixture {
+        fn new(label: &str) -> Self {
+            let directory = std::env::temp_dir().join(format!(
+                "tau-cli-{label}-{}",
+                RequestId::new().expect("test request ID")
+            ));
+            std::fs::create_dir(&directory).expect("test pending directory");
+            Self { directory }
+        }
+
+        fn path(&self) -> PathBuf {
+            self.directory.join("pending.json")
+        }
+
+        fn store(&self) -> PendingStore {
+            PendingStore::new(self.path())
+        }
+    }
+
+    impl Drop for PendingCommandFixture {
+        fn drop(&mut self) {
+            let _cleanup_result = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    fn pending_command_identity() -> CommandIdentity {
+        protocol::Command::AppendMessage {
+            request_id: Id::nil(),
+            session_id: Id::from_u128(7),
+            content: "message".to_owned(),
+        }
+        .identity()
+    }
+
     fn response(request_id: RequestId, session_id: SessionId) -> ChatResponse {
         ChatResponse {
             request_id: request_id.into_uuid(),
@@ -2259,6 +2357,94 @@ mod tests {
             },
             content: "model answer".into(),
         }
+    }
+
+    #[runtime_base::tokio::test(flavor = "multi_thread")]
+    async fn chat_preserves_an_overridden_uncertain_command_until_abandoned() {
+        let fixture = PendingCommandFixture::new("pending-command");
+        let store = fixture.store();
+        let identity = pending_command_identity();
+        let issued = std::cell::Cell::new(None);
+
+        let error = run_pending_command(&store, identity, |request_id| {
+            issued.set(Some(request_id));
+            async { Err::<(), _>(cli_err!(Transport, "response was not received")) }
+        })
+        .await
+        .expect_err("uncertain command must be reported");
+        assert_eq!(error.kind(), ErrorKind::Transport);
+
+        let session_id = SessionId::from_uuid(Id::from_u128(8));
+        let chat_store =
+            chat_pending_store(&store, Some(&fixture.path()), &fixture.path(), session_id);
+        let retained = chat_store
+            .acquire(identity, None)
+            .await
+            .expect("chat must preserve the uncertain command request ID");
+        assert_eq!(Some(retained), issued.get());
+        let changed = chat_store
+            .acquire(CommandIdentity::from_bytes([9; 32]), None)
+            .await
+            .expect_err("chat must not replace an uncertain one-shot command");
+        assert_eq!(changed.kind(), ErrorKind::Pending);
+
+        chat_abandon(&chat_store, false)
+            .await
+            .expect("unconfirmed abandonment is informational");
+        assert!(
+            fixture.path().exists(),
+            "unconfirmed abandonment retains the record"
+        );
+        chat_abandon(&chat_store, true)
+            .await
+            .expect("explicit abandonment clears the record");
+        assert!(
+            !fixture.path().exists(),
+            "explicit abandonment removes the retained record"
+        );
+    }
+
+    #[runtime_base::tokio::test(flavor = "multi_thread")]
+    async fn cancelled_pending_command_retains_its_request_identity() {
+        let fixture = PendingCommandFixture::new("cancelled-pending-command");
+        let store = fixture.store();
+        let identity = pending_command_identity();
+        let (started_sender, started_receiver) = tokio::sync::oneshot::channel();
+        let task_store = store.clone();
+        let task = tokio::spawn(async move {
+            run_pending_command(&task_store, identity, |request_id| async move {
+                let _sent = started_sender.send(request_id);
+                std::future::pending::<Result<(), Error>>().await
+            })
+            .await
+        });
+        let issued = started_receiver
+            .await
+            .expect("pending command started after persisting its request ID");
+        task.abort();
+        let cancelled = task.await.expect_err("pending command task was cancelled");
+        assert!(cancelled.is_cancelled());
+
+        let retained = store
+            .acquire(identity, None)
+            .await
+            .expect("cancelled command must retain its request ID");
+        assert_eq!(retained, issued);
+        store
+            .clear_stale()
+            .await
+            .expect("test pending record cleanup");
+    }
+
+    #[runtime_base::tokio::test(flavor = "multi_thread")]
+    async fn reconnect_backoff_accepts_exit_without_waiting_for_its_timer() {
+        let outcome = wait_for_reconnect_backoff(
+            async { Ok(Some("/exit".to_owned())) },
+            Duration::from_secs(60),
+        )
+        .await
+        .expect("queued exit is valid reconnect input");
+        assert!(matches!(outcome, ReconnectBackoff::Exit));
     }
 
     #[test]

@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT command_identity FROM session_execution_attempts\n         WHERE session_id = ? AND request_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "command_identity",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false]
+  },
+  "hash": "e8b755a75be5a34a8688f2d72c1daa94243134b6c98a8406fc53b2c2c624f126"
+}

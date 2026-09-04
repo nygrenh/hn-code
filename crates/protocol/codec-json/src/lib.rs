@@ -421,7 +421,7 @@ mod tests {
 
         let sync_frame = Frame::new(Message::Sync(SyncResponse {
             session_id,
-            events: vec![event_frame_event()],
+            events: vec![event_frame_event(session_id)],
             cursor: Cursor::beginning(),
             complete: true,
         }));
@@ -457,9 +457,9 @@ mod tests {
         );
     }
 
-    fn event_frame_event() -> WireEvent {
+    fn event_frame_event(session_id: Id) -> WireEvent {
         WireEvent {
-            session_id: Id::nil(),
+            session_id,
             sequence: 1,
             event_id: Id::from_u128(1),
             occurred_at: WireTimestamp {

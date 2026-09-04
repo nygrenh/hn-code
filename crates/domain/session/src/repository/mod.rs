@@ -470,6 +470,37 @@ pub trait SessionRepository: Send + Sync {
         input: EventInput,
     ) -> BoxFuture<'a, Result<AppendResult, Self::Error>>;
 
+    /// Atomically reserves an externally effectful execution attempt.
+    ///
+    /// The reservation is keyed by `session_id` and `key.request_id()` and
+    /// binds the request to `key.command_identity()`. A matching prior
+    /// reservation returns [`ExecutionAttemptReservation::Existing`]; callers
+    /// must treat it as an uncertain prior effect and must not execute again.
+    /// Reuse with another identity is a conflict.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's semantic missing-session, conflict, invalid-data,
+    /// or operational error. An error racing with commit is uncertain; callers
+    /// must retry this method with the same key before deciding whether external
+    /// execution is permitted.
+    ///
+    /// The caller owns deadline and cancellation policy. The reservation is one
+    /// atomic transaction: cancellation before commit leaves no reservation;
+    /// cancellation racing with commit requires recovery by retrying the same
+    /// key. Implementations must not block executor workers, detach work, or
+    /// leave transaction cleanup to callers.
+    ///
+    /// # Panics
+    ///
+    /// This operation must not panic for missing sessions, identity conflicts,
+    /// persistence failures, deadlines, or cancellation.
+    fn reserve_execution_attempt<'a>(
+        &'a self,
+        session_id: SessionId,
+        key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<ExecutionAttemptReservation, Self::Error>>;
+
     /// Looks up the command identity reserved by a session request identifier.
     ///
     /// # Errors

@@ -64,6 +64,15 @@ pub(crate) fn migrator() -> sqlx::migrate::Migrator {
                 Cow::Borrowed(include_str!("../../migrations/0007_multi_session.sql")),
                 false,
             ),
+            sqlx::migrate::Migration::new(
+                8,
+                Cow::Borrowed("execution_attempt_reservations"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!(
+                    "../../migrations/0008_execution_attempt_reservations.sql"
+                )),
+                false,
+            ),
         ]),
         ..sqlx::migrate::Migrator::DEFAULT
     }

@@ -14,8 +14,6 @@ base = { workspace = true }
 error-base = { workspace = true }
 id-base = { workspace = true }
 protocol = { workspace = true }
-crypto = { workspace = true }
-secure-channel = { workspace = true }
 sync = { workspace = true }
 replica = { workspace = true }
 

@@ -9,8 +9,9 @@ use base::BoxFuture;
 use event_log::{EventHash, EventLog, EventPayload, LogEvent};
 use id_base::{CommandIdentity, RequestId, SessionId};
 use session::{
-    AppendResult, CreateResult, EventInput, IdempotencyKey, MAX_SESSION_EVENT_PAGE_EVENTS,
-    MAX_SESSION_LIST_PAGE_SESSIONS, Session, SessionEventPage, SessionListPage, SessionRepository,
+    AppendResult, CreateResult, EventInput, ExecutionAttemptReservation, IdempotencyKey,
+    MAX_SESSION_EVENT_PAGE_EVENTS, MAX_SESSION_LIST_PAGE_SESSIONS, Session, SessionEventPage,
+    SessionListPage, SessionRepository,
 };
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -198,7 +199,7 @@ impl SqliteSessionRepository {
         session: Session,
         key: IdempotencyKey,
     ) -> Result<CreateResult, Error> {
-        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let mut transaction = begin_immediate_write(&self.pool).await?;
         if let Some(result) = load_created_from(&mut transaction, key).await? {
             transaction.rollback().await.map_err(database_error)?;
             return Ok(result);
@@ -592,7 +593,7 @@ impl SqliteSessionRepository {
         key: IdempotencyKey,
         input: EventInput,
     ) -> Result<AppendResult, Error> {
-        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let mut transaction = begin_immediate_write(&self.pool).await?;
         let mut session = load_session_from(&mut transaction, session_id)
             .await?
             .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
@@ -604,6 +605,15 @@ impl SqliteSessionRepository {
             return Err(session_sqlite_err!(
                 Conflict,
                 "session creation request ID cannot be reused for another command",
+            ));
+        }
+        if let EventPayload::ExecutionResult(result) = input.payload()
+            && (result.request_id() != key.request_id()
+                || result.command_identity() != key.command_identity())
+        {
+            return Err(session_sqlite_err!(
+                Conflict,
+                "execution result correlation does not match its reservation",
             ));
         }
 
@@ -631,6 +641,32 @@ impl SqliteSessionRepository {
             transaction.rollback().await.map_err(database_error)?;
             return Ok(AppendResult::new(session, event, true));
         }
+        match (
+            load_execution_attempt(&mut transaction, session_id, key.request_id()).await?,
+            input.payload(),
+        ) {
+            (Some(identity), EventPayload::ExecutionResult(_))
+                if identity == key.command_identity() => {}
+            (Some(_), EventPayload::ExecutionResult(_)) => {
+                return Err(session_sqlite_err!(
+                    Conflict,
+                    "execution request ID was already used for a different command",
+                ));
+            }
+            (Some(_), _) => {
+                return Err(session_sqlite_err!(
+                    Conflict,
+                    "execution attempt can only commit an execution result",
+                ));
+            }
+            (None, EventPayload::ExecutionResult(_)) => {
+                return Err(session_sqlite_err!(
+                    Conflict,
+                    "execution result requires a prior execution attempt reservation",
+                ));
+            }
+            (None, _) => {}
+        }
 
         let event = session.append(input).map_err(session_error)?;
         let session_id_bytes = session_id.as_bytes().to_vec();
@@ -647,6 +683,102 @@ impl SqliteSessionRepository {
         insert_idempotency(&mut transaction, session_id, key, event.sequence()).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(AppendResult::new(session, event, false))
+    }
+
+    /// Atomically reserves a side-effecting execution attempt before launch.
+    ///
+    /// A matching reservation is returned as `Existing`, which callers must
+    /// treat as an uncertain prior effect. A matching committed execution
+    /// result also returns `Existing` so callers can recheck and replay it; a
+    /// different identity or another command is a conflict.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound`, `Conflict`, `InvalidData`, or `Database` for the
+    /// corresponding session, identity, storage, or SQLite failure. A
+    /// commit-racing cancellation/error is recovered by retrying the same key.
+    ///
+    /// The caller owns deadline and cancellation policy. The immediate write
+    /// transaction serializes independent repository instances before reading
+    /// or inserting the reservation. Dropping this future rolls back any
+    /// uncommitted reservation and releases its transaction without detached
+    /// cleanup.
+    ///
+    /// # Panics
+    ///
+    /// This method does not panic for missing sessions, identity conflicts,
+    /// SQLite failures, deadline expiry, or cancellation.
+    pub async fn reserve_execution_attempt(
+        &self,
+        session_id: SessionId,
+        key: IdempotencyKey,
+    ) -> Result<ExecutionAttemptReservation, Error> {
+        let mut transaction = begin_immediate_write(&self.pool).await?;
+        let session = load_session_from(&mut transaction, session_id)
+            .await?
+            .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
+        if load_created_from(&mut transaction, key).await?.is_some() {
+            return Err(session_sqlite_err!(
+                Conflict,
+                "session creation request ID cannot be reused for execution",
+            ));
+        }
+        if let Some(record) =
+            load_idempotency(&mut transaction, session_id, key.request_id()).await?
+        {
+            if record.command_identity != key.command_identity() {
+                return Err(session_sqlite_err!(
+                    Conflict,
+                    "request ID was already used for a different command",
+                ));
+            }
+            let event =
+                session
+                    .events()
+                    .iter()
+                    .find(|event| event.sequence() == record.event_sequence)
+                    .ok_or_else(|| {
+                        session_sqlite_err!(
+                            InvalidData,
+                            "idempotency record refers to a missing event",
+                        )
+                    })?;
+            if !matches!(event.payload(), EventPayload::ExecutionResult(_)) {
+                return Err(session_sqlite_err!(
+                    Conflict,
+                    "execution request already has a committed command",
+                ));
+            }
+            transaction.rollback().await.map_err(database_error)?;
+            return Ok(ExecutionAttemptReservation::Existing);
+        }
+        if let Some(identity) =
+            load_execution_attempt(&mut transaction, session_id, key.request_id()).await?
+        {
+            if identity != key.command_identity() {
+                return Err(session_sqlite_err!(
+                    Conflict,
+                    "execution request ID was already used for a different command",
+                ));
+            }
+            transaction.rollback().await.map_err(database_error)?;
+            return Ok(ExecutionAttemptReservation::Existing);
+        }
+        let session_id_bytes = session_id.as_bytes().to_vec();
+        let request_id_bytes = key.request_id().as_bytes().to_vec();
+        let command_identity = key.command_identity().as_bytes().to_vec();
+        sqlx::query!(
+            "INSERT INTO session_execution_attempts (session_id, request_id, command_identity)
+             VALUES (?, ?, ?)",
+            session_id_bytes,
+            request_id_bytes,
+            command_identity,
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(database_error)?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(ExecutionAttemptReservation::New)
     }
 
     /// Reads a session-scoped durable command identity without mutation.
@@ -721,9 +853,10 @@ impl SqliteSessionRepository {
     /// durable outcome uncertain.
     ///
     /// The originating message precedes the assistant event in session order.
-    /// Concurrent callers serialize on the repository's single SQLite
-    /// connection and replay the first committed response. The caller owns the
-    /// deadline. Cancellation before transaction commit rolls back the append;
+    /// Concurrent callers serialize through SQLite's immediate write boundary
+    /// and replay the first committed response, including callers using separate
+    /// repository instances for the same database. The caller owns the deadline.
+    /// Cancellation before transaction commit rolls back the append;
     /// cancellation during commit requires recovery through
     /// [`Self::load_assistant_response_event`]. SQLx operations do not block an
     /// executor thread, and dropping this future releases its transaction and
@@ -755,7 +888,7 @@ impl SqliteSessionRepository {
             }
         }
 
-        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let mut transaction = begin_immediate_write(&self.pool).await?;
         let mut session = load_session_from(&mut transaction, session_id)
             .await?
             .ok_or_else(|| session_sqlite_err!(NotFound, "session does not exist"))?;
@@ -816,6 +949,18 @@ async fn validate_message_request(
         ));
     }
     Ok(())
+}
+
+/// Starts a write transaction that obtains SQLite's database-wide writer lock
+/// before any idempotency or session state is read. This lets independently
+/// pooled repositories recheck the winner's committed record instead of both
+/// observing an absent record and racing their writes.
+async fn begin_immediate_write(
+    pool: &SqlitePool,
+) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, Error> {
+    pool.begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(database_error)
 }
 
 async fn configure_connection(
@@ -893,6 +1038,14 @@ impl SessionRepository for SqliteSessionRepository {
         input: EventInput,
     ) -> BoxFuture<'a, Result<AppendResult, Self::Error>> {
         Box::pin(self.append_idempotent_event(session_id, key, input))
+    }
+
+    fn reserve_execution_attempt<'a>(
+        &'a self,
+        session_id: SessionId,
+        key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<ExecutionAttemptReservation, Self::Error>> {
+        Box::pin(self.reserve_execution_attempt(session_id, key))
     }
 
     fn load_command_identity<'a>(
@@ -1121,6 +1274,31 @@ async fn load_idempotency(
         command_identity: CommandIdentity::from_bytes(command_identity),
         event_sequence,
     }))
+}
+
+async fn load_execution_attempt(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    session_id: SessionId,
+    request_id: RequestId,
+) -> Result<Option<CommandIdentity>, Error> {
+    let session_id = session_id.as_bytes().to_vec();
+    let request_id = request_id.as_bytes().to_vec();
+    let row = sqlx::query!(
+        "SELECT command_identity FROM session_execution_attempts
+         WHERE session_id = ? AND request_id = ?",
+        session_id,
+        request_id,
+    )
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(database_error)?;
+    row.map(|row| {
+        let identity: [u8; 32] = row.command_identity.try_into().map_err(|_bytes| {
+            session_sqlite_err!(InvalidData, "execution attempt identity has invalid length")
+        })?;
+        Ok(CommandIdentity::from_bytes(identity))
+    })
+    .transpose()
 }
 
 async fn insert_idempotency(

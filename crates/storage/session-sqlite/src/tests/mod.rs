@@ -307,6 +307,38 @@ async fn concurrent_creation_retries_converge_on_one_session() {
 }
 
 #[tokio::test]
+async fn independent_repositories_concurrently_replay_one_creation() {
+    let database = TempDatabase::new();
+    let first_repository = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let second_repository = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let (first_candidate, key) = creation_fixture();
+    let second_candidate = Session::new(
+        SessionId::new().unwrap(),
+        ProjectId::new().unwrap(),
+        Timestamp::from_unix_timestamp(20).unwrap(),
+    )
+    .unwrap();
+
+    let (first, second) = tokio::join!(
+        first_repository.create_session_idempotent(first_candidate, key),
+        second_repository.create_session_idempotent(second_candidate, key),
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+
+    assert_ne!(first.replayed(), second.replayed());
+    assert_eq!(first.session(), second.session());
+    assert_eq!(
+        first_repository.load_created_session(key).await.unwrap(),
+        Some(if first.replayed() { first } else { second })
+    );
+}
+
+#[tokio::test]
 async fn creation_replay_survives_repository_restart() {
     let database = TempDatabase::new();
     let (session, key) = creation_fixture();
@@ -523,7 +555,7 @@ async fn migrations_upgrade_and_are_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     let index_count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'session_events_occurred_at'",
@@ -870,6 +902,73 @@ async fn concurrent_retries_share_one_committed_event() {
 }
 
 #[tokio::test]
+async fn independent_repositories_concurrently_replay_one_append() {
+    let database = TempDatabase::new();
+    let first_repository = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let second_repository = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    first_repository
+        .create_session(
+            Session::new(
+                session_id,
+                ProjectId::new().unwrap(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let key = session::IdempotencyKey::new(
+        RequestId::new().unwrap(),
+        CommandIdentity::from_bytes([10; 32]),
+    );
+
+    let (first, second) = tokio::join!(
+        first_repository.append_idempotent_event(
+            session_id,
+            key,
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(2).unwrap(),
+                event_log::EventPayload::Message {
+                    content: "first candidate".into(),
+                },
+            )
+            .unwrap(),
+        ),
+        second_repository.append_idempotent_event(
+            session_id,
+            key,
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(3).unwrap(),
+                event_log::EventPayload::Message {
+                    content: "second candidate".into(),
+                },
+            )
+            .unwrap(),
+        ),
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+
+    assert_ne!(first.replayed(), second.replayed());
+    assert_eq!(first.event(), second.event());
+    assert_eq!(
+        first_repository
+            .load_session(session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .events()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn enables_foreign_keys_and_blocks_deleting_a_referenced_session() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await
@@ -1148,6 +1247,211 @@ async fn assistant_response_replays_and_survives_repository_reload() {
     ));
     assert_eq!(
         repository
+            .load_session(session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .events()
+            .len(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn independent_repositories_concurrently_reserve_one_execution_attempt() {
+    let database = TempDatabase::new();
+    let first_repository = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let second_repository = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let request_id = RequestId::new().unwrap();
+    let key = session::IdempotencyKey::new(request_id, CommandIdentity::from_bytes([12; 32]));
+    first_repository
+        .create_session(
+            Session::new(
+                session_id,
+                ProjectId::new().unwrap(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let (first, second) = tokio::join!(
+        first_repository.reserve_execution_attempt(session_id, key),
+        second_repository.reserve_execution_attempt(session_id, key),
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert_ne!(first, second);
+    assert!(matches!(
+        [first, second],
+        [
+            session::ExecutionAttemptReservation::New,
+            session::ExecutionAttemptReservation::Existing
+        ] | [
+            session::ExecutionAttemptReservation::Existing,
+            session::ExecutionAttemptReservation::New
+        ]
+    ));
+}
+
+#[tokio::test]
+async fn execution_attempt_identity_mismatch_conflicts() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let request_id = RequestId::new().unwrap();
+    repository
+        .create_session(
+            Session::new(
+                session_id,
+                ProjectId::new().unwrap(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    repository
+        .reserve_execution_attempt(
+            session_id,
+            session::IdempotencyKey::new(request_id, CommandIdentity::from_bytes([12; 32])),
+        )
+        .await
+        .unwrap();
+    let error = repository
+        .reserve_execution_attempt(
+            session_id,
+            session::IdempotencyKey::new(request_id, CommandIdentity::from_bytes([13; 32])),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+}
+
+#[tokio::test]
+async fn execution_result_must_match_its_reserved_request_and_identity() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let reserved_request_id = RequestId::new().unwrap();
+    let reserved_identity = CommandIdentity::from_bytes([12; 32]);
+    repository
+        .create_session(
+            Session::new(
+                session_id,
+                ProjectId::new().unwrap(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    repository
+        .reserve_execution_attempt(
+            session_id,
+            session::IdempotencyKey::new(reserved_request_id, reserved_identity),
+        )
+        .await
+        .unwrap();
+    let mismatched_result = event_log::ExecutionResult::try_new(
+        RequestId::new().unwrap(),
+        CommandIdentity::from_bytes([13; 32]),
+        event_log::ExecutionOutcome::Exited { code: Some(0) },
+        None,
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    let input = session::EventInput::new(
+        Timestamp::from_unix_timestamp(2).unwrap(),
+        event_log::EventPayload::ExecutionResult(mismatched_result),
+    )
+    .unwrap();
+    let error = repository
+        .append_idempotent_event(
+            session_id,
+            session::IdempotencyKey::new(reserved_request_id, reserved_identity),
+            input,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+    assert_eq!(
+        repository
+            .load_session(session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .events()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn independent_repositories_concurrently_replay_one_assistant_response() {
+    let database = TempDatabase::new();
+    let first_repository = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let second_repository = SqliteSessionRepository::connect(&database.url())
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let request_id = RequestId::new().unwrap();
+    first_repository
+        .create_session(
+            Session::new(
+                session_id,
+                ProjectId::new().unwrap(),
+                Timestamp::from_unix_timestamp(1).unwrap(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    first_repository
+        .append_idempotent_event(
+            session_id,
+            session::IdempotencyKey::new(request_id, CommandIdentity::from_bytes([11; 32])),
+            session::EventInput::new(
+                Timestamp::from_unix_timestamp(2).unwrap(),
+                event_log::EventPayload::Message {
+                    content: "hello".into(),
+                },
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let input = session::EventInput::new(
+        Timestamp::from_unix_timestamp(3).unwrap(),
+        event_log::EventPayload::AssistantResponse(
+            event_log::AssistantResponse::try_new(request_id, "world").unwrap(),
+        ),
+    )
+    .unwrap();
+
+    let (first, second) = tokio::join!(
+        first_repository.append_assistant_response_event(session_id, request_id, input.clone()),
+        second_repository.append_assistant_response_event(session_id, request_id, input),
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+
+    assert_ne!(first.replayed(), second.replayed());
+    assert_eq!(first.event(), second.event());
+    assert_eq!(
+        first_repository
             .load_session(session_id)
             .await
             .unwrap()

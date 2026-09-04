@@ -37,7 +37,7 @@ use replica::to_wire_event;
 use secure_channel::{
     PeerIdentity, SecureChannel, ServerConfig, ServerHandshake, re_exports::NoiseKeyPair,
 };
-use session::SessionRepository;
+use session::{SessionRepository, SessionStatus};
 use session_sqlite::SqliteSessionRepository;
 use time_base::Timestamp;
 use transport_server::{ServerConnection, ServerTransport};
@@ -70,6 +70,8 @@ pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
 const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MODEL_TIMEOUT: Duration = Duration::from_secs(30);
+const TOOL_CANCELLATION_CLEANUP_TIMEOUT: Duration = Duration::from_secs(35);
+const HANDLER_CLEANUP_SUPERVISOR_TIMEOUT: Duration = Duration::from_secs(70);
 const RESUME_PAGE_EVENTS: usize = 32;
 const HISTORY_WINDOW_EVENTS: usize = 40;
 const DEFAULT_FILE_KEY_STORE_PATH: &str = ".tau/keys";
@@ -372,18 +374,17 @@ impl ModelProfileRegistry {
     }
 }
 
-async fn model_profile_registry_from_env() -> Result<ModelProfileRegistry, Error> {
+async fn model_profile_registry_from_env(
+    task_owner: &MasterTaskOwner,
+) -> Result<ModelProfileRegistry, Error> {
     match optional_environment_value("TAU_MODEL_CONFIG")? {
         Some(path) => {
             let credentials =
                 optional_environment_value("TAU_MODEL_CREDENTIALS")?.map(PathBuf::from);
-            ::tokio::task::spawn_blocking(move || {
+            run_owned_profile_task(task_owner, move || {
                 model_profile_registry_from_file(PathBuf::from(path), credentials)
             })
             .await
-            .map_err(|error| {
-                master_err!(Startup, "model profile configuration task failed", error,)
-            })?
         }
         None => {
             let provider = openai_provider_from_env()?;
@@ -515,6 +516,7 @@ fn configured_model_paths() -> Result<(PathBuf, PathBuf), Error> {
     Ok((PathBuf::from(config), PathBuf::from(credentials)))
 }
 
+#[cfg(test)]
 fn add_openrouter_model_profile(
     config_path: PathBuf,
     credentials_path: PathBuf,
@@ -525,19 +527,6 @@ fn add_openrouter_model_profile(
     with_model_profile_lock(&config_path.clone(), || {
         recover_model_profile_transaction(&config_path, &credentials_path)?;
         add_openrouter_model_profile_unlocked(config_path, credentials_path, alias, model, api_key)
-    })
-}
-
-fn add_model_profile(
-    config_path: PathBuf,
-    credentials_path: PathBuf,
-    alias: String,
-    configuration: ModelProfileConfiguration,
-    api_key: String,
-) -> Result<ModelProfileRegistry, Error> {
-    with_model_profile_lock(&config_path.clone(), || {
-        recover_model_profile_transaction(&config_path, &credentials_path)?;
-        add_model_profile_unlocked(config_path, credentials_path, alias, configuration, api_key)
     })
 }
 
@@ -646,13 +635,17 @@ fn model_profile_lock_path(config_path: &Path) -> PathBuf {
     parent.join(format!(".{file_name}.model-profile.lock"))
 }
 
-struct ModelProfileLock {
-    path: PathBuf,
-}
+/// Holds an advisory lock for the profile configuration transaction.
+///
+/// The lock file is intentionally retained. Advisory locks belong to the
+/// opened file description and the operating system releases them when the
+/// process exits, so a crash cannot strand a PID file or race another process
+/// by unlinking the lock path.
+struct ModelProfileLock(std::fs::File);
 
 impl Drop for ModelProfileLock {
     fn drop(&mut self) {
-        let _remove_result = std::fs::remove_file(&self.path);
+        let _unlock_result = self.0.unlock();
     }
 }
 
@@ -661,55 +654,36 @@ fn with_model_profile_lock<T>(
     action: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
     let lock_path = model_profile_lock_path(config_path);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| {
+            master_err!(
+                Startup,
+                "failed to open model profile configuration lock",
+                error,
+            )
+        })?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock_path)
-        {
-            Ok(mut file) => {
-                use std::io::Write;
-
-                file.write_all(std::process::id().to_string().as_bytes())
-                    .and_then(|()| file.sync_all())
-                    .map_err(|error| {
-                        master_err!(
-                            Startup,
-                            "failed to initialize model profile configuration lock",
-                            error
-                        )
-                    })?;
-                let _lock = ModelProfileLock { path: lock_path };
+        match file.try_lock() {
+            Ok(()) => {
+                let _lock = ModelProfileLock(file);
                 return action();
             }
-            Err(error)
-                if error.kind() == std::io::ErrorKind::AlreadyExists
-                    && Instant::now() < deadline =>
-            {
-                if stale_model_profile_lock(&lock_path)? {
-                    match std::fs::remove_file(&lock_path) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(error) => {
-                            return Err(master_err!(
-                                Startup,
-                                "failed to reclaim stale model profile configuration lock",
-                                error
-                            ));
-                        }
-                    }
-                } else {
-                    std::thread::sleep(Duration::from_millis(25));
-                }
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(std::fs::TryLockError::WouldBlock) => {
                 return Err(master_err!(
                     Resource,
                     "timed out waiting for model profile configuration lock"
                 ));
             }
-            Err(error) => {
+            Err(std::fs::TryLockError::Error(error)) => {
                 return Err(master_err!(
                     Startup,
                     "failed to acquire model profile configuration lock",
@@ -720,33 +694,210 @@ fn with_model_profile_lock<T>(
     }
 }
 
-/// Returns whether a lock written by a prior Tau process can be safely
-/// reclaimed.  Locks from older versions without an owner PID remain
-/// conservative and time out rather than being deleted blindly.
-fn stale_model_profile_lock(path: &Path) -> Result<bool, Error> {
-    let owner = match std::fs::read_to_string(path) {
-        Ok(value) => match value.trim().parse::<u32>() {
-            Ok(owner) if owner > 0 => owner,
-            _ => return Ok(false),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => {
-            return Err(master_err!(
-                Startup,
-                "failed to inspect model profile configuration lock",
-                error
-            ));
-        }
+/// Durable bridge between profile-file publication and session selection.
+///
+/// The intent contains only retry correlation and the public profile alias;
+/// API keys remain exclusively in the private credentials file. It is written
+/// before profile mutation and retained until the matching selection event is
+/// committed. Startup may replay the two-file journal without a session
+/// repository; a matching command retry completes this session-bound intent.
+#[derive(serde::Deserialize, serde::Serialize)]
+struct ModelProfileSelectionIntent {
+    session_id: id_base::Id,
+    request_id: id_base::Id,
+    command_identity: [u8; 32],
+    profile: String,
+}
+
+fn model_profile_selection_intent_path(config_path: &Path) -> PathBuf {
+    let parent = config_path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = config_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("tau");
+    parent.join(format!(".{file_name}.model-profile-selection.intent"))
+}
+
+fn begin_model_profile_selection_intent(
+    config_path: &Path,
+    session_id: id_base::Id,
+    request_id: id_base::Id,
+    command_identity: id_base::CommandIdentity,
+    profile: &str,
+) -> Result<(), Error> {
+    let path = model_profile_selection_intent_path(config_path);
+    let expected = ModelProfileSelectionIntent {
+        session_id,
+        request_id,
+        command_identity: command_identity.into_bytes(),
+        profile: profile.to_owned(),
     };
-    #[cfg(target_os = "linux")]
-    {
-        Ok(!Path::new("/proc").join(owner.to_string()).exists())
+    match std::fs::read_to_string(&path) {
+        Ok(content) => {
+            let existing: ModelProfileSelectionIntent =
+                toml::from_str(&content).map_err(|error| {
+                    master_err!(Startup, "model profile selection intent is invalid", error)
+                })?;
+            if existing.session_id == expected.session_id
+                && existing.request_id == expected.request_id
+                && existing.command_identity == expected.command_identity
+                && existing.profile == expected.profile
+            {
+                Ok(())
+            } else {
+                Err(master_err!(
+                    Resource,
+                    "another model profile selection is awaiting recovery"
+                ))
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let contents = toml::to_string(&expected).map_err(|error| {
+                master_err!(
+                    Startup,
+                    "failed to encode model profile selection intent",
+                    error
+                )
+            })?;
+            atomic_write(&path, contents.as_bytes(), false)
+        }
+        Err(error) => Err(master_err!(
+            Startup,
+            "failed to read model profile selection intent",
+            error
+        )),
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _owner = owner;
-        Ok(false)
+}
+
+fn clear_model_profile_selection_intent(
+    config_path: &Path,
+    session_id: id_base::Id,
+    request_id: id_base::Id,
+    command_identity: id_base::CommandIdentity,
+    profile: &str,
+) -> Result<(), Error> {
+    with_model_profile_lock(config_path, || {
+        let path = model_profile_selection_intent_path(config_path);
+        match std::fs::read_to_string(&path) {
+            Ok(content) => {
+                let existing: ModelProfileSelectionIntent =
+                    toml::from_str(&content).map_err(|error| {
+                        master_err!(Startup, "model profile selection intent is invalid", error)
+                    })?;
+                if existing.session_id != session_id
+                    || existing.request_id != request_id
+                    || existing.command_identity != command_identity.into_bytes()
+                    || existing.profile != profile
+                {
+                    return Err(master_err!(
+                        Resource,
+                        "another model profile selection is awaiting recovery"
+                    ));
+                }
+                std::fs::remove_file(&path).map_err(|error| {
+                    master_err!(Startup, "failed to finalize model profile selection", error)
+                })?;
+                sync_parent_directory(&path)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(master_err!(
+                Startup,
+                "failed to read model profile selection intent",
+                error
+            )),
+        }
+    })
+}
+
+fn prepared_model_profile_registry(
+    config_path: &Path,
+    credentials_path: &Path,
+    profile: &str,
+) -> Result<Option<ModelProfileRegistry>, Error> {
+    let config_text = std::fs::read_to_string(config_path).map_err(|error| {
+        master_err!(Startup, "failed to read model profile configuration", error)
+    })?;
+    let config: ModelConfigFile = toml::from_str(&config_text)
+        .map_err(|error| master_err!(Startup, "model profile configuration is invalid", error))?;
+    if !config.profiles.contains_key(profile) {
+        return Ok(None);
     }
+    model_profile_registry_from_file_unlocked(
+        config_path.to_owned(),
+        Some(credentials_path.to_owned()),
+    )
+    .map(Some)
+}
+
+struct ProfileSelectionRequest {
+    config_path: PathBuf,
+    credentials_path: PathBuf,
+    session_id: id_base::Id,
+    request_id: id_base::Id,
+    command_identity: id_base::CommandIdentity,
+    alias: String,
+}
+
+fn prepare_openrouter_model_profile_selection(
+    request: ProfileSelectionRequest,
+    model: String,
+    api_key: String,
+) -> Result<ModelProfileRegistry, Error> {
+    let ProfileSelectionRequest {
+        config_path,
+        credentials_path,
+        session_id,
+        request_id,
+        command_identity,
+        alias,
+    } = request;
+    with_model_profile_lock(&config_path.clone(), || {
+        recover_model_profile_transaction(&config_path, &credentials_path)?;
+        begin_model_profile_selection_intent(
+            &config_path,
+            session_id,
+            request_id,
+            command_identity,
+            &alias,
+        )?;
+        if let Some(registry) =
+            prepared_model_profile_registry(&config_path, &credentials_path, &alias)?
+        {
+            return Ok(registry);
+        }
+        add_openrouter_model_profile_unlocked(config_path, credentials_path, alias, model, api_key)
+    })
+}
+
+fn prepare_model_profile_selection(
+    request: ProfileSelectionRequest,
+    configuration: ModelProfileConfiguration,
+    api_key: String,
+) -> Result<ModelProfileRegistry, Error> {
+    let ProfileSelectionRequest {
+        config_path,
+        credentials_path,
+        session_id,
+        request_id,
+        command_identity,
+        alias,
+    } = request;
+    with_model_profile_lock(&config_path.clone(), || {
+        recover_model_profile_transaction(&config_path, &credentials_path)?;
+        begin_model_profile_selection_intent(
+            &config_path,
+            session_id,
+            request_id,
+            command_identity,
+            &alias,
+        )?;
+        if let Some(registry) =
+            prepared_model_profile_registry(&config_path, &credentials_path, &alias)?
+        {
+            return Ok(registry);
+        }
+        add_model_profile_unlocked(config_path, credentials_path, alias, configuration, api_key)
+    })
 }
 
 fn write_model_profile_transaction(
@@ -895,19 +1046,55 @@ fn model_profile_registry_from_data(
     })
 }
 
+/// Deletes an owned unpublished temporary file on every error path.
+struct AtomicWriteTemporary {
+    path: PathBuf,
+    published: bool,
+}
+
+impl AtomicWriteTemporary {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            published: false,
+        }
+    }
+
+    fn publish(&mut self) {
+        self.published = true;
+    }
+}
+
+impl Drop for AtomicWriteTemporary {
+    fn drop(&mut self) {
+        if !self.published {
+            let _remove_result = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 fn atomic_write(path: &std::path::Path, content: &[u8], secret: bool) -> Result<(), Error> {
     use std::io::Write;
+
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let temp = parent.join(format!(
+    let unique = id_base::Id::new_v4().map_err(|error| {
+        master_err!(
+            Entropy,
+            "failed to create model configuration temporary name",
+            error
+        )
+    })?;
+    let temporary = parent.join(format!(
         ".{}.{}.tmp",
         path.file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("tau"),
-        std::process::id()
+        unique,
     ));
+    let mut cleanup = AtomicWriteTemporary::new(temporary.clone());
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -917,7 +1104,7 @@ fn atomic_write(path: &std::path::Path, content: &[u8], secret: bool) -> Result<
             options.mode(0o600);
         }
     }
-    let mut file = options.open(&temp).map_err(|error| {
+    let mut file = options.open(&temporary).map_err(|error| {
         master_err!(
             Startup,
             "failed to create model configuration temporary file",
@@ -927,8 +1114,10 @@ fn atomic_write(path: &std::path::Path, content: &[u8], secret: bool) -> Result<
     file.write_all(content)
         .and_then(|()| file.sync_all())
         .map_err(|error| master_err!(Startup, "failed to write model configuration", error,))?;
-    std::fs::rename(&temp, path)
+    drop(file);
+    std::fs::rename(&temporary, path)
         .map_err(|error| master_err!(Startup, "failed to replace model configuration", error,))?;
+    cleanup.publish();
     #[cfg(unix)]
     if secret {
         use std::os::unix::fs::PermissionsExt;
@@ -1173,16 +1362,28 @@ async fn run_master_with_shutdown<F>(
 where
     F: Future<Output = ()> + Send,
 {
+    let task_owner = MasterTaskOwner::new();
     let key_store = production_key_store()?;
     let service = open_master(database_url).await?;
-    let model_profiles = model_profile_registry_from_env().await?;
+    let model_profiles = match model_profile_registry_from_env(&task_owner).await {
+        Ok(model_profiles) => model_profiles,
+        Err(error) => {
+            if let Err(cleanup_error) = task_owner.drain(DEFAULT_SHUTDOWN_TIMEOUT).await {
+                return Err(master_err!(
+                    Lifecycle,
+                    "master startup profile cleanup failed",
+                    cleanup_error,
+                ));
+            }
+            return Err(error);
+        }
+    };
     let provider = model_profiles.default_provider()?;
     let pairing = std::env::var("TAU_PAIRING_CODE")
         .ok()
         .map(|code| PairingCode::new(code, Duration::from_secs(10 * 60)))
         .transpose()?;
     let pairing_active = pairing.is_some();
-    let task_owner = MasterTaskOwner::new();
     let endpoint = match MasterEndpoint::with_key_store_async(
         service,
         provider,
@@ -1326,6 +1527,74 @@ struct ExecutionRuntime {
     repository: PathBuf,
     worktree_root: PathBuf,
     workspace: WorkspaceName,
+    active_execution_cancellations: Mutex<HashMap<String, Cancellation>>,
+}
+
+/// Removes one active local execution cancellation token when its work exits.
+///
+/// The enclosing handler owns the token's cancellation decision. In particular,
+/// normal completion must not cancel a later provider round.
+struct ActiveExecutionCancellation {
+    runtime: Arc<ExecutionRuntime>,
+    key: String,
+}
+
+impl Drop for ActiveExecutionCancellation {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.runtime.active_execution_cancellations.lock() {
+            let _cancellation = active.remove(&self.key);
+        }
+    }
+}
+
+impl ExecutionRuntime {
+    fn install_execution_cancellation(
+        self: &Arc<Self>,
+        key: String,
+        cancellation: Cancellation,
+    ) -> Result<ActiveExecutionCancellation, Error> {
+        let mut active = self
+            .active_execution_cancellations
+            .lock()
+            .map_err(|_poisoned| {
+                master_err!(Lifecycle, "active execution cancellation state is poisoned")
+            })?;
+        if active.contains_key(&key) {
+            return Err(master_err!(
+                Lifecycle,
+                "local execution cancellation key is already active"
+            ));
+        }
+        active.insert(key.clone(), cancellation);
+        Ok(ActiveExecutionCancellation {
+            runtime: Arc::clone(self),
+            key,
+        })
+    }
+
+    fn execution_cancellation(&self, key: &str) -> Result<Option<Cancellation>, Error> {
+        Ok(self
+            .active_execution_cancellations
+            .lock()
+            .map_err(|_poisoned| {
+                master_err!(Lifecycle, "active execution cancellation state is poisoned")
+            })?
+            .get(key)
+            .cloned())
+    }
+
+    fn cancel_active_execution(&self) -> Result<bool, Error> {
+        let active = self
+            .active_execution_cancellations
+            .lock()
+            .map_err(|_poisoned| {
+                master_err!(Lifecycle, "active execution cancellation state is poisoned")
+            })?;
+        for cancellation in active.values() {
+            cancellation.cancel();
+        }
+        Ok(!active.is_empty())
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -1386,25 +1655,39 @@ struct RegisteredTaskSupervisor {
 static ORPHANED_TASK_SUPERVISORS: OnceLock<Mutex<Vec<RegisteredTaskSupervisor>>> = OnceLock::new();
 static ORPHANED_TASK_ERRORS: OnceLock<Mutex<Vec<Error>>> = OnceLock::new();
 
+fn reap_task_supervisors() {
+    let Some(registry) = ORPHANED_TASK_SUPERVISORS.get() else {
+        return;
+    };
+    match registry.lock() {
+        Ok(mut tasks) => tasks.retain(|task| !task.finished.load(Ordering::SeqCst)),
+        Err(poisoned) => poisoned
+            .into_inner()
+            .retain(|task| !task.finished.load(Ordering::SeqCst)),
+    }
+}
+
 fn register_task_supervisor(task: ::tokio::task::JoinHandle<()>, finished: Arc<AtomicBool>) {
+    reap_task_supervisors();
     let registry = ORPHANED_TASK_SUPERVISORS.get_or_init(|| Mutex::new(Vec::new()));
     match registry.lock() {
-        Ok(mut tasks) => {
-            tasks.retain(|task| !task.finished.load(Ordering::SeqCst));
-            tasks.push(RegisteredTaskSupervisor {
-                finished,
-                _task: task,
-            });
-        }
-        Err(poisoned) => {
-            let mut tasks = poisoned.into_inner();
-            tasks.retain(|task| !task.finished.load(Ordering::SeqCst));
-            tasks.push(RegisteredTaskSupervisor {
-                finished,
-                _task: task,
-            });
-        }
+        Ok(mut tasks) => tasks.push(RegisteredTaskSupervisor {
+            finished,
+            _task: task,
+        }),
+        Err(poisoned) => poisoned.into_inner().push(RegisteredTaskSupervisor {
+            finished,
+            _task: task,
+        }),
     }
+    // A short-lived supervisor can finish before its handle reaches the
+    // registry. Reap once more so that race cannot retain the final handle.
+    reap_task_supervisors();
+}
+
+fn finish_task_supervisor(finished: &AtomicBool) {
+    finished.store(true, Ordering::SeqCst);
+    reap_task_supervisors();
 }
 
 fn record_supervisor_error(error: Error) {
@@ -1427,6 +1710,7 @@ fn record_supervisor_error(error: Error) {
 /// Returns [`ErrorKind::Lifecycle`] if the process-level error queue is
 /// poisoned. The queued errors are retained in that case.
 pub fn take_process_supervisor_error() -> Result<Option<Error>, Error> {
+    reap_task_supervisors();
     let Some(registry) = ORPHANED_TASK_ERRORS.get() else {
         return Ok(None);
     };
@@ -1496,6 +1780,63 @@ impl Default for MasterTaskOwner {
     }
 }
 
+/// Runs profile filesystem work on the blocking pool while retaining its join
+/// handle in the endpoint's process-lifetime owner. Cancelling the caller only
+/// cancels its wait; the owned operation is still drained or supervised.
+async fn run_owned_profile_task<T>(
+    task_owner: &MasterTaskOwner,
+    operation: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error>
+where
+    T: Send + 'static,
+{
+    let (result_sender, result_receiver) = ::tokio::sync::oneshot::channel();
+    let task = ::tokio::task::spawn_blocking(move || {
+        let _send_result = result_sender.send(operation());
+    });
+    let task_id = task.id();
+    task_owner.blocking_tasks().track(task)?;
+    let result = result_receiver.await.map_err(|error| {
+        master_err!(Lifecycle, "model profile configuration task failed", error)
+    })?;
+    // Receiving the result proves the operation itself completed, but not that
+    // Tokio has marked the blocking task finished. Remove and join this exact
+    // handle so successful calls cannot accumulate it. A cancelled waiter never
+    // reaches this point, leaving the handle owned for endpoint drain.
+    let task = task_owner.blocking_tasks().take_task(task_id)?;
+    task.await.map_err(|error| {
+        master_err!(Lifecycle, "model profile configuration task failed", error)
+    })?;
+    result
+}
+
+async fn clear_completed_profile_selection_intent(
+    task_owner: &MasterTaskOwner,
+    config_path: &Path,
+    session_id: id_base::Id,
+    request_id: id_base::Id,
+    command_identity: id_base::CommandIdentity,
+    profile: &str,
+    status: SessionStatus,
+) -> Result<bool, Error> {
+    if status != SessionStatus::Completed {
+        return Ok(false);
+    }
+    let config_path = config_path.to_owned();
+    let profile = profile.to_owned();
+    run_owned_profile_task(task_owner, move || {
+        clear_model_profile_selection_intent(
+            &config_path,
+            session_id,
+            request_id,
+            command_identity,
+            &profile,
+        )
+    })
+    .await?;
+    Ok(true)
+}
+
 impl Drop for MasterTaskOwner {
     fn drop(&mut self) {
         if Arc::strong_count(&self.blocking_tasks) != 1 || !self.blocking_tasks.has_tasks() {
@@ -1511,7 +1852,7 @@ impl Drop for MasterTaskOwner {
             if let Some(error) = supervise_blocking_tasks(blocking_tasks).await {
                 record_supervisor_error(error);
             }
-            supervisor_finished.store(true, Ordering::SeqCst);
+            finish_task_supervisor(&supervisor_finished);
         });
         register_task_supervisor(supervisor, finished);
     }
@@ -1642,6 +1983,7 @@ impl<R> MasterEndpoint<R> {
             repository,
             worktree_root,
             workspace,
+            active_execution_cancellations: Mutex::new(HashMap::new()),
         });
         let run_command_tool = RunCommandTool {
             runtime: Arc::clone(&execution),
@@ -1782,13 +2124,15 @@ impl<R> MasterEndpoint<R> {
 
 struct HandlerTaskOwner {
     handlers: ::tokio::task::JoinSet<Result<(), Error>>,
+    execution: Option<Arc<ExecutionRuntime>>,
     armed: bool,
 }
 
 impl HandlerTaskOwner {
-    fn new() -> Self {
+    fn new(execution: Option<Arc<ExecutionRuntime>>) -> Self {
         Self {
             handlers: ::tokio::task::JoinSet::new(),
+            execution,
             armed: true,
         }
     }
@@ -1803,40 +2147,58 @@ impl Drop for HandlerTaskOwner {
         if !self.armed || self.handlers.is_empty() {
             return;
         }
-        self.handlers.abort_all();
+        // Do not abort a handler with local execution in flight: dropping its
+        // executor future cannot confirm process-group termination or worktree
+        // cleanup. Signal it and transfer it to a bounded supervisor instead.
+        let Some(execution) = &self.execution else {
+            self.handlers.abort_all();
+            return;
+        };
+        let _cancel_result = execution.cancel_active_execution();
         let mut handlers = std::mem::replace(&mut self.handlers, ::tokio::task::JoinSet::new());
         let Ok(runtime) = ::tokio::runtime::Handle::try_current() else {
+            handlers.abort_all();
             return;
         };
         let finished = Arc::new(AtomicBool::new(false));
         let supervisor_finished = Arc::clone(&finished);
         let supervisor = runtime.spawn(async move {
             let mut first_error = None;
-            while let Some(result) = handlers.join_next().await {
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) if is_expected_peer_fault(&error) => {}
-                    Ok(Err(error)) => {
-                        if first_error.is_none() {
-                            first_error = Some(error);
+            let drain = async {
+                while let Some(result) = handlers.join_next().await {
+                    match result {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) if is_expected_peer_fault(&error) => {}
+                        Ok(Err(error)) => {
+                            first_error.get_or_insert(error);
                         }
-                    }
-                    Err(error) if !error.is_cancelled() => {
-                        if first_error.is_none() {
-                            first_error = Some(master_err!(
-                                Lifecycle,
-                                "master connection handler task failed",
-                                error,
-                            ));
+                        Err(error) if !error.is_cancelled() => {
+                            first_error.get_or_insert_with(|| {
+                                master_err!(
+                                    Lifecycle,
+                                    "master connection handler task failed",
+                                    error,
+                                )
+                            });
                         }
+                        Err(_) => {}
                     }
-                    Err(_) => {}
                 }
+            };
+            if ::tokio::time::timeout(HANDLER_CLEANUP_SUPERVISOR_TIMEOUT, drain)
+                .await
+                .is_err()
+            {
+                handlers.abort_all();
+                while handlers.join_next().await.is_some() {}
+                first_error.get_or_insert_with(|| {
+                    master_err!(Lifecycle, "master execution cleanup supervisor timed out")
+                });
             }
             if let Some(error) = first_error {
                 record_supervisor_error(error);
             }
-            supervisor_finished.store(true, Ordering::SeqCst);
+            finish_task_supervisor(&supervisor_finished);
         });
         register_task_supervisor(supervisor, finished);
     }
@@ -1981,7 +2343,7 @@ where
         let config = self.config;
         let permits = Arc::new(::tokio::sync::Semaphore::new(config.max_connections));
         let (shutdown_sender, shutdown_receiver) = ::tokio::sync::watch::channel(false);
-        let mut handler_owner = HandlerTaskOwner::new();
+        let mut handler_owner = HandlerTaskOwner::new(self.execution.clone());
         let mut shutdown = std::pin::pin!(shutdown);
         let mut first_error = None;
         let mut accepting = true;
@@ -2055,10 +2417,14 @@ where
 
         let _send_result = shutdown_sender.send(true);
         server.shutdown();
-        let (drain_error, blocking_error) = ::tokio::join!(
+        let (handler_drain, blocking_error) = ::tokio::join!(
             drain_handlers(&mut handler_owner.handlers, config.shutdown_timeout),
             self.security.drain_blocking_tasks(config.shutdown_timeout),
         );
+        let HandlerDrain {
+            error: drain_error,
+            timed_out: handler_drain_timed_out,
+        } = handler_drain;
         let result = first_error
             .or(drain_error)
             .or(blocking_error)
@@ -2067,7 +2433,12 @@ where
             Ok(()) => info!("master drained all connections"),
             Err(error) => error!(error = %error.message(), "master drain finished with an error"),
         }
-        handler_owner.disarm();
+        // A timed-out local-execution handler remains armed so Drop transfers
+        // it to the bounded cleanup supervisor instead of aborting worktree
+        // cleanup mid-flight. Fully drained handlers can be discarded here.
+        if !handler_drain_timed_out {
+            handler_owner.disarm();
+        }
         result
     }
 
@@ -2210,9 +2581,33 @@ where
                     let frame = *frame;
                     let request_id = request_id_for_frame(&frame);
                     let peer = channel.peer_identity().clone();
+                    let handling = self.handle(frame, &peer, &mut connection, &mut channel);
+                    tokio::pin!(handling);
                     let response = ::tokio::select! {
-                        response = self.handle(frame, &peer, &mut connection, &mut channel) => response,
-                        _ = shutdown.changed() => break,
+                        response = &mut handling => response,
+                        _ = shutdown.changed() => {
+                            let Some(runtime) = self.execution.as_ref() else {
+                                break;
+                            };
+                            if !runtime.cancel_active_execution()? {
+                                break;
+                            }
+                            match ::tokio::time::timeout(
+                                TOOL_CANCELLATION_CLEANUP_TIMEOUT,
+                                &mut handling,
+                            )
+                            .await
+                            {
+                                Ok(Ok(_response)) => break,
+                                Ok(Err(error)) if is_expected_execution_cancellation(&error) => break,
+                                Ok(Err(error)) => return Err(error),
+                                Err(error) => return Err(master_err!(
+                                    Lifecycle,
+                                    "model tool cleanup timed out during shutdown",
+                                    error,
+                                )),
+                            }
+                        },
                     };
                     let (response, close_after_response) = match response {
                         Ok(response) => (response, false),
@@ -2506,76 +2901,30 @@ where
                 }
                 .identity();
                 let selection_profile = profile.clone();
-                self.service
+                let snapshot = self
+                    .service
                     .session(SessionId::from_uuid(session_id))
                     .await
                     .map_err(|error| {
                         master_err!(Service, "master could not load the session", error,)
                     })?;
                 let (config_path, credentials_path) = configured_model_paths()?;
-                let registry = ::tokio::task::spawn_blocking(move || {
-                    add_openrouter_model_profile(
-                        config_path,
-                        credentials_path,
-                        profile,
-                        model,
-                        api_key.as_str().to_owned(),
-                    )
-                })
-                .await
-                .map_err(|error| {
-                    master_err!(Startup, "model profile configuration task failed", error,)
-                })??;
+                if clear_completed_profile_selection_intent(
+                    &self.security.task_owner,
+                    &config_path,
+                    session_id,
+                    request_id,
+                    command_identity,
+                    &selection_profile,
+                    snapshot.status(),
+                )
+                .await?
                 {
-                    let mut active = self.model_profiles.write().map_err(|_lock_error| {
-                        master_err!(Lifecycle, "model profile registry lock is poisoned")
-                    })?;
-                    *active = registry;
+                    return Err(master_err!(
+                        Service,
+                        "model profile selection cannot be applied to a completed session"
+                    ));
                 }
-                let _chat_command = self.chat_commands.lock().await;
-                let outcome = self
-                    .service
-                    .select_model_profile_command(
-                        SessionId::from_uuid(session_id),
-                        RequestId::from_uuid(request_id),
-                        command_identity,
-                        Timestamp::now_utc(),
-                        selection_profile,
-                    )
-                    .await
-                    .map_err(|error| {
-                        master_err!(Service, "profile saved, but model selection failed", error)
-                    })?;
-                Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
-                    request_id,
-                    session_id,
-                    event: to_wire_event(outcome.event()),
-                })))
-            }
-            Command::AddModelProfile {
-                request_id,
-                session_id,
-                profile,
-                configuration,
-                api_key,
-            } => {
-                self.security.require_trusted(peer)?;
-                let _configuration_lock = self.model_profile_configuration.lock().await;
-                let command_identity = Command::AddModelProfile {
-                    request_id,
-                    session_id,
-                    profile: profile.clone(),
-                    configuration: configuration.clone(),
-                    api_key: api_key.clone(),
-                }
-                .identity();
-                let selection_profile = profile.clone();
-                self.service
-                    .session(SessionId::from_uuid(session_id))
-                    .await
-                    .map_err(|error| {
-                        master_err!(Service, "master could not load the session", error)
-                    })?;
                 if let Some(existing_identity) = self
                     .service
                     .command_identity(
@@ -2605,7 +2954,7 @@ where
                             RequestId::from_uuid(request_id),
                             command_identity,
                             Timestamp::now_utc(),
-                            selection_profile,
+                            selection_profile.clone(),
                         )
                         .await
                         .map_err(|error| {
@@ -2615,26 +2964,39 @@ where
                                 error
                             )
                         })?;
+                    let profile_for_clear = selection_profile.clone();
+                    run_owned_profile_task(&self.security.task_owner, move || {
+                        clear_model_profile_selection_intent(
+                            &config_path,
+                            session_id,
+                            request_id,
+                            command_identity,
+                            &profile_for_clear,
+                        )
+                    })
+                    .await?;
                     return Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
                         request_id,
                         session_id,
                         event: to_wire_event(outcome.event()),
                     })));
                 }
-                let (config_path, credentials_path) = configured_model_paths()?;
-                let registry = ::tokio::task::spawn_blocking(move || {
-                    add_model_profile(
-                        config_path,
-                        credentials_path,
-                        profile,
-                        configuration,
+                let config_path_for_clear = config_path.clone();
+                let registry = run_owned_profile_task(&self.security.task_owner, move || {
+                    prepare_openrouter_model_profile_selection(
+                        ProfileSelectionRequest {
+                            config_path,
+                            credentials_path,
+                            session_id,
+                            request_id,
+                            command_identity,
+                            alias: profile,
+                        },
+                        model,
                         api_key.as_str().to_owned(),
                     )
                 })
-                .await
-                .map_err(|error| {
-                    master_err!(Startup, "model profile configuration task failed", error)
-                })??;
+                .await?;
                 {
                     let mut active = self.model_profiles.write().map_err(|_lock_error| {
                         master_err!(Lifecycle, "model profile registry lock is poisoned")
@@ -2642,19 +3004,253 @@ where
                     *active = registry;
                 }
                 let _chat_command = self.chat_commands.lock().await;
-                let outcome = self
+                let outcome = match self
                     .service
                     .select_model_profile_command(
                         SessionId::from_uuid(session_id),
                         RequestId::from_uuid(request_id),
                         command_identity,
                         Timestamp::now_utc(),
-                        selection_profile,
+                        selection_profile.clone(),
+                    )
+                    .await
+                {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        let snapshot = self
+                            .service
+                            .session(SessionId::from_uuid(session_id))
+                            .await
+                            .map_err(|reload_error| {
+                                master_err!(
+                                    Service,
+                                    "master could not determine model profile selection outcome",
+                                    reload_error
+                                )
+                            })?;
+                        if snapshot.status() == SessionStatus::Completed {
+                            let profile_for_clear = selection_profile.clone();
+                            let config_for_clear = config_path_for_clear.clone();
+                            run_owned_profile_task(&self.security.task_owner, move || {
+                                clear_model_profile_selection_intent(
+                                    &config_for_clear,
+                                    session_id,
+                                    request_id,
+                                    command_identity,
+                                    &profile_for_clear,
+                                )
+                            })
+                            .await?;
+                            return Err(master_err!(
+                                Service,
+                                "model profile selection cannot be applied to a completed session",
+                                error
+                            ));
+                        }
+                        return Err(master_err!(
+                            Service,
+                            "profile saved, but model selection failed",
+                            error
+                        ));
+                    }
+                };
+                run_owned_profile_task(&self.security.task_owner, move || {
+                    clear_model_profile_selection_intent(
+                        &config_path_for_clear,
+                        session_id,
+                        request_id,
+                        command_identity,
+                        &selection_profile,
+                    )
+                })
+                .await?;
+                Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
+                    request_id,
+                    session_id,
+                    event: to_wire_event(outcome.event()),
+                })))
+            }
+            Command::AddModelProfile {
+                request_id,
+                session_id,
+                profile,
+                configuration,
+                api_key,
+            } => {
+                self.security.require_trusted(peer)?;
+                let _configuration_lock = self.model_profile_configuration.lock().await;
+                let command_identity = Command::AddModelProfile {
+                    request_id,
+                    session_id,
+                    profile: profile.clone(),
+                    configuration: configuration.clone(),
+                    api_key: api_key.clone(),
+                }
+                .identity();
+                let selection_profile = profile.clone();
+                let snapshot = self
+                    .service
+                    .session(SessionId::from_uuid(session_id))
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not load the session", error)
+                    })?;
+                let (config_path, credentials_path) = configured_model_paths()?;
+                if clear_completed_profile_selection_intent(
+                    &self.security.task_owner,
+                    &config_path,
+                    session_id,
+                    request_id,
+                    command_identity,
+                    &selection_profile,
+                    snapshot.status(),
+                )
+                .await?
+                {
+                    return Err(master_err!(
+                        Service,
+                        "model profile selection cannot be applied to a completed session"
+                    ));
+                }
+                if let Some(existing_identity) = self
+                    .service
+                    .command_identity(
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
                     )
                     .await
                     .map_err(|error| {
-                        master_err!(Service, "profile saved, but model selection failed", error)
+                        master_err!(
+                            Service,
+                            "master could not recover model profile selection",
+                            error
+                        )
+                    })?
+                {
+                    if existing_identity != command_identity {
+                        return Err(master_err!(
+                            Service,
+                            "model profile request id conflicts with a prior command"
+                        ));
+                    }
+                    let _chat_command = self.chat_commands.lock().await;
+                    let outcome = self
+                        .service
+                        .select_model_profile_command(
+                            SessionId::from_uuid(session_id),
+                            RequestId::from_uuid(request_id),
+                            command_identity,
+                            Timestamp::now_utc(),
+                            selection_profile.clone(),
+                        )
+                        .await
+                        .map_err(|error| {
+                            master_err!(
+                                Service,
+                                "master could not replay model profile selection",
+                                error
+                            )
+                        })?;
+                    let profile_for_clear = selection_profile.clone();
+                    run_owned_profile_task(&self.security.task_owner, move || {
+                        clear_model_profile_selection_intent(
+                            &config_path,
+                            session_id,
+                            request_id,
+                            command_identity,
+                            &profile_for_clear,
+                        )
+                    })
+                    .await?;
+                    return Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
+                        request_id,
+                        session_id,
+                        event: to_wire_event(outcome.event()),
+                    })));
+                }
+                let config_path_for_clear = config_path.clone();
+                let registry = run_owned_profile_task(&self.security.task_owner, move || {
+                    prepare_model_profile_selection(
+                        ProfileSelectionRequest {
+                            config_path,
+                            credentials_path,
+                            session_id,
+                            request_id,
+                            command_identity,
+                            alias: profile,
+                        },
+                        configuration,
+                        api_key.as_str().to_owned(),
+                    )
+                })
+                .await?;
+                {
+                    let mut active = self.model_profiles.write().map_err(|_lock_error| {
+                        master_err!(Lifecycle, "model profile registry lock is poisoned")
                     })?;
+                    *active = registry;
+                }
+                let _chat_command = self.chat_commands.lock().await;
+                let outcome = match self
+                    .service
+                    .select_model_profile_command(
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
+                        command_identity,
+                        Timestamp::now_utc(),
+                        selection_profile.clone(),
+                    )
+                    .await
+                {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        let snapshot = self
+                            .service
+                            .session(SessionId::from_uuid(session_id))
+                            .await
+                            .map_err(|reload_error| {
+                                master_err!(
+                                    Service,
+                                    "master could not determine model profile selection outcome",
+                                    reload_error
+                                )
+                            })?;
+                        if snapshot.status() == SessionStatus::Completed {
+                            let profile_for_clear = selection_profile.clone();
+                            let config_for_clear = config_path_for_clear.clone();
+                            run_owned_profile_task(&self.security.task_owner, move || {
+                                clear_model_profile_selection_intent(
+                                    &config_for_clear,
+                                    session_id,
+                                    request_id,
+                                    command_identity,
+                                    &profile_for_clear,
+                                )
+                            })
+                            .await?;
+                            return Err(master_err!(
+                                Service,
+                                "model profile selection cannot be applied to a completed session",
+                                error
+                            ));
+                        }
+                        return Err(master_err!(
+                            Service,
+                            "profile saved, but model selection failed",
+                            error
+                        ));
+                    }
+                };
+                run_owned_profile_task(&self.security.task_owner, move || {
+                    clear_model_profile_selection_intent(
+                        &config_path_for_clear,
+                        session_id,
+                        request_id,
+                        command_identity,
+                        &selection_profile,
+                    )
+                })
+                .await?;
                 Ok(Frame::new(Message::CommandEvent(CommandEventResponse {
                     request_id,
                     session_id,
@@ -2852,6 +3448,53 @@ where
                 if snapshot.status() != session::SessionStatus::Active {
                     return Err(master_err!(Lifecycle, "execution session is complete"));
                 }
+                match self
+                    .service
+                    .reserve_execution_attempt(semantic_session, semantic_request, identity)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not reserve execution attempt", error,)
+                    })? {
+                    session::ExecutionAttemptReservation::New => {}
+                    session::ExecutionAttemptReservation::Existing => {
+                        // A concurrent first caller may have committed after
+                        // the earlier replay preflight. Recheck once under the
+                        // reservation outcome before reporting uncertainty.
+                        if let Some(event) = self
+                            .service
+                            .execution_result(semantic_session, semantic_request)
+                            .await
+                            .map_err(|error| {
+                                master_err!(
+                                    Service,
+                                    "master could not recover execution result",
+                                    error,
+                                )
+                            })?
+                        {
+                            let event_log::EventPayload::ExecutionResult(result) = event.payload()
+                            else {
+                                return Err(master_err!(
+                                    Service,
+                                    "execution lookup returned another event type"
+                                ));
+                            };
+                            if result.command_identity() != identity {
+                                return Err(master_err!(
+                                    Service,
+                                    "execution request id conflicts with a committed command"
+                                ));
+                            }
+                            return Ok(execution_response_frame(
+                                request_id, session_id, &event, result,
+                            ));
+                        }
+                        return Err(master_err!(
+                            Service,
+                            "execution outcome is uncertain because a prior attempt may have run",
+                        ));
+                    }
+                }
                 let mut command = CommandRequest::new(
                     program,
                     arguments.into_iter().map(Into::into).collect(),
@@ -2886,6 +3529,11 @@ where
                     OperationControl::new(Duration::from_millis(timeout_ms)).map_err(|error| {
                         master_err!(Protocol, "execution deadline is invalid", error,)
                     })?;
+                let cancellation = Cancellation::default();
+                let _active_execution = runtime.install_execution_cancellation(
+                    format!("execute/{request_id}"),
+                    cancellation.clone(),
+                )?;
                 let worktree = runtime
                     .worktrees
                     .create(worktree_request, control)
@@ -2896,7 +3544,7 @@ where
                 let result = with_worktree(runtime, worktree, async |worktree| {
                     let command_result = runtime
                         .executor
-                        .execute(worktree.path(), command, Cancellation::default())
+                        .execute(worktree.path(), command, cancellation)
                         .await
                         .map_err(|error| master_err!(Service, "local execution failed", error,))?;
                     info!(
@@ -3097,31 +3745,52 @@ where
             );
             let call_started = std::time::Instant::now();
             let (content, usage) = match mode {
-                AppendMessageMode::NonStreaming => ::tokio::time::timeout(
-                    self.config.model_timeout(),
-                    self.complete_with_tools(
+                AppendMessageMode::NonStreaming => {
+                    let completion = self.complete_with_tools(
                         provider.as_ref(),
                         semantic_request_id,
                         session_id,
                         request,
-                    ),
-                )
-                .await
-                .map_err(|error| {
-                    warn!(
-                        request_id = %semantic_request_id,
-                        session_id = %session_id,
-                        elapsed_ms = call_started.elapsed().as_millis(),
-                        "model completion timed out"
                     );
-                    master_err!(Model, "model completion timed out", error,)
-                })??,
+                    tokio::pin!(completion);
+                    match ::tokio::time::timeout(self.config.model_timeout(), &mut completion).await
+                    {
+                        Ok(result) => result?,
+                        Err(error) => {
+                            if self.cancel_active_tool()? {
+                                let cleanup = ::tokio::time::timeout(
+                                    TOOL_CANCELLATION_CLEANUP_TIMEOUT,
+                                    &mut completion,
+                                )
+                                .await
+                                .map_err(|cleanup_error| {
+                                    master_err!(
+                                        Lifecycle,
+                                        "model tool cleanup timed out after cancellation",
+                                        cleanup_error,
+                                    )
+                                })?;
+                                if let Err(cleanup_error) = cleanup
+                                    && cleanup_error.kind() == ErrorKind::Lifecycle
+                                {
+                                    return Err(cleanup_error);
+                                }
+                            }
+                            warn!(
+                                request_id = %semantic_request_id,
+                                session_id = %session_id,
+                                elapsed_ms = call_started.elapsed().as_millis(),
+                                "model completion timed out"
+                            );
+                            return Err(master_err!(Model, "model completion timed out", error,));
+                        }
+                    }
+                }
                 AppendMessageMode::Streaming {
                     connection,
                     channel,
-                } => ::tokio::time::timeout(
-                    self.config.model_timeout(),
-                    self.generate_assistant_response(
+                } => {
+                    let generation = self.generate_assistant_response(
                         provider.as_ref(),
                         semantic_request_id,
                         request_id,
@@ -3131,18 +3800,41 @@ where
                             connection,
                             channel,
                         },
-                    ),
-                )
-                .await
-                .map_err(|error| {
-                    warn!(
-                        request_id = %semantic_request_id,
-                        session_id = %session_id,
-                        elapsed_ms = call_started.elapsed().as_millis(),
-                        "model completion timed out"
                     );
-                    master_err!(Model, "model completion timed out", error,)
-                })??,
+                    tokio::pin!(generation);
+                    match ::tokio::time::timeout(self.config.model_timeout(), &mut generation).await
+                    {
+                        Ok(result) => result?,
+                        Err(error) => {
+                            if self.cancel_active_tool()? {
+                                let cleanup = ::tokio::time::timeout(
+                                    TOOL_CANCELLATION_CLEANUP_TIMEOUT,
+                                    &mut generation,
+                                )
+                                .await
+                                .map_err(|cleanup_error| {
+                                    master_err!(
+                                        Lifecycle,
+                                        "model tool cleanup timed out after cancellation",
+                                        cleanup_error,
+                                    )
+                                })?;
+                                if let Err(cleanup_error) = cleanup
+                                    && cleanup_error.kind() == ErrorKind::Lifecycle
+                                {
+                                    return Err(cleanup_error);
+                                }
+                            }
+                            warn!(
+                                request_id = %semantic_request_id,
+                                session_id = %session_id,
+                                elapsed_ms = call_started.elapsed().as_millis(),
+                                "model completion timed out"
+                            );
+                            return Err(master_err!(Model, "model completion timed out", error,));
+                        }
+                    }
+                }
             };
             info!(
                 request_id = %semantic_request_id,
@@ -3153,6 +3845,18 @@ where
                 total_tokens = ?usage.map(|usage| usage.total_tokens),
                 "master received a model response"
             );
+            // Validate the exact terminal response before persistence. Chunk
+            // limits alone do not bound the final JSON envelope below Noise's
+            // plaintext limit, and a durable response must always be replayable.
+            encode_outbound_frame(
+                &self.codec,
+                &Frame::new(Message::ChatResponse(protocol::ChatResponse {
+                    request_id,
+                    session_id,
+                    user_event: to_wire_event(outcome.event()),
+                    content: content.clone(),
+                })),
+            )?;
             self.service
                 .append_assistant_response(
                     SessionId::from_uuid(session_id),
@@ -3208,6 +3912,7 @@ where
         session_id: id_base::Id,
         mut request: ChatRequest,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
+        let tool_cancellation = Cancellation::default();
         let mut usage = None;
         for _round in 0..MAX_TOOL_ROUNDS {
             let outcome = provider.complete(request.clone()).await.map_err(|error| {
@@ -3225,9 +3930,28 @@ where
                     return Ok((response.into_content(), usage));
                 }
                 agent::ChatOutcome::ToolCalls(calls) => {
+                    // `ChatOutcome` is public, so a provider can construct
+                    // this enum variant directly and bypass its fallible
+                    // constructor. Revalidate before any side effect.
+                    let agent::ChatOutcome::ToolCalls(calls) =
+                        agent::ChatOutcome::try_tool_calls(calls).map_err(|error| {
+                            master_err!(Model, "provider tool calls are invalid", error,)
+                        })?
+                    else {
+                        return Err(master_err!(
+                            Lifecycle,
+                            "tool call validation returned another outcome"
+                        ));
+                    };
                     let mut results = Vec::with_capacity(calls.len());
                     for call in &calls {
-                        results.push(self.run_tool_call(session_id, call).await?);
+                        results.push(
+                            self.run_tool_call(session_id, call, tool_cancellation.clone())
+                                .await?,
+                        );
+                    }
+                    if tool_cancellation.is_cancelled() {
+                        return Err(master_err!(Model, "model tool execution was cancelled"));
                     }
                     let activity = agent::ToolActivity::try_new(calls, results)
                         .map_err(|error| master_err!(Model, "tool activity is invalid", error,))?;
@@ -3243,6 +3967,17 @@ where
         ))
     }
 
+    /// Requests cancellation for an in-flight model tool. The caller must
+    /// keep polling the enclosing generation future until it returns so the
+    /// executor can terminate the process group, drain pipes, and clean the
+    /// worktree.
+    fn cancel_active_tool(&self) -> Result<bool, Error> {
+        let Some(runtime) = self.execution.as_ref() else {
+            return Ok(false);
+        };
+        runtime.cancel_active_execution()
+    }
+
     /// Approves and runs one model-requested tool call.
     ///
     /// A denial or an unavailable/unknown tool is reported as a successful
@@ -3253,6 +3988,7 @@ where
         &self,
         session_id: id_base::Id,
         call: &agent::ToolCall,
+        cancellation: Cancellation,
     ) -> Result<agent::ToolResult, Error> {
         if self.approval_policy.approve(call) == agent::Approval::Denied {
             return agent::ToolResult::try_new(call.id().clone(), "tool call was not approved")
@@ -3270,6 +4006,17 @@ where
             tool = %call.name(),
             "running a model-requested tool call"
         );
+        let _active_cancellation = if call.name() == "run_command" {
+            self.execution
+                .as_ref()
+                .map(|runtime| {
+                    runtime
+                        .install_execution_cancellation(format!("tool/{}", call.id()), cancellation)
+                })
+                .transpose()?
+        } else {
+            None
+        };
         agent::Tool::invoke(tool.as_ref(), call)
             .await
             .map_err(|error| master_err!(Model, "tool invocation failed", error,))
@@ -3377,6 +4124,18 @@ where
             }
             if delta.text.is_empty() {
                 continue;
+            }
+            if delta.text.len() > protocol::MAX_CHAT_CHUNK_DELTA_BYTES {
+                return Err(master_err!(
+                    Resource,
+                    "model response chunk exceeds the configured limit"
+                ));
+            }
+            if delta.text.len() > protocol::MAX_CHAT_RESPONSE_CONTENT_BYTES - content.len() {
+                return Err(master_err!(
+                    Resource,
+                    "model response exceeds the configured limit"
+                ));
             }
             content.push_str(&delta.text);
             if !client_send_failed {
@@ -3539,6 +4298,10 @@ fn resume_frame(
         },
         complete,
     }))
+}
+
+fn is_expected_execution_cancellation(error: &Error) -> bool {
+    error.kind() == ErrorKind::Model && error.message() == "model tool execution was cancelled"
 }
 
 fn encode_outbound_frame(codec: &JsonCodec, frame: &Frame) -> Result<Vec<u8>, Error> {
@@ -3743,6 +4506,9 @@ async fn run_command_tool_call(
         .create(worktree_request, control)
         .await
         .map_err(|error| master_err!(Service, "tool worktree creation failed", error,))?;
+    let cancellation = runtime
+        .execution_cancellation(&format!("tool/{}", call.id()))?
+        .ok_or_else(|| master_err!(Lifecycle, "model tool has no active cancellation state"))?;
     let result = with_worktree(runtime, worktree, async |worktree| {
         let command = CommandRequest::new(
             "/bin/sh",
@@ -3753,7 +4519,7 @@ async fn run_command_tool_call(
         .map_err(|error| master_err!(Protocol, "tool command is invalid", error,))?;
         runtime
             .executor
-            .execute(worktree.path(), command, Cancellation::default())
+            .execute(worktree.path(), command, cancellation)
             .await
             .map_err(|error| master_err!(Service, "tool execution failed", error,))
     })
@@ -3941,25 +4707,7 @@ fn protocol_wire_error(error: &Error) -> WireError {
     let Some(protocol_error) = source.downcast_ref::<protocol::Error>() else {
         return WireError::new(WireErrorCode::InvalidRequest, "request is invalid");
     };
-    match protocol_error.kind() {
-        protocol::ErrorKind::InvalidTimestamp => {
-            WireError::new(WireErrorCode::InvalidEvent, "event timestamp is invalid")
-        }
-        protocol::ErrorKind::InvalidChatResponse => {
-            WireError::new(WireErrorCode::InvalidRequest, "chat response is invalid")
-        }
-        protocol::ErrorKind::InvalidCorrelation => WireError::new(
-            WireErrorCode::InvalidRequest,
-            "request correlation is invalid",
-        ),
-        protocol::ErrorKind::InvalidPairingCode | protocol::ErrorKind::InvalidPairingCredential => {
-            WireError::new(WireErrorCode::InvalidRequest, "pairing data is invalid")
-        }
-        protocol::ErrorKind::UnsupportedVersion { .. } => WireError::new(
-            WireErrorCode::UnsupportedVersion,
-            "protocol version is unsupported",
-        ),
-    }
+    WireError::from_protocol_error(protocol_error)
 }
 
 fn service_wire_error(error: &Error) -> WireError {
@@ -4011,10 +4759,15 @@ fn is_expected_peer_fault(error: &Error) -> bool {
     )
 }
 
+struct HandlerDrain {
+    error: Option<Error>,
+    timed_out: bool,
+}
+
 async fn drain_handlers(
     handlers: &mut ::tokio::task::JoinSet<Result<(), Error>>,
     shutdown_timeout: Duration,
-) -> Option<Error> {
+) -> HandlerDrain {
     let mut first_error = None;
     let drain = async {
         while let Some(result) = handlers.join_next().await {
@@ -4030,32 +4783,20 @@ async fn drain_handlers(
         .await
         .is_err()
     {
-        handlers.abort_all();
-        while let Some(result) = handlers.join_next().await {
-            match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
-                }
-                Err(error) if !error.is_cancelled() => {
-                    if first_error.is_none() {
-                        first_error = Some(master_err!(
-                            Lifecycle,
-                            "master connection handler task failed",
-                            error,
-                        ));
-                    }
-                }
-                Err(_) => {}
-            }
-        }
-        return first_error
-            .or_else(|| Some(master_err!(Lifecycle, "master handler shutdown timed out")));
+        // Keep local-execution handlers owned so their cancellation path can
+        // drain process groups and remove worktrees. The owner transfers them
+        // to its bounded process supervisor after this function returns.
+        return HandlerDrain {
+            error: first_error
+                .or_else(|| Some(master_err!(Lifecycle, "master handler shutdown timed out"))),
+            timed_out: true,
+        };
     }
 
-    first_error
+    HandlerDrain {
+        error: first_error,
+        timed_out: false,
+    }
 }
 
 pub fn startup_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
@@ -4286,6 +5027,29 @@ impl BlockingTaskOwner {
         match self.tasks.lock() {
             Ok(tasks) => !tasks.is_empty(),
             Err(poisoned) => !poisoned.into_inner().is_empty(),
+        }
+    }
+
+    fn take_task(
+        &self,
+        task_id: ::tokio::task::Id,
+    ) -> Result<::tokio::task::JoinHandle<()>, Error> {
+        let mut tasks = self
+            .tasks
+            .lock()
+            .map_err(|_poisoned| master_err!(Lifecycle, "blocking task registry is poisoned"))?;
+        let index = tasks
+            .iter()
+            .position(|task| task.id() == task_id)
+            .ok_or_else(|| master_err!(Lifecycle, "owned blocking task is missing"))?;
+        Ok(tasks.swap_remove(index))
+    }
+
+    #[cfg(test)]
+    fn task_count(&self) -> usize {
+        match self.tasks.lock() {
+            Ok(tasks) => tasks.len(),
+            Err(poisoned) => poisoned.into_inner().len(),
         }
     }
 
@@ -4673,6 +5437,42 @@ base-url = "https://provider.example"
         assert!(!model_profile_journal_path(&config).exists());
     }
 
+    #[::tokio::test]
+    async fn completed_profile_selection_clears_matching_stale_intent() {
+        let fixture = ModelConfigFixture::new();
+        let config = fixture.file("models.toml");
+        let session_id = id_base::Id::new_v4().unwrap();
+        let request_id = id_base::Id::new_v4().unwrap();
+        let identity = id_base::CommandIdentity::from_bytes([11; 32]);
+        begin_model_profile_selection_intent(&config, session_id, request_id, identity, "router")
+            .unwrap();
+
+        let owner = MasterTaskOwner::new();
+        assert!(
+            clear_completed_profile_selection_intent(
+                &owner,
+                &config,
+                session_id,
+                request_id,
+                identity,
+                "router",
+                SessionStatus::Completed,
+            )
+            .await
+            .unwrap()
+        );
+        assert!(!model_profile_selection_intent_path(&config).exists());
+
+        begin_model_profile_selection_intent(
+            &config,
+            session_id,
+            id_base::Id::new_v4().unwrap(),
+            id_base::CommandIdentity::from_bytes([12; 32]),
+            "later",
+        )
+        .expect("a terminal stale intent must not block a later add");
+    }
+
     #[test]
     fn concurrent_adds_preserve_both_profiles() {
         let _test_lock = MODEL_PROFILE_MUTATION_TEST_LOCK
@@ -4703,6 +5503,121 @@ base-url = "https://provider.example"
             .expect("concurrently updated configuration should load");
         assert!(registry.contains("router-a"));
         assert!(registry.contains("router-b"));
+    }
+
+    #[test]
+    fn profile_selection_intent_retries_without_readding_configuration() {
+        let fixture = ModelConfigFixture::new();
+        let config = fixture.file("models.toml");
+        let credentials = fixture.file("credentials.toml");
+        std::fs::write(&config, "default_profile = \"\"\n[profiles]\n")
+            .expect("configuration fixture should write");
+        let session_id = id_base::Id::new_v4().expect("fixture session id should exist");
+        let request_id = id_base::Id::new_v4().expect("fixture request id should exist");
+        let identity = id_base::CommandIdentity::from_bytes([7; 32]);
+        let first = prepare_openrouter_model_profile_selection(
+            ProfileSelectionRequest {
+                config_path: config.clone(),
+                credentials_path: credentials.clone(),
+                session_id,
+                request_id,
+                command_identity: identity,
+                alias: "router".to_owned(),
+            },
+            "openai/gpt-4.1".to_owned(),
+            "sk-or-v1-test-secret".to_owned(),
+        )
+        .expect("initial profile configuration should succeed");
+        assert!(first.contains("router"));
+        assert!(model_profile_selection_intent_path(&config).exists());
+
+        let retry = prepare_openrouter_model_profile_selection(
+            ProfileSelectionRequest {
+                config_path: config.clone(),
+                credentials_path: credentials.clone(),
+                session_id,
+                request_id,
+                command_identity: identity,
+                alias: "router".to_owned(),
+            },
+            "openai/gpt-4.1".to_owned(),
+            "sk-or-v1-test-secret".to_owned(),
+        )
+        .expect("matching retry should reuse the committed profile");
+        assert!(retry.contains("router"));
+        let conflict = begin_model_profile_selection_intent(
+            &config,
+            session_id,
+            id_base::Id::new_v4().expect("fixture request id should exist"),
+            identity,
+            "router",
+        )
+        .expect_err("another request must not claim the pending selection");
+        assert_eq!(conflict.kind(), ErrorKind::Resource);
+
+        clear_model_profile_selection_intent(&config, session_id, request_id, identity, "router")
+            .expect("durable selection should finalize its intent");
+        assert!(!model_profile_selection_intent_path(&config).exists());
+    }
+
+    #[test]
+    fn atomic_write_ignores_stale_pid_named_temporary_files() {
+        let fixture = ModelConfigFixture::new();
+        let path = fixture.file("models.toml");
+        let stale = fixture
+            .path
+            .join(format!(".models.toml.{}.tmp", std::process::id()));
+        std::fs::write(&stale, "stale").expect("stale fixture temporary should write");
+        atomic_write(&path, b"configured", false)
+            .expect("unique temporary names must not collide with stale PID names");
+        assert_eq!(std::fs::read(&path).unwrap(), b"configured");
+        assert!(stale.exists());
+    }
+
+    #[test]
+    fn atomic_write_temporary_guard_removes_only_its_owned_file() {
+        let fixture = ModelConfigFixture::new();
+        let temporary = fixture.file("owned.tmp");
+        std::fs::write(&temporary, "temporary").expect("temporary fixture should write");
+        {
+            let _cleanup = AtomicWriteTemporary::new(temporary.clone());
+        }
+        assert!(!temporary.exists());
+    }
+
+    #[test]
+    fn advisory_profile_lock_is_reusable_without_unlinking_its_path() {
+        let fixture = ModelConfigFixture::new();
+        let config = fixture.file("models.toml");
+        with_model_profile_lock(&config, || Ok(())).expect("first lock should acquire");
+        assert!(model_profile_lock_path(&config).exists());
+        with_model_profile_lock(&config, || Ok(()))
+            .expect("released advisory lock should reacquire");
+    }
+
+    #[test]
+    fn advisory_profile_lock_is_released_after_a_crashed_subprocess() {
+        let fixture = ModelConfigFixture::new();
+        let config = fixture.file("models.toml");
+        let status = std::process::Command::new(
+            std::env::current_exe().expect("test binary path should be available"),
+        )
+        .args(["--exact", "tests::profile_lock_crash_helper", "--ignored"])
+        .env("TAU_TEST_MODEL_PROFILE_LOCK", config.as_os_str())
+        .status()
+        .expect("crash helper should start");
+        assert!(!status.success(), "helper must terminate abruptly");
+        with_model_profile_lock(&config, || Ok(()))
+            .expect("operating system must release an exited process lock");
+    }
+
+    #[test]
+    #[ignore = "invoked by advisory_profile_lock_is_released_after_a_crashed_subprocess"]
+    fn profile_lock_crash_helper() {
+        let config = std::env::var_os("TAU_TEST_MODEL_PROFILE_LOCK")
+            .map(PathBuf::from)
+            .expect("parent must provide the model profile lock path");
+        let _result: Result<(), Error> = with_model_profile_lock(&config, || std::process::abort());
     }
 
     #[cfg(unix)]
@@ -4814,6 +5729,7 @@ base-url = "https://provider.example"
     struct FailNextAssistantRepository {
         inner: session_sqlite::SqliteSessionRepository,
         fail_next: Arc<AtomicBool>,
+        fail_next_execution: Arc<AtomicBool>,
     }
 
     #[derive(Debug)]
@@ -4960,6 +5876,15 @@ base-url = "https://provider.example"
             Box::pin(async { Err(NonCloneRepositoryError) })
         }
 
+        fn reserve_execution_attempt<'a>(
+            &'a self,
+            _: SessionId,
+            _: IdempotencyKey,
+        ) -> TestRepositoryFuture<'a, Result<session::ExecutionAttemptReservation, Self::Error>>
+        {
+            Box::pin(async { Err(NonCloneRepositoryError) })
+        }
+
         fn load_command_identity<'a>(
             &'a self,
             _: SessionId,
@@ -5053,7 +5978,26 @@ base-url = "https://provider.example"
             key: IdempotencyKey,
             input: EventInput,
         ) -> TestRepositoryFuture<'a, Result<AppendResult, Self::Error>> {
+            if matches!(input.payload(), event_log::EventPayload::ExecutionResult(_))
+                && self.fail_next_execution.swap(false, Ordering::SeqCst)
+            {
+                return Box::pin(async {
+                    Err(session_sqlite::Error::new(
+                        session_sqlite::ErrorKind::Database,
+                        "injected execution persistence failure",
+                    ))
+                });
+            }
             Box::pin(self.inner.append_idempotent_event(session_id, key, input))
+        }
+
+        fn reserve_execution_attempt<'a>(
+            &'a self,
+            session_id: SessionId,
+            key: IdempotencyKey,
+        ) -> TestRepositoryFuture<'a, Result<session::ExecutionAttemptReservation, Self::Error>>
+        {
+            Box::pin(self.inner.reserve_execution_attempt(session_id, key))
         }
 
         fn load_command_identity<'a>(
@@ -5140,6 +6084,41 @@ base-url = "https://provider.example"
         }
     }
 
+    struct DuplicateToolCallProvider;
+
+    impl ModelProvider for DuplicateToolCallProvider {
+        fn complete<'a>(
+            &'a self,
+            _: ChatRequest,
+        ) -> agent::re_exports::BoxFuture<'a, Result<agent::ChatOutcome, agent::Error>> {
+            Box::pin(async move {
+                let call = agent::ToolCall::try_new("duplicate", "count", "{}")?;
+                // Deliberately bypass `try_tool_calls`, as a third-party
+                // provider can construct this public enum variant directly.
+                Ok(agent::ChatOutcome::ToolCalls(vec![call.clone(), call]))
+            })
+        }
+    }
+
+    struct CountingTool {
+        definition: agent::ToolDefinition,
+        invocations: Arc<AtomicUsize>,
+    }
+
+    impl agent::Tool for CountingTool {
+        fn definition(&self) -> &agent::ToolDefinition {
+            &self.definition
+        }
+
+        fn invoke<'a>(
+            &'a self,
+            call: &'a agent::ToolCall,
+        ) -> agent::re_exports::BoxFuture<'a, Result<agent::ToolResult, agent::Error>> {
+            self.invocations.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move { agent::ToolResult::try_new(call.id().clone(), "ran") })
+        }
+    }
+
     /// A fake streaming provider: yields a fixed sequence of deltas, then
     /// either ends cleanly or hangs forever (to drive a deadline timeout).
     /// Never falls back to `complete`, so a test using it fails loudly if
@@ -5215,6 +6194,33 @@ base-url = "https://provider.example"
                     >)
             })
         }
+    }
+
+    #[::tokio::test]
+    async fn duplicate_direct_provider_tool_ids_do_not_invoke_tools() {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let invocations = Arc::new(AtomicUsize::new(0));
+        let mut endpoint =
+            MasterEndpoint::new(service, Arc::new(DuplicateToolCallProvider)).unwrap();
+        endpoint.tools.insert(
+            "count".to_owned(),
+            Arc::new(CountingTool {
+                definition: agent::ToolDefinition::try_new("count", "counts", "{}").unwrap(),
+                invocations: Arc::clone(&invocations),
+            }),
+        );
+        let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
+        let error = endpoint
+            .complete_with_tools(
+                &DuplicateToolCallProvider,
+                RequestId::new().unwrap(),
+                id_base::Id::new_v4().unwrap(),
+                request,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Model);
+        assert_eq!(invocations.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -5775,14 +6781,37 @@ base-url = "https://provider.example"
         assert_eq!(wire.code, WireErrorCode::NotFound);
         assert_eq!(wire.message, "session was not found");
 
-        let protocol_error = protocol::Error::new(
-            protocol::ErrorKind::UnsupportedVersion { version: 99 },
-            "private version diagnostic",
-        );
-        let protocol_error = master_err!(Protocol, "protocol operation failed", protocol_error,);
-        let wire = wire_error(&protocol_error);
-        assert_eq!(wire.code, WireErrorCode::UnsupportedVersion);
-        assert_eq!(wire.message, "protocol version is unsupported");
+        let protocol_errors = [
+            protocol::Error::new(
+                protocol::ErrorKind::InvalidTimestamp,
+                "private timestamp diagnostic",
+            ),
+            protocol::Error::new(
+                protocol::ErrorKind::InvalidChatResponse,
+                "private response diagnostic",
+            ),
+            protocol::Error::new(
+                protocol::ErrorKind::InvalidCorrelation,
+                "private correlation diagnostic",
+            ),
+            protocol::Error::new(
+                protocol::ErrorKind::InvalidPairingCode,
+                "private pairing diagnostic",
+            ),
+            protocol::Error::new(
+                protocol::ErrorKind::InvalidPairingCredential,
+                "private credential diagnostic",
+            ),
+            protocol::Error::new(
+                protocol::ErrorKind::UnsupportedVersion { version: 99 },
+                "private version diagnostic",
+            ),
+        ];
+        for protocol_error in protocol_errors {
+            let expected = WireError::from_protocol_error(&protocol_error);
+            let master_error = master_err!(Protocol, "protocol operation failed", protocol_error,);
+            assert_eq!(wire_error(&master_error), expected);
+        }
     }
 
     #[::tokio::test]
@@ -6056,6 +7085,118 @@ base-url = "https://provider.example"
                 .unwrap()
                 .is_none(),
             "a timed-out generation must not be durably committed"
+        );
+
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn streaming_response_over_limit_is_rejected_without_persistence() {
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let verification_service = service.clone();
+        let request_id = RequestId::new().unwrap();
+        let provider = StreamingProvider {
+            deltas: vec!["x".repeat(protocol::MAX_CHAT_CHUNK_DELTA_BYTES + 1)],
+            final_usage: None,
+            hang_at_end: false,
+            stream_calls: Arc::new(Mutex::new(0)),
+        };
+
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let server_task = ::tokio::spawn(endpoint.serve_once(server));
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &append_frame(request_id, session_id, "hi"),
+            deadline,
+        )
+        .await;
+
+        let Message::Error { error, .. } =
+            recv_frame_until(&mut transport, &mut channel, &codec, deadline)
+                .await
+                .message
+        else {
+            panic!("expected resource-limit response");
+        };
+        assert_eq!(error.code, WireErrorCode::ResourceLimit);
+        assert!(
+            verification_service
+                .assistant_response(session_id, request_id)
+                .await
+                .unwrap()
+                .is_none(),
+            "an oversized stream must not be durably committed"
+        );
+
+        transport.close_until(deadline).await.unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
+    }
+
+    #[::tokio::test]
+    async fn streaming_terminal_response_over_secure_limit_is_not_persisted() {
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let verification_service = service.clone();
+        let request_id = RequestId::new().unwrap();
+        let provider = StreamingProvider {
+            deltas: vec!["x".repeat(protocol::MAX_CHAT_CHUNK_DELTA_BYTES); 5],
+            final_usage: None,
+            hang_at_end: false,
+            stream_calls: Arc::new(Mutex::new(0)),
+        };
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider)).unwrap();
+        let server_task = ::tokio::spawn(endpoint.serve_once(server));
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &append_frame(request_id, session_id, "hi"),
+            deadline,
+        )
+        .await;
+
+        let mut chunks = 0;
+        let error = loop {
+            let frame = recv_frame_until(&mut transport, &mut channel, &codec, deadline).await;
+            match frame.message {
+                Message::ChatResponseChunk(_) => chunks += 1,
+                Message::Error { error, .. } => break error,
+                other => panic!("unexpected message while streaming: {other:?}"),
+            }
+        };
+        assert_eq!(chunks, 5);
+        assert_eq!(error.code, WireErrorCode::ResourceLimit);
+        assert!(
+            verification_service
+                .assistant_response(session_id, request_id)
+                .await
+                .unwrap()
+                .is_none(),
+            "a stream whose terminal frame exceeds Noise must not be durable"
         );
 
         transport.close_until(deadline).await.unwrap();
@@ -6803,6 +7944,81 @@ base-url = "https://provider.example"
 
     #[cfg(target_os = "linux")]
     #[::tokio::test]
+    async fn execution_persistence_failure_reservation_prevents_rerun() {
+        let root = std::env::temp_dir().join(format!(
+            "tau-execution-reservation-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
+        let repository = root.join("repository");
+        let worktrees = root.join("worktrees");
+        ::tokio::fs::create_dir_all(&repository).await.unwrap();
+        git_fixture(&repository, &["init", "-b", "main"]).await;
+        git_fixture(
+            &repository,
+            &["config", "user.email", "tau@example.invalid"],
+        )
+        .await;
+        git_fixture(&repository, &["config", "user.name", "Tau Test"]).await;
+        ::tokio::fs::write(repository.join("README"), b"fixture")
+            .await
+            .unwrap();
+        git_fixture(&repository, &["add", "README"]).await;
+        git_fixture(&repository, &["commit", "-m", "fixture"]).await;
+
+        let session_id = SessionId::new().unwrap();
+        let inner = session_sqlite::SqliteSessionRepository::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let service = MasterService::new(FailNextAssistantRepository {
+            inner,
+            fail_next: Arc::new(AtomicBool::new(false)),
+            fail_next_execution: Arc::new(AtomicBool::new(true)),
+        });
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let endpoint = MasterEndpoint::new(
+            service,
+            Arc::new(RecordingProvider {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                result: ProviderResult::Success("unused".into()),
+            }),
+        )
+        .unwrap()
+        .with_local_execution("main", repository, worktrees, root.join("blobs"), 1)
+        .unwrap();
+        let counter = root.join("invocations");
+        let request_id = RequestId::new().unwrap();
+        let command = Command::Execute {
+            request_id: request_id.into_uuid(),
+            session_id: session_id.into_uuid(),
+            workspace: "main".into(),
+            revision: "HEAD".into(),
+            program: "/bin/sh".into(),
+            arguments: vec!["-c".into(), format!("printf x >> {}", counter.display())],
+            directory: None,
+            environment: std::collections::BTreeMap::new(),
+            timeout_ms: 5_000,
+            output_limit: 1024,
+        };
+        let peer = test_peer_identity();
+        let error = endpoint
+            .handle_command(command.clone(), &peer)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Service);
+        assert_eq!(::tokio::fs::read(&counter).await.unwrap(), b"x");
+
+        let retry = endpoint.handle_command(command, &peer).await.unwrap_err();
+        assert_eq!(retry.kind(), ErrorKind::Service);
+        assert!(retry.message().contains("outcome is uncertain"));
+        assert_eq!(::tokio::fs::read(&counter).await.unwrap(), b"x");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[::tokio::test]
     async fn local_execution_persists_artifacts_replays_and_cleans_worktree() {
         async fn git(root: &std::path::Path, arguments: &[&str]) {
             git_fixture(root, arguments).await;
@@ -7006,6 +8222,271 @@ base-url = "https://provider.example"
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[::tokio::test]
+    async fn direct_execution_cancellation_drains_descendants_and_cleans_worktree() {
+        let root = std::env::temp_dir().join(format!(
+            "tau-direct-cancellation-e2e-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
+        let repository = root.join("repository");
+        let worktrees = root.join("worktrees");
+        let blobs = root.join("blobs");
+        let pid_file = root.join("descendant.pid");
+        ::tokio::fs::create_dir_all(&repository).await.unwrap();
+        git_fixture(&repository, &["init", "-b", "main"]).await;
+        git_fixture(
+            &repository,
+            &["config", "user.email", "tau@example.invalid"],
+        )
+        .await;
+        git_fixture(&repository, &["config", "user.name", "Tau Test"]).await;
+        ::tokio::fs::write(repository.join("README"), b"fixture")
+            .await
+            .unwrap();
+        git_fixture(&repository, &["add", "README"]).await;
+        git_fixture(&repository, &["commit", "-m", "fixture"]).await;
+
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let endpoint = MasterEndpoint::new(
+            service,
+            Arc::new(RecordingProvider {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                result: ProviderResult::Success("unused".to_owned()),
+            }),
+        )
+        .unwrap()
+        .with_config(
+            MasterConfig::new(1)
+                .unwrap()
+                .with_shutdown_timeout(Duration::from_nanos(1))
+                .unwrap(),
+        )
+        .with_local_execution("main", repository, worktrees.clone(), blobs, 1)
+        .unwrap();
+        let request_id = RequestId::new().unwrap();
+        let command = Command::Execute {
+            request_id: request_id.into_uuid(),
+            session_id: session_id.into_uuid(),
+            workspace: "main".to_owned(),
+            revision: "HEAD".to_owned(),
+            program: "/bin/sh".to_owned(),
+            arguments: vec![
+                "-c".to_owned(),
+                format!("sleep 300 & echo $! > {} ; wait", pid_file.display()),
+            ],
+            directory: None,
+            environment: BTreeMap::new(),
+            timeout_ms: 120_000,
+            output_limit: 1024,
+        };
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
+        let server_task =
+            ::tokio::spawn(endpoint.clone().serve_with_shutdown(server, async move {
+                drop(shutdown_receiver.await);
+            }));
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &Frame::new(Message::Command(command)),
+            deadline,
+        )
+        .await;
+        ::tokio::time::timeout(Duration::from_secs(2), async {
+            while !::tokio::fs::try_exists(&pid_file).await.unwrap() {
+                ::tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("direct execution fixture should record its descendant");
+        shutdown_sender.send(()).unwrap();
+        let shutdown_error = join_fixture(server_task, deadline)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(shutdown_error.kind(), ErrorKind::Lifecycle);
+        ::tokio::time::timeout(Duration::from_secs(2), async {
+            while ::tokio::fs::try_exists(worktrees.join(request_id.into_uuid().to_string()))
+                .await
+                .unwrap()
+            {
+                ::tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("timed-out shutdown must transfer worktree cleanup to supervision");
+        let pid = ::tokio::fs::read_to_string(&pid_file)
+            .await
+            .unwrap()
+            .trim()
+            .parse::<u32>()
+            .unwrap();
+        if let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            assert_eq!(status.split_whitespace().nth(2), Some("Z"));
+        }
+        assert!(
+            !::tokio::fs::try_exists(worktrees.join(request_id.into_uuid().to_string()))
+                .await
+                .unwrap()
+        );
+        drop(transport);
+
+        let abrupt_request = RequestId::new().unwrap();
+        let abrupt_pid_file = root.join("abrupt-descendant.pid");
+        let abrupt_command = Command::Execute {
+            request_id: abrupt_request.into_uuid(),
+            session_id: session_id.into_uuid(),
+            workspace: "main".to_owned(),
+            revision: "HEAD".to_owned(),
+            program: "/bin/sh".to_owned(),
+            arguments: vec![
+                "-c".to_owned(),
+                format!("sleep 300 & echo $! > {} ; wait", abrupt_pid_file.display()),
+            ],
+            directory: None,
+            environment: BTreeMap::new(),
+            timeout_ms: 120_000,
+            output_limit: 1024,
+        };
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let server_task = ::tokio::spawn(
+            endpoint
+                .clone()
+                .serve_with_shutdown(server, std::future::pending()),
+        );
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &Frame::new(Message::Command(abrupt_command)),
+            deadline,
+        )
+        .await;
+        ::tokio::time::timeout(Duration::from_secs(2), async {
+            while !::tokio::fs::try_exists(&abrupt_pid_file).await.unwrap() {
+                ::tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("abrupt execution fixture should record its descendant");
+        server_task.abort();
+        let join_result = join_fixture(server_task, deadline).await;
+        assert!(matches!(join_result, Err(error) if error.is_cancelled()));
+        ::tokio::time::timeout(Duration::from_secs(2), async {
+            while ::tokio::fs::try_exists(worktrees.join(abrupt_request.into_uuid().to_string()))
+                .await
+                .unwrap()
+            {
+                ::tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("abrupt serving cancellation should clean the worktree");
+        let abrupt_pid = ::tokio::fs::read_to_string(&abrupt_pid_file)
+            .await
+            .unwrap()
+            .trim()
+            .parse::<u32>()
+            .unwrap();
+        if let Ok(status) = std::fs::read_to_string(format!("/proc/{abrupt_pid}/stat")) {
+            assert_eq!(status.split_whitespace().nth(2), Some("Z"));
+        }
+        drop(transport);
+        drop(endpoint);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[::tokio::test]
+    async fn graceful_shutdown_after_model_tool_cancellation_succeeds() {
+        let root = std::env::temp_dir().join(format!(
+            "tau-model-tool-shutdown-e2e-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
+        let repository = root.join("repository");
+        let worktrees = root.join("worktrees");
+        ::tokio::fs::create_dir_all(&repository).await.unwrap();
+        git_fixture(&repository, &["init", "-b", "main"]).await;
+        git_fixture(
+            &repository,
+            &["config", "user.email", "tau@example.invalid"],
+        )
+        .await;
+        git_fixture(&repository, &["config", "user.name", "Tau Test"]).await;
+        ::tokio::fs::write(repository.join("README"), b"fixture")
+            .await
+            .unwrap();
+        git_fixture(&repository, &["add", "README"]).await;
+        git_fixture(&repository, &["commit", "-m", "fixture"]).await;
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let endpoint = MasterEndpoint::new(
+            service,
+            Arc::new(TimeoutToolProvider {
+                command: "sleep 300".to_owned(),
+            }),
+        )
+        .unwrap()
+        .with_local_execution("main", repository, worktrees.clone(), root.join("blobs"), 1)
+        .unwrap();
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
+        let server_task =
+            ::tokio::spawn(endpoint.clone().serve_with_shutdown(server, async move {
+                drop(shutdown_receiver.await);
+            }));
+        let deadline = fixture_deadline();
+        let (mut transport, mut channel, codec) =
+            connect_test_client_until(address, deadline).await;
+        send_frame_until(
+            &mut transport,
+            &mut channel,
+            &codec,
+            &append_frame(RequestId::new().unwrap(), session_id, "run the tool"),
+            deadline,
+        )
+        .await;
+        ::tokio::time::timeout(Duration::from_secs(2), async {
+            while !::tokio::fs::try_exists(worktrees.join("tool-timeout-call"))
+                .await
+                .unwrap()
+            {
+                ::tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("model tool should create a worktree");
+        shutdown_sender.send(()).unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
+        assert!(
+            !::tokio::fs::try_exists(worktrees.join("tool-timeout-call"))
+                .await
+                .unwrap()
+        );
+        drop(transport);
+        drop(endpoint);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// A fake provider that requests one `run_command` tool call on its
     /// first invocation for a given request id, then returns a final message
     /// once that request carries tool activity. Records every request it
@@ -7035,6 +8516,45 @@ base-url = "https://provider.example"
                         r#"{"command":"printf tau-tool-output"}"#,
                     )
                     .unwrap();
+                    agent::ChatOutcome::try_tool_calls(vec![call])
+                }
+            })
+        }
+    }
+
+    #[derive(Clone)]
+    struct TimeoutToolProvider {
+        command: String,
+    }
+
+    impl ModelProvider for TimeoutToolProvider {
+        fn complete<'a>(
+            &'a self,
+            request: ChatRequest,
+        ) -> agent::re_exports::BoxFuture<'a, Result<agent::ChatOutcome, agent::Error>> {
+            let has_tool_activity = !request.tool_activity().is_empty();
+            let command = self.command.clone();
+            Box::pin(async move {
+                if has_tool_activity {
+                    agent::ChatResponse::try_new("must not persist")
+                        .map(agent::ChatOutcome::Message)
+                } else {
+                    let encoded_command = String::from_utf8(
+                        json_base::serde_json::to_vec(&command).map_err(|error| {
+                            agent::Error::new(
+                                agent::ErrorKind::Internal,
+                                format!("fixture tool arguments are invalid: {error}"),
+                            )
+                        })?,
+                    )
+                    .map_err(|error| {
+                        agent::Error::new(
+                            agent::ErrorKind::Internal,
+                            format!("fixture tool arguments are not UTF-8: {error}"),
+                        )
+                    })?;
+                    let arguments = format!(r#"{{"command":{encoded_command}}}"#);
+                    let call = agent::ToolCall::try_new("timeout-call", "run_command", arguments)?;
                     agent::ChatOutcome::try_tool_calls(vec![call])
                 }
             })
@@ -7115,6 +8635,94 @@ base-url = "https://provider.example"
         assert!(result.content().contains("tau-tool-output"));
         drop(calls);
 
+        drop(endpoint);
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[::tokio::test]
+    async fn model_timeout_cancels_tool_descendants_and_cleans_the_worktree() {
+        let root = std::env::temp_dir().join(format!(
+            "tau-tool-timeout-e2e-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
+        let repository = root.join("repository");
+        let worktrees = root.join("worktrees");
+        let blobs = root.join("blobs");
+        let pid_file = root.join("descendant.pid");
+        ::tokio::fs::create_dir_all(&repository).await.unwrap();
+        git_fixture(&repository, &["init", "-b", "main"]).await;
+        git_fixture(
+            &repository,
+            &["config", "user.email", "tau@example.invalid"],
+        )
+        .await;
+        git_fixture(&repository, &["config", "user.name", "Tau Test"]).await;
+        ::tokio::fs::write(repository.join("README"), b"fixture")
+            .await
+            .unwrap();
+        git_fixture(&repository, &["add", "README"]).await;
+        git_fixture(&repository, &["commit", "-m", "fixture"]).await;
+
+        let session_id = SessionId::new().unwrap();
+        let service = open_master("sqlite::memory:").await.unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+            .await
+            .unwrap();
+        let config = MasterConfig::new(1)
+            .unwrap()
+            .with_model_timeout(Duration::from_secs(1))
+            .unwrap();
+        let command = format!("sleep 300 & echo $! > {} ; wait", pid_file.display());
+        let endpoint =
+            MasterEndpoint::new(service.clone(), Arc::new(TimeoutToolProvider { command }))
+                .unwrap()
+                .with_config(config)
+                .with_local_execution("main", repository, worktrees.clone(), blobs, 1)
+                .unwrap();
+        let request_id = RequestId::new().unwrap();
+        let error = endpoint
+            .handle_command(
+                Command::AppendMessage {
+                    request_id: request_id.into_uuid(),
+                    session_id: session_id.into_uuid(),
+                    content: "run the fixture command".into(),
+                },
+                &test_peer_identity(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Model, "{error:?}");
+        let pid = ::tokio::fs::read_to_string(&pid_file)
+            .await
+            .expect("tool descendant PID is recorded")
+            .trim()
+            .parse::<u32>()
+            .expect("tool descendant PID parses");
+        let status = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+        if let Ok(status) = status {
+            assert_eq!(
+                status.split_whitespace().nth(2),
+                Some("Z"),
+                "cancelled tool descendant must not remain running"
+            );
+        }
+        assert!(
+            !::tokio::fs::try_exists(worktrees.join("tool-timeout-call"))
+                .await
+                .unwrap(),
+            "cancelled tool worktree must be removed"
+        );
+        assert!(
+            service
+                .assistant_response(session_id, request_id)
+                .await
+                .unwrap()
+                .is_none(),
+            "cancelled tool execution must not persist an assistant response"
+        );
         drop(endpoint);
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
@@ -7257,6 +8865,7 @@ base-url = "https://provider.example"
         let service = MasterService::new(FailNextAssistantRepository {
             inner,
             fail_next: Arc::new(AtomicBool::new(true)),
+            fail_next_execution: Arc::new(AtomicBool::new(false)),
         });
         service
             .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
@@ -7447,6 +9056,60 @@ base-url = "https://provider.example"
     }
 
     #[::tokio::test]
+    async fn timed_out_handler_cleanup_failure_is_supervised() {
+        while take_process_supervisor_error().unwrap().is_some() {}
+        let root = std::env::temp_dir().join(format!(
+            "tau-handler-supervisor-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let endpoint = MasterEndpoint::new(
+            service,
+            Arc::new(RecordingProvider {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                result: ProviderResult::Success("unused".to_owned()),
+            }),
+        )
+        .unwrap()
+        .with_local_execution(
+            "main",
+            root.join("repository"),
+            root.join("worktrees"),
+            root.join("blobs"),
+            1,
+        )
+        .unwrap();
+        let execution = endpoint.execution.clone().unwrap();
+        let cancellation = Cancellation::default();
+        let _registration = execution
+            .install_execution_cancellation("supervisor-test".to_owned(), cancellation.clone())
+            .unwrap();
+        let mut owner = HandlerTaskOwner::new(Some(execution));
+        owner.handlers.spawn(async move {
+            while !cancellation.is_cancelled() {
+                ::tokio::task::yield_now().await;
+            }
+            Err(master_err!(Lifecycle, "injected handler cleanup failure"))
+        });
+        let drain = drain_handlers(&mut owner.handlers, Duration::from_nanos(1)).await;
+        assert!(drain.timed_out);
+        drop(owner);
+
+        let error = ::tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if let Some(error) = take_process_supervisor_error().unwrap() {
+                    break error;
+                }
+                ::tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("cleanup supervisor should report the handler failure");
+        assert_eq!(error.kind(), ErrorKind::Lifecycle);
+        assert_eq!(error.message(), "injected handler cleanup failure");
+    }
+
+    #[::tokio::test]
     async fn owned_blocking_tasks_are_joined_during_drain() {
         let owner = BlockingTaskOwner::new();
         let completed = Arc::new(AtomicBool::new(false));
@@ -7458,6 +9121,45 @@ base-url = "https://provider.example"
         owner.track(task).unwrap();
         assert!(owner.drain(Duration::from_secs(1)).await.is_none());
         assert!(completed.load(Ordering::SeqCst));
+    }
+
+    #[::tokio::test]
+    async fn successful_owned_profile_tasks_do_not_accumulate_handles() {
+        let owner = MasterTaskOwner::new();
+        for value in 0..8 {
+            assert_eq!(
+                run_owned_profile_task(&owner, move || Ok(value))
+                    .await
+                    .unwrap(),
+                value
+            );
+            assert_eq!(owner.blocking_tasks.task_count(), 0);
+        }
+    }
+
+    #[::tokio::test]
+    async fn cancelled_owned_profile_task_remains_owned_for_drain() {
+        let owner = MasterTaskOwner::new();
+        let task_owner = owner.clone();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let task_barrier = Arc::clone(&barrier);
+        let (started_sender, started_receiver) = ::tokio::sync::oneshot::channel();
+        let waiter = ::tokio::spawn(async move {
+            run_owned_profile_task(&task_owner, move || {
+                let _send_result = started_sender.send(());
+                task_barrier.wait();
+                Ok(())
+            })
+            .await
+        });
+        started_receiver.await.unwrap();
+        waiter.abort();
+        let join = waiter.await;
+        assert!(matches!(join, Err(error) if error.is_cancelled()));
+        assert_eq!(owner.blocking_tasks.task_count(), 1);
+        barrier.wait();
+        owner.drain(Duration::from_secs(1)).await.unwrap();
+        assert_eq!(owner.blocking_tasks.task_count(), 0);
     }
 
     #[::tokio::test]

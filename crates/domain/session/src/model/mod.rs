@@ -11,6 +11,19 @@ pub struct IdempotencyKey {
     command_identity: CommandIdentity,
 }
 
+/// The result of durably reserving an externally effectful execution attempt.
+///
+/// A matching [`Self::Existing`] reservation means a prior attempt may already
+/// have run but has no committed terminal event, so callers must not launch it
+/// again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExecutionAttemptReservation {
+    /// This call atomically recorded the attempt before external execution.
+    New,
+    /// A prior matching call already recorded the attempt.
+    Existing,
+}
+
 impl IdempotencyKey {
     /// Creates an idempotency key from its semantic components.
     pub const fn new(request_id: RequestId, command_identity: CommandIdentity) -> Self {

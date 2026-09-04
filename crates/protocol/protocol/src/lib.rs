@@ -10,7 +10,10 @@
 
 #![forbid(unsafe_code)]
 
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 use id_base::{CommandIdentity, Id};
 use integrity_base::sha2::{Digest as Sha2Digest, Sha256};
@@ -116,13 +119,9 @@ impl WireError {
                 WireErrorCode::InvalidRequest,
                 "request correlation is invalid",
             ),
-            ErrorKind::InvalidPairingCode => {
-                Self::new(WireErrorCode::InvalidRequest, "pairing code is invalid")
+            ErrorKind::InvalidPairingCode | ErrorKind::InvalidPairingCredential => {
+                Self::new(WireErrorCode::InvalidRequest, "pairing data is invalid")
             }
-            ErrorKind::InvalidPairingCredential => Self::new(
-                WireErrorCode::InvalidRequest,
-                "pairing credential is invalid",
-            ),
             ErrorKind::UnsupportedVersion { .. } => Self::new(
                 WireErrorCode::UnsupportedVersion,
                 "protocol version is unsupported",
@@ -950,9 +949,24 @@ mod wire_validation_tests {
                 "event timestamp is invalid",
             ),
             (
+                protocol_err!(InvalidChatResponse, "internal response detail"),
+                WireErrorCode::InvalidRequest,
+                "chat response is invalid",
+            ),
+            (
                 protocol_err!(InvalidCorrelation, "internal correlation detail"),
                 WireErrorCode::InvalidRequest,
                 "request correlation is invalid",
+            ),
+            (
+                protocol_err!(InvalidPairingCode, "internal pairing detail"),
+                WireErrorCode::InvalidRequest,
+                "pairing data is invalid",
+            ),
+            (
+                protocol_err!(InvalidPairingCredential, "internal credential detail"),
+                WireErrorCode::InvalidRequest,
+                "pairing data is invalid",
             ),
             (
                 protocol_err!(UnsupportedVersion { version: 9 }, "internal version detail"),
@@ -1088,6 +1102,28 @@ mod wire_validation_tests {
         }));
         assert_eq!(
             multiple_active.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+        let duplicate_alias = Frame::new(Message::ModelProfileList(ModelProfileListResponse {
+            request_id,
+            session_id,
+            profiles: vec![
+                ModelProfile {
+                    alias: "openrouter-main".into(),
+                    provider: ModelProviderKind::OpenRouter,
+                    model: "openai/gpt-5".into(),
+                    active: true,
+                },
+                ModelProfile {
+                    alias: "openrouter-main".into(),
+                    provider: ModelProviderKind::OpenAiCompatible,
+                    model: "gpt-5".into(),
+                    active: false,
+                },
+            ],
+        }));
+        assert_eq!(
+            duplicate_alias.validate().unwrap_err().kind(),
             ErrorKind::InvalidCorrelation
         );
         let invalid = Frame::new(Message::Command(Command::SelectModelProfile {
@@ -1262,6 +1298,37 @@ mod wire_validation_tests {
             ErrorKind::InvalidCorrelation
         );
 
+        let nil_request = ChatResponse {
+            request_id: Id::nil(),
+            session_id: event.session_id,
+            user_event: event.clone(),
+            content: "response".into(),
+        };
+        assert_eq!(
+            Frame::new(Message::ChatResponse(nil_request))
+                .validate()
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let nil_session = ChatResponse {
+            request_id: Id::from_u128(3),
+            session_id: Id::nil(),
+            user_event: WireEvent {
+                session_id: Id::nil(),
+                ..event.clone()
+            },
+            content: "response".into(),
+        };
+        assert_eq!(
+            Frame::new(Message::ChatResponse(nil_session))
+                .validate()
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
         let oversized = ChatResponse {
             request_id: Id::from_u128(3),
             session_id: event.session_id,
@@ -1274,6 +1341,65 @@ mod wire_validation_tests {
                 .unwrap_err()
                 .kind(),
             ErrorKind::InvalidChatResponse
+        );
+    }
+
+    #[test]
+    fn sync_response_validation_is_structural_and_defers_history_admission() {
+        let session_id = Id::from_u128(1);
+        let event = WireEvent {
+            session_id,
+            sequence: 99,
+            event_id: Id::from_u128(2),
+            occurred_at: WireTimestamp {
+                seconds: 0,
+                nanoseconds: 0,
+            },
+            previous_hash: Some([9; 32]),
+            hash: [8; 32],
+            payload: WireEventPayload::SessionStarted,
+        };
+        let response = SyncResponse {
+            session_id,
+            events: vec![event.clone()],
+            cursor: Cursor::beginning(),
+            complete: false,
+        };
+        Frame::new(Message::Sync(response.clone()))
+            .validate()
+            .unwrap();
+
+        let nil_session = Frame::new(Message::Sync(SyncResponse {
+            session_id: Id::nil(),
+            ..response.clone()
+        }));
+        assert_eq!(
+            nil_session.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let zero_cursor = Frame::new(Message::Sync(SyncResponse {
+            cursor: Cursor {
+                next_sequence: 0,
+                last_hash: None,
+            },
+            ..response.clone()
+        }));
+        assert_eq!(
+            zero_cursor.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let wrong_session_event = Frame::new(Message::Sync(SyncResponse {
+            events: vec![WireEvent {
+                session_id: Id::from_u128(3),
+                ..event
+            }],
+            ..response
+        }));
+        assert_eq!(
+            wrong_session_event.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
         );
     }
 
@@ -1633,14 +1759,19 @@ impl Frame {
         }
     }
 
-    /// Validates the protocol version and message-specific invariants.
+    /// Validates the protocol version and message-specific wire invariants.
+    ///
+    /// Sync validation is intentionally structural: it validates the response
+    /// session, cursor shape, and each event's session and timestamp. Ordered
+    /// event admission, hash continuity, lifecycle, and cursor-to-history
+    /// equivalence remain the responsibility of the owning sync state.
     ///
     /// # Errors
     ///
     /// Returns a protocol error when the version is unsupported, a request
     /// identifier or pairing credential is invalid, an event timestamp is
-    /// malformed, or a message-specific invariant fails. This method does not
-    /// mutate the frame, so callers retain the original value after an error.
+    /// malformed, or a message-specific wire invariant fails. This method does
+    /// not mutate the frame, so callers retain the original value after an error.
     ///
     /// # Panics
     ///
@@ -1662,10 +1793,7 @@ impl Frame {
             Message::ChatResponseChunk(chunk) => validate_chat_response_chunk(chunk),
             Message::ExecutionResponse(response) => validate_execution_response(response),
             Message::Command(command) => validate_command(command),
-            Message::Sync(response) => response
-                .events
-                .iter()
-                .try_for_each(validate_event_timestamp),
+            Message::Sync(response) => validate_sync_response(response),
             Message::SessionList(response) => {
                 validate_request_id(response.request_id, "session list")
             }
@@ -1799,6 +1927,24 @@ fn validate_command(command: &Command) -> Result<(), Error> {
     Ok(())
 }
 
+fn validate_sync_response(response: &SyncResponse) -> Result<(), Error> {
+    if response.session_id == Id::nil() || response.cursor.next_sequence == 0 {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "sync response metadata is invalid"
+        ));
+    }
+    response.events.iter().try_for_each(|event| {
+        if event.session_id != response.session_id {
+            return Err(protocol_err!(
+                InvalidCorrelation,
+                "sync response event belongs to another session"
+            ));
+        }
+        validate_event_timestamp(event)
+    })
+}
+
 fn validate_command_event(response: &CommandEventResponse) -> Result<(), Error> {
     validate_request_id(response.request_id, "command response")?;
     if response.session_id == Id::nil() || response.session_id != response.event.session_id {
@@ -1824,6 +1970,13 @@ fn validate_model_profile_list(response: &ModelProfileListResponse) -> Result<()
                 || profile.model.is_empty()
                 || profile.model.len() > MAX_TEXT_RESOURCE_BYTES
         })
+        || response
+            .profiles
+            .iter()
+            .map(|profile| profile.alias.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+            != response.profiles.len()
     {
         return Err(protocol_err!(
             InvalidCorrelation,
@@ -1988,7 +2141,8 @@ fn validate_event_timestamp(event: &WireEvent) -> Result<(), Error> {
 
 fn validate_chat_response(response: &ChatResponse) -> Result<(), Error> {
     validate_chat_response_content(&response.content)?;
-    if response.session_id != response.user_event.session_id {
+    validate_request_id(response.request_id, "chat response")?;
+    if response.session_id == Id::nil() || response.session_id != response.user_event.session_id {
         return Err(protocol_err!(
             InvalidCorrelation,
             "chat response session does not match user event"

@@ -192,8 +192,33 @@ fn tool_types_validate_bounds_and_pair_calls_with_results() {
     assert_eq!(activity.results().len(), 1);
 
     let unmatched_result = ToolResult::try_new("call-2", "output").unwrap();
-    let mismatch = ToolActivity::try_new(vec![call], vec![unmatched_result]).unwrap_err();
+    let mismatch = ToolActivity::try_new(vec![call.clone()], vec![unmatched_result]).unwrap_err();
     assert_eq!(mismatch.kind(), ErrorKind::InvalidRequest);
+
+    let duplicate_call = ToolCall::try_new("call-1", "run_command", "{}").unwrap();
+    let duplicate_calls =
+        ChatOutcome::try_tool_calls(vec![call.clone(), duplicate_call]).unwrap_err();
+    assert_eq!(duplicate_calls.kind(), ErrorKind::InvalidResponse);
+
+    let duplicate_call_result = ToolResult::try_new("call-1", "output").unwrap();
+    let duplicate_activity = ToolActivity::try_new(
+        vec![call.clone(), call],
+        vec![result.clone(), duplicate_call_result],
+    )
+    .unwrap_err();
+    assert_eq!(duplicate_activity.kind(), ErrorKind::InvalidRequest);
+
+    let second_call = ToolCall::try_new("call-2", "run_command", "{}").unwrap();
+    let duplicate_result = ToolResult::try_new("call-1", "another output").unwrap();
+    let duplicate_results = ToolActivity::try_new(
+        vec![
+            ToolCall::try_new("call-1", "run_command", "{}").unwrap(),
+            second_call,
+        ],
+        vec![result.clone(), duplicate_result],
+    )
+    .unwrap_err();
+    assert_eq!(duplicate_results.kind(), ErrorKind::InvalidRequest);
 
     let empty_activity = ToolActivity::try_new(Vec::new(), Vec::new()).unwrap_err();
     assert_eq!(empty_activity.kind(), ErrorKind::InvalidRequest);
