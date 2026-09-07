@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO queue_changes\n         (change_sequence, item_id, session_id, request_id, kind, state, position,\n          item_revision, queue_revision, created_seconds, created_nanos,\n          updated_seconds, updated_nanos, terminal_event_sequence)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "a82eb0677ae1905d953e3b089e0503ffb9a67b0a31515800c4711886f5f7d0bc"
+}

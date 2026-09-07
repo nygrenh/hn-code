@@ -18,6 +18,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::str::FromStr;
 use std::time::Duration;
 
+mod queue;
+
 #[derive(Clone, Debug)]
 pub struct SqliteSessionRepository {
     pool: SqlitePool,

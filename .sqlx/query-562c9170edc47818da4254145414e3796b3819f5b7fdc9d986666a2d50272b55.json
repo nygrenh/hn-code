@@ -1,0 +1,73 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_id, session_id, request_id, kind, state, position, item_revision,\n                        created_seconds, created_nanos, updated_seconds, updated_nanos,\n                        terminal_event_sequence\n                 FROM queue_items\n                 WHERE (position, item_id) > (?, ?)\n                 ORDER BY position, item_id\n                 LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "request_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "kind",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "state",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "position",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "item_revision",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_seconds",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_nanos",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_seconds",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_nanos",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "terminal_event_sequence",
+        "ordinal": 11,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [false, false, false, false, false, false, false, false, false, false, false, true]
+  },
+  "hash": "562c9170edc47818da4254145414e3796b3819f5b7fdc9d986666a2d50272b55"
+}

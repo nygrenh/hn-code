@@ -550,12 +550,13 @@ async fn migrations_upgrade_and_are_idempotent() {
         .unwrap();
     repository.migrate().await.unwrap();
 
-    let versions: Vec<i64> =
-        sqlx::query_scalar!("SELECT version FROM _sqlx_migrations ORDER BY version")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+    let versions: Vec<i64> = sqlx::query_scalar!(
+        "SELECT version AS \"version!: i64\" FROM _sqlx_migrations ORDER BY version"
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     let index_count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'session_events_occurred_at'",
@@ -1460,4 +1461,365 @@ async fn independent_repositories_concurrently_replay_one_assistant_response() {
             .len(),
         3
     );
+}
+
+fn queue_message_fixture(
+    session_id: SessionId,
+    content: &str,
+    identity_tag: u8,
+) -> (session::IdempotencyKey, session::QueueEnqueueRequest) {
+    let key = session::IdempotencyKey::new(
+        RequestId::new().unwrap(),
+        CommandIdentity::from_bytes([identity_tag; 32]),
+    );
+    let item_id = session::QueueItemId::new().unwrap();
+    let payload = session::QueueItemPayload::message(content).unwrap();
+    let request = session::QueueEnqueueRequest::new(item_id, session_id, payload);
+    (key, request)
+}
+
+#[tokio::test]
+async fn queue_enqueue_is_idempotent_by_request_id() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let (key, request) = queue_message_fixture(session_id, "hello", 1);
+    let first = repository
+        .enqueue_or_load_queue_item(key, request.clone())
+        .await
+        .unwrap();
+    assert!(!first.replayed());
+    let second = repository
+        .enqueue_or_load_queue_item(key, request)
+        .await
+        .unwrap();
+    assert!(second.replayed());
+    assert_eq!(first.item(), second.item());
+}
+
+#[tokio::test]
+async fn queue_enqueue_request_reuse_with_different_identity_is_a_conflict() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let (key, request) = queue_message_fixture(session_id, "hello", 2);
+    repository
+        .enqueue_or_load_queue_item(key, request)
+        .await
+        .unwrap();
+    let conflicting_key =
+        session::IdempotencyKey::new(key.request_id(), CommandIdentity::from_bytes([9; 32]));
+    let other_item = session::QueueEnqueueRequest::new(
+        session::QueueItemId::new().unwrap(),
+        session_id,
+        session::QueueItemPayload::message("other").unwrap(),
+    );
+    let error = repository
+        .enqueue_or_load_queue_item(conflicting_key, other_item)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+}
+
+#[tokio::test]
+async fn concurrent_queue_enqueue_retries_converge_on_one_item() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let (key, request) = queue_message_fixture(session_id, "hello", 3);
+    let (first, second) = tokio::join!(
+        repository.enqueue_or_load_queue_item(key, request.clone()),
+        repository.enqueue_or_load_queue_item(key, request),
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert_ne!(first.replayed(), second.replayed());
+    assert_eq!(first.item(), second.item());
+}
+
+#[tokio::test]
+async fn queue_list_orders_items_by_position() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let mut expected_ids = Vec::new();
+    for index in 0_u8..3 {
+        let (key, request) = queue_message_fixture(session_id, &format!("m{index}"), 10 + index);
+        let result = repository
+            .enqueue_or_load_queue_item(key, request)
+            .await
+            .unwrap();
+        expected_ids.push(result.item().summary().id());
+    }
+    let page = repository.list_queue_items(None, 10).await.unwrap();
+    let listed_ids: Vec<_> = page.items().iter().map(|item| item.id()).collect();
+    assert_eq!(listed_ids, expected_ids);
+    assert!(!page.has_more());
+}
+
+#[tokio::test]
+async fn queue_list_rejects_an_invalid_page_size() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let too_small = repository.list_queue_items(None, 0).await.unwrap_err();
+    assert_eq!(too_small.kind(), ErrorKind::Conflict);
+    let too_large = repository
+        .list_queue_items(None, session::MAX_QUEUE_LIST_PAGE_ITEMS + 1)
+        .await
+        .unwrap_err();
+    assert_eq!(too_large.kind(), ErrorKind::Conflict);
+}
+
+#[tokio::test]
+async fn queue_edit_rejects_a_stale_revision_without_changing_state() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let (key, request) = queue_message_fixture(session_id, "hello", 20);
+    let enqueued = repository
+        .enqueue_or_load_queue_item(key, request)
+        .await
+        .unwrap();
+    let summary = enqueued.item().summary();
+    let item_id = summary.id();
+    let queue_revision = summary.queue_revision();
+    let item_revision = summary.item_revision();
+
+    let moved = repository
+        .apply_queue_edit(
+            item_id,
+            queue_revision,
+            item_revision,
+            session::QueueEditOperation::Move {
+                position: session::QueuePosition::new(5).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(moved.item().state(), session::QueueItemState::Queued);
+
+    let error = repository
+        .apply_queue_edit(
+            item_id,
+            queue_revision,
+            item_revision,
+            session::QueueEditOperation::Cancel,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+
+    let page = repository.list_queue_items(None, 10).await.unwrap();
+    assert_eq!(
+        page.items().first().unwrap().state(),
+        session::QueueItemState::Queued
+    );
+}
+
+#[tokio::test]
+async fn queue_claim_and_fenced_completion() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let (key, request) = queue_message_fixture(session_id, "hello", 30);
+    repository
+        .enqueue_or_load_queue_item(key, request)
+        .await
+        .unwrap();
+
+    let worker = session::QueueWorkerId::new("worker-1").unwrap();
+    let lease_until = Timestamp::from_unix_timestamp(1000).unwrap();
+    let claim = repository
+        .claim_next_queue_item(worker, lease_until)
+        .await
+        .unwrap()
+        .unwrap();
+    let item_id = claim.item().summary().id();
+
+    let stale_fence = session::QueueLeaseFence::new(claim.fence().value() + 1).unwrap();
+    let error = repository
+        .complete_queue_claim(
+            item_id,
+            stale_fence,
+            session::QueueCompletionOutcome::Succeeded {
+                terminal_event_sequence: 1,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+
+    let change = repository
+        .complete_queue_claim(
+            item_id,
+            claim.fence(),
+            session::QueueCompletionOutcome::Succeeded {
+                terminal_event_sequence: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(change.item().state(), session::QueueItemState::Succeeded);
+
+    let again = repository
+        .complete_queue_claim(
+            item_id,
+            claim.fence(),
+            session::QueueCompletionOutcome::Succeeded {
+                terminal_event_sequence: 1,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::Conflict);
+}
+
+#[tokio::test]
+async fn recover_expired_claims_requeues_messages_and_marks_executes_unknown() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let (message_key, message_request) = queue_message_fixture(session_id, "hello", 40);
+    repository
+        .enqueue_or_load_queue_item(message_key, message_request)
+        .await
+        .unwrap();
+
+    let execute_payload = session::QueueExecutePayload::try_new(
+        "workspace",
+        "revision",
+        "program",
+        vec!["--flag".to_owned()],
+        None,
+        std::collections::BTreeMap::new(),
+        1000,
+        1024,
+    )
+    .unwrap();
+    let execute_key = session::IdempotencyKey::new(
+        RequestId::new().unwrap(),
+        CommandIdentity::from_bytes([41; 32]),
+    );
+    let execute_request = session::QueueEnqueueRequest::new(
+        session::QueueItemId::new().unwrap(),
+        session_id,
+        session::QueueItemPayload::Execute(execute_payload),
+    );
+    repository
+        .enqueue_or_load_queue_item(execute_key, execute_request)
+        .await
+        .unwrap();
+
+    let worker = session::QueueWorkerId::new("worker-1").unwrap();
+    let lease_until = Timestamp::from_unix_timestamp(100).unwrap();
+    let message_claim = repository
+        .claim_next_queue_item(worker.clone(), lease_until)
+        .await
+        .unwrap()
+        .unwrap();
+    let execute_claim = repository
+        .claim_next_queue_item(worker, lease_until)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let now = Timestamp::from_unix_timestamp(200).unwrap();
+    let changes = repository.recover_expired_queue_claims(now).await.unwrap();
+    assert_eq!(changes.len(), 2);
+
+    let page = repository.list_queue_items(None, 10).await.unwrap();
+    let states: std::collections::BTreeMap<_, _> = page
+        .items()
+        .iter()
+        .map(|item| (item.id(), item.state()))
+        .collect();
+    assert_eq!(
+        states.get(&message_claim.item().summary().id()).copied(),
+        Some(session::QueueItemState::Queued)
+    );
+    assert_eq!(
+        states.get(&execute_claim.item().summary().id()).copied(),
+        Some(session::QueueItemState::Unknown)
+    );
+
+    // Recovered items are gone from the running set, so a second sweep at the
+    // same instant finds nothing left to recover.
+    assert!(
+        repository
+            .recover_expired_queue_claims(now)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn queue_changes_after_returns_an_ordered_page() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let (key, request) = queue_message_fixture(session_id, "hello", 50);
+    let enqueued = repository
+        .enqueue_or_load_queue_item(key, request)
+        .await
+        .unwrap();
+
+    let result = repository
+        .queue_changes_after(session::QueueChangeSequence::new(0), 10)
+        .await
+        .unwrap();
+    let session::QueueChangesResult::Page(page) = result else {
+        panic!("expected a bounded page");
+    };
+    assert_eq!(page.changes().len(), 1);
+    assert_eq!(
+        page.changes().first().unwrap().item().id(),
+        enqueued.item().summary().id()
+    );
+    assert!(!page.has_more());
+}
+
+#[tokio::test]
+async fn queue_changes_after_rejects_an_invalid_page_size() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let error = repository
+        .queue_changes_after(session::QueueChangeSequence::new(0), 0)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+}
+
+#[tokio::test]
+async fn queue_changes_after_reports_snapshot_required_past_retention() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    for index in 0..300_u16 {
+        let identity_tag = u8::try_from(index % 200 + 1).unwrap();
+        let (key, request) = queue_message_fixture(session_id, &format!("m{index}"), identity_tag);
+        repository
+            .enqueue_or_load_queue_item(key, request)
+            .await
+            .unwrap();
+    }
+    let result = repository
+        .queue_changes_after(session::QueueChangeSequence::new(0), 10)
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        session::QueueChangesResult::SnapshotRequired
+    ));
 }

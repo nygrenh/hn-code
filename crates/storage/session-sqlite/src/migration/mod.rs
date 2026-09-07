@@ -73,6 +73,20 @@ pub(crate) fn migrator() -> sqlx::migrate::Migrator {
                 )),
                 false,
             ),
+            sqlx::migrate::Migration::new(
+                9,
+                Cow::Borrowed("queue"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!("../../migrations/0009_queue.sql")),
+                false,
+            ),
+            sqlx::migrate::Migration::new(
+                10,
+                Cow::Borrowed("queue_changes"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!("../../migrations/0010_queue_changes.sql")),
+                false,
+            ),
         ]),
         ..sqlx::migrate::Migrator::DEFAULT
     }

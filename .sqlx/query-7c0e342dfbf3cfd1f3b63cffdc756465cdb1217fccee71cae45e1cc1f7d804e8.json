@@ -1,0 +1,152 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_id, session_id, request_id, command_identity, kind,\n            message_content, execute_workspace, execute_revision, execute_program, execute_arguments,\n            execute_directory, execute_environment, execute_timeout_ms, execute_output_limit,\n            position, state, item_revision, created_seconds, created_nanos, updated_seconds,\n            updated_nanos, lease_fence, terminal_event_sequence\n         FROM queue_items WHERE request_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "request_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "command_identity",
+        "ordinal": 3,
+        "type_info": "Blob"
+      },
+      {
+        "name": "kind",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "message_content",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "execute_workspace",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "execute_revision",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "execute_program",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "execute_arguments",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "execute_directory",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "execute_environment",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "execute_timeout_ms",
+        "ordinal": 12,
+        "type_info": "Integer"
+      },
+      {
+        "name": "execute_output_limit",
+        "ordinal": 13,
+        "type_info": "Integer"
+      },
+      {
+        "name": "position",
+        "ordinal": 14,
+        "type_info": "Integer"
+      },
+      {
+        "name": "state",
+        "ordinal": 15,
+        "type_info": "Text"
+      },
+      {
+        "name": "item_revision",
+        "ordinal": 16,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_seconds",
+        "ordinal": 17,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_nanos",
+        "ordinal": 18,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_seconds",
+        "ordinal": 19,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_nanos",
+        "ordinal": 20,
+        "type_info": "Integer"
+      },
+      {
+        "name": "lease_fence",
+        "ordinal": 21,
+        "type_info": "Integer"
+      },
+      {
+        "name": "terminal_event_sequence",
+        "ordinal": 22,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "7c0e342dfbf3cfd1f3b63cffdc756465cdb1217fccee71cae45e1cc1f7d804e8"
+}

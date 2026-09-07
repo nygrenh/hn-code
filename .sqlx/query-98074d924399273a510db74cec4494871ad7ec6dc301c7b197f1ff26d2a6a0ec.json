@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MIN(change_sequence) AS \"floor: i64\" FROM queue_changes",
+  "describe": {
+    "columns": [
+      {
+        "name": "floor: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [true]
+  },
+  "hash": "98074d924399273a510db74cec4494871ad7ec6dc301c7b197f1ff26d2a6a0ec"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE queue_metadata SET next_change_sequence = next_change_sequence + 1\n         WHERE singleton = 1 RETURNING next_change_sequence",
+  "describe": {
+    "columns": [
+      {
+        "name": "next_change_sequence",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "eec878ce81173c7b560aa9c082b42390e82b19d2a551ba4bed56003855815b99"
+}
