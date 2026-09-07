@@ -1,16 +1,19 @@
--- Singleton counters for the master-wide command queue. `revision` and
--- `next_change_sequence` are stored as the last-assigned value (starting at
--- 0) so the next assignment is always `value + 1`, matching the domain
--- invariant that a real QueueRevision/QueueChangeSequence is never zero.
+-- Singleton counters for the master-wide command queue. `next_change_sequence`
+-- is stored as the last-assigned value (starting at 0) so the next assignment
+-- is always `value + 1`, matching the domain invariant that a real
+-- QueueChangeSequence is never zero (`0` means "before the first change").
+-- `revision` starts at 1, matching QueueRevision::INITIAL: a freshly created,
+-- still-empty queue is already at a valid, never-zero revision, and each
+-- committed change bumps it from there.
 CREATE TABLE queue_metadata (
     singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
-    revision INTEGER NOT NULL CHECK (revision >= 0),
+    revision INTEGER NOT NULL CHECK (revision >= 1),
     next_position INTEGER NOT NULL CHECK (next_position >= 0),
     next_change_sequence INTEGER NOT NULL CHECK (next_change_sequence >= 0)
 ) STRICT;
 
 INSERT INTO queue_metadata (singleton, revision, next_position, next_change_sequence)
-VALUES (1, 0, 0, 0);
+VALUES (1, 1, 0, 0);
 
 -- One row per queue item. Payload columns are split by kind rather than
 -- stored as one opaque JSON blob, so a row can never be read back into an

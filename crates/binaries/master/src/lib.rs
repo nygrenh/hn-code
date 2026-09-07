@@ -31,8 +31,8 @@ use master_services::queue::QueueService;
 use observe_base::tracing::{debug, error, info, warn};
 use protocol::{
     Command, CommandEventResponse, Cursor, ExecutionResponse, Frame, Message, ModelProfile,
-    ModelProfileConfiguration, ModelProviderKind, PairingResponse, ResumeRequest, SyncResponse,
-    WireError, WireErrorCode,
+    ModelProfileConfiguration, ModelProviderKind, PairingResponse, ResumeQueueRequest,
+    ResumeRequest, SyncResponse, WireError, WireErrorCode,
 };
 use replica::to_wire_event;
 use secure_channel::{
@@ -1366,6 +1366,9 @@ where
     let task_owner = MasterTaskOwner::new();
     let key_store = production_key_store()?;
     let service = open_master(database_url).await?;
+    // Shares the session repository's connection rather than opening a
+    // second one: `SqliteSessionRepository` implements both ports.
+    let queue_repository = service.repository();
     let model_profiles = match model_profile_registry_from_env(&task_owner).await {
         Ok(model_profiles) => model_profiles,
         Err(error) => {
@@ -1408,6 +1411,7 @@ where
         }
     };
     let endpoint = endpoint.with_model_profiles(model_profiles)?;
+    let endpoint = endpoint.with_queue_repository(queue_repository);
     let endpoint = configure_local_execution_from_env(endpoint)?;
     let server = ServerTransport::bind(address)
         .await
@@ -1624,6 +1628,118 @@ impl session::QueueRepository for InertQueueRepository {
 fn inert_queue_service<R>(sessions: MasterService<R>) -> QueueService<Arc<DynQueueRepository>, R> {
     let repository: Arc<DynQueueRepository> = Arc::new(InertQueueRepository);
     QueueService::new(repository, sessions)
+}
+
+/// Adapts any [`session::QueueRepository`] implementation to the shared
+/// [`QueueRepositoryError`] used by [`DynQueueRepository`], so a concrete
+/// repository (e.g. the same SQLite repository backing `MasterEndpoint<R>`'s
+/// session service) can back the queue field without changing its type.
+struct ErasedQueueRepository<Q>(Q);
+
+impl<Q> session::QueueRepository for ErasedQueueRepository<Q>
+where
+    Q: session::QueueRepository,
+    Q::Error: std::error::Error + Send + Sync + 'static,
+{
+    type Error = QueueRepositoryError;
+
+    fn enqueue_or_load<'a>(
+        &'a self,
+        key: session::IdempotencyKey,
+        request: session::QueueEnqueueRequest,
+    ) -> BoxFuture<'a, Result<session::QueueEnqueueResult, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .enqueue_or_load(key, request)
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
+    fn list<'a>(
+        &'a self,
+        after: Option<session::QueueItemId>,
+        page_items: usize,
+    ) -> BoxFuture<'a, Result<session::QueueListPage, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .list(after, page_items)
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
+    fn apply_edit<'a>(
+        &'a self,
+        item_id: session::QueueItemId,
+        expected_queue_revision: session::QueueRevision,
+        expected_item_revision: session::QueueRevision,
+        operation: session::QueueEditOperation,
+    ) -> BoxFuture<'a, Result<session::QueueChange, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .apply_edit(
+                    item_id,
+                    expected_queue_revision,
+                    expected_item_revision,
+                    operation,
+                )
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
+    fn claim_next<'a>(
+        &'a self,
+        worker_id: session::QueueWorkerId,
+        lease_until: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<session::QueueClaim>, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .claim_next(worker_id, lease_until)
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
+    fn complete_claim<'a>(
+        &'a self,
+        item_id: session::QueueItemId,
+        fence: session::QueueLeaseFence,
+        outcome: session::QueueCompletionOutcome,
+    ) -> BoxFuture<'a, Result<session::QueueChange, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .complete_claim(item_id, fence, outcome)
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
+    fn recover_expired_claims<'a>(
+        &'a self,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Vec<session::QueueChange>, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .recover_expired_claims(now)
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
+    fn changes_after<'a>(
+        &'a self,
+        after: session::QueueChangeSequence,
+        page_items: usize,
+    ) -> BoxFuture<'a, Result<session::QueueChangesResult, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .changes_after(after, page_items)
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
 }
 
 pub struct MasterEndpoint<R> {
@@ -2064,6 +2180,21 @@ impl<R> MasterEndpoint<R> {
     /// Applies resource and deadline limits to this endpoint.
     pub fn with_config(mut self, config: MasterConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    /// Replaces the queue backing store, erasing `queue_repository` behind
+    /// [`DynQueueRepository`] so the field type is unchanged. Used to swap
+    /// the [`InertQueueRepository`] placeholder for a durable implementation
+    /// after construction, typically the same repository already backing
+    /// `service` (see [`MasterService::repository`]).
+    pub fn with_queue_repository<Q>(mut self, queue_repository: Q) -> Self
+    where
+        Q: session::QueueRepository + Send + Sync + 'static,
+        Q::Error: std::error::Error + Send + Sync + 'static,
+    {
+        let repository: Arc<DynQueueRepository> = Arc::new(ErasedQueueRepository(queue_repository));
+        self.queue = QueueService::new(repository, self.service.clone());
         self
     }
 
@@ -2843,6 +2974,10 @@ where
                 self.security.require_trusted(peer)?;
                 self.handle_resume(request).await
             }
+            Message::ResumeQueue(request) => {
+                self.security.require_trusted(peer)?;
+                self.handle_resume_queue(request).await
+            }
             Message::Event(_)
             | Message::CommandEvent(_)
             | Message::Pairing(_)
@@ -2852,12 +2987,12 @@ where
             | Message::Sync(_)
             | Message::SessionList(_)
             | Message::ModelProfileList(_)
-            // Queue delivery is not yet wired into the master (planned for a
-            // later unit); reject these like any other non-request message.
+            // Queue push delivery is not yet wired into the master (planned
+            // for a later unit); reject these like any other non-request
+            // message.
             | Message::QueueAccepted(_)
             | Message::QueueSnapshot(_)
             | Message::QueueChanged(_)
-            | Message::ResumeQueue(_)
             | Message::QueueSync(_)
             | Message::Error { .. } => {
                 Err(master_err!(Protocol, "message is not a client request"))
@@ -3741,21 +3876,119 @@ where
                 self.security.require_trusted(peer)?;
                 self.handle_resume(request).await
             }
-            // The durable command queue is not yet wired into the master
-            // (planned for a later unit): reject with a stable protocol
-            // error rather than silently accepting queue commands.
-            Command::EnqueueMessage { .. }
-            | Command::EnqueueExecute { .. }
-            | Command::ListQueue { .. }
-            | Command::MoveQueueItem { .. }
-            | Command::ReplaceQueueItem { .. }
-            | Command::CancelQueueItem { .. }
-            | Command::ResumeQueue(_) => {
+            // The queue worker and enqueue dispatch are not yet wired into
+            // the master (planned for a later unit): reject with a stable
+            // protocol error rather than silently accepting these commands.
+            Command::EnqueueMessage { .. } | Command::EnqueueExecute { .. } => {
                 self.security.require_trusted(peer)?;
                 Err(master_err!(
                     Protocol,
                     "queue commands are not yet supported"
                 ))
+            }
+            Command::ListQueue {
+                request_id,
+                after,
+                page_items,
+            } => {
+                self.security.require_trusted(peer)?;
+                let after = after.map(session::QueueItemId::from_uuid);
+                let page_items = usize::try_from(page_items).map_err(|error| {
+                    master_err!(Protocol, "list queue page size is invalid", error,)
+                })?;
+                let page = self.queue.list(after, page_items).await.map_err(|error| {
+                    master_err!(Service, "master could not list the queue", error,)
+                })?;
+                let items = page
+                    .items()
+                    .iter()
+                    .map(to_wire_queue_item_summary)
+                    .collect();
+                Ok(Frame::new(Message::QueueSnapshot(
+                    protocol::QueueSnapshotResponse {
+                        request_id,
+                        items,
+                        queue_revision: page.queue_revision().value(),
+                        has_more: page.has_more(),
+                    },
+                )))
+            }
+            Command::MoveQueueItem {
+                request_id,
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+                position,
+            } => {
+                self.security.require_trusted(peer)?;
+                let item_id = session::QueueItemId::from_uuid(item_id);
+                let expected_queue_revision = queue_revision_from_wire(expected_queue_revision)?;
+                let expected_item_revision = queue_revision_from_wire(expected_item_revision)?;
+                let position = session::QueuePosition::new(position).map_err(|error| {
+                    master_err!(Protocol, "move queue item position is invalid", error,)
+                })?;
+                let change = self
+                    .queue
+                    .move_item(
+                        item_id,
+                        expected_queue_revision,
+                        expected_item_revision,
+                        position,
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not move the queue item", error,)
+                    })?;
+                Ok(queue_changed_frame(Some(request_id), &change))
+            }
+            Command::ReplaceQueueItem {
+                request_id,
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+                payload,
+            } => {
+                self.security.require_trusted(peer)?;
+                let item_id = session::QueueItemId::from_uuid(item_id);
+                let expected_queue_revision = queue_revision_from_wire(expected_queue_revision)?;
+                let expected_item_revision = queue_revision_from_wire(expected_item_revision)?;
+                let payload = queue_payload_from_wire(payload)?;
+                let change = self
+                    .queue
+                    .replace_item(
+                        item_id,
+                        expected_queue_revision,
+                        expected_item_revision,
+                        payload,
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not replace the queue item", error,)
+                    })?;
+                Ok(queue_changed_frame(Some(request_id), &change))
+            }
+            Command::CancelQueueItem {
+                request_id,
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+            } => {
+                self.security.require_trusted(peer)?;
+                let item_id = session::QueueItemId::from_uuid(item_id);
+                let expected_queue_revision = queue_revision_from_wire(expected_queue_revision)?;
+                let expected_item_revision = queue_revision_from_wire(expected_item_revision)?;
+                let change = self
+                    .queue
+                    .cancel_item(item_id, expected_queue_revision, expected_item_revision)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not cancel the queue item", error,)
+                    })?;
+                Ok(queue_changed_frame(Some(request_id), &change))
+            }
+            Command::ResumeQueue(request) => {
+                self.security.require_trusted(peer)?;
+                self.handle_resume_queue(request).await
             }
         }
     }
@@ -4426,6 +4659,40 @@ where
         encode_outbound_frame(&self.codec, &response)?;
         Ok(response)
     }
+
+    async fn handle_resume_queue(&self, request: ResumeQueueRequest) -> Result<Frame, Error> {
+        let after = session::QueueChangeSequence::new(request.after);
+        let page_items = usize::try_from(request.page_items)
+            .map_err(|error| master_err!(Protocol, "resume queue page size is invalid", error,))?;
+        let result = self
+            .queue
+            .resume(after, page_items)
+            .await
+            .map_err(|error| master_err!(Service, "master could not resume the queue", error,))?;
+        let response = match result {
+            session::QueueChangesResult::Page(page) => {
+                let changes: Vec<_> = page.changes().iter().map(to_wire_queue_change).collect();
+                let cursor = changes
+                    .last()
+                    .map_or(request.after, |change| change.sequence);
+                protocol::QueueSyncResponse {
+                    request_id: request.request_id,
+                    changes,
+                    cursor,
+                    has_more: page.has_more(),
+                    snapshot_required: false,
+                }
+            }
+            session::QueueChangesResult::SnapshotRequired => protocol::QueueSyncResponse {
+                request_id: request.request_id,
+                changes: Vec::new(),
+                cursor: 0,
+                has_more: false,
+                snapshot_required: true,
+            },
+        };
+        Ok(Frame::new(Message::QueueSync(response)))
+    }
 }
 
 fn resume_frame(
@@ -4450,6 +4717,94 @@ fn resume_frame(
             last_hash,
         },
         complete,
+    }))
+}
+
+fn queue_revision_from_wire(value: u64) -> Result<session::QueueRevision, Error> {
+    session::QueueRevision::new(value)
+        .map_err(|error| master_err!(Protocol, "queue revision is invalid", error,))
+}
+
+fn queue_payload_from_wire(
+    payload: protocol::WireQueueItemPayload,
+) -> Result<session::QueueItemPayload, Error> {
+    match payload {
+        protocol::WireQueueItemPayload::Message { content } => {
+            session::QueueItemPayload::message(content)
+                .map_err(|error| master_err!(Protocol, "queue message payload is invalid", error,))
+        }
+        protocol::WireQueueItemPayload::Execute {
+            workspace,
+            revision,
+            program,
+            arguments,
+            directory,
+            environment,
+            timeout_ms,
+            output_limit,
+        } => session::QueueExecutePayload::try_new(
+            workspace,
+            revision,
+            program,
+            arguments,
+            directory,
+            environment,
+            timeout_ms,
+            output_limit,
+        )
+        .map(session::QueueItemPayload::Execute)
+        .map_err(|error| master_err!(Protocol, "queue execute payload is invalid", error,)),
+    }
+}
+
+fn to_wire_queue_item_kind(kind: session::QueueItemKind) -> protocol::WireQueueItemKind {
+    match kind {
+        session::QueueItemKind::Message => protocol::WireQueueItemKind::Message,
+        session::QueueItemKind::Execute => protocol::WireQueueItemKind::Execute,
+    }
+}
+
+fn to_wire_queue_item_state(state: session::QueueItemState) -> protocol::WireQueueItemState {
+    match state {
+        session::QueueItemState::Queued => protocol::WireQueueItemState::Queued,
+        session::QueueItemState::Running => protocol::WireQueueItemState::Running,
+        session::QueueItemState::Succeeded => protocol::WireQueueItemState::Succeeded,
+        session::QueueItemState::Failed => protocol::WireQueueItemState::Failed,
+        session::QueueItemState::Cancelled => protocol::WireQueueItemState::Cancelled,
+        session::QueueItemState::Unknown => protocol::WireQueueItemState::Unknown,
+    }
+}
+
+fn to_wire_queue_item_summary(
+    summary: &session::QueueItemSummary,
+) -> protocol::WireQueueItemSummary {
+    protocol::WireQueueItemSummary {
+        item_id: summary.id().into_uuid(),
+        session_id: summary.session_id().into(),
+        request_id: summary.request_id().into(),
+        kind: to_wire_queue_item_kind(summary.kind()),
+        state: to_wire_queue_item_state(summary.state()),
+        position: summary.position().value(),
+        item_revision: summary.item_revision().value(),
+        queue_revision: summary.queue_revision().value(),
+        created_at: protocol::WireTimestamp::from_timestamp(summary.created_at()),
+        updated_at: protocol::WireTimestamp::from_timestamp(summary.updated_at()),
+        terminal_event_sequence: summary.terminal_event_sequence(),
+    }
+}
+
+fn to_wire_queue_change(change: &session::QueueChange) -> protocol::WireQueueChange {
+    protocol::WireQueueChange {
+        sequence: change.sequence().value(),
+        item: to_wire_queue_item_summary(change.item()),
+    }
+}
+
+fn queue_changed_frame(request_id: Option<id_base::Id>, change: &session::QueueChange) -> Frame {
+    Frame::new(Message::QueueChanged(protocol::QueueChangedResponse {
+        request_id,
+        sequence: change.sequence().value(),
+        item: to_wire_queue_item_summary(change.item()),
     }))
 }
 
@@ -4870,6 +5225,22 @@ fn protocol_wire_error(error: &Error) -> WireError {
     WireError::from_protocol_error(protocol_error)
 }
 
+/// Finds the source [`session_sqlite::Error`] behind a
+/// [`master_services::Error`], whether it came from a plain
+/// `SqliteSessionRepository`-backed [`MasterService`] or was erased one layer
+/// deeper through [`QueueRepositoryError`] on the queue path.
+fn repository_sqlite_error(
+    service_error: &master_services::Error,
+) -> Option<&session_sqlite::Error> {
+    let source = StdError::source(service_error)?;
+    if let Some(sqlite_error) = source.downcast_ref::<session_sqlite::Error>() {
+        return Some(sqlite_error);
+    }
+    source
+        .downcast_ref::<QueueRepositoryError>()
+        .and_then(|queue_error| queue_error.0.downcast_ref::<session_sqlite::Error>())
+}
+
 fn service_wire_error(error: &Error) -> WireError {
     let Some(source) = StdError::source(error) else {
         return WireError::new(WireErrorCode::Internal, "request could not be completed");
@@ -4882,13 +5253,14 @@ fn service_wire_error(error: &Error) -> WireError {
             WireError::new(WireErrorCode::NotFound, "session was not found")
         }
         master_services::ErrorKind::Repository => {
-            if StdError::source(service_error)
-                .and_then(|error| error.downcast_ref::<session_sqlite::Error>())
-                .is_some_and(|error| error.kind() == session_sqlite::ErrorKind::Conflict)
-            {
-                WireError::new(WireErrorCode::Conflict, "session is already initialized")
-            } else {
-                WireError::new(WireErrorCode::Internal, "request could not be completed")
+            match repository_sqlite_error(service_error).map(session_sqlite::Error::kind) {
+                Some(session_sqlite::ErrorKind::Conflict) => {
+                    WireError::new(WireErrorCode::Conflict, "session is already initialized")
+                }
+                Some(session_sqlite::ErrorKind::NotFound) => {
+                    WireError::new(WireErrorCode::NotFound, "the requested item was not found")
+                }
+                _ => WireError::new(WireErrorCode::Internal, "request could not be completed"),
             }
         }
         master_services::ErrorKind::Entropy => {
@@ -9620,5 +9992,340 @@ base-url = "https://provider.example"
         .await
         .expect("cancelled serving should supervise handler cleanup");
         drop(transport);
+    }
+
+    async fn queue_test_endpoint() -> (MasterEndpoint<SqliteSessionRepository>, PeerIdentity) {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let queue_repository = service.repository();
+        let provider = RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider))
+            .unwrap()
+            .with_queue_repository(queue_repository);
+        (endpoint, test_peer_identity())
+    }
+
+    async fn create_test_session(
+        endpoint: &MasterEndpoint<SqliteSessionRepository>,
+        peer: &PeerIdentity,
+    ) -> id_base::Id {
+        let response = endpoint
+            .handle_command(
+                Command::CreateSession {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                },
+                peer,
+            )
+            .await
+            .unwrap();
+        let Message::CommandEvent(created) = response.message else {
+            panic!("expected correlated create-session event");
+        };
+        created.session_id
+    }
+
+    #[::tokio::test]
+    async fn trusted_peer_lists_an_empty_queue() {
+        let (endpoint, peer) = queue_test_endpoint().await;
+        let request_id = RequestId::new().unwrap().into_uuid();
+        let response = endpoint
+            .handle_command(
+                Command::ListQueue {
+                    request_id,
+                    after: None,
+                    page_items: 10,
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueSnapshot(snapshot) = response.message else {
+            panic!("expected queue snapshot: {:?}", response.message);
+        };
+        assert_eq!(snapshot.request_id, request_id);
+        assert!(snapshot.items.is_empty());
+        assert_eq!(snapshot.queue_revision, 1);
+        assert!(!snapshot.has_more);
+    }
+
+    #[::tokio::test]
+    async fn trusted_peer_moves_replaces_and_cancels_seeded_queue_items() {
+        let (endpoint, peer) = queue_test_endpoint().await;
+        let session_id = create_test_session(&endpoint, &peer).await;
+
+        let first = endpoint
+            .queue
+            .enqueue_message(
+                SessionId::from_uuid(session_id),
+                RequestId::new().unwrap(),
+                id_base::CommandIdentity::from_bytes([1; 32]),
+                Timestamp::now_utc(),
+                "first",
+            )
+            .await
+            .unwrap();
+        let second = endpoint
+            .queue
+            .enqueue_message(
+                SessionId::from_uuid(session_id),
+                RequestId::new().unwrap(),
+                id_base::CommandIdentity::from_bytes([2; 32]),
+                Timestamp::now_utc(),
+                "second",
+            )
+            .await
+            .unwrap();
+
+        let response = endpoint
+            .handle_command(
+                Command::ListQueue {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                    after: None,
+                    page_items: 10,
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueSnapshot(snapshot) = response.message else {
+            panic!("expected queue snapshot: {:?}", response.message);
+        };
+        assert_eq!(snapshot.items.len(), 2);
+        let [first_item, second_item] = <[_; 2]>::try_from(snapshot.items).unwrap();
+        assert_eq!(first_item.item_id, first.item().summary().id().into_uuid());
+        assert_eq!(
+            second_item.item_id,
+            second.item().summary().id().into_uuid()
+        );
+
+        // Move the second item ahead of the first.
+        let move_request_id = RequestId::new().unwrap().into_uuid();
+        let response = endpoint
+            .handle_command(
+                Command::MoveQueueItem {
+                    request_id: move_request_id,
+                    item_id: second_item.item_id,
+                    expected_queue_revision: second_item.queue_revision,
+                    expected_item_revision: second_item.item_revision,
+                    position: 1,
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueChanged(moved) = response.message else {
+            panic!("expected queue changed: {:?}", response.message);
+        };
+        assert_eq!(moved.request_id, Some(move_request_id));
+        assert_eq!(moved.item.item_id, second_item.item_id);
+        assert_eq!(moved.item.position, 1);
+        assert_eq!(moved.item.item_revision, second_item.item_revision + 1);
+        assert!(moved.item.queue_revision > second_item.queue_revision);
+
+        // Replace the first item's payload.
+        let response = endpoint
+            .handle_command(
+                Command::ReplaceQueueItem {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                    item_id: first_item.item_id,
+                    expected_queue_revision: moved.item.queue_revision,
+                    expected_item_revision: first_item.item_revision,
+                    payload: protocol::WireQueueItemPayload::Message {
+                        content: "replaced".to_owned(),
+                    },
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueChanged(replaced) = response.message else {
+            panic!("expected queue changed: {:?}", response.message);
+        };
+        assert_eq!(replaced.item.item_id, first_item.item_id);
+        assert_eq!(replaced.item.state, protocol::WireQueueItemState::Queued);
+        assert_eq!(replaced.item.item_revision, first_item.item_revision + 1);
+
+        // Cancel the replaced item.
+        let response = endpoint
+            .handle_command(
+                Command::CancelQueueItem {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                    item_id: first_item.item_id,
+                    expected_queue_revision: replaced.item.queue_revision,
+                    expected_item_revision: replaced.item.item_revision,
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueChanged(cancelled) = response.message else {
+            panic!("expected queue changed: {:?}", response.message);
+        };
+        assert_eq!(
+            cancelled.item.state,
+            protocol::WireQueueItemState::Cancelled
+        );
+    }
+
+    #[::tokio::test]
+    async fn queue_edit_rejects_a_stale_revision_over_the_wire() {
+        let (endpoint, peer) = queue_test_endpoint().await;
+        let session_id = create_test_session(&endpoint, &peer).await;
+        let enqueued = endpoint
+            .queue
+            .enqueue_message(
+                SessionId::from_uuid(session_id),
+                RequestId::new().unwrap(),
+                id_base::CommandIdentity::from_bytes([3; 32]),
+                Timestamp::now_utc(),
+                "hello",
+            )
+            .await
+            .unwrap();
+        let summary = enqueued.item().summary();
+        let item_id = summary.id().into_uuid();
+        let stale_queue_revision = summary.queue_revision().value();
+        let stale_item_revision = summary.item_revision().value();
+
+        // The first move succeeds and advances both revisions.
+        endpoint
+            .handle_command(
+                Command::MoveQueueItem {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                    item_id,
+                    expected_queue_revision: stale_queue_revision,
+                    expected_item_revision: stale_item_revision,
+                    position: 5,
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+
+        // Retrying against the now-stale revisions is rejected.
+        let error = endpoint
+            .handle_command(
+                Command::CancelQueueItem {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                    item_id,
+                    expected_queue_revision: stale_queue_revision,
+                    expected_item_revision: stale_item_revision,
+                },
+                &peer,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(wire_error(&error).code, WireErrorCode::Conflict);
+    }
+
+    #[::tokio::test]
+    async fn resume_queue_round_trips_committed_changes() {
+        let (endpoint, peer) = queue_test_endpoint().await;
+        let session_id = create_test_session(&endpoint, &peer).await;
+        endpoint
+            .queue
+            .enqueue_message(
+                SessionId::from_uuid(session_id),
+                RequestId::new().unwrap(),
+                id_base::CommandIdentity::from_bytes([4; 32]),
+                Timestamp::now_utc(),
+                "hello",
+            )
+            .await
+            .unwrap();
+
+        let response = endpoint
+            .handle_resume_queue(ResumeQueueRequest {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                after: 0,
+                page_items: 10,
+            })
+            .await
+            .unwrap();
+        let Message::QueueSync(sync) = response.message else {
+            panic!("expected queue sync: {:?}", response.message);
+        };
+        assert_eq!(sync.changes.len(), 1);
+        assert!(!sync.snapshot_required);
+        assert!(!sync.has_more);
+        assert_eq!(sync.cursor, sync.changes.first().unwrap().sequence);
+
+        let next_cursor = sync.cursor;
+        let response = endpoint
+            .handle_resume_queue(ResumeQueueRequest {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                after: next_cursor,
+                page_items: 10,
+            })
+            .await
+            .unwrap();
+        let Message::QueueSync(sync) = response.message else {
+            panic!("expected queue sync: {:?}", response.message);
+        };
+        assert!(sync.changes.is_empty());
+        assert_eq!(sync.cursor, next_cursor);
+        assert!(!sync.snapshot_required);
+    }
+
+    #[::tokio::test]
+    async fn untrusted_peer_is_rejected_for_all_queue_commands() {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let queue_repository = service.repository();
+        let provider = RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("unused".to_owned()),
+        };
+        let root = std::env::temp_dir().join(format!(
+            "tau-master-queue-security-{}",
+            id_base::Id::new_v4().unwrap()
+        ));
+        let key_store: Arc<dyn KeyStore> = Arc::new(FileKeyStore::new(&root));
+        let endpoint =
+            MasterEndpoint::with_key_store(service, Arc::new(provider), key_store, "master", None)
+                .unwrap()
+                .with_queue_repository(queue_repository);
+        let peer = test_peer_identity();
+
+        let commands = [
+            Command::ListQueue {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                after: None,
+                page_items: 10,
+            },
+            Command::MoveQueueItem {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                item_id: id_base::Id::new_v4().unwrap(),
+                expected_queue_revision: 1,
+                expected_item_revision: 1,
+                position: 1,
+            },
+            Command::ReplaceQueueItem {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                item_id: id_base::Id::new_v4().unwrap(),
+                expected_queue_revision: 1,
+                expected_item_revision: 1,
+                payload: protocol::WireQueueItemPayload::Message {
+                    content: "hi".to_owned(),
+                },
+            },
+            Command::CancelQueueItem {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                item_id: id_base::Id::new_v4().unwrap(),
+                expected_queue_revision: 1,
+                expected_item_revision: 1,
+            },
+            Command::ResumeQueue(ResumeQueueRequest {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                after: 0,
+                page_items: 10,
+            }),
+        ];
+        for command in commands {
+            let error = endpoint.handle_command(command, &peer).await.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Pairing);
+        }
+        drop(std::fs::remove_dir_all(root));
     }
 }

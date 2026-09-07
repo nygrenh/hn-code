@@ -58,6 +58,13 @@ impl<R> MasterService<R> {
     pub fn from_shared(repository: std::sync::Arc<R>) -> Self {
         Self { repository }
     }
+
+    /// Returns the shared repository backing this service, so a caller can
+    /// build another port (e.g. a queue repository) over the same connection
+    /// without opening a second one.
+    pub fn repository(&self) -> std::sync::Arc<R> {
+        std::sync::Arc::clone(&self.repository)
+    }
 }
 
 impl<R> MasterService<R>
