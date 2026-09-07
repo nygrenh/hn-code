@@ -3951,6 +3951,16 @@ where
                     output_limit,
                 }
                 .identity();
+                let snapshot = self
+                    .service
+                    .session(SessionId::from_uuid(session_id))
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "execution session is unavailable", error)
+                    })?;
+                if snapshot.status() != SessionStatus::Active {
+                    return Err(master_err!(Lifecycle, "execution session is complete"));
+                }
                 let accepted = self
                     .queue
                     .enqueue_execute(
