@@ -500,6 +500,10 @@ mod tests {
                 br#"{"version":99,"message":{"Error":{"request_id":null,"error":{"code":"internal","message":"future"}}}}"#.as_slice(),
                 "99",
             ),
+            (
+                br#"{"version":7,"message":{"Error":{"request_id":null,"error":{"code":"internal","message":"superseded"}}}}"#.as_slice(),
+                "7",
+            ),
         ] {
             let error = codec.decode_frame(encoded).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::UnsupportedVersion);
@@ -510,7 +514,7 @@ mod tests {
     #[test]
     fn preserves_unknown_event_payloads() {
         let codec = JsonCodec::default();
-        let encoded = br#"{"version":7,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":2,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"FutureEvent","data":{"new_field":true,"count":3}}}}}"#;
+        let encoded = br#"{"version":8,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":2,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"FutureEvent","data":{"new_field":true,"count":3}}}}}"#;
         let frame = codec.decode_frame(encoded).unwrap();
         let Message::Event(event) = frame.message else {
             panic!("expected event frame");
@@ -538,7 +542,7 @@ mod tests {
         let encoded = JsonCodec::default().encode(&frame).unwrap();
         assert_eq!(
             encoded,
-            br#"{"version":7,"message":{"Error":{"request_id":null,"error":{"code":"invalid_request","message":"request is invalid"}}}}"#
+            br#"{"version":8,"message":{"Error":{"request_id":null,"error":{"code":"invalid_request","message":"request is invalid"}}}}"#
         );
     }
 
@@ -555,7 +559,7 @@ mod tests {
         }));
         assert_eq!(
             JsonCodec::default().encode(&frame).unwrap(),
-            br#"{"version":7,"message":{"Command":{"AddOpenRouterModelProfile":{"request_id":"00000000-0000-0000-0000-000000000001","session_id":"00000000-0000-0000-0000-000000000002","profile":"router","model":"openai/gpt-4.1","api_key":"transient-test-key"}}}}"#
+            br#"{"version":8,"message":{"Command":{"AddOpenRouterModelProfile":{"request_id":"00000000-0000-0000-0000-000000000001","session_id":"00000000-0000-0000-0000-000000000002","profile":"router","model":"openai/gpt-4.1","api_key":"transient-test-key"}}}}"#
         );
     }
 
@@ -581,7 +585,7 @@ mod tests {
         }));
         assert_eq!(
             JsonCodec::default().encode(&response).unwrap(),
-            br#"{"version":7,"message":{"ChatResponse":{"request_id":"00000000-0000-0000-0000-000000000002","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000003","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"SessionStarted"}},"content":"model response"}}}"#
+            br#"{"version":8,"message":{"ChatResponse":{"request_id":"00000000-0000-0000-0000-000000000002","session_id":"00000000-0000-0000-0000-000000000001","user_event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000003","occurred_at":{"seconds":2,"nanoseconds":3},"previous_hash":null,"hash":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"payload":{"type":"SessionStarted"}},"content":"model response"}}}"#
         );
     }
 
@@ -639,7 +643,7 @@ mod tests {
 
     #[test]
     fn untrusted_decode_frame_rejects_semantically_invalid_direct_serde_frame() {
-        let invalid_timestamp = br#"{"version":7,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":1000000000},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}}}}"#;
+        let invalid_timestamp = br#"{"version":8,"message":{"Event":{"session_id":"00000000-0000-0000-0000-000000000001","sequence":1,"event_id":"00000000-0000-0000-0000-000000000002","occurred_at":{"seconds":0,"nanoseconds":1000000000},"previous_hash":null,"hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"payload":{"type":"SessionStarted"}}}}"#;
         // Direct Serde is intentionally only a trusted format adapter: it
         // accepts the DTO, while the typed untrusted boundary must validate it.
         let serde_error = serde_json::from_slice::<Frame>(invalid_timestamp).unwrap();
@@ -777,6 +781,75 @@ mod tests {
         assert_eq!(
             error.message(),
             "json text resource exceeds the protocol limit"
+        );
+    }
+
+    #[test]
+    fn queue_command_and_response_round_trip_through_the_json_codec() {
+        let codec = JsonCodec::default();
+        let session_id = Id::new_v4().unwrap();
+        let request_id = Id::new_v4().unwrap();
+
+        let command_frame = Frame::new(Message::Command(Command::EnqueueMessage {
+            request_id,
+            session_id,
+            content: "hello queue".into(),
+        }));
+        assert_eq!(
+            codec
+                .decode_frame(&codec.encode(&command_frame).unwrap())
+                .unwrap(),
+            command_frame
+        );
+
+        let response_frame = Frame::new(Message::QueueAccepted(protocol::QueueAcceptedResponse {
+            request_id: Some(request_id),
+            item: protocol::WireQueueItemSummary {
+                item_id: Id::new_v4().unwrap(),
+                session_id,
+                request_id,
+                kind: protocol::WireQueueItemKind::Message,
+                state: protocol::WireQueueItemState::Queued,
+                position: 1,
+                item_revision: 1,
+                queue_revision: 1,
+                created_at: WireTimestamp {
+                    seconds: 0,
+                    nanoseconds: 0,
+                },
+                updated_at: WireTimestamp {
+                    seconds: 0,
+                    nanoseconds: 0,
+                },
+                terminal_event_sequence: None,
+            },
+            replayed: false,
+        }));
+        assert_eq!(
+            codec
+                .decode_frame(&codec.encode(&response_frame).unwrap())
+                .unwrap(),
+            response_frame
+        );
+    }
+
+    #[test]
+    fn queue_frame_decoding_rejects_malformed_payload_and_unknown_state_tags() {
+        let codec = JsonCodec::default();
+
+        // Malformed: execute payload missing its required `program` field.
+        let malformed_payload = br#"{"version":8,"message":{"Command":{"ReplaceQueueItem":{"request_id":"00000000-0000-0000-0000-000000000001","item_id":"00000000-0000-0000-0000-000000000002","expected_queue_revision":1,"expected_item_revision":1,"payload":{"Execute":{"workspace":"main","revision":"HEAD","arguments":[],"directory":null,"environment":{},"timeout_ms":1000,"output_limit":1024}}}}}}"#;
+        assert_eq!(
+            codec.decode_frame(malformed_payload).unwrap_err().kind(),
+            ErrorKind::InvalidJson
+        );
+
+        // Unknown queue item state tag: the closed wire enum rejects it
+        // during JSON deserialization, before frame validation runs.
+        let unknown_state = br#"{"version":8,"message":{"QueueSnapshot":{"request_id":"00000000-0000-0000-0000-000000000001","items":[{"item_id":"00000000-0000-0000-0000-000000000002","session_id":"00000000-0000-0000-0000-000000000003","request_id":"00000000-0000-0000-0000-000000000001","kind":"message","state":"bogus","position":1,"item_revision":1,"queue_revision":1,"created_at":{"seconds":0,"nanoseconds":0},"updated_at":{"seconds":0,"nanoseconds":0},"terminal_event_sequence":null}],"queue_revision":1,"has_more":false}}}"#;
+        assert_eq!(
+            codec.decode_frame(unknown_state).unwrap_err().kind(),
+            ErrorKind::InvalidJson
         );
     }
 

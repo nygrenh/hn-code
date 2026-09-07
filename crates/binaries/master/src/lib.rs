@@ -2722,6 +2722,13 @@ where
             | Message::Sync(_)
             | Message::SessionList(_)
             | Message::ModelProfileList(_)
+            // Queue delivery is not yet wired into the master (planned for a
+            // later unit); reject these like any other non-request message.
+            | Message::QueueAccepted(_)
+            | Message::QueueSnapshot(_)
+            | Message::QueueChanged(_)
+            | Message::ResumeQueue(_)
+            | Message::QueueSync(_)
             | Message::Error { .. } => {
                 Err(master_err!(Protocol, "message is not a client request"))
             }
@@ -3603,6 +3610,22 @@ where
             Command::Resume(request) => {
                 self.security.require_trusted(peer)?;
                 self.handle_resume(request).await
+            }
+            // The durable command queue is not yet wired into the master
+            // (planned for a later unit): reject with a stable protocol
+            // error rather than silently accepting queue commands.
+            Command::EnqueueMessage { .. }
+            | Command::EnqueueExecute { .. }
+            | Command::ListQueue { .. }
+            | Command::MoveQueueItem { .. }
+            | Command::ReplaceQueueItem { .. }
+            | Command::CancelQueueItem { .. }
+            | Command::ResumeQueue(_) => {
+                self.security.require_trusted(peer)?;
+                Err(master_err!(
+                    Protocol,
+                    "queue commands are not yet supported"
+                ))
             }
         }
     }
@@ -4620,8 +4643,15 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
             | Command::AppendMessage { request_id, .. }
             | Command::CreateCheckpoint { request_id, .. }
             | Command::CompleteSession { request_id, .. }
-            | Command::Execute { request_id, .. } => *request_id,
+            | Command::Execute { request_id, .. }
+            | Command::EnqueueMessage { request_id, .. }
+            | Command::EnqueueExecute { request_id, .. }
+            | Command::ListQueue { request_id, .. }
+            | Command::MoveQueueItem { request_id, .. }
+            | Command::ReplaceQueueItem { request_id, .. }
+            | Command::CancelQueueItem { request_id, .. } => *request_id,
             Command::Resume(request) => request.request_id,
+            Command::ResumeQueue(request) => request.request_id,
         }),
         Message::Resume(request) => Some(request.request_id),
         _ => None,

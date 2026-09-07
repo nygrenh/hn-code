@@ -2775,6 +2775,7 @@ dependencies = [
  "tau-id-base",
  "tau-integrity-base",
  "tau-json-base",
+ "tau-session",
  "tau-time-base",
 ]
 

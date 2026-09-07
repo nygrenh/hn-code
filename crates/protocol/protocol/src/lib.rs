@@ -1,6 +1,6 @@
 //! Versioned wire DTOs shared by Tau protocol codecs.
 //!
-//! The current wire contract is JSON-defined at protocol version 7. The
+//! The current wire contract is JSON-defined at protocol version 8. The
 //! explicit JSON codec is the authoritative boundary for size and semantic
 //! validation. Direct Serde use is supported as an adapter and reports the
 //! format's own diagnostics; callers should use the codec for untrusted
@@ -21,7 +21,7 @@ use json_base::serde_json;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 
 /// Maximum UTF-8 byte length for an administrator-defined model profile alias.
 pub const MAX_MODEL_PROFILE_ALIAS_BYTES: usize = 128;
@@ -566,6 +566,76 @@ struct ExecutionResultPayload {
     stderr_truncated: bool,
 }
 
+/// The kind of work a queue item performs, mirrored from
+/// [`session::QueueItemKind`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", rename_all = "snake_case")]
+pub enum WireQueueItemKind {
+    Message,
+    Execute,
+}
+
+/// The lifecycle state of a queue item, mirrored from
+/// [`session::QueueItemState`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", rename_all = "snake_case")]
+pub enum WireQueueItemState {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Unknown,
+}
+
+/// The payload of one queue item at the protocol boundary: message text or a
+/// validated execution request. Mirrors [`session::QueueItemPayload`]; never
+/// carries an API key or other secret.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WireQueueItemPayload {
+    Message {
+        content: String,
+    },
+    Execute {
+        workspace: String,
+        revision: String,
+        program: String,
+        arguments: Vec<String>,
+        directory: Option<String>,
+        environment: BTreeMap<String, String>,
+        timeout_ms: u64,
+        output_limit: usize,
+    },
+}
+
+/// A cheap-to-materialize projection of one queue item, for bounded listings
+/// and change notifications. Mirrors [`session::QueueItemSummary`].
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct WireQueueItemSummary {
+    pub item_id: Id,
+    pub session_id: Id,
+    pub request_id: Id,
+    pub kind: WireQueueItemKind,
+    pub state: WireQueueItemState,
+    pub position: u64,
+    pub item_revision: u64,
+    pub queue_revision: u64,
+    pub created_at: WireTimestamp,
+    pub updated_at: WireTimestamp,
+    pub terminal_event_sequence: Option<u64>,
+}
+
+/// One committed queue change, as delivered by [`Message::QueueChanged`] or
+/// paged by [`QueueSyncResponse`].
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct WireQueueChange {
+    pub sequence: u64,
+    pub item: WireQueueItemSummary,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde")]
 pub enum Command {
@@ -636,7 +706,59 @@ pub enum Command {
         timeout_ms: u64,
         output_limit: usize,
     },
+    /// Idempotently enqueues a message for eventual assistant response
+    /// generation.
+    EnqueueMessage {
+        request_id: Id,
+        session_id: Id,
+        content: String,
+    },
+    /// Idempotently enqueues a validated direct execution command.
+    EnqueueExecute {
+        request_id: Id,
+        session_id: Id,
+        workspace: String,
+        revision: String,
+        program: String,
+        arguments: Vec<String>,
+        directory: Option<String>,
+        environment: BTreeMap<String, String>,
+        timeout_ms: u64,
+        output_limit: usize,
+    },
+    ListQueue {
+        request_id: Id,
+        /// The identifier of the last queue item already seen by the caller,
+        /// or `None` to start from the queue head.
+        after: Option<Id>,
+        page_items: u32,
+    },
+    /// Repositions a queued item. Only a currently queued item can move.
+    MoveQueueItem {
+        request_id: Id,
+        item_id: Id,
+        expected_queue_revision: u64,
+        expected_item_revision: u64,
+        position: u64,
+    },
+    /// Replaces a queued item's payload. Only a currently queued item can be
+    /// replaced; the replacement's kind may differ from the original.
+    ReplaceQueueItem {
+        request_id: Id,
+        item_id: Id,
+        expected_queue_revision: u64,
+        expected_item_revision: u64,
+        payload: WireQueueItemPayload,
+    },
+    /// Cancels a queued item. Only a currently queued item can be cancelled.
+    CancelQueueItem {
+        request_id: Id,
+        item_id: Id,
+        expected_queue_revision: u64,
+        expected_item_revision: u64,
+    },
     Resume(ResumeRequest),
+    ResumeQueue(ResumeQueueRequest),
 }
 
 impl Command {
@@ -761,6 +883,101 @@ impl Command {
                 bytes.extend_from_slice(&timeout_ms.to_le_bytes());
                 bytes.extend_from_slice(&(*output_limit as u64).to_le_bytes());
             }
+            Self::EnqueueMessage {
+                session_id,
+                content,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"enqueue-message");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, content);
+            }
+            Self::EnqueueExecute {
+                session_id,
+                workspace,
+                revision,
+                program,
+                arguments,
+                directory,
+                environment,
+                timeout_ms,
+                output_limit,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"enqueue-execute");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, workspace);
+                put_identity_string(&mut bytes, revision);
+                put_identity_string(&mut bytes, program);
+                bytes.extend_from_slice(&(arguments.len() as u64).to_le_bytes());
+                for argument in arguments {
+                    put_identity_string(&mut bytes, argument);
+                }
+                match directory {
+                    Some(directory) => {
+                        bytes.push(1);
+                        put_identity_string(&mut bytes, directory);
+                    }
+                    None => bytes.push(0),
+                }
+                bytes.extend_from_slice(&(environment.len() as u64).to_le_bytes());
+                for (key, value) in environment {
+                    put_identity_string(&mut bytes, key);
+                    put_identity_string(&mut bytes, value);
+                }
+                bytes.extend_from_slice(&timeout_ms.to_le_bytes());
+                bytes.extend_from_slice(&(*output_limit as u64).to_le_bytes());
+            }
+            Self::ListQueue {
+                after, page_items, ..
+            } => {
+                put_identity_tag(&mut bytes, b"list-queue");
+                match after {
+                    Some(after) => {
+                        bytes.push(1);
+                        put_identity_id(&mut bytes, *after);
+                    }
+                    None => bytes.push(0),
+                }
+                bytes.extend_from_slice(&page_items.to_le_bytes());
+            }
+            Self::MoveQueueItem {
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+                position,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"move-queue-item");
+                put_identity_id(&mut bytes, *item_id);
+                bytes.extend_from_slice(&expected_queue_revision.to_le_bytes());
+                bytes.extend_from_slice(&expected_item_revision.to_le_bytes());
+                bytes.extend_from_slice(&position.to_le_bytes());
+            }
+            Self::ReplaceQueueItem {
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+                payload,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"replace-queue-item");
+                put_identity_id(&mut bytes, *item_id);
+                bytes.extend_from_slice(&expected_queue_revision.to_le_bytes());
+                bytes.extend_from_slice(&expected_item_revision.to_le_bytes());
+                put_identity_queue_payload(&mut bytes, payload);
+            }
+            Self::CancelQueueItem {
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"cancel-queue-item");
+                put_identity_id(&mut bytes, *item_id);
+                bytes.extend_from_slice(&expected_queue_revision.to_le_bytes());
+                bytes.extend_from_slice(&expected_item_revision.to_le_bytes());
+            }
             Self::Resume(request) => {
                 put_identity_tag(&mut bytes, b"resume");
                 put_identity_id(&mut bytes, request.session_id);
@@ -772,6 +989,11 @@ impl Command {
                     }
                     None => bytes.push(0),
                 }
+            }
+            Self::ResumeQueue(request) => {
+                put_identity_tag(&mut bytes, b"resume-queue");
+                bytes.extend_from_slice(&request.after.to_le_bytes());
+                bytes.extend_from_slice(&request.page_items.to_le_bytes());
             }
         }
         CommandIdentity::from_bytes(Sha256::digest(bytes).into())
@@ -822,6 +1044,117 @@ mod identity_tests {
         };
         let mut changed = command.clone();
         if let Command::Execute { output_limit, .. } = &mut changed {
+            *output_limit += 1;
+        }
+        assert_ne!(command.identity(), changed.identity());
+        Frame::new(Message::Command(command)).validate().unwrap();
+    }
+
+    #[test]
+    fn move_queue_item_identity_excludes_request_id_but_covers_target_and_revisions() {
+        let item_id = Id::new_v4().unwrap();
+        let base = Command::MoveQueueItem {
+            request_id: Id::new_v4().unwrap(),
+            item_id,
+            expected_queue_revision: 1,
+            expected_item_revision: 1,
+            position: 3,
+        };
+        let retry = Command::MoveQueueItem {
+            request_id: Id::new_v4().unwrap(),
+            item_id,
+            expected_queue_revision: 1,
+            expected_item_revision: 1,
+            position: 3,
+        };
+        assert_eq!(base.identity(), retry.identity());
+
+        let mut different_position = base.clone();
+        if let Command::MoveQueueItem { position, .. } = &mut different_position {
+            *position += 1;
+        }
+        assert_ne!(base.identity(), different_position.identity());
+
+        let mut different_queue_revision = base.clone();
+        if let Command::MoveQueueItem {
+            expected_queue_revision,
+            ..
+        } = &mut different_queue_revision
+        {
+            *expected_queue_revision += 1;
+        }
+        assert_ne!(base.identity(), different_queue_revision.identity());
+
+        let mut different_item_revision = base.clone();
+        if let Command::MoveQueueItem {
+            expected_item_revision,
+            ..
+        } = &mut different_item_revision
+        {
+            *expected_item_revision += 1;
+        }
+        assert_ne!(base.identity(), different_item_revision.identity());
+
+        let mut different_item = base;
+        if let Command::MoveQueueItem { item_id, .. } = &mut different_item {
+            *item_id = Id::new_v4().unwrap();
+        }
+        assert_ne!(
+            Command::MoveQueueItem {
+                request_id: Id::new_v4().unwrap(),
+                item_id,
+                expected_queue_revision: 1,
+                expected_item_revision: 1,
+                position: 3,
+            }
+            .identity(),
+            different_item.identity()
+        );
+    }
+
+    #[test]
+    fn replace_queue_item_identity_covers_the_replacement_payload() {
+        let base = Command::ReplaceQueueItem {
+            request_id: Id::new_v4().unwrap(),
+            item_id: Id::new_v4().unwrap(),
+            expected_queue_revision: 1,
+            expected_item_revision: 1,
+            payload: WireQueueItemPayload::Message {
+                content: "hello".into(),
+            },
+        };
+        let mut different_payload = base.clone();
+        if let Command::ReplaceQueueItem { payload, .. } = &mut different_payload {
+            *payload = WireQueueItemPayload::Execute {
+                workspace: "main".into(),
+                revision: "HEAD".into(),
+                program: "true".into(),
+                arguments: Vec::new(),
+                directory: None,
+                environment: BTreeMap::new(),
+                timeout_ms: 1000,
+                output_limit: 1024,
+            };
+        }
+        assert_ne!(base.identity(), different_payload.identity());
+    }
+
+    #[test]
+    fn enqueue_execute_identity_covers_every_semantic_input() {
+        let command = Command::EnqueueExecute {
+            request_id: Id::new_v4().unwrap(),
+            session_id: Id::new_v4().unwrap(),
+            workspace: "main".into(),
+            revision: "HEAD".into(),
+            program: "printf".into(),
+            arguments: vec!["tau".into()],
+            directory: Some("crates".into()),
+            environment: BTreeMap::from([("LANG".into(), "C".into())]),
+            timeout_ms: 1000,
+            output_limit: 1024,
+        };
+        let mut changed = command.clone();
+        if let Command::EnqueueExecute { output_limit, .. } = &mut changed {
             *output_limit += 1;
         }
         assert_ne!(command.identity(), changed.identity());
@@ -1535,6 +1868,452 @@ mod wire_validation_tests {
             ErrorKind::InvalidCorrelation
         );
     }
+
+    fn sample_queue_item_summary(session_id: Id, request_id: Id) -> WireQueueItemSummary {
+        WireQueueItemSummary {
+            item_id: Id::new_v4().unwrap(),
+            session_id,
+            request_id,
+            kind: WireQueueItemKind::Message,
+            state: WireQueueItemState::Queued,
+            position: 1,
+            item_revision: 1,
+            queue_revision: 1,
+            created_at: WireTimestamp {
+                seconds: 0,
+                nanoseconds: 0,
+            },
+            updated_at: WireTimestamp {
+                seconds: 0,
+                nanoseconds: 0,
+            },
+            terminal_event_sequence: None,
+        }
+    }
+
+    #[test]
+    fn queue_commands_round_trip_and_validate() {
+        let session_id = Id::new_v4().unwrap();
+        let item_id = Id::new_v4().unwrap();
+        let commands = [
+            Command::EnqueueMessage {
+                request_id: Id::new_v4().unwrap(),
+                session_id,
+                content: "do the thing".into(),
+            },
+            Command::EnqueueExecute {
+                request_id: Id::new_v4().unwrap(),
+                session_id,
+                workspace: "main".into(),
+                revision: "HEAD".into(),
+                program: "true".into(),
+                arguments: Vec::new(),
+                directory: None,
+                environment: BTreeMap::new(),
+                timeout_ms: 1000,
+                output_limit: 1024,
+            },
+            Command::ListQueue {
+                request_id: Id::new_v4().unwrap(),
+                after: None,
+                page_items: 32,
+            },
+            Command::ListQueue {
+                request_id: Id::new_v4().unwrap(),
+                after: Some(item_id),
+                page_items: 32,
+            },
+            Command::MoveQueueItem {
+                request_id: Id::new_v4().unwrap(),
+                item_id,
+                expected_queue_revision: 1,
+                expected_item_revision: 1,
+                position: 2,
+            },
+            Command::ReplaceQueueItem {
+                request_id: Id::new_v4().unwrap(),
+                item_id,
+                expected_queue_revision: 1,
+                expected_item_revision: 1,
+                payload: WireQueueItemPayload::Message {
+                    content: "replacement".into(),
+                },
+            },
+            Command::CancelQueueItem {
+                request_id: Id::new_v4().unwrap(),
+                item_id,
+                expected_queue_revision: 1,
+                expected_item_revision: 1,
+            },
+            Command::ResumeQueue(ResumeQueueRequest {
+                request_id: Id::new_v4().unwrap(),
+                after: 0,
+                page_items: 32,
+            }),
+        ];
+        for command in commands {
+            let frame = Frame::new(Message::Command(command.clone()));
+            frame.validate().unwrap();
+            let json = serde_json::to_vec(&frame).unwrap();
+            let decoded: Frame = serde_json::from_slice(&json).unwrap();
+            assert_eq!(decoded, frame);
+        }
+    }
+
+    #[test]
+    fn queue_responses_round_trip_and_validate() {
+        let session_id = Id::new_v4().unwrap();
+        let request_id = Id::new_v4().unwrap();
+        let summary = sample_queue_item_summary(session_id, request_id);
+        let frames = [
+            Frame::new(Message::QueueAccepted(QueueAcceptedResponse {
+                request_id: Some(request_id),
+                item: summary.clone(),
+                replayed: false,
+            })),
+            Frame::new(Message::QueueAccepted(QueueAcceptedResponse {
+                request_id: None,
+                item: summary.clone(),
+                replayed: false,
+            })),
+            Frame::new(Message::QueueSnapshot(QueueSnapshotResponse {
+                request_id,
+                items: vec![summary.clone()],
+                queue_revision: 1,
+                has_more: false,
+            })),
+            Frame::new(Message::QueueChanged(QueueChangedResponse {
+                request_id: Some(request_id),
+                sequence: 1,
+                item: summary.clone(),
+            })),
+            Frame::new(Message::QueueChanged(QueueChangedResponse {
+                request_id: None,
+                sequence: 1,
+                item: summary.clone(),
+            })),
+            Frame::new(Message::ResumeQueue(ResumeQueueRequest {
+                request_id,
+                after: 0,
+                page_items: 32,
+            })),
+            Frame::new(Message::QueueSync(QueueSyncResponse {
+                request_id,
+                changes: vec![WireQueueChange {
+                    sequence: 1,
+                    item: summary.clone(),
+                }],
+                cursor: 1,
+                has_more: false,
+                snapshot_required: false,
+            })),
+            Frame::new(Message::QueueSync(QueueSyncResponse {
+                request_id,
+                changes: Vec::new(),
+                cursor: 0,
+                has_more: false,
+                snapshot_required: true,
+            })),
+        ];
+        for frame in frames {
+            frame.validate().unwrap();
+            let json = serde_json::to_vec(&frame).unwrap();
+            let decoded: Frame = serde_json::from_slice(&json).unwrap();
+            assert_eq!(decoded, frame);
+        }
+    }
+
+    #[test]
+    fn queue_commands_reject_malformed_payloads() {
+        let session_id = Id::new_v4().unwrap();
+        let item_id = Id::new_v4().unwrap();
+
+        // Empty message content.
+        let empty_message = Frame::new(Message::Command(Command::EnqueueMessage {
+            request_id: Id::new_v4().unwrap(),
+            session_id,
+            content: String::new(),
+        }));
+        assert_eq!(
+            empty_message.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        // Oversized message content.
+        let oversized_message = Frame::new(Message::Command(Command::EnqueueMessage {
+            request_id: Id::new_v4().unwrap(),
+            session_id,
+            content: "x".repeat(session::MAX_QUEUE_MESSAGE_BYTES + 1),
+        }));
+        assert_eq!(
+            oversized_message.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        // Empty program in a replacement execute payload.
+        let empty_program = Frame::new(Message::Command(Command::ReplaceQueueItem {
+            request_id: Id::new_v4().unwrap(),
+            item_id,
+            expected_queue_revision: 1,
+            expected_item_revision: 1,
+            payload: WireQueueItemPayload::Execute {
+                workspace: "main".into(),
+                revision: "HEAD".into(),
+                program: String::new(),
+                arguments: Vec::new(),
+                directory: None,
+                environment: BTreeMap::new(),
+                timeout_ms: 1000,
+                output_limit: 1024,
+            },
+        }));
+        assert_eq!(
+            empty_program.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        // Unbounded execute argument count.
+        let mut oversized_arguments = Command::EnqueueExecute {
+            request_id: Id::new_v4().unwrap(),
+            session_id,
+            workspace: "main".into(),
+            revision: "HEAD".into(),
+            program: "true".into(),
+            arguments: Vec::new(),
+            directory: None,
+            environment: BTreeMap::new(),
+            timeout_ms: 1000,
+            output_limit: 1024,
+        };
+        if let Command::EnqueueExecute { arguments, .. } = &mut oversized_arguments {
+            arguments.resize(session::MAX_QUEUE_EXECUTE_ARGUMENTS + 1, "x".into());
+        }
+        assert_eq!(
+            Frame::new(Message::Command(oversized_arguments))
+                .validate()
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
+
+    #[test]
+    fn queue_snapshot_rejects_oversized_listings() {
+        let session_id = Id::new_v4().unwrap();
+        let request_id = Id::new_v4().unwrap();
+        let items = (0..=session::MAX_QUEUE_LIST_PAGE_ITEMS)
+            .map(|_| sample_queue_item_summary(session_id, request_id))
+            .collect();
+        let frame = Frame::new(Message::QueueSnapshot(QueueSnapshotResponse {
+            request_id,
+            items,
+            queue_revision: 1,
+            has_more: false,
+        }));
+        assert_eq!(
+            frame.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
+
+    #[test]
+    fn queue_sync_rejects_oversized_and_unordered_change_pages() {
+        let session_id = Id::new_v4().unwrap();
+        let request_id = Id::new_v4().unwrap();
+
+        let oversized_changes = (0..=session::MAX_QUEUE_CHANGE_PAGE_ITEMS)
+            .map(|index| WireQueueChange {
+                sequence: index as u64 + 1,
+                item: sample_queue_item_summary(session_id, request_id),
+            })
+            .collect();
+        let oversized = Frame::new(Message::QueueSync(QueueSyncResponse {
+            request_id,
+            changes: oversized_changes,
+            cursor: 1,
+            has_more: true,
+            snapshot_required: false,
+        }));
+        assert_eq!(
+            oversized.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let unordered = Frame::new(Message::QueueSync(QueueSyncResponse {
+            request_id,
+            changes: vec![
+                WireQueueChange {
+                    sequence: 2,
+                    item: sample_queue_item_summary(session_id, request_id),
+                },
+                WireQueueChange {
+                    sequence: 1,
+                    item: sample_queue_item_summary(session_id, request_id),
+                },
+            ],
+            cursor: 2,
+            has_more: false,
+            snapshot_required: false,
+        }));
+        assert_eq!(
+            unordered.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let inconsistent_snapshot_required = Frame::new(Message::QueueSync(QueueSyncResponse {
+            request_id,
+            changes: vec![WireQueueChange {
+                sequence: 1,
+                item: sample_queue_item_summary(session_id, request_id),
+            }],
+            cursor: 1,
+            has_more: false,
+            snapshot_required: true,
+        }));
+        assert_eq!(
+            inconsistent_snapshot_required
+                .validate()
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
+
+    #[test]
+    fn list_queue_rejects_a_nil_cursor_and_a_zero_page_size() {
+        let nil_cursor = Frame::new(Message::Command(Command::ListQueue {
+            request_id: Id::new_v4().unwrap(),
+            after: Some(Id::nil()),
+            page_items: 32,
+        }));
+        assert_eq!(
+            nil_cursor.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let zero_page = Frame::new(Message::Command(Command::ListQueue {
+            request_id: Id::new_v4().unwrap(),
+            after: None,
+            page_items: 0,
+        }));
+        assert_eq!(
+            zero_page.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
+
+    #[test]
+    fn queue_edits_reject_zero_revisions_as_structurally_stale() {
+        let item_id = Id::new_v4().unwrap();
+
+        let zero_queue_revision = Frame::new(Message::Command(Command::MoveQueueItem {
+            request_id: Id::new_v4().unwrap(),
+            item_id,
+            expected_queue_revision: 0,
+            expected_item_revision: 1,
+            position: 1,
+        }));
+        assert_eq!(
+            zero_queue_revision.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let zero_item_revision = Frame::new(Message::Command(Command::CancelQueueItem {
+            request_id: Id::new_v4().unwrap(),
+            item_id,
+            expected_queue_revision: 1,
+            expected_item_revision: 0,
+        }));
+        assert_eq!(
+            zero_item_revision.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let zero_position = Frame::new(Message::Command(Command::MoveQueueItem {
+            request_id: Id::new_v4().unwrap(),
+            item_id,
+            expected_queue_revision: 1,
+            expected_item_revision: 1,
+            position: 0,
+        }));
+        assert_eq!(
+            zero_position.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
+
+    #[test]
+    fn queue_edit_request_ids_are_validated_at_the_protocol_boundary() {
+        let item_id = Id::new_v4().unwrap();
+        let frames = [
+            Frame::new(Message::Command(Command::EnqueueMessage {
+                request_id: Id::nil(),
+                session_id: Id::new_v4().unwrap(),
+                content: "hi".into(),
+            })),
+            Frame::new(Message::Command(Command::ListQueue {
+                request_id: Id::nil(),
+                after: None,
+                page_items: 32,
+            })),
+            Frame::new(Message::Command(Command::MoveQueueItem {
+                request_id: Id::nil(),
+                item_id,
+                expected_queue_revision: 1,
+                expected_item_revision: 1,
+                position: 1,
+            })),
+            Frame::new(Message::Command(Command::CancelQueueItem {
+                request_id: Id::nil(),
+                item_id,
+                expected_queue_revision: 1,
+                expected_item_revision: 1,
+            })),
+            Frame::new(Message::Command(Command::ResumeQueue(ResumeQueueRequest {
+                request_id: Id::nil(),
+                after: 0,
+                page_items: 32,
+            }))),
+            Frame::new(Message::ResumeQueue(ResumeQueueRequest {
+                request_id: Id::nil(),
+                after: 0,
+                page_items: 32,
+            })),
+        ];
+        for frame in frames {
+            assert_eq!(
+                frame.validate().unwrap_err().kind(),
+                ErrorKind::InvalidCorrelation
+            );
+        }
+    }
+
+    #[test]
+    fn queue_changed_and_accepted_reject_a_nil_correlated_request_id() {
+        let session_id = Id::new_v4().unwrap();
+        let request_id = Id::new_v4().unwrap();
+        let summary = sample_queue_item_summary(session_id, request_id);
+
+        let accepted = Frame::new(Message::QueueAccepted(QueueAcceptedResponse {
+            request_id: Some(Id::nil()),
+            item: summary.clone(),
+            replayed: false,
+        }));
+        assert_eq!(
+            accepted.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+
+        let changed = Frame::new(Message::QueueChanged(QueueChangedResponse {
+            request_id: Some(Id::nil()),
+            sequence: 1,
+            item: summary,
+        }));
+        assert_eq!(
+            changed.validate().unwrap_err().kind(),
+            ErrorKind::InvalidCorrelation
+        );
+    }
 }
 
 fn put_identity_tag(output: &mut Vec<u8>, tag: &[u8]) {
@@ -1549,6 +2328,48 @@ fn put_identity_string(output: &mut Vec<u8>, value: impl AsRef<[u8]>) {
     let value = value.as_ref();
     output.extend_from_slice(&(value.len() as u64).to_le_bytes());
     output.extend_from_slice(value);
+}
+
+fn put_identity_queue_payload(output: &mut Vec<u8>, payload: &WireQueueItemPayload) {
+    match payload {
+        WireQueueItemPayload::Message { content } => {
+            put_identity_tag(output, b"message");
+            put_identity_string(output, content);
+        }
+        WireQueueItemPayload::Execute {
+            workspace,
+            revision,
+            program,
+            arguments,
+            directory,
+            environment,
+            timeout_ms,
+            output_limit,
+        } => {
+            put_identity_tag(output, b"execute");
+            put_identity_string(output, workspace);
+            put_identity_string(output, revision);
+            put_identity_string(output, program);
+            output.extend_from_slice(&(arguments.len() as u64).to_le_bytes());
+            for argument in arguments {
+                put_identity_string(output, argument);
+            }
+            match directory {
+                Some(directory) => {
+                    output.push(1);
+                    put_identity_string(output, directory);
+                }
+                None => output.push(0),
+            }
+            output.extend_from_slice(&(environment.len() as u64).to_le_bytes());
+            for (key, value) in environment {
+                put_identity_string(output, key);
+                put_identity_string(output, value);
+            }
+            output.extend_from_slice(&timeout_ms.to_le_bytes());
+            output.extend_from_slice(&(*output_limit as u64).to_le_bytes());
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1573,6 +2394,17 @@ impl Cursor {
             last_hash: None,
         }
     }
+}
+
+/// A request to resume the durable queue change feed after `after`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct ResumeQueueRequest {
+    pub request_id: Id,
+    /// The last queue change sequence already observed by the caller, or `0`
+    /// to resume from the beginning of the retained feed.
+    pub after: u64,
+    pub page_items: u32,
 }
 
 /// A cheap-to-materialize summary of one session, for listing purposes.
@@ -1612,6 +2444,60 @@ pub struct SyncResponse {
     pub events: Vec<WireEvent>,
     pub cursor: Cursor,
     pub complete: bool,
+}
+
+/// Correlated result of [`Command::EnqueueMessage`] or
+/// [`Command::EnqueueExecute`]: the created or idempotently replayed item.
+///
+/// `request_id` is `None` when this notifies a peer that did not submit the
+/// enqueue, mirroring [`Message::Error`]'s optional correlation.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct QueueAcceptedResponse {
+    pub request_id: Option<Id>,
+    pub item: WireQueueItemSummary,
+    pub replayed: bool,
+}
+
+/// A bounded, ordered page of queue item summaries returned by
+/// [`Command::ListQueue`].
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct QueueSnapshotResponse {
+    pub request_id: Id,
+    pub items: Vec<WireQueueItemSummary>,
+    pub queue_revision: u64,
+    pub has_more: bool,
+}
+
+/// One committed queue change: a correlated reply to
+/// [`Command::MoveQueueItem`], [`Command::ReplaceQueueItem`], or
+/// [`Command::CancelQueueItem`], or an unsolicited notification to any other
+/// connected trusted peer.
+///
+/// `request_id` is `None` for an unsolicited notification, mirroring
+/// [`Message::Error`]'s optional correlation.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct QueueChangedResponse {
+    pub request_id: Option<Id>,
+    pub sequence: u64,
+    pub item: WireQueueItemSummary,
+}
+
+/// Bounded, ordered queue changes after a resumed cursor, or a report that
+/// the cursor fell outside the retained change feed.
+///
+/// When `snapshot_required` is `true`, `changes` is empty and the caller
+/// must fall back to [`Command::ListQueue`] instead of replaying history.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct QueueSyncResponse {
+    pub request_id: Id,
+    pub changes: Vec<WireQueueChange>,
+    pub cursor: u64,
+    pub has_more: bool,
+    pub snapshot_required: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1730,6 +2616,16 @@ pub enum Message {
     Sync(SyncResponse),
     SessionList(SessionListResponse),
     ModelProfileList(ModelProfileListResponse),
+    /// A correlated reply to [`Command::EnqueueMessage`] or
+    /// [`Command::EnqueueExecute`], or an unsolicited notification of an
+    /// item another peer enqueued; see [`QueueAcceptedResponse`].
+    QueueAccepted(QueueAcceptedResponse),
+    QueueSnapshot(QueueSnapshotResponse),
+    /// A correlated reply to a queue edit command, or an unsolicited change
+    /// notification; see [`QueueChangedResponse`].
+    QueueChanged(QueueChangedResponse),
+    ResumeQueue(ResumeQueueRequest),
+    QueueSync(QueueSyncResponse),
     Error {
         request_id: Option<Id>,
         error: WireError,
@@ -1800,6 +2696,13 @@ impl Frame {
             Message::ModelProfileList(response) => validate_model_profile_list(response),
             Message::Pairing(response) => response.validate_keys(),
             Message::Resume(request) => validate_request_id(request.request_id, "resume request"),
+            Message::QueueAccepted(response) => validate_queue_accepted(response),
+            Message::QueueSnapshot(response) => validate_queue_snapshot(response),
+            Message::QueueChanged(response) => validate_queue_changed(response),
+            Message::ResumeQueue(request) => {
+                validate_request_id(request.request_id, "resume queue request")
+            }
+            Message::QueueSync(response) => validate_queue_sync(response),
             Message::Error { .. } => Ok(()),
         }
     }
@@ -1816,9 +2719,16 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         | Command::AddModelProfile { request_id, .. }
         | Command::AppendMessage { request_id, .. }
         | Command::CreateCheckpoint { request_id, .. }
-        | Command::CompleteSession { request_id, .. } => *request_id,
+        | Command::CompleteSession { request_id, .. }
+        | Command::EnqueueMessage { request_id, .. }
+        | Command::EnqueueExecute { request_id, .. }
+        | Command::ListQueue { request_id, .. }
+        | Command::MoveQueueItem { request_id, .. }
+        | Command::ReplaceQueueItem { request_id, .. }
+        | Command::CancelQueueItem { request_id, .. } => *request_id,
         Command::Execute { request_id, .. } => *request_id,
         Command::Resume(request) => request.request_id,
+        Command::ResumeQueue(request) => request.request_id,
     };
     validate_request_id(request_id, "command")?;
     if let Command::ListSessions { page_sessions, .. } = command
@@ -1924,7 +2834,259 @@ fn validate_command(command: &Command) -> Result<(), Error> {
     if let Command::Pair { code, .. } = command {
         validate_pairing_code(code)?;
     }
+    if let Command::EnqueueMessage {
+        session_id,
+        content,
+        ..
+    } = command
+        && (*session_id == Id::nil()
+            || content.is_empty()
+            || content.len() > session::MAX_QUEUE_MESSAGE_BYTES)
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "enqueue message command is invalid"
+        ));
+    }
+    if let Command::EnqueueExecute {
+        session_id,
+        workspace,
+        revision,
+        program,
+        arguments,
+        directory,
+        environment,
+        timeout_ms,
+        output_limit,
+        ..
+    } = command
+        && (*session_id == Id::nil()
+            || !valid_queue_execute_fields(
+                workspace,
+                revision,
+                program,
+                arguments,
+                directory.as_deref(),
+                environment,
+                *timeout_ms,
+                *output_limit,
+            ))
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "enqueue execute command is invalid"
+        ));
+    }
+    if let Command::ListQueue {
+        after, page_items, ..
+    } = command
+        && (*after == Some(Id::nil())
+            || *page_items == 0
+            || *page_items as usize > session::MAX_QUEUE_LIST_PAGE_ITEMS)
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "list queue command is invalid"
+        ));
+    }
+    if let Command::MoveQueueItem {
+        item_id,
+        expected_queue_revision,
+        expected_item_revision,
+        position,
+        ..
+    } = command
+        && (*item_id == Id::nil()
+            || *expected_queue_revision == 0
+            || *expected_item_revision == 0
+            || *position == 0)
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "move queue item command is invalid"
+        ));
+    }
+    if let Command::ReplaceQueueItem {
+        item_id,
+        expected_queue_revision,
+        expected_item_revision,
+        payload,
+        ..
+    } = command
+        && (*item_id == Id::nil()
+            || *expected_queue_revision == 0
+            || *expected_item_revision == 0
+            || !valid_queue_item_payload(payload))
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "replace queue item command is invalid"
+        ));
+    }
+    if let Command::CancelQueueItem {
+        item_id,
+        expected_queue_revision,
+        expected_item_revision,
+        ..
+    } = command
+        && (*item_id == Id::nil() || *expected_queue_revision == 0 || *expected_item_revision == 0)
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "cancel queue item command is invalid"
+        ));
+    }
+    if let Command::ResumeQueue(request) = command
+        && (request.page_items == 0
+            || request.page_items as usize > session::MAX_QUEUE_CHANGE_PAGE_ITEMS)
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "resume queue command is invalid"
+        ));
+    }
     Ok(())
+}
+
+fn valid_queue_execute_item(value: &str) -> bool {
+    !value.is_empty()
+        && !value.contains('\0')
+        && value.len() <= session::MAX_QUEUE_EXECUTE_ITEM_BYTES
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the validated wire shape exactly"
+)]
+fn valid_queue_execute_fields(
+    workspace: &str,
+    revision: &str,
+    program: &str,
+    arguments: &[String],
+    directory: Option<&str>,
+    environment: &BTreeMap<String, String>,
+    timeout_ms: u64,
+    output_limit: usize,
+) -> bool {
+    valid_queue_execute_item(workspace)
+        && valid_queue_execute_item(revision)
+        && valid_queue_execute_item(program)
+        && arguments.len() <= session::MAX_QUEUE_EXECUTE_ARGUMENTS
+        && environment.len() <= session::MAX_QUEUE_EXECUTE_ENVIRONMENT
+        && timeout_ms > 0
+        && timeout_ms <= session::MAX_QUEUE_EXECUTE_TIMEOUT_MS
+        && output_limit > 0
+        && output_limit <= session::MAX_QUEUE_EXECUTE_OUTPUT_BYTES
+        && arguments
+            .iter()
+            .all(|value| valid_queue_execute_item(value))
+        && directory.is_none_or(valid_queue_execute_item)
+        && environment.iter().all(|(key, value)| {
+            !key.contains('=') && valid_queue_execute_item(key) && valid_queue_execute_item(value)
+        })
+}
+
+fn valid_queue_item_payload(payload: &WireQueueItemPayload) -> bool {
+    match payload {
+        WireQueueItemPayload::Message { content } => {
+            !content.is_empty() && content.len() <= session::MAX_QUEUE_MESSAGE_BYTES
+        }
+        WireQueueItemPayload::Execute {
+            workspace,
+            revision,
+            program,
+            arguments,
+            directory,
+            environment,
+            timeout_ms,
+            output_limit,
+        } => valid_queue_execute_fields(
+            workspace,
+            revision,
+            program,
+            arguments,
+            directory.as_deref(),
+            environment,
+            *timeout_ms,
+            *output_limit,
+        ),
+    }
+}
+
+fn validate_queue_item_summary(summary: &WireQueueItemSummary) -> Result<(), Error> {
+    if summary.item_id == Id::nil()
+        || summary.session_id == Id::nil()
+        || summary.request_id == Id::nil()
+        || summary.position == 0
+        || summary.item_revision == 0
+        || summary.queue_revision == 0
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "queue item summary is invalid"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_queue_accepted(response: &QueueAcceptedResponse) -> Result<(), Error> {
+    if response.request_id == Some(Id::nil()) {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "queue accepted response request id is invalid"
+        ));
+    }
+    validate_queue_item_summary(&response.item)
+}
+
+fn validate_queue_snapshot(response: &QueueSnapshotResponse) -> Result<(), Error> {
+    validate_request_id(response.request_id, "queue snapshot")?;
+    if response.queue_revision == 0 || response.items.len() > session::MAX_QUEUE_LIST_PAGE_ITEMS {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "queue snapshot is invalid"
+        ));
+    }
+    response
+        .items
+        .iter()
+        .try_for_each(validate_queue_item_summary)
+}
+
+fn validate_queue_changed(response: &QueueChangedResponse) -> Result<(), Error> {
+    if response.request_id == Some(Id::nil()) || response.sequence == 0 {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "queue changed response is invalid"
+        ));
+    }
+    validate_queue_item_summary(&response.item)
+}
+
+fn validate_queue_sync(response: &QueueSyncResponse) -> Result<(), Error> {
+    validate_request_id(response.request_id, "queue sync")?;
+    if response.changes.len() > session::MAX_QUEUE_CHANGE_PAGE_ITEMS
+        || (response.snapshot_required && !response.changes.is_empty())
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "queue sync response is invalid"
+        ));
+    }
+    for pair in response.changes.windows(2) {
+        if let [previous, current] = pair
+            && current.sequence <= previous.sequence
+        {
+            return Err(protocol_err!(
+                InvalidCorrelation,
+                "queue sync response is not ordered"
+            ));
+        }
+    }
+    response
+        .changes
+        .iter()
+        .try_for_each(|change| validate_queue_item_summary(&change.item))
 }
 
 fn validate_sync_response(response: &SyncResponse) -> Result<(), Error> {

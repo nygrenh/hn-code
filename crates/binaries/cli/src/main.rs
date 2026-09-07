@@ -644,6 +644,11 @@ fn frame_kind(message: &Message) -> &'static str {
         Message::ModelProfileList(_) => "model-profile-list",
         Message::ChatResponse(_) => "chat-response",
         Message::ChatResponseChunk(_) => "chat-response-chunk",
+        Message::QueueAccepted(_) => "queue-accepted",
+        Message::QueueSnapshot(_) => "queue-snapshot",
+        Message::QueueChanged(_) => "queue-changed",
+        Message::ResumeQueue(_) => "resume-queue",
+        Message::QueueSync(_) => "queue-sync",
         Message::Error { .. } => "error",
     }
 }
@@ -1115,7 +1120,12 @@ fn correlated_chat_response(
         | Message::Resume(_)
         | Message::Sync(_)
         | Message::SessionList(_)
-        | Message::ModelProfileList(_) => {
+        | Message::ModelProfileList(_)
+        | Message::QueueAccepted(_)
+        | Message::QueueSnapshot(_)
+        | Message::QueueChanged(_)
+        | Message::ResumeQueue(_)
+        | Message::QueueSync(_) => {
             Err(cli_err!(Protocol, "master returned an unexpected response"))
         }
     }
