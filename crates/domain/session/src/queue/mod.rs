@@ -1325,5 +1325,78 @@ pub trait QueueRepository: Send + Sync {
     ) -> BoxFuture<'a, Result<QueueChangesResult, Self::Error>>;
 }
 
+/// Forwards to the wrapped repository, so `Arc<dyn QueueRepository<..>>`
+/// satisfies the trait itself. Lets callers erase the concrete repository
+/// type behind one shared trait object.
+impl<T> QueueRepository for std::sync::Arc<T>
+where
+    T: QueueRepository + ?Sized,
+{
+    type Error = T::Error;
+
+    fn enqueue_or_load<'a>(
+        &'a self,
+        key: IdempotencyKey,
+        request: QueueEnqueueRequest,
+    ) -> BoxFuture<'a, Result<QueueEnqueueResult, Self::Error>> {
+        (**self).enqueue_or_load(key, request)
+    }
+
+    fn list<'a>(
+        &'a self,
+        after: Option<QueueItemId>,
+        page_items: usize,
+    ) -> BoxFuture<'a, Result<QueueListPage, Self::Error>> {
+        (**self).list(after, page_items)
+    }
+
+    fn apply_edit<'a>(
+        &'a self,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+        operation: QueueEditOperation,
+    ) -> BoxFuture<'a, Result<QueueChange, Self::Error>> {
+        (**self).apply_edit(
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            operation,
+        )
+    }
+
+    fn claim_next<'a>(
+        &'a self,
+        worker_id: QueueWorkerId,
+        lease_until: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<QueueClaim>, Self::Error>> {
+        (**self).claim_next(worker_id, lease_until)
+    }
+
+    fn complete_claim<'a>(
+        &'a self,
+        item_id: QueueItemId,
+        fence: QueueLeaseFence,
+        outcome: QueueCompletionOutcome,
+    ) -> BoxFuture<'a, Result<QueueChange, Self::Error>> {
+        (**self).complete_claim(item_id, fence, outcome)
+    }
+
+    fn recover_expired_claims<'a>(
+        &'a self,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Vec<QueueChange>, Self::Error>> {
+        (**self).recover_expired_claims(now)
+    }
+
+    fn changes_after<'a>(
+        &'a self,
+        after: QueueChangeSequence,
+        page_items: usize,
+    ) -> BoxFuture<'a, Result<QueueChangesResult, Self::Error>> {
+        (**self).changes_after(after, page_items)
+    }
+}
+
 #[cfg(test)]
 mod tests;

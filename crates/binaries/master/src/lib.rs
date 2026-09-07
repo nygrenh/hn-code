@@ -27,6 +27,7 @@ use futures_util::StreamExt;
 use id_base::{ProjectId, RequestId, SessionId};
 use key_store::{FileKeyStore, KeyStore, OsKeyStore};
 use master_services::MasterService;
+use master_services::queue::QueueService;
 use observe_base::tracing::{debug, error, info, warn};
 use protocol::{
     Command, CommandEventResponse, Cursor, ExecutionResponse, Frame, Message, ModelProfile,
@@ -1504,6 +1505,127 @@ async fn wait_for_shutdown_signal() -> Result<(), Error> {
     result.map(|_signal| ())
 }
 
+/// A boxed future, matching the shape used by [`session::QueueRepository`]
+/// without pulling in the `base` crate just for this one alias.
+type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// The error type every queue repository is erased to behind
+/// [`DynQueueRepository`], so `MasterEndpoint<R>` can hold one queue backing
+/// store without a second generic parameter. A newtype, not a bare
+/// `Box<dyn Error>` alias, because [`session::QueueRepository::Error`]
+/// itself must implement `std::error::Error`, which a boxed trait object
+/// does not automatically satisfy.
+#[derive(Debug)]
+struct QueueRepositoryError(Box<dyn std::error::Error + Send + Sync>);
+
+impl fmt::Display for QueueRepositoryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl std::error::Error for QueueRepositoryError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
+
+/// A queue repository behind one shared trait object. Any
+/// [`session::QueueRepository`] implementation can be erased to this type
+/// (see the blanket `Arc<T>` impl in `tau-session`), so swapping the backing
+/// store later does not change `MasterEndpoint<R>`'s field type.
+type DynQueueRepository = dyn session::QueueRepository<Error = QueueRepositoryError> + Send + Sync;
+
+/// The error every [`InertQueueRepository`] operation returns.
+#[derive(Debug)]
+struct QueueRepositoryUnavailable;
+
+impl fmt::Display for QueueRepositoryUnavailable {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("queue repository is not yet configured")
+    }
+}
+
+impl std::error::Error for QueueRepositoryUnavailable {}
+
+/// Placeholder queue backing store: every operation fails. Nothing calls it
+/// yet, since `handle_command` still rejects every queue command with "not
+/// yet supported" (a later unit wires a durable repository and real
+/// dispatch). It exists only so `MasterEndpoint<R>` has a `QueueService` to
+/// construct and clone.
+#[derive(Debug, Default)]
+struct InertQueueRepository;
+
+impl session::QueueRepository for InertQueueRepository {
+    type Error = QueueRepositoryError;
+
+    fn enqueue_or_load<'a>(
+        &'a self,
+        _key: session::IdempotencyKey,
+        _request: session::QueueEnqueueRequest,
+    ) -> BoxFuture<'a, Result<session::QueueEnqueueResult, Self::Error>> {
+        Box::pin(async { Err(QueueRepositoryError(Box::new(QueueRepositoryUnavailable))) })
+    }
+
+    fn list<'a>(
+        &'a self,
+        _after: Option<session::QueueItemId>,
+        _page_items: usize,
+    ) -> BoxFuture<'a, Result<session::QueueListPage, Self::Error>> {
+        Box::pin(async { Err(QueueRepositoryError(Box::new(QueueRepositoryUnavailable))) })
+    }
+
+    fn apply_edit<'a>(
+        &'a self,
+        _item_id: session::QueueItemId,
+        _expected_queue_revision: session::QueueRevision,
+        _expected_item_revision: session::QueueRevision,
+        _operation: session::QueueEditOperation,
+    ) -> BoxFuture<'a, Result<session::QueueChange, Self::Error>> {
+        Box::pin(async { Err(QueueRepositoryError(Box::new(QueueRepositoryUnavailable))) })
+    }
+
+    fn claim_next<'a>(
+        &'a self,
+        _worker_id: session::QueueWorkerId,
+        _lease_until: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<session::QueueClaim>, Self::Error>> {
+        Box::pin(async { Err(QueueRepositoryError(Box::new(QueueRepositoryUnavailable))) })
+    }
+
+    fn complete_claim<'a>(
+        &'a self,
+        _item_id: session::QueueItemId,
+        _fence: session::QueueLeaseFence,
+        _outcome: session::QueueCompletionOutcome,
+    ) -> BoxFuture<'a, Result<session::QueueChange, Self::Error>> {
+        Box::pin(async { Err(QueueRepositoryError(Box::new(QueueRepositoryUnavailable))) })
+    }
+
+    fn recover_expired_claims<'a>(
+        &'a self,
+        _now: Timestamp,
+    ) -> BoxFuture<'a, Result<Vec<session::QueueChange>, Self::Error>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn changes_after<'a>(
+        &'a self,
+        _after: session::QueueChangeSequence,
+        _page_items: usize,
+    ) -> BoxFuture<'a, Result<session::QueueChangesResult, Self::Error>> {
+        Box::pin(async { Err(QueueRepositoryError(Box::new(QueueRepositoryUnavailable))) })
+    }
+}
+
+/// Wraps [`InertQueueRepository`] behind [`DynQueueRepository`] for every
+/// endpoint constructed via [`MasterEndpoint::bare`], until a later unit
+/// threads a durable repository through construction instead.
+fn inert_queue_service<R>(sessions: MasterService<R>) -> QueueService<Arc<DynQueueRepository>, R> {
+    let repository: Arc<DynQueueRepository> = Arc::new(InertQueueRepository);
+    QueueService::new(repository, sessions)
+}
+
 pub struct MasterEndpoint<R> {
     service: MasterService<R>,
     provider: Arc<dyn ModelProvider>,
@@ -1517,6 +1639,10 @@ pub struct MasterEndpoint<R> {
     execution: Option<Arc<ExecutionRuntime>>,
     approval_policy: Arc<dyn agent::ApprovalPolicy>,
     tools: HashMap<String, Arc<dyn agent::Tool>>,
+    /// No-op worker plumbing for the durable command queue (unit U5, step 1
+    /// of 5): not yet dispatched to by `handle_command` and not backed by a
+    /// durable repository. See [`inert_queue_service`].
+    queue: QueueService<Arc<DynQueueRepository>, R>,
 }
 
 #[derive(Debug)]
@@ -1632,6 +1758,7 @@ impl<R> Clone for MasterEndpoint<R> {
             execution: self.execution.clone(),
             approval_policy: Arc::clone(&self.approval_policy),
             tools: self.tools.clone(),
+            queue: self.queue.clone(),
         }
     }
 }
@@ -1879,6 +2006,7 @@ impl<R> fmt::Debug for MasterEndpoint<R> {
             .field("codec", &"json")
             .field("security", &"redacted")
             .field("config", &self.config)
+            .field("queue", &"shared")
             .finish()
     }
 }
@@ -1892,6 +2020,7 @@ impl<R> MasterEndpoint<R> {
         provider: Arc<dyn ModelProvider>,
         security: SecurityState,
     ) -> Self {
+        let queue = inert_queue_service(service.clone());
         Self {
             service,
             model_profiles: Arc::new(RwLock::new(ModelProfileRegistry::implicit(Arc::clone(
@@ -1907,6 +2036,7 @@ impl<R> MasterEndpoint<R> {
             execution: None,
             approval_policy: Arc::new(agent::AutoApprove),
             tools: HashMap::new(),
+            queue,
         }
     }
 
