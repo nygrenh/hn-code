@@ -75,6 +75,10 @@ const TOOL_CANCELLATION_CLEANUP_TIMEOUT: Duration = Duration::from_secs(35);
 const HANDLER_CLEANUP_SUPERVISOR_TIMEOUT: Duration = Duration::from_secs(70);
 const RESUME_PAGE_EVENTS: usize = 32;
 const HISTORY_WINDOW_EVENTS: usize = 40;
+/// A worker wakes promptly after acceptance while still polling finite
+/// intervals so a missed notification cannot strand durable work.
+const QUEUE_WORKER_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const QUEUE_WORKER_LEASE: Duration = Duration::from_secs(60);
 const DEFAULT_FILE_KEY_STORE_PATH: &str = ".tau/keys";
 const KEY_STORE_BACKEND_ENV: &str = "TAU_KEY_STORE_BACKEND";
 const KEY_STORE_PATH_ENV: &str = "TAU_KEY_STORE";
@@ -1749,9 +1753,7 @@ pub struct MasterEndpoint<R> {
     codec: JsonCodec,
     security: Arc<SecurityState>,
     config: MasterConfig,
-    chat_commands: Arc<::tokio::sync::Mutex<()>>,
     model_profile_configuration: Arc<::tokio::sync::Mutex<()>>,
-    execution_commands: Arc<::tokio::sync::Mutex<()>>,
     execution: Option<Arc<ExecutionRuntime>>,
     approval_policy: Arc<dyn agent::ApprovalPolicy>,
     tools: HashMap<String, Arc<dyn agent::Tool>>,
@@ -1759,6 +1761,7 @@ pub struct MasterEndpoint<R> {
     /// of 5): not yet dispatched to by `handle_command` and not backed by a
     /// durable repository. See [`inert_queue_service`].
     queue: QueueService<Arc<DynQueueRepository>, R>,
+    queue_notify: Arc<::tokio::sync::Notify>,
 }
 
 #[derive(Debug)]
@@ -1868,13 +1871,12 @@ impl<R> Clone for MasterEndpoint<R> {
             codec: self.codec,
             security: Arc::clone(&self.security),
             config: self.config,
-            chat_commands: Arc::clone(&self.chat_commands),
             model_profile_configuration: Arc::clone(&self.model_profile_configuration),
-            execution_commands: Arc::clone(&self.execution_commands),
             execution: self.execution.clone(),
             approval_policy: Arc::clone(&self.approval_policy),
             tools: self.tools.clone(),
             queue: self.queue.clone(),
+            queue_notify: Arc::clone(&self.queue_notify),
         }
     }
 }
@@ -2146,13 +2148,12 @@ impl<R> MasterEndpoint<R> {
             codec: JsonCodec::default(),
             security: Arc::new(security),
             config: MasterConfig::default(),
-            chat_commands: Arc::new(::tokio::sync::Mutex::new(())),
             model_profile_configuration: Arc::new(::tokio::sync::Mutex::new(())),
-            execution_commands: Arc::new(::tokio::sync::Mutex::new(())),
             execution: None,
             approval_policy: Arc::new(agent::AutoApprove),
             tools: HashMap::new(),
             queue,
+            queue_notify: Arc::new(::tokio::sync::Notify::new()),
         }
     }
 
@@ -2470,6 +2471,10 @@ impl Drop for HandlerTaskOwner {
 /// [`Message::ChatResponseChunk`] frames as they arrive) or without one
 /// (always falls back to non-streaming completion; used when a command
 /// arrives without an in-flight connection, e.g. direct in-process calls).
+#[expect(
+    dead_code,
+    reason = "retained while the streaming compatibility path is migrated to queue notifications"
+)]
 enum AppendMessageMode<'a> {
     NonStreaming,
     Streaming {
@@ -2478,6 +2483,10 @@ enum AppendMessageMode<'a> {
     },
 }
 
+#[expect(
+    dead_code,
+    reason = "retained while the streaming compatibility path is migrated to queue notifications"
+)]
 struct StreamingTarget<'a> {
     connection: &'a mut ServerConnection,
     channel: &'a mut SecureChannel,
@@ -2604,6 +2613,10 @@ where
         let config = self.config;
         let permits = Arc::new(::tokio::sync::Semaphore::new(config.max_connections));
         let (shutdown_sender, shutdown_receiver) = ::tokio::sync::watch::channel(false);
+        let worker_shutdown = shutdown_receiver.clone();
+        let worker_endpoint = self.clone();
+        let queue_worker =
+            ::tokio::spawn(async move { worker_endpoint.run_queue_worker(worker_shutdown).await });
         let mut handler_owner = HandlerTaskOwner::new(self.execution.clone());
         let mut shutdown = std::pin::pin!(shutdown);
         let mut first_error = None;
@@ -2678,9 +2691,22 @@ where
 
         let _send_result = shutdown_sender.send(true);
         server.shutdown();
-        let (handler_drain, blocking_error) = ::tokio::join!(
+        let (handler_drain, blocking_error, worker_result) = ::tokio::join!(
             drain_handlers(&mut handler_owner.handlers, config.shutdown_timeout),
             self.security.drain_blocking_tasks(config.shutdown_timeout),
+            async {
+                match ::tokio::time::timeout(config.shutdown_timeout, queue_worker).await {
+                    Ok(Ok(result)) => result,
+                    Ok(Err(error)) => {
+                        Err(master_err!(Lifecycle, "queue worker task failed", error))
+                    }
+                    Err(error) => Err(master_err!(
+                        Lifecycle,
+                        "queue worker drain timed out",
+                        error
+                    )),
+                }
+            },
         );
         let HandlerDrain {
             error: drain_error,
@@ -2689,6 +2715,7 @@ where
         let result = first_error
             .or(drain_error)
             .or(blocking_error)
+            .or(worker_result.err())
             .map_or(Ok(()), Err);
         match &result {
             Ok(()) => info!("master drained all connections"),
@@ -2945,30 +2972,13 @@ where
         &self,
         frame: Frame,
         peer: &PeerIdentity,
-        connection: &mut ServerConnection,
-        channel: &mut SecureChannel,
+        _connection: &mut ServerConnection,
+        _channel: &mut SecureChannel,
     ) -> Result<Frame, Error> {
         frame
             .validate()
             .map_err(|error| master_err!(Protocol, "master rejected protocol frame", error,))?;
         match frame.message {
-            Message::Command(Command::AppendMessage {
-                request_id,
-                session_id,
-                content,
-            }) => {
-                self.security.require_trusted(peer)?;
-                self.handle_append_message(
-                    request_id,
-                    session_id,
-                    content,
-                    AppendMessageMode::Streaming {
-                        connection,
-                        channel,
-                    },
-                )
-                .await
-            }
             Message::Command(command) => self.handle_command(command, peer).await,
             Message::Resume(request) => {
                 self.security.require_trusted(peer)?;
@@ -3130,7 +3140,6 @@ where
                         "selected model profile is not configured"
                     ));
                 }
-                let _chat_command = self.chat_commands.lock().await;
                 let outcome = self
                     .service
                     .select_model_profile_command(
@@ -3218,7 +3227,6 @@ where
                             "model profile request id conflicts with a prior command"
                         ));
                     }
-                    let _chat_command = self.chat_commands.lock().await;
                     let outcome = self
                         .service
                         .select_model_profile_command(
@@ -3275,7 +3283,6 @@ where
                     })?;
                     *active = registry;
                 }
-                let _chat_command = self.chat_commands.lock().await;
                 let outcome = match self
                     .service
                     .select_model_profile_command(
@@ -3405,7 +3412,6 @@ where
                             "model profile request id conflicts with a prior command"
                         ));
                     }
-                    let _chat_command = self.chat_commands.lock().await;
                     let outcome = self
                         .service
                         .select_model_profile_command(
@@ -3462,7 +3468,6 @@ where
                     })?;
                     *active = registry;
                 }
-                let _chat_command = self.chat_commands.lock().await;
                 let outcome = match self
                     .service
                     .select_model_profile_command(
@@ -3535,13 +3540,14 @@ where
                 content,
             } => {
                 self.security.require_trusted(peer)?;
-                self.handle_append_message(
+                let identity = Command::AppendMessage {
                     request_id,
                     session_id,
-                    content,
-                    AppendMessageMode::NonStreaming,
-                )
-                .await
+                    content: content.clone(),
+                }
+                .identity();
+                self.enqueue_message(request_id, session_id, content, identity)
+                    .await
             }
             Command::CreateCheckpoint {
                 request_id,
@@ -3633,7 +3639,6 @@ where
                 // This lock covers recovery, execution, and commit so live
                 // duplicates cannot start a second process. Durable storage is
                 // the authority across restarts.
-                let _execution_command = self.execution_commands.lock().await;
                 let semantic_request = RequestId::from_uuid(request_id);
                 let semantic_session = SessionId::from_uuid(session_id);
                 // Round-trip the payload through one `Command::Execute` value
@@ -3876,15 +3881,68 @@ where
                 self.security.require_trusted(peer)?;
                 self.handle_resume(request).await
             }
-            // The queue worker and enqueue dispatch are not yet wired into
-            // the master (planned for a later unit): reject with a stable
-            // protocol error rather than silently accepting these commands.
-            Command::EnqueueMessage { .. } | Command::EnqueueExecute { .. } => {
+            Command::EnqueueMessage {
+                request_id,
+                session_id,
+                content,
+            } => {
                 self.security.require_trusted(peer)?;
-                Err(master_err!(
-                    Protocol,
-                    "queue commands are not yet supported"
-                ))
+                let identity = Command::EnqueueMessage {
+                    request_id,
+                    session_id,
+                    content: content.clone(),
+                }
+                .identity();
+                self.enqueue_message(request_id, session_id, content, identity)
+                    .await
+            }
+            Command::EnqueueExecute {
+                request_id,
+                session_id,
+                workspace,
+                revision,
+                program,
+                arguments,
+                directory,
+                environment,
+                timeout_ms,
+                output_limit,
+            } => {
+                self.security.require_trusted(peer)?;
+                let identity = Command::EnqueueExecute {
+                    request_id,
+                    session_id,
+                    workspace: workspace.clone(),
+                    revision: revision.clone(),
+                    program: program.clone(),
+                    arguments: arguments.clone(),
+                    directory: directory.clone(),
+                    environment: environment.clone(),
+                    timeout_ms,
+                    output_limit,
+                }
+                .identity();
+                let accepted = self
+                    .queue
+                    .enqueue_execute(
+                        SessionId::from_uuid(session_id),
+                        RequestId::from_uuid(request_id),
+                        identity,
+                        workspace,
+                        revision,
+                        program,
+                        arguments,
+                        directory,
+                        environment,
+                        timeout_ms,
+                        output_limit,
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not enqueue execution", error)
+                    })?;
+                self.queue_notify.notify_one();
+                Ok(queue_accepted_frame(request_id, &accepted))
             }
             Command::ListQueue {
                 request_id,
@@ -3993,6 +4051,172 @@ where
         }
     }
 
+    /// Runs the single durable queue worker until endpoint shutdown.
+    ///
+    /// Recovery is performed before the first claim. Each claim is fenced and
+    /// leases for a finite interval; shutdown stops new claims and leaves an
+    /// in-flight item running for the repository's explicit recovery policy.
+    async fn run_queue_worker(
+        &self,
+        mut shutdown: ::tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), Error> {
+        let recovered = self
+            .queue
+            .recover_expired_claims(Timestamp::now_utc())
+            .await
+            .map_err(|error| {
+                master_err!(Service, "master could not recover queue claims", error)
+            })?;
+        if !recovered.is_empty() {
+            self.queue_notify.notify_one();
+        }
+        let worker_id = session::QueueWorkerId::new(format!(
+            "master-{}",
+            id_base::Id::new_v4().map_err(|error| master_err!(
+                Entropy,
+                "failed to create queue worker id",
+                error
+            ))?
+        ))
+        .map_err(|error| master_err!(Lifecycle, "queue worker id is invalid", error))?;
+        loop {
+            if *shutdown.borrow() {
+                return Ok(());
+            }
+            let now = Timestamp::now_utc();
+            let lease_until = Timestamp::from_unix_timestamp(
+                now.unix_timestamp()
+                    .saturating_add(QUEUE_WORKER_LEASE.as_secs() as i64),
+            )
+            .map_err(|error| master_err!(Lifecycle, "queue worker lease is invalid", error))?;
+            let claim = self
+                .queue
+                .claim_next(worker_id.clone(), lease_until)
+                .await
+                .map_err(|error| {
+                    master_err!(Service, "master could not claim queue work", error)
+                })?;
+            let Some(claim) = claim else {
+                ::tokio::select! {
+                    _ = self.queue_notify.notified() => {},
+                    _ = ::tokio::time::sleep(QUEUE_WORKER_POLL_INTERVAL) => {},
+                    _ = shutdown.changed() => return Ok(()),
+                }
+                continue;
+            };
+            if let Err(error) = self.execute_queue_claim(&claim, &mut shutdown).await {
+                warn!(item = %claim.item().summary().id(), error = %error.message(), "queue worker could not execute claimed item");
+                // A model or process failure can follow an external effect;
+                // prefer the conservative terminal state over an automatic rerun.
+                let completion = self
+                    .queue
+                    .mark_claim_unknown(claim.item().summary().id(), claim.fence())
+                    .await;
+                if let Err(completion_error) = completion {
+                    return Err(master_err!(
+                        Service,
+                        "master could not resolve failed queue claim",
+                        completion_error
+                    ));
+                }
+            }
+            self.queue_notify.notify_one();
+        }
+    }
+
+    async fn execute_queue_claim(
+        &self,
+        claim: &session::QueueClaim,
+        shutdown: &mut ::tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), Error> {
+        let summary = claim.item().summary();
+        match claim.item().payload() {
+            session::QueueItemPayload::Message { content } => {
+                let snapshot =
+                    self.service
+                        .session(summary.session_id())
+                        .await
+                        .map_err(|error| {
+                            master_err!(
+                                Service,
+                                "master could not load queued message session",
+                                error
+                            )
+                        })?;
+                let provider = {
+                    let profiles = self.model_profiles.read().map_err(|_error| {
+                        master_err!(Lifecycle, "model profile registry lock is poisoned")
+                    })?;
+                    let profile = snapshot
+                        .model_profile()
+                        .unwrap_or(profiles.default_profile.as_str());
+                    profiles.provider(profile).cloned().ok_or_else(|| {
+                        master_err!(Unavailable, "selected model profile is not configured")
+                    })?
+                };
+                let request =
+                    ChatRequest::try_new(summary.request_id(), Vec::new(), content.clone())
+                        .map_err(|error| {
+                            master_err!(Model, "queued model request is invalid", error)
+                        })?;
+                let generation = self.complete_with_tools(
+                    provider.as_ref(),
+                    summary.request_id(),
+                    summary.session_id().into(),
+                    request,
+                );
+                tokio::pin!(generation);
+                let (response, _usage) = ::tokio::select! {
+                    result = ::tokio::time::timeout(self.config.model_timeout(), &mut generation) => result
+                        .map_err(|error| master_err!(Model, "queued model completion timed out", error))??,
+                    _ = shutdown.changed() => return Err(master_err!(Lifecycle, "queue worker stopped during message generation")),
+                };
+                self.queue
+                    .complete_message(
+                        summary.id(),
+                        claim.fence(),
+                        summary.session_id(),
+                        summary.request_id(),
+                        Timestamp::now_utc(),
+                        response,
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not complete queued message", error)
+                    })?;
+                Ok(())
+            }
+            session::QueueItemPayload::Execute(_payload) => Err(master_err!(
+                Unavailable,
+                "queued execution worker is not yet configured"
+            )),
+        }
+    }
+
+    /// Accepts a message into the durable queue without waiting for model
+    /// generation. The worker owns the later provider call.
+    async fn enqueue_message(
+        &self,
+        request_id: id_base::Id,
+        session_id: id_base::Id,
+        content: String,
+        identity: id_base::CommandIdentity,
+    ) -> Result<Frame, Error> {
+        let accepted = self
+            .queue
+            .enqueue_message(
+                SessionId::from_uuid(session_id),
+                RequestId::from_uuid(request_id),
+                identity,
+                Timestamp::now_utc(),
+                content,
+            )
+            .await
+            .map_err(|error| master_err!(Service, "master could not enqueue message", error))?;
+        self.queue_notify.notify_one();
+        Ok(queue_accepted_frame(request_id, &accepted))
+    }
+
     /// Handles one `AppendMessage` command: commits the user event, then
     /// either replays an already-durable assistant response or generates a
     /// new one and persists it.
@@ -4005,6 +4229,10 @@ where
     /// always calls the provider's non-streaming port directly: there is no
     /// connection available to push chunks over, so a streaming attempt
     /// would have nowhere to send its deltas.
+    #[expect(
+        dead_code,
+        reason = "retained while the streaming compatibility path is migrated to queue notifications"
+    )]
     async fn handle_append_message(
         &self,
         request_id: id_base::Id,
@@ -4030,7 +4258,6 @@ where
         // Serialize chat retries within this endpoint. Durable storage
         // remains the cross-restart authority; this lock prevents live
         // duplicate callers from invoking the provider concurrently.
-        let _chat_command = self.chat_commands.lock().await;
         let snapshot = self
             .service
             .session(SessionId::from_uuid(session_id))
@@ -4357,6 +4584,10 @@ where
     /// keep polling the enclosing generation future until it returns so the
     /// executor can terminate the process group, drain pipes, and clean the
     /// worktree.
+    #[expect(
+        dead_code,
+        reason = "used by the retained streaming compatibility path"
+    )]
     fn cancel_active_tool(&self) -> Result<bool, Error> {
         let Some(runtime) = self.execution.as_ref() else {
             return Ok(false);
@@ -4416,6 +4647,10 @@ where
     /// the provider reported, streamed or not. The caller wraps this in its
     /// own deadline; this method performs no retry of its own beyond what
     /// the provider does internally.
+    #[expect(
+        dead_code,
+        reason = "retained while the streaming compatibility path is migrated to queue notifications"
+    )]
     async fn generate_assistant_response(
         &self,
         provider: &dyn ModelProvider,
@@ -4482,6 +4717,10 @@ where
     /// Returns a semantic [`Error`] if the provider stream itself yields a
     /// terminal error (translated to [`ErrorKind::Model`]). The caller must
     /// not persist a durable assistant response in that case.
+    #[expect(
+        dead_code,
+        reason = "retained while the streaming compatibility path is migrated to queue notifications"
+    )]
     async fn stream_assistant_response(
         &self,
         semantic_request_id: RequestId,
@@ -4546,6 +4785,10 @@ where
 
     /// Encodes, encrypts, and sends one frame on an already-established
     /// connection, outside the main request/response cycle.
+    #[expect(
+        dead_code,
+        reason = "retained while the streaming compatibility path is migrated to queue notifications"
+    )]
     async fn send_frame_to(
         &self,
         connection: &mut ServerConnection,
@@ -4805,6 +5048,14 @@ fn queue_changed_frame(request_id: Option<id_base::Id>, change: &session::QueueC
         request_id,
         sequence: change.sequence().value(),
         item: to_wire_queue_item_summary(change.item()),
+    }))
+}
+
+fn queue_accepted_frame(request_id: id_base::Id, accepted: &session::QueueEnqueueResult) -> Frame {
+    Frame::new(Message::QueueAccepted(protocol::QueueAcceptedResponse {
+        request_id: Some(request_id),
+        item: to_wire_queue_item_summary(accepted.item().summary()),
+        replayed: accepted.replayed(),
     }))
 }
 
@@ -10048,6 +10299,89 @@ base-url = "https://provider.example"
         assert!(snapshot.items.is_empty());
         assert_eq!(snapshot.queue_revision, 1);
         assert!(!snapshot.has_more);
+    }
+
+    #[::tokio::test]
+    async fn trusted_peer_enqueue_message_is_accepted_without_waiting_for_provider() {
+        let (endpoint, peer) = queue_test_endpoint().await;
+        let session_id = create_test_session(&endpoint, &peer).await;
+        let request_id = RequestId::new().unwrap().into_uuid();
+
+        let response = endpoint
+            .handle_command(
+                Command::EnqueueMessage {
+                    request_id,
+                    session_id,
+                    content: "queued".to_owned(),
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueAccepted(accepted) = response.message else {
+            panic!("expected queue accepted response");
+        };
+        assert_eq!(accepted.request_id, Some(request_id));
+        assert!(!accepted.replayed);
+        assert_eq!(accepted.item.state, protocol::WireQueueItemState::Queued);
+
+        let replay = endpoint
+            .handle_command(
+                Command::EnqueueMessage {
+                    request_id,
+                    session_id,
+                    content: "queued".to_owned(),
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueAccepted(replayed) = replay.message else {
+            panic!("expected replayed queue accepted response");
+        };
+        assert!(replayed.replayed);
+        assert_eq!(replayed.item.item_id, accepted.item.item_id);
+    }
+
+    #[::tokio::test]
+    async fn claimed_message_is_completed_by_the_queue_worker() {
+        let (endpoint, peer) = queue_test_endpoint().await;
+        let session_id = create_test_session(&endpoint, &peer).await;
+        endpoint
+            .handle_command(
+                Command::EnqueueMessage {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                    session_id,
+                    content: "queued work".to_owned(),
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let now = Timestamp::now_utc();
+        let claim = endpoint
+            .queue
+            .claim_next(
+                session::QueueWorkerId::new("test-worker").unwrap(),
+                Timestamp::from_unix_timestamp(now.unix_timestamp() + 60).unwrap(),
+            )
+            .await
+            .unwrap()
+            .expect("enqueued work must be claimable");
+        let (_shutdown_sender, mut shutdown) = ::tokio::sync::watch::channel(false);
+        endpoint
+            .execute_queue_claim(&claim, &mut shutdown)
+            .await
+            .unwrap();
+
+        let page = endpoint.queue.list(None, 10).await.unwrap();
+        assert_eq!(page.items().len(), 1);
+        let item = page
+            .items()
+            .first()
+            .expect("completed queue item must be listed");
+        assert_eq!(item.state(), session::QueueItemState::Succeeded);
+        assert!(item.terminal_event_sequence().is_some());
     }
 
     #[::tokio::test]
