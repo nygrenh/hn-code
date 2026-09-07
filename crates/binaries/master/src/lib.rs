@@ -11018,6 +11018,104 @@ base-url = "https://provider.example"
     }
 
     #[::tokio::test]
+    async fn restart_recovery_keeps_a_possibly_run_execution_unknown_and_idempotent() {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let queue_repository = service.repository();
+        let endpoint = MasterEndpoint::new(
+            service.clone(),
+            Arc::new(RecordingProvider {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                result: ProviderResult::Success("unused".to_owned()),
+            }),
+        )
+        .unwrap()
+        .with_queue_repository(queue_repository);
+        let peer = test_peer_identity();
+        let session_id = create_test_session(&endpoint, &peer).await;
+        let request_id = RequestId::new().unwrap().into_uuid();
+        let command = Command::EnqueueExecute {
+            request_id,
+            session_id,
+            workspace: "workspace".to_owned(),
+            revision: "HEAD".to_owned(),
+            program: "true".to_owned(),
+            arguments: Vec::new(),
+            directory: None,
+            environment: BTreeMap::new(),
+            timeout_ms: 1_000,
+            output_limit: 1_024,
+        };
+        let first = endpoint
+            .handle_command(command.clone(), &peer)
+            .await
+            .unwrap();
+        let Message::QueueAccepted(first) = first.message else {
+            panic!("queued execution must acknowledge immediately");
+        };
+        let replay = endpoint.handle_command(command, &peer).await.unwrap();
+        let Message::QueueAccepted(replay) = replay.message else {
+            panic!("duplicate queued execution must replay its item");
+        };
+        assert!(replay.replayed);
+        assert_eq!(replay.item.item_id, first.item.item_id);
+        assert_eq!(
+            endpoint.queue.list(None, 10).await.unwrap().items().len(),
+            1
+        );
+
+        let now = Timestamp::now_utc();
+        let claim = endpoint
+            .queue
+            .claim_next(
+                session::QueueWorkerId::new("recovery-test").unwrap(),
+                Timestamp::from_unix_timestamp(now.unix_timestamp() + 1).unwrap(),
+            )
+            .await
+            .unwrap()
+            .expect("accepted execution must be claimable");
+        assert_eq!(claim.item().summary().id().into_uuid(), first.item.item_id);
+
+        // A fresh endpoint models process restart. The expired direct
+        // execution is deliberately never handed to a new executor: its
+        // external effect may already have happened before the crash.
+        let restarted_repository = service.repository();
+        let restarted = MasterEndpoint::new(
+            service,
+            Arc::new(RecordingProvider {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                result: ProviderResult::Success("unused".to_owned()),
+            }),
+        )
+        .unwrap()
+        .with_queue_repository(restarted_repository);
+        let changes = restarted
+            .queue
+            .recover_expired_claims(
+                Timestamp::from_unix_timestamp(now.unix_timestamp() + 2).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            changes[0].item().state(),
+            session::QueueItemState::Unknown,
+            "a possibly-run execution must not be retried after restart"
+        );
+        assert!(
+            restarted
+                .queue
+                .claim_next(
+                    session::QueueWorkerId::new("must-not-rerun").unwrap(),
+                    Timestamp::from_unix_timestamp(now.unix_timestamp() + 60).unwrap(),
+                )
+                .await
+                .unwrap()
+                .is_none(),
+            "unknown execution is terminal and cannot be claimed again"
+        );
+    }
+
+    #[::tokio::test]
     async fn trusted_peer_moves_replaces_and_cancels_seeded_queue_items() {
         let (endpoint, peer) = queue_test_endpoint().await;
         let session_id = create_test_session(&endpoint, &peer).await;
