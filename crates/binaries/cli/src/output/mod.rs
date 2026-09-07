@@ -67,36 +67,91 @@ impl<'a> Output<'a> {
 }
 
 #[derive(Serialize)]
-pub(crate) struct ExecutionOutput {
-    command: &'static str,
-    request_id: String,
-    session_id: String,
-    outcome: protocol::ExecutionOutcome,
-    stdout_artifact: Option<String>,
-    stderr_artifact: Option<String>,
-    stdout_truncated: bool,
-    stderr_truncated: bool,
+pub(crate) struct QueueOutput<'a> {
+    command: &'a str,
+    request_id: Option<String>,
+    outcome: &'a str,
+    queue_revision: u64,
+    cursor: Option<u64>,
+    items: Vec<QueueItemOutput>,
 }
 
-impl ExecutionOutput {
-    pub(crate) fn write(response: &protocol::ExecutionResponse) -> Result<(), Error> {
-        let digest = |value: Option<[u8; 32]>| {
-            value.map(|bytes| bytes.iter().map(|byte| format!("{byte:02x}")).collect())
-        };
-        let output = Self {
-            command: "execute",
-            request_id: response.request_id.to_string(),
-            session_id: response.session_id.to_string(),
-            outcome: response.outcome,
-            stdout_artifact: digest(response.stdout_artifact),
-            stderr_artifact: digest(response.stderr_artifact),
-            stdout_truncated: response.stdout_truncated,
-            stderr_truncated: response.stderr_truncated,
-        };
-        let json = serde_json::to_string(&output)
-            .map_err(|error| cli_err!(Output, "failed to encode execution output", error,))?;
-        println!("{json}");
+#[derive(Serialize)]
+struct QueueItemOutput {
+    item_id: String,
+    session_id: String,
+    state: protocol::WireQueueItemState,
+    position: u64,
+    item_revision: u64,
+    queue_revision: u64,
+}
+
+impl<'a> QueueOutput<'a> {
+    pub(crate) fn accepted(
+        command: &'a str,
+        request_id: RequestId,
+        response: &protocol::QueueAcceptedResponse,
+    ) -> Result<(), Error> {
+        Self {
+            command,
+            request_id: Some(request_id.into_uuid().to_string()),
+            outcome: "queued",
+            queue_revision: response.item.queue_revision,
+            cursor: None,
+            items: vec![queue_item(&response.item)],
+        }
+        .write()
+    }
+    pub(crate) fn snapshot(
+        command: &'a str,
+        request_id: RequestId,
+        cache: &client_core::QueueCache,
+    ) -> Result<(), Error> {
+        Self {
+            command,
+            request_id: Some(request_id.into_uuid().to_string()),
+            outcome: "snapshot",
+            queue_revision: cache.queue_revision(),
+            cursor: Some(cache.cursor()),
+            items: cache.items().into_iter().map(queue_item).collect(),
+        }
+        .write()
+    }
+    pub(crate) fn changed(
+        command: &'a str,
+        response: &protocol::QueueChangedResponse,
+    ) -> Result<(), Error> {
+        Self {
+            command,
+            request_id: response.request_id.map(|id| id.to_string()),
+            outcome: "changed",
+            queue_revision: response.item.queue_revision,
+            cursor: Some(response.sequence),
+            items: vec![queue_item(&response.item)],
+        }
+        .write()
+    }
+    fn write(&self) -> Result<(), Error> {
+        println!(
+            "{}",
+            serde_json::to_string(self).map_err(|error| cli_err!(
+                Output,
+                "failed to encode queue output",
+                error
+            ))?
+        );
         Ok(())
+    }
+}
+
+fn queue_item(item: &protocol::WireQueueItemSummary) -> QueueItemOutput {
+    QueueItemOutput {
+        item_id: item.item_id.to_string(),
+        session_id: item.session_id.to_string(),
+        state: item.state,
+        position: item.position,
+        item_revision: item.item_revision,
+        queue_revision: item.queue_revision,
     }
 }
 

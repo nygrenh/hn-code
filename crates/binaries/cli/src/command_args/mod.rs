@@ -137,6 +137,78 @@ pub(crate) enum Command {
         #[arg(required = true, trailing_var_arg = true)]
         argv: Vec<String>,
     },
+    /// Inspect or edit the master-wide command queue.
+    Queue {
+        #[command(subcommand)]
+        command: QueueCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum QueueCommand {
+    List {
+        #[arg(long)]
+        after: Option<String>,
+        #[arg(long, default_value_t = 32)]
+        page_items: u32,
+    },
+    Watch {
+        #[arg(long, default_value_t = 32)]
+        page_items: u32,
+    },
+    Move {
+        item_id: String,
+        #[arg(long)]
+        expected_queue_revision: u64,
+        #[arg(long)]
+        expected_item_revision: u64,
+        #[arg(long)]
+        position: u64,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    ReplaceMessage {
+        item_id: String,
+        #[arg(long)]
+        expected_queue_revision: u64,
+        #[arg(long)]
+        expected_item_revision: u64,
+        content: String,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    ReplaceExecute {
+        item_id: String,
+        #[arg(long)]
+        expected_queue_revision: u64,
+        #[arg(long)]
+        expected_item_revision: u64,
+        #[arg(long)]
+        workspace: String,
+        #[arg(long)]
+        revision: String,
+        #[arg(long)]
+        directory: Option<String>,
+        #[arg(long = "env")]
+        environment: Vec<String>,
+        #[arg(long, default_value_t = 30_000)]
+        timeout_ms: u64,
+        #[arg(long, default_value_t = 262_144)]
+        output_limit: usize,
+        #[arg(long)]
+        request_id: Option<String>,
+        #[arg(required = true, trailing_var_arg = true)]
+        argv: Vec<String>,
+    },
+    Cancel {
+        item_id: String,
+        #[arg(long)]
+        expected_queue_revision: u64,
+        #[arg(long)]
+        expected_item_revision: u64,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
 }
 
 impl Command {
@@ -151,6 +223,14 @@ impl Command {
             Self::Checkpoint { .. } => "checkpoint",
             Self::Complete { .. } => "complete",
             Self::Execute { .. } => "execute",
+            Self::Queue { command } => match command {
+                QueueCommand::List { .. } => "queue_list",
+                QueueCommand::Watch { .. } => "queue_watch",
+                QueueCommand::Move { .. } => "queue_move",
+                QueueCommand::ReplaceMessage { .. } => "queue_replace_message",
+                QueueCommand::ReplaceExecute { .. } => "queue_replace_execute",
+                QueueCommand::Cancel { .. } => "queue_cancel",
+            },
         }
     }
 
@@ -162,6 +242,13 @@ impl Command {
             | Self::Checkpoint { request_id, .. }
             | Self::Complete { request_id } => request_id.as_deref(),
             Self::Execute { request_id, .. } => request_id.as_deref(),
+            Self::Queue { command } => match command {
+                QueueCommand::Move { request_id, .. }
+                | QueueCommand::ReplaceMessage { request_id, .. }
+                | QueueCommand::ReplaceExecute { request_id, .. }
+                | QueueCommand::Cancel { request_id, .. } => request_id.as_deref(),
+                QueueCommand::List { .. } | QueueCommand::Watch { .. } => None,
+            },
             Self::Status | Self::Resume | Self::Chat => None,
         }
     }
@@ -182,6 +269,8 @@ mod tests {
             vec!["tau-cli", "message", "hello"],
             vec!["tau-cli", "checkpoint", "ready"],
             vec!["tau-cli", "complete"],
+            vec!["tau-cli", "queue", "list"],
+            vec!["tau-cli", "queue", "watch"],
             vec![
                 "tau-cli",
                 "execute",
@@ -217,6 +306,26 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(cli.command.name(), "list_sessions");
+        assert_eq!(cli.command.request_id(), Some(request_id));
+    }
+
+    #[test]
+    fn queue_edits_expose_a_stable_request_id() {
+        let request_id = "00000000-0000-4000-8000-000000000001";
+        let cli = Cli::parse_from([
+            "tau-cli",
+            "queue",
+            "cancel",
+            "00000000-0000-4000-8000-000000000002",
+            "--expected-queue-revision",
+            "1",
+            "--expected-item-revision",
+            "1",
+            "--request-id",
+            request_id,
+        ])
+        .unwrap();
+        assert_eq!(cli.command.name(), "queue_cancel");
         assert_eq!(cli.command.request_id(), Some(request_id));
     }
 

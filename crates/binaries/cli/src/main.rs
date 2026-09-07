@@ -13,13 +13,15 @@ use std::{
 use clap::Parser;
 use client_core::Client;
 use codec_json::JsonCodec;
-use command_args::{Cli, Command as CliCommand, CredentialBackend};
+use command_args::{Cli, Command as CliCommand, CredentialBackend, QueueCommand};
 use id_base::{CommandIdentity, Id, RequestId, SessionId};
 use key_store::{DeviceCredential, FileKeyStore, KeyStore, OsKeyStore};
 use observe_base::tracing::{debug, info, warn};
-use output::{ExecutionOutput, Output, SessionListOutput};
+use output::{Output, QueueOutput, SessionListOutput};
 use pending::PendingStore;
-use protocol::{ChatResponse, Message};
+#[cfg(test)]
+use protocol::ChatResponse;
+use protocol::Message;
 use replica_sqlite::SqliteReplicaStore;
 use secure_channel::{ClientConfig, ClientHandshake, SecureChannel};
 use transport_client::ClientTransport;
@@ -255,6 +257,14 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
     resume_until_complete(&mut client, &mut resume_exchange).await?;
     debug!("replica synchronized");
 
+    let mut queue_exchange = TransportResumeExchange {
+        transport: &mut transport,
+        channel: &mut channel,
+        codec: &codec,
+        deadline: operation_deadline(),
+    };
+    resume_queue_until_complete(&mut client, &mut queue_exchange).await?;
+
     match cli.command {
         CliCommand::Resume => {
             write_client_output(command_name, None, &client, "synchronized", None)?;
@@ -291,22 +301,16 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             request_id: _,
         } => {
             let identity = command_identity(
-                client.append_message_command(RequestId::from_uuid(Id::nil()), &content),
+                client.enqueue_message_command(RequestId::from_uuid(Id::nil()), &content),
             )?;
             let request_id = pending_store.acquire(identity, explicit_request_id).await?;
             context.request_id = Some(request_id);
-            let command = client.append_message_command(request_id, content);
+            let command = client.enqueue_message_command(request_id, content);
             send_frame(&mut transport, &mut channel, &codec, &command).await?;
             let frame = receive_frame(&mut transport, &mut channel, &codec).await?;
-            let content = handle_chat_response(&mut client, frame, request_id, session_id).await?;
+            let accepted = correlated_queue_accepted(frame, request_id)?;
             pending_store.clear(request_id, identity).await?;
-            write_client_output(
-                command_name,
-                Some(request_id),
-                &client,
-                "committed",
-                Some(&content),
-            )?;
+            QueueOutput::accepted(command_name, request_id, &accepted)?;
         }
         CliCommand::Checkpoint {
             label,
@@ -365,7 +369,7 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             }
             let program = argv.remove(0);
             let environment = parse_execution_environment(environment)?;
-            let template = protocol::Command::Execute {
+            let template = protocol::Command::EnqueueExecute {
                 request_id: Id::nil(),
                 session_id: session_id.into_uuid(),
                 workspace: workspace.clone(),
@@ -380,7 +384,7 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
             let identity = template.identity();
             let request_id = pending_store.acquire(identity, explicit_request_id).await?;
             context.request_id = Some(request_id);
-            let frame = protocol::Frame::new(Message::Command(protocol::Command::Execute {
+            let frame = protocol::Frame::new(Message::Command(protocol::Command::EnqueueExecute {
                 request_id: request_id.into_uuid(),
                 session_id: session_id.into_uuid(),
                 workspace,
@@ -393,26 +397,25 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
                 output_limit,
             }));
             send_frame(&mut transport, &mut channel, &codec, &frame).await?;
-            let response = correlated_execution_response(
+            let accepted = correlated_queue_accepted(
                 receive_frame(&mut transport, &mut channel, &codec).await?,
                 request_id,
-                session_id,
             )?;
-            client
-                .apply_command_event(
-                    request_id,
-                    protocol::CommandEventResponse {
-                        request_id: response.request_id,
-                        session_id: response.session_id,
-                        event: response.event.clone(),
-                    },
-                )
-                .await
-                .map_err(|error| {
-                    cli_err!(Protocol, "execution response event is invalid", error,)
-                })?;
             pending_store.clear(request_id, identity).await?;
-            ExecutionOutput::write(&response)?;
+            QueueOutput::accepted(command_name, request_id, &accepted)?;
+        }
+        CliCommand::Queue { command } => {
+            run_queue_command(
+                &mut client,
+                &mut transport,
+                &mut channel,
+                &codec,
+                &pending_store,
+                command_name,
+                command,
+                explicit_request_id,
+            )
+            .await?;
         }
         CliCommand::Status | CliCommand::CreateSession { .. } | CliCommand::ListSessions { .. } => {
             return Err(cli_err!(Startup, "command dispatch is invalid"));
@@ -712,6 +715,268 @@ where
     }
 }
 
+async fn resume_queue_until_complete<S>(
+    client: &mut Client<S>,
+    exchange: &mut impl ResumePageExchange,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    loop {
+        let previous = client.queue().cursor();
+        let frame = exchange
+            .exchange(client.resume_queue_frame(RequestId::new().map_err(id_error)?, 128))
+            .await?;
+        let Message::QueueSync(response) = frame.message else {
+            return Err(cli_err!(
+                Protocol,
+                "master did not return a queue sync response"
+            ));
+        };
+        let snapshot_required = response.snapshot_required;
+        let has_more = response.has_more;
+        client.apply_queue_sync(response).map_err(|error| {
+            cli_err!(
+                Protocol,
+                "master sent an invalid queue sync response",
+                error
+            )
+        })?;
+        if snapshot_required {
+            let request_id = RequestId::new().map_err(id_error)?;
+            let frame = exchange
+                .exchange(protocol::Frame::new(Message::Command(
+                    protocol::Command::ListQueue {
+                        request_id: request_id.into(),
+                        after: None,
+                        page_items: 128,
+                    },
+                )))
+                .await?;
+            let Message::QueueSnapshot(snapshot) = frame.message else {
+                return Err(cli_err!(Protocol, "master did not return a queue snapshot"));
+            };
+            if RequestId::from(snapshot.request_id) != request_id {
+                return Err(cli_err!(
+                    Protocol,
+                    "queue snapshot request id does not match"
+                ));
+            }
+            client.apply_queue_snapshot(snapshot).map_err(|error| {
+                cli_err!(Protocol, "master sent an invalid queue snapshot", error)
+            })?;
+            return Ok(());
+        }
+        if !has_more {
+            return Ok(());
+        }
+        if client.queue().cursor() == previous {
+            return Err(cli_err!(
+                Protocol,
+                "master returned an incomplete queue page without progress"
+            ));
+        }
+    }
+}
+
+fn correlated_queue_accepted(
+    frame: protocol::Frame,
+    request_id: RequestId,
+) -> Result<protocol::QueueAcceptedResponse, Error> {
+    let Message::QueueAccepted(response) = frame.message else {
+        return Err(cli_err!(
+            Protocol,
+            "master did not return a queue acceptance"
+        ));
+    };
+    if response.request_id.map(RequestId::from) != Some(request_id) {
+        return Err(cli_err!(
+            Protocol,
+            "queue acceptance request id does not match"
+        ));
+    }
+    Ok(response)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one-shot dispatch owns the independently borrowed transport and pending store"
+)]
+async fn run_queue_command<S>(
+    client: &mut Client<S>,
+    transport: &mut ClientTransport,
+    channel: &mut SecureChannel,
+    codec: &JsonCodec,
+    pending: &PendingStore,
+    command_name: &str,
+    command: QueueCommand,
+    explicit_request_id: Option<RequestId>,
+) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    let request_id = explicit_request_id.unwrap_or(RequestId::new().map_err(id_error)?);
+    let (frame, mutating) = match command {
+        QueueCommand::List { after, page_items } => (
+            protocol::Frame::new(Message::Command(protocol::Command::ListQueue {
+                request_id: request_id.into(),
+                after: after.as_deref().map(parse_queue_item_id).transpose()?,
+                page_items,
+            })),
+            false,
+        ),
+        QueueCommand::Watch { page_items: _ } => {
+            let mut exchange = TransportResumeExchange {
+                transport,
+                channel,
+                codec,
+                deadline: operation_deadline(),
+            };
+            resume_queue_until_complete(client, &mut exchange).await?;
+            println!("watching queue updates; press Ctrl-C to stop");
+            loop {
+                let frame = receive_frame(transport, channel, codec).await?;
+                if let Message::QueueChanged(change) = frame.message {
+                    client
+                        .apply_queue_change(change.clone())
+                        .map_err(|error| cli_err!(Protocol, "queue update is invalid", error))?;
+                    QueueOutput::changed(command_name, &change)?;
+                }
+            }
+        }
+        QueueCommand::Move {
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            position,
+            ..
+        } => (
+            protocol::Frame::new(Message::Command(protocol::Command::MoveQueueItem {
+                request_id: request_id.into(),
+                item_id: parse_queue_item_id(&item_id)?,
+                expected_queue_revision,
+                expected_item_revision,
+                position,
+            })),
+            true,
+        ),
+        QueueCommand::ReplaceMessage {
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            content,
+            ..
+        } => (
+            protocol::Frame::new(Message::Command(protocol::Command::ReplaceQueueItem {
+                request_id: request_id.into(),
+                item_id: parse_queue_item_id(&item_id)?,
+                expected_queue_revision,
+                expected_item_revision,
+                payload: protocol::WireQueueItemPayload::Message { content },
+            })),
+            true,
+        ),
+        QueueCommand::ReplaceExecute {
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            workspace,
+            revision,
+            directory,
+            environment,
+            timeout_ms,
+            output_limit,
+            mut argv,
+            ..
+        } => {
+            if argv.is_empty() {
+                return Err(cli_err!(Startup, "replace-execute requires a program"));
+            }
+            let program = argv.remove(0);
+            (
+                protocol::Frame::new(Message::Command(protocol::Command::ReplaceQueueItem {
+                    request_id: request_id.into(),
+                    item_id: parse_queue_item_id(&item_id)?,
+                    expected_queue_revision,
+                    expected_item_revision,
+                    payload: protocol::WireQueueItemPayload::Execute {
+                        workspace,
+                        revision,
+                        program,
+                        arguments: argv,
+                        directory,
+                        environment: parse_execution_environment(environment)?,
+                        timeout_ms,
+                        output_limit,
+                    },
+                })),
+                true,
+            )
+        }
+        QueueCommand::Cancel {
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            ..
+        } => (
+            protocol::Frame::new(Message::Command(protocol::Command::CancelQueueItem {
+                request_id: request_id.into(),
+                item_id: parse_queue_item_id(&item_id)?,
+                expected_queue_revision,
+                expected_item_revision,
+            })),
+            true,
+        ),
+    };
+    let identity = command_identity(frame.clone())?;
+    let request_id = if mutating {
+        pending.acquire(identity, Some(request_id)).await?
+    } else {
+        request_id
+    };
+    send_frame(transport, channel, codec, &frame).await?;
+    let response = receive_frame(transport, channel, codec).await?;
+    match response.message {
+        Message::QueueSnapshot(snapshot) => {
+            if snapshot.request_id != request_id.into() {
+                return Err(cli_err!(
+                    Protocol,
+                    "queue snapshot request id does not match"
+                ));
+            }
+            client
+                .apply_queue_snapshot(snapshot)
+                .map_err(|error| cli_err!(Protocol, "queue snapshot is invalid", error))?;
+            QueueOutput::snapshot(command_name, request_id, client.queue())?;
+        }
+        Message::QueueChanged(change) => {
+            if change.request_id.map(RequestId::from) != Some(request_id) {
+                return Err(cli_err!(Protocol, "queue change request id does not match"));
+            }
+            client
+                .apply_queue_change(change.clone())
+                .map_err(|error| cli_err!(Protocol, "queue change is invalid", error))?;
+            QueueOutput::changed(command_name, &change)?;
+        }
+        _ => {
+            return Err(cli_err!(
+                Protocol,
+                "master returned an unexpected queue response"
+            ));
+        }
+    }
+    if mutating {
+        pending.clear(request_id, identity).await?;
+    }
+    Ok(())
+}
+
+fn parse_queue_item_id(value: &str) -> Result<Id, Error> {
+    value
+        .parse()
+        .map_err(|error| cli_err!(Startup, "queue item id is invalid", error))
+}
+
 fn id_error(error: id_base::IdError) -> Error {
     cli_err!(Entropy, "failed to generate request identifier", error,)
 }
@@ -796,24 +1061,11 @@ async fn receive_frame_until(
 ///
 /// Exists so [`receive_chat_frames_until_terminal`] can be driven by a fake
 /// frame sequence in tests instead of a live [`ClientTransport`].
+#[cfg(test)]
 trait ChatFrameSource {
     fn recv_frame<'a>(
         &'a mut self,
     ) -> Pin<Box<dyn Future<Output = Result<protocol::Frame, Error>> + 'a>>;
-}
-
-struct TransportChatFrameSource<'a> {
-    transport: &'a mut ClientTransport,
-    channel: &'a mut SecureChannel,
-    codec: &'a JsonCodec,
-}
-
-impl ChatFrameSource for TransportChatFrameSource<'_> {
-    fn recv_frame<'a>(
-        &'a mut self,
-    ) -> Pin<Box<dyn Future<Output = Result<protocol::Frame, Error>> + 'a>> {
-        Box::pin(async move { receive_frame(self.transport, self.channel, self.codec).await })
-    }
 }
 
 /// Reads frames for one chat turn, printing+flushing each
@@ -826,6 +1078,7 @@ impl ChatFrameSource for TransportChatFrameSource<'_> {
 ///
 /// Returns the terminal frame and whether any chunk was printed, so the
 /// caller knows whether the content was already rendered incrementally.
+#[cfg(test)]
 async fn receive_chat_frames_until_terminal(
     source: &mut impl ChatFrameSource,
     output: &mut impl Write,
@@ -1073,6 +1326,7 @@ fn correlated_command_event(
     }
 }
 
+#[cfg(test)]
 fn correlated_chat_response(
     frame: protocol::Frame,
     request_id: RequestId,
@@ -1172,34 +1426,6 @@ fn correlated_model_profile_list(
             Err(cli_err!(Protocol, error.message))
         }
         _ => Err(cli_err!(Protocol, "master returned an unexpected response")),
-    }
-}
-
-fn correlated_execution_response(
-    frame: protocol::Frame,
-    request_id: RequestId,
-    session_id: SessionId,
-) -> Result<protocol::ExecutionResponse, Error> {
-    frame
-        .validate()
-        .map_err(|error| cli_err!(Protocol, "master sent an invalid execution response", error,))?;
-    match frame.message {
-        Message::ExecutionResponse(response)
-            if RequestId::from(response.request_id) == request_id
-                && SessionId::from(response.session_id) == session_id =>
-        {
-            Ok(response)
-        }
-        Message::Error {
-            request_id: response_id,
-            error,
-        } if response_id.is_none_or(|value| RequestId::from(value) == request_id) => {
-            Err(cli_err!(Protocol, error.message))
-        }
-        _ => Err(cli_err!(
-            Protocol,
-            "master returned an unexpected execution response"
-        )),
     }
 }
 
@@ -1319,11 +1545,21 @@ where
         std::io::stdout()
             .flush()
             .map_err(|error| cli_err!(Output, "failed to flush chat prompt", error,))?;
-        let Some(line) = lines
-            .next_line()
-            .await
-            .map_err(|error| cli_err!(Output, "failed to read chat input", error,))?
-        else {
+        let line = tokio::select! {
+            line = lines.next_line() => line.map_err(|error| cli_err!(Output, "failed to read chat input", error,))?,
+            frame = receive_frame(ctx.transport, ctx.channel, ctx.codec) => {
+                let frame = frame?;
+                match frame.message {
+                    Message::QueueChanged(change) => {
+                        ctx.client.apply_queue_change(change.clone()).map_err(|error| cli_err!(Protocol, "queue update is invalid", error))?;
+                        println!("\n[queue update: {} is {:?}]", change.item.item_id, change.item.state);
+                        continue;
+                    }
+                    _ => return Err(cli_err!(Protocol, "master sent an unexpected unsolicited response")),
+                }
+            }
+        };
+        let Some(line) = line else {
             break;
         };
         let content = line.trim();
@@ -1620,7 +1856,7 @@ where
         return Ok(());
     };
 
-    let template = protocol::Command::Execute {
+    let template = protocol::Command::EnqueueExecute {
         request_id: Id::nil(),
         session_id: ctx.session_id.into_uuid(),
         workspace: workspace.clone(),
@@ -1633,27 +1869,12 @@ where
         output_limit: CHAT_EXEC_OUTPUT_LIMIT,
     };
     let identity = template.identity();
-    let response = run_pending_command(ctx.pending_store, identity, |request_id| {
+    let accepted = run_pending_command(ctx.pending_store, identity, |request_id| {
         chat_exec_after_acquire(ctx, request_id, workspace, revision, program, arguments)
     })
     .await?;
 
-    let digest = |value: Option<[u8; 32]>| {
-        value.map(|bytes| {
-            bytes
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        })
-    };
-    println!(
-        "[executed: {:?}; stdout={} (truncated: {}); stderr={} (truncated: {})]",
-        response.outcome,
-        digest(response.stdout_artifact).unwrap_or_else(|| "-".to_owned()),
-        response.stdout_truncated,
-        digest(response.stderr_artifact).unwrap_or_else(|| "-".to_owned()),
-        response.stderr_truncated,
-    );
+    println!("[queued: {}]", accepted.item.item_id);
     Ok(())
 }
 
@@ -1664,11 +1885,11 @@ async fn chat_exec_after_acquire<S>(
     revision: String,
     program: String,
     arguments: Vec<String>,
-) -> Result<protocol::ExecutionResponse, Error>
+) -> Result<protocol::QueueAcceptedResponse, Error>
 where
     S: client_core::re_exports::ReplicaStore,
 {
-    let frame = protocol::Frame::new(Message::Command(protocol::Command::Execute {
+    let frame = protocol::Frame::new(Message::Command(protocol::Command::EnqueueExecute {
         request_id: request_id.into_uuid(),
         session_id: ctx.session_id.into_uuid(),
         workspace,
@@ -1681,23 +1902,10 @@ where
         output_limit: CHAT_EXEC_OUTPUT_LIMIT,
     }));
     send_frame(ctx.transport, ctx.channel, ctx.codec, &frame).await?;
-    let response = correlated_execution_response(
+    correlated_queue_accepted(
         receive_frame(ctx.transport, ctx.channel, ctx.codec).await?,
         request_id,
-        ctx.session_id,
-    )?;
-    ctx.client
-        .apply_command_event(
-            request_id,
-            protocol::CommandEventResponse {
-                request_id: response.request_id,
-                session_id: response.session_id,
-                event: response.event.clone(),
-            },
-        )
-        .await
-        .map_err(|error| cli_err!(Protocol, "execution response event is invalid", error,))?;
-    Ok(response)
+    )
 }
 
 /// Runs `acquire → work → clear`, retaining the local pending record when
@@ -1724,19 +1932,19 @@ where
     result
 }
 
-/// Runs one send/receive/apply/resync round trip for a single chat message.
+/// Enqueues one chat message and returns after the master durably accepts it.
 ///
 /// Any failure leaves the pending record intact because transport, response
 /// correlation, local application, and resynchronization failures cannot
 /// prove that the master did not commit the command. The next attempt reuses
 /// the original request identity.
-async fn run_chat_turn<S>(ctx: &mut ChatSession<'_, S>, content: &str) -> Result<String, Error>
+async fn run_chat_turn<S>(ctx: &mut ChatSession<'_, S>, content: &str) -> Result<(), Error>
 where
     S: client_core::re_exports::ReplicaStore,
 {
     let identity = command_identity(
         ctx.client
-            .append_message_command(RequestId::from_uuid(Id::nil()), content),
+            .enqueue_message_command(RequestId::from_uuid(Id::nil()), content),
     )?;
     debug!("acquiring a durable request id for the message");
     run_pending_command(ctx.pending_store, identity, |request_id| {
@@ -1749,67 +1957,25 @@ async fn run_chat_turn_after_acquire<S>(
     ctx: &mut ChatSession<'_, S>,
     request_id: RequestId,
     content: &str,
-) -> Result<String, Error>
+) -> Result<(), Error>
 where
     S: client_core::re_exports::ReplicaStore,
 {
     info!(request_id = %request_id, "sending chat message");
     let command = ctx
         .client
-        .append_message_command(request_id, content.to_owned());
+        .enqueue_message_command(request_id, content.to_owned());
     send_frame(ctx.transport, ctx.channel, ctx.codec, &command).await?;
     info!(
         request_id = %request_id,
-        timeout_secs = IO_TIMEOUT.as_secs(),
-        "waiting for master's reply"
+        "waiting for master's queue acceptance"
     );
-    let started = Instant::now();
-    let mut source = TransportChatFrameSource {
-        transport: ctx.transport,
-        channel: ctx.channel,
-        codec: ctx.codec,
-    };
-    let (terminal_frame, streamed_any) = receive_chat_frames_until_terminal(
-        &mut source,
-        &mut std::io::stdout(),
+    let accepted = correlated_queue_accepted(
+        receive_frame(ctx.transport, ctx.channel, ctx.codec).await?,
         request_id,
-        ctx.session_id,
-    )
-    .await?;
-    info!(
-        request_id = %request_id,
-        elapsed_ms = started.elapsed().as_millis(),
-        "reply received"
-    );
-    let response =
-        handle_chat_response(ctx.client, terminal_frame, request_id, ctx.session_id).await?;
-    // Chunks already rendered the content incrementally as it streamed in;
-    // printing it again here would duplicate it. A turn with zero chunks
-    // (no streaming support, or a durable replay) still prints the content
-    // as a single line, exactly as before streaming existed.
-    if streamed_any {
-        println!();
-    } else {
-        println!("{response}");
-    }
-
-    // The master commits the assistant-response event right after the
-    // user's message event, but only the user event rides back on the
-    // chat response (see `protocol::ChatResponse`). Without this resync
-    // the replica's cursor stays one event behind after every turn, and
-    // the next turn's user event looks like a sequence gap to
-    // `client.apply_received_event`, failing with "master sent an
-    // invalid committed event".
-    let mut resume_exchange = TransportResumeExchange {
-        transport: ctx.transport,
-        channel: ctx.channel,
-        codec: ctx.codec,
-        deadline: operation_deadline(),
-    };
-    debug!("synchronizing local replica after chat response");
-    resume_until_complete(ctx.client, &mut resume_exchange).await?;
-
-    Ok(response)
+    )?;
+    println!("[queued: {}]", accepted.item.item_id);
+    Ok(())
 }
 
 /// Reconnects the chat session's transport and secure channel after a
@@ -1871,6 +2037,13 @@ where
     };
     debug!("synchronizing local replica after reconnect");
     resume_until_complete(ctx.client, &mut resume_exchange).await?;
+    let mut queue_exchange = TransportResumeExchange {
+        transport: ctx.transport,
+        channel: ctx.channel,
+        codec: ctx.codec,
+        deadline: operation_deadline(),
+    };
+    resume_queue_until_complete(ctx.client, &mut queue_exchange).await?;
     println!("[reconnected]");
     Ok(true)
 }
@@ -2279,6 +2452,7 @@ where
     Ok(())
 }
 
+#[cfg(test)]
 async fn handle_chat_response<S>(
     client: &mut Client<S>,
     frame: protocol::Frame,

@@ -17,6 +17,9 @@ use protocol::{Command, CommandEventResponse, Cursor, Frame, Message, SyncRespon
 use replica::{Replica, ReplicaSnapshot, ReplicaStore};
 use sync::{IngestDecision, SyncState};
 
+pub use queue::QueueCache;
+mod queue;
+
 error_base::define_error!(
     Error,
     ErrorKind,
@@ -56,6 +59,7 @@ pub struct Client<S> {
     store: S,
     replica: Replica,
     sync: SyncState,
+    queue: QueueCache,
 }
 
 impl<S: ReplicaStore> Client<S> {
@@ -132,6 +136,7 @@ impl<S: ReplicaStore> Client<S> {
             store,
             replica,
             sync,
+            queue: QueueCache::default(),
         })
     }
 
@@ -142,6 +147,7 @@ impl<S: ReplicaStore> Client<S> {
             store,
             replica: Replica::new(session_id),
             sync: SyncState::new(session_id),
+            queue: QueueCache::default(),
         }
     }
 
@@ -158,6 +164,57 @@ impl<S: ReplicaStore> Client<S> {
     /// Returns the passive protocol cursor.
     pub fn cursor(&self) -> Cursor {
         self.sync.cursor()
+    }
+
+    /// Returns the separately maintained operational queue cache.
+    pub const fn queue(&self) -> &QueueCache {
+        &self.queue
+    }
+
+    /// Builds an idempotent message-enqueue command.
+    pub fn enqueue_message_command(
+        &self,
+        request_id: RequestId,
+        content: impl Into<String>,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::EnqueueMessage {
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
+            content: content.into(),
+        }))
+    }
+
+    /// Builds a queue-change-feed resume request from the local cursor.
+    pub fn resume_queue_frame(&self, request_id: RequestId, page_items: u32) -> Frame {
+        Frame::new(Message::ResumeQueue(protocol::ResumeQueueRequest {
+            request_id: request_id.into(),
+            after: self.queue.cursor(),
+            page_items,
+        }))
+    }
+
+    /// Validates and atomically replaces the local queue snapshot.
+    pub fn apply_queue_snapshot(
+        &mut self,
+        response: protocol::QueueSnapshotResponse,
+    ) -> Result<(), Error> {
+        self.queue.replace_snapshot(&response)
+    }
+
+    /// Validates and applies a committed queue change.
+    pub fn apply_queue_change(
+        &mut self,
+        response: protocol::QueueChangedResponse,
+    ) -> Result<ApplyResult, Error> {
+        self.queue.apply_change(response.sequence, response.item)
+    }
+
+    /// Validates and applies a queue-feed page transactionally.
+    pub fn apply_queue_sync(
+        &mut self,
+        response: protocol::QueueSyncResponse,
+    ) -> Result<usize, Error> {
+        self.queue.apply_sync(&response)
     }
 
     /// Builds a wire resume command for a request.
@@ -402,6 +459,17 @@ fn replica_error(error: replica::Error) -> Error {
     client_core_err!(Replica, "client replica rejected an event", error,)
 }
 
+pub(crate) fn protocol_error(message: &'static str) -> Error {
+    client_core_err!(Protocol, message)
+}
+
+pub(crate) fn protocol_error_with_source(
+    message: &'static str,
+    error: impl std::error::Error + Send + Sync + 'static,
+) -> Error {
+    client_core_err!(Protocol, message, error)
+}
+
 fn validate_command_event_response(
     request_id: RequestId,
     response: &CommandEventResponse,
@@ -606,6 +674,40 @@ mod tests {
         );
         assert_eq!(client.snapshot().event_count(), 0);
         assert_eq!(client.cursor(), Cursor::beginning());
+    }
+
+    fn queue_item(position: u64, revision: u64) -> protocol::WireQueueItemSummary {
+        protocol::WireQueueItemSummary {
+            item_id: id_base::Id::new_v4().unwrap(),
+            session_id: id_base::Id::new_v4().unwrap(),
+            request_id: id_base::Id::new_v4().unwrap(),
+            kind: protocol::WireQueueItemKind::Message,
+            state: protocol::WireQueueItemState::Queued,
+            position,
+            item_revision: revision,
+            queue_revision: revision,
+            created_at: protocol::WireTimestamp {
+                seconds: 1,
+                nanoseconds: 0,
+            },
+            updated_at: protocol::WireTimestamp {
+                seconds: 1,
+                nanoseconds: 0,
+            },
+            terminal_event_sequence: None,
+        }
+    }
+
+    #[test]
+    fn queue_cache_applies_validated_changes_transactionally() {
+        let first = queue_item(2, 2);
+        let second = queue_item(1, 3);
+        let mut cache = QueueCache::default();
+        assert_eq!(cache.apply_change(2, first).unwrap(), ApplyResult::Applied);
+        let before = cache.clone();
+        let error = cache.apply_change(4, second).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Protocol);
+        assert_eq!(cache, before);
     }
 
     #[runtime_base::tokio::test]
