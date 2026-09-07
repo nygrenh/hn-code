@@ -4186,11 +4186,159 @@ where
                     })?;
                 Ok(())
             }
-            session::QueueItemPayload::Execute(_payload) => Err(master_err!(
-                Unavailable,
-                "queued execution worker is not yet configured"
-            )),
+            session::QueueItemPayload::Execute(payload) => {
+                self.execute_queued_execution(claim, payload).await
+            }
         }
+    }
+
+    /// Executes a previously claimed argv payload. The execution-attempt
+    /// reservation is acquired before creating a worktree or process, so an
+    /// expired/recovered direct execution can never be silently launched
+    /// twice.
+    async fn execute_queued_execution(
+        &self,
+        claim: &session::QueueClaim,
+        payload: &session::QueueExecutePayload,
+    ) -> Result<(), Error> {
+        let summary = claim.item().summary();
+        let runtime = self
+            .execution
+            .as_ref()
+            .ok_or_else(|| master_err!(Unavailable, "local execution is not configured"))?;
+        if payload.workspace() != runtime.workspace.as_str() {
+            return Err(master_err!(
+                Protocol,
+                "execution workspace is not available"
+            ));
+        }
+        let request_id = summary.request_id().into_uuid();
+        let session_id = summary.session_id().into_uuid();
+        let identity = Command::EnqueueExecute {
+            request_id,
+            session_id,
+            workspace: payload.workspace().to_owned(),
+            revision: payload.revision().to_owned(),
+            program: payload.program().to_owned(),
+            arguments: payload.arguments().to_vec(),
+            directory: payload.directory().map(ToOwned::to_owned),
+            environment: payload.environment().clone(),
+            timeout_ms: payload.timeout_ms(),
+            output_limit: payload.output_limit(),
+        }
+        .identity();
+        match self
+            .queue
+            .reserve_execution_attempt(summary.session_id(), summary.request_id(), identity)
+            .await
+            .map_err(|error| {
+                master_err!(Service, "master could not reserve queued execution", error)
+            })? {
+            session::ExecutionAttemptReservation::New => {}
+            session::ExecutionAttemptReservation::Existing => {
+                return Err(master_err!(
+                    Lifecycle,
+                    "queued execution outcome is uncertain because a prior attempt may have run"
+                ));
+            }
+        }
+        let mut command = CommandRequest::new(
+            payload.program().to_owned(),
+            payload
+                .arguments()
+                .iter()
+                .cloned()
+                .map(Into::into)
+                .collect(),
+            Duration::from_millis(payload.timeout_ms()),
+            payload.output_limit(),
+        )
+        .map_err(|error| master_err!(Protocol, "queued execution command is invalid", error))?;
+        if let Some(directory) = payload.directory() {
+            command =
+                command.with_directory(RelativeDirectory::new(directory.to_owned()).map_err(
+                    |error| master_err!(Protocol, "queued execution directory is invalid", error),
+                )?);
+        }
+        for (key, value) in payload.environment() {
+            command = command
+                .with_environment(key.clone(), value.clone())
+                .map_err(|error| {
+                    master_err!(Protocol, "queued execution environment is invalid", error)
+                })?;
+        }
+        let branch = BranchName::new(format!("tau/execute/{request_id}"))
+            .map_err(|error| master_err!(Protocol, "queued execution branch is invalid", error))?;
+        let worktree_request = WorktreeRequest::new(
+            runtime.repository.clone(),
+            runtime.worktree_root.join(request_id.to_string()),
+            branch,
+            payload.revision().to_owned(),
+        )
+        .map_err(|error| {
+            master_err!(
+                Protocol,
+                "queued execution worktree request is invalid",
+                error
+            )
+        })?;
+        let control = OperationControl::new(Duration::from_millis(payload.timeout_ms())).map_err(
+            |error| master_err!(Protocol, "queued execution deadline is invalid", error),
+        )?;
+        let cancellation = Cancellation::default();
+        let _active_execution = runtime.install_execution_cancellation(
+            format!("queue-execute/{request_id}"),
+            cancellation.clone(),
+        )?;
+        let worktree = runtime
+            .worktrees
+            .create(worktree_request, control)
+            .await
+            .map_err(|error| {
+                master_err!(Service, "queued execution worktree creation failed", error)
+            })?;
+        let result = with_worktree(runtime, worktree, async |worktree| {
+            let command_result = runtime
+                .executor
+                .execute(worktree.path(), command, cancellation)
+                .await
+                .map_err(|error| master_err!(Service, "queued local execution failed", error))?;
+            let stdout_artifact = store_execution_output(
+                &runtime.blobs,
+                command_result.stdout(),
+                payload.output_limit(),
+            )
+            .await?;
+            let stderr_artifact = store_execution_output(
+                &runtime.blobs,
+                command_result.stderr(),
+                payload.output_limit(),
+            )
+            .await?;
+            execution_event_result(
+                summary.request_id(),
+                identity,
+                &command_result,
+                stdout_artifact,
+                stderr_artifact,
+            )
+        })
+        .await?;
+        self.queue
+            .complete_execution(
+                summary.id(),
+                claim.fence(),
+                summary.session_id(),
+                summary.request_id(),
+                identity,
+                Timestamp::now_utc(),
+                result,
+            )
+            .await
+            .map_err(|error| {
+                master_err!(Service, "master could not complete queued execution", error)
+            })?;
+        Ok(())
     }
 
     /// Accepts a message into the durable queue without waiting for model
@@ -10623,6 +10771,23 @@ base-url = "https://provider.example"
         let peer = test_peer_identity();
 
         let commands = [
+            Command::EnqueueMessage {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                session_id: id_base::Id::new_v4().unwrap(),
+                content: "hi".to_owned(),
+            },
+            Command::EnqueueExecute {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                session_id: id_base::Id::new_v4().unwrap(),
+                workspace: "workspace".to_owned(),
+                revision: "HEAD".to_owned(),
+                program: "true".to_owned(),
+                arguments: Vec::new(),
+                directory: None,
+                environment: BTreeMap::new(),
+                timeout_ms: 1,
+                output_limit: 1,
+            },
             Command::ListQueue {
                 request_id: RequestId::new().unwrap().into_uuid(),
                 after: None,
