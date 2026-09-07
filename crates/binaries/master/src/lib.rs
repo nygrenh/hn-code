@@ -7258,6 +7258,49 @@ base-url = "https://provider.example"
         }
     }
 
+    /// Deterministic provider fixture for queue-worker ordering tests. The
+    /// first completion waits until the test opens the gate; subsequent calls
+    /// share the same gate so no provider work can finish ahead of that
+    /// explicit release.
+    #[derive(Clone)]
+    struct GatedRecordingProvider {
+        calls: Arc<Mutex<Vec<RecordedCall>>>,
+        started: Arc<::tokio::sync::Notify>,
+        released: Arc<AtomicBool>,
+        release: Arc<::tokio::sync::Notify>,
+    }
+
+    impl ModelProvider for GatedRecordingProvider {
+        fn complete<'a>(
+            &'a self,
+            request: ChatRequest,
+        ) -> agent::re_exports::BoxFuture<'a, Result<agent::ChatOutcome, agent::Error>> {
+            self.calls
+                .lock()
+                .expect("gated recording provider lock is not poisoned")
+                .push((
+                    request.request_id(),
+                    request.content().to_owned(),
+                    request
+                        .history()
+                        .iter()
+                        .map(|turn| (turn.role(), turn.content().to_owned()))
+                        .collect(),
+                ));
+            self.started.notify_one();
+            let released = Arc::clone(&self.released);
+            let release = Arc::clone(&self.release);
+            let content = request.content().to_owned();
+            Box::pin(async move {
+                while !released.load(Ordering::SeqCst) {
+                    release.notified().await;
+                }
+                AgentChatResponse::try_new(format!("completed {content}"))
+                    .map(agent::ChatOutcome::Message)
+            })
+        }
+    }
+
     struct DuplicateToolCallProvider;
 
     impl ModelProvider for DuplicateToolCallProvider {
@@ -10861,6 +10904,117 @@ base-url = "https://provider.example"
         assert!(change.request_id.is_none());
         assert_eq!(change.item.state, protocol::WireQueueItemState::Queued);
         assert_eq!(change.sequence, change.item.queue_revision - 1);
+    }
+
+    #[::tokio::test]
+    async fn authenticated_clients_accept_fifo_work_while_the_head_model_call_is_blocked() {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let queue_repository = service.repository();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(::tokio::sync::Notify::new());
+        let released = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(::tokio::sync::Notify::new());
+        let provider = GatedRecordingProvider {
+            calls: Arc::clone(&calls),
+            started: Arc::clone(&started),
+            released: Arc::clone(&released),
+            release: Arc::clone(&release),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider))
+            .unwrap()
+            .with_queue_repository(queue_repository);
+        let first_peer = test_peer_identity();
+        let second_peer = test_peer_identity();
+        let session_id = create_test_session(&endpoint, &first_peer).await;
+        let (shutdown_sender, shutdown_receiver) = ::tokio::sync::watch::channel(false);
+        let worker_endpoint = endpoint.clone();
+        let worker =
+            ::tokio::spawn(
+                async move { worker_endpoint.run_queue_worker(shutdown_receiver).await },
+            );
+
+        let first_request = RequestId::new().unwrap();
+        let first = endpoint
+            .handle_command(
+                Command::AppendMessage {
+                    request_id: first_request.into_uuid(),
+                    session_id,
+                    content: "first".to_owned(),
+                },
+                &first_peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueAccepted(first_accepted) = first.message else {
+            panic!("a queued message must acknowledge immediately");
+        };
+        assert_eq!(
+            first_accepted.item.state,
+            protocol::WireQueueItemState::Queued
+        );
+        ::tokio::time::timeout(FIXTURE_TIMEOUT, started.notified())
+            .await
+            .expect("head queue item should enter the provider within the fixture deadline");
+
+        let second_request = RequestId::new().unwrap();
+        let second = endpoint
+            .handle_command(
+                Command::AppendMessage {
+                    request_id: second_request.into_uuid(),
+                    session_id,
+                    content: "second".to_owned(),
+                },
+                &second_peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueAccepted(second_accepted) = second.message else {
+            panic!("a queued message must acknowledge immediately");
+        };
+        assert_eq!(
+            second_accepted.item.state,
+            protocol::WireQueueItemState::Queued
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            1,
+            "only the FIFO head may execute"
+        );
+
+        released.store(true, Ordering::SeqCst);
+        release.notify_waiters();
+        let mut finished = false;
+        for _ in 0..100 {
+            let page = endpoint.queue.list(None, 10).await.unwrap();
+            if page.items().len() == 2
+                && page
+                    .items()
+                    .iter()
+                    .all(|item| item.state() == session::QueueItemState::Succeeded)
+            {
+                finished = true;
+                break;
+            }
+            ::tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            finished,
+            "both accepted items should complete after releasing the head"
+        );
+        let observed: Vec<_> = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_request_id, content, _history)| content.clone())
+            .collect();
+        assert_eq!(observed, ["first", "second"]);
+
+        shutdown_sender.send(true).unwrap();
+        ::tokio::time::timeout(FIXTURE_TIMEOUT, worker)
+            .await
+            .expect("queue worker should drain within the fixture deadline")
+            .unwrap()
+            .unwrap();
     }
 
     #[::tokio::test]
