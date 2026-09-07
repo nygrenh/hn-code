@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -79,6 +79,7 @@ const HISTORY_WINDOW_EVENTS: usize = 40;
 /// intervals so a missed notification cannot strand durable work.
 const QUEUE_WORKER_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const QUEUE_WORKER_LEASE: Duration = Duration::from_secs(60);
+const QUEUE_SUBSCRIBER_CAPACITY: usize = 32;
 const DEFAULT_FILE_KEY_STORE_PATH: &str = ".tau/keys";
 const KEY_STORE_BACKEND_ENV: &str = "TAU_KEY_STORE_BACKEND";
 const KEY_STORE_PATH_ENV: &str = "TAU_KEY_STORE";
@@ -1544,6 +1545,65 @@ impl std::error::Error for QueueRepositoryError {
 /// store later does not change `MasterEndpoint<R>`'s field type.
 type DynQueueRepository = dyn session::QueueRepository<Error = QueueRepositoryError> + Send + Sync;
 
+/// Endpoint-owned outbound feeds for trusted queue collaborators. Each feed
+/// has bounded buffering, so an unresponsive peer can never hold up durable
+/// queue admission or the worker.
+#[derive(Default)]
+struct QueueSubscriberRegistry {
+    next_id: AtomicU64,
+    subscribers: Mutex<HashMap<u64, ::tokio::sync::mpsc::Sender<Message>>>,
+}
+
+impl QueueSubscriberRegistry {
+    fn subscribe(&self) -> ::tokio::sync::mpsc::Receiver<Message> {
+        let (sender, receiver) = ::tokio::sync::mpsc::channel(QUEUE_SUBSCRIBER_CAPACITY);
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        match self.subscribers.lock() {
+            Ok(mut subscribers) => {
+                subscribers.insert(id, sender);
+            }
+            // A poisoned registry must not affect a committed queue change.
+            // Retain its existing entries and admit this connection.
+            Err(poisoned) => {
+                poisoned.into_inner().insert(id, sender);
+            }
+        }
+        receiver
+    }
+
+    async fn broadcast(&self, message: Message, deadline: Duration) {
+        let subscribers: Vec<_> = match self.subscribers.lock() {
+            Ok(subscribers) => subscribers
+                .iter()
+                .map(|(id, sender)| (*id, sender.clone()))
+                .collect(),
+            Err(poisoned) => poisoned
+                .into_inner()
+                .iter()
+                .map(|(id, sender)| (*id, sender.clone()))
+                .collect(),
+        };
+        let mut failed = Vec::new();
+        for (id, sender) in subscribers {
+            if !matches!(
+                ::tokio::time::timeout(deadline, sender.send(message.clone())).await,
+                Ok(Ok(()))
+            ) {
+                failed.push(id);
+            }
+        }
+        if failed.is_empty() {
+            return;
+        }
+        match self.subscribers.lock() {
+            Ok(mut subscribers) => subscribers.retain(|id, _sender| !failed.contains(id)),
+            Err(poisoned) => poisoned
+                .into_inner()
+                .retain(|id, _sender| !failed.contains(id)),
+        }
+    }
+}
+
 /// The error every [`InertQueueRepository`] operation returns.
 #[derive(Debug)]
 struct QueueRepositoryUnavailable;
@@ -1763,6 +1823,7 @@ pub struct MasterEndpoint<R> {
     queue: QueueService<Arc<DynQueueRepository>, R>,
     queue_enabled: bool,
     queue_notify: Arc<::tokio::sync::Notify>,
+    queue_subscribers: Arc<QueueSubscriberRegistry>,
 }
 
 #[derive(Debug)]
@@ -1879,6 +1940,7 @@ impl<R> Clone for MasterEndpoint<R> {
             queue: self.queue.clone(),
             queue_enabled: self.queue_enabled,
             queue_notify: Arc::clone(&self.queue_notify),
+            queue_subscribers: Arc::clone(&self.queue_subscribers),
         }
     }
 }
@@ -2157,6 +2219,7 @@ impl<R> MasterEndpoint<R> {
             queue,
             queue_enabled: false,
             queue_notify: Arc::new(::tokio::sync::Notify::new()),
+            queue_subscribers: Arc::new(QueueSubscriberRegistry::default()),
         }
     }
 
@@ -2847,13 +2910,37 @@ where
             peer = %peer_fingerprint(channel.peer_identity()),
             "master established a secure channel"
         );
+        let mut queue_subscription = if self.security.is_trusted(channel.peer_identity())? {
+            Some(self.subscribe_queue_changes(channel.peer_identity())?)
+        } else {
+            None
+        };
 
         loop {
-            let bytes = ::tokio::select! {
-                result = connection.recv_until(operation_deadline(self.config.io_timeout())) => result.map_err(|error| {
-                    master_err!(Transport, "master failed to receive a frame", error,)
-                })?,
-                _ = shutdown.changed() => break,
+            let bytes = if let Some(subscription) = queue_subscription.as_mut() {
+                ::tokio::select! {
+                    result = connection.recv_until(operation_deadline(self.config.io_timeout())) => result.map_err(|error| {
+                        master_err!(Transport, "master failed to receive a frame", error,)
+                    })?,
+                    notification = subscription.recv() => match notification {
+                        Some(message) => {
+                            self.send_frame_to(&mut connection, &mut channel, message).await?;
+                            continue;
+                        }
+                        // The registry only drops a sender after a failed
+                        // bounded send. Closing this one peer leaves every
+                        // other collaborator and the worker unaffected.
+                        None => break,
+                    },
+                    _ = shutdown.changed() => break,
+                }
+            } else {
+                ::tokio::select! {
+                    result = connection.recv_until(operation_deadline(self.config.io_timeout())) => result.map_err(|error| {
+                        master_err!(Transport, "master failed to receive a frame", error,)
+                    })?,
+                    _ = shutdown.changed() => break,
+                }
             };
             let Some(bytes) = bytes else {
                 break;
@@ -2959,6 +3046,11 @@ where
             }
             if close_after_response {
                 break;
+            }
+            // A successful pairing changes this live connection into a
+            // trusted collaborator without requiring a reconnect.
+            if queue_subscription.is_none() && self.security.is_trusted(channel.peer_identity())? {
+                queue_subscription = Some(self.subscribe_queue_changes(channel.peer_identity())?);
             }
         }
         debug!(
@@ -3984,6 +4076,10 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not enqueue execution", error)
                     })?;
+                if !accepted.replayed() {
+                    self.broadcast_queue_summary(accepted.item().summary())
+                        .await;
+                }
                 self.queue_notify.notify_one();
                 Ok(queue_accepted_frame(request_id, &accepted))
             }
@@ -4040,6 +4136,7 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not move the queue item", error,)
                     })?;
+                self.broadcast_queue_change(&change).await;
                 Ok(queue_changed_frame(Some(request_id), &change))
             }
             Command::ReplaceQueueItem {
@@ -4066,6 +4163,7 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not replace the queue item", error,)
                     })?;
+                self.broadcast_queue_change(&change).await;
                 Ok(queue_changed_frame(Some(request_id), &change))
             }
             Command::CancelQueueItem {
@@ -4085,6 +4183,7 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not cancel the queue item", error,)
                     })?;
+                self.broadcast_queue_change(&change).await;
                 Ok(queue_changed_frame(Some(request_id), &change))
             }
             Command::ResumeQueue(request) => {
@@ -4092,6 +4191,50 @@ where
                 self.handle_resume_queue(request).await
             }
         }
+    }
+
+    /// Registers one paired peer for unsolicited queue changes.
+    fn subscribe_queue_changes(
+        &self,
+        peer: &PeerIdentity,
+    ) -> Result<::tokio::sync::mpsc::Receiver<Message>, Error> {
+        self.security.require_trusted(peer)?;
+        Ok(self.queue_subscribers.subscribe())
+    }
+
+    /// Queues an unsolicited durable change for every currently connected
+    /// trusted collaborator. Delivery failure is intentionally best-effort:
+    /// `ResumeQueue` is the authoritative recovery path.
+    async fn broadcast_queue_change(&self, change: &session::QueueChange) {
+        self.queue_subscribers
+            .broadcast(
+                Message::QueueChanged(protocol::QueueChangedResponse {
+                    request_id: None,
+                    sequence: change.sequence().value(),
+                    item: to_wire_queue_item_summary(change.item()),
+                }),
+                self.config.io_timeout(),
+            )
+            .await;
+    }
+
+    /// Broadcasts a just-committed summary when an older port returns the
+    /// item but not its feed row. Queue revisions and change sequences are
+    /// advanced together by the sole SQLite queue writer (revision begins at
+    /// one and the feed begins at zero), preserving the wire cursor.
+    async fn broadcast_queue_summary(&self, summary: &session::QueueItemSummary) {
+        let sequence =
+            session::QueueChangeSequence::new(summary.queue_revision().value().saturating_sub(1));
+        self.queue_subscribers
+            .broadcast(
+                Message::QueueChanged(protocol::QueueChangedResponse {
+                    request_id: None,
+                    sequence: sequence.value(),
+                    item: to_wire_queue_item_summary(summary),
+                }),
+                self.config.io_timeout(),
+            )
+            .await;
     }
 
     /// Runs the single durable queue worker until endpoint shutdown.
@@ -4114,6 +4257,9 @@ where
                 master_err!(Service, "master could not recover queue claims", error)
             })?;
         if !recovered.is_empty() {
+            for change in &recovered {
+                self.broadcast_queue_change(change).await;
+            }
             self.queue_notify.notify_one();
         }
         let worker_id = session::QueueWorkerId::new(format!(
@@ -4150,6 +4296,7 @@ where
                 }
                 continue;
             };
+            self.broadcast_queue_summary(claim.item().summary()).await;
             if let Err(error) = self.execute_queue_claim(&claim, &mut shutdown).await {
                 warn!(item = %claim.item().summary().id(), error = %error.message(), "queue worker could not execute claimed item");
                 // A model or process failure can follow an external effect;
@@ -4158,12 +4305,15 @@ where
                     .queue
                     .mark_claim_unknown(claim.item().summary().id(), claim.fence())
                     .await;
-                if let Err(completion_error) = completion {
-                    return Err(master_err!(
-                        Service,
-                        "master could not resolve failed queue claim",
-                        completion_error
-                    ));
+                match completion {
+                    Ok(change) => self.broadcast_queue_change(&change).await,
+                    Err(completion_error) => {
+                        return Err(master_err!(
+                            Service,
+                            "master could not resolve failed queue claim",
+                            completion_error
+                        ));
+                    }
                 }
             }
             self.queue_notify.notify_one();
@@ -4200,11 +4350,13 @@ where
                         master_err!(Unavailable, "selected model profile is not configured")
                     })?
                 };
-                let request =
-                    ChatRequest::try_new(summary.request_id(), Vec::new(), content.clone())
-                        .map_err(|error| {
-                            master_err!(Model, "queued model request is invalid", error)
-                        })?;
+                let history = self
+                    .queued_message_history(summary.session_id(), snapshot.last_sequence())
+                    .await?;
+                let request = ChatRequest::try_new(summary.request_id(), history, content.clone())
+                    .map_err(|error| {
+                        master_err!(Model, "queued model request is invalid", error)
+                    })?;
                 let generation = self.complete_with_tools(
                     provider.as_ref(),
                     summary.request_id(),
@@ -4217,7 +4369,8 @@ where
                         .map_err(|error| master_err!(Model, "queued model completion timed out", error))??,
                     _ = shutdown.changed() => return Err(master_err!(Lifecycle, "queue worker stopped during message generation")),
                 };
-                self.queue
+                let change = self
+                    .queue
                     .complete_message(
                         summary.id(),
                         claim.fence(),
@@ -4230,12 +4383,54 @@ where
                     .map_err(|error| {
                         master_err!(Service, "master could not complete queued message", error)
                     })?;
+                self.broadcast_queue_change(&change).await;
                 Ok(())
             }
             session::QueueItemPayload::Execute(payload) => {
                 self.execute_queued_execution(claim, payload).await
             }
         }
+    }
+
+    /// Loads the bounded conversational prefix for a queued message. The
+    /// command's own persisted user event is the current session tail when a
+    /// FIFO claim begins, so it is excluded: it remains the request content,
+    /// not duplicated as a history turn.
+    async fn queued_message_history(
+        &self,
+        session_id: SessionId,
+        last_sequence: u64,
+    ) -> Result<Vec<ChatTurn>, Error> {
+        let history_start = last_sequence
+            .saturating_sub(HISTORY_WINDOW_EVENTS as u64)
+            .max(1);
+        if history_start >= last_sequence {
+            return Ok(Vec::new());
+        }
+        let page = self
+            .service
+            .event_page(
+                session_id,
+                history_start,
+                (last_sequence - history_start) as usize,
+            )
+            .await
+            .map_err(|error| {
+                master_err!(Service, "master could not load queued chat history", error)
+            })?;
+        Ok(page
+            .events()
+            .iter()
+            .filter_map(|event| match event.payload() {
+                event_log::EventPayload::Message { content } => {
+                    ChatTurn::try_new(ChatRole::User, content.clone()).ok()
+                }
+                event_log::EventPayload::AssistantResponse(response) => {
+                    ChatTurn::try_new(ChatRole::Assistant, response.content()).ok()
+                }
+                _ => None,
+            })
+            .collect())
     }
 
     /// Executes a previously claimed argv payload. The execution-attempt
@@ -4370,7 +4565,8 @@ where
             )
         })
         .await?;
-        self.queue
+        let change = self
+            .queue
             .complete_execution(
                 summary.id(),
                 claim.fence(),
@@ -4384,6 +4580,7 @@ where
             .map_err(|error| {
                 master_err!(Service, "master could not complete queued execution", error)
             })?;
+        self.broadcast_queue_change(&change).await;
         Ok(())
     }
 
@@ -4407,6 +4604,10 @@ where
             )
             .await
             .map_err(|error| master_err!(Service, "master could not enqueue message", error))?;
+        if !accepted.replayed() {
+            self.broadcast_queue_summary(accepted.item().summary())
+                .await;
+        }
         self.queue_notify.notify_one();
         Ok(queue_accepted_frame(request_id, &accepted))
     }
@@ -4979,10 +5180,6 @@ where
 
     /// Encodes, encrypts, and sends one frame on an already-established
     /// connection, outside the main request/response cycle.
-    #[expect(
-        dead_code,
-        reason = "retained while the streaming compatibility path is migrated to queue notifications"
-    )]
     async fn send_frame_to(
         &self,
         connection: &mut ServerConnection,
@@ -10576,6 +10773,94 @@ base-url = "https://provider.example"
             .expect("completed queue item must be listed");
         assert_eq!(item.state(), session::QueueItemState::Succeeded);
         assert!(item.terminal_event_sequence().is_some());
+    }
+
+    #[::tokio::test]
+    async fn queued_message_generation_receives_prior_bounded_history() {
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let queue_repository = service.repository();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let endpoint = MasterEndpoint::new(
+            service,
+            Arc::new(RecordingProvider {
+                calls: Arc::clone(&calls),
+                result: ProviderResult::Success("assistant reply".to_owned()),
+            }),
+        )
+        .unwrap()
+        .with_queue_repository(queue_repository);
+        let peer = test_peer_identity();
+        let session_id = create_test_session(&endpoint, &peer).await;
+
+        for content in ["first request", "second request"] {
+            endpoint
+                .handle_command(
+                    Command::EnqueueMessage {
+                        request_id: RequestId::new().unwrap().into_uuid(),
+                        session_id,
+                        content: content.to_owned(),
+                    },
+                    &peer,
+                )
+                .await
+                .unwrap();
+            let now = Timestamp::now_utc();
+            let claim = endpoint
+                .queue
+                .claim_next(
+                    session::QueueWorkerId::new(format!("history-{content}")).unwrap(),
+                    Timestamp::from_unix_timestamp(now.unix_timestamp() + 60).unwrap(),
+                )
+                .await
+                .unwrap()
+                .expect("queued message must be claimable");
+            let (_shutdown_sender, mut shutdown) = ::tokio::sync::watch::channel(false);
+            endpoint
+                .execute_queue_claim(&claim, &mut shutdown)
+                .await
+                .unwrap();
+        }
+
+        let calls = calls.lock().unwrap();
+        let (_request_id, content, history) = calls.last().unwrap();
+        assert_eq!(content, "second request");
+        assert_eq!(
+            history,
+            &vec![
+                (ChatRole::User, "first request".to_owned()),
+                (ChatRole::Assistant, "assistant reply".to_owned()),
+            ]
+        );
+    }
+
+    #[::tokio::test]
+    async fn queue_changes_are_broadcast_to_connected_subscribers() {
+        let (endpoint, peer) = queue_test_endpoint().await;
+        let session_id = create_test_session(&endpoint, &peer).await;
+        let mut subscriber = endpoint.subscribe_queue_changes(&peer).unwrap();
+
+        endpoint
+            .handle_command(
+                Command::EnqueueMessage {
+                    request_id: RequestId::new().unwrap().into_uuid(),
+                    session_id,
+                    content: "notify collaborators".to_owned(),
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+
+        let notification = ::tokio::time::timeout(Duration::from_secs(1), subscriber.recv())
+            .await
+            .expect("queue notification must be bounded")
+            .expect("registered subscriber must remain connected");
+        let Message::QueueChanged(change) = notification else {
+            panic!("expected unsolicited queue change: {notification:?}");
+        };
+        assert!(change.request_id.is_none());
+        assert_eq!(change.item.state, protocol::WireQueueItemState::Queued);
+        assert_eq!(change.sequence, change.item.queue_revision - 1);
     }
 
     #[::tokio::test]
