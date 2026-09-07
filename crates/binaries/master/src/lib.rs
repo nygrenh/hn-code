@@ -1761,6 +1761,7 @@ pub struct MasterEndpoint<R> {
     /// of 5): not yet dispatched to by `handle_command` and not backed by a
     /// durable repository. See [`inert_queue_service`].
     queue: QueueService<Arc<DynQueueRepository>, R>,
+    queue_enabled: bool,
     queue_notify: Arc<::tokio::sync::Notify>,
 }
 
@@ -1876,6 +1877,7 @@ impl<R> Clone for MasterEndpoint<R> {
             approval_policy: Arc::clone(&self.approval_policy),
             tools: self.tools.clone(),
             queue: self.queue.clone(),
+            queue_enabled: self.queue_enabled,
             queue_notify: Arc::clone(&self.queue_notify),
         }
     }
@@ -2153,6 +2155,7 @@ impl<R> MasterEndpoint<R> {
             approval_policy: Arc::new(agent::AutoApprove),
             tools: HashMap::new(),
             queue,
+            queue_enabled: false,
             queue_notify: Arc::new(::tokio::sync::Notify::new()),
         }
     }
@@ -2196,6 +2199,7 @@ impl<R> MasterEndpoint<R> {
     {
         let repository: Arc<DynQueueRepository> = Arc::new(ErasedQueueRepository(queue_repository));
         self.queue = QueueService::new(repository, self.service.clone());
+        self.queue_enabled = true;
         self
     }
 
@@ -4099,6 +4103,9 @@ where
         &self,
         mut shutdown: ::tokio::sync::watch::Receiver<bool>,
     ) -> Result<(), Error> {
+        if !self.queue_enabled {
+            return Ok(());
+        }
         let recovered = self
             .queue
             .recover_expired_claims(Timestamp::now_utc())
