@@ -3011,6 +3011,35 @@ where
     }
 
     async fn handle_command(&self, command: Command, peer: &PeerIdentity) -> Result<Frame, Error> {
+        // Legacy immediate commands retain their wire spelling, but their
+        // acceptance semantics are now the same durable queue admission as
+        // the explicit enqueue commands.
+        let command = match command {
+            Command::Execute {
+                request_id,
+                session_id,
+                workspace,
+                revision,
+                program,
+                arguments,
+                directory,
+                environment,
+                timeout_ms,
+                output_limit,
+            } => Command::EnqueueExecute {
+                request_id,
+                session_id,
+                workspace,
+                revision,
+                program,
+                arguments,
+                directory,
+                environment,
+                timeout_ms,
+                output_limit,
+            },
+            command => command,
+        };
         match command {
             Command::Pair { request_id, code } => {
                 self.handle_pair(RequestId::from_uuid(request_id), code, peer)
