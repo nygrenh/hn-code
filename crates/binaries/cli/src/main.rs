@@ -1620,8 +1620,8 @@ const CHAT_COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "queue",
-        "list",
-        "inspect the master-wide command queue (use one-shot queue controls to edit)",
+        "list | show <item> | move <item> <queue-rev> <item-rev> <position> | replace <item> <queue-rev> <item-rev> <text> | cancel <item> <queue-rev> <item-rev>",
+        "inspect and edit the master-wide command queue",
     ),
 ];
 
@@ -1666,7 +1666,7 @@ where
                 match frame.message {
                     Message::QueueChanged(change) => {
                         ctx.client.apply_queue_change(change.clone()).map_err(|error| cli_err!(Protocol, "queue update is invalid", error))?;
-                        println!("\n[queue update: {} is {:?}]", change.item.item_id, change.item.state);
+                        print_queue_notification(&change);
                         continue;
                     }
                     _ => return Err(cli_err!(Protocol, "master sent an unexpected unsolicited response")),
@@ -1827,22 +1827,164 @@ async fn chat_queue<S>(ctx: &mut ChatSession<'_, S>, command: &str) -> Result<()
 where
     S: client_core::re_exports::ReplicaStore,
 {
-    if command != "list" {
-        println!("[usage: /queue list]");
-        return Ok(());
+    let mut parts = command.split_whitespace();
+    match parts.next().unwrap_or("list") {
+        "list" => {
+            let mut exchange = TransportResumeExchange {
+                transport: ctx.transport,
+                channel: ctx.channel,
+                codec: ctx.codec,
+                deadline: operation_deadline(),
+            };
+            resume_queue_until_complete(ctx.client, &mut exchange).await?;
+            QueueOutput::snapshot(
+                "chat_queue_list",
+                RequestId::new().map_err(id_error)?,
+                ctx.client.queue(),
+            )
+        }
+        "show" => {
+            let item_id = parts
+                .next()
+                .ok_or_else(|| cli_err!(Protocol, "usage: /queue show <item>"))?;
+            if parts.next().is_some() {
+                return Err(cli_err!(Protocol, "usage: /queue show <item>"));
+            }
+            let request_id = RequestId::new().map_err(id_error)?;
+            let command = protocol::Command::GetQueueItem {
+                request_id: request_id.into(),
+                item_id: parse_queue_item_id(item_id)?,
+            };
+            send_frame(
+                ctx.transport,
+                ctx.channel,
+                ctx.codec,
+                &protocol::Frame::new(Message::Command(command)),
+            )
+            .await?;
+            let response = receive_correlated_queue_frame(
+                ctx.client,
+                ctx.transport,
+                ctx.channel,
+                ctx.codec,
+                request_id,
+            )
+            .await?;
+            let Message::QueueItemDetail(detail) = response.message else {
+                return Err(cli_err!(
+                    Protocol,
+                    "master returned an unexpected queue detail response"
+                ));
+            };
+            QueueOutput::detail("chat_queue_show", request_id, &detail)
+        }
+        "move" => {
+            let item_id = queue_part(&mut parts, "item")?;
+            let queue_revision = queue_number(&mut parts, "queue revision")?;
+            let item_revision = queue_number(&mut parts, "item revision")?;
+            let position = queue_number(&mut parts, "position")?;
+            run_queue_command(
+                ctx.client,
+                ctx.transport,
+                ctx.channel,
+                ctx.codec,
+                ctx.pending_store,
+                "chat_queue_move",
+                QueueCommand::Move {
+                    item_id,
+                    expected_queue_revision: queue_revision,
+                    expected_item_revision: item_revision,
+                    position,
+                    request_id: None,
+                },
+                None,
+            )
+            .await
+        }
+        "replace" => {
+            let item_id = queue_part(&mut parts, "item")?;
+            let queue_revision = queue_number(&mut parts, "queue revision")?;
+            let item_revision = queue_number(&mut parts, "item revision")?;
+            let content = parts.collect::<Vec<_>>().join(" ");
+            if content.is_empty() {
+                return Err(cli_err!(
+                    Protocol,
+                    "usage: /queue replace <item> <queue-rev> <item-rev> <text>"
+                ));
+            }
+            run_queue_command(
+                ctx.client,
+                ctx.transport,
+                ctx.channel,
+                ctx.codec,
+                ctx.pending_store,
+                "chat_queue_replace",
+                QueueCommand::ReplaceMessage {
+                    item_id,
+                    expected_queue_revision: queue_revision,
+                    expected_item_revision: item_revision,
+                    content,
+                    request_id: None,
+                },
+                None,
+            )
+            .await
+        }
+        "cancel" => {
+            let item_id = queue_part(&mut parts, "item")?;
+            let queue_revision = queue_number(&mut parts, "queue revision")?;
+            let item_revision = queue_number(&mut parts, "item revision")?;
+            run_queue_command(
+                ctx.client,
+                ctx.transport,
+                ctx.channel,
+                ctx.codec,
+                ctx.pending_store,
+                "chat_queue_cancel",
+                QueueCommand::Cancel {
+                    item_id,
+                    expected_queue_revision: queue_revision,
+                    expected_item_revision: item_revision,
+                    request_id: None,
+                },
+                None,
+            )
+            .await
+        }
+        _ => Err(cli_err!(
+            Protocol,
+            "usage: /queue list|show|move|replace|cancel"
+        )),
     }
-    let mut exchange = TransportResumeExchange {
-        transport: ctx.transport,
-        channel: ctx.channel,
-        codec: ctx.codec,
-        deadline: operation_deadline(),
-    };
-    resume_queue_until_complete(ctx.client, &mut exchange).await?;
-    QueueOutput::snapshot(
-        "chat_queue_list",
-        RequestId::new().map_err(id_error)?,
-        ctx.client.queue(),
-    )
+}
+
+fn queue_part<'a>(parts: &mut std::str::SplitWhitespace<'a>, _name: &str) -> Result<String, Error> {
+    parts
+        .next()
+        .map(str::to_owned)
+        .ok_or_else(|| cli_err!(Protocol, "queue command is missing {name}"))
+}
+
+fn queue_number(parts: &mut std::str::SplitWhitespace<'_>, name: &str) -> Result<u64, Error> {
+    queue_part(parts, name)?
+        .parse()
+        .map_err(|error| cli_err!(Protocol, "queue {name} is invalid", error))
+}
+
+fn print_queue_notification(change: &protocol::QueueChangedResponse) {
+    println!(
+        "\\n[queue update: {} is {:?}]",
+        change.item.item_id, change.item.state
+    );
+    if matches!(
+        change.item.state,
+        protocol::WireQueueItemState::Failed | protocol::WireQueueItemState::Unknown
+    ) {
+        println!(
+            "[reconcile with /queue show {} and /resume]",
+            change.item.item_id
+        );
+    }
 }
 
 fn chat_status<S>(ctx: &ChatSession<'_, S>, master_url: &str)

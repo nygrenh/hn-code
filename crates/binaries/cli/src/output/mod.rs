@@ -117,6 +117,35 @@ impl<'a> QueueOutput<'a> {
         }
         .write()
     }
+    pub(crate) fn detail(
+        command: &'a str,
+        request_id: RequestId,
+        response: &protocol::QueueItemDetailResponse,
+    ) -> Result<(), Error> {
+        #[derive(Serialize)]
+        struct Detail<'a> {
+            command: &'a str,
+            request_id: String,
+            item: &'a protocol::WireQueueItemSummary,
+            payload: &'a protocol::WireQueueItemPayload,
+        }
+        let output = Detail {
+            command,
+            request_id: request_id.into_uuid().to_string(),
+            item: &response.item,
+            payload: &response.payload,
+        };
+        println!(
+            "{}",
+            serde_json::to_string(&output).map_err(|error| cli_err!(
+                Output,
+                "failed to encode queue detail output",
+                error,
+            ))?
+        );
+        Ok(())
+    }
+
     pub(crate) fn changed(
         command: &'a str,
         response: &protocol::QueueChangedResponse,

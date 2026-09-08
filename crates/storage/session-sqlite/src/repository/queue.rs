@@ -587,9 +587,8 @@ impl SqliteSessionRepository {
         let page = QueueListPage::new_with_cursor(
             items,
             queue_revision,
-            QueueChangeSequence::new(positive_u64(
-                metadata.next_change_sequence,
-                "queue change sequence",
+            QueueChangeSequence::new(u64::try_from(metadata.next_change_sequence).map_err(
+                |error| session_sqlite_err!(InvalidData, "queue change sequence", error),
             )?),
             has_more,
         )
