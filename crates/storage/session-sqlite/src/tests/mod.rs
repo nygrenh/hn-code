@@ -556,7 +556,7 @@ async fn migrations_upgrade_and_are_idempotent() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     let index_count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'session_events_occurred_at'",
@@ -1460,6 +1460,38 @@ async fn independent_repositories_concurrently_replay_one_assistant_response() {
             .events()
             .len(),
         3
+    );
+}
+
+#[tokio::test]
+async fn queue_worker_lease_allows_only_one_live_owner() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let first_id = session::QueueWorkerId::new("worker-a").unwrap();
+    let second_id = session::QueueWorkerId::new("worker-b").unwrap();
+    let now = Timestamp::now_utc();
+    let lease_until = Timestamp::from_unix_timestamp(now.unix_timestamp() + 300).unwrap();
+
+    let first = repository
+        .acquire_queue_worker(first_id.clone(), lease_until)
+        .await
+        .unwrap()
+        .expect("first worker owns the slot");
+    assert!(
+        repository
+            .acquire_queue_worker(second_id.clone(), lease_until)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    repository.release_queue_worker(first).await.unwrap();
+    assert!(
+        repository
+            .acquire_queue_worker(second_id, lease_until)
+            .await
+            .unwrap()
+            .is_some()
     );
 }
 

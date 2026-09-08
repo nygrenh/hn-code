@@ -323,6 +323,41 @@ impl QueueWorkerId {
     }
 }
 
+/// A durable lease proving ownership of the queue worker slot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QueueWorkerLease {
+    worker_id: QueueWorkerId,
+    fence: QueueLeaseFence,
+    lease_until: Timestamp,
+}
+
+impl QueueWorkerLease {
+    /// Creates a lease from persisted, validated values.
+    pub const fn new(
+        worker_id: QueueWorkerId,
+        fence: QueueLeaseFence,
+        lease_until: Timestamp,
+    ) -> Self {
+        Self {
+            worker_id,
+            fence,
+            lease_until,
+        }
+    }
+
+    pub fn worker_id(&self) -> &QueueWorkerId {
+        &self.worker_id
+    }
+
+    pub const fn fence(&self) -> QueueLeaseFence {
+        self.fence
+    }
+
+    pub const fn lease_until(&self) -> Timestamp {
+        self.lease_until
+    }
+}
+
 /// The kind of work a queue item performs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueItemKind {
@@ -1258,6 +1293,20 @@ pub trait QueueRepository: Send + Sync {
         operation: QueueEditOperation,
     ) -> BoxFuture<'a, Result<QueueChange, Self::Error>>;
 
+    /// Acquires or renews the singleton durable worker lease. `None` means
+    /// another live worker owns the slot; no queue item may be claimed then.
+    fn acquire_worker<'a>(
+        &'a self,
+        worker_id: QueueWorkerId,
+        lease_until: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<QueueWorkerLease>, Self::Error>>;
+
+    /// Releases the worker lease if its fence still matches.
+    fn release_worker<'a>(
+        &'a self,
+        lease: QueueWorkerLease,
+    ) -> BoxFuture<'a, Result<(), Self::Error>>;
+
     /// Atomically claims exactly one queued head item for the single active
     /// worker.
     ///
@@ -1435,6 +1484,21 @@ where
             expected_item_revision,
             operation,
         )
+    }
+
+    fn acquire_worker<'a>(
+        &'a self,
+        worker_id: QueueWorkerId,
+        lease_until: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<QueueWorkerLease>, Self::Error>> {
+        (**self).acquire_worker(worker_id, lease_until)
+    }
+
+    fn release_worker<'a>(
+        &'a self,
+        lease: QueueWorkerLease,
+    ) -> BoxFuture<'a, Result<(), Self::Error>> {
+        (**self).release_worker(lease)
     }
 
     fn claim_next<'a>(

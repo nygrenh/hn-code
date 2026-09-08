@@ -390,6 +390,26 @@ where
             .map_err(repository_error)
     }
 
+    /// Acquires the durable singleton worker lease for this database.
+    pub async fn acquire_worker(
+        &self,
+        worker_id: QueueWorkerId,
+        lease_until: Timestamp,
+    ) -> Result<Option<session::QueueWorkerLease>, Error> {
+        self.queue
+            .acquire_worker(worker_id, lease_until)
+            .await
+            .map_err(repository_error)
+    }
+
+    /// Releases a durable worker lease fenced against stale owners.
+    pub async fn release_worker(&self, lease: session::QueueWorkerLease) -> Result<(), Error> {
+        self.queue
+            .release_worker(lease)
+            .await
+            .map_err(repository_error)
+    }
+
     /// Claims the queue head for the single active worker.
     ///
     /// A thin pass-through to [`QueueRepository::claim_next`]. Callers must

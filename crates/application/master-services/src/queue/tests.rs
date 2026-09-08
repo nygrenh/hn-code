@@ -8,7 +8,7 @@ use session::{
     QueueClaim, QueueCompletionOutcome, QueueEditOperation, QueueEnqueueRequest,
     QueueEnqueueResult, QueueItemDetail, QueueItemId, QueueItemKind, QueueItemPayload,
     QueueItemState, QueueItemSummary, QueueLeaseFence, QueueListPage, QueuePosition,
-    QueueRepository, QueueRevision, QueueWorkerId, SessionId,
+    QueueRepository, QueueRevision, QueueWorkerId, QueueWorkerLease, SessionId,
 };
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -104,6 +104,27 @@ fn to_detail(
 
 impl QueueRepository for MemoryQueueRepository {
     type Error = std::io::Error;
+
+    fn acquire_worker<'a>(
+        &'a self,
+        worker_id: QueueWorkerId,
+        lease_until: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<QueueWorkerLease>, Self::Error>> {
+        Box::pin(async move {
+            Ok(Some(QueueWorkerLease::new(
+                worker_id,
+                QueueLeaseFence::new(1).map_err(queue_domain_error)?,
+                lease_until,
+            )))
+        })
+    }
+
+    fn release_worker<'a>(
+        &'a self,
+        _lease: QueueWorkerLease,
+    ) -> BoxFuture<'a, Result<(), Self::Error>> {
+        Box::pin(async { Ok(()) })
+    }
 
     fn enqueue_or_load<'a>(
         &'a self,

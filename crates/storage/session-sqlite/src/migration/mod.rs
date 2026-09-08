@@ -96,6 +96,13 @@ pub(crate) fn migrator() -> sqlx::migrate::Migrator {
                 )),
                 false,
             ),
+            sqlx::migrate::Migration::new(
+                12,
+                Cow::Borrowed("queue_worker_lease"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!("../../migrations/0012_queue_worker_lease.sql")),
+                false,
+            ),
         ]),
         ..sqlx::migrate::Migrator::DEFAULT
     }

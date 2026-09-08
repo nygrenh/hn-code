@@ -78,7 +78,7 @@ const HISTORY_WINDOW_EVENTS: usize = 40;
 /// A worker wakes promptly after acceptance while still polling finite
 /// intervals so a missed notification cannot strand durable work.
 const QUEUE_WORKER_POLL_INTERVAL: Duration = Duration::from_millis(250);
-const QUEUE_WORKER_LEASE: Duration = Duration::from_secs(60);
+const QUEUE_WORKER_LEASE: Duration = Duration::from_secs(10 * 60);
 const QUEUE_SUBSCRIBER_CAPACITY: usize = 32;
 const DEFAULT_FILE_KEY_STORE_PATH: &str = ".tau/keys";
 const KEY_STORE_BACKEND_ENV: &str = "TAU_KEY_STORE_BACKEND";
@@ -1653,6 +1653,21 @@ impl session::QueueRepository for InertQueueRepository {
         Box::pin(async { Err(QueueRepositoryError(Box::new(QueueRepositoryUnavailable))) })
     }
 
+    fn acquire_worker<'a>(
+        &'a self,
+        _worker_id: session::QueueWorkerId,
+        _lease_until: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<session::QueueWorkerLease>, Self::Error>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn release_worker<'a>(
+        &'a self,
+        _lease: session::QueueWorkerLease,
+    ) -> BoxFuture<'a, Result<(), Self::Error>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn claim_next<'a>(
         &'a self,
         _worker_id: session::QueueWorkerId,
@@ -1748,6 +1763,31 @@ where
                     expected_item_revision,
                     operation,
                 )
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
+    fn acquire_worker<'a>(
+        &'a self,
+        worker_id: session::QueueWorkerId,
+        lease_until: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<session::QueueWorkerLease>, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .acquire_worker(worker_id, lease_until)
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
+    fn release_worker<'a>(
+        &'a self,
+        lease: session::QueueWorkerLease,
+    ) -> BoxFuture<'a, Result<(), Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .release_worker(lease)
                 .await
                 .map_err(|error| QueueRepositoryError(Box::new(error)))
         })
@@ -4357,19 +4397,6 @@ where
         if !self.queue_enabled {
             return Ok(());
         }
-        let recovered = self
-            .queue
-            .recover_expired_claims(Timestamp::now_utc())
-            .await
-            .map_err(|error| {
-                master_err!(Service, "master could not recover queue claims", error)
-            })?;
-        if !recovered.is_empty() {
-            for change in &recovered {
-                self.broadcast_queue_change(change).await;
-            }
-            self.queue_notify.notify_one();
-        }
         let worker_id = session::QueueWorkerId::new(format!(
             "master-{}",
             id_base::Id::new_v4().map_err(|error| master_err!(
@@ -4379,70 +4406,120 @@ where
             ))?
         ))
         .map_err(|error| master_err!(Lifecycle, "queue worker id is invalid", error))?;
-        loop {
-            if *shutdown.borrow() {
-                return Ok(());
-            }
-            let now = Timestamp::now_utc();
-            // Recovery must be revisited after startup as leases can expire
-            // while the worker is idle (including when a prior master was
-            // still shutting down). A one-shot startup pass can otherwise
-            // strand the queue until a second restart.
-            let recovered = self
-                .queue
-                .recover_expired_claims(now)
-                .await
-                .map_err(|error| {
-                    master_err!(Service, "master could not recover queue claims", error)
-                })?;
-            if !recovered.is_empty() {
-                for change in &recovered {
-                    self.broadcast_queue_change(change).await;
+        let worker_lease_until = Timestamp::from_unix_timestamp(
+            Timestamp::now_utc()
+                .unix_timestamp()
+                .saturating_add(QUEUE_WORKER_LEASE.as_secs() as i64),
+        )
+        .map_err(|error| master_err!(Lifecycle, "queue worker lease is invalid", error))?;
+        let Some(worker_lease) = self
+            .queue
+            .acquire_worker(worker_id.clone(), worker_lease_until)
+            .await
+            .map_err(|error| {
+                master_err!(Service, "master could not acquire queue worker", error)
+            })?
+        else {
+            return Err(master_err!(
+                Lifecycle,
+                "another master owns the queue worker"
+            ));
+        };
+        let result = async {
+            loop {
+                if *shutdown.borrow() {
+                    return Ok(());
+                }
+                // Renewing on every polling turn keeps ownership fresh while the
+                // worker is idle. The lease is intentionally longer than the
+                // maximum configured operation, so an active claim cannot outlive
+                // its owner between polling turns.
+                let renewal_until = Timestamp::from_unix_timestamp(
+                    Timestamp::now_utc()
+                        .unix_timestamp()
+                        .saturating_add(QUEUE_WORKER_LEASE.as_secs() as i64),
+                )
+                .map_err(|error| master_err!(Lifecycle, "queue worker lease is invalid", error))?;
+                if self
+                    .queue
+                    .acquire_worker(worker_id.clone(), renewal_until)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not renew queue worker", error)
+                    })?
+                    .is_none()
+                {
+                    return Err(master_err!(Lifecycle, "queue worker lease was lost"));
+                }
+                let now = Timestamp::now_utc();
+                // Recovery must be revisited after startup as leases can expire
+                // while the worker is idle (including when a prior master was
+                // still shutting down). A one-shot startup pass can otherwise
+                // strand the queue until a second restart.
+                let recovered = self
+                    .queue
+                    .recover_expired_claims(now)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not recover queue claims", error)
+                    })?;
+                if !recovered.is_empty() {
+                    for change in &recovered {
+                        self.broadcast_queue_change(change).await;
+                    }
+                    self.queue_notify.notify_one();
+                }
+                let lease_until = Timestamp::from_unix_timestamp(
+                    now.unix_timestamp()
+                        .saturating_add(QUEUE_WORKER_LEASE.as_secs() as i64),
+                )
+                .map_err(|error| master_err!(Lifecycle, "queue worker lease is invalid", error))?;
+                let claim = self
+                    .queue
+                    .claim_next(worker_id.clone(), lease_until)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not claim queue work", error)
+                    })?;
+                let Some(claim) = claim else {
+                    ::tokio::select! {
+                        _ = self.queue_notify.notified() => {},
+                        _ = ::tokio::time::sleep(QUEUE_WORKER_POLL_INTERVAL) => {},
+                        _ = shutdown.changed() => return Ok(()),
+                    }
+                    continue;
+                };
+                self.broadcast_queue_summary(claim.item().summary()).await;
+                if let Err(error) = self.execute_queue_claim(&claim, &mut shutdown).await {
+                    warn!(item = %claim.item().summary().id(), error = %error.message(), "queue worker could not execute claimed item");
+                    // A model or process failure can follow an external effect;
+                    // prefer the conservative terminal state over an automatic rerun.
+                    let completion = self
+                        .queue
+                        .mark_claim_unknown(claim.item().summary().id(), claim.fence())
+                        .await;
+                    match completion {
+                        Ok(change) => self.broadcast_queue_change(&change).await,
+                        Err(completion_error) => {
+                            return Err(master_err!(
+                                Service,
+                                "master could not resolve failed queue claim",
+                                completion_error
+                            ));
+                        }
+                    }
                 }
                 self.queue_notify.notify_one();
             }
-            let lease_until = Timestamp::from_unix_timestamp(
-                now.unix_timestamp()
-                    .saturating_add(QUEUE_WORKER_LEASE.as_secs() as i64),
-            )
-            .map_err(|error| master_err!(Lifecycle, "queue worker lease is invalid", error))?;
-            let claim = self
-                .queue
-                .claim_next(worker_id.clone(), lease_until)
-                .await
-                .map_err(|error| {
-                    master_err!(Service, "master could not claim queue work", error)
-                })?;
-            let Some(claim) = claim else {
-                ::tokio::select! {
-                    _ = self.queue_notify.notified() => {},
-                    _ = ::tokio::time::sleep(QUEUE_WORKER_POLL_INTERVAL) => {},
-                    _ = shutdown.changed() => return Ok(()),
-                }
-                continue;
-            };
-            self.broadcast_queue_summary(claim.item().summary()).await;
-            if let Err(error) = self.execute_queue_claim(&claim, &mut shutdown).await {
-                warn!(item = %claim.item().summary().id(), error = %error.message(), "queue worker could not execute claimed item");
-                // A model or process failure can follow an external effect;
-                // prefer the conservative terminal state over an automatic rerun.
-                let completion = self
-                    .queue
-                    .mark_claim_unknown(claim.item().summary().id(), claim.fence())
-                    .await;
-                match completion {
-                    Ok(change) => self.broadcast_queue_change(&change).await,
-                    Err(completion_error) => {
-                        return Err(master_err!(
-                            Service,
-                            "master could not resolve failed queue claim",
-                            completion_error
-                        ));
-                    }
-                }
-            }
-            self.queue_notify.notify_one();
-        }
+        };
+        let result = result.await;
+        self.queue
+            .release_worker(worker_lease)
+            .await
+            .map_err(|error| {
+                master_err!(Service, "master could not release queue worker", error)
+            })?;
+        result
     }
 
     async fn execute_queue_claim(

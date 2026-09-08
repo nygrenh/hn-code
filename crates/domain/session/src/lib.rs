@@ -33,7 +33,7 @@ pub use queue::{
     QueueEditOperation, QueueEnqueueRequest, QueueEnqueueResult, QueueExecutePayload,
     QueueItemDetail, QueueItemId, QueueItemKind, QueueItemPayload, QueueItemState,
     QueueItemSummary, QueueLeaseFence, QueueListPage, QueuePosition, QueueRepository,
-    QueueRevision, QueueWorkerId,
+    QueueRevision, QueueWorkerId, QueueWorkerLease,
 };
 pub use repository::{
     MAX_SESSION_EVENT_PAGE_EVENTS, MAX_SESSION_LIST_PAGE_SESSIONS, SessionEventPage,

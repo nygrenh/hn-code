@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE queue_worker_lease\n             SET worker_id = ?, lease_fence = lease_fence + 1,\n                 lease_until_seconds = ?, lease_until_nanos = ?\n             WHERE singleton = 1\n               AND (worker_id IS NULL OR (lease_until_seconds, lease_until_nanos) <= (?, ?)\n                    OR worker_id = ?)\n             RETURNING lease_fence",
+  "describe": {
+    "columns": [
+      {
+        "name": "lease_fence",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [false]
+  },
+  "hash": "7d842b9badfb87c57923552ccead2160dcfda9dfa551f7cd83183a2d4e9ecb42"
+}

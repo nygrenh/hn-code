@@ -296,6 +296,79 @@ fn payload_columns(payload: &QueueItemPayload) -> Result<PayloadColumns, Error> 
 }
 
 impl SqliteSessionRepository {
+    /// Acquires the database-wide worker lease, fencing every successor.
+    pub async fn acquire_queue_worker(
+        &self,
+        worker_id: QueueWorkerId,
+        lease_until: Timestamp,
+    ) -> Result<Option<session::QueueWorkerLease>, Error> {
+        let mut tx = begin_immediate_write(&self.pool).await?;
+        let now = Timestamp::now_utc();
+        let worker_id_text = worker_id.as_str().to_owned();
+        let lease_until_seconds = lease_until.unix_timestamp();
+        let lease_until_nanos = i64::from(lease_until.nanosecond());
+        let now_seconds = now.unix_timestamp();
+        let now_nanos = i64::from(now.nanosecond());
+        let worker_id_match = worker_id_text.clone();
+        let row = sqlx::query!(
+            "UPDATE queue_worker_lease
+             SET worker_id = ?, lease_fence = lease_fence + 1,
+                 lease_until_seconds = ?, lease_until_nanos = ?
+             WHERE singleton = 1
+               AND (worker_id IS NULL OR (lease_until_seconds, lease_until_nanos) <= (?, ?)
+                    OR worker_id = ?)
+             RETURNING lease_fence",
+            worker_id_text,
+            lease_until_seconds,
+            lease_until_nanos,
+            now_seconds,
+            now_nanos,
+            worker_id_match,
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let Some(row) = row else {
+            tx.rollback().await.map_err(database_error)?;
+            return Ok(None);
+        };
+        tx.commit().await.map_err(database_error)?;
+        let fence = QueueLeaseFence::new(positive_u64(row.lease_fence, "worker lease fence")?)
+            .map_err(session_queue_error)?;
+        Ok(Some(session::QueueWorkerLease::new(
+            worker_id,
+            fence,
+            lease_until,
+        )))
+    }
+
+    /// Releases the database-wide worker lease only when fenced by its owner.
+    pub async fn release_queue_worker(
+        &self,
+        lease: session::QueueWorkerLease,
+    ) -> Result<(), Error> {
+        let mut tx = begin_immediate_write(&self.pool).await?;
+        let worker_id_text = lease.worker_id().as_str().to_owned();
+        let fence = i64::try_from(lease.fence().value()).map_err(|error| {
+            session_sqlite_err!(
+                InvalidData,
+                "worker lease fence exceeds SQLite range",
+                error
+            )
+        })?;
+        sqlx::query!(
+            "UPDATE queue_worker_lease SET worker_id = NULL,
+                    lease_until_seconds = NULL, lease_until_nanos = NULL
+             WHERE singleton = 1 AND worker_id = ? AND lease_fence = ?",
+            worker_id_text,
+            fence,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)
+    }
+
     /// Atomically enqueues a new queue item, or idempotently returns a prior
     /// commit for the same request identifier.
     ///
@@ -1009,6 +1082,21 @@ impl QueueRepository for SqliteSessionRepository {
             expected_item_revision,
             operation,
         ))
+    }
+
+    fn acquire_worker<'a>(
+        &'a self,
+        worker_id: QueueWorkerId,
+        lease_until: Timestamp,
+    ) -> BoxFuture<'a, Result<Option<session::QueueWorkerLease>, Self::Error>> {
+        Box::pin(self.acquire_queue_worker(worker_id, lease_until))
+    }
+
+    fn release_worker<'a>(
+        &'a self,
+        lease: session::QueueWorkerLease,
+    ) -> BoxFuture<'a, Result<(), Self::Error>> {
+        Box::pin(self.release_queue_worker(lease))
     }
 
     fn claim_next<'a>(
