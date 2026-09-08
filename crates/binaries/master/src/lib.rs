@@ -4369,6 +4369,24 @@ where
         let summary = claim.item().summary();
         match claim.item().payload() {
             session::QueueItemPayload::Message { content } => {
+                let command_identity = Command::EnqueueMessage {
+                    request_id: summary.request_id().into_uuid(),
+                    session_id: summary.session_id().into_uuid(),
+                    content: content.clone(),
+                }
+                .identity();
+                self.queue
+                    .append_queued_message(
+                        summary.session_id(),
+                        summary.request_id(),
+                        command_identity,
+                        Timestamp::now_utc(),
+                        content.clone(),
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not append queued message", error)
+                    })?;
                 let snapshot =
                     self.service
                         .session(summary.session_id())

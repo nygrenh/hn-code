@@ -75,19 +75,11 @@ where
 {
     /// Validates and idempotently enqueues a message command.
     ///
-    /// Records the user's message as a durable session event (via
-    /// [`MasterService::append_message_command`]) so it appears in session
-    /// history immediately, ahead of the eventual assistant response; this
-    /// append is a local, idempotent write and does not wait on a model
-    /// call, preserving the queue's fast-acceptance guarantee. It then
-    /// builds a [`QueueItemPayload::message`] and a fresh [`QueueItemId`],
-    /// and delegates to [`QueueRepository::enqueue_or_load`]. Reusing
-    /// `request_id` with the same `command_identity` replays both the
-    /// message event and the original queue item without inserting either
-    /// again; reusing it with a different identity is a conflict.
-    ///
-    /// [`Self::complete_message`] later appends only the assistant response,
-    /// correlated to this same message event by `request_id`.
+    /// Builds a [`QueueItemPayload::message`] and a fresh [`QueueItemId`],
+    /// and delegates to [`QueueRepository::enqueue_or_load`]. Admission is
+    /// effect-free: the user event is appended only after the worker claims
+    /// the item. Reusing `request_id` with the same `command_identity`
+    /// replays the original queue item without inserting another one.
     ///
     /// # Errors
     ///
@@ -116,16 +108,8 @@ where
         occurred_at: Timestamp,
         content: impl Into<String>,
     ) -> Result<QueueEnqueueResult, Error> {
+        let _ = occurred_at;
         let content = content.into();
-        self.sessions
-            .append_message_command(
-                session_id,
-                request_id,
-                command_identity,
-                occurred_at,
-                content.clone(),
-            )
-            .await?;
         let payload = QueueItemPayload::message(content).map_err(invalid_request)?;
         self.enqueue(session_id, request_id, command_identity, payload)
             .await
@@ -425,6 +409,27 @@ where
         self.sessions
             .reserve_execution_attempt(session_id, request_id, command_identity)
             .await
+    }
+
+    /// Appends a claimed message's user event exactly once before generation.
+    pub async fn append_queued_message(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+        occurred_at: Timestamp,
+        content: impl Into<String>,
+    ) -> Result<(), Error> {
+        self.sessions
+            .append_message_command(
+                session_id,
+                request_id,
+                command_identity,
+                occurred_at,
+                content,
+            )
+            .await
+            .map(|_| ())
     }
 
     /// Records a successful message outcome: appends the durable assistant

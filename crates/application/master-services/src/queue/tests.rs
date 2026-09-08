@@ -555,6 +555,16 @@ async fn claim_and_complete_produces_a_session_event() {
         .unwrap()
         .unwrap();
     assert_eq!(claim.item().summary().request_id(), request_id);
+    service
+        .append_queued_message(
+            session_id,
+            request_id,
+            CommandIdentity::from_bytes([3; 32]),
+            Timestamp::from_unix_timestamp(2).unwrap(),
+            "hello",
+        )
+        .await
+        .unwrap();
 
     let change = service
         .complete_message(
