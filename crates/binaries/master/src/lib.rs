@@ -1571,7 +1571,7 @@ impl QueueSubscriberRegistry {
         receiver
     }
 
-    async fn broadcast(&self, message: Message, deadline: Duration) {
+    async fn broadcast(&self, message: Message) {
         let subscribers: Vec<_> = match self.subscribers.lock() {
             Ok(subscribers) => subscribers
                 .iter()
@@ -1585,10 +1585,10 @@ impl QueueSubscriberRegistry {
         };
         let mut failed = Vec::new();
         for (id, sender) in subscribers {
-            if !matches!(
-                ::tokio::time::timeout(deadline, sender.send(message.clone())).await,
-                Ok(Ok(()))
-            ) {
+            // Notifications are best-effort replicas of the durable queue
+            // change feed. Never wait for a subscriber here: a full buffer is
+            // handled by ResumeQueue reconciliation on the next request.
+            if sender.try_send(message.clone()).is_err() {
                 failed.push(id);
             }
         }
@@ -4207,14 +4207,11 @@ where
     /// `ResumeQueue` is the authoritative recovery path.
     async fn broadcast_queue_change(&self, change: &session::QueueChange) {
         self.queue_subscribers
-            .broadcast(
-                Message::QueueChanged(protocol::QueueChangedResponse {
-                    request_id: None,
-                    sequence: change.sequence().value(),
-                    item: to_wire_queue_item_summary(change.item()),
-                }),
-                self.config.io_timeout(),
-            )
+            .broadcast(Message::QueueChanged(protocol::QueueChangedResponse {
+                request_id: None,
+                sequence: change.sequence().value(),
+                item: to_wire_queue_item_summary(change.item()),
+            }))
             .await;
     }
 
@@ -4226,14 +4223,11 @@ where
         let sequence =
             session::QueueChangeSequence::new(summary.queue_revision().value().saturating_sub(1));
         self.queue_subscribers
-            .broadcast(
-                Message::QueueChanged(protocol::QueueChangedResponse {
-                    request_id: None,
-                    sequence: sequence.value(),
-                    item: to_wire_queue_item_summary(summary),
-                }),
-                self.config.io_timeout(),
-            )
+            .broadcast(Message::QueueChanged(protocol::QueueChangedResponse {
+                request_id: None,
+                sequence: sequence.value(),
+                item: to_wire_queue_item_summary(summary),
+            }))
             .await;
     }
 
@@ -4276,6 +4270,23 @@ where
                 return Ok(());
             }
             let now = Timestamp::now_utc();
+            // Recovery must be revisited after startup as leases can expire
+            // while the worker is idle (including when a prior master was
+            // still shutting down). A one-shot startup pass can otherwise
+            // strand the queue until a second restart.
+            let recovered = self
+                .queue
+                .recover_expired_claims(now)
+                .await
+                .map_err(|error| {
+                    master_err!(Service, "master could not recover queue claims", error)
+                })?;
+            if !recovered.is_empty() {
+                for change in &recovered {
+                    self.broadcast_queue_change(change).await;
+                }
+                self.queue_notify.notify_one();
+            }
             let lease_until = Timestamp::from_unix_timestamp(
                 now.unix_timestamp()
                     .saturating_add(QUEUE_WORKER_LEASE.as_secs() as i64),
@@ -6468,6 +6479,29 @@ mod tests {
     use transport_client::{ClientTransport, ErrorKind as TransportErrorKind};
 
     const FIXTURE_TIMEOUT: Duration = Duration::from_secs(5);
+
+    #[::tokio::test]
+    async fn queue_notifications_evict_full_subscribers_without_waiting() {
+        let registry = QueueSubscriberRegistry::default();
+        let mut receiver = registry.subscribe();
+        let message = Message::QueueSync(protocol::QueueSyncResponse {
+            request_id: id_base::Id::new_v4().expect("test request id should be generated"),
+            changes: Vec::new(),
+            cursor: 1,
+            has_more: false,
+            snapshot_required: false,
+        });
+
+        for _ in 0..QUEUE_SUBSCRIBER_CAPACITY {
+            registry.broadcast(message.clone()).await;
+        }
+        let started = std::time::Instant::now();
+        registry.broadcast(message).await;
+
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(receiver.recv().await.is_some());
+        assert!(registry.subscribers.lock().unwrap().is_empty());
+    }
     static MODEL_CONFIG_FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
     static CURRENT_DIRECTORY_LOCK: Mutex<()> = Mutex::new(());
     static MODEL_PROFILE_MUTATION_TEST_LOCK: Mutex<()> = Mutex::new(());
