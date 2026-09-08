@@ -1814,6 +1814,9 @@ pub struct MasterEndpoint<R> {
     security: Arc<SecurityState>,
     config: MasterConfig,
     model_profile_configuration: Arc<::tokio::sync::Mutex<()>>,
+    /// Serializes the legacy non-queue append path so concurrent retries
+    /// cannot both observe a missing assistant response and invoke the model.
+    legacy_message_generation: Arc<::tokio::sync::Mutex<()>>,
     execution: Option<Arc<ExecutionRuntime>>,
     approval_policy: Arc<dyn agent::ApprovalPolicy>,
     tools: HashMap<String, Arc<dyn agent::Tool>>,
@@ -1934,6 +1937,7 @@ impl<R> Clone for MasterEndpoint<R> {
             security: Arc::clone(&self.security),
             config: self.config,
             model_profile_configuration: Arc::clone(&self.model_profile_configuration),
+            legacy_message_generation: Arc::clone(&self.legacy_message_generation),
             execution: self.execution.clone(),
             approval_policy: Arc::clone(&self.approval_policy),
             tools: self.tools.clone(),
@@ -2213,6 +2217,7 @@ impl<R> MasterEndpoint<R> {
             security: Arc::new(security),
             config: MasterConfig::default(),
             model_profile_configuration: Arc::new(::tokio::sync::Mutex::new(())),
+            legacy_message_generation: Arc::new(::tokio::sync::Mutex::new(())),
             execution: None,
             approval_policy: Arc::new(agent::AutoApprove),
             tools: HashMap::new(),
@@ -2538,10 +2543,6 @@ impl Drop for HandlerTaskOwner {
 /// [`Message::ChatResponseChunk`] frames as they arrive) or without one
 /// (always falls back to non-streaming completion; used when a command
 /// arrives without an in-flight connection, e.g. direct in-process calls).
-#[expect(
-    dead_code,
-    reason = "retained while the streaming compatibility path is migrated to queue notifications"
-)]
 enum AppendMessageMode<'a> {
     NonStreaming,
     Streaming {
@@ -2550,10 +2551,6 @@ enum AppendMessageMode<'a> {
     },
 }
 
-#[expect(
-    dead_code,
-    reason = "retained while the streaming compatibility path is migrated to queue notifications"
-)]
 struct StreamingTarget<'a> {
     connection: &'a mut ServerConnection,
     channel: &'a mut SecureChannel,
@@ -3075,6 +3072,24 @@ where
             .validate()
             .map_err(|error| master_err!(Protocol, "master rejected protocol frame", error,))?;
         match frame.message {
+            Message::Command(Command::AppendMessage {
+                request_id,
+                session_id,
+                content,
+            }) if !self.queue_enabled => {
+                self.security.require_trusted(peer)?;
+                let _generation_guard = self.legacy_message_generation.lock().await;
+                self.handle_append_message(
+                    request_id,
+                    session_id,
+                    content,
+                    AppendMessageMode::Streaming {
+                        connection: _connection,
+                        channel: _channel,
+                    },
+                )
+                .await
+            }
             Message::Command(command) => self.handle_command(command, peer).await,
             Message::Resume(request) => {
                 self.security.require_trusted(peer)?;
@@ -3122,7 +3137,7 @@ where
                 environment,
                 timeout_ms,
                 output_limit,
-            } => Command::EnqueueExecute {
+            } if self.queue_enabled => Command::EnqueueExecute {
                 request_id,
                 session_id,
                 workspace,
@@ -3671,6 +3686,21 @@ where
                     content: content.clone(),
                 }
                 .identity();
+                if !self.queue_enabled {
+                    // Keep the in-process compatibility path usable for
+                    // endpoints that have not been given a queue repository
+                    // (notably lightweight callers and fixtures). Production
+                    // configured endpoints always admit through the queue.
+                    let _generation_guard = self.legacy_message_generation.lock().await;
+                    return self
+                        .handle_append_message(
+                            request_id,
+                            session_id,
+                            content,
+                            AppendMessageMode::NonStreaming,
+                        )
+                        .await;
+                }
                 self.enqueue_message(request_id, session_id, content, identity)
                     .await
             }
@@ -4635,10 +4665,6 @@ where
     /// always calls the provider's non-streaming port directly: there is no
     /// connection available to push chunks over, so a streaming attempt
     /// would have nowhere to send its deltas.
-    #[expect(
-        dead_code,
-        reason = "retained while the streaming compatibility path is migrated to queue notifications"
-    )]
     async fn handle_append_message(
         &self,
         request_id: id_base::Id,
@@ -4990,10 +5016,6 @@ where
     /// keep polling the enclosing generation future until it returns so the
     /// executor can terminate the process group, drain pipes, and clean the
     /// worktree.
-    #[expect(
-        dead_code,
-        reason = "used by the retained streaming compatibility path"
-    )]
     fn cancel_active_tool(&self) -> Result<bool, Error> {
         let Some(runtime) = self.execution.as_ref() else {
             return Ok(false);
@@ -5053,10 +5075,6 @@ where
     /// the provider reported, streamed or not. The caller wraps this in its
     /// own deadline; this method performs no retry of its own beyond what
     /// the provider does internally.
-    #[expect(
-        dead_code,
-        reason = "retained while the streaming compatibility path is migrated to queue notifications"
-    )]
     async fn generate_assistant_response(
         &self,
         provider: &dyn ModelProvider,
@@ -5123,10 +5141,6 @@ where
     /// Returns a semantic [`Error`] if the provider stream itself yields a
     /// terminal error (translated to [`ErrorKind::Model`]). The caller must
     /// not persist a durable assistant response in that case.
-    #[expect(
-        dead_code,
-        reason = "retained while the streaming compatibility path is migrated to queue notifications"
-    )]
     async fn stream_assistant_response(
         &self,
         semantic_request_id: RequestId,
@@ -11131,7 +11145,11 @@ base-url = "https://provider.example"
             .unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(
-            changes[0].item().state(),
+            changes
+                .first()
+                .expect("recovery should report the claimed execution")
+                .item()
+                .state(),
             session::QueueItemState::Unknown,
             "a possibly-run execution must not be retried after restart"
         );
