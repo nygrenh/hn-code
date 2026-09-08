@@ -743,29 +743,42 @@ where
             )
         })?;
         if snapshot_required {
-            let request_id = RequestId::new().map_err(id_error)?;
-            let frame = exchange
-                .exchange(protocol::Frame::new(Message::Command(
-                    protocol::Command::ListQueue {
-                        request_id: request_id.into(),
-                        after: None,
-                        page_items: 128,
-                    },
-                )))
-                .await?;
-            let Message::QueueSnapshot(snapshot) = frame.message else {
-                return Err(cli_err!(Protocol, "master did not return a queue snapshot"));
-            };
-            if RequestId::from(snapshot.request_id) != request_id {
-                return Err(cli_err!(
-                    Protocol,
-                    "queue snapshot request id does not match"
-                ));
+            let mut after = None;
+            loop {
+                let request_id = RequestId::new().map_err(id_error)?;
+                let frame = exchange
+                    .exchange(protocol::Frame::new(Message::Command(
+                        protocol::Command::ListQueue {
+                            request_id: request_id.into(),
+                            after,
+                            page_items: 128,
+                        },
+                    )))
+                    .await?;
+                let Message::QueueSnapshot(snapshot) = frame.message else {
+                    return Err(cli_err!(Protocol, "master did not return a queue snapshot"));
+                };
+                if RequestId::from(snapshot.request_id) != request_id {
+                    return Err(cli_err!(
+                        Protocol,
+                        "queue snapshot request id does not match"
+                    ));
+                }
+                let has_more = snapshot.has_more;
+                after = snapshot.items.last().map(|item| item.item_id);
+                client.apply_queue_snapshot(snapshot).map_err(|error| {
+                    cli_err!(Protocol, "master sent an invalid queue snapshot", error)
+                })?;
+                if !has_more {
+                    return Ok(());
+                }
+                if after.is_none() {
+                    return Err(cli_err!(
+                        Protocol,
+                        "master returned an empty incomplete queue snapshot"
+                    ));
+                }
             }
-            client.apply_queue_snapshot(snapshot).map_err(|error| {
-                cli_err!(Protocol, "master sent an invalid queue snapshot", error)
-            })?;
-            return Ok(());
         }
         if !has_more {
             return Ok(());
@@ -934,8 +947,10 @@ where
     } else {
         request_id
     };
+    let frame = queue_frame_with_request_id(frame, request_id)?;
     send_frame(transport, channel, codec, &frame).await?;
-    let response = receive_frame(transport, channel, codec).await?;
+    let response =
+        receive_correlated_queue_frame(client, transport, channel, codec, request_id).await?;
     match response.message {
         Message::QueueSnapshot(snapshot) => {
             if snapshot.request_id != request_id.into() {
@@ -969,6 +984,98 @@ where
         pending.clear(request_id, identity).await?;
     }
     Ok(())
+}
+
+fn queue_frame_with_request_id(
+    frame: protocol::Frame,
+    request_id: RequestId,
+) -> Result<protocol::Frame, Error> {
+    let Message::Command(command) = frame.message else {
+        return Err(cli_err!(Protocol, "queue command frame is invalid"));
+    };
+    let command = match command {
+        protocol::Command::MoveQueueItem {
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            position,
+            ..
+        } => protocol::Command::MoveQueueItem {
+            request_id: request_id.into(),
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            position,
+        },
+        protocol::Command::ReplaceQueueItem {
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            payload,
+            ..
+        } => protocol::Command::ReplaceQueueItem {
+            request_id: request_id.into(),
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            payload,
+        },
+        protocol::Command::CancelQueueItem {
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            ..
+        } => protocol::Command::CancelQueueItem {
+            request_id: request_id.into(),
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+        },
+        protocol::Command::ListQueue {
+            after, page_items, ..
+        } => protocol::Command::ListQueue {
+            request_id: request_id.into(),
+            after,
+            page_items,
+        },
+        _ => return Err(cli_err!(Protocol, "unsupported queue command frame")),
+    };
+    Ok(protocol::Frame::new(Message::Command(command)))
+}
+
+async fn receive_correlated_queue_frame<S>(
+    client: &mut Client<S>,
+    transport: &mut ClientTransport,
+    channel: &mut SecureChannel,
+    codec: &JsonCodec,
+    request_id: RequestId,
+) -> Result<protocol::Frame, Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    loop {
+        let frame = receive_frame(transport, channel, codec).await?;
+        if let Message::QueueChanged(change) = &frame.message {
+            client
+                .apply_queue_change(change.clone())
+                .map_err(|error| cli_err!(Protocol, "queue update is invalid", error))?;
+            continue;
+        }
+        let correlated = match &frame.message {
+            Message::QueueAccepted(response) => response.request_id.map(RequestId::from),
+            Message::QueueSnapshot(response) => Some(RequestId::from(response.request_id)),
+            Message::QueueSync(response) => Some(RequestId::from(response.request_id)),
+            Message::Error { request_id, .. } => request_id.map(RequestId::from),
+            _ => None,
+        };
+        if correlated.is_some() && correlated != Some(request_id) {
+            return Err(cli_err!(
+                Protocol,
+                "master returned a response for another request"
+            ));
+        }
+        return Ok(frame);
+    }
 }
 
 fn parse_queue_item_id(value: &str) -> Result<Id, Error> {
@@ -1509,6 +1616,11 @@ const CHAT_COMMANDS: &[(&str, &str, &str)] = &[
         "confirm",
         "discard an uncertain pending command after deliberate reconciliation",
     ),
+    (
+        "queue",
+        "list",
+        "inspect the master-wide command queue (use one-shot queue controls to edit)",
+    ),
 ];
 
 async fn run_interactive_chat<S>(
@@ -1664,6 +1776,10 @@ where
             chat_abandon(ctx.pending_store, rest == "confirm").await?;
             Ok(LoopSignal::Continue)
         }
+        "queue" => {
+            chat_queue(ctx, rest).await?;
+            Ok(LoopSignal::Continue)
+        }
         other => {
             println!("[unknown command /{other}; try /help]");
             Ok(LoopSignal::Continue)
@@ -1703,6 +1819,28 @@ fn chat_clear() -> Result<(), Error> {
     std::io::stdout()
         .flush()
         .map_err(|error| cli_err!(Output, "failed to clear the terminal", error,))
+}
+
+async fn chat_queue<S>(ctx: &mut ChatSession<'_, S>, command: &str) -> Result<(), Error>
+where
+    S: client_core::re_exports::ReplicaStore,
+{
+    if command != "list" {
+        println!("[usage: /queue list]");
+        return Ok(());
+    }
+    let mut exchange = TransportResumeExchange {
+        transport: ctx.transport,
+        channel: ctx.channel,
+        codec: ctx.codec,
+        deadline: operation_deadline(),
+    };
+    resume_queue_until_complete(ctx.client, &mut exchange).await?;
+    QueueOutput::snapshot(
+        "chat_queue_list",
+        RequestId::new().map_err(id_error)?,
+        ctx.client.queue(),
+    )
 }
 
 fn chat_status<S>(ctx: &ChatSession<'_, S>, master_url: &str)
