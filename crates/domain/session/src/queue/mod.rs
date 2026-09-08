@@ -1293,6 +1293,26 @@ pub trait QueueRepository: Send + Sync {
         operation: QueueEditOperation,
     ) -> BoxFuture<'a, Result<QueueChange, Self::Error>>;
 
+    /// Applies an edit with a durable request identity. Implementations that
+    /// support receipts replay the original change for an equivalent retry;
+    /// the default preserves compatibility for lightweight repositories.
+    fn apply_edit_idempotent<'a>(
+        &'a self,
+        key: IdempotencyKey,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+        operation: QueueEditOperation,
+    ) -> BoxFuture<'a, Result<QueueChange, Self::Error>> {
+        let _ = key;
+        self.apply_edit(
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            operation,
+        )
+    }
+
     /// Loads one payload-bearing item detail for an authenticated collaborator.
     /// Returns `None` when the item does not exist.
     fn load_detail<'a>(

@@ -565,6 +565,77 @@ impl SqliteSessionRepository {
         Ok(page)
     }
 
+    /// Replays an edit committed under the same request identity, or applies
+    /// it once and records the resulting change for uncertain-response retry.
+    pub async fn apply_queue_edit_idempotent(
+        &self,
+        key: IdempotencyKey,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+        operation: QueueEditOperation,
+    ) -> Result<QueueChange, Error> {
+        let request_id = key.request_id().into_uuid().as_bytes().to_vec();
+        let identity = key.command_identity().as_bytes().to_vec();
+        {
+            let mut tx = begin_immediate_write(&self.pool).await?;
+            if let Some(receipt) = sqlx::query!(
+                "SELECT command_identity, change_sequence FROM queue_edit_receipts WHERE request_id = ?",
+                request_id,
+            )
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?
+            {
+                if receipt.command_identity != identity {
+                    return Err(session_sqlite_err!(Conflict, "queue edit request identity conflict"));
+                }
+                let row = sqlx::query_as!(
+                    QueueChangeRow,
+                    "SELECT change_sequence, item_id, session_id, request_id, kind, state,
+                            position, item_revision, queue_revision, created_seconds, created_nanos,
+                            updated_seconds, updated_nanos, terminal_event_sequence
+                     FROM queue_changes WHERE change_sequence = ?",
+                    receipt.change_sequence,
+                )
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                return row_to_queue_change(row);
+            }
+            tx.rollback().await.map_err(database_error)?;
+        }
+
+        let change = self
+            .apply_queue_edit(
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+                operation,
+            )
+            .await?;
+        let mut tx = begin_immediate_write(&self.pool).await?;
+        let change_sequence = i64::try_from(change.sequence().value()).map_err(|error| {
+            session_sqlite_err!(
+                InvalidData,
+                "queue edit sequence exceeds SQLite range",
+                error
+            )
+        })?;
+        sqlx::query!(
+            "INSERT INTO queue_edit_receipts (request_id, command_identity, change_sequence)
+             VALUES (?, ?, ?)",
+            request_id,
+            identity,
+            change_sequence,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| classified_database_error(error, "queue edit receipt conflicts"))?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(change)
+    }
+
     /// Atomically applies one edit to a queued item under revision
     /// preconditions.
     ///
@@ -1095,6 +1166,23 @@ impl QueueRepository for SqliteSessionRepository {
         operation: QueueEditOperation,
     ) -> BoxFuture<'a, Result<QueueChange, Self::Error>> {
         Box::pin(self.apply_queue_edit(
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            operation,
+        ))
+    }
+
+    fn apply_edit_idempotent<'a>(
+        &'a self,
+        key: IdempotencyKey,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+        operation: QueueEditOperation,
+    ) -> BoxFuture<'a, Result<QueueChange, Self::Error>> {
+        Box::pin(self.apply_queue_edit_idempotent(
+            key,
             item_id,
             expected_queue_revision,
             expected_item_revision,

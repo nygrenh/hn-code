@@ -103,6 +103,15 @@ pub(crate) fn migrator() -> sqlx::migrate::Migrator {
                 Cow::Borrowed(include_str!("../../migrations/0012_queue_worker_lease.sql")),
                 false,
             ),
+            sqlx::migrate::Migration::new(
+                13,
+                Cow::Borrowed("queue_edit_receipts"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!(
+                    "../../migrations/0013_queue_edit_receipts.sql"
+                )),
+                false,
+            ),
         ]),
         ..sqlx::migrate::Migrator::DEFAULT
     }

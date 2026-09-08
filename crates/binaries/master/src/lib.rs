@@ -38,7 +38,7 @@ use replica::to_wire_event;
 use secure_channel::{
     PeerIdentity, SecureChannel, ServerConfig, ServerHandshake, re_exports::NoiseKeyPair,
 };
-use session::{SessionRepository, SessionStatus};
+use session::{IdempotencyKey, SessionRepository, SessionStatus};
 use session_sqlite::SqliteSessionRepository;
 use time_base::Timestamp;
 use transport_server::{ServerConnection, ServerTransport};
@@ -4324,9 +4324,18 @@ where
                 let position = session::QueuePosition::new(position).map_err(|error| {
                     master_err!(Protocol, "move queue item position is invalid", error,)
                 })?;
+                let command_identity = Command::MoveQueueItem {
+                    request_id,
+                    item_id: item_id.into_uuid(),
+                    expected_queue_revision: expected_queue_revision.value(),
+                    expected_item_revision: expected_item_revision.value(),
+                    position: position.value(),
+                }
+                .identity();
                 let change = self
                     .queue
-                    .move_item(
+                    .move_item_idempotent(
+                        IdempotencyKey::new(RequestId::from_uuid(request_id), command_identity),
                         item_id,
                         expected_queue_revision,
                         expected_item_revision,
@@ -4350,10 +4359,19 @@ where
                 let item_id = session::QueueItemId::from_uuid(item_id);
                 let expected_queue_revision = queue_revision_from_wire(expected_queue_revision)?;
                 let expected_item_revision = queue_revision_from_wire(expected_item_revision)?;
+                let command_identity = Command::ReplaceQueueItem {
+                    request_id,
+                    item_id: item_id.into_uuid(),
+                    expected_queue_revision: expected_queue_revision.value(),
+                    expected_item_revision: expected_item_revision.value(),
+                    payload: payload.clone(),
+                }
+                .identity();
                 let payload = queue_payload_from_wire(payload)?;
                 let change = self
                     .queue
-                    .replace_item(
+                    .replace_item_idempotent(
+                        IdempotencyKey::new(RequestId::from_uuid(request_id), command_identity),
                         item_id,
                         expected_queue_revision,
                         expected_item_revision,
@@ -4376,9 +4394,21 @@ where
                 let item_id = session::QueueItemId::from_uuid(item_id);
                 let expected_queue_revision = queue_revision_from_wire(expected_queue_revision)?;
                 let expected_item_revision = queue_revision_from_wire(expected_item_revision)?;
+                let command_identity = Command::CancelQueueItem {
+                    request_id,
+                    item_id: item_id.into_uuid(),
+                    expected_queue_revision: expected_queue_revision.value(),
+                    expected_item_revision: expected_item_revision.value(),
+                }
+                .identity();
                 let change = self
                     .queue
-                    .cancel_item(item_id, expected_queue_revision, expected_item_revision)
+                    .cancel_item_idempotent(
+                        IdempotencyKey::new(RequestId::from_uuid(request_id), command_identity),
+                        item_id,
+                        expected_queue_revision,
+                        expected_item_revision,
+                    )
                     .await
                     .map_err(|error| {
                         master_err!(Service, "master could not cancel the queue item", error,)

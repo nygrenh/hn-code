@@ -383,6 +383,59 @@ where
         .await
     }
 
+    pub async fn move_item_idempotent(
+        &self,
+        key: IdempotencyKey,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+        position: QueuePosition,
+    ) -> Result<QueueChange, Error> {
+        self.apply_edit_idempotent(
+            key,
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            QueueEditOperation::Move { position },
+        )
+        .await
+    }
+
+    pub async fn replace_item_idempotent(
+        &self,
+        key: IdempotencyKey,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+        payload: QueueItemPayload,
+    ) -> Result<QueueChange, Error> {
+        self.apply_edit_idempotent(
+            key,
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            QueueEditOperation::Replace { payload },
+        )
+        .await
+    }
+
+    pub async fn cancel_item_idempotent(
+        &self,
+        key: IdempotencyKey,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+    ) -> Result<QueueChange, Error> {
+        self.apply_edit_idempotent(
+            key,
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            QueueEditOperation::Cancel,
+        )
+        .await
+    }
+
     async fn apply_edit(
         &self,
         item_id: QueueItemId,
@@ -392,6 +445,26 @@ where
     ) -> Result<QueueChange, Error> {
         self.queue
             .apply_edit(
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+                operation,
+            )
+            .await
+            .map_err(repository_error)
+    }
+
+    async fn apply_edit_idempotent(
+        &self,
+        key: IdempotencyKey,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+        operation: QueueEditOperation,
+    ) -> Result<QueueChange, Error> {
+        self.queue
+            .apply_edit_idempotent(
+                key,
                 item_id,
                 expected_queue_revision,
                 expected_item_revision,
