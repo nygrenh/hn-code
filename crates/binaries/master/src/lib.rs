@@ -3280,6 +3280,36 @@ where
                         "selected model profile is not configured"
                     ));
                 }
+                let identity = Command::SelectModelProfile {
+                    request_id,
+                    session_id,
+                    profile: profile.clone(),
+                }
+                .identity();
+                if self.queue_enabled {
+                    let accepted = self
+                        .queue
+                        .enqueue_select_model_profile(
+                            SessionId::from_uuid(session_id),
+                            RequestId::from_uuid(request_id),
+                            identity,
+                            profile,
+                        )
+                        .await
+                        .map_err(|error| {
+                            master_err!(
+                                Service,
+                                "master could not enqueue model profile selection",
+                                error
+                            )
+                        })?;
+                    if !accepted.replayed() {
+                        self.broadcast_queue_summary(accepted.item().summary())
+                            .await;
+                    }
+                    self.queue_notify.notify_one();
+                    return Ok(queue_accepted_frame(request_id, &accepted));
+                }
                 let outcome = self
                     .service
                     .select_model_profile_command(
@@ -3710,6 +3740,32 @@ where
                 label,
             } => {
                 self.security.require_trusted(peer)?;
+                let identity = Command::CreateCheckpoint {
+                    request_id,
+                    session_id,
+                    label: label.clone(),
+                }
+                .identity();
+                if self.queue_enabled {
+                    let accepted = self
+                        .queue
+                        .enqueue_checkpoint(
+                            SessionId::from_uuid(session_id),
+                            RequestId::from_uuid(request_id),
+                            identity,
+                            label,
+                        )
+                        .await
+                        .map_err(|error| {
+                            master_err!(Service, "master could not enqueue checkpoint", error)
+                        })?;
+                    if !accepted.replayed() {
+                        self.broadcast_queue_summary(accepted.item().summary())
+                            .await;
+                    }
+                    self.queue_notify.notify_one();
+                    return Ok(queue_accepted_frame(request_id, &accepted));
+                }
                 let outcome = self
                     .service
                     .create_checkpoint_command(
@@ -3739,6 +3795,34 @@ where
                 session_id,
             } => {
                 self.security.require_trusted(peer)?;
+                let identity = Command::CompleteSession {
+                    request_id,
+                    session_id,
+                }
+                .identity();
+                if self.queue_enabled {
+                    let accepted = self
+                        .queue
+                        .enqueue_complete_session(
+                            SessionId::from_uuid(session_id),
+                            RequestId::from_uuid(request_id),
+                            identity,
+                        )
+                        .await
+                        .map_err(|error| {
+                            master_err!(
+                                Service,
+                                "master could not enqueue session completion",
+                                error
+                            )
+                        })?;
+                    if !accepted.replayed() {
+                        self.broadcast_queue_summary(accepted.item().summary())
+                            .await;
+                    }
+                    self.queue_notify.notify_one();
+                    return Ok(queue_accepted_frame(request_id, &accepted));
+                }
                 let outcome = self
                     .service
                     .complete_session_command(
@@ -4441,6 +4525,87 @@ where
                     .await
                     .map_err(|error| {
                         master_err!(Service, "master could not complete queued message", error)
+                    })?;
+                self.broadcast_queue_change(&change).await;
+                Ok(())
+            }
+            session::QueueItemPayload::CreateCheckpoint { label } => {
+                let identity = Command::CreateCheckpoint {
+                    request_id: summary.request_id().into_uuid(),
+                    session_id: summary.session_id().into_uuid(),
+                    label: label.clone(),
+                }
+                .identity();
+                let change = self
+                    .queue
+                    .complete_checkpoint(
+                        summary.id(),
+                        claim.fence(),
+                        summary.session_id(),
+                        summary.request_id(),
+                        identity,
+                        Timestamp::now_utc(),
+                        label.clone(),
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(
+                            Service,
+                            "master could not complete queued checkpoint",
+                            error
+                        )
+                    })?;
+                self.broadcast_queue_change(&change).await;
+                Ok(())
+            }
+            session::QueueItemPayload::CompleteSession => {
+                let identity = Command::CompleteSession {
+                    request_id: summary.request_id().into_uuid(),
+                    session_id: summary.session_id().into_uuid(),
+                }
+                .identity();
+                let change = self
+                    .queue
+                    .complete_session(
+                        summary.id(),
+                        claim.fence(),
+                        summary.session_id(),
+                        summary.request_id(),
+                        identity,
+                        Timestamp::now_utc(),
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not complete queued session", error)
+                    })?;
+                self.broadcast_queue_change(&change).await;
+                Ok(())
+            }
+            session::QueueItemPayload::SelectModelProfile { profile } => {
+                let identity = Command::SelectModelProfile {
+                    request_id: summary.request_id().into_uuid(),
+                    session_id: summary.session_id().into_uuid(),
+                    profile: profile.clone(),
+                }
+                .identity();
+                let change = self
+                    .queue
+                    .complete_model_profile(
+                        summary.id(),
+                        claim.fence(),
+                        summary.session_id(),
+                        summary.request_id(),
+                        identity,
+                        Timestamp::now_utc(),
+                        profile.clone(),
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(
+                            Service,
+                            "master could not complete queued model selection",
+                            error
+                        )
                     })?;
                 self.broadcast_queue_change(&change).await;
                 Ok(())
@@ -5410,6 +5575,18 @@ fn queue_payload_from_wire(
             session::QueueItemPayload::message(content)
                 .map_err(|error| master_err!(Protocol, "queue message payload is invalid", error,))
         }
+        protocol::WireQueueItemPayload::CreateCheckpoint { label } => {
+            session::QueueItemPayload::create_checkpoint(label).map_err(|error| {
+                master_err!(Protocol, "queue checkpoint payload is invalid", error,)
+            })
+        }
+        protocol::WireQueueItemPayload::CompleteSession => {
+            Ok(session::QueueItemPayload::complete_session())
+        }
+        protocol::WireQueueItemPayload::SelectModelProfile { profile } => {
+            session::QueueItemPayload::select_model_profile(profile)
+                .map_err(|error| master_err!(Protocol, "queue profile payload is invalid", error,))
+        }
         protocol::WireQueueItemPayload::Execute {
             workspace,
             revision,
@@ -5438,6 +5615,11 @@ fn to_wire_queue_item_kind(kind: session::QueueItemKind) -> protocol::WireQueueI
     match kind {
         session::QueueItemKind::Message => protocol::WireQueueItemKind::Message,
         session::QueueItemKind::Execute => protocol::WireQueueItemKind::Execute,
+        session::QueueItemKind::CreateCheckpoint => protocol::WireQueueItemKind::CreateCheckpoint,
+        session::QueueItemKind::CompleteSession => protocol::WireQueueItemKind::CompleteSession,
+        session::QueueItemKind::SelectModelProfile => {
+            protocol::WireQueueItemKind::SelectModelProfile
+        }
     }
 }
 
@@ -11402,6 +11584,42 @@ base-url = "https://provider.example"
         assert!(sync.changes.is_empty());
         assert_eq!(sync.cursor, next_cursor);
         assert!(!sync.snapshot_required);
+    }
+
+    #[::tokio::test]
+    async fn legacy_control_commands_are_admitted_to_the_queue() {
+        let (endpoint, peer) = queue_test_endpoint().await;
+        let session_id = create_test_session(&endpoint, &peer).await;
+        let request_id = RequestId::new().unwrap().into_uuid();
+        let response = endpoint
+            .handle_command(
+                Command::CreateCheckpoint {
+                    request_id,
+                    session_id,
+                    label: "queued checkpoint".to_owned(),
+                },
+                &peer,
+            )
+            .await
+            .unwrap();
+        let Message::QueueAccepted(accepted) = response.message else {
+            panic!("expected queue acceptance: {:?}", response.message);
+        };
+        assert_eq!(accepted.request_id, Some(request_id));
+        assert_eq!(
+            accepted.item.kind,
+            protocol::WireQueueItemKind::CreateCheckpoint
+        );
+        assert_eq!(accepted.item.state, protocol::WireQueueItemState::Queued);
+        let events = endpoint
+            .service
+            .events(SessionId::from_uuid(session_id))
+            .await
+            .unwrap();
+        assert!(
+            events.is_empty(),
+            "admission must not append session events"
+        );
     }
 
     #[::tokio::test]
