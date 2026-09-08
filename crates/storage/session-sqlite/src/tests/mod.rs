@@ -1688,6 +1688,38 @@ async fn queue_edit_rejects_a_stale_revision_without_changing_state() {
 }
 
 #[tokio::test]
+async fn relative_queue_move_uses_anchor_ordering() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let mut items = Vec::new();
+    for index in 0_u8..3 {
+        let (key, request) = queue_message_fixture(session_id, &format!("m{index}"), 40 + index);
+        items.push(
+            repository
+                .enqueue_or_load_queue_item(key, request)
+                .await
+                .unwrap(),
+        );
+    }
+    let first = items.first().expect("three queue items");
+    let target = items.last().expect("three queue items").item().summary();
+    let moved = repository
+        .apply_queue_edit(
+            first.item().summary().id(),
+            target.queue_revision(),
+            first.item().summary().item_revision(),
+            session::QueueEditOperation::MoveRelative {
+                anchor: session::QueueMoveAnchor::Before(target.id()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(moved.item().position() < target.position());
+}
+
+#[tokio::test]
 async fn queue_claim_and_fenced_completion() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await

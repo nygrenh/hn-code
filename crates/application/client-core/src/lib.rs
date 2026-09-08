@@ -260,6 +260,24 @@ impl<S: ReplicaStore> Client<S> {
         }))
     }
 
+    /// Builds a relative queue-item move request.
+    pub fn move_queue_item_relative_command(
+        &self,
+        request_id: RequestId,
+        item_id: id_base::Id,
+        expected_queue_revision: u64,
+        expected_item_revision: u64,
+        anchor: protocol::WireQueueMoveAnchor,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::MoveQueueItemRelative {
+            request_id: request_id.into(),
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            anchor,
+        }))
+    }
+
     /// Builds a queue-item replacement request.
     pub fn replace_queue_item_command(
         &self,

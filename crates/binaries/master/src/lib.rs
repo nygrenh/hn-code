@@ -4307,6 +4307,41 @@ where
                     },
                 )))
             }
+            Command::MoveQueueItemRelative {
+                request_id,
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+                anchor,
+            } => {
+                self.security.require_trusted(peer)?;
+                let item_id = session::QueueItemId::from_uuid(item_id);
+                let expected_queue_revision = queue_revision_from_wire(expected_queue_revision)?;
+                let expected_item_revision = queue_revision_from_wire(expected_item_revision)?;
+                let command_identity = Command::MoveQueueItemRelative {
+                    request_id,
+                    item_id: item_id.into_uuid(),
+                    expected_queue_revision: expected_queue_revision.value(),
+                    expected_item_revision: expected_item_revision.value(),
+                    anchor,
+                }
+                .identity();
+                let change = self
+                    .queue
+                    .move_relative_item_idempotent(
+                        IdempotencyKey::new(RequestId::from_uuid(request_id), command_identity),
+                        item_id,
+                        expected_queue_revision,
+                        expected_item_revision,
+                        queue_move_anchor_from_wire(anchor),
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not move the queue item", error)
+                    })?;
+                self.broadcast_queue_change(&change).await;
+                Ok(queue_changed_frame(Some(request_id), &change))
+            }
             Command::MoveQueueItem {
                 request_id,
                 item_id,
@@ -5717,6 +5752,19 @@ fn queue_revision_from_wire(value: u64) -> Result<session::QueueRevision, Error>
         .map_err(|error| master_err!(Protocol, "queue revision is invalid", error,))
 }
 
+fn queue_move_anchor_from_wire(anchor: protocol::WireQueueMoveAnchor) -> session::QueueMoveAnchor {
+    match anchor {
+        protocol::WireQueueMoveAnchor::Head => session::QueueMoveAnchor::Head,
+        protocol::WireQueueMoveAnchor::Tail => session::QueueMoveAnchor::Tail,
+        protocol::WireQueueMoveAnchor::Before { item_id } => {
+            session::QueueMoveAnchor::Before(session::QueueItemId::from_uuid(item_id))
+        }
+        protocol::WireQueueMoveAnchor::After { item_id } => {
+            session::QueueMoveAnchor::After(session::QueueItemId::from_uuid(item_id))
+        }
+    }
+}
+
 fn queue_payload_from_wire(
     payload: protocol::WireQueueItemPayload,
 ) -> Result<session::QueueItemPayload, Error> {
@@ -6151,6 +6199,7 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
             | Command::ListQueue { request_id, .. }
             | Command::GetQueueItem { request_id, .. }
             | Command::MoveQueueItem { request_id, .. }
+            | Command::MoveQueueItemRelative { request_id, .. }
             | Command::ReplaceQueueItem { request_id, .. }
             | Command::CancelQueueItem { request_id, .. } => *request_id,
             Command::Resume(request) => request.request_id,

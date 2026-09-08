@@ -970,15 +970,30 @@ impl QueueEnqueueResult {
     }
 }
 
+/// A relative destination for a queued item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueMoveAnchor {
+    /// Place the item at the queue head.
+    Head,
+    /// Place the item at the queue tail.
+    Tail,
+    /// Place the item immediately before another queued item.
+    Before(QueueItemId),
+    /// Place the item immediately after another queued item.
+    After(QueueItemId),
+}
+
 /// An edit applied to a queued item under optimistic revision preconditions.
 /// Only [`QueueItemState::Queued`] items are editable.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QueueEditOperation {
-    /// Repositions the item to a new ordering position.
+    /// Repositions the item to a new ordering position (legacy).
     Move {
         /// The new ordering position.
         position: QueuePosition,
     },
+    /// Repositions the item relative to the current queue order.
+    MoveRelative { anchor: QueueMoveAnchor },
     /// Replaces the item's payload. The replacement's kind may differ from
     /// the original.
     Replace {

@@ -8,8 +8,8 @@ pub use crate::{
     QueueChange, QueueChangePage, QueueChangeSequence, QueueChangesResult, QueueClaim,
     QueueCompletionOutcome, QueueEditOperation, QueueEnqueueRequest, QueueEnqueueResult,
     QueueExecutePayload, QueueItemDetail, QueueItemId, QueueItemKind, QueueItemPayload,
-    QueueItemState, QueueItemSummary, QueueLeaseFence, QueueListPage, QueuePosition,
-    QueueRepository, QueueRepositoryErrorKind, QueueRevision, QueueWorkerId, QueueWorkerLease,
-    RequestId, Session, SessionEventPage, SessionId, SessionListPage, SessionRepository,
-    SessionSnapshot, SessionStatus, SessionSummary,
+    QueueItemState, QueueItemSummary, QueueLeaseFence, QueueListPage, QueueMoveAnchor,
+    QueuePosition, QueueRepository, QueueRepositoryErrorKind, QueueRevision, QueueWorkerId,
+    QueueWorkerLease, RequestId, Session, SessionEventPage, SessionId, SessionListPage,
+    SessionRepository, SessionSnapshot, SessionStatus, SessionSummary,
 };

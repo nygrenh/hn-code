@@ -741,6 +741,52 @@ impl SqliteSessionRepository {
                 .await
                 .map_err(database_error)?;
             }
+            QueueEditOperation::MoveRelative { anchor } => {
+                let position_value = match anchor {
+                    session::QueueMoveAnchor::Head => 1,
+                    session::QueueMoveAnchor::Tail => i64::MAX,
+                    session::QueueMoveAnchor::Before(target)
+                    | session::QueueMoveAnchor::After(target) => {
+                        if target.into_uuid().as_bytes().as_slice() == item_id_bytes.as_slice() {
+                            return Err(session_sqlite_err!(
+                                InvalidData,
+                                "queue item cannot move relative to itself"
+                            ));
+                        }
+                        let target =
+                            load_full_row_by_item_id(&mut tx, target.into_uuid().as_bytes())
+                                .await?
+                                .ok_or_else(|| {
+                                    session_sqlite_err!(Conflict, "queue move anchor was not found")
+                                })?;
+                        let target = target.position;
+                        if matches!(anchor, session::QueueMoveAnchor::Before(_)) {
+                            target.saturating_sub(1)
+                        } else {
+                            target.saturating_add(1)
+                        }
+                    }
+                };
+                if position_value < 1 {
+                    return Err(session_sqlite_err!(
+                        Conflict,
+                        "queue move anchor is at the head"
+                    ));
+                }
+                sqlx::query!(
+                    "UPDATE queue_items
+                     SET position = ?, item_revision = ?, updated_seconds = ?, updated_nanos = ?
+                     WHERE item_id = ?",
+                    position_value,
+                    item_revision_i64,
+                    now_seconds,
+                    now_nanos,
+                    item_id_bytes,
+                )
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            }
             QueueEditOperation::Replace { ref payload } => {
                 let columns = payload_columns(payload)?;
                 sqlx::query!(

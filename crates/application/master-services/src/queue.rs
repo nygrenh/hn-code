@@ -15,8 +15,8 @@ use session::{
     IdempotencyKey, QueueChange, QueueChangeSequence, QueueChangesResult, QueueClaim,
     QueueCompletionOutcome, QueueEditOperation, QueueEnqueueRequest, QueueEnqueueResult,
     QueueExecutePayload, QueueItemId, QueueItemPayload, QueueLeaseFence, QueueListPage,
-    QueuePosition, QueueRepository, QueueRepositoryErrorKind, QueueRevision, QueueWorkerId,
-    SessionId, SessionRepository,
+    QueueMoveAnchor, QueuePosition, QueueRepository, QueueRepositoryErrorKind, QueueRevision,
+    QueueWorkerId, SessionId, SessionRepository,
 };
 use std::collections::BTreeMap;
 use time_base::Timestamp;
@@ -301,6 +301,22 @@ where
     ///
     /// This method does not panic for a missing item, stale revisions,
     /// repository failure, deadline expiry, or cancellation.
+    pub async fn move_item_relative(
+        &self,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+        anchor: QueueMoveAnchor,
+    ) -> Result<QueueChange, Error> {
+        self.apply_edit(
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            QueueEditOperation::MoveRelative { anchor },
+        )
+        .await
+    }
+
     pub async fn move_item(
         &self,
         item_id: QueueItemId,
@@ -386,6 +402,24 @@ where
             expected_queue_revision,
             expected_item_revision,
             QueueEditOperation::Cancel,
+        )
+        .await
+    }
+
+    pub async fn move_relative_item_idempotent(
+        &self,
+        key: IdempotencyKey,
+        item_id: QueueItemId,
+        expected_queue_revision: QueueRevision,
+        expected_item_revision: QueueRevision,
+        anchor: QueueMoveAnchor,
+    ) -> Result<QueueChange, Error> {
+        self.apply_edit_idempotent(
+            key,
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            QueueEditOperation::MoveRelative { anchor },
         )
         .await
     }

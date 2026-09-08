@@ -34,8 +34,8 @@ pub use queue::{
     QueueChangeSequence, QueueChangesResult, QueueClaim, QueueCompletionOutcome,
     QueueEditOperation, QueueEnqueueRequest, QueueEnqueueResult, QueueExecutePayload,
     QueueItemDetail, QueueItemId, QueueItemKind, QueueItemPayload, QueueItemState,
-    QueueItemSummary, QueueLeaseFence, QueueListPage, QueuePosition, QueueRepository,
-    QueueRepositoryErrorKind, QueueRevision, QueueWorkerId, QueueWorkerLease,
+    QueueItemSummary, QueueLeaseFence, QueueListPage, QueueMoveAnchor, QueuePosition,
+    QueueRepository, QueueRepositoryErrorKind, QueueRevision, QueueWorkerId, QueueWorkerLease,
 };
 pub use repository::{
     MAX_SESSION_EVENT_PAGE_EVENTS, MAX_SESSION_LIST_PAGE_SESSIONS, SessionEventPage,

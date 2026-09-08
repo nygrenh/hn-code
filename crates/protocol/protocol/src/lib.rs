@@ -603,6 +603,16 @@ impl From<session::QueueItemKind> for WireQueueItemKind {
     }
 }
 
+/// A relative destination for a queued item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde", rename_all = "snake_case")]
+pub enum WireQueueMoveAnchor {
+    Head,
+    Tail,
+    Before { item_id: Id },
+    After { item_id: Id },
+}
+
 /// The payload of one queue item at the protocol boundary: message text or a
 /// validated execution request. Mirrors [`session::QueueItemPayload`]; never
 /// carries an API key or other secret.
@@ -853,6 +863,14 @@ pub enum Command {
         expected_item_revision: u64,
         position: u64,
     },
+    /// Repositions a queued item relative to the current queue order.
+    MoveQueueItemRelative {
+        request_id: Id,
+        item_id: Id,
+        expected_queue_revision: u64,
+        expected_item_revision: u64,
+        anchor: WireQueueMoveAnchor,
+    },
     /// Replaces a queued item's payload. Only a currently queued item can be
     /// replaced; the replacement's kind may differ from the original.
     ReplaceQueueItem {
@@ -1069,6 +1087,30 @@ impl Command {
                 bytes.extend_from_slice(&expected_queue_revision.to_le_bytes());
                 bytes.extend_from_slice(&expected_item_revision.to_le_bytes());
                 bytes.extend_from_slice(&position.to_le_bytes());
+            }
+            Self::MoveQueueItemRelative {
+                item_id,
+                expected_queue_revision,
+                expected_item_revision,
+                anchor,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"move-queue-item-relative");
+                put_identity_id(&mut bytes, *item_id);
+                bytes.extend_from_slice(&expected_queue_revision.to_le_bytes());
+                bytes.extend_from_slice(&expected_item_revision.to_le_bytes());
+                match anchor {
+                    WireQueueMoveAnchor::Head => bytes.push(0),
+                    WireQueueMoveAnchor::Tail => bytes.push(1),
+                    WireQueueMoveAnchor::Before { item_id } => {
+                        bytes.push(2);
+                        put_identity_id(&mut bytes, *item_id);
+                    }
+                    WireQueueMoveAnchor::After { item_id } => {
+                        bytes.push(3);
+                        put_identity_id(&mut bytes, *item_id);
+                    }
+                }
             }
             Self::ReplaceQueueItem {
                 item_id,
@@ -2867,6 +2909,7 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         | Command::ListQueue { request_id, .. }
         | Command::GetQueueItem { request_id, .. }
         | Command::MoveQueueItem { request_id, .. }
+        | Command::MoveQueueItemRelative { request_id, .. }
         | Command::ReplaceQueueItem { request_id, .. }
         | Command::CancelQueueItem { request_id, .. } => *request_id,
         Command::Execute { request_id, .. } => *request_id,
@@ -3055,6 +3098,23 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         return Err(protocol_err!(
             InvalidCorrelation,
             "move queue item command is invalid"
+        ));
+    }
+    if let Command::MoveQueueItemRelative {
+        item_id,
+        expected_queue_revision,
+        expected_item_revision,
+        anchor,
+        ..
+    } = command
+        && (*item_id == Id::nil()
+            || *expected_queue_revision == 0
+            || *expected_item_revision == 0
+            || matches!(anchor, WireQueueMoveAnchor::Before { item_id } | WireQueueMoveAnchor::After { item_id } if *item_id == Id::nil()))
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "relative move queue item command is invalid"
         ));
     }
     if let Command::ReplaceQueueItem {

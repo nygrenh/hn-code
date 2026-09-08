@@ -258,6 +258,7 @@ impl QueueRepository for MemoryQueueRepository {
             }
             match operation {
                 QueueEditOperation::Move { position } => item.position = position,
+                QueueEditOperation::MoveRelative { .. } => {}
                 QueueEditOperation::Replace { payload } => item.payload = payload,
                 QueueEditOperation::Cancel => {
                     item.state = item
