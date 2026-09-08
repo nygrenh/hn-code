@@ -160,7 +160,7 @@ async fn load_full_row_by_item_id(
         "SELECT item_id, session_id, request_id, command_identity, kind,
             message_content, execute_workspace, execute_revision, execute_program, execute_arguments,
             execute_directory, execute_environment, execute_timeout_ms, execute_output_limit,
-            position, state, item_revision, created_seconds, created_nanos, updated_seconds,
+            checkpoint_label, profile_name, position, state, item_revision, created_seconds, created_nanos, updated_seconds,
             updated_nanos, lease_fence, terminal_event_sequence
          FROM queue_items WHERE item_id = ?",
         item_id_bytes,
@@ -179,7 +179,7 @@ async fn load_full_row_by_request_id(
         "SELECT item_id, session_id, request_id, command_identity, kind,
             message_content, execute_workspace, execute_revision, execute_program, execute_arguments,
             execute_directory, execute_environment, execute_timeout_ms, execute_output_limit,
-            position, state, item_revision, created_seconds, created_nanos, updated_seconds,
+            checkpoint_label, profile_name, position, state, item_revision, created_seconds, created_nanos, updated_seconds,
             updated_nanos, lease_fence, terminal_event_sequence
          FROM queue_items WHERE request_id = ?",
         request_id_bytes,
@@ -200,6 +200,8 @@ struct PayloadColumns {
     execute_environment: Option<String>,
     execute_timeout_ms: Option<i64>,
     execute_output_limit: Option<i64>,
+    checkpoint_label: Option<String>,
+    profile_name: Option<String>,
 }
 
 fn payload_columns(payload: &QueueItemPayload) -> Result<PayloadColumns, Error> {
@@ -215,6 +217,8 @@ fn payload_columns(payload: &QueueItemPayload) -> Result<PayloadColumns, Error> 
             execute_environment: None,
             execute_timeout_ms: None,
             execute_output_limit: None,
+            checkpoint_label: None,
+            profile_name: None,
         }),
         QueueItemPayload::Execute(execute) => {
             let timeout_ms = i64::try_from(execute.timeout_ms()).map_err(|error| {
@@ -242,8 +246,52 @@ fn payload_columns(payload: &QueueItemPayload) -> Result<PayloadColumns, Error> 
                 execute_environment: Some(encode_queue_environment(execute.environment())?),
                 execute_timeout_ms: Some(timeout_ms),
                 execute_output_limit: Some(output_limit),
+                checkpoint_label: None,
+                profile_name: None,
             })
         }
+        QueueItemPayload::CreateCheckpoint { label } => Ok(PayloadColumns {
+            kind: QueueItemKind::CreateCheckpoint.as_str(),
+            message_content: None,
+            execute_workspace: None,
+            execute_revision: None,
+            execute_program: None,
+            execute_arguments: None,
+            execute_directory: None,
+            execute_environment: None,
+            execute_timeout_ms: None,
+            execute_output_limit: None,
+            checkpoint_label: Some(label.clone()),
+            profile_name: None,
+        }),
+        QueueItemPayload::CompleteSession => Ok(PayloadColumns {
+            kind: QueueItemKind::CompleteSession.as_str(),
+            message_content: None,
+            execute_workspace: None,
+            execute_revision: None,
+            execute_program: None,
+            execute_arguments: None,
+            execute_directory: None,
+            execute_environment: None,
+            execute_timeout_ms: None,
+            execute_output_limit: None,
+            checkpoint_label: None,
+            profile_name: None,
+        }),
+        QueueItemPayload::SelectModelProfile { profile } => Ok(PayloadColumns {
+            kind: QueueItemKind::SelectModelProfile.as_str(),
+            message_content: None,
+            execute_workspace: None,
+            execute_revision: None,
+            execute_program: None,
+            execute_arguments: None,
+            execute_directory: None,
+            execute_environment: None,
+            execute_timeout_ms: None,
+            execute_output_limit: None,
+            checkpoint_label: None,
+            profile_name: Some(profile.clone()),
+        }),
     }
 }
 
@@ -295,9 +343,9 @@ impl SqliteSessionRepository {
              (item_id, session_id, request_id, command_identity,
               kind, message_content, execute_workspace, execute_revision, execute_program,
               execute_arguments, execute_directory, execute_environment, execute_timeout_ms,
-              execute_output_limit, position, state, item_revision,
+              execute_output_limit, checkpoint_label, profile_name, position, state, item_revision,
               created_seconds, created_nanos, updated_seconds, updated_nanos)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
             item_id_bytes,
             session_id_bytes,
             request_id_bytes,
@@ -312,6 +360,8 @@ impl SqliteSessionRepository {
             columns.execute_environment,
             columns.execute_timeout_ms,
             columns.execute_output_limit,
+            columns.checkpoint_label,
+            columns.profile_name,
             position,
             item_revision,
             now_seconds,
@@ -796,7 +846,10 @@ impl SqliteSessionRepository {
             // like the item never left the queue.
             let target_state = match kind {
                 QueueItemKind::Message => QueueItemState::Queued,
-                QueueItemKind::Execute => QueueItemState::Unknown,
+                QueueItemKind::Execute
+                | QueueItemKind::CreateCheckpoint
+                | QueueItemKind::CompleteSession
+                | QueueItemKind::SelectModelProfile => QueueItemState::Unknown,
             };
 
             if target_state == QueueItemState::Queued {

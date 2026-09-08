@@ -30,7 +30,7 @@ CREATE TABLE queue_items (
     -- The column exists for a future caller that supplies one explicitly.
     submitter_fingerprint TEXT CHECK (submitter_fingerprint IS NULL OR length(submitter_fingerprint) BETWEEN 1 AND 256),
 
-    kind TEXT NOT NULL CHECK (kind IN ('message', 'execute')),
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'execute', 'create_checkpoint', 'complete_session', 'select_model_profile')),
     message_content TEXT
         CHECK (message_content IS NULL OR length(message_content) BETWEEN 1 AND 262144),
     execute_workspace TEXT CHECK (execute_workspace IS NULL OR length(execute_workspace) BETWEEN 1 AND 4096),
@@ -41,6 +41,8 @@ CREATE TABLE queue_items (
     execute_environment TEXT,
     execute_timeout_ms INTEGER CHECK (execute_timeout_ms IS NULL OR execute_timeout_ms >= 1),
     execute_output_limit INTEGER CHECK (execute_output_limit IS NULL OR execute_output_limit >= 1),
+    checkpoint_label TEXT CHECK (checkpoint_label IS NULL OR length(checkpoint_label) BETWEEN 1 AND 128),
+    profile_name TEXT CHECK (profile_name IS NULL OR length(profile_name) BETWEEN 1 AND 128),
 
     position INTEGER NOT NULL CHECK (position >= 1),
     state TEXT NOT NULL
@@ -72,6 +74,27 @@ CREATE TABLE queue_items (
             AND execute_program IS NOT NULL AND execute_arguments IS NOT NULL
             AND execute_environment IS NOT NULL AND execute_timeout_ms IS NOT NULL
             AND execute_output_limit IS NOT NULL)
+        OR
+        (kind = 'create_checkpoint' AND message_content IS NULL
+            AND checkpoint_label IS NOT NULL AND profile_name IS NULL
+            AND execute_workspace IS NULL AND execute_revision IS NULL
+            AND execute_program IS NULL AND execute_arguments IS NULL
+            AND execute_environment IS NULL AND execute_timeout_ms IS NULL
+            AND execute_output_limit IS NULL)
+        OR
+        (kind = 'complete_session' AND message_content IS NULL
+            AND checkpoint_label IS NULL AND profile_name IS NULL
+            AND execute_workspace IS NULL AND execute_revision IS NULL
+            AND execute_program IS NULL AND execute_arguments IS NULL
+            AND execute_environment IS NULL AND execute_timeout_ms IS NULL
+            AND execute_output_limit IS NULL)
+        OR
+        (kind = 'select_model_profile' AND message_content IS NULL
+            AND checkpoint_label IS NULL AND profile_name IS NOT NULL
+            AND execute_workspace IS NULL AND execute_revision IS NULL
+            AND execute_program IS NULL AND execute_arguments IS NULL
+            AND execute_environment IS NULL AND execute_timeout_ms IS NULL
+            AND execute_output_limit IS NULL)
     ),
     CHECK (
         (state = 'running'

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO queue_items\n             (item_id, session_id, request_id, command_identity,\n              kind, message_content, execute_workspace, execute_revision, execute_program,\n              execute_arguments, execute_directory, execute_environment, execute_timeout_ms,\n              execute_output_limit, checkpoint_label, profile_name, position, state, item_revision,\n              created_seconds, created_nanos, updated_seconds, updated_nanos)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 22
+    },
+    "nullable": []
+  },
+  "hash": "9b6d567db244df0fe803bae763904bdbbdd239899a3695ed34f3969d9b5a95da"
+}

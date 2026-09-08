@@ -371,7 +371,10 @@ impl QueueRepository for MemoryQueueRepository {
                 // recovery policy rather than an ordinary edit.
                 item.state = match item.payload.kind() {
                     QueueItemKind::Message => QueueItemState::Queued,
-                    QueueItemKind::Execute => QueueItemState::Unknown,
+                    QueueItemKind::Execute
+                    | QueueItemKind::CreateCheckpoint
+                    | QueueItemKind::CompleteSession
+                    | QueueItemKind::SelectModelProfile => QueueItemState::Unknown,
                 };
                 item.item_revision = item.item_revision.next().map_err(queue_domain_error)?;
                 item.lease_fence = None;

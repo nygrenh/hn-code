@@ -196,6 +196,8 @@ pub(crate) struct QueueItemPayloadRow {
     pub execute_environment: Option<String>,
     pub execute_timeout_ms: Option<i64>,
     pub execute_output_limit: Option<i64>,
+    pub checkpoint_label: Option<String>,
+    pub profile_name: Option<String>,
 }
 
 pub(crate) fn row_to_queue_item_payload(
@@ -254,6 +256,19 @@ pub(crate) fn row_to_queue_item_payload(
             )
             .map_err(session_queue_error)?;
             Ok(QueueItemPayload::Execute(payload))
+        }
+        QueueItemKind::CreateCheckpoint => {
+            QueueItemPayload::create_checkpoint(row.checkpoint_label.ok_or_else(|| {
+                session_sqlite_err!(InvalidData, "queued checkpoint row is missing its label")
+            })?)
+            .map_err(session_queue_error)
+        }
+        QueueItemKind::CompleteSession => Ok(QueueItemPayload::complete_session()),
+        QueueItemKind::SelectModelProfile => {
+            QueueItemPayload::select_model_profile(row.profile_name.ok_or_else(|| {
+                session_sqlite_err!(InvalidData, "queued profile row is missing its name")
+            })?)
+            .map_err(session_queue_error)
         }
     }
 }
@@ -353,6 +368,8 @@ pub(crate) struct QueueItemFullRow {
     pub execute_environment: Option<String>,
     pub execute_timeout_ms: Option<i64>,
     pub execute_output_limit: Option<i64>,
+    pub checkpoint_label: Option<String>,
+    pub profile_name: Option<String>,
     pub position: i64,
     pub state: String,
     pub item_revision: i64,
@@ -394,6 +411,8 @@ impl QueueItemFullRow {
             execute_environment: self.execute_environment.clone(),
             execute_timeout_ms: self.execute_timeout_ms,
             execute_output_limit: self.execute_output_limit,
+            checkpoint_label: self.checkpoint_label.clone(),
+            profile_name: self.profile_name.clone(),
         }
     }
 
