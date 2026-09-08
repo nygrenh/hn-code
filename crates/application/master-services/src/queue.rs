@@ -15,7 +15,8 @@ use session::{
     IdempotencyKey, QueueChange, QueueChangeSequence, QueueChangesResult, QueueClaim,
     QueueCompletionOutcome, QueueEditOperation, QueueEnqueueRequest, QueueEnqueueResult,
     QueueExecutePayload, QueueItemId, QueueItemPayload, QueueLeaseFence, QueueListPage,
-    QueuePosition, QueueRepository, QueueRevision, QueueWorkerId, SessionId, SessionRepository,
+    QueuePosition, QueueRepository, QueueRepositoryErrorKind, QueueRevision, QueueWorkerId,
+    SessionId, SessionRepository,
 };
 use std::collections::BTreeMap;
 use time_base::Timestamp;
@@ -228,10 +229,16 @@ where
     ) -> Result<QueueEnqueueResult, Error> {
         let item_id = QueueItemId::new().map_err(invalid_request)?;
         let request = QueueEnqueueRequest::new(item_id, session_id, payload);
-        self.queue
+        let result = self
+            .queue
             .enqueue_or_load(IdempotencyKey::new(request_id, command_identity), request)
-            .await
-            .map_err(repository_error)
+            .await;
+        result.map_err(|error| match Q::classify_error(&error) {
+            QueueRepositoryErrorKind::Capacity => {
+                master_services_err!(Resource, "queue capacity exceeded", error)
+            }
+            QueueRepositoryErrorKind::Other => repository_error(error),
+        })
     }
 
     /// Lists queue items ordered by ascending `(position, item_id)`, bounded

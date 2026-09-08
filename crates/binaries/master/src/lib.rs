@@ -4281,7 +4281,7 @@ where
                         items,
                         queue_revision: page.queue_revision().value(),
                         has_more: page.has_more(),
-                        cursor: 0,
+                        cursor: page.cursor().value(),
                     },
                 )))
             }
@@ -4303,10 +4303,7 @@ where
                     protocol::QueueItemDetailResponse {
                         request_id,
                         item: to_wire_queue_item_summary(detail.summary()),
-                        payload: protocol::WireQueueItemPayload::try_from(detail.payload().clone())
-                            .map_err(|error| {
-                                master_err!(Protocol, "queue item payload is invalid", error)
-                            })?,
+                        payload: protocol::WireQueueItemPayload::from(detail.payload().clone()),
                     },
                 )))
             }
@@ -6272,6 +6269,9 @@ fn service_wire_error(error: &Error) -> WireError {
     match service_error.kind() {
         master_services::ErrorKind::InvalidRequest => {
             WireError::new(WireErrorCode::NotFound, "session was not found")
+        }
+        master_services::ErrorKind::Resource => {
+            WireError::new(WireErrorCode::ResourceLimit, "queue capacity exceeded")
         }
         master_services::ErrorKind::Repository => {
             match repository_sqlite_error(service_error).map(session_sqlite::Error::kind) {

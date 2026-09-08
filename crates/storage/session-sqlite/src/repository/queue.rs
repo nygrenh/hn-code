@@ -17,11 +17,12 @@ use crate::rows::{
 };
 use base::BoxFuture;
 use session::{
-    IdempotencyKey, MAX_QUEUE_CHANGE_PAGE_ITEMS, MAX_QUEUE_LIST_PAGE_ITEMS, QueueChange,
-    QueueChangePage, QueueChangeSequence, QueueChangesResult, QueueClaim, QueueCompletionOutcome,
+    IdempotencyKey, MAX_QUEUE_CHANGE_PAGE_ITEMS, MAX_QUEUE_LIST_PAGE_ITEMS,
+    MAX_QUEUE_WAITING_ITEMS, MAX_QUEUE_WAITING_PAYLOAD_BYTES, QueueChange, QueueChangePage,
+    QueueChangeSequence, QueueChangesResult, QueueClaim, QueueCompletionOutcome,
     QueueEditOperation, QueueEnqueueRequest, QueueEnqueueResult, QueueItemId, QueueItemKind,
     QueueItemPayload, QueueItemState, QueueLeaseFence, QueueListPage, QueueRepository,
-    QueueRevision, QueueWorkerId,
+    QueueRepositoryErrorKind, QueueRevision, QueueWorkerId,
 };
 use sqlx::{Sqlite, Transaction};
 use time_base::Timestamp;
@@ -33,15 +34,19 @@ const QUEUE_CHANGE_RETENTION: i64 = 256;
 
 struct QueueMetadataRow {
     revision: i64,
+    next_change_sequence: i64,
 }
 
 async fn load_queue_metadata(tx: &mut Transaction<'_, Sqlite>) -> Result<QueueMetadataRow, Error> {
-    let row = sqlx::query!("SELECT revision FROM queue_metadata WHERE singleton = 1")
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(database_error)?;
+    let row = sqlx::query!(
+        "SELECT revision, next_change_sequence FROM queue_metadata WHERE singleton = 1"
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(database_error)?;
     Ok(QueueMetadataRow {
         revision: row.revision,
+        next_change_sequence: row.next_change_sequence,
     })
 }
 
@@ -419,6 +424,26 @@ impl SqliteSessionRepository {
             return Ok(QueueEnqueueResult::new(detail, true));
         }
 
+        let capacity = sqlx::query!(
+            "SELECT COUNT(*) AS \"count!: i64\",\n                    COALESCE(SUM(CASE\n                        WHEN kind = 'message' THEN length(message_content)\n                        WHEN kind = 'execute' THEN length(execute_workspace) + length(execute_revision)\n                            + length(execute_program) + length(execute_arguments)\n                            + COALESCE(length(execute_directory), 0)\n                            + length(execute_environment)\n                        WHEN kind = 'create_checkpoint' THEN length(checkpoint_label)\n                        WHEN kind = 'select_model_profile' THEN length(profile_name)\n                        ELSE 0 END), 0) AS \"bytes!: i64\"\n             FROM queue_items WHERE state = 'queued'"
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let payload_bytes = i64::try_from(request.payload().payload_bytes()).map_err(|error| {
+            session_sqlite_err!(
+                InvalidData,
+                "queue payload size exceeds SQLite range",
+                error
+            )
+        })?;
+        if capacity.count >= i64::try_from(MAX_QUEUE_WAITING_ITEMS).unwrap_or(i64::MAX)
+            || capacity.bytes
+                > i64::try_from(MAX_QUEUE_WAITING_PAYLOAD_BYTES).unwrap_or(i64::MAX) - payload_bytes
+        {
+            return Err(session_sqlite_err!(Resource, "queue capacity exceeded"));
+        }
+
         let item_id_bytes = request.item_id().as_bytes().to_vec();
         let session_id_bytes = request.session_id().as_bytes().to_vec();
         let command_identity_bytes = key.command_identity().as_bytes().to_vec();
@@ -559,8 +584,16 @@ impl SqliteSessionRepository {
         for row in rows {
             items.push(row_to_queue_item_summary(row, queue_revision)?);
         }
-        let page =
-            QueueListPage::new(items, queue_revision, has_more).map_err(session_queue_error)?;
+        let page = QueueListPage::new_with_cursor(
+            items,
+            queue_revision,
+            QueueChangeSequence::new(positive_u64(
+                metadata.next_change_sequence,
+                "queue change sequence",
+            )?),
+            has_more,
+        )
+        .map_err(session_queue_error)?;
         tx.rollback().await.map_err(database_error)?;
         Ok(page)
     }
@@ -1141,6 +1174,14 @@ impl SqliteSessionRepository {
 
 impl QueueRepository for SqliteSessionRepository {
     type Error = Error;
+
+    fn classify_error(error: &Self::Error) -> QueueRepositoryErrorKind {
+        if error.kind() == ErrorKind::Resource {
+            QueueRepositoryErrorKind::Capacity
+        } else {
+            QueueRepositoryErrorKind::Other
+        }
+    }
 
     fn enqueue_or_load<'a>(
         &'a self,

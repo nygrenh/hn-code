@@ -19,6 +19,7 @@ error_base::define_error!(
     ErrorKind,
     master_services_err {
         Repository,
+        Resource,
         InvalidRequest,
         Entropy
     }

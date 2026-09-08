@@ -12,6 +12,7 @@ error_base::define_error!(
     ErrorKind,
     session_sqlite_err {
         Database,
+        Resource,
         NotFound,
         InvalidData,
         Conflict

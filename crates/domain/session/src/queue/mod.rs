@@ -13,6 +13,10 @@ use time_base::Timestamp;
 
 /// The largest bounded queue listing page an implementation may materialize.
 pub const MAX_QUEUE_LIST_PAGE_ITEMS: usize = 128;
+/// Maximum number of waiting queue items retained at once.
+pub const MAX_QUEUE_WAITING_ITEMS: usize = 1024;
+/// Maximum aggregate UTF-8 payload bytes retained by waiting queue items.
+pub const MAX_QUEUE_WAITING_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 
 /// The largest bounded queue change-feed page an implementation may
 /// materialize for [`QueueRepository::changes_after`].
@@ -715,6 +719,28 @@ impl QueueItemPayload {
         }
     }
 
+    /// Returns the bounded UTF-8 payload footprint used for admission.
+    pub fn payload_bytes(&self) -> usize {
+        match self {
+            Self::Message { content } => content.len(),
+            Self::Execute(execute) => {
+                execute.workspace().len()
+                    + execute.revision().len()
+                    + execute.program().len()
+                    + execute.arguments().iter().map(String::len).sum::<usize>()
+                    + execute.directory().map_or(0, str::len)
+                    + execute
+                        .environment()
+                        .iter()
+                        .map(|(key, value)| key.len() + value.len())
+                        .sum::<usize>()
+            }
+            Self::CreateCheckpoint { label } => label.len(),
+            Self::CompleteSession => 0,
+            Self::SelectModelProfile { profile } => profile.len(),
+        }
+    }
+
     /// Returns the kind of item this payload produces.
     pub const fn kind(&self) -> QueueItemKind {
         match self {
@@ -995,6 +1021,7 @@ impl QueueChange {
 pub struct QueueListPage {
     items: Vec<QueueItemSummary>,
     queue_revision: QueueRevision,
+    cursor: QueueChangeSequence,
     has_more: bool,
 }
 
@@ -1021,9 +1048,27 @@ impl QueueListPage {
                 "queue list page exceeds its configured limit",
             ));
         }
+        Self::new_with_cursor(items, queue_revision, QueueChangeSequence::START, has_more)
+    }
+
+    /// Creates a snapshot page with the change-feed cursor observed atomically
+    /// with the listed items.
+    pub fn new_with_cursor(
+        items: Vec<QueueItemSummary>,
+        queue_revision: QueueRevision,
+        cursor: QueueChangeSequence,
+        has_more: bool,
+    ) -> Result<Self, Error> {
+        if items.len() > MAX_QUEUE_LIST_PAGE_ITEMS {
+            return Err(session_err!(
+                InvalidQueue,
+                "queue list page exceeds its configured limit",
+            ));
+        }
         Ok(Self {
             items,
             queue_revision,
+            cursor,
             has_more,
         })
     }
@@ -1037,6 +1082,11 @@ impl QueueListPage {
     /// Returns the queue-wide revision current when this page was read.
     pub const fn queue_revision(&self) -> QueueRevision {
         self.queue_revision
+    }
+
+    /// Returns the change-feed cursor observed for this snapshot page.
+    pub const fn cursor(&self) -> QueueChangeSequence {
+        self.cursor
     }
 
     /// Reports whether another bounded page follows this one.
@@ -1176,6 +1226,15 @@ pub enum QueueCompletionOutcome {
     Unknown,
 }
 
+/// Semantic classification for queue repository failures.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueRepositoryErrorKind {
+    /// Admission was rejected because bounded queue capacity was exhausted.
+    Capacity,
+    /// Any other repository failure.
+    Other,
+}
+
 /// An open, object-compatible persistence port for the durable command
 /// queue.
 ///
@@ -1186,6 +1245,14 @@ pub enum QueueCompletionOutcome {
 /// stability under concurrent edits.
 pub trait QueueRepository: Send + Sync {
     type Error: std::error::Error + Send + Sync + 'static;
+
+    /// Classifies a repository failure without discarding its source chain.
+    fn classify_error(_error: &Self::Error) -> QueueRepositoryErrorKind
+    where
+        Self: Sized,
+    {
+        QueueRepositoryErrorKind::Other
+    }
 
     /// Atomically enqueues a new item, or idempotently returns a prior
     /// commit for the same idempotency key.

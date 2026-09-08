@@ -1573,6 +1573,38 @@ async fn concurrent_queue_enqueue_retries_converge_on_one_item() {
 }
 
 #[tokio::test]
+async fn queue_capacity_rejects_without_partial_admission() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    for index in 0..session::MAX_QUEUE_WAITING_ITEMS {
+        let key = session::IdempotencyKey::new(
+            RequestId::new().unwrap(),
+            CommandIdentity::from_bytes([index as u8; 32]),
+        );
+        let request = session::QueueEnqueueRequest::new(
+            session::QueueItemId::new().unwrap(),
+            session_id,
+            session::QueueItemPayload::message("x").unwrap(),
+        );
+        repository
+            .enqueue_or_load_queue_item(key, request)
+            .await
+            .unwrap();
+    }
+    let (key, request) = queue_message_fixture(session_id, "x", 250);
+    let error = repository
+        .enqueue_or_load_queue_item(key, request)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Resource);
+    let page = repository.list_queue_items(None, 128).await.unwrap();
+    assert_eq!(page.items().len(), 128);
+    assert!(page.has_more());
+}
+
+#[tokio::test]
 async fn queue_list_orders_items_by_position() {
     let repository = SqliteSessionRepository::connect("sqlite::memory:")
         .await
@@ -1590,6 +1622,7 @@ async fn queue_list_orders_items_by_position() {
     let page = repository.list_queue_items(None, 10).await.unwrap();
     let listed_ids: Vec<_> = page.items().iter().map(|item| item.id()).collect();
     assert_eq!(listed_ids, expected_ids);
+    assert_eq!(page.cursor().value(), 3);
     assert!(!page.has_more());
 }
 
