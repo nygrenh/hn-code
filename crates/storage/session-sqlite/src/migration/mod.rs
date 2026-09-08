@@ -87,6 +87,15 @@ pub(crate) fn migrator() -> sqlx::migrate::Migrator {
                 Cow::Borrowed(include_str!("../../migrations/0010_queue_changes.sql")),
                 false,
             ),
+            sqlx::migrate::Migration::new(
+                11,
+                Cow::Borrowed("queue_control_payloads"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed(include_str!(
+                    "../../migrations/0011_queue_control_payloads.sql"
+                )),
+                false,
+            ),
         ]),
         ..sqlx::migrate::Migrator::DEFAULT
     }

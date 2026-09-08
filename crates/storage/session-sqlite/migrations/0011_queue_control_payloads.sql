@@ -82,3 +82,30 @@ FROM queue_items_old;
 
 DROP TABLE queue_items_old;
 CREATE INDEX queue_items_claim_path ON queue_items (state, position, item_id);
+
+-- Migration 0010 created the feed with the original two-kind constraint.
+ALTER TABLE queue_changes RENAME TO queue_changes_old;
+
+CREATE TABLE queue_changes (
+    change_sequence INTEGER PRIMARY KEY NOT NULL CHECK (change_sequence >= 1),
+    item_id BLOB NOT NULL CHECK (length(item_id) = 16),
+    session_id BLOB NOT NULL CHECK (length(session_id) = 16),
+    request_id BLOB NOT NULL CHECK (length(request_id) = 16),
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'execute', 'create_checkpoint', 'complete_session', 'select_model_profile')),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'succeeded', 'failed', 'cancelled', 'unknown')),
+    position INTEGER NOT NULL CHECK (position >= 1),
+    item_revision INTEGER NOT NULL CHECK (item_revision >= 1),
+    queue_revision INTEGER NOT NULL CHECK (queue_revision >= 1),
+    created_seconds INTEGER NOT NULL,
+    created_nanos INTEGER NOT NULL CHECK (created_nanos BETWEEN 0 AND 999999999),
+    updated_seconds INTEGER NOT NULL,
+    updated_nanos INTEGER NOT NULL CHECK (updated_nanos BETWEEN 0 AND 999999999),
+    terminal_event_sequence INTEGER CHECK (terminal_event_sequence IS NULL OR terminal_event_sequence >= 1)
+) STRICT;
+
+INSERT INTO queue_changes
+SELECT change_sequence, item_id, session_id, request_id, kind, state, position,
+       item_revision, queue_revision, created_seconds, created_nanos,
+       updated_seconds, updated_nanos, terminal_event_sequence
+FROM queue_changes_old;
+DROP TABLE queue_changes_old;

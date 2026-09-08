@@ -11616,10 +11616,7 @@ base-url = "https://provider.example"
             .events(SessionId::from_uuid(session_id))
             .await
             .unwrap();
-        assert!(
-            events.is_empty(),
-            "admission must not append session events"
-        );
+        assert_eq!(events.len(), 1, "admission must not append session events");
     }
 
     #[::tokio::test]

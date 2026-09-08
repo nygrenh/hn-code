@@ -531,6 +531,10 @@ where
     }
 
     /// Records a claimed checkpoint event and completes its queue item.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the session checkpoint command correlation"
+    )]
     pub async fn complete_checkpoint(
         &self,
         item_id: QueueItemId,
@@ -558,6 +562,10 @@ where
     }
 
     /// Records a claimed model-profile selection and completes its queue item.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the session profile command correlation"
+    )]
     pub async fn complete_model_profile(
         &self,
         item_id: QueueItemId,
