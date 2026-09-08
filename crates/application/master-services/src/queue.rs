@@ -177,6 +177,48 @@ where
             .await
     }
 
+    /// Validates and idempotently enqueues a checkpoint command.
+    pub async fn enqueue_checkpoint(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+        label: impl Into<String>,
+    ) -> Result<QueueEnqueueResult, Error> {
+        let payload = QueueItemPayload::create_checkpoint(label).map_err(invalid_request)?;
+        self.enqueue(session_id, request_id, command_identity, payload)
+            .await
+    }
+
+    /// Idempotently enqueues session completion without mutating session state.
+    pub async fn enqueue_complete_session(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+    ) -> Result<QueueEnqueueResult, Error> {
+        self.enqueue(
+            session_id,
+            request_id,
+            command_identity,
+            QueueItemPayload::complete_session(),
+        )
+        .await
+    }
+
+    /// Validates and idempotently enqueues model-profile selection.
+    pub async fn enqueue_select_model_profile(
+        &self,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+        profile: impl Into<String>,
+    ) -> Result<QueueEnqueueResult, Error> {
+        let payload = QueueItemPayload::select_model_profile(profile).map_err(invalid_request)?;
+        self.enqueue(session_id, request_id, command_identity, payload)
+            .await
+    }
+
     async fn enqueue(
         &self,
         session_id: SessionId,
@@ -475,6 +517,92 @@ where
         let outcome = self
             .sessions
             .append_assistant_response(session_id, request_id, occurred_at, content)
+            .await?;
+        self.queue
+            .complete_claim(
+                item_id,
+                fence,
+                QueueCompletionOutcome::Succeeded {
+                    terminal_event_sequence: outcome.event().sequence(),
+                },
+            )
+            .await
+            .map_err(repository_error)
+    }
+
+    /// Records a claimed checkpoint event and completes its queue item.
+    pub async fn complete_checkpoint(
+        &self,
+        item_id: QueueItemId,
+        fence: QueueLeaseFence,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+        occurred_at: Timestamp,
+        label: impl Into<String>,
+    ) -> Result<QueueChange, Error> {
+        let outcome = self
+            .sessions
+            .create_checkpoint_command(session_id, request_id, command_identity, occurred_at, label)
+            .await?;
+        self.queue
+            .complete_claim(
+                item_id,
+                fence,
+                QueueCompletionOutcome::Succeeded {
+                    terminal_event_sequence: outcome.event().sequence(),
+                },
+            )
+            .await
+            .map_err(repository_error)
+    }
+
+    /// Records a claimed model-profile selection and completes its queue item.
+    pub async fn complete_model_profile(
+        &self,
+        item_id: QueueItemId,
+        fence: QueueLeaseFence,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+        occurred_at: Timestamp,
+        profile: impl Into<String>,
+    ) -> Result<QueueChange, Error> {
+        let outcome = self
+            .sessions
+            .select_model_profile_command(
+                session_id,
+                request_id,
+                command_identity,
+                occurred_at,
+                profile,
+            )
+            .await?;
+        self.queue
+            .complete_claim(
+                item_id,
+                fence,
+                QueueCompletionOutcome::Succeeded {
+                    terminal_event_sequence: outcome.event().sequence(),
+                },
+            )
+            .await
+            .map_err(repository_error)
+    }
+
+    /// Records claimed session completion and completes its queue item.
+    pub async fn complete_session(
+        &self,
+        item_id: QueueItemId,
+        fence: QueueLeaseFence,
+        session_id: SessionId,
+        request_id: RequestId,
+        command_identity: CommandIdentity,
+        occurred_at: Timestamp,
+    ) -> Result<QueueChange, Error> {
+        let outcome = self
+            .sessions
+            .complete_session_command(session_id, request_id, command_identity, occurred_at)
             .await?;
         self.queue
             .complete_claim(

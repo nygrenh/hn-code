@@ -476,6 +476,57 @@ async fn enqueue_message_is_idempotent_on_request_identity() {
 }
 
 #[runtime_base::tokio::test]
+async fn control_admission_is_idempotent_and_does_not_append_history() {
+    let service = service();
+    let session_id = start_session(&service).await;
+    let before = service.sessions.events(session_id).await.unwrap().len();
+
+    let checkpoint = service
+        .enqueue_checkpoint(
+            session_id,
+            RequestId::new().unwrap(),
+            CommandIdentity::from_bytes([10; 32]),
+            "checkpoint",
+        )
+        .await
+        .unwrap();
+    let completion = service
+        .enqueue_complete_session(
+            session_id,
+            RequestId::new().unwrap(),
+            CommandIdentity::from_bytes([11; 32]),
+        )
+        .await
+        .unwrap();
+    let profile = service
+        .enqueue_select_model_profile(
+            session_id,
+            RequestId::new().unwrap(),
+            CommandIdentity::from_bytes([12; 32]),
+            "default",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        checkpoint.item().summary().kind(),
+        QueueItemKind::CreateCheckpoint
+    );
+    assert_eq!(
+        completion.item().summary().kind(),
+        QueueItemKind::CompleteSession
+    );
+    assert_eq!(
+        profile.item().summary().kind(),
+        QueueItemKind::SelectModelProfile
+    );
+    assert_eq!(
+        service.sessions.events(session_id).await.unwrap().len(),
+        before
+    );
+}
+
+#[runtime_base::tokio::test]
 async fn list_respects_page_bounds_and_cursor() {
     let service = service();
     let session_id = start_session(&service).await;
