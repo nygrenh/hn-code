@@ -1653,6 +1653,13 @@ impl session::QueueRepository for InertQueueRepository {
         Box::pin(async { Err(QueueRepositoryError(Box::new(QueueRepositoryUnavailable))) })
     }
 
+    fn load_detail<'a>(
+        &'a self,
+        _item_id: session::QueueItemId,
+    ) -> BoxFuture<'a, Result<Option<session::QueueItemDetail>, Self::Error>> {
+        Box::pin(async { Err(QueueRepositoryError(Box::new(QueueRepositoryUnavailable))) })
+    }
+
     fn acquire_worker<'a>(
         &'a self,
         _worker_id: session::QueueWorkerId,
@@ -1763,6 +1770,18 @@ where
                     expected_item_revision,
                     operation,
                 )
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
+    fn load_detail<'a>(
+        &'a self,
+        item_id: session::QueueItemId,
+    ) -> BoxFuture<'a, Result<Option<session::QueueItemDetail>, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .load_detail(item_id)
                 .await
                 .map_err(|error| QueueRepositoryError(Box::new(error)))
         })
@@ -3153,6 +3172,7 @@ where
             // message.
             | Message::QueueAccepted(_)
             | Message::QueueSnapshot(_)
+            | Message::QueueItemDetail(_)
             | Message::QueueChanged(_)
             | Message::QueueSync(_)
             | Message::Error { .. } => {
@@ -4261,6 +4281,32 @@ where
                         items,
                         queue_revision: page.queue_revision().value(),
                         has_more: page.has_more(),
+                        cursor: 0,
+                    },
+                )))
+            }
+            Command::GetQueueItem {
+                request_id,
+                item_id,
+            } => {
+                self.security.require_trusted(peer)?;
+                let item_id = session::QueueItemId::from_uuid(item_id);
+                let detail = self
+                    .queue
+                    .load_detail(item_id)
+                    .await
+                    .map_err(|error| {
+                        master_err!(Service, "master could not load queue item", error)
+                    })?
+                    .ok_or_else(|| master_err!(Service, "queue item was not found"))?;
+                Ok(Frame::new(Message::QueueItemDetail(
+                    protocol::QueueItemDetailResponse {
+                        request_id,
+                        item: to_wire_queue_item_summary(detail.summary()),
+                        payload: protocol::WireQueueItemPayload::try_from(detail.payload().clone())
+                            .map_err(|error| {
+                                master_err!(Protocol, "queue item payload is invalid", error)
+                            })?,
                     },
                 )))
             }
@@ -6076,6 +6122,7 @@ fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
             | Command::EnqueueMessage { request_id, .. }
             | Command::EnqueueExecute { request_id, .. }
             | Command::ListQueue { request_id, .. }
+            | Command::GetQueueItem { request_id, .. }
             | Command::MoveQueueItem { request_id, .. }
             | Command::ReplaceQueueItem { request_id, .. }
             | Command::CancelQueueItem { request_id, .. } => *request_id,

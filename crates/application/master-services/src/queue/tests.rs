@@ -220,6 +220,19 @@ impl QueueRepository for MemoryQueueRepository {
         })
     }
 
+    fn load_detail<'a>(
+        &'a self,
+        item_id: QueueItemId,
+    ) -> BoxFuture<'a, Result<Option<QueueItemDetail>, Self::Error>> {
+        Box::pin(async move {
+            let state = self.state.lock().unwrap();
+            let Some(item) = state.items.get(&item_id) else {
+                return Ok(None);
+            };
+            to_detail(item_id, item, state.queue_revision).map(Some)
+        })
+    }
+
     fn apply_edit<'a>(
         &'a self,
         item_id: QueueItemId,

@@ -1293,6 +1293,13 @@ pub trait QueueRepository: Send + Sync {
         operation: QueueEditOperation,
     ) -> BoxFuture<'a, Result<QueueChange, Self::Error>>;
 
+    /// Loads one payload-bearing item detail for an authenticated collaborator.
+    /// Returns `None` when the item does not exist.
+    fn load_detail<'a>(
+        &'a self,
+        item_id: QueueItemId,
+    ) -> BoxFuture<'a, Result<Option<QueueItemDetail>, Self::Error>>;
+
     /// Acquires or renews the singleton durable worker lease. `None` means
     /// another live worker owns the slot; no queue item may be claimed then.
     fn acquire_worker<'a>(
@@ -1484,6 +1491,13 @@ where
             expected_item_revision,
             operation,
         )
+    }
+
+    fn load_detail<'a>(
+        &'a self,
+        item_id: QueueItemId,
+    ) -> BoxFuture<'a, Result<Option<QueueItemDetail>, Self::Error>> {
+        (**self).load_detail(item_id)
     }
 
     fn acquire_worker<'a>(

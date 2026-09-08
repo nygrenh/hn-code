@@ -265,6 +265,17 @@ where
             .map_err(repository_error)
     }
 
+    /// Loads the bounded payload-bearing detail for one queue item.
+    pub async fn load_detail(
+        &self,
+        item_id: QueueItemId,
+    ) -> Result<Option<session::QueueItemDetail>, Error> {
+        self.queue
+            .load_detail(item_id)
+            .await
+            .map_err(repository_error)
+    }
+
     /// Repositions a queued item under optimistic revision preconditions.
     ///
     /// # Errors

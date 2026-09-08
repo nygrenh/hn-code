@@ -631,6 +631,18 @@ pub enum WireQueueItemPayload {
     },
 }
 
+impl WireQueueItemPayload {
+    const fn kind(&self) -> WireQueueItemKind {
+        match self {
+            Self::Message { .. } => WireQueueItemKind::Message,
+            Self::Execute { .. } => WireQueueItemKind::Execute,
+            Self::CreateCheckpoint { .. } => WireQueueItemKind::CreateCheckpoint,
+            Self::CompleteSession => WireQueueItemKind::CompleteSession,
+            Self::SelectModelProfile { .. } => WireQueueItemKind::SelectModelProfile,
+        }
+    }
+}
+
 impl TryFrom<WireQueueItemPayload> for session::QueueItemPayload {
     type Error = Error;
 
@@ -827,6 +839,11 @@ pub enum Command {
         /// or `None` to start from the queue head.
         after: Option<Id>,
         page_items: u32,
+    },
+    /// Loads the bounded payload-bearing detail for one queue item.
+    GetQueueItem {
+        request_id: Id,
+        item_id: Id,
     },
     /// Repositions a queued item. Only a currently queued item can move.
     MoveQueueItem {
@@ -1035,6 +1052,10 @@ impl Command {
                     None => bytes.push(0),
                 }
                 bytes.extend_from_slice(&page_items.to_le_bytes());
+            }
+            Self::GetQueueItem { item_id, .. } => {
+                put_identity_tag(&mut bytes, b"get-queue-item");
+                put_identity_id(&mut bytes, *item_id);
             }
             Self::MoveQueueItem {
                 item_id,
@@ -2076,6 +2097,7 @@ mod wire_validation_tests {
                 items: vec![summary.clone()],
                 queue_revision: 1,
                 has_more: false,
+                cursor: 0,
             })),
             Frame::new(Message::QueueChanged(QueueChangedResponse {
                 request_id: Some(request_id),
@@ -2204,6 +2226,7 @@ mod wire_validation_tests {
             items,
             queue_revision: 1,
             has_more: false,
+            cursor: 0,
         }));
         assert_eq!(
             frame.validate().unwrap_err().kind(),
@@ -2574,6 +2597,17 @@ pub struct QueueSnapshotResponse {
     pub items: Vec<WireQueueItemSummary>,
     pub queue_revision: u64,
     pub has_more: bool,
+    #[serde(default)]
+    pub cursor: u64,
+}
+
+/// Payload-bearing detail for one queue item.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub struct QueueItemDetailResponse {
+    pub request_id: Id,
+    pub item: WireQueueItemSummary,
+    pub payload: WireQueueItemPayload,
 }
 
 /// One committed queue change: a correlated reply to
@@ -2727,6 +2761,7 @@ pub enum Message {
     /// item another peer enqueued; see [`QueueAcceptedResponse`].
     QueueAccepted(QueueAcceptedResponse),
     QueueSnapshot(QueueSnapshotResponse),
+    QueueItemDetail(QueueItemDetailResponse),
     /// A correlated reply to a queue edit command, or an unsolicited change
     /// notification; see [`QueueChangedResponse`].
     QueueChanged(QueueChangedResponse),
@@ -2804,6 +2839,7 @@ impl Frame {
             Message::Resume(request) => validate_request_id(request.request_id, "resume request"),
             Message::QueueAccepted(response) => validate_queue_accepted(response),
             Message::QueueSnapshot(response) => validate_queue_snapshot(response),
+            Message::QueueItemDetail(response) => validate_queue_item_detail(response),
             Message::QueueChanged(response) => validate_queue_changed(response),
             Message::ResumeQueue(request) => {
                 validate_request_id(request.request_id, "resume queue request")
@@ -2829,6 +2865,7 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         | Command::EnqueueMessage { request_id, .. }
         | Command::EnqueueExecute { request_id, .. }
         | Command::ListQueue { request_id, .. }
+        | Command::GetQueueItem { request_id, .. }
         | Command::MoveQueueItem { request_id, .. }
         | Command::ReplaceQueueItem { request_id, .. }
         | Command::CancelQueueItem { request_id, .. } => *request_id,
@@ -2993,6 +3030,14 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         return Err(protocol_err!(
             InvalidCorrelation,
             "list queue command is invalid"
+        ));
+    }
+    if let Command::GetQueueItem { item_id, .. } = command
+        && *item_id == Id::nil()
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "get queue item command is invalid"
         ));
     }
     if let Command::MoveQueueItem {
@@ -3170,6 +3215,19 @@ fn validate_queue_snapshot(response: &QueueSnapshotResponse) -> Result<(), Error
         .items
         .iter()
         .try_for_each(validate_queue_item_summary)
+}
+
+fn validate_queue_item_detail(response: &QueueItemDetailResponse) -> Result<(), Error> {
+    validate_request_id(response.request_id, "queue item detail")?;
+    validate_queue_item_summary(&response.item)?;
+    if !valid_queue_item_payload(&response.payload) || response.item.kind != response.payload.kind()
+    {
+        return Err(protocol_err!(
+            InvalidCorrelation,
+            "queue item detail is invalid"
+        ));
+    }
+    Ok(())
 }
 
 fn validate_queue_changed(response: &QueueChangedResponse) -> Result<(), Error> {

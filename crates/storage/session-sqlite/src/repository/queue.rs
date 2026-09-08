@@ -296,6 +296,24 @@ fn payload_columns(payload: &QueueItemPayload) -> Result<PayloadColumns, Error> 
 }
 
 impl SqliteSessionRepository {
+    /// Loads one payload-bearing queue item without exposing persistence rows.
+    pub async fn load_queue_item_detail(
+        &self,
+        item_id: QueueItemId,
+    ) -> Result<Option<session::QueueItemDetail>, Error> {
+        let item_id_bytes = item_id.into_uuid().as_bytes().to_vec();
+        let mut tx = begin_immediate_write(&self.pool).await?;
+        let row = load_full_row_by_item_id(&mut tx, &item_id_bytes).await?;
+        let Some(row) = row else {
+            tx.rollback().await.map_err(database_error)?;
+            return Ok(None);
+        };
+        let metadata = load_queue_metadata(&mut tx).await?;
+        tx.rollback().await.map_err(database_error)?;
+        let revision = queue_revision_from_i64(metadata.revision)?;
+        queue_item_detail_from_full_row(&row, revision).map(Some)
+    }
+
     /// Acquires the database-wide worker lease, fencing every successor.
     pub async fn acquire_queue_worker(
         &self,
@@ -1082,6 +1100,13 @@ impl QueueRepository for SqliteSessionRepository {
             expected_item_revision,
             operation,
         ))
+    }
+
+    fn load_detail<'a>(
+        &'a self,
+        item_id: QueueItemId,
+    ) -> BoxFuture<'a, Result<Option<session::QueueItemDetail>, Self::Error>> {
+        Box::pin(self.load_queue_item_detail(item_id))
     }
 
     fn acquire_worker<'a>(

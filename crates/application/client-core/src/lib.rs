@@ -234,6 +234,14 @@ impl<S: ReplicaStore> Client<S> {
         }))
     }
 
+    /// Builds a request for one payload-bearing queue item detail.
+    pub fn get_queue_item_command(&self, request_id: RequestId, item_id: id_base::Id) -> Frame {
+        Frame::new(Message::Command(Command::GetQueueItem {
+            request_id: request_id.into(),
+            item_id,
+        }))
+    }
+
     /// Builds a queue-item move request using the item's current revisions.
     pub fn move_queue_item_command(
         &self,
@@ -330,6 +338,10 @@ impl<S: ReplicaStore> Client<S> {
             Message::QueueChanged(response) => self.apply_queue_change(response.clone()),
             Message::QueueSnapshot(response) => {
                 self.apply_queue_snapshot(response.clone())?;
+                Ok(ApplyResult::Applied)
+            }
+            Message::QueueItemDetail(response) => {
+                self.queue.apply_detail(response.clone())?;
                 Ok(ApplyResult::Applied)
             }
             Message::QueueSync(response) => {

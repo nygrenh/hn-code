@@ -652,6 +652,7 @@ fn frame_kind(message: &Message) -> &'static str {
         Message::QueueChanged(_) => "queue-changed",
         Message::ResumeQueue(_) => "resume-queue",
         Message::QueueSync(_) => "queue-sync",
+        Message::QueueItemDetail(_) => "queue-item-detail",
         Message::Error { .. } => "error",
     }
 }
@@ -1486,7 +1487,8 @@ fn correlated_chat_response(
         | Message::QueueSnapshot(_)
         | Message::QueueChanged(_)
         | Message::ResumeQueue(_)
-        | Message::QueueSync(_) => {
+        | Message::QueueSync(_)
+        | Message::QueueItemDetail(_) => {
             Err(cli_err!(Protocol, "master returned an unexpected response"))
         }
     }

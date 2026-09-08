@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct QueueCache {
     items: BTreeMap<id_base::Id, protocol::WireQueueItemSummary>,
+    details: BTreeMap<id_base::Id, protocol::QueueItemDetailResponse>,
     cursor: u64,
     queue_revision: u64,
     has_more: bool,
@@ -47,8 +48,24 @@ impl QueueCache {
         // new reconciliation epoch rather than retaining a cursor from the
         // discarded item map; the next resume safely starts at the feed head.
         self.cursor = 0;
+        self.details.clear();
         self.queue_revision = response.queue_revision;
         self.has_more = response.has_more;
+        Ok(())
+    }
+
+    pub fn detail(&self, item_id: id_base::Id) -> Option<&protocol::QueueItemDetailResponse> {
+        self.details.get(&item_id)
+    }
+
+    pub(crate) fn apply_detail(
+        &mut self,
+        response: protocol::QueueItemDetailResponse,
+    ) -> Result<(), Error> {
+        validate(protocol::Message::QueueItemDetail(response.clone()))?;
+        self.items
+            .insert(response.item.item_id, response.item.clone());
+        self.details.insert(response.item.item_id, response);
         Ok(())
     }
 
@@ -71,6 +88,7 @@ impl QueueCache {
             return Ok(ApplyResult::ResyncRequired);
         }
         self.items.insert(item.item_id, item.clone());
+        self.details.remove(&item.item_id);
         self.cursor = sequence;
         self.queue_revision = self.queue_revision.max(item.queue_revision);
         Ok(ApplyResult::Applied)
