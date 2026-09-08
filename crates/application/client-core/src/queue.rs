@@ -43,6 +43,10 @@ impl QueueCache {
             .cloned()
             .map(|item| (item.item_id, item))
             .collect();
+        // QueueSnapshotResponse has no feed cursor. Treat the snapshot as a
+        // new reconciliation epoch rather than retaining a cursor from the
+        // discarded item map; the next resume safely starts at the feed head.
+        self.cursor = 0;
         self.queue_revision = response.queue_revision;
         self.has_more = response.has_more;
         Ok(())
@@ -64,7 +68,7 @@ impl QueueCache {
             return Ok(ApplyResult::Duplicate);
         }
         if self.cursor != 0 && sequence != self.cursor + 1 {
-            return Err(crate::protocol_error("queue change sequence has a gap"));
+            return Ok(ApplyResult::ResyncRequired);
         }
         self.items.insert(item.item_id, item.clone());
         self.cursor = sequence;
@@ -87,8 +91,14 @@ impl QueueCache {
         let mut preview = self.clone();
         let mut applied = 0;
         for change in &response.changes {
-            if preview.apply_change(change.sequence, change.item.clone())? == ApplyResult::Applied {
-                applied += 1;
+            match preview.apply_change(change.sequence, change.item.clone())? {
+                ApplyResult::Applied => applied += 1,
+                ApplyResult::Duplicate => {}
+                ApplyResult::ResyncRequired => {
+                    return Err(crate::protocol_error(
+                        "queue sync requires snapshot reconciliation",
+                    ));
+                }
             }
         }
         if preview.cursor != response.cursor {

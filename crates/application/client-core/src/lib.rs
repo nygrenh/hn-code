@@ -36,6 +36,9 @@ error_base::define_error!(
 pub enum ApplyResult {
     Applied,
     Duplicate,
+    /// The queue feed skipped a retained change; callers must issue
+    /// [`Client::resume_queue_frame`] and reconcile from a snapshot.
+    ResyncRequired,
 }
 
 /// Builds a wire pairing command without requiring an initialized session.
@@ -184,6 +187,105 @@ impl<S: ReplicaStore> Client<S> {
         }))
     }
 
+    /// Builds an idempotent execute-enqueue command for this session.
+    #[expect(clippy::too_many_arguments, reason = "mirrors the wire command")]
+    pub fn enqueue_execute_command(
+        &self,
+        request_id: RequestId,
+        workspace: impl Into<String>,
+        revision: impl Into<String>,
+        program: impl Into<String>,
+        arguments: Vec<String>,
+        directory: Option<String>,
+        environment: std::collections::BTreeMap<String, String>,
+        timeout_ms: u64,
+        output_limit: usize,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::EnqueueExecute {
+            request_id: request_id.into(),
+            session_id: self.session_id.into(),
+            workspace: workspace.into(),
+            revision: revision.into(),
+            program: program.into(),
+            arguments,
+            directory,
+            environment,
+            timeout_ms,
+            output_limit,
+        }))
+    }
+
+    /// Builds a bounded queue listing request from the queue head.
+    pub fn list_queue_command(&self, request_id: RequestId, page_items: u32) -> Frame {
+        self.list_queue_page_command(request_id, None, page_items)
+    }
+
+    /// Builds a bounded queue listing request after an item cursor.
+    pub fn list_queue_page_command(
+        &self,
+        request_id: RequestId,
+        after: Option<id_base::Id>,
+        page_items: u32,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::ListQueue {
+            request_id: request_id.into(),
+            after,
+            page_items,
+        }))
+    }
+
+    /// Builds a queue-item move request using the item's current revisions.
+    pub fn move_queue_item_command(
+        &self,
+        request_id: RequestId,
+        item_id: id_base::Id,
+        expected_queue_revision: u64,
+        expected_item_revision: u64,
+        position: u64,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::MoveQueueItem {
+            request_id: request_id.into(),
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            position,
+        }))
+    }
+
+    /// Builds a queue-item replacement request.
+    pub fn replace_queue_item_command(
+        &self,
+        request_id: RequestId,
+        item_id: id_base::Id,
+        expected_queue_revision: u64,
+        expected_item_revision: u64,
+        payload: protocol::WireQueueItemPayload,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::ReplaceQueueItem {
+            request_id: request_id.into(),
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+            payload,
+        }))
+    }
+
+    /// Builds a queue-item cancellation request.
+    pub fn cancel_queue_item_command(
+        &self,
+        request_id: RequestId,
+        item_id: id_base::Id,
+        expected_queue_revision: u64,
+        expected_item_revision: u64,
+    ) -> Frame {
+        Frame::new(Message::Command(Command::CancelQueueItem {
+            request_id: request_id.into(),
+            item_id,
+            expected_queue_revision,
+            expected_item_revision,
+        }))
+    }
+
     /// Builds a queue-change-feed resume request from the local cursor.
     pub fn resume_queue_frame(&self, request_id: RequestId, page_items: u32) -> Frame {
         Frame::new(Message::ResumeQueue(protocol::ResumeQueueRequest {
@@ -215,6 +317,36 @@ impl<S: ReplicaStore> Client<S> {
         response: protocol::QueueSyncResponse,
     ) -> Result<usize, Error> {
         self.queue.apply_sync(&response)
+    }
+
+    /// Applies one unsolicited queue update or correlated queue response.
+    ///
+    /// Queue changes are accepted independently of command responses. A gap
+    /// returns [`ApplyResult::ResyncRequired`] without mutating the cache;
+    /// callers should issue [`Self::resume_queue_frame`] and apply the
+    /// resulting sync/snapshot before processing later changes.
+    pub fn apply_queue_message(&mut self, message: &Message) -> Result<ApplyResult, Error> {
+        match message {
+            Message::QueueChanged(response) => self.apply_queue_change(response.clone()),
+            Message::QueueSnapshot(response) => {
+                self.apply_queue_snapshot(response.clone())?;
+                Ok(ApplyResult::Applied)
+            }
+            Message::QueueSync(response) => {
+                if response.snapshot_required {
+                    self.apply_queue_sync(response.clone())?;
+                    Ok(ApplyResult::ResyncRequired)
+                } else {
+                    let applied = self.apply_queue_sync(response.clone())?;
+                    Ok(if applied == 0 {
+                        ApplyResult::Duplicate
+                    } else {
+                        ApplyResult::Applied
+                    })
+                }
+            }
+            _ => Err(protocol_error("message is not a queue update")),
+        }
     }
 
     /// Builds a wire resume command for a request.
@@ -705,8 +837,10 @@ mod tests {
         let mut cache = QueueCache::default();
         assert_eq!(cache.apply_change(2, first).unwrap(), ApplyResult::Applied);
         let before = cache.clone();
-        let error = cache.apply_change(4, second).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Protocol);
+        assert_eq!(
+            cache.apply_change(4, second).unwrap(),
+            ApplyResult::ResyncRequired
+        );
         assert_eq!(cache, before);
     }
 
