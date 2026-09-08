@@ -21,6 +21,10 @@ pub const MAX_QUEUE_CHANGE_PAGE_ITEMS: usize = 128;
 /// The largest allowed byte length of a queued message payload.
 pub const MAX_QUEUE_MESSAGE_BYTES: usize = 256 * 1024;
 
+/// The largest allowed checkpoint label or model-profile alias in a queued
+/// payload.
+pub const MAX_QUEUE_CONTROL_TEXT_BYTES: usize = 128;
+
 /// The largest allowed argument count of a queued execution payload.
 pub const MAX_QUEUE_EXECUTE_ARGUMENTS: usize = 128;
 
@@ -326,6 +330,12 @@ pub enum QueueItemKind {
     Message,
     /// The item runs a validated argv execution request.
     Execute,
+    /// The item creates a named checkpoint.
+    CreateCheckpoint,
+    /// The item completes the session.
+    CompleteSession,
+    /// The item selects the session's model profile.
+    SelectModelProfile,
 }
 
 impl QueueItemKind {
@@ -334,6 +344,9 @@ impl QueueItemKind {
         match self {
             Self::Message => "message",
             Self::Execute => "execute",
+            Self::CreateCheckpoint => "create_checkpoint",
+            Self::CompleteSession => "complete_session",
+            Self::SelectModelProfile => "select_model_profile",
         }
     }
 }
@@ -351,6 +364,9 @@ impl std::str::FromStr for QueueItemKind {
         match value {
             "message" => Ok(Self::Message),
             "execute" => Ok(Self::Execute),
+            "create_checkpoint" => Ok(Self::CreateCheckpoint),
+            "complete_session" => Ok(Self::CompleteSession),
+            "select_model_profile" => Ok(Self::SelectModelProfile),
             _ => Err(session_err!(
                 InvalidQueue,
                 format!("unknown queue item kind: {value}"),
@@ -587,6 +603,12 @@ pub enum QueueItemPayload {
     },
     /// Runs a validated argv execution request.
     Execute(QueueExecutePayload),
+    /// Creates a named checkpoint after the item is claimed.
+    CreateCheckpoint { label: String },
+    /// Completes the session after the item is claimed.
+    CompleteSession,
+    /// Selects the session model profile after the item is claimed.
+    SelectModelProfile { profile: String },
 }
 
 impl QueueItemPayload {
@@ -611,11 +633,61 @@ impl QueueItemPayload {
         Ok(Self::Message { content })
     }
 
+    /// Creates a validated checkpoint payload.
+    pub fn create_checkpoint(label: impl Into<String>) -> Result<Self, Error> {
+        let label = label.into();
+        if label.is_empty() || label.len() > MAX_QUEUE_CONTROL_TEXT_BYTES {
+            return Err(session_err!(
+                InvalidQueue,
+                "queue checkpoint label is invalid"
+            ));
+        }
+        Ok(Self::CreateCheckpoint { label })
+    }
+
+    /// Creates a validated model-profile selection payload.
+    pub fn select_model_profile(profile: impl Into<String>) -> Result<Self, Error> {
+        let profile = profile.into();
+        if profile.is_empty()
+            || profile.len() > MAX_QUEUE_CONTROL_TEXT_BYTES
+            || !profile.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+            })
+        {
+            return Err(session_err!(InvalidQueue, "queue model profile is invalid"));
+        }
+        Ok(Self::SelectModelProfile { profile })
+    }
+
+    /// Creates a session-completion payload.
+    pub const fn complete_session() -> Self {
+        Self::CompleteSession
+    }
+
+    /// Returns the checkpoint label, when this is a checkpoint payload.
+    pub fn checkpoint_label(&self) -> Option<&str> {
+        match self {
+            Self::CreateCheckpoint { label } => Some(label),
+            _ => None,
+        }
+    }
+
+    /// Returns the selected profile, when this is a profile-selection payload.
+    pub fn selected_profile(&self) -> Option<&str> {
+        match self {
+            Self::SelectModelProfile { profile } => Some(profile),
+            _ => None,
+        }
+    }
+
     /// Returns the kind of item this payload produces.
     pub const fn kind(&self) -> QueueItemKind {
         match self {
             Self::Message { .. } => QueueItemKind::Message,
             Self::Execute(_) => QueueItemKind::Execute,
+            Self::CreateCheckpoint { .. } => QueueItemKind::CreateCheckpoint,
+            Self::CompleteSession => QueueItemKind::CompleteSession,
+            Self::SelectModelProfile { .. } => QueueItemKind::SelectModelProfile,
         }
     }
 }

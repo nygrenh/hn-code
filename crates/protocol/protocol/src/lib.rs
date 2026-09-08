@@ -573,6 +573,9 @@ struct ExecutionResultPayload {
 pub enum WireQueueItemKind {
     Message,
     Execute,
+    CreateCheckpoint,
+    CompleteSession,
+    SelectModelProfile,
 }
 
 /// The lifecycle state of a queue item, mirrored from
@@ -586,6 +589,18 @@ pub enum WireQueueItemState {
     Failed,
     Cancelled,
     Unknown,
+}
+
+impl From<session::QueueItemKind> for WireQueueItemKind {
+    fn from(kind: session::QueueItemKind) -> Self {
+        match kind {
+            session::QueueItemKind::Message => Self::Message,
+            session::QueueItemKind::Execute => Self::Execute,
+            session::QueueItemKind::CreateCheckpoint => Self::CreateCheckpoint,
+            session::QueueItemKind::CompleteSession => Self::CompleteSession,
+            session::QueueItemKind::SelectModelProfile => Self::SelectModelProfile,
+        }
+    }
 }
 
 /// The payload of one queue item at the protocol boundary: message text or a
@@ -607,6 +622,86 @@ pub enum WireQueueItemPayload {
         timeout_ms: u64,
         output_limit: usize,
     },
+    CreateCheckpoint {
+        label: String,
+    },
+    CompleteSession,
+    SelectModelProfile {
+        profile: String,
+    },
+}
+
+impl TryFrom<WireQueueItemPayload> for session::QueueItemPayload {
+    type Error = Error;
+
+    fn try_from(payload: WireQueueItemPayload) -> Result<Self, Self::Error> {
+        match payload {
+            WireQueueItemPayload::Message { content } => {
+                session::QueueItemPayload::message(content).map_err(|error| {
+                    protocol_err!(InvalidCorrelation, "queue payload is invalid", error)
+                })
+            }
+            WireQueueItemPayload::Execute {
+                workspace,
+                revision,
+                program,
+                arguments,
+                directory,
+                environment,
+                timeout_ms,
+                output_limit,
+            } => session::QueueExecutePayload::try_new(
+                workspace,
+                revision,
+                program,
+                arguments,
+                directory,
+                environment,
+                timeout_ms,
+                output_limit,
+            )
+            .map(session::QueueItemPayload::Execute)
+            .map_err(|error| protocol_err!(InvalidCorrelation, "queue payload is invalid", error)),
+            WireQueueItemPayload::CreateCheckpoint { label } => {
+                session::QueueItemPayload::create_checkpoint(label).map_err(|error| {
+                    protocol_err!(InvalidCorrelation, "queue payload is invalid", error)
+                })
+            }
+            WireQueueItemPayload::CompleteSession => {
+                Ok(session::QueueItemPayload::complete_session())
+            }
+            WireQueueItemPayload::SelectModelProfile { profile } => {
+                session::QueueItemPayload::select_model_profile(profile).map_err(|error| {
+                    protocol_err!(InvalidCorrelation, "queue payload is invalid", error)
+                })
+            }
+        }
+    }
+}
+
+impl From<session::QueueItemPayload> for WireQueueItemPayload {
+    fn from(payload: session::QueueItemPayload) -> Self {
+        match payload {
+            session::QueueItemPayload::Message { content } => Self::Message { content },
+            session::QueueItemPayload::Execute(execute) => Self::Execute {
+                workspace: execute.workspace().to_owned(),
+                revision: execute.revision().to_owned(),
+                program: execute.program().to_owned(),
+                arguments: execute.arguments().to_vec(),
+                directory: execute.directory().map(ToOwned::to_owned),
+                environment: execute.environment().clone(),
+                timeout_ms: execute.timeout_ms(),
+                output_limit: execute.output_limit(),
+            },
+            session::QueueItemPayload::CreateCheckpoint { label } => {
+                Self::CreateCheckpoint { label }
+            }
+            session::QueueItemPayload::CompleteSession => Self::CompleteSession,
+            session::QueueItemPayload::SelectModelProfile { profile } => {
+                Self::SelectModelProfile { profile }
+            }
+        }
+    }
 }
 
 /// A cheap-to-materialize projection of one queue item, for bounded listings
@@ -2369,6 +2464,17 @@ fn put_identity_queue_payload(output: &mut Vec<u8>, payload: &WireQueueItemPaylo
             output.extend_from_slice(&timeout_ms.to_le_bytes());
             output.extend_from_slice(&(*output_limit as u64).to_le_bytes());
         }
+        WireQueueItemPayload::CreateCheckpoint { label } => {
+            put_identity_tag(output, b"create-checkpoint");
+            put_identity_string(output, label);
+        }
+        WireQueueItemPayload::CompleteSession => {
+            put_identity_tag(output, b"complete-session");
+        }
+        WireQueueItemPayload::SelectModelProfile { profile } => {
+            put_identity_tag(output, b"select-model-profile");
+            put_identity_string(output, profile);
+        }
     }
 }
 
@@ -3010,6 +3116,19 @@ fn valid_queue_item_payload(payload: &WireQueueItemPayload) -> bool {
             *timeout_ms,
             *output_limit,
         ),
+        WireQueueItemPayload::CreateCheckpoint { label } => {
+            !label.is_empty() && label.len() <= session::MAX_QUEUE_CONTROL_TEXT_BYTES
+        }
+        WireQueueItemPayload::CompleteSession => true,
+        WireQueueItemPayload::SelectModelProfile { profile } => {
+            !profile.is_empty()
+                && profile.len() <= session::MAX_QUEUE_CONTROL_TEXT_BYTES
+                && profile.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'-' | b'_')
+                })
+        }
     }
 }
 

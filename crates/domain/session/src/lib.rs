@@ -26,10 +26,10 @@ pub use model::{
     IdempotencyKey, Session, SessionSnapshot, SessionStatus,
 };
 pub use queue::{
-    MAX_QUEUE_CHANGE_PAGE_ITEMS, MAX_QUEUE_EXECUTE_ARGUMENTS, MAX_QUEUE_EXECUTE_ENVIRONMENT,
-    MAX_QUEUE_EXECUTE_ITEM_BYTES, MAX_QUEUE_EXECUTE_OUTPUT_BYTES, MAX_QUEUE_EXECUTE_TIMEOUT_MS,
-    MAX_QUEUE_LIST_PAGE_ITEMS, MAX_QUEUE_MESSAGE_BYTES, QueueChange, QueueChangePage,
-    QueueChangeSequence, QueueChangesResult, QueueClaim, QueueCompletionOutcome,
+    MAX_QUEUE_CHANGE_PAGE_ITEMS, MAX_QUEUE_CONTROL_TEXT_BYTES, MAX_QUEUE_EXECUTE_ARGUMENTS,
+    MAX_QUEUE_EXECUTE_ENVIRONMENT, MAX_QUEUE_EXECUTE_ITEM_BYTES, MAX_QUEUE_EXECUTE_OUTPUT_BYTES,
+    MAX_QUEUE_EXECUTE_TIMEOUT_MS, MAX_QUEUE_LIST_PAGE_ITEMS, MAX_QUEUE_MESSAGE_BYTES, QueueChange,
+    QueueChangePage, QueueChangeSequence, QueueChangesResult, QueueClaim, QueueCompletionOutcome,
     QueueEditOperation, QueueEnqueueRequest, QueueEnqueueResult, QueueExecutePayload,
     QueueItemDetail, QueueItemId, QueueItemKind, QueueItemPayload, QueueItemState,
     QueueItemSummary, QueueLeaseFence, QueueListPage, QueuePosition, QueueRepository,
