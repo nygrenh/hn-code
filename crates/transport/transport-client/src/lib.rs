@@ -239,8 +239,12 @@ impl ClientTransport {
     ///
     /// # Deadline and cancellation
     ///
-    /// This variant has no implicit deadline. Dropping the future cancels the
-    /// receive and makes the connection terminal.
+    /// This future is cancellation-safe: dropping it before it resolves
+    /// (e.g. a sibling `select!` branch winning) loses no buffered data and
+    /// does not mark the connection terminal. Only a genuine timeout, I/O or
+    /// protocol error, EOF, or peer close marks the connection terminal. A
+    /// caller may safely construct a fresh `recv`/`recv_until` future on
+    /// every `select!` iteration instead of pinning and reusing one.
     ///
     /// # Blocking
     ///
@@ -248,16 +252,20 @@ impl ClientTransport {
     ///
     /// # Cleanup
     ///
-    /// The connection guard records EOF, failure, or cancellation; no receive
-    /// task is detached.
+    /// EOF or failure is recorded on the connection; no receive task is
+    /// detached. A dropped-but-incomplete receive leaves no state behind
+    /// either, since the underlying socket retains any partially-decoded
+    /// frame.
     pub async fn recv(&mut self) -> Result<Option<RawMessage>, Error> {
         self.recv_inner(None).await
     }
 
     /// Receives the next payload before `deadline`.
     ///
-    /// A timeout or cancellation makes the connection terminal. Callers that
-    /// need to retry should create a new connection rather than reuse it.
+    /// A genuine timeout makes the connection terminal. Callers that need to
+    /// retry should create a new connection rather than reuse it.
+    /// Cancellation (the future being dropped before it resolves) is not
+    /// terminal — see the cancellation-safety note on [`Self::recv`].
     ///
     /// # Errors
     ///
@@ -270,8 +278,8 @@ impl ClientTransport {
     ///
     /// # Cleanup
     ///
-    /// Timeout, failure, or cancellation leaves the connection terminal and
-    /// releases the receive future's owned I/O state.
+    /// Timeout or failure leaves the connection terminal and releases the
+    /// receive future's owned I/O state.
     pub async fn recv_until(&mut self, deadline: Instant) -> Result<Option<RawMessage>, Error> {
         self.recv_inner(Some(deadline)).await
     }
@@ -368,16 +376,17 @@ impl ClientTransport {
         Ok(())
     }
 
+    // No `TerminalOnDrop`: a dropped poll loses no buffered data, so only
+    // genuine terminal outcomes close, each via an explicit return.
     async fn recv_inner(&mut self, deadline: Option<Instant>) -> Result<Option<RawMessage>, Error> {
         self.ensure_open()?;
-        let terminal = TerminalOnDrop::new(&mut self.closed);
         loop {
             let next = match deadline {
                 Some(deadline) => {
                     match timeout_at(TokioInstant::from_std(deadline), self.socket.next()).await {
                         Ok(next) => next,
                         Err(_) => {
-                            return Err(transport_client_err!(
+                            return self.close_and_return(transport_client_err!(
                                 Timeout,
                                 "transport receive deadline expired",
                             ));
@@ -387,23 +396,24 @@ impl ClientTransport {
                 None => self.socket.next().await,
             };
             let Some(message) = next else {
-                terminal.complete();
                 self.closed = true;
                 return Ok(None);
             };
-            let message =
-                message.map_err(|error| receive_error(error, self.config.max_message_size()))?;
+            let message = match message {
+                Ok(message) => message,
+                Err(error) => {
+                    return self
+                        .close_and_return(receive_error(error, self.config.max_message_size()));
+                }
+            };
             match message {
                 Message::Binary(payload) => {
-                    terminal.complete();
                     return Ok(Some(RawMessage::from_vec(payload.to_vec())));
                 }
                 Message::Text(payload) => {
-                    terminal.complete();
                     return Ok(Some(RawMessage::from_bytes(payload.as_bytes())));
                 }
                 Message::Close(_) => {
-                    terminal.complete();
                     self.closed = true;
                     return Ok(None);
                 }
@@ -442,6 +452,12 @@ impl ClientTransport {
             return Err(transport_client_err!(Closed, "transport is closed"));
         }
         Ok(())
+    }
+
+    /// Marks the connection closed and returns `err`.
+    fn close_and_return<T>(&mut self, err: Error) -> Result<T, Error> {
+        self.closed = true;
+        Err(err)
     }
 
     /// Returns true after EOF, close, timeout, cancellation, or any I/O
@@ -511,6 +527,11 @@ fn receive_error(error: tokio_tungstenite::tungstenite::Error, configured_max: u
     }
 }
 
+/// Marks the connection's closed flag terminal if dropped before
+/// `complete`. Used only by the write paths (`send`/`close`), where a
+/// dropped-but-incomplete operation may have partially flushed a frame and
+/// so must conservatively be treated as terminal. `recv` does not use this
+/// guard: reads are safe to abandon mid-poll (see `recv_inner`).
 struct TerminalOnDrop<'a> {
     closed: &'a mut bool,
     completed: bool,
@@ -684,8 +705,10 @@ mod tests {
         ));
     }
 
+    // Regression test: a select!-loss drop of recv_until must not close the
+    // connection, and a later recv must still get the next message intact.
     #[tokio::test]
-    async fn cancelled_receive_is_terminal() {
+    async fn dropped_receive_future_does_not_close_the_connection() {
         let server = ServerTransport::bind("127.0.0.1:0")
             .await
             .expect("bind loopback");
@@ -699,18 +722,31 @@ mod tests {
         let mut client = ClientTransport::connect(&format!("ws://{address}"))
             .await
             .expect("connect loopback");
-        let _connection = join_accept_fixture(accept).await;
+        let mut connection = join_accept_fixture(accept).await;
         {
             let receive = client.recv_until(fixture_deadline());
             tokio::pin!(receive);
             tokio::select! {
                 _ = &mut receive => panic!("receive unexpectedly completed"),
-                _ = tokio::time::sleep(Duration::from_millis(1)) => {}
+                _ = tokio::time::sleep(Duration::from_millis(20)) => {}
             }
         }
         assert!(
-            matches!(client.send_until(RawMessage::from_vec(vec![1]), fixture_deadline()).await, Err(error) if matches!(error.kind(), ErrorKind::Closed))
+            !client.is_closed(),
+            "a benign select!-loss drop must not close the connection"
         );
+
+        connection
+            .send_until(RawMessage::from_vec(vec![4, 5, 6]), fixture_deadline())
+            .await
+            .expect("server send");
+        let message = client
+            .recv_until(fixture_deadline())
+            .await
+            .expect("recv after drop")
+            .expect("payload");
+        assert_eq!(message, RawMessage::from_vec(vec![4, 5, 6]));
+        assert!(!client.is_closed());
     }
 
     #[test]

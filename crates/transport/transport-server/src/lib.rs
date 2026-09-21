@@ -241,7 +241,7 @@ impl ServerConnection {
     /// Returns true after EOF, close, timeout, cancellation, or any I/O
     /// failure. Terminal connections cannot be retried.
     pub fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::SeqCst)
+        self.closed.load(Ordering::Acquire)
     }
 
     /// Returns the validated message limit used by this connection.
@@ -263,7 +263,8 @@ impl ServerConnection {
     /// # Deadline and cancellation
     ///
     /// This variant has no implicit deadline. Dropping the future cancels the
-    /// write and makes the connection terminal.
+    /// write and makes the connection terminal, since a write may have been
+    /// partially flushed and resuming would corrupt the frame.
     ///
     /// # Blocking
     ///
@@ -312,8 +313,12 @@ impl ServerConnection {
     ///
     /// # Deadline and cancellation
     ///
-    /// This variant has no implicit deadline. Dropping the future cancels the
-    /// receive and makes the connection terminal.
+    /// This future is cancellation-safe: dropping it before it resolves
+    /// (e.g. a sibling `select!` branch winning) loses no buffered data and
+    /// does not mark the connection terminal. Only a genuine timeout, I/O or
+    /// protocol error, EOF, or peer close marks the connection terminal. A
+    /// caller may safely construct a fresh `recv`/`recv_until` future on
+    /// every `select!` iteration instead of pinning and reusing one.
     ///
     /// # Blocking
     ///
@@ -321,14 +326,18 @@ impl ServerConnection {
     ///
     /// # Cleanup
     ///
-    /// EOF, failure, or cancellation is recorded by the connection guard; no
-    /// receive task is detached.
+    /// EOF or failure is recorded by the connection's closed flag; no
+    /// receive task is detached. A dropped-but-incomplete receive leaves no
+    /// state behind either, since the underlying socket retains any
+    /// partially-decoded frame.
     pub async fn recv(&mut self) -> Result<Option<RawMessage>, Error> {
         self.recv_inner(None).await
     }
 
-    /// Receives the next payload before `deadline`. Timeout or cancellation is
-    /// terminal; retry by creating a new connection.
+    /// Receives the next payload before `deadline`. A genuine timeout is
+    /// terminal; retry by creating a new connection. Cancellation (the
+    /// future being dropped before it resolves) is not terminal — see the
+    /// cancellation-safety note on [`Self::recv`].
     ///
     /// # Errors
     ///
@@ -340,8 +349,8 @@ impl ServerConnection {
     ///
     /// # Cleanup
     ///
-    /// Timeout, failure, or cancellation leaves the connection terminal and
-    /// releases the receive future's owned I/O state.
+    /// Timeout or failure leaves the connection terminal and releases the
+    /// receive future's owned I/O state.
     pub async fn recv_until(&mut self, deadline: Instant) -> Result<Option<RawMessage>, Error> {
         self.recv_inner(Some(deadline)).await
     }
@@ -433,16 +442,17 @@ impl ServerConnection {
         Ok(())
     }
 
+    // No `TerminalOnDrop`: a dropped poll loses no buffered data, so only
+    // genuine terminal outcomes close, each via an explicit return.
     async fn recv_inner(&mut self, deadline: Option<Instant>) -> Result<Option<RawMessage>, Error> {
         self.ensure_open()?;
-        let terminal = TerminalOnDrop::new(&self.closed);
         loop {
             let next = match deadline {
                 Some(deadline) => {
                     match timeout_at(TokioInstant::from_std(deadline), self.socket.next()).await {
                         Ok(next) => next,
                         Err(_) => {
-                            return Err(transport_server_err!(
+                            return self.close_and_return(transport_server_err!(
                                 Timeout,
                                 "transport receive deadline expired",
                             ));
@@ -452,24 +462,25 @@ impl ServerConnection {
                 None => self.socket.next().await,
             };
             let Some(message) = next else {
-                terminal.complete();
-                self.closed.store(true, Ordering::SeqCst);
+                self.closed.store(true, Ordering::Release);
                 return Ok(None);
             };
-            let message =
-                message.map_err(|error| receive_error(error, self.config.max_message_size()))?;
+            let message = match message {
+                Ok(message) => message,
+                Err(error) => {
+                    return self
+                        .close_and_return(receive_error(error, self.config.max_message_size()));
+                }
+            };
             match message {
                 Message::Binary(payload) => {
-                    terminal.complete();
                     return Ok(Some(RawMessage::from_vec(payload.to_vec())));
                 }
                 Message::Text(payload) => {
-                    terminal.complete();
                     return Ok(Some(RawMessage::from_bytes(payload.as_bytes())));
                 }
                 Message::Close(_) => {
-                    terminal.complete();
-                    self.closed.store(true, Ordering::SeqCst);
+                    self.closed.store(true, Ordering::Release);
                     return Ok(None);
                 }
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
@@ -498,12 +509,18 @@ impl ServerConnection {
         };
         result.map_err(|error| transport_server_err!(Close, "WebSocket close failed", error,))?;
         terminal.complete();
-        self.closed.store(true, Ordering::SeqCst);
+        self.closed.store(true, Ordering::Release);
         Ok(())
     }
 
     fn ensure_open(&self) -> Result<(), Error> {
         ensure_open(&self.closed)
+    }
+
+    /// Marks the connection closed and returns `err`.
+    fn close_and_return<T>(&self, err: Error) -> Result<T, Error> {
+        self.closed.store(true, Ordering::Release);
+        Err(err)
     }
 
     /// Splits this connection into independent read and write halves that
@@ -556,10 +573,10 @@ impl ServerConnectionReader {
     /// Returns true after EOF, close, timeout, cancellation, or any I/O
     /// failure on either half. Terminal connections cannot be retried.
     pub fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::SeqCst)
+        self.closed.load(Ordering::Acquire)
     }
 
-    /// Receives the next payload before `deadline`. Timeout or cancellation is
+    /// Receives the next payload before `deadline`. A genuine timeout is
     /// terminal for both halves; retry by creating a new connection.
     ///
     /// # Errors
@@ -568,53 +585,59 @@ impl ServerConnectionReader {
     ///
     /// # Deadline and cancellation
     ///
-    /// Dropping this future cancels the receive and makes the connection
-    /// terminal for both halves. A caller that races this future in a
-    /// `select!` alongside other branches must pin it and reuse the same
-    /// future across loop iterations rather than recreating it, so a
-    /// sibling branch winning the race does not cancel an in-flight read.
+    /// This future is cancellation-safe: dropping it before it resolves
+    /// (e.g. a sibling `select!` branch winning) loses no buffered data and
+    /// does not mark the connection terminal. A caller may safely construct
+    /// a fresh `recv_until` future on every `select!` iteration instead of
+    /// pinning and reusing one.
     ///
     /// # Blocking
     ///
     /// Receiving is asynchronous and does not block an executor thread.
     pub async fn recv_until(&mut self, deadline: Instant) -> Result<Option<RawMessage>, Error> {
         ensure_open(&self.closed)?;
-        let terminal = TerminalOnDrop::new(&self.closed);
         loop {
             let next = match timeout_at(TokioInstant::from_std(deadline), self.stream.next()).await
             {
                 Ok(next) => next,
                 Err(_) => {
-                    return Err(transport_server_err!(
+                    return self.close_and_return(transport_server_err!(
                         Timeout,
                         "transport receive deadline expired",
                     ));
                 }
             };
             let Some(message) = next else {
-                terminal.complete();
-                self.closed.store(true, Ordering::SeqCst);
+                self.closed.store(true, Ordering::Release);
                 return Ok(None);
             };
-            let message =
-                message.map_err(|error| receive_error(error, self.config.max_message_size()))?;
+            let message = match message {
+                Ok(message) => message,
+                Err(error) => {
+                    return self
+                        .close_and_return(receive_error(error, self.config.max_message_size()));
+                }
+            };
             match message {
                 Message::Binary(payload) => {
-                    terminal.complete();
                     return Ok(Some(RawMessage::from_vec(payload.to_vec())));
                 }
                 Message::Text(payload) => {
-                    terminal.complete();
                     return Ok(Some(RawMessage::from_bytes(payload.as_bytes())));
                 }
                 Message::Close(_) => {
-                    terminal.complete();
-                    self.closed.store(true, Ordering::SeqCst);
+                    self.closed.store(true, Ordering::Release);
                     return Ok(None);
                 }
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
             }
         }
+    }
+
+    /// Marks the connection closed and returns `err`.
+    fn close_and_return<T>(&self, err: Error) -> Result<T, Error> {
+        self.closed.store(true, Ordering::Release);
+        Err(err)
     }
 }
 
@@ -639,7 +662,7 @@ impl ServerConnectionWriter {
     /// Returns true after EOF, close, timeout, cancellation, or any I/O
     /// failure on either half. Terminal connections cannot be retried.
     pub fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::SeqCst)
+        self.closed.load(Ordering::Acquire)
     }
 
     /// Sends one payload before `deadline`. Timeout or cancellation is
@@ -720,13 +743,13 @@ impl ServerConnectionWriter {
             }
         }
         terminal.complete();
-        self.closed.store(true, Ordering::SeqCst);
+        self.closed.store(true, Ordering::Release);
         Ok(())
     }
 }
 
 fn ensure_open(closed: &AtomicBool) -> Result<(), Error> {
-    if closed.load(Ordering::SeqCst) {
+    if closed.load(Ordering::Acquire) {
         return Err(transport_server_err!(Closed, "transport is closed"));
     }
     Ok(())
@@ -759,8 +782,10 @@ fn receive_error(error: WebSocketError, configured_max: usize) -> Error {
 }
 
 /// Marks a connection's shared closed flag terminal if dropped before
-/// `complete`, used by [`ServerConnection`] and its split
-/// [`ServerConnectionReader`]/[`ServerConnectionWriter`] halves.
+/// `complete`. Used only by the write paths (`send`/`close`), where a
+/// dropped-but-incomplete operation may have partially flushed a frame and
+/// so must conservatively be treated as terminal. `recv` does not use this
+/// guard: reads are safe to abandon mid-poll (see `recv_inner`).
 struct TerminalOnDrop<'a> {
     closed: &'a AtomicBool,
     completed: bool,
@@ -782,7 +807,7 @@ impl<'a> TerminalOnDrop<'a> {
 impl Drop for TerminalOnDrop<'_> {
     fn drop(&mut self) {
         if !self.completed {
-            self.closed.store(true, Ordering::SeqCst);
+            self.closed.store(true, Ordering::Release);
         }
     }
 }
@@ -793,9 +818,14 @@ pub mod re_exports;
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+
     use super::{
-        MAX_MESSAGE_SIZE, ServerConnection, ServerConnectionReader, ServerConnectionWriter,
-        ServerTransport, TransportConfig,
+        MAX_MESSAGE_SIZE, RawMessage, ServerConnection, ServerConnectionReader,
+        ServerConnectionWriter, ServerTransport, TransportConfig,
     };
 
     #[test]
@@ -815,5 +845,87 @@ mod tests {
         assert_send_sync::<ServerConnectionReader>();
         assert_send_sync::<ServerConnectionWriter>();
         assert_send_sync::<super::Error>();
+    }
+
+    fn fixture_deadline() -> Instant {
+        Instant::now() + Duration::from_secs(5)
+    }
+
+    // Regression test: a select!-loss drop of recv_until must not close the
+    // connection, and a later recv must still get the next message intact.
+    #[tokio::test]
+    async fn dropped_recv_future_does_not_close_the_connection() {
+        let server = ServerTransport::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let address = server.local_addr().expect("local address");
+        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
+            .await
+            .expect("client connect");
+        let mut connection = accept.await.expect("accept task");
+
+        {
+            let recv = connection.recv_until(fixture_deadline());
+            tokio::pin!(recv);
+            tokio::select! {
+                _ = &mut recv => panic!("recv unexpectedly completed first"),
+                () = tokio::time::sleep(Duration::from_millis(20)) => {}
+            }
+        }
+        assert!(
+            !connection.is_closed(),
+            "a benign select!-loss drop must not close the connection"
+        );
+
+        client
+            .send(Message::Binary(vec![1, 2, 3].into()))
+            .await
+            .expect("client send");
+        let message = connection
+            .recv_until(fixture_deadline())
+            .await
+            .expect("recv after drop")
+            .expect("payload");
+        assert_eq!(message, RawMessage::from_vec(vec![1, 2, 3]));
+        assert!(!connection.is_closed());
+    }
+
+    // Same proof for the split reader half, used by master's serving loop.
+    #[tokio::test]
+    async fn dropped_reader_recv_future_does_not_close_the_connection() {
+        let server = ServerTransport::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let address = server.local_addr().expect("local address");
+        let accept = tokio::spawn(async move { server.accept().await.expect("accept loopback") });
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
+            .await
+            .expect("client connect");
+        let connection = accept.await.expect("accept task");
+        let (mut reader, writer) = connection.into_split();
+
+        for _ in 0..3 {
+            let recv = reader.recv_until(fixture_deadline());
+            tokio::pin!(recv);
+            tokio::select! {
+                _ = &mut recv => panic!("recv unexpectedly completed first"),
+                () = tokio::time::sleep(Duration::from_millis(5)) => {}
+            }
+        }
+        assert!(!reader.is_closed());
+        assert!(!writer.is_closed());
+
+        client
+            .send(Message::Binary(vec![9, 8, 7].into()))
+            .await
+            .expect("client send");
+        let message = reader
+            .recv_until(fixture_deadline())
+            .await
+            .expect("recv after repeated drops")
+            .expect("payload");
+        assert_eq!(message, RawMessage::from_vec(vec![9, 8, 7]));
+        assert!(!reader.is_closed());
     }
 }

@@ -24,3 +24,4 @@ tokio = { workspace = true, features = [
   "rt-multi-thread",
   "time",
 ] }
+tokio-tungstenite = { workspace = true, features = ["connect"] }
