@@ -2604,15 +2604,27 @@ impl Drop for HandlerTaskOwner {
 /// arrives without an in-flight connection, e.g. direct in-process calls).
 enum AppendMessageMode<'a> {
     NonStreaming,
-    Streaming {
-        connection: &'a mut ServerConnectionWriter,
-        channel: &'a mut SecureChannel,
-    },
+    Streaming(ConnectionContext<'a>),
 }
 
-struct StreamingTarget<'a> {
-    connection: &'a mut ServerConnectionWriter,
+/// The write path for one connection: the writer half of the split
+/// connection and the secure channel used to encrypt outgoing frames.
+/// Bundled into one value so downstream call layers thread a single
+/// parameter instead of the writer and channel separately.
+struct ConnectionContext<'a> {
+    writer: &'a mut ServerConnectionWriter,
     channel: &'a mut SecureChannel,
+}
+
+impl<'a> ConnectionContext<'a> {
+    /// Reborrows this context with a shorter lifetime, so it can be passed
+    /// into a call while leaving the original usable afterward.
+    fn reborrow(&mut self) -> ConnectionContext<'_> {
+        ConnectionContext {
+            writer: &mut *self.writer,
+            channel: &mut *self.channel,
+        }
+    }
 }
 
 impl<R> MasterEndpoint<R>
@@ -2972,37 +2984,42 @@ where
             None
         };
 
-        // Split so a queue-change broadcast can be pushed without cancelling a pending read:
-        // `recv_until` is cancellation-unsafe, so its future is pinned and reused across select! iterations, not recreated.
+        // Split so a queue-change broadcast can be pushed without blocking on
+        // a pending read: `recv_until` is now cancellation-safe (dropping it
+        // when a sibling select! branch wins loses no state), so it can be
+        // constructed fresh each iteration instead of pinned and reused.
         let (mut reader, mut writer) = connection.into_split();
 
         'serving: loop {
             let deadline = operation_deadline(self.config.io_timeout());
-            let bytes = {
-                let recv_future = reader.recv_until(deadline);
-                tokio::pin!(recv_future);
-                loop {
-                    let notification = async {
-                        match queue_subscription.as_mut() {
-                            Some(subscription) => subscription.recv().await,
-                            None => std::future::pending().await,
-                        }
-                    };
-                    ::tokio::select! {
-                        result = &mut recv_future => break result.map_err(|error| {
-                            master_err!(Transport, "master failed to receive a frame", error,)
-                        })?,
-                        notification = notification => match notification {
-                            Some(message) => {
-                                self.send_frame_to(&mut writer, &mut channel, message).await?;
-                            }
-                            // The registry only drops a sender after a failed
-                            // bounded send. Closing this one peer leaves every
-                            // other collaborator and the worker unaffected.
-                            None => break 'serving,
-                        },
-                        _ = shutdown.changed() => break 'serving,
+            let bytes = loop {
+                let notification = async {
+                    match queue_subscription.as_mut() {
+                        Some(subscription) => subscription.recv().await,
+                        None => std::future::pending().await,
                     }
+                };
+                ::tokio::select! {
+                    result = reader.recv_until(deadline) => break result.map_err(|error| {
+                        master_err!(Transport, "master failed to receive a frame", error,)
+                    })?,
+                    notification = notification => match notification {
+                        Some(message) => {
+                            self.send_frame_to(
+                                &mut ConnectionContext {
+                                    writer: &mut writer,
+                                    channel: &mut channel,
+                                },
+                                message,
+                            )
+                            .await?;
+                        }
+                        // The registry only drops a sender after a failed
+                        // bounded send. Closing this one peer leaves every
+                        // other collaborator and the worker unaffected.
+                        None => break 'serving,
+                    },
+                    _ = shutdown.changed() => break 'serving,
                 }
             };
             let Some(bytes) = bytes else {
@@ -3023,7 +3040,11 @@ where
                     let frame = *frame;
                     let request_id = request_id_for_frame(&frame);
                     let peer = channel.peer_identity().clone();
-                    let handling = self.handle(frame, &peer, &mut writer, &mut channel);
+                    let mut request_ctx = ConnectionContext {
+                        writer: &mut writer,
+                        channel: &mut channel,
+                    };
+                    let handling = self.handle(frame, &peer, &mut request_ctx);
                     tokio::pin!(handling);
                     let response = ::tokio::select! {
                         response = &mut handling => response,
@@ -3131,8 +3152,7 @@ where
         &self,
         frame: Frame,
         peer: &PeerIdentity,
-        _connection: &mut ServerConnectionWriter,
-        _channel: &mut SecureChannel,
+        ctx: &mut ConnectionContext<'_>,
     ) -> Result<Frame, Error> {
         frame
             .validate()
@@ -3149,10 +3169,7 @@ where
                     request_id,
                     session_id,
                     content,
-                    AppendMessageMode::Streaming {
-                        connection: _connection,
-                        channel: _channel,
-                    },
+                    AppendMessageMode::Streaming(ctx.reborrow()),
                 )
                 .await
             }
@@ -5206,20 +5223,14 @@ where
                         }
                     }
                 }
-                AppendMessageMode::Streaming {
-                    connection,
-                    channel,
-                } => {
+                AppendMessageMode::Streaming(ctx) => {
                     let generation = self.generate_assistant_response(
                         provider.as_ref(),
                         semantic_request_id,
                         request_id,
                         session_id,
                         request,
-                        StreamingTarget {
-                            connection,
-                            channel,
-                        },
+                        ctx,
                     );
                     tokio::pin!(generation);
                     match ::tokio::time::timeout(self.config.model_timeout(), &mut generation).await
@@ -5457,7 +5468,7 @@ where
         request_id: id_base::Id,
         session_id: id_base::Id,
         request: ChatRequest,
-        target: StreamingTarget<'_>,
+        target: ConnectionContext<'_>,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
         // A tool-enabled turn always resolves through the non-streaming
         // tool loop: token streaming has no representation for a model's
@@ -5477,8 +5488,7 @@ where
                     request_id,
                     session_id,
                     stream,
-                    target.connection,
-                    target.channel,
+                    target,
                 )
                 .await
             }
@@ -5522,8 +5532,7 @@ where
         request_id: id_base::Id,
         session_id: id_base::Id,
         mut stream: agent::re_exports::BoxStream<'_, Result<agent::ChatDelta, agent::Error>>,
-        connection: &mut ServerConnectionWriter,
-        channel: &mut SecureChannel,
+        mut ctx: ConnectionContext<'_>,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
         let mut content = String::new();
         let mut usage = None;
@@ -5565,11 +5574,7 @@ where
                     sequence,
                     delta: delta.text,
                 });
-                if self
-                    .send_frame_to(connection, channel, chunk)
-                    .await
-                    .is_err()
-                {
+                if self.send_frame_to(&mut ctx, chunk).await.is_err() {
                     client_send_failed = true;
                 }
                 sequence = sequence.saturating_add(1);
@@ -5582,16 +5587,15 @@ where
     /// connection, outside the main request/response cycle.
     async fn send_frame_to(
         &self,
-        connection: &mut ServerConnectionWriter,
-        channel: &mut SecureChannel,
+        ctx: &mut ConnectionContext<'_>,
         message: Message,
     ) -> Result<(), Error> {
         let frame = Frame::new(message);
         let plaintext = encode_outbound_frame(&self.codec, &frame)?;
-        let bytes = channel.encrypt(&plaintext).map_err(|error| {
+        let bytes = ctx.channel.encrypt(&plaintext).map_err(|error| {
             master_err!(SecureChannel, "master failed to encrypt response", error,)
         })?;
-        connection
+        ctx.writer
             .send_until(bytes.into(), operation_deadline(self.config.io_timeout()))
             .await
             .map_err(|error| master_err!(Transport, "master failed to send a response", error,))
