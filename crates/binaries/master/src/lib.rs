@@ -2982,29 +2982,26 @@ where
                 let recv_future = reader.recv_until(deadline);
                 tokio::pin!(recv_future);
                 loop {
-                    if let Some(subscription) = queue_subscription.as_mut() {
-                        ::tokio::select! {
-                            result = &mut recv_future => break result.map_err(|error| {
-                                master_err!(Transport, "master failed to receive a frame", error,)
-                            })?,
-                            notification = subscription.recv() => match notification {
-                                Some(message) => {
-                                    self.send_frame_to(&mut writer, &mut channel, message).await?;
-                                }
-                                // The registry only drops a sender after a failed
-                                // bounded send. Closing this one peer leaves every
-                                // other collaborator and the worker unaffected.
-                                None => break 'serving,
-                            },
-                            _ = shutdown.changed() => break 'serving,
+                    let notification = async {
+                        match queue_subscription.as_mut() {
+                            Some(subscription) => subscription.recv().await,
+                            None => std::future::pending().await,
                         }
-                    } else {
-                        ::tokio::select! {
-                            result = &mut recv_future => break result.map_err(|error| {
-                                master_err!(Transport, "master failed to receive a frame", error,)
-                            })?,
-                            _ = shutdown.changed() => break 'serving,
-                        }
+                    };
+                    ::tokio::select! {
+                        result = &mut recv_future => break result.map_err(|error| {
+                            master_err!(Transport, "master failed to receive a frame", error,)
+                        })?,
+                        notification = notification => match notification {
+                            Some(message) => {
+                                self.send_frame_to(&mut writer, &mut channel, message).await?;
+                            }
+                            // The registry only drops a sender after a failed
+                            // bounded send. Closing this one peer leaves every
+                            // other collaborator and the worker unaffected.
+                            None => break 'serving,
+                        },
+                        _ = shutdown.changed() => break 'serving,
                     }
                 }
             };
@@ -8012,23 +8009,8 @@ base-url = "https://provider.example"
         frame: &Frame,
         deadline: Instant,
     ) -> Frame {
-        transport
-            .send_until(
-                channel
-                    .encrypt(&codec.encode(frame).unwrap())
-                    .unwrap()
-                    .into(),
-                deadline,
-            )
-            .await
-            .unwrap();
-        codec
-            .decode_frame(
-                &channel
-                    .decrypt(transport.recv_until(deadline).await.unwrap().unwrap())
-                    .unwrap(),
-            )
-            .unwrap()
+        send_frame_until(transport, channel, codec, frame, deadline).await;
+        recv_frame_until(transport, channel, codec, deadline).await
     }
 
     /// Like [`roundtrip_until`], but for a trusted, subscribed connection
@@ -8044,24 +8026,9 @@ base-url = "https://provider.example"
         frame: &Frame,
         deadline: Instant,
     ) -> Frame {
-        transport
-            .send_until(
-                channel
-                    .encrypt(&codec.encode(frame).unwrap())
-                    .unwrap()
-                    .into(),
-                deadline,
-            )
-            .await
-            .unwrap();
+        send_frame_until(transport, channel, codec, frame, deadline).await;
         loop {
-            let received = codec
-                .decode_frame(
-                    &channel
-                        .decrypt(transport.recv_until(deadline).await.unwrap().unwrap())
-                        .unwrap(),
-                )
-                .unwrap();
+            let received = recv_frame_until(transport, channel, codec, deadline).await;
             let is_unsolicited_push = matches!(
                 &received.message,
                 Message::QueueChanged(change) if change.request_id.is_none()
@@ -11804,6 +11771,14 @@ base-url = "https://provider.example"
             }))
         }
 
+        fn list_queue_frame() -> Frame {
+            Frame::new(Message::Command(Command::ListQueue {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                after: None,
+                page_items: 10,
+            }))
+        }
+
         fn queue_item(
             snapshot: &protocol::QueueSnapshotResponse,
             item_id: id_base::Id,
@@ -11926,11 +11901,7 @@ base-url = "https://provider.example"
             &mut client_a,
             &mut channel_a,
             &codec_a,
-            &Frame::new(Message::Command(Command::ListQueue {
-                request_id: RequestId::new().unwrap().into_uuid(),
-                after: None,
-                page_items: 10,
-            })),
+            &list_queue_frame(),
             deadline,
         )
         .await;
@@ -12021,11 +11992,7 @@ base-url = "https://provider.example"
                     &mut client_a,
                     &mut channel_a,
                     &codec_a,
-                    &Frame::new(Message::Command(Command::ListQueue {
-                        request_id: RequestId::new().unwrap().into_uuid(),
-                        after: None,
-                        page_items: 10,
-                    })),
+                    &list_queue_frame(),
                     deadline,
                 )
                 .await;

@@ -207,7 +207,7 @@ impl ServerTransport {
         Ok(ServerConnection {
             socket,
             config: self.config,
-            closed: false,
+            closed: Arc::new(AtomicBool::new(false)),
         })
     }
 }
@@ -218,7 +218,7 @@ impl ServerTransport {
 pub struct ServerConnection {
     socket: WebSocketStream<TcpStream>,
     config: TransportConfig,
-    closed: bool,
+    closed: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for ServerConnection {
@@ -226,7 +226,7 @@ impl fmt::Debug for ServerConnection {
         formatter
             .debug_struct("ServerConnection")
             .field("config", &self.config)
-            .field("closed", &self.closed)
+            .field("closed", &self.is_closed())
             .finish_non_exhaustive()
     }
 }
@@ -240,8 +240,8 @@ impl ServerConnection {
 
     /// Returns true after EOF, close, timeout, cancellation, or any I/O
     /// failure. Terminal connections cannot be retried.
-    pub const fn is_closed(&self) -> bool {
-        self.closed
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 
     /// Returns the validated message limit used by this connection.
@@ -406,7 +406,7 @@ impl ServerConnection {
             ));
         }
 
-        let terminal = TerminalOnDrop::new(&mut self.closed);
+        let terminal = TerminalOnDrop::new(&self.closed);
         let result = match deadline {
             Some(deadline) => match timeout_at(
                 TokioInstant::from_std(deadline),
@@ -435,7 +435,7 @@ impl ServerConnection {
 
     async fn recv_inner(&mut self, deadline: Option<Instant>) -> Result<Option<RawMessage>, Error> {
         self.ensure_open()?;
-        let terminal = TerminalOnDrop::new(&mut self.closed);
+        let terminal = TerminalOnDrop::new(&self.closed);
         loop {
             let next = match deadline {
                 Some(deadline) => {
@@ -453,7 +453,7 @@ impl ServerConnection {
             };
             let Some(message) = next else {
                 terminal.complete();
-                self.closed = true;
+                self.closed.store(true, Ordering::SeqCst);
                 return Ok(None);
             };
             let message =
@@ -469,7 +469,7 @@ impl ServerConnection {
                 }
                 Message::Close(_) => {
                     terminal.complete();
-                    self.closed = true;
+                    self.closed.store(true, Ordering::SeqCst);
                     return Ok(None);
                 }
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
@@ -478,10 +478,10 @@ impl ServerConnection {
     }
 
     async fn close_inner(&mut self, deadline: Option<Instant>) -> Result<(), Error> {
-        if self.closed {
+        if self.is_closed() {
             return Ok(());
         }
-        let terminal = TerminalOnDrop::new(&mut self.closed);
+        let terminal = TerminalOnDrop::new(&self.closed);
         let result = match deadline {
             Some(deadline) => {
                 match timeout_at(TokioInstant::from_std(deadline), self.socket.close(None)).await {
@@ -498,15 +498,12 @@ impl ServerConnection {
         };
         result.map_err(|error| transport_server_err!(Close, "WebSocket close failed", error,))?;
         terminal.complete();
-        self.closed = true;
+        self.closed.store(true, Ordering::SeqCst);
         Ok(())
     }
 
     fn ensure_open(&self) -> Result<(), Error> {
-        if self.closed {
-            return Err(transport_server_err!(Closed, "transport is closed"));
-        }
-        Ok(())
+        ensure_open(&self.closed)
     }
 
     /// Splits this connection into independent read and write halves that
@@ -521,7 +518,7 @@ impl ServerConnection {
     ///
     /// Splitting performs no I/O and does not block an executor thread.
     pub fn into_split(self) -> (ServerConnectionReader, ServerConnectionWriter) {
-        let closed = Arc::new(AtomicBool::new(self.closed));
+        let closed = self.closed;
         let (sink, stream) = self.socket.split();
         (
             ServerConnectionReader {
@@ -582,7 +579,7 @@ impl ServerConnectionReader {
     /// Receiving is asynchronous and does not block an executor thread.
     pub async fn recv_until(&mut self, deadline: Instant) -> Result<Option<RawMessage>, Error> {
         ensure_open(&self.closed)?;
-        let terminal = AtomicTerminalOnDrop::new(&self.closed);
+        let terminal = TerminalOnDrop::new(&self.closed);
         loop {
             let next = match timeout_at(TokioInstant::from_std(deadline), self.stream.next()).await
             {
@@ -670,7 +667,7 @@ impl ServerConnectionWriter {
                 "transport message exceeds the configured limit",
             ));
         }
-        let terminal = AtomicTerminalOnDrop::new(&self.closed);
+        let terminal = TerminalOnDrop::new(&self.closed);
         match timeout_at(
             TokioInstant::from_std(deadline),
             self.sink.send(Message::Binary(payload.into_vec().into())),
@@ -708,7 +705,7 @@ impl ServerConnectionWriter {
         if self.is_closed() {
             return Ok(());
         }
-        let terminal = AtomicTerminalOnDrop::new(&self.closed);
+        let terminal = TerminalOnDrop::new(&self.closed);
         match timeout_at(TokioInstant::from_std(deadline), self.sink.close()).await {
             Ok(result) => {
                 result.map_err(|error| {
@@ -761,41 +758,15 @@ fn receive_error(error: WebSocketError, configured_max: usize) -> Error {
     }
 }
 
+/// Marks a connection's shared closed flag terminal if dropped before
+/// `complete`, used by [`ServerConnection`] and its split
+/// [`ServerConnectionReader`]/[`ServerConnectionWriter`] halves.
 struct TerminalOnDrop<'a> {
-    closed: &'a mut bool,
-    completed: bool,
-}
-
-impl<'a> TerminalOnDrop<'a> {
-    fn new(closed: &'a mut bool) -> Self {
-        Self {
-            closed,
-            completed: false,
-        }
-    }
-
-    fn complete(mut self) {
-        self.completed = true;
-    }
-}
-
-impl Drop for TerminalOnDrop<'_> {
-    fn drop(&mut self) {
-        if !self.completed {
-            *self.closed = true;
-        }
-    }
-}
-
-/// Marks a split half's shared flag terminal if dropped before `complete`,
-/// mirroring [`TerminalOnDrop`] for the `Arc<AtomicBool>` closed state shared
-/// between a [`ServerConnectionReader`] and [`ServerConnectionWriter`].
-struct AtomicTerminalOnDrop<'a> {
     closed: &'a AtomicBool,
     completed: bool,
 }
 
-impl<'a> AtomicTerminalOnDrop<'a> {
+impl<'a> TerminalOnDrop<'a> {
     fn new(closed: &'a AtomicBool) -> Self {
         Self {
             closed,
@@ -808,7 +779,7 @@ impl<'a> AtomicTerminalOnDrop<'a> {
     }
 }
 
-impl Drop for AtomicTerminalOnDrop<'_> {
+impl Drop for TerminalOnDrop<'_> {
     fn drop(&mut self) {
         if !self.completed {
             self.closed.store(true, Ordering::SeqCst);
