@@ -6,9 +6,19 @@
 //! deadlines for handshake and connection operations.
 #![forbid(unsafe_code)]
 
-use std::{fmt, time::Instant};
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{
+    SinkExt, StreamExt,
+    stream::{SplitSink, SplitStream},
+};
 use runtime_base::tokio::net::{TcpListener, TcpStream};
 use runtime_base::tokio::time::{Instant as TokioInstant, timeout_at};
 use tokio_tungstenite::{
@@ -498,6 +508,231 @@ impl ServerConnection {
         }
         Ok(())
     }
+
+    /// Splits this connection into independent read and write halves that
+    /// can be driven concurrently: a caller can wait for the next client
+    /// frame while separately pushing server-initiated messages, without one
+    /// operation's cancellation affecting the other's in-flight state.
+    ///
+    /// The two halves share one terminal flag: a failure or clean close on
+    /// either side marks the whole connection closed for both.
+    ///
+    /// # Blocking
+    ///
+    /// Splitting performs no I/O and does not block an executor thread.
+    pub fn into_split(self) -> (ServerConnectionReader, ServerConnectionWriter) {
+        let closed = Arc::new(AtomicBool::new(self.closed));
+        let (sink, stream) = self.socket.split();
+        (
+            ServerConnectionReader {
+                stream,
+                config: self.config,
+                closed: Arc::clone(&closed),
+            },
+            ServerConnectionWriter {
+                sink,
+                config: self.config,
+                closed,
+            },
+        )
+    }
+}
+
+/// The read half of a [`ServerConnection`] split by [`ServerConnection::into_split`].
+pub struct ServerConnectionReader {
+    stream: SplitStream<WebSocketStream<TcpStream>>,
+    config: TransportConfig,
+    closed: Arc<AtomicBool>,
+}
+
+impl fmt::Debug for ServerConnectionReader {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServerConnectionReader")
+            .field("config", &self.config)
+            .field("closed", &self.is_closed())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ServerConnectionReader {
+    /// Returns true after EOF, close, timeout, cancellation, or any I/O
+    /// failure on either half. Terminal connections cannot be retried.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Receives the next payload before `deadline`. Timeout or cancellation is
+    /// terminal for both halves; retry by creating a new connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Receive`, `Timeout`, or `Ok(None)` for a clean peer close.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// Dropping this future cancels the receive and makes the connection
+    /// terminal for both halves. A caller that races this future in a
+    /// `select!` alongside other branches must pin it and reuse the same
+    /// future across loop iterations rather than recreating it, so a
+    /// sibling branch winning the race does not cancel an in-flight read.
+    ///
+    /// # Blocking
+    ///
+    /// Receiving is asynchronous and does not block an executor thread.
+    pub async fn recv_until(&mut self, deadline: Instant) -> Result<Option<RawMessage>, Error> {
+        ensure_open(&self.closed)?;
+        let terminal = AtomicTerminalOnDrop::new(&self.closed);
+        loop {
+            let next = match timeout_at(TokioInstant::from_std(deadline), self.stream.next()).await
+            {
+                Ok(next) => next,
+                Err(_) => {
+                    return Err(transport_server_err!(
+                        Timeout,
+                        "transport receive deadline expired",
+                    ));
+                }
+            };
+            let Some(message) = next else {
+                terminal.complete();
+                self.closed.store(true, Ordering::SeqCst);
+                return Ok(None);
+            };
+            let message =
+                message.map_err(|error| receive_error(error, self.config.max_message_size()))?;
+            match message {
+                Message::Binary(payload) => {
+                    terminal.complete();
+                    return Ok(Some(RawMessage::from_vec(payload.to_vec())));
+                }
+                Message::Text(payload) => {
+                    terminal.complete();
+                    return Ok(Some(RawMessage::from_bytes(payload.as_bytes())));
+                }
+                Message::Close(_) => {
+                    terminal.complete();
+                    self.closed.store(true, Ordering::SeqCst);
+                    return Ok(None);
+                }
+                Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+            }
+        }
+    }
+}
+
+/// The write half of a [`ServerConnection`] split by [`ServerConnection::into_split`].
+pub struct ServerConnectionWriter {
+    sink: SplitSink<WebSocketStream<TcpStream>, Message>,
+    config: TransportConfig,
+    closed: Arc<AtomicBool>,
+}
+
+impl fmt::Debug for ServerConnectionWriter {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServerConnectionWriter")
+            .field("config", &self.config)
+            .field("closed", &self.is_closed())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ServerConnectionWriter {
+    /// Returns true after EOF, close, timeout, cancellation, or any I/O
+    /// failure on either half. Terminal connections cannot be retried.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Sends one payload before `deadline`. Timeout or cancellation is
+    /// terminal for both halves because delivery may be uncertain.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MessageTooLarge`, `Send`, or `Timeout`.
+    ///
+    /// # Blocking
+    ///
+    /// The write is asynchronous and does not block an executor thread.
+    pub async fn send_until(
+        &mut self,
+        payload: RawMessage,
+        deadline: Instant,
+    ) -> Result<(), Error> {
+        ensure_open(&self.closed)?;
+        if payload.len() > self.config.max_message_size() {
+            return Err(transport_server_err!(
+                MessageTooLarge {
+                    size: payload.len(),
+                    max: self.config.max_message_size()
+                },
+                "transport message exceeds the configured limit",
+            ));
+        }
+        let terminal = AtomicTerminalOnDrop::new(&self.closed);
+        match timeout_at(
+            TokioInstant::from_std(deadline),
+            self.sink.send(Message::Binary(payload.into_vec().into())),
+        )
+        .await
+        {
+            Ok(result) => {
+                result.map_err(|error| {
+                    transport_server_err!(Send, "WebSocket send failed", error,)
+                })?;
+            }
+            Err(_) => {
+                return Err(transport_server_err!(
+                    Timeout,
+                    "transport send deadline expired",
+                ));
+            }
+        }
+        terminal.complete();
+        Ok(())
+    }
+
+    /// Performs a clean close before `deadline`. Idempotent after EOF, peer
+    /// close, or an earlier failure on either half.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Close` for a WebSocket failure or `Timeout` when the
+    /// caller-owned deadline expires.
+    ///
+    /// # Blocking
+    ///
+    /// Closing is asynchronous and does not block an executor thread.
+    pub async fn close_until(&mut self, deadline: Instant) -> Result<(), Error> {
+        if self.is_closed() {
+            return Ok(());
+        }
+        let terminal = AtomicTerminalOnDrop::new(&self.closed);
+        match timeout_at(TokioInstant::from_std(deadline), self.sink.close()).await {
+            Ok(result) => {
+                result.map_err(|error| {
+                    transport_server_err!(Close, "WebSocket close failed", error,)
+                })?;
+            }
+            Err(_) => {
+                return Err(transport_server_err!(
+                    Timeout,
+                    "transport close deadline expired",
+                ));
+            }
+        }
+        terminal.complete();
+        self.closed.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+fn ensure_open(closed: &AtomicBool) -> Result<(), Error> {
+    if closed.load(Ordering::SeqCst) {
+        return Err(transport_server_err!(Closed, "transport is closed"));
+    }
+    Ok(())
 }
 
 fn websocket_config(config: TransportConfig) -> WebSocketConfig {
@@ -552,13 +787,45 @@ impl Drop for TerminalOnDrop<'_> {
     }
 }
 
+/// Marks a split half's shared flag terminal if dropped before `complete`,
+/// mirroring [`TerminalOnDrop`] for the `Arc<AtomicBool>` closed state shared
+/// between a [`ServerConnectionReader`] and [`ServerConnectionWriter`].
+struct AtomicTerminalOnDrop<'a> {
+    closed: &'a AtomicBool,
+    completed: bool,
+}
+
+impl<'a> AtomicTerminalOnDrop<'a> {
+    fn new(closed: &'a AtomicBool) -> Self {
+        Self {
+            closed,
+            completed: false,
+        }
+    }
+
+    fn complete(mut self) {
+        self.completed = true;
+    }
+}
+
+impl Drop for AtomicTerminalOnDrop<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 pub mod prelude;
 
 pub mod re_exports;
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_MESSAGE_SIZE, ServerConnection, ServerTransport, TransportConfig};
+    use super::{
+        MAX_MESSAGE_SIZE, ServerConnection, ServerConnectionReader, ServerConnectionWriter,
+        ServerTransport, TransportConfig,
+    };
 
     #[test]
     fn server_default_is_bounded_to_one_mib() {
@@ -574,6 +841,8 @@ mod tests {
 
         assert_send_sync::<ServerTransport>();
         assert_send_sync::<ServerConnection>();
+        assert_send_sync::<ServerConnectionReader>();
+        assert_send_sync::<ServerConnectionWriter>();
         assert_send_sync::<super::Error>();
     }
 }

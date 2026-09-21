@@ -41,7 +41,7 @@ use secure_channel::{
 use session::{IdempotencyKey, SessionRepository, SessionStatus};
 use session_sqlite::SqliteSessionRepository;
 use time_base::Timestamp;
-use transport_server::{ServerConnection, ServerTransport};
+use transport_server::{ServerConnection, ServerConnectionWriter, ServerTransport};
 use worktree::{BranchName, OperationControl, Worktree, WorktreeManager, WorktreeRequest};
 use worktree_git::GitWorktreeManager;
 
@@ -2605,13 +2605,13 @@ impl Drop for HandlerTaskOwner {
 enum AppendMessageMode<'a> {
     NonStreaming,
     Streaming {
-        connection: &'a mut ServerConnection,
+        connection: &'a mut ServerConnectionWriter,
         channel: &'a mut SecureChannel,
     },
 }
 
 struct StreamingTarget<'a> {
-    connection: &'a mut ServerConnection,
+    connection: &'a mut ServerConnectionWriter,
     channel: &'a mut SecureChannel,
 }
 
@@ -2972,30 +2972,40 @@ where
             None
         };
 
-        loop {
-            let bytes = if let Some(subscription) = queue_subscription.as_mut() {
-                ::tokio::select! {
-                    result = connection.recv_until(operation_deadline(self.config.io_timeout())) => result.map_err(|error| {
-                        master_err!(Transport, "master failed to receive a frame", error,)
-                    })?,
-                    notification = subscription.recv() => match notification {
-                        Some(message) => {
-                            self.send_frame_to(&mut connection, &mut channel, message).await?;
-                            continue;
+        // Split so a queue-change broadcast can be pushed without cancelling a pending read:
+        // `recv_until` is cancellation-unsafe, so its future is pinned and reused across select! iterations, not recreated.
+        let (mut reader, mut writer) = connection.into_split();
+
+        'serving: loop {
+            let deadline = operation_deadline(self.config.io_timeout());
+            let bytes = {
+                let recv_future = reader.recv_until(deadline);
+                tokio::pin!(recv_future);
+                loop {
+                    if let Some(subscription) = queue_subscription.as_mut() {
+                        ::tokio::select! {
+                            result = &mut recv_future => break result.map_err(|error| {
+                                master_err!(Transport, "master failed to receive a frame", error,)
+                            })?,
+                            notification = subscription.recv() => match notification {
+                                Some(message) => {
+                                    self.send_frame_to(&mut writer, &mut channel, message).await?;
+                                }
+                                // The registry only drops a sender after a failed
+                                // bounded send. Closing this one peer leaves every
+                                // other collaborator and the worker unaffected.
+                                None => break 'serving,
+                            },
+                            _ = shutdown.changed() => break 'serving,
                         }
-                        // The registry only drops a sender after a failed
-                        // bounded send. Closing this one peer leaves every
-                        // other collaborator and the worker unaffected.
-                        None => break,
-                    },
-                    _ = shutdown.changed() => break,
-                }
-            } else {
-                ::tokio::select! {
-                    result = connection.recv_until(operation_deadline(self.config.io_timeout())) => result.map_err(|error| {
-                        master_err!(Transport, "master failed to receive a frame", error,)
-                    })?,
-                    _ = shutdown.changed() => break,
+                    } else {
+                        ::tokio::select! {
+                            result = &mut recv_future => break result.map_err(|error| {
+                                master_err!(Transport, "master failed to receive a frame", error,)
+                            })?,
+                            _ = shutdown.changed() => break 'serving,
+                        }
+                    }
                 }
             };
             let Some(bytes) = bytes else {
@@ -3016,7 +3026,7 @@ where
                     let frame = *frame;
                     let request_id = request_id_for_frame(&frame);
                     let peer = channel.peer_identity().clone();
-                    let handling = self.handle(frame, &peer, &mut connection, &mut channel);
+                    let handling = self.handle(frame, &peer, &mut writer, &mut channel);
                     tokio::pin!(handling);
                     let response = ::tokio::select! {
                         response = &mut handling => response,
@@ -3091,7 +3101,7 @@ where
                 master_err!(SecureChannel, "master failed to encrypt response", error,)
             })?;
             ::tokio::select! {
-                result = connection.send_until(
+                result = writer.send_until(
                     bytes.into(),
                     operation_deadline(self.config.io_timeout()),
                 ) => result
@@ -3114,7 +3124,7 @@ where
             "master closing a client connection"
         );
         ::tokio::select! {
-            result = connection.close_until(operation_deadline(self.config.io_timeout())) => result
+            result = writer.close_until(operation_deadline(self.config.io_timeout())) => result
                 .map_err(|error| master_err!(Transport, "master failed to close a client", error,)),
             _ = shutdown.changed() => Ok(()),
         }
@@ -3124,7 +3134,7 @@ where
         &self,
         frame: Frame,
         peer: &PeerIdentity,
-        _connection: &mut ServerConnection,
+        _connection: &mut ServerConnectionWriter,
         _channel: &mut SecureChannel,
     ) -> Result<Frame, Error> {
         frame
@@ -5515,7 +5525,7 @@ where
         request_id: id_base::Id,
         session_id: id_base::Id,
         mut stream: agent::re_exports::BoxStream<'_, Result<agent::ChatDelta, agent::Error>>,
-        connection: &mut ServerConnection,
+        connection: &mut ServerConnectionWriter,
         channel: &mut SecureChannel,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
         let mut content = String::new();
@@ -5575,7 +5585,7 @@ where
     /// connection, outside the main request/response cycle.
     async fn send_frame_to(
         &self,
-        connection: &mut ServerConnection,
+        connection: &mut ServerConnectionWriter,
         channel: &mut SecureChannel,
         message: Message,
     ) -> Result<(), Error> {
@@ -8019,6 +8029,47 @@ base-url = "https://provider.example"
                     .unwrap(),
             )
             .unwrap()
+    }
+
+    /// Like [`roundtrip_until`], but for a trusted, subscribed connection
+    /// that may also receive unsolicited [`Message::QueueChanged`] pushes
+    /// (`request_id: None`) interleaved with correlated replies. Discards
+    /// those pushes and returns the first frame that actually answers this
+    /// request, mirroring how a real client discriminates pushes from
+    /// replies instead of assuming one reply per request on the wire.
+    async fn roundtrip_skipping_notifications(
+        transport: &mut ClientTransport,
+        channel: &mut secure_channel::SecureChannel,
+        codec: &JsonCodec,
+        frame: &Frame,
+        deadline: Instant,
+    ) -> Frame {
+        transport
+            .send_until(
+                channel
+                    .encrypt(&codec.encode(frame).unwrap())
+                    .unwrap()
+                    .into(),
+                deadline,
+            )
+            .await
+            .unwrap();
+        loop {
+            let received = codec
+                .decode_frame(
+                    &channel
+                        .decrypt(transport.recv_until(deadline).await.unwrap().unwrap())
+                        .unwrap(),
+                )
+                .unwrap();
+            let is_unsolicited_push = matches!(
+                &received.message,
+                Message::QueueChanged(change) if change.request_id.is_none()
+            );
+            if !is_unsolicited_push {
+                return received;
+            }
+        }
     }
 
     async fn send_frame_until(
@@ -11738,6 +11789,312 @@ base-url = "https://provider.example"
             .await
             .unwrap_err();
         assert_eq!(wire_error(&error).code, WireErrorCode::Conflict);
+    }
+
+    /// End-to-end smoke test: a real master (real transport, real queue
+    /// worker loop) driven by two independent client connections over the
+    /// wire protocol, editing the same queue concurrently.
+    #[::tokio::test]
+    async fn concurrent_clients_edit_the_queue_while_the_real_worker_drains_it() {
+        fn enqueue_frame(session_id: id_base::Id, content: &str) -> Frame {
+            Frame::new(Message::Command(Command::EnqueueMessage {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                session_id,
+                content: content.to_owned(),
+            }))
+        }
+
+        fn queue_item(
+            snapshot: &protocol::QueueSnapshotResponse,
+            item_id: id_base::Id,
+        ) -> protocol::WireQueueItemSummary {
+            snapshot
+                .items
+                .iter()
+                .find(|item| item.item_id == item_id)
+                .cloned()
+                .expect("queue snapshot must contain the requested item")
+        }
+
+        let service = open_master("sqlite::memory:").await.unwrap();
+        let queue_repository = service.repository();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(::tokio::sync::Notify::new());
+        let released = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(::tokio::sync::Notify::new());
+        let provider = GatedRecordingProvider {
+            calls: Arc::clone(&calls),
+            started: Arc::clone(&started),
+            released: Arc::clone(&released),
+            release: Arc::clone(&release),
+        };
+        let endpoint = MasterEndpoint::new(service, Arc::new(provider))
+            .unwrap()
+            .with_queue_repository(queue_repository);
+
+        let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel();
+        // `serve_with_shutdown` spawns the real queue worker loop and accepts
+        // real client connections, unlike calling `claim_next`/
+        // `execute_queue_claim` directly at the service layer.
+        let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
+            drop(shutdown_receiver.await);
+        }));
+
+        let deadline = fixture_deadline();
+        let (mut client_a, mut channel_a, codec_a) =
+            connect_test_client_until(address, deadline).await;
+        let (mut client_b, mut channel_b, codec_b) =
+            connect_test_client_until(address, deadline).await;
+
+        // Client A creates the session both clients enqueue work against.
+        let created = roundtrip_skipping_notifications(
+            &mut client_a,
+            &mut channel_a,
+            &codec_a,
+            &Frame::new(Message::Command(Command::CreateSession {
+                request_id: RequestId::new().unwrap().into_uuid(),
+            })),
+            deadline,
+        )
+        .await;
+        let Message::CommandEvent(created) = created.message else {
+            panic!(
+                "expected correlated create-session event: {:?}",
+                created.message
+            );
+        };
+        let session_id = created.session_id;
+
+        // Interleave enqueues from both clients rather than batching one
+        // client's edits before the other's.
+        let accepted_alpha = roundtrip_skipping_notifications(
+            &mut client_a,
+            &mut channel_a,
+            &codec_a,
+            &enqueue_frame(session_id, "alpha"),
+            deadline,
+        )
+        .await;
+        let accepted_bravo = roundtrip_skipping_notifications(
+            &mut client_b,
+            &mut channel_b,
+            &codec_b,
+            &enqueue_frame(session_id, "bravo"),
+            deadline,
+        )
+        .await;
+        let accepted_charlie = roundtrip_skipping_notifications(
+            &mut client_a,
+            &mut channel_a,
+            &codec_a,
+            &enqueue_frame(session_id, "charlie"),
+            deadline,
+        )
+        .await;
+        let accepted_delta = roundtrip_skipping_notifications(
+            &mut client_b,
+            &mut channel_b,
+            &codec_b,
+            &enqueue_frame(session_id, "delta"),
+            deadline,
+        )
+        .await;
+        let Message::QueueAccepted(bravo) = accepted_bravo.message else {
+            panic!("expected queue accepted: {:?}", accepted_bravo.message);
+        };
+        let Message::QueueAccepted(charlie) = accepted_charlie.message else {
+            panic!("expected queue accepted: {:?}", accepted_charlie.message);
+        };
+        let Message::QueueAccepted(delta) = accepted_delta.message else {
+            panic!("expected queue accepted: {:?}", accepted_delta.message);
+        };
+        let _ = accepted_alpha;
+        let bravo_id = bravo.item.item_id;
+        let charlie_id = charlie.item.item_id;
+        let delta_id = delta.item.item_id;
+
+        // The real worker loop has already claimed "alpha" (the FIFO head)
+        // and is blocked in the gated provider; the remaining three items
+        // are still queued and safe to edit concurrently.
+        ::tokio::time::timeout(FIXTURE_TIMEOUT, started.notified())
+            .await
+            .expect("the real worker loop should claim the queue head");
+
+        let snapshot_response = roundtrip_skipping_notifications(
+            &mut client_a,
+            &mut channel_a,
+            &codec_a,
+            &Frame::new(Message::Command(Command::ListQueue {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                after: None,
+                page_items: 10,
+            })),
+            deadline,
+        )
+        .await;
+        let Message::QueueSnapshot(snapshot) = snapshot_response.message else {
+            panic!("expected queue snapshot: {:?}", snapshot_response.message);
+        };
+        let mut queue_revision = snapshot.queue_revision;
+        let bravo_item = queue_item(&snapshot, bravo_id);
+        let charlie_item = queue_item(&snapshot, charlie_id);
+        let delta_item = queue_item(&snapshot, delta_id);
+
+        // Client B reorders "delta" ahead of "bravo".
+        let moved = roundtrip_skipping_notifications(
+            &mut client_b,
+            &mut channel_b,
+            &codec_b,
+            &Frame::new(Message::Command(Command::MoveQueueItemRelative {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                item_id: delta_id,
+                expected_queue_revision: queue_revision,
+                expected_item_revision: delta_item.item_revision,
+                anchor: protocol::WireQueueMoveAnchor::Before { item_id: bravo_id },
+            })),
+            deadline,
+        )
+        .await;
+        let Message::QueueChanged(moved) = moved.message else {
+            panic!("expected queue changed: {:?}", moved.message);
+        };
+        assert_eq!(moved.item.item_id, delta_id);
+        queue_revision = moved.item.queue_revision;
+
+        // Client A cancels "bravo".
+        let cancelled = roundtrip_skipping_notifications(
+            &mut client_a,
+            &mut channel_a,
+            &codec_a,
+            &Frame::new(Message::Command(Command::CancelQueueItem {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                item_id: bravo_id,
+                expected_queue_revision: queue_revision,
+                expected_item_revision: bravo_item.item_revision,
+            })),
+            deadline,
+        )
+        .await;
+        let Message::QueueChanged(cancelled) = cancelled.message else {
+            panic!("expected queue changed: {:?}", cancelled.message);
+        };
+        assert_eq!(
+            cancelled.item.state,
+            protocol::WireQueueItemState::Cancelled
+        );
+        assert!(cancelled.item.terminal_event_sequence.is_none());
+        queue_revision = cancelled.item.queue_revision;
+
+        // Client B replaces "charlie"'s payload.
+        let replaced = roundtrip_skipping_notifications(
+            &mut client_b,
+            &mut channel_b,
+            &codec_b,
+            &Frame::new(Message::Command(Command::ReplaceQueueItem {
+                request_id: RequestId::new().unwrap().into_uuid(),
+                item_id: charlie_id,
+                expected_queue_revision: queue_revision,
+                expected_item_revision: charlie_item.item_revision,
+                payload: protocol::WireQueueItemPayload::Message {
+                    content: "charlie-replaced".to_owned(),
+                },
+            })),
+            deadline,
+        )
+        .await;
+        let Message::QueueChanged(replaced) = replaced.message else {
+            panic!("expected queue changed: {:?}", replaced.message);
+        };
+        assert_eq!(replaced.item.state, protocol::WireQueueItemState::Queued);
+
+        // Release the gated provider: the worker can now drain "alpha", then
+        // "delta", then the replaced "charlie" one at a time; "bravo" must
+        // never execute.
+        released.store(true, Ordering::SeqCst);
+        release.notify_waiters();
+
+        let final_snapshot = ::tokio::time::timeout(FIXTURE_TIMEOUT, async {
+            loop {
+                let response = roundtrip_skipping_notifications(
+                    &mut client_a,
+                    &mut channel_a,
+                    &codec_a,
+                    &Frame::new(Message::Command(Command::ListQueue {
+                        request_id: RequestId::new().unwrap().into_uuid(),
+                        after: None,
+                        page_items: 10,
+                    })),
+                    deadline,
+                )
+                .await;
+                let Message::QueueSnapshot(snapshot) = response.message else {
+                    panic!("expected queue snapshot: {:?}", response.message);
+                };
+                let running = snapshot
+                    .items
+                    .iter()
+                    .filter(|item| item.state == protocol::WireQueueItemState::Running)
+                    .count();
+                assert!(
+                    running <= 1,
+                    "the single worker must never run two items at once"
+                );
+                let all_terminal = snapshot.items.iter().all(|item| {
+                    matches!(
+                        item.state,
+                        protocol::WireQueueItemState::Succeeded
+                            | protocol::WireQueueItemState::Failed
+                            | protocol::WireQueueItemState::Cancelled
+                    )
+                });
+                if all_terminal {
+                    break snapshot;
+                }
+                ::tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the real worker loop should drain the queue to terminal states");
+
+        assert_eq!(final_snapshot.items.len(), 4);
+        for item in &final_snapshot.items {
+            let expected_state = if item.item_id == bravo_id {
+                protocol::WireQueueItemState::Cancelled
+            } else {
+                protocol::WireQueueItemState::Succeeded
+            };
+            assert_eq!(
+                item.state, expected_state,
+                "unexpected terminal state for item {:?}",
+                item.item_id
+            );
+        }
+
+        // The real worker executed items strictly one at a time, in FIFO
+        // order as edited: the original head "alpha", then the reordered
+        // "delta", then the replaced "charlie"; the cancelled "bravo" never
+        // reached the provider.
+        let recorded_content: Vec<String> = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_request_id, content, _history)| content.clone())
+            .collect();
+        assert_eq!(
+            recorded_content,
+            vec![
+                "alpha".to_owned(),
+                "delta".to_owned(),
+                "charlie-replaced".to_owned(),
+            ]
+        );
+
+        client_a.close_until(deadline).await.unwrap();
+        client_b.close_until(deadline).await.unwrap();
+        shutdown_sender.send(()).unwrap();
+        join_fixture(server_task, deadline).await.unwrap().unwrap();
     }
 
     #[::tokio::test]
