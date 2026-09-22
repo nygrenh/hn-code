@@ -50,6 +50,7 @@ impl SqliteSessionRepository {
     pub async fn connect(database_url: &str) -> Result<Self, Error> {
         let options = SqliteConnectOptions::from_str(database_url)
             .map_err(database_error)?
+            .create_if_missing(true)
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5))
             .pragma("recursive_triggers", "ON");
