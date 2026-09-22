@@ -95,7 +95,9 @@ fn i64_from_revision(revision: QueueRevision) -> Result<i64, Error> {
 }
 
 /// Records one durable queue change for `row`'s current state and prunes the
-/// feed to [`QUEUE_CHANGE_RETENTION`] most recent entries.
+/// feed to [`QUEUE_CHANGE_RETENTION`] most recent entries. Also evicts any
+/// `queue_edit_receipts` rows referencing a pruned `change_sequence`, since
+/// that column has an FK into `queue_changes` with no `ON DELETE` action.
 async fn record_queue_change(
     tx: &mut Transaction<'_, Sqlite>,
     row: &QueueItemFullRow,
@@ -129,6 +131,15 @@ async fn record_queue_change(
 
     if change_sequence > QUEUE_CHANGE_RETENTION {
         let floor = change_sequence - QUEUE_CHANGE_RETENTION;
+        // Evict receipts referencing rows about to be pruned first, or the
+        // `queue_changes` delete below would violate their foreign key.
+        sqlx::query!(
+            "DELETE FROM queue_edit_receipts WHERE change_sequence <= ?",
+            floor
+        )
+        .execute(&mut **tx)
+        .await
+        .map_err(database_error)?;
         sqlx::query!(
             "DELETE FROM queue_changes WHERE change_sequence <= ?",
             floor

@@ -1920,3 +1920,69 @@ async fn queue_changes_after_reports_snapshot_required_past_retention() {
         session::QueueChangesResult::SnapshotRequired
     ));
 }
+
+#[tokio::test]
+async fn queue_change_pruning_evicts_stale_edit_receipts_without_fk_errors() {
+    let repository = SqliteSessionRepository::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let session_id = SessionId::new().unwrap();
+    let (key, request) = queue_message_fixture(session_id, "hello", 1);
+    let enqueued = repository
+        .enqueue_or_load_queue_item(key, request)
+        .await
+        .unwrap();
+    let summary = enqueued.item().summary();
+
+    // Commit an edit pointing `queue_edit_receipts` at an early `change_sequence`,
+    // then drive the change feed past retention so that sequence gets pruned.
+    let edit_key = session::IdempotencyKey::new(
+        RequestId::new().unwrap(),
+        CommandIdentity::from_bytes([9; 32]),
+    );
+    let change = repository
+        .apply_queue_edit_idempotent(
+            edit_key,
+            summary.id(),
+            summary.queue_revision(),
+            summary.item_revision(),
+            session::QueueEditOperation::Move {
+                position: session::QueuePosition::new(1).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let receipt_change_sequence = i64::try_from(change.sequence().value()).unwrap();
+
+    for index in 0..400_u16 {
+        let identity_tag = u8::try_from(index % 200 + 1).unwrap();
+        let (key, request) = queue_message_fixture(session_id, &format!("m{index}"), identity_tag);
+        repository
+            .enqueue_or_load_queue_item(key, request)
+            .await
+            .unwrap();
+    }
+
+    // The pruned change_sequence must not resolve a replay of the same key,
+    // and no dangling FK reference into queue_changes should remain.
+    let pool = repository.pool_for_test();
+    let orphaned: i64 = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM queue_edit_receipts r
+         WHERE NOT EXISTS (
+             SELECT 1 FROM queue_changes c WHERE c.change_sequence = r.change_sequence
+         )"
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(orphaned, 0, "no queue_edit_receipts row may dangle");
+
+    let remaining: i64 = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM queue_changes WHERE change_sequence = ?",
+        receipt_change_sequence
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 0, "the old change should have been pruned");
+}

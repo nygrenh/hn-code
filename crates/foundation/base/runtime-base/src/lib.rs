@@ -27,6 +27,11 @@ pub mod tokio {
     pub mod runtime {
         pub use ::tokio::runtime::Runtime;
     }
+
+    #[cfg(feature = "sync")]
+    pub mod sync {
+        pub use ::tokio::sync::{OwnedSemaphorePermit, Semaphore};
+    }
 }
 
 /// Commonly used runtime imports.

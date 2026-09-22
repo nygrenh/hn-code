@@ -13,7 +13,7 @@ path = "src/lib.rs"
 base = { workspace = true }
 error-base = { workspace = true }
 transport-base = { workspace = true }
-runtime-base = { workspace = true, features = ["rt", "net", "time"] }
+runtime-base = { workspace = true, features = ["rt", "net", "time", "sync"] }
 futures-util = { workspace = true }
 tokio-tungstenite = { workspace = true, features = ["handshake"] }
 

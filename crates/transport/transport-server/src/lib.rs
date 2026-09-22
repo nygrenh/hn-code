@@ -20,6 +20,7 @@ use futures_util::{
     stream::{SplitSink, SplitStream},
 };
 use runtime_base::tokio::net::{TcpListener, TcpStream};
+use runtime_base::tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use runtime_base::tokio::time::{Instant as TokioInstant, timeout_at};
 use tokio_tungstenite::{
     WebSocketStream, accept_async_with_config,
@@ -46,10 +47,16 @@ pub use transport_base::{
     ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig,
 };
 
-/// A raw WebSocket listener with a validated message limit.
+/// Default cap on concurrent connections/handshakes, matching master's
+/// existing application-level connection limit.
+pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
+
+/// A raw WebSocket listener with a validated message limit and a cap on
+/// concurrent connections/handshakes.
 pub struct ServerTransport {
     listener: TcpListener,
     config: TransportConfig,
+    connections: Arc<Semaphore>,
 }
 
 impl fmt::Debug for ServerTransport {
@@ -110,10 +117,43 @@ impl ServerTransport {
     /// No background work is detached; a cancelled or failed bind leaves no
     /// resource for the caller to drain.
     pub async fn bind_with_config(address: &str, config: TransportConfig) -> Result<Self, Error> {
+        Self::bind_with_limits(address, config, DEFAULT_MAX_CONNECTIONS).await
+    }
+
+    /// Binds a listener with a validated transport configuration and an
+    /// explicit cap on concurrent connections/handshakes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Bind` when the address cannot be bound. No listener
+    /// is returned on error.
+    ///
+    /// # Deadline and cancellation
+    ///
+    /// This method has no implicit deadline. Cancellation drops the bind
+    /// operation before a listener is returned.
+    ///
+    /// # Blocking
+    ///
+    /// Binding is asynchronous and does not block an executor thread.
+    ///
+    /// # Cleanup
+    ///
+    /// No background work is detached; a cancelled or failed bind leaves no
+    /// resource for the caller to drain.
+    pub async fn bind_with_limits(
+        address: &str,
+        config: TransportConfig,
+        max_connections: usize,
+    ) -> Result<Self, Error> {
         let listener = TcpListener::bind(address).await.map_err(|error| {
             transport_server_err!(Bind, "failed to bind WebSocket server", error,)
         })?;
-        Ok(Self { listener, config })
+        Ok(Self {
+            listener,
+            config,
+            connections: Arc::new(Semaphore::new(max_connections)),
+        })
     }
 
     /// Returns the local listener address.
@@ -144,6 +184,12 @@ impl ServerTransport {
     /// `accept` waits for a TCP peer and then for its WebSocket handshake.
     /// A handshake or accept failure affects only that attempt; the listener
     /// remains usable for later connections.
+    ///
+    /// At the configured connection cap, `accept` backs off rather than
+    /// rejecting: it waits for a permit (an existing connection closing)
+    /// before touching the socket, so excess peers queue harmlessly in the
+    /// kernel's accept backlog instead of each consuming Noise handshake
+    /// state and buffers. Use [`Self::accept_until`] to bound that wait.
     ///
     /// # Errors
     ///
@@ -198,6 +244,14 @@ impl ServerTransport {
     }
 
     async fn accept_inner(&self) -> Result<ServerConnection, Error> {
+        // Acquire the permit before touching the socket so a waiting caller
+        // spends no handshake state on the pending peer; held until drop.
+        let permit = Arc::clone(&self.connections)
+            .acquire_owned()
+            .await
+            .map_err(|error| {
+                transport_server_err!(Accept, "connection semaphore unexpectedly closed", error,)
+            })?;
         let (stream, _) = self.listener.accept().await.map_err(|error| {
             transport_server_err!(Accept, "failed to accept TCP connection", error,)
         })?;
@@ -208,6 +262,7 @@ impl ServerTransport {
             socket,
             config: self.config,
             closed: Arc::new(AtomicBool::new(false)),
+            _permit: Arc::new(permit),
         })
     }
 }
@@ -219,6 +274,8 @@ pub struct ServerConnection {
     socket: WebSocketStream<TcpStream>,
     config: TransportConfig,
     closed: Arc<AtomicBool>,
+    // Held only for its Drop side effect: releases the connection-cap permit.
+    _permit: Arc<OwnedSemaphorePermit>,
 }
 
 impl fmt::Debug for ServerConnection {
@@ -536,17 +593,20 @@ impl ServerConnection {
     /// Splitting performs no I/O and does not block an executor thread.
     pub fn into_split(self) -> (ServerConnectionReader, ServerConnectionWriter) {
         let closed = self.closed;
+        let permit = self._permit;
         let (sink, stream) = self.socket.split();
         (
             ServerConnectionReader {
                 stream,
                 config: self.config,
                 closed: Arc::clone(&closed),
+                _permit: Arc::clone(&permit),
             },
             ServerConnectionWriter {
                 sink,
                 config: self.config,
                 closed,
+                _permit: permit,
             },
         )
     }
@@ -557,6 +617,9 @@ pub struct ServerConnectionReader {
     stream: SplitStream<WebSocketStream<TcpStream>>,
     config: TransportConfig,
     closed: Arc<AtomicBool>,
+    // Held only for its Drop side effect: releases the connection-cap permit
+    // once both halves are dropped.
+    _permit: Arc<OwnedSemaphorePermit>,
 }
 
 impl fmt::Debug for ServerConnectionReader {
@@ -646,6 +709,9 @@ pub struct ServerConnectionWriter {
     sink: SplitSink<WebSocketStream<TcpStream>, Message>,
     config: TransportConfig,
     closed: Arc<AtomicBool>,
+    // Held only for its Drop side effect: releases the connection-cap permit
+    // once both halves are dropped.
+    _permit: Arc<OwnedSemaphorePermit>,
 }
 
 impl fmt::Debug for ServerConnectionWriter {
@@ -827,6 +893,66 @@ mod tests {
         MAX_MESSAGE_SIZE, RawMessage, ServerConnection, ServerConnectionReader,
         ServerConnectionWriter, ServerTransport, TransportConfig,
     };
+
+    // Regression: accept() backs off at the cap and resumes once a slot frees.
+    // Each connect runs concurrently with its accept since the handshake needs the server to read the socket.
+    #[tokio::test]
+    async fn accept_backs_off_at_the_connection_cap_and_resumes_after_a_close() {
+        let server =
+            ServerTransport::bind_with_limits("127.0.0.1:0", TransportConfig::default(), 2)
+                .await
+                .expect("bind loopback");
+        let address = server.local_addr().expect("local address");
+
+        let (first_client, first_connection) = tokio::join!(
+            tokio_tungstenite::connect_async(format!("ws://{address}")),
+            server.accept(),
+        );
+        let first_client = first_client.expect("first client connect");
+        let first_connection = first_connection.expect("accept first connection");
+
+        let (second_client, second_connection) = tokio::join!(
+            tokio_tungstenite::connect_async(format!("ws://{address}")),
+            server.accept(),
+        );
+        let second_client = second_client.expect("second client connect");
+        let second_connection = second_connection.expect("accept second connection");
+
+        // At the cap, accept_inner won't read the socket until a permit frees,
+        // so the third connect is spawned independently of the accept below.
+        let third_client_task = tokio::spawn(async move {
+            tokio_tungstenite::connect_async(format!("ws://{address}")).await
+        });
+        let third_accept = server.accept_until(fixture_deadline_short()).await;
+        assert!(
+            third_accept.is_err(),
+            "accept must not exceed the configured connection cap"
+        );
+        assert!(
+            !third_client_task.is_finished(),
+            "third client's handshake must not complete while at the connection cap"
+        );
+
+        drop(first_client.0);
+        drop(first_connection);
+
+        let (third_client, third_connection) =
+            tokio::join!(third_client_task, server.accept_until(fixture_deadline()));
+        let _third_client = third_client
+            .expect("third client task")
+            .expect("third client connect");
+        let third_connection = third_connection.expect("accept resumes once a permit frees");
+
+        assert!(!second_connection.is_closed());
+        assert!(!third_connection.is_closed());
+        drop(second_client);
+        drop(second_connection);
+        drop(third_connection);
+    }
+
+    fn fixture_deadline_short() -> Instant {
+        Instant::now() + Duration::from_millis(200)
+    }
 
     #[test]
     fn server_default_is_bounded_to_one_mib() {
