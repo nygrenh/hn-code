@@ -315,6 +315,16 @@ impl ModelProfileRegistry {
             .ok_or_else(|| master_err!(Startup, "configured default model profile is unavailable"))
     }
 
+    /// A registry with no configured profiles. Startup uses this when neither
+    /// `TAU_MODEL_CONFIG` nor `TAU_OPENAI_API_KEY` is set; profiles are then
+    /// added live via `AddModelProfile`/`AddOpenRouterModelProfile`.
+    pub(crate) fn empty() -> Self {
+        Self {
+            default_profile: String::new(),
+            profiles: BTreeMap::new(),
+        }
+    }
+
     pub(crate) fn wire_profiles(&self, active: Option<&str>) -> Vec<ModelProfile> {
         self.profiles
             .iter()
@@ -354,10 +364,10 @@ pub(crate) async fn model_profile_registry_from_env(
             })
             .await
         }
-        None => {
-            let provider = openai_provider_from_env()?;
-            Ok(ModelProfileRegistry::implicit(provider))
-        }
+        None => match openai_provider_from_env()? {
+            Some(provider) => Ok(ModelProfileRegistry::implicit(provider)),
+            None => Ok(ModelProfileRegistry::empty()),
+        },
     }
 }
 
@@ -1129,19 +1139,37 @@ pub(crate) fn validate_profile_alias(alias: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn openai_provider_from_env() -> Result<Arc<dyn ModelProvider>, Error> {
-    let api_key = std::env::var("TAU_OPENAI_API_KEY")
-        .map_err(|error| master_err!(Startup, "TAU_OPENAI_API_KEY is required", error,))?;
-    let model = std::env::var("TAU_OPENAI_MODEL")
-        .map_err(|error| master_err!(Startup, "TAU_OPENAI_MODEL is required", error,))?;
-    let base_url = std::env::var("TAU_OPENAI_BASE_URL").ok();
-    model_provider(openai_config(
+/// Builds a provider from `TAU_OPENAI_*` env vars as an optional local-dev
+/// convenience. Returns `Ok(None)` when `TAU_OPENAI_API_KEY` is simply unset
+/// (nothing configured, not an error); any other env var set but invalid is
+/// still a fatal startup error.
+pub(crate) fn openai_provider_from_env() -> Result<Option<Arc<dyn ModelProvider>>, Error> {
+    openai_provider_from_values(
+        optional_environment_value("TAU_OPENAI_API_KEY")?,
+        optional_environment_value("TAU_OPENAI_MODEL")?,
+        optional_environment_value("TAU_OPENAI_BASE_URL")?,
+    )
+}
+
+/// Env-var-free core of [`openai_provider_from_env`], split out so tests can
+/// exercise "unset" vs. "set but broken" without touching process env vars.
+pub(crate) fn openai_provider_from_values(
+    api_key: Option<String>,
+    model: Option<String>,
+    base_url: Option<String>,
+) -> Result<Option<Arc<dyn ModelProvider>>, Error> {
+    let Some(api_key) = api_key else {
+        return Ok(None);
+    };
+    let model = model.ok_or_else(|| master_err!(Startup, "TAU_OPENAI_MODEL is required"))?;
+    let provider = model_provider(openai_config(
         ConfiguredProviderKind::OpenAiCompatible,
         api_key,
         model,
         base_url,
     )?)
-    .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))
+    .map_err(|error| master_err!(Startup, "failed to initialize model provider", error,))?;
+    Ok(Some(provider))
 }
 
 pub(crate) fn openai_config(
@@ -1355,7 +1383,10 @@ where
             return Err(error);
         }
     };
-    let provider = model_profiles.default_provider()?;
+    // An empty registry (no TAU_MODEL_CONFIG, no TAU_OPENAI_API_KEY) is not
+    // fatal: master starts with no default provider and profiles are added
+    // live via AddModelProfile/AddOpenRouterModelProfile.
+    let provider = model_profiles.default_provider().ok();
     let pairing = std::env::var("TAU_PAIRING_CODE")
         .ok()
         .map(|code| PairingCode::new(code, Duration::from_secs(10 * 60)))

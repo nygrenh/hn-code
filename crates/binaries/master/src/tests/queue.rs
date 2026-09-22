@@ -1038,10 +1038,15 @@ async fn untrusted_peer_is_rejected_for_all_queue_commands() {
         id_base::Id::new_v4().unwrap()
     ));
     let key_store: Arc<dyn KeyStore> = Arc::new(FileKeyStore::new(&root));
-    let endpoint =
-        MasterEndpoint::with_key_store(service, Arc::new(provider), key_store, "master", None)
-            .unwrap()
-            .with_queue_repository(queue_repository);
+    let endpoint = MasterEndpoint::with_key_store(
+        service,
+        Some(Arc::new(provider)),
+        key_store,
+        "master",
+        None,
+    )
+    .unwrap()
+    .with_queue_repository(queue_repository);
     let peer = test_peer_identity();
 
     let commands = [

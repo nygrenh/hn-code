@@ -47,7 +47,10 @@ use crate::{Error, ErrorKind};
 
 pub struct MasterEndpoint<R> {
     pub(crate) service: MasterService<R>,
-    pub(crate) provider: Arc<dyn ModelProvider>,
+    /// The default model provider, if one is configured. `None` when master
+    /// started with no `TAU_MODEL_CONFIG`/`TAU_OPENAI_API_KEY` and no
+    /// profile has been added yet via AddModelProfile/AddOpenRouterModelProfile.
+    pub(crate) provider: Option<Arc<dyn ModelProvider>>,
     pub(crate) model_profiles: Arc<RwLock<ModelProfileRegistry>>,
     pub(crate) codec: JsonCodec,
     pub(crate) security: Arc<SecurityState>,
@@ -71,7 +74,7 @@ impl<R> Clone for MasterEndpoint<R> {
     fn clone(&self) -> Self {
         Self {
             service: self.service.clone(),
-            provider: Arc::clone(&self.provider),
+            provider: self.provider.clone(),
             model_profiles: Arc::clone(&self.model_profiles),
             codec: self.codec,
             security: Arc::clone(&self.security),
@@ -342,15 +345,17 @@ impl<R> MasterEndpoint<R> {
     /// vary between constructors.
     fn bare(
         service: MasterService<R>,
-        provider: Arc<dyn ModelProvider>,
+        provider: Option<Arc<dyn ModelProvider>>,
         security: SecurityState,
     ) -> Self {
         let queue = inert_queue_service(service.clone());
+        let model_profiles = match provider.clone() {
+            Some(provider) => ModelProfileRegistry::implicit(provider),
+            None => ModelProfileRegistry::empty(),
+        };
         Self {
             service,
-            model_profiles: Arc::new(RwLock::new(ModelProfileRegistry::implicit(Arc::clone(
-                &provider,
-            )))),
+            model_profiles: Arc::new(RwLock::new(model_profiles)),
             provider,
             codec: JsonCodec::default(),
             security: Arc::new(security),
@@ -369,7 +374,18 @@ impl<R> MasterEndpoint<R> {
 
     #[cfg(test)]
     pub fn new(service: MasterService<R>, provider: Arc<dyn ModelProvider>) -> Result<Self, Error> {
-        Ok(Self::bare(service, provider, SecurityState::development()?))
+        Ok(Self::bare(
+            service,
+            Some(provider),
+            SecurityState::development()?,
+        ))
+    }
+
+    /// Builds an endpoint with no default provider configured, mirroring a
+    /// fresh master started with no `TAU_MODEL_CONFIG`/`TAU_OPENAI_API_KEY`.
+    #[cfg(test)]
+    pub fn without_provider(service: MasterService<R>) -> Result<Self, Error> {
+        Ok(Self::bare(service, None, SecurityState::development()?))
     }
 
     #[cfg(test)]
@@ -378,7 +394,11 @@ impl<R> MasterEndpoint<R> {
         provider: Arc<dyn ModelProvider>,
         identity: NoiseKeyPair,
     ) -> Self {
-        Self::bare(service, provider, SecurityState::with_identity(identity))
+        Self::bare(
+            service,
+            Some(provider),
+            SecurityState::with_identity(identity),
+        )
     }
 
     /// Sets the approval policy consulted before running a model-requested
@@ -414,7 +434,9 @@ impl<R> MasterEndpoint<R> {
         mut self,
         profiles: ModelProfileRegistry,
     ) -> Result<Self, Error> {
-        self.provider = profiles.default_provider()?;
+        // No default profile is not fatal here: master may start unconfigured
+        // and gain profiles later via AddModelProfile/AddOpenRouterModelProfile.
+        self.provider = profiles.default_provider().ok();
         self.model_profiles = Arc::new(RwLock::new(profiles));
         Ok(self)
     }
@@ -485,7 +507,7 @@ impl<R> MasterEndpoint<R> {
     /// [`Self::with_key_store_async`] from an async context.
     pub fn with_key_store(
         service: MasterService<R>,
-        provider: Arc<dyn ModelProvider>,
+        provider: Option<Arc<dyn ModelProvider>>,
         key_store: Arc<dyn KeyStore>,
         alias: impl Into<String>,
         pairing: Option<PairingCode>,
@@ -545,7 +567,7 @@ impl<R> MasterEndpoint<R> {
     /// cancellation, or task-join failures; they are returned as [`Error`].
     pub async fn with_key_store_async(
         service: MasterService<R>,
-        provider: Arc<dyn ModelProvider>,
+        provider: Option<Arc<dyn ModelProvider>>,
         key_store: Arc<dyn KeyStore>,
         alias: impl Into<String>,
         pairing: Option<PairingCode>,
@@ -591,7 +613,7 @@ impl<R> MasterEndpoint<R> {
 
     fn from_persistent_security(
         service: MasterService<R>,
-        provider: Arc<dyn ModelProvider>,
+        provider: Option<Arc<dyn ModelProvider>>,
         security: SecurityState,
     ) -> Self {
         Self::bare(service, provider, security)

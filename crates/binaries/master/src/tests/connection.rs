@@ -374,7 +374,7 @@ async fn persistent_key_store_load_runs_off_executor_workers() {
     let task_owner = MasterTaskOwner::new();
     let mut endpoint = Box::pin(MasterEndpoint::with_key_store_async(
         service,
-        Arc::new(provider),
+        Some(Arc::new(provider)),
         store_for_endpoint,
         "master",
         None,
@@ -941,6 +941,32 @@ async fn oversized_model_input_is_rejected_before_durable_append() {
     );
 }
 #[::tokio::test]
+async fn append_message_without_a_configured_provider_returns_a_clean_error() {
+    let session_id = SessionId::new().unwrap();
+    let service = open_master("sqlite::memory:").await.unwrap();
+    service
+        .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+        .await
+        .unwrap();
+    let endpoint = MasterEndpoint::without_provider(service).unwrap();
+    let peer = test_peer_identity();
+    let request_id = RequestId::new().unwrap();
+    let error = endpoint
+        .handle_command(
+            Command::AppendMessage {
+                request_id: request_id.into_uuid(),
+                session_id: session_id.into_uuid(),
+                content: "hi".to_owned(),
+            },
+            &peer,
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+    assert!(error.message().contains("no model profile is configured"));
+}
+#[::tokio::test]
 async fn list_sessions_returns_created_sessions_in_order() {
     let service = open_master("sqlite::memory:").await.unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
@@ -1014,9 +1040,14 @@ async fn untrusted_peer_is_rejected_for_list_sessions() {
         id_base::Id::new_v4().unwrap()
     ));
     let key_store: Arc<dyn KeyStore> = Arc::new(FileKeyStore::new(&root));
-    let endpoint =
-        MasterEndpoint::with_key_store(service, Arc::new(provider), key_store, "master", None)
-            .unwrap();
+    let endpoint = MasterEndpoint::with_key_store(
+        service,
+        Some(Arc::new(provider)),
+        key_store,
+        "master",
+        None,
+    )
+    .unwrap();
     let peer = test_peer_identity();
     let error = endpoint
         .handle_command(

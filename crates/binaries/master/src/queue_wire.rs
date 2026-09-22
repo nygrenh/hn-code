@@ -610,7 +610,10 @@ where
                         .model_profile()
                         .unwrap_or(profiles.default_profile.as_str());
                     profiles.provider(profile).cloned().ok_or_else(|| {
-                        master_err!(Unavailable, "selected model profile is not configured")
+                        master_err!(
+                            Unavailable,
+                            "no model profile is configured; use AddModelProfile or AddOpenRouterModelProfile first"
+                        )
                     })?
                 };
                 let history = self

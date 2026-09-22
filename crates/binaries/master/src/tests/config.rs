@@ -350,6 +350,26 @@ fn implicit_profile_is_the_legacy_default() {
         "default"
     );
 }
+#[test]
+fn empty_registry_has_no_default_provider() {
+    let registry = ModelProfileRegistry::empty();
+    assert!(registry.default_provider().is_err());
+    assert!(registry.default_provider().ok().is_none());
+    assert!(!registry.contains("default"));
+}
+#[test]
+fn openai_provider_from_values_is_none_when_unset() {
+    let provider = openai_provider_from_values(None, None, None)
+        .expect("unset provider config should not be fatal");
+    assert!(provider.is_none());
+}
+#[test]
+fn openai_provider_from_values_fails_loud_when_key_set_but_model_missing() {
+    let Err(error) = openai_provider_from_values(Some("test-key".to_owned()), None, None) else {
+        panic!("a set but incomplete provider config should fail");
+    };
+    assert_eq!(error.kind(), ErrorKind::Startup);
+}
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_defaults_to_private_filesystem_credentials() {
