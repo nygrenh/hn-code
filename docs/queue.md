@@ -80,6 +80,11 @@ Clients submit and edit queue items through commands defined in
 `expected_item_revision` preconditions, so a stale client gets a conflict
 rather than silently clobbering a concurrent edit.
 
+Access control is trust-only: any paired peer can view or mutate any other
+peer's queue items, and the queue subscription broadcasts to every paired
+peer. There is no per-item ACL; this is by design for the current
+single-operator, single-trust-domain deployment.
+
 Server responses:
 
 - `QueueSnapshotResponse` (`:2637`) — a page of `ListQueue`, with the
@@ -120,7 +125,13 @@ key replays the original committed change instead of applying it twice; a
 reused `request_id` with a different `command_identity` is a conflict. This
 is backed by an edit-receipts table added in migration
 `crates/storage/session-sqlite/migrations/0013_queue_edit_receipts.sql`,
-which maps `request_id -> command_identity -> change_sequence`.
+which maps `request_id -> command_identity -> change_sequence`. Receipts are
+bounded by the same retention as the change feed: whenever a queue change
+prunes `queue_changes` below `QUEUE_CHANGE_RETENTION` (256), any receipt
+pointing at a pruned `change_sequence` is deleted first, in the same
+transaction (`record_queue_change`,
+`crates/storage/session-sqlite/src/repository/queue.rs`). A retry old enough
+to fall off the tail is simply treated as a fresh request.
 
 `enqueue_or_load` (`crates/domain/session/src/queue/mod.rs:1300`) applies the
 same idempotency pattern to submission: a repeated enqueue with the same key
