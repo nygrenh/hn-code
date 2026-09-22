@@ -119,6 +119,12 @@ impl QueueRepository for MemoryQueueRepository {
         })
     }
 
+    fn peek_worker_lease<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<Option<QueueWorkerLease>, Self::Error>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn release_worker<'a>(
         &'a self,
         _lease: QueueWorkerLease,

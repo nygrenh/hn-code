@@ -1410,6 +1410,14 @@ pub trait QueueRepository: Send + Sync {
         lease_until: Timestamp,
     ) -> BoxFuture<'a, Result<Option<QueueWorkerLease>, Self::Error>>;
 
+    /// Reads the current worker lease without acquiring or renewing it.
+    /// Diagnostic only (e.g. logging a stale-lease takeover); the read is
+    /// unfenced and must never be used for synchronization. Returns `None`
+    /// when no worker currently holds the lease.
+    fn peek_worker_lease<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<Option<QueueWorkerLease>, Self::Error>>;
+
     /// Releases the worker lease if its fence still matches.
     fn release_worker<'a>(
         &'a self,
@@ -1608,6 +1616,12 @@ where
         lease_until: Timestamp,
     ) -> BoxFuture<'a, Result<Option<QueueWorkerLease>, Self::Error>> {
         (**self).acquire_worker(worker_id, lease_until)
+    }
+
+    fn peek_worker_lease<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<Option<QueueWorkerLease>, Self::Error>> {
+        (**self).peek_worker_lease()
     }
 
     fn release_worker<'a>(

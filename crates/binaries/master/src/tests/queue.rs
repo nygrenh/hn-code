@@ -182,6 +182,55 @@ async fn queue_worker_failure_stops_the_master() {
         .unwrap_err();
 }
 #[::tokio::test]
+async fn queue_worker_reclaims_an_abandoned_lease() {
+    let service = open_master("sqlite::memory:").await.unwrap();
+    let queue_repository = service.repository();
+    // Simulate a master that was killed without releasing its lease: acquire
+    // it under a different id with an expiry already in the past, matching
+    // what a crashed process leaves behind once its last heartbeat expires.
+    let abandoned_lease_until =
+        Timestamp::from_unix_timestamp(Timestamp::now_utc().unix_timestamp() - 60).unwrap();
+    session::QueueRepository::acquire_worker(
+        queue_repository.as_ref(),
+        session::QueueWorkerId::new("abandoned").unwrap(),
+        abandoned_lease_until,
+    )
+    .await
+    .unwrap()
+    .expect("the abandoned worker lease acquisition must succeed");
+
+    let endpoint = MasterEndpoint::new(
+        service,
+        Arc::new(RecordingProvider {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            result: ProviderResult::Success("unused".to_owned()),
+        }),
+    )
+    .unwrap()
+    .with_queue_repository(queue_repository);
+
+    let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+    let address = server.local_addr().unwrap();
+    let (shutdown_sender, shutdown_receiver) = ::tokio::sync::oneshot::channel::<()>();
+    let server_task = ::tokio::spawn(endpoint.serve_with_shutdown(server, async move {
+        drop(shutdown_receiver.await);
+    }));
+
+    // The master must reclaim the abandoned lease and start accepting
+    // connections, instead of failing with "another master owns the queue
+    // worker".
+    ClientTransport::connect_until(&format!("ws://{address}"), fixture_deadline())
+        .await
+        .unwrap();
+
+    drop(shutdown_sender);
+    ::tokio::time::timeout(FIXTURE_TIMEOUT, server_task)
+        .await
+        .expect("shutdown must complete")
+        .expect("the server task must not panic")
+        .expect("a clean shutdown must not surface an error");
+}
+#[::tokio::test]
 async fn queued_message_generation_receives_prior_bounded_history() {
     let service = open_master("sqlite::memory:").await.unwrap();
     let queue_repository = service.repository();

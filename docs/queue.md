@@ -145,8 +145,15 @@ A single background worker executes queue items one at a time, in FIFO
 
 1. Acquires a singleton durable worker lease (`acquire_worker`/`release_worker`
    on `QueueRepository`); only one live worker may claim work at a time.
-   Renews the lease every polling turn (`QUEUE_WORKER_POLL_INTERVAL = 250ms`,
-   `QUEUE_WORKER_LEASE = 10min`, `:80-81`).
+   Renews the lease every polling turn and, during a long-running claim, on a
+   concurrent heartbeat (`QUEUE_WORKER_POLL_INTERVAL = 250ms`,
+   `QUEUE_WORKER_HEARTBEAT_INTERVAL = 5s`, `QUEUE_WORKER_HEARTBEAT_LEASE = 30s`
+   in `crates/binaries/master/src/config.rs`). A master that dies without
+   releasing the lease (e.g. `kill -9`)
+   leaves it abandoned; once `QUEUE_WORKER_HEARTBEAT_LEASE` elapses with no
+   renewal, the next `acquire_worker` call reclaims it automatically and logs
+   a `warn!`. Item claims use their own, longer lease
+   (`QUEUE_ITEM_CLAIM_LEASE = 10min`) covering the worst-case execution.
 2. Recovers claims whose lease expired (`recover_expired_claims`) before
    claiming new work, so a crashed or restarted worker cannot strand items —
    a `Message` claim returns to `Queued` for retry, while an `Execute` claim

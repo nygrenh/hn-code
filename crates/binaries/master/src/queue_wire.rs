@@ -186,6 +186,12 @@ impl session::QueueRepository for InertQueueRepository {
         Box::pin(async { Ok(None) })
     }
 
+    fn peek_worker_lease<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<Option<session::QueueWorkerLease>, Self::Error>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn release_worker<'a>(
         &'a self,
         _lease: session::QueueWorkerLease,
@@ -320,6 +326,17 @@ where
         })
     }
 
+    fn peek_worker_lease<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<Option<session::QueueWorkerLease>, Self::Error>> {
+        Box::pin(async move {
+            self.0
+                .peek_worker_lease()
+                .await
+                .map_err(|error| QueueRepositoryError(Box::new(error)))
+        })
+    }
+
     fn release_worker<'a>(
         &'a self,
         lease: session::QueueWorkerLease,
@@ -384,6 +401,16 @@ where
         })
     }
 }
+/// Computes a lease deadline `duration` from now.
+fn queue_lease_deadline(duration: Duration) -> Result<Timestamp, Error> {
+    Timestamp::from_unix_timestamp(
+        Timestamp::now_utc()
+            .unix_timestamp()
+            .saturating_add(duration.as_secs() as i64),
+    )
+    .map_err(|error| master_err!(Lifecycle, "queue worker lease is invalid", error))
+}
+
 impl<R> MasterEndpoint<R>
 where
     R: SessionRepository + Send + Sync + 'static,
@@ -449,12 +476,10 @@ where
             ))?
         ))
         .map_err(|error| master_err!(Lifecycle, "queue worker id is invalid", error))?;
-        let worker_lease_until = Timestamp::from_unix_timestamp(
-            Timestamp::now_utc()
-                .unix_timestamp()
-                .saturating_add(QUEUE_WORKER_LEASE.as_secs() as i64),
-        )
-        .map_err(|error| master_err!(Lifecycle, "queue worker lease is invalid", error))?;
+        // Peeked only for the reclaim log below: a stale lease is retaken
+        // automatically by `acquire_worker`'s own query, not by this read.
+        let previous_lease = self.queue.peek_worker_lease().await.ok().flatten();
+        let worker_lease_until = queue_lease_deadline(QUEUE_WORKER_HEARTBEAT_LEASE)?;
         let Some(worker_lease) = self
             .queue
             .acquire_worker(worker_id.clone(), worker_lease_until)
@@ -468,21 +493,28 @@ where
                 "another master owns the queue worker"
             ));
         };
+        if let Some(previous) = previous_lease
+            && previous.worker_id() != &worker_id
+        {
+            let staleness = Timestamp::now_utc()
+                .unix_timestamp()
+                .saturating_sub(previous.lease_until().unix_timestamp());
+            warn!(
+                previous_worker = previous.worker_id().as_str(),
+                staleness_seconds = staleness,
+                "reclaiming an abandoned queue worker lease"
+            );
+        }
         let result = async {
             loop {
                 if *shutdown.borrow() {
                     return Ok(());
                 }
                 // Renewing on every polling turn keeps ownership fresh while the
-                // worker is idle. The lease is intentionally longer than the
-                // maximum configured operation, so an active claim cannot outlive
-                // its owner between polling turns.
-                let renewal_until = Timestamp::from_unix_timestamp(
-                    Timestamp::now_utc()
-                        .unix_timestamp()
-                        .saturating_add(QUEUE_WORKER_LEASE.as_secs() as i64),
-                )
-                .map_err(|error| master_err!(Lifecycle, "queue worker lease is invalid", error))?;
+                // worker is idle. This lease is intentionally short (see
+                // `QUEUE_WORKER_HEARTBEAT_LEASE`); item execution below renews it
+                // separately with its own concurrent heartbeat.
+                let renewal_until = queue_lease_deadline(QUEUE_WORKER_HEARTBEAT_LEASE)?;
                 if self
                     .queue
                     .acquire_worker(worker_id.clone(), renewal_until)
@@ -512,11 +544,7 @@ where
                     }
                     self.queue_notify.notify_one();
                 }
-                let lease_until = Timestamp::from_unix_timestamp(
-                    now.unix_timestamp()
-                        .saturating_add(QUEUE_WORKER_LEASE.as_secs() as i64),
-                )
-                .map_err(|error| master_err!(Lifecycle, "queue worker lease is invalid", error))?;
+                let lease_until = queue_lease_deadline(QUEUE_ITEM_CLAIM_LEASE)?;
                 let claim = self
                     .queue
                     .claim_next(worker_id.clone(), lease_until)
@@ -533,7 +561,10 @@ where
                     continue;
                 };
                 self.broadcast_queue_summary(claim.item().summary()).await;
-                if let Err(error) = self.execute_queue_claim(&claim, &mut shutdown).await {
+                let execute_result = self
+                    .execute_queue_claim_with_heartbeat(&claim, &mut shutdown, &worker_id)
+                    .await?;
+                if let Err(error) = execute_result {
                     warn!(item = %claim.item().summary().id(), error = %error.message(), "queue worker could not execute claimed item");
                     // A model or process failure can follow an external effect;
                     // prefer the conservative terminal state over an automatic rerun.
@@ -563,6 +594,48 @@ where
                 master_err!(Service, "master could not release queue worker", error)
             })?;
         result
+    }
+
+    /// Runs [`Self::execute_queue_claim`] while renewing the worker-ownership
+    /// lease on a fixed cadence, so a long execution does not let its own
+    /// short heartbeat lease ([`QUEUE_WORKER_HEARTBEAT_LEASE`]) go stale and
+    /// get reclaimed out from under it. The item's own claim lease
+    /// ([`QUEUE_ITEM_CLAIM_LEASE`]) is unaffected and already covers the
+    /// worst case on its own.
+    ///
+    /// Returns `Err` only for a fatal heartbeat failure (lease lost); the
+    /// execution's own outcome is the nested `Result`.
+    async fn execute_queue_claim_with_heartbeat(
+        &self,
+        claim: &session::QueueClaim,
+        shutdown: &mut ::tokio::sync::watch::Receiver<bool>,
+        worker_id: &session::QueueWorkerId,
+    ) -> Result<Result<(), Error>, Error> {
+        let mut heartbeat = ::tokio::time::interval_at(
+            ::tokio::time::Instant::now() + QUEUE_WORKER_HEARTBEAT_INTERVAL,
+            QUEUE_WORKER_HEARTBEAT_INTERVAL,
+        );
+        let execute_future = self.execute_queue_claim(claim, shutdown);
+        ::tokio::pin!(execute_future);
+        loop {
+            ::tokio::select! {
+                result = &mut execute_future => return Ok(result),
+                _ = heartbeat.tick() => {
+                    let renewal_until = queue_lease_deadline(QUEUE_WORKER_HEARTBEAT_LEASE)?;
+                    if self
+                        .queue
+                        .acquire_worker(worker_id.clone(), renewal_until)
+                        .await
+                        .map_err(|error| {
+                            master_err!(Service, "master could not renew queue worker", error)
+                        })?
+                        .is_none()
+                    {
+                        return Err(master_err!(Lifecycle, "queue worker lease was lost"));
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) async fn execute_queue_claim(

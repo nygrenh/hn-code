@@ -40,7 +40,18 @@ pub(crate) const HISTORY_WINDOW_EVENTS: usize = 40;
 /// A worker wakes promptly after acceptance while still polling finite
 /// intervals so a missed notification cannot strand durable work.
 pub(crate) const QUEUE_WORKER_POLL_INTERVAL: Duration = Duration::from_millis(250);
-pub(crate) const QUEUE_WORKER_LEASE: Duration = Duration::from_secs(10 * 60);
+/// Lease duration for one claimed queue item. Must exceed
+/// `MAX_QUEUE_EXECUTE_TIMEOUT_MS` so an active claim cannot outlive its
+/// owner between polling turns.
+pub(crate) const QUEUE_ITEM_CLAIM_LEASE: Duration = Duration::from_secs(10 * 60);
+/// Cadence of the worker-ownership heartbeat, both between idle polling
+/// turns and (via a concurrent renewal) during a long-running claim.
+pub(crate) const QUEUE_WORKER_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+/// Staleness threshold for the singleton worker-ownership lease. A live
+/// master renews well within this window, so this only ever elapses when a
+/// prior master died without releasing the lease, at which point a new
+/// master safely reclaims it instead of failing forever.
+pub(crate) const QUEUE_WORKER_HEARTBEAT_LEASE: Duration = Duration::from_secs(30);
 pub(crate) const QUEUE_SUBSCRIBER_CAPACITY: usize = 32;
 pub(crate) const DEFAULT_FILE_KEY_STORE_PATH: &str = ".tau/keys";
 pub(crate) const KEY_STORE_BACKEND_ENV: &str = "TAU_KEY_STORE_BACKEND";

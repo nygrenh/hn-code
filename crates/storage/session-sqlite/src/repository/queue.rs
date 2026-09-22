@@ -13,7 +13,7 @@ use crate::rows::{
     QueueChangeRow, QueueItemFullRow, QueueItemSummaryRow, command_identity_from_bytes,
     encode_queue_arguments, encode_queue_environment, positive_u64,
     queue_item_detail_from_full_row, queue_lease_fence_from_i64, row_to_queue_change,
-    row_to_queue_item_summary, session_queue_error,
+    row_to_queue_item_summary, session_queue_error, timestamp_from_columns,
 };
 use base::BoxFuture;
 use session::{
@@ -367,6 +367,38 @@ impl SqliteSessionRepository {
             return Ok(None);
         };
         tx.commit().await.map_err(database_error)?;
+        let fence = QueueLeaseFence::new(positive_u64(row.lease_fence, "worker lease fence")?)
+            .map_err(session_queue_error)?;
+        Ok(Some(session::QueueWorkerLease::new(
+            worker_id,
+            fence,
+            lease_until,
+        )))
+    }
+
+    /// Reads the current worker lease row without acquiring or renewing it.
+    /// Diagnostic only; see [`QueueRepository::peek_worker_lease`].
+    pub async fn peek_queue_worker_lease(
+        &self,
+    ) -> Result<Option<session::QueueWorkerLease>, Error> {
+        let row = sqlx::query!(
+            "SELECT worker_id, lease_fence, lease_until_seconds, lease_until_nanos
+             FROM queue_worker_lease WHERE singleton = 1"
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database_error)?;
+        let Some(worker_id_text) = row.worker_id else {
+            return Ok(None);
+        };
+        let lease_until_seconds = row.lease_until_seconds.ok_or_else(|| {
+            session_sqlite_err!(InvalidData, "worker lease is missing its expiry")
+        })?;
+        let lease_until_nanos = row.lease_until_nanos.ok_or_else(|| {
+            session_sqlite_err!(InvalidData, "worker lease is missing its expiry")
+        })?;
+        let lease_until = timestamp_from_columns(lease_until_seconds, lease_until_nanos)?;
+        let worker_id = QueueWorkerId::new(worker_id_text).map_err(session_queue_error)?;
         let fence = QueueLeaseFence::new(positive_u64(row.lease_fence, "worker lease fence")?)
             .map_err(session_queue_error)?;
         Ok(Some(session::QueueWorkerLease::new(
@@ -1300,6 +1332,12 @@ impl QueueRepository for SqliteSessionRepository {
         lease_until: Timestamp,
     ) -> BoxFuture<'a, Result<Option<session::QueueWorkerLease>, Self::Error>> {
         Box::pin(self.acquire_queue_worker(worker_id, lease_until))
+    }
+
+    fn peek_worker_lease<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<Option<session::QueueWorkerLease>, Self::Error>> {
+        Box::pin(self.peek_queue_worker_lease())
     }
 
     fn release_worker<'a>(

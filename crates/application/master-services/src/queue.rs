@@ -527,6 +527,15 @@ where
             .map_err(repository_error)
     }
 
+    /// Reads the current worker lease without acquiring or renewing it.
+    /// Diagnostic only; see [`QueueRepository::peek_worker_lease`].
+    pub async fn peek_worker_lease(&self) -> Result<Option<session::QueueWorkerLease>, Error> {
+        self.queue
+            .peek_worker_lease()
+            .await
+            .map_err(repository_error)
+    }
+
     /// Releases a durable worker lease fenced against stale owners.
     pub async fn release_worker(&self, lease: session::QueueWorkerLease) -> Result<(), Error> {
         self.queue
