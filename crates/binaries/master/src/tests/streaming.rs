@@ -549,6 +549,7 @@ async fn execution_persistence_failure_reservation_prevents_rerun() {
         }),
     )
     .unwrap()
+    .with_approval_policy(Arc::new(agent::AutoApprove))
     .with_local_execution("main", repository, worktrees, root.join("blobs"), 1)
     .unwrap();
     let counter = root.join("invocations");
@@ -581,7 +582,7 @@ async fn execution_persistence_failure_reservation_prevents_rerun() {
 }
 #[cfg(target_os = "linux")]
 #[::tokio::test]
-async fn local_execution_persists_artifacts_replays_and_cleans_worktree() {
+async fn local_execution_persists_artifacts_replays_and_retains_worktree() {
     async fn git(root: &std::path::Path, arguments: &[&str]) {
         git_fixture(root, arguments).await;
     }
@@ -622,6 +623,7 @@ async fn local_execution_persists_artifacts_replays_and_cleans_worktree() {
         }),
     )
     .unwrap()
+    .with_approval_policy(Arc::new(agent::AutoApprove))
     .with_local_execution(
         "main",
         repository.clone(),
@@ -698,9 +700,13 @@ async fn local_execution_persists_artifacts_replays_and_cleans_worktree() {
         b"tau-output"
     );
     assert!(
-        !::tokio::fs::try_exists(worktrees.join(request_id.into_uuid().to_string()))
-            .await
-            .unwrap()
+        ::tokio::fs::try_exists(
+            worktrees
+                .join("main")
+                .join(format!("session-{}", session_id.into_uuid()))
+        )
+        .await
+        .unwrap()
     );
 
     drop(endpoint);
@@ -714,6 +720,7 @@ async fn local_execution_persists_artifacts_replays_and_cleans_worktree() {
         }),
     )
     .unwrap()
+    .with_approval_policy(Arc::new(agent::AutoApprove))
     .with_local_execution("main", repository, worktrees, blobs, 2)
     .unwrap();
     let replay = replay_endpoint
@@ -767,13 +774,14 @@ async fn local_execution_persists_artifacts_replays_and_cleans_worktree() {
     };
     assert_eq!(timeout.outcome, protocol::ExecutionOutcome::TimedOut);
     assert!(
-        !::tokio::fs::try_exists(
+        ::tokio::fs::try_exists(
             replay_endpoint
                 .execution
                 .as_ref()
                 .unwrap()
                 .worktree_root
-                .join(timeout_request.into_uuid().to_string())
+                .join("main")
+                .join(format!("session-{}", session_id.into_uuid()))
         )
         .await
         .unwrap()
@@ -785,7 +793,7 @@ async fn local_execution_persists_artifacts_replays_and_cleans_worktree() {
 }
 #[cfg(target_os = "linux")]
 #[::tokio::test]
-async fn direct_execution_cancellation_drains_descendants_and_cleans_worktree() {
+async fn direct_execution_cancellation_drains_descendants_and_retains_worktree() {
     let root = std::env::temp_dir().join(format!(
         "tau-direct-cancellation-e2e-{}",
         id_base::Id::new_v4().unwrap()
@@ -828,6 +836,7 @@ async fn direct_execution_cancellation_drains_descendants_and_cleans_worktree() 
             .with_shutdown_timeout(Duration::from_nanos(1))
             .unwrap(),
     )
+    .with_approval_policy(Arc::new(agent::AutoApprove))
     .with_local_execution("main", repository, worktrees.clone(), blobs, 1)
     .unwrap();
     let request_id = RequestId::new().unwrap();
@@ -839,7 +848,10 @@ async fn direct_execution_cancellation_drains_descendants_and_cleans_worktree() 
         program: "/bin/sh".to_owned(),
         arguments: vec![
             "-c".to_owned(),
-            format!("sleep 300 & echo $! > {} ; wait", pid_file.display()),
+            format!(
+                "echo saved > first-retained; sleep 300 & echo $! > {} ; wait",
+                pid_file.display()
+            ),
         ],
         directory: None,
         environment: BTreeMap::new(),
@@ -876,15 +888,24 @@ async fn direct_execution_cancellation_drains_descendants_and_cleans_worktree() 
         .unwrap_err();
     assert_eq!(shutdown_error.kind(), ErrorKind::Lifecycle);
     ::tokio::time::timeout(Duration::from_secs(2), async {
-        while ::tokio::fs::try_exists(worktrees.join(request_id.into_uuid().to_string()))
-            .await
+        while endpoint
+            .execution
+            .as_ref()
             .unwrap()
+            .active_execution_cancellations
+            .lock()
+            .unwrap()
+            .contains_key(&format!(
+                "execution/{}/{}",
+                session_id.into_uuid(),
+                request_id.into_uuid()
+            ))
         {
             ::tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("timed-out shutdown must transfer worktree cleanup to supervision");
+    .expect("timed-out shutdown must drain execution through supervision");
     let pid = ::tokio::fs::read_to_string(&pid_file)
         .await
         .unwrap()
@@ -895,9 +916,13 @@ async fn direct_execution_cancellation_drains_descendants_and_cleans_worktree() 
         assert_eq!(status.split_whitespace().nth(2), Some("Z"));
     }
     assert!(
-        !::tokio::fs::try_exists(worktrees.join(request_id.into_uuid().to_string()))
-            .await
-            .unwrap()
+        ::tokio::fs::try_exists(
+            worktrees
+                .join("main")
+                .join(format!("session-{}", session_id.into_uuid()))
+        )
+        .await
+        .unwrap()
     );
     drop(transport);
 
@@ -911,7 +936,10 @@ async fn direct_execution_cancellation_drains_descendants_and_cleans_worktree() 
         program: "/bin/sh".to_owned(),
         arguments: vec![
             "-c".to_owned(),
-            format!("sleep 300 & echo $! > {} ; wait", abrupt_pid_file.display()),
+            format!(
+                "echo saved > second-retained; sleep 300 & echo $! > {} ; wait",
+                abrupt_pid_file.display()
+            ),
         ],
         directory: None,
         environment: BTreeMap::new(),
@@ -945,15 +973,39 @@ async fn direct_execution_cancellation_drains_descendants_and_cleans_worktree() 
     let join_result = join_fixture(server_task, deadline).await;
     assert!(matches!(join_result, Err(error) if error.is_cancelled()));
     ::tokio::time::timeout(Duration::from_secs(2), async {
-        while ::tokio::fs::try_exists(worktrees.join(abrupt_request.into_uuid().to_string()))
-            .await
+        while endpoint
+            .execution
+            .as_ref()
             .unwrap()
+            .active_execution_cancellations
+            .lock()
+            .unwrap()
+            .contains_key(&format!(
+                "execution/{}/{}",
+                session_id.into_uuid(),
+                abrupt_request.into_uuid()
+            ))
         {
             ::tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("abrupt serving cancellation should clean the worktree");
+    .expect("abrupt serving cancellation must drain execution through supervision");
+    let retained = worktrees
+        .join("main")
+        .join(format!("session-{}", session_id.into_uuid()));
+    assert_eq!(
+        ::tokio::fs::read_to_string(retained.join("first-retained"))
+            .await
+            .unwrap(),
+        "saved\n"
+    );
+    assert_eq!(
+        ::tokio::fs::read_to_string(retained.join("second-retained"))
+            .await
+            .unwrap(),
+        "saved\n"
+    );
     let abrupt_pid = ::tokio::fs::read_to_string(&abrupt_pid_file)
         .await
         .unwrap()
@@ -1002,6 +1054,7 @@ async fn graceful_shutdown_after_model_tool_cancellation_succeeds() {
         }),
     )
     .unwrap()
+    .with_approval_policy(Arc::new(agent::AutoApprove))
     .with_local_execution("main", repository, worktrees.clone(), root.join("blobs"), 1)
     .unwrap();
     let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
@@ -1021,9 +1074,13 @@ async fn graceful_shutdown_after_model_tool_cancellation_succeeds() {
     )
     .await;
     ::tokio::time::timeout(Duration::from_secs(2), async {
-        while !::tokio::fs::try_exists(worktrees.join("tool-timeout-call"))
-            .await
-            .unwrap()
+        while !::tokio::fs::try_exists(
+            worktrees
+                .join("main")
+                .join(format!("session-{}", session_id.into_uuid())),
+        )
+        .await
+        .unwrap()
         {
             ::tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -1033,9 +1090,13 @@ async fn graceful_shutdown_after_model_tool_cancellation_succeeds() {
     shutdown_sender.send(()).unwrap();
     join_fixture(server_task, deadline).await.unwrap().unwrap();
     assert!(
-        !::tokio::fs::try_exists(worktrees.join("tool-timeout-call"))
-            .await
-            .unwrap()
+        ::tokio::fs::try_exists(
+            worktrees
+                .join("main")
+                .join(format!("session-{}", session_id.into_uuid()))
+        )
+        .await
+        .unwrap()
     );
     drop(transport);
     drop(endpoint);
@@ -1075,6 +1136,7 @@ async fn tool_call_runs_a_command_and_resolves_to_a_final_message() {
     let provider = ToolCallingProvider::default();
     let endpoint = MasterEndpoint::new(service.clone(), Arc::new(provider.clone()))
         .unwrap()
+        .with_approval_policy(Arc::new(agent::AutoApprove))
         .with_local_execution("main", repository.clone(), worktrees, blobs, 2)
         .unwrap();
     let peer = test_peer_identity();
@@ -1121,7 +1183,7 @@ async fn tool_call_runs_a_command_and_resolves_to_a_final_message() {
 }
 #[cfg(target_os = "linux")]
 #[::tokio::test]
-async fn model_timeout_cancels_tool_descendants_and_cleans_the_worktree() {
+async fn model_timeout_cancels_tool_descendants_and_retains_the_worktree() {
     let root = std::env::temp_dir().join(format!(
         "tau-tool-timeout-e2e-{}",
         id_base::Id::new_v4().unwrap()
@@ -1154,10 +1216,14 @@ async fn model_timeout_cancels_tool_descendants_and_cleans_the_worktree() {
         .unwrap()
         .with_model_timeout(Duration::from_secs(1))
         .unwrap();
-    let command = format!("sleep 300 & echo $! > {} ; wait", pid_file.display());
+    let command = format!(
+        "echo retained > RETAINED; sleep 300 & echo $! > {} ; wait",
+        pid_file.display()
+    );
     let endpoint = MasterEndpoint::new(service.clone(), Arc::new(TimeoutToolProvider { command }))
         .unwrap()
         .with_config(config)
+        .with_approval_policy(Arc::new(agent::AutoApprove))
         .with_local_execution("main", repository, worktrees.clone(), blobs, 1)
         .unwrap();
     let request_id = RequestId::new().unwrap();
@@ -1188,10 +1254,25 @@ async fn model_timeout_cancels_tool_descendants_and_cleans_the_worktree() {
         );
     }
     assert!(
-        !::tokio::fs::try_exists(worktrees.join("tool-timeout-call"))
-            .await
-            .unwrap(),
-        "cancelled tool worktree must be removed"
+        ::tokio::fs::try_exists(
+            worktrees
+                .join("main")
+                .join(format!("session-{}", session_id.into_uuid()))
+        )
+        .await
+        .unwrap(),
+        "cancelled tool worktree must be retained"
+    );
+    assert_eq!(
+        ::tokio::fs::read_to_string(
+            worktrees
+                .join("main")
+                .join(format!("session-{}", session_id.into_uuid()))
+                .join("RETAINED")
+        )
+        .await
+        .unwrap(),
+        "retained\n"
     );
     assert!(
         service
@@ -1205,3 +1286,6 @@ async fn model_timeout_cancels_tool_descendants_and_cleans_the_worktree() {
     drop(service);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+mod workspace;

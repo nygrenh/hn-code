@@ -975,12 +975,10 @@ mod tests {
             event_log::ToolApprovalOutcome::Approved,
         )
         .unwrap();
-        assert!(
-            service
-                .append_tool_approval_decision(session_id, Timestamp::UNIX_EPOCH, conflict)
-                .await
-                .is_err()
-        );
+        service
+            .append_tool_approval_decision(session_id, Timestamp::UNIX_EPOCH, conflict)
+            .await
+            .unwrap_err();
         assert_eq!(service.session(session_id).await.unwrap().event_count(), 2);
     }
 

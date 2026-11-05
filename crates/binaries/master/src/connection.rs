@@ -45,6 +45,12 @@ use crate::streaming::*;
 use crate::wire::*;
 use crate::{Error, ErrorKind};
 
+type LegacyTurn = (
+    id_base::Id,
+    id_base::Id,
+    std::pin::Pin<Box<dyn Future<Output = Result<Frame, Error>> + Send>>,
+);
+
 pub struct MasterEndpoint<R> {
     pub(crate) service: MasterService<R>,
     /// The default model provider, if one is configured. `None` when master
@@ -1134,11 +1140,6 @@ where
         let (mut reader, mut writer) = connection.into_split();
 
         let (legacy_sender, mut legacy_chunks) = tokio::sync::mpsc::channel::<Frame>(16);
-        type LegacyTurn = (
-            id_base::Id,
-            id_base::Id,
-            std::pin::Pin<Box<dyn Future<Output = Result<Frame, Error>> + Send>>,
-        );
         let mut legacy_turn: Option<LegacyTurn> = None;
         let mut closing_for_shutdown = false;
         let mut connection_fault = None;
@@ -1180,7 +1181,7 @@ where
                             self.send_frame_to(&mut ConnectionContext {writer:&mut writer,channel:&mut channel},response.message).await?;
                         }
                     },
-                    chunk = legacy_chunks.recv(), if has_legacy_turn => {if let Some(frame)=chunk {if let Err(error)=self.send_frame_to(&mut ConnectionContext {writer:&mut writer,channel:&mut channel},frame.message).await {connection_fault=Some(error);break 'serving;}}},
+                    chunk = legacy_chunks.recv(), if has_legacy_turn => {if let Some(frame)=chunk && let Err(error)=self.send_frame_to(&mut ConnectionContext {writer:&mut writer,channel:&mut channel},frame.message).await {connection_fault=Some(error);break 'serving;}},
                     approval = approval_notification => match approval {Some(frame)=>{if let Err(error)=self.send_frame_to(&mut ConnectionContext {writer:&mut writer,channel:&mut channel},frame.message).await {connection_fault=Some(error);break 'serving;}},None=>break 'serving},
                     result = reader.recv_until(deadline) => match result {Ok(bytes)=>break bytes,Err(error)=>{connection_fault=Some(master_err!(Transport,"master failed to receive a frame",error));break 'serving;}},
                     notification = notification => match notification {
@@ -1253,14 +1254,13 @@ where
                                 session_id,
                                 Box::pin(async move {
                                     let _guard = endpoint.legacy_message_generation.lock().await;
-                                    endpoint
-                                        .handle_append_message(
-                                            request_id,
-                                            session_id,
-                                            content,
-                                            AppendMessageMode::StreamingFrames(sender),
-                                        )
-                                        .await
+                                    Box::pin(endpoint.handle_append_message(
+                                        request_id,
+                                        session_id,
+                                        content,
+                                        AppendMessageMode::StreamingFrames(sender),
+                                    ))
+                                    .await
                                 }),
                             ));
                         }
@@ -1422,12 +1422,12 @@ where
             }) if !self.queue_enabled => {
                 self.security.require_trusted(peer)?;
                 let _generation_guard = self.legacy_message_generation.lock().await;
-                self.handle_append_message(
+                Box::pin(self.handle_append_message(
                     request_id,
                     session_id,
                     content,
                     AppendMessageMode::Streaming(ctx.reborrow()),
-                )
+                ))
                 .await
             }
             Message::Command(command) => self.handle_command(command, peer).await,
@@ -1463,6 +1463,15 @@ where
     }
 
     pub(crate) async fn handle_command(
+        &self,
+        command: Command,
+        peer: &PeerIdentity,
+    ) -> Result<Frame, Error> {
+        // Keep one command's state off the connection and caller stacks.
+        Box::pin(self.dispatch_command(command, peer)).await
+    }
+
+    async fn dispatch_command(
         &self,
         command: Command,
         peer: &PeerIdentity,
@@ -2202,14 +2211,13 @@ where
                     // (notably lightweight callers and fixtures). Production
                     // configured endpoints always admit through the queue.
                     let _generation_guard = self.legacy_message_generation.lock().await;
-                    return self
-                        .handle_append_message(
-                            request_id,
-                            session_id,
-                            content,
-                            AppendMessageMode::NonStreaming,
-                        )
-                        .await;
+                    return Box::pin(self.handle_append_message(
+                        request_id,
+                        session_id,
+                        content,
+                        AppendMessageMode::NonStreaming,
+                    ))
+                    .await;
                 }
                 self.enqueue_message(request_id, session_id, content, identity)
                     .await

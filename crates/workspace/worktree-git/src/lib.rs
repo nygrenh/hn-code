@@ -10,6 +10,8 @@ use tokio::{
 };
 use worktree::{OperationControl, Worktree, WorktreeManager, WorktreeRequest};
 
+pub use workspace::WorkspaceInspection;
+
 error_base::define_error!(
     Error,
     ErrorKind,
@@ -29,6 +31,8 @@ error_base::define_error!(
 );
 
 const MAX_GIT_OUTPUT: usize = 64 * 1024;
+
+mod workspace;
 
 #[derive(Clone, Debug)]
 /// Git-backed worktree manager using non-interactive argv invocations.
@@ -185,7 +189,11 @@ impl WorktreeManager for GitWorktreeManager {
             let status = run_git_output(
                 &self.git,
                 worktree.path(),
-                &[OsString::from("status"), OsString::from("--porcelain=v1")],
+                &[
+                    OsString::from("status"),
+                    OsString::from("--porcelain=v1"),
+                    OsString::from("--ignored"),
+                ],
                 deadline,
                 &control,
                 true,
@@ -236,6 +244,33 @@ async fn run_git_output(
     control: &OperationControl,
     capture_stdout: bool,
 ) -> Result<GitOutput, Error> {
+    run_git_output_policy(
+        git,
+        directory,
+        arguments,
+        deadline,
+        control,
+        capture_stdout,
+        OutputPolicy::Reject,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum OutputPolicy {
+    Reject,
+    Truncate,
+}
+
+async fn run_git_output_policy(
+    git: &std::ffi::OsStr,
+    directory: &Path,
+    arguments: &[OsString],
+    deadline: Instant,
+    control: &OperationControl,
+    capture_stdout: bool,
+    policy: OutputPolicy,
+) -> Result<GitOutput, Error> {
     let mut command = Command::new(git);
     command
         .current_dir(directory)
@@ -262,7 +297,7 @@ async fn run_git_output(
     let mut stdout = if capture_stdout {
         None
     } else {
-        Some(Vec::new())
+        Some((Vec::new(), false))
     };
     let stdout_pipe = if capture_stdout {
         Some(
@@ -274,34 +309,57 @@ async fn run_git_output(
     } else {
         None
     };
-    let read_stdout = async move {
+    let read_stdout = Box::pin(async move {
         let mut bytes = Vec::with_capacity(4096);
-        let pipe = stdout_pipe
+        let mut pipe = stdout_pipe
             .ok_or_else(|| worktree_git_err!(Internal, "Git stdout pipe is unavailable"))?;
-        pipe.take((MAX_GIT_OUTPUT as u64) + 1)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(io_error)?;
-        if bytes.len() > MAX_GIT_OUTPUT {
-            return Err(worktree_git_err!(Git, "Git output exceeded its limit"));
+        let mut truncated = false;
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let length = pipe.read(&mut chunk).await.map_err(io_error)?;
+            if length == 0 {
+                break;
+            }
+            let available = MAX_GIT_OUTPUT.saturating_sub(bytes.len());
+            bytes.extend_from_slice(
+                chunk
+                    .get(..length.min(available))
+                    .ok_or_else(|| worktree_git_err!(Internal, "git capture length is invalid"))?,
+            );
+            if length > available {
+                match policy {
+                    OutputPolicy::Reject => {
+                        return Err(worktree_git_err!(Git, "git output exceeded its limit"));
+                    }
+                    OutputPolicy::Truncate => truncated = true,
+                }
+            }
         }
-        Ok(bytes)
-    };
+        Ok((bytes, truncated))
+    });
     tokio::pin!(read_stdout);
     loop {
         if let (Some(status), true) = (direct_status, stdout.is_some()) {
             #[cfg(unix)]
             terminate_remaining_group(process_group).await?;
+            let (stdout, truncated) = stdout
+                .take()
+                .ok_or_else(|| worktree_git_err!(Internal, "git output was not drained"))?;
             return Ok(GitOutput {
                 status,
-                stdout: stdout
-                    .take()
-                    .ok_or_else(|| worktree_git_err!(Internal, "Git output was not drained"))?,
+                stdout,
+                truncated,
             });
         }
         tokio::select! {
             result = child.wait(), if direct_status.is_none() => direct_status = Some(result.map_err(io_error)?),
-            result = &mut read_stdout, if stdout.is_none() => stdout = Some(result?),
+            result = &mut read_stdout, if stdout.is_none() => stdout = Some(match result {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    terminate_git(&mut child, process_group, direct_status.is_some()).await?;
+                    return Err(error);
+                }
+            }),
             () = tokio::time::sleep_until(deadline) => {
                 terminate_git(&mut child, process_group, direct_status.is_some()).await?;
                 return Err(worktree_git_err!(Timeout, "Git operation timed out"));
@@ -319,6 +377,7 @@ async fn run_git_output(
 struct GitOutput {
     status: std::process::ExitStatus,
     stdout: Vec<u8>,
+    truncated: bool,
 }
 
 async fn terminate_git(

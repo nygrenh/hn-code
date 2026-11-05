@@ -742,7 +742,7 @@ mod tests {
         )
         .unwrap();
         let cursor = state.cursor();
-        assert!(state.ingest(&wire(&duplicate)).is_err());
+        state.ingest(&wire(&duplicate)).unwrap_err();
         assert_eq!(state.cursor(), cursor);
         assert_eq!(
             SyncState::from_history(session_id, log.events().to_vec()).unwrap(),

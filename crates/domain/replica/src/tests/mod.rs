@@ -1,38 +1,5 @@
 use crate::prelude::*;
 
-#[test]
-fn approval_decision_round_trips_and_rejects_wire_forgery() {
-    let mut log = event_log::EventLog::new(id_base::SessionId::new().unwrap());
-    log.append(
-        id_base::EventId::new().unwrap(),
-        time_base::Timestamp::UNIX_EPOCH,
-        event_log::EventPayload::SessionStarted,
-    )
-    .unwrap();
-    let decision = event_log::ToolApprovalDecision::try_new(
-        id_base::RequestId::new().unwrap(),
-        "call-1".into(),
-        "run_command".into(),
-        event_log::ToolApprovalOutcome::Denied,
-    )
-    .unwrap();
-    let event = log
-        .append(
-            id_base::EventId::new().unwrap(),
-            time_base::Timestamp::UNIX_EPOCH,
-            event_log::EventPayload::ToolApprovalDecision(decision),
-        )
-        .unwrap()
-        .clone();
-    let mut wire = crate::to_wire_event(&event);
-    assert_eq!(crate::from_wire_event(&wire).unwrap(), event);
-    if let protocol::WireEventPayload::ToolApprovalDecision { outcome, .. } = &mut wire.payload {
-        *outcome = protocol::ToolApprovalOutcome::Approved;
-    } else {
-        panic!("expected approval event");
-    }
-    assert!(crate::from_wire_event(&wire).is_err());
-}
 use event_log::{EventLog, EventPayload, LogEvent};
 use id_base::{EventId, SessionId};
 use time_base::Timestamp;
@@ -322,4 +289,38 @@ fn model_profile_selection_converges_in_replica_projection() {
         .unwrap();
     let replica = Replica::from_events(session_id, vec![started, selected]).unwrap();
     assert_eq!(replica.snapshot().model_profile(), Some("openrouter-main"));
+}
+
+#[test]
+fn approval_decision_round_trips_and_rejects_wire_forgery() {
+    let mut log = event_log::EventLog::new(id_base::SessionId::new().unwrap());
+    log.append(
+        id_base::EventId::new().unwrap(),
+        time_base::Timestamp::UNIX_EPOCH,
+        event_log::EventPayload::SessionStarted,
+    )
+    .unwrap();
+    let decision = event_log::ToolApprovalDecision::try_new(
+        id_base::RequestId::new().unwrap(),
+        "call-1".into(),
+        "run_command".into(),
+        event_log::ToolApprovalOutcome::Denied,
+    )
+    .unwrap();
+    let event = log
+        .append(
+            id_base::EventId::new().unwrap(),
+            time_base::Timestamp::UNIX_EPOCH,
+            event_log::EventPayload::ToolApprovalDecision(decision),
+        )
+        .unwrap()
+        .clone();
+    let mut wire = crate::to_wire_event(&event);
+    assert_eq!(crate::from_wire_event(&wire).unwrap(), event);
+    if let protocol::WireEventPayload::ToolApprovalDecision { outcome, .. } = &mut wire.payload {
+        *outcome = protocol::ToolApprovalOutcome::Approved;
+    } else {
+        panic!("expected approval event");
+    }
+    crate::from_wire_event(&wire).unwrap_err();
 }

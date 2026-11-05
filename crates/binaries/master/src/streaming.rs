@@ -6,7 +6,7 @@ use crate::prelude::*;
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
@@ -22,7 +22,6 @@ use protocol::{Command, ExecutionResponse, Frame, Message};
 use replica::to_wire_event;
 use session::SessionRepository;
 use time_base::Timestamp;
-use worktree::{BranchName, OperationControl, Worktree, WorktreeManager, WorktreeRequest};
 use worktree_git::GitWorktreeManager;
 
 use crate::config::*;
@@ -30,7 +29,13 @@ use crate::connection::*;
 use crate::wire::*;
 use crate::{Error, ErrorKind};
 
-#[derive(Debug)]
+pub(crate) mod workspace;
+
+enum AssistantStreamTarget<'a> {
+    Connection(ConnectionContext<'a>),
+    Frames(tokio::sync::mpsc::Sender<Frame>),
+}
+
 pub(crate) struct ExecutionRuntime {
     pub(crate) executor: LocalExecutor,
     pub(crate) worktrees: GitWorktreeManager,
@@ -39,6 +44,20 @@ pub(crate) struct ExecutionRuntime {
     pub(crate) worktree_root: PathBuf,
     pub(crate) workspace: WorkspaceName,
     pub(crate) active_execution_cancellations: Mutex<HashMap<String, Cancellation>>,
+    pub(crate) workspace_locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    pub(crate) apply_lock: tokio::sync::Mutex<()>,
+    pub(crate) task_owner: MasterTaskOwner,
+}
+
+impl std::fmt::Debug for ExecutionRuntime {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ExecutionRuntime")
+            .field("workspace", &self.workspace)
+            .field("repository", &self.repository)
+            .field("worktree_root", &self.worktree_root)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Removes one active local execution cancellation token when its work exits.
@@ -92,6 +111,25 @@ impl ExecutionRuntime {
             })?
             .get(key)
             .cloned())
+    }
+
+    pub(crate) fn cancel_session_execution(&self, session_id: id_base::Id) -> Result<bool, Error> {
+        let active = self
+            .active_execution_cancellations
+            .lock()
+            .map_err(|_poisoned| {
+                master_err!(Lifecycle, "active execution cancellation state is poisoned")
+            })?;
+        let tool_prefix = format!("tool/{session_id}/");
+        let execution_prefix = format!("execution/{session_id}/");
+        let mut cancelled = false;
+        for (key, cancellation) in active.iter() {
+            if key.starts_with(&tool_prefix) || key.starts_with(&execution_prefix) {
+                cancellation.cancel();
+                cancelled = true;
+            }
+        }
+        Ok(cancelled)
     }
 
     pub(crate) fn cancel_active_execution(&self) -> Result<bool, Error> {
@@ -282,7 +320,7 @@ where
                     {
                         Ok(result) => result?,
                         Err(error) => {
-                            if self.cancel_active_tool()? {
+                            if self.cancel_active_tool(session_id)? {
                                 let cleanup = ::tokio::time::timeout(
                                     TOOL_CANCELLATION_CLEANUP_TIMEOUT,
                                     &mut completion,
@@ -318,14 +356,57 @@ where
                         request_id,
                         session_id,
                         request,
-                        ctx,
+                        AssistantStreamTarget::Connection(ctx),
                     );
                     tokio::pin!(generation);
                     match ::tokio::time::timeout(self.config.model_timeout(), &mut generation).await
                     {
                         Ok(result) => result?,
                         Err(error) => {
-                            if self.cancel_active_tool()? {
+                            if self.cancel_active_tool(session_id)? {
+                                let cleanup = ::tokio::time::timeout(
+                                    TOOL_CANCELLATION_CLEANUP_TIMEOUT,
+                                    &mut generation,
+                                )
+                                .await
+                                .map_err(|cleanup_error| {
+                                    master_err!(
+                                        Lifecycle,
+                                        "model tool cleanup timed out after cancellation",
+                                        cleanup_error,
+                                    )
+                                })?;
+                                if let Err(cleanup_error) = cleanup
+                                    && cleanup_error.kind() == ErrorKind::Lifecycle
+                                {
+                                    return Err(cleanup_error);
+                                }
+                            }
+                            warn!(
+                                request_id = %semantic_request_id,
+                                session_id = %session_id,
+                                elapsed_ms = call_started.elapsed().as_millis(),
+                                "model completion timed out"
+                            );
+                            return Err(master_err!(Model, "model completion timed out", error,));
+                        }
+                    }
+                }
+                AppendMessageMode::StreamingFrames(sender) => {
+                    let generation = self.generate_assistant_response(
+                        provider.as_ref(),
+                        semantic_request_id,
+                        request_id,
+                        session_id,
+                        request,
+                        AssistantStreamTarget::Frames(sender),
+                    );
+                    tokio::pin!(generation);
+                    match ::tokio::time::timeout(self.config.model_timeout(), &mut generation).await
+                    {
+                        Ok(result) => result?,
+                        Err(error) => {
+                            if self.cancel_active_tool(session_id)? {
                                 let cleanup = ::tokio::time::timeout(
                                     TOOL_CANCELLATION_CLEANUP_TIMEOUT,
                                     &mut generation,
@@ -465,8 +546,12 @@ where
                     let mut results = Vec::with_capacity(calls.len());
                     for call in &calls {
                         results.push(
-                            self.run_tool_call(session_id, call, tool_cancellation.clone())
-                                .await?,
+                            Box::pin(self.run_tool_call(
+                                session_id,
+                                call,
+                                tool_cancellation.clone(),
+                            ))
+                            .await?,
                         );
                     }
                     if tool_cancellation.is_cancelled() {
@@ -488,13 +573,13 @@ where
 
     /// Requests cancellation for an in-flight model tool. The caller must
     /// keep polling the enclosing generation future until it returns so the
-    /// executor can terminate the process group, drain pipes, and clean the
-    /// worktree.
-    pub(crate) fn cancel_active_tool(&self) -> Result<bool, Error> {
+    /// executor can terminate the process group and drain pipes. The session
+    /// workspace is retained, including changes made before cancellation.
+    pub(crate) fn cancel_active_tool(&self, session_id: id_base::Id) -> Result<bool, Error> {
         let Some(runtime) = self.execution.as_ref() else {
             return Ok(false);
         };
-        runtime.cancel_active_execution()
+        runtime.cancel_session_execution(session_id)
     }
 
     /// Approves and runs one model-requested tool call.
@@ -509,7 +594,21 @@ where
         call: &agent::ToolCall,
         cancellation: Cancellation,
     ) -> Result<agent::ToolResult, Error> {
-        if self.approval_policy.approve(call) == agent::Approval::Denied {
+        let _active_cancellation = self
+            .execution
+            .as_ref()
+            .map(|runtime| {
+                runtime.install_execution_cancellation(
+                    format!("tool/{session_id}/{}", call.id()),
+                    cancellation.clone(),
+                )
+            })
+            .transpose()?;
+        if self
+            .request_tool_approval(session_id, call, cancellation.clone())
+            .await?
+            == agent::Approval::Denied
+        {
             return agent::ToolResult::try_new(call.id().clone(), "tool call was not approved")
                 .map_err(|error| master_err!(Model, "tool denial result is invalid", error,));
         }
@@ -525,17 +624,19 @@ where
             tool = %call.name(),
             "running a model-requested tool call"
         );
-        let _active_cancellation = if call.name() == "run_command" {
-            self.execution
+        if call.name() == "run_command" {
+            let runtime = self
+                .execution
                 .as_ref()
-                .map(|runtime| {
-                    runtime
-                        .install_execution_cancellation(format!("tool/{}", call.id()), cancellation)
-                })
-                .transpose()?
-        } else {
-            None
-        };
+                .ok_or_else(|| master_err!(Unavailable, "local execution is unavailable"))?;
+            let text = match run_command_tool_call(runtime, session_id, call).await {
+                Ok(text) => text,
+                Err(error) if is_expected_execution_cancellation(&error) => return Err(error),
+                Err(error) => format!("tool execution failed: {}", error.message()),
+            };
+            return agent::ToolResult::try_new(call.id().clone(), truncate_tool_text(text))
+                .map_err(|error| master_err!(Model, "tool result is invalid", error));
+        }
         agent::Tool::invoke(tool.as_ref(), call)
             .await
             .map_err(|error| master_err!(Model, "tool invocation failed", error,))
@@ -556,7 +657,7 @@ where
         request_id: id_base::Id,
         session_id: id_base::Id,
         request: ChatRequest,
-        target: ConnectionContext<'_>,
+        target: AssistantStreamTarget<'_>,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
         // A tool-enabled turn always resolves through the non-streaming
         // tool loop: token streaming has no representation for a model's
@@ -620,7 +721,7 @@ where
         request_id: id_base::Id,
         session_id: id_base::Id,
         mut stream: agent::re_exports::BoxStream<'_, Result<agent::ChatDelta, agent::Error>>,
-        mut ctx: ConnectionContext<'_>,
+        mut target: AssistantStreamTarget<'_>,
     ) -> Result<(String, Option<agent::ChatUsage>), Error> {
         let mut content = String::new();
         let mut usage = None;
@@ -662,7 +763,19 @@ where
                     sequence,
                     delta: delta.text,
                 });
-                if self.send_frame_to(&mut ctx, chunk).await.is_err() {
+                let sent = match &mut target {
+                    AssistantStreamTarget::Connection(ctx) => self.send_frame_to(ctx, chunk).await,
+                    AssistantStreamTarget::Frames(sender) => tokio::time::timeout(
+                        self.config.io_timeout(),
+                        sender.send(Frame::new(chunk)),
+                    )
+                    .await
+                    .map_err(|error| {
+                        master_err!(Transport, "chat frame delivery timed out", error)
+                    })?
+                    .map_err(|error| master_err!(Transport, "chat frame receiver closed", error)),
+                };
+                if sent.is_err() {
                     client_send_failed = true;
                 }
                 sequence = sequence.saturating_add(1);
@@ -733,37 +846,6 @@ pub(crate) async fn store_execution_output(
         .map_err(|error| master_err!(Service, "execution artifact storage failed", error,))
 }
 
-pub(crate) async fn cleanup_execution(
-    runtime: &ExecutionRuntime,
-    worktree: &Worktree,
-) -> Result<(), Error> {
-    runtime
-        .worktrees
-        .force_remove_execution(
-            &runtime.repository,
-            worktree,
-            OperationControl::new(Duration::from_secs(30))
-                .map_err(|error| master_err!(Lifecycle, "cleanup deadline is invalid", error,))?,
-        )
-        .await
-        .map_err(|error| master_err!(Lifecycle, "execution worktree cleanup failed", error,))
-}
-
-/// Runs `body` against a just-created worktree, then always cleans the
-/// worktree up before returning. A cleanup failure takes priority over
-/// `body`'s own result, matching the pre-refactor call sites this replaces:
-/// each ran its fallible step, called [`cleanup_execution`], propagated a
-/// cleanup failure via `?`, and otherwise returned the step's own result.
-pub(crate) async fn with_worktree<T>(
-    runtime: &ExecutionRuntime,
-    worktree: Worktree,
-    body: impl AsyncFnOnce(&Worktree) -> Result<T, Error>,
-) -> Result<T, Error> {
-    let result = body(&worktree).await;
-    cleanup_execution(runtime, &worktree).await?;
-    result
-}
-
 pub(crate) fn execution_response_frame(
     request_id: id_base::Id,
     session_id: id_base::Id,
@@ -787,7 +869,7 @@ pub(crate) fn execution_response_frame(
     }))
 }
 /// Bounded deadline for one model-requested tool invocation, including
-/// worktree creation, the command itself, and worktree cleanup.
+/// workspace preparation and the command itself; file changes are retained.
 pub(crate) const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 /// Bounded stdout/stderr capture kept per tool invocation before truncation.
 pub(crate) const TOOL_OUTPUT_LIMIT: usize = 64 * 1024;
@@ -797,22 +879,20 @@ pub(crate) const TOOL_RESULT_TEXT_LIMIT: usize = 32 * 1024;
 /// Bounded number of model/tool round trips resolved for one chat turn.
 /// Reaching this limit without a final message is a model-side failure to
 /// converge, not a Tau resource leak: every round already ran under
-/// [`TOOL_CALL_TIMEOUT`] and was cleaned up before the next one started.
+/// [`TOOL_CALL_TIMEOUT`] and its processes were drained before the next round.
 pub(crate) const MAX_TOOL_ROUNDS: usize = 6;
 
 /// Builds the provider-facing definition for Tau's one built-in tool.
 ///
-/// `run_command` runs a shell command line in a fresh checkout of the
-/// repository at `HEAD` using `/bin/sh -c`. The checkout is not shared
-/// between calls or across turns: this MVP tool does not yet give the model
-/// a persistent workspace, so file changes made by one call are not visible
-/// to a later call.
+/// `run_command` runs a shell command line in the session's retained checkout.
+/// Changes persist across calls, turns, cancellations, and master restarts.
 pub(crate) fn run_command_tool_definition() -> Result<agent::ToolDefinition, Error> {
     agent::ToolDefinition::try_new(
         "run_command",
-        "Runs a shell command line (via `/bin/sh -c`) in a fresh checkout of \
-         the repository at HEAD. File changes do not persist between calls \
-         or across turns.",
+        "Runs a shell command line (via `/bin/sh -c`) in this session\
+         's retained isolated checkout. File changes persist between calls and\
+         across turns and restarts. Inspect and explicitly commit/apply changes\
+         through workspace commands; cancellation preserves changes.",
         r#"{"type":"object","properties":{"command":{"type":"string","description":"a shell command line to run"}},"required":["command"],"additionalProperties":false}"#,
     )
     .map_err(|error| master_err!(Model, "run_command tool definition is invalid", error,))
@@ -821,7 +901,6 @@ pub(crate) fn run_command_tool_definition() -> Result<agent::ToolDefinition, Err
 /// The `agent::Tool` implementation backing `run_command`, bound to the
 /// local execution runtime configured for this master.
 pub(crate) struct RunCommandTool {
-    pub(crate) runtime: Arc<ExecutionRuntime>,
     pub(crate) definition: agent::ToolDefinition,
 }
 
@@ -835,63 +914,45 @@ impl agent::Tool for RunCommandTool {
         call: &'a agent::ToolCall,
     ) -> agent::re_exports::BoxFuture<'a, Result<agent::ToolResult, agent::Error>> {
         Box::pin(async move {
-            let text = match run_command_tool_call(&self.runtime, call).await {
-                Ok(text) => text,
-                Err(error) => format!("tool execution failed: {}", error.message()),
-            };
-            agent::ToolResult::try_new(call.id().clone(), truncate_tool_text(text))
+            agent::ToolResult::try_new(
+                call.id().clone(),
+                "run_command requires a bound coding session",
+            )
         })
     }
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RunCommandArguments {
     command: String,
 }
 
-/// Runs one `run_command` tool call end to end: parses its arguments,
-/// creates a throwaway worktree at `HEAD`, runs the command through the
-/// configured executor, and always cleans the worktree up before returning.
+/// Runs a session-bound command in the retained workspace. Cancellation drains
+/// the command's process group and preserves all file changes for inspection.
 pub(crate) async fn run_command_tool_call(
     runtime: &ExecutionRuntime,
+    session_id: id_base::Id,
     call: &agent::ToolCall,
 ) -> Result<String, Error> {
     let arguments: RunCommandArguments = json_base::serde_json::from_str(call.arguments())
-        .map_err(|error| master_err!(Protocol, "run_command arguments are invalid", error,))?;
-    let branch = BranchName::new(format!("tau/tool/{}", call.id()))
-        .map_err(|error| master_err!(Protocol, "tool worktree branch is invalid", error,))?;
-    let worktree_request = WorktreeRequest::new(
-        runtime.repository.clone(),
-        runtime.worktree_root.join(format!("tool-{}", call.id())),
-        branch,
-        "HEAD",
-    )
-    .map_err(|error| master_err!(Protocol, "tool worktree request is invalid", error,))?;
-    let control = OperationControl::new(TOOL_CALL_TIMEOUT)
-        .map_err(|error| master_err!(Protocol, "tool call deadline is invalid", error,))?;
-    let worktree = runtime
-        .worktrees
-        .create(worktree_request, control)
-        .await
-        .map_err(|error| master_err!(Service, "tool worktree creation failed", error,))?;
+        .map_err(|error| master_err!(Protocol, "run_command arguments are invalid", error))?;
     let cancellation = runtime
-        .execution_cancellation(&format!("tool/{}", call.id()))?
+        .execution_cancellation(&format!("tool/{session_id}/{}", call.id()))?
         .ok_or_else(|| master_err!(Lifecycle, "model tool has no active cancellation state"))?;
-    let result = with_worktree(runtime, worktree, async |worktree| {
-        let command = CommandRequest::new(
-            "/bin/sh",
-            vec![std::ffi::OsString::from("-c"), arguments.command.into()],
-            TOOL_CALL_TIMEOUT,
-            TOOL_OUTPUT_LIMIT,
-        )
-        .map_err(|error| master_err!(Protocol, "tool command is invalid", error,))?;
-        runtime
-            .executor
-            .execute(worktree.path(), command, cancellation)
-            .await
-            .map_err(|error| master_err!(Service, "tool execution failed", error,))
-    })
-    .await?;
+    let command = CommandRequest::new(
+        "/bin/sh",
+        vec![std::ffi::OsString::from("-c"), arguments.command.into()],
+        TOOL_CALL_TIMEOUT,
+        TOOL_OUTPUT_LIMIT,
+    )
+    .map_err(|error| master_err!(Protocol, "tool command is invalid", error))?;
+    let result = runtime
+        .execute_session_command(session_id, command, cancellation)
+        .await?;
+    if result.status() == CommandStatus::Cancelled {
+        return Err(master_err!(Model, "model tool execution was cancelled"));
+    }
     Ok(format_tool_output(&result))
 }
 

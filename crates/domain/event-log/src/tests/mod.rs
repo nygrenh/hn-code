@@ -1,95 +1,5 @@
 use crate::prelude::*;
 
-#[test]
-fn approval_decision_storage_is_canonical_and_rejects_invalid_correlation() {
-    let request = id_base::RequestId::new().unwrap();
-    let decision = crate::ToolApprovalDecision::try_new(
-        request,
-        "call-1".into(),
-        "run_command".into(),
-        crate::ToolApprovalOutcome::Denied,
-    )
-    .unwrap();
-    let payload = crate::EventPayload::ToolApprovalDecision(decision.clone());
-    assert_eq!(
-        crate::EventPayload::from_storage(payload.kind(), payload.body().into()).unwrap(),
-        payload
-    );
-    assert!(
-        crate::ToolApprovalDecision::try_new(
-            request,
-            "bad\ncall".into(),
-            "run_command".into(),
-            crate::ToolApprovalOutcome::Approved
-        )
-        .is_err()
-    );
-    assert!(
-        crate::ToolApprovalDecision::try_new(
-            id_base::RequestId::from_uuid(id_base::Id::nil()),
-            "call-1".into(),
-            "run_command".into(),
-            crate::ToolApprovalOutcome::Approved
-        )
-        .is_err()
-    );
-    assert!(
-        crate::EventPayload::from_storage(
-            "tool_approval_decision",
-            format!("{request}\ncall-1\nrun_command\napproved\nextra")
-        )
-        .is_err()
-    );
-    assert!(
-        crate::EventPayload::Unknown {
-            event_type: "tool_approval_decision".into(),
-            data: "forged".into()
-        }
-        .validate()
-        .is_err()
-    );
-    let approved = crate::ToolApprovalDecision::try_new(
-        request,
-        "call-1".into(),
-        "run_command".into(),
-        crate::ToolApprovalOutcome::Approved,
-    )
-    .unwrap();
-    assert_ne!(decision.command_identity(), approved.command_identity());
-}
-
-#[test]
-fn duplicate_approval_does_not_change_log() {
-    let mut log = EventLog::new(SessionId::new().unwrap());
-    log.append(
-        EventId::new().unwrap(),
-        Timestamp::UNIX_EPOCH,
-        EventPayload::SessionStarted,
-    )
-    .unwrap();
-    let decision = crate::ToolApprovalDecision::try_new(
-        RequestId::new().unwrap(),
-        "call-1".into(),
-        "run_command".into(),
-        crate::ToolApprovalOutcome::Approved,
-    )
-    .unwrap();
-    log.append(
-        EventId::new().unwrap(),
-        Timestamp::UNIX_EPOCH,
-        EventPayload::ToolApprovalDecision(decision.clone()),
-    )
-    .unwrap();
-    assert!(
-        log.append(
-            EventId::new().unwrap(),
-            Timestamp::UNIX_EPOCH,
-            EventPayload::ToolApprovalDecision(decision)
-        )
-        .is_err()
-    );
-    assert_eq!(log.events().len(), 2);
-}
 use id_base::{EventId, Id, RequestId, SessionId};
 use time_base::Timestamp;
 
@@ -449,11 +359,90 @@ fn model_profile_selection_requires_a_safe_alias_and_round_trips() {
         EventPayload::from_storage(payload.kind(), payload.body().to_owned()).unwrap(),
         payload
     );
-    assert!(
-        EventPayload::ModelProfileSelected {
-            profile: "OpenRouter".into(),
-        }
-        .validate()
-        .is_err()
+    EventPayload::ModelProfileSelected {
+        profile: "OpenRouter".into(),
+    }
+    .validate()
+    .unwrap_err();
+}
+
+#[test]
+fn approval_decision_storage_is_canonical_and_rejects_invalid_correlation() {
+    let request = id_base::RequestId::new().unwrap();
+    let decision = crate::ToolApprovalDecision::try_new(
+        request,
+        "call-1".into(),
+        "run_command".into(),
+        crate::ToolApprovalOutcome::Denied,
+    )
+    .unwrap();
+    let payload = crate::EventPayload::ToolApprovalDecision(decision.clone());
+    assert_eq!(
+        crate::EventPayload::from_storage(payload.kind(), payload.body().into()).unwrap(),
+        payload
     );
+    crate::ToolApprovalDecision::try_new(
+        request,
+        "bad\ncall".into(),
+        "run_command".into(),
+        crate::ToolApprovalOutcome::Approved,
+    )
+    .unwrap_err();
+    crate::ToolApprovalDecision::try_new(
+        id_base::RequestId::from_uuid(id_base::Id::nil()),
+        "call-1".into(),
+        "run_command".into(),
+        crate::ToolApprovalOutcome::Approved,
+    )
+    .unwrap_err();
+    crate::EventPayload::from_storage(
+        "tool_approval_decision",
+        format!("{request}\ncall-1\nrun_command\napproved\nextra"),
+    )
+    .unwrap_err();
+    crate::EventPayload::Unknown {
+        event_type: "tool_approval_decision".into(),
+        data: "forged".into(),
+    }
+    .validate()
+    .unwrap_err();
+    let approved = crate::ToolApprovalDecision::try_new(
+        request,
+        "call-1".into(),
+        "run_command".into(),
+        crate::ToolApprovalOutcome::Approved,
+    )
+    .unwrap();
+    assert_ne!(decision.command_identity(), approved.command_identity());
+}
+
+#[test]
+fn duplicate_approval_does_not_change_log() {
+    let mut log = EventLog::new(SessionId::new().unwrap());
+    log.append(
+        EventId::new().unwrap(),
+        Timestamp::UNIX_EPOCH,
+        EventPayload::SessionStarted,
+    )
+    .unwrap();
+    let decision = crate::ToolApprovalDecision::try_new(
+        RequestId::new().unwrap(),
+        "call-1".into(),
+        "run_command".into(),
+        crate::ToolApprovalOutcome::Approved,
+    )
+    .unwrap();
+    log.append(
+        EventId::new().unwrap(),
+        Timestamp::UNIX_EPOCH,
+        EventPayload::ToolApprovalDecision(decision.clone()),
+    )
+    .unwrap();
+    log.append(
+        EventId::new().unwrap(),
+        Timestamp::UNIX_EPOCH,
+        EventPayload::ToolApprovalDecision(decision),
+    )
+    .unwrap_err();
+    assert_eq!(log.events().len(), 2);
 }

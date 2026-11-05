@@ -31,11 +31,16 @@ fn workspace_context_is_separate_from_the_current_user_message() {
         false,
     );
     let value = to_json_value(&body);
-    let messages = value["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 3);
-    assert_eq!(messages[1]["role"], "system");
-    assert_eq!(messages[1]["content"], request.workspace_context().unwrap());
-    assert_eq!(messages[2]["content"], "test my edits");
+    let messages = value.get("messages").unwrap().as_array().unwrap();
+    let [_, workspace, user] = messages.as_slice() else {
+        panic!("expected system, workspace, and user messages");
+    };
+    assert_eq!(workspace.get("role").unwrap(), "system");
+    assert_eq!(
+        workspace.get("content").unwrap(),
+        request.workspace_context().unwrap()
+    );
+    assert_eq!(user.get("content").unwrap(), "test my edits");
 }
 
 /// Round-trips a value through JSON bytes into a `serde_json::Value`.

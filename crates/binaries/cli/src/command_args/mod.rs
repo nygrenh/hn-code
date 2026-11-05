@@ -421,7 +421,6 @@ mod tests {
 #[cfg(test)]
 mod workflow_tests {
     use super::Cli;
-    use crate::prelude::*;
     #[test]
     fn approval_requires_an_explicit_decision_and_exact_correlation_arguments() {
         let approval = "00000000-0000-4000-8000-000000000001";
