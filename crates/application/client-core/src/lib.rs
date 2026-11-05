@@ -19,6 +19,7 @@ use sync::{IngestDecision, SyncState};
 
 pub use queue::QueueCache;
 mod queue;
+mod workflow;
 
 error_base::define_error!(
     Error,

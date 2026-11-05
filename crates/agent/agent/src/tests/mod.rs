@@ -9,6 +9,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+mod context_budget;
 mod tool_properties;
 
 #[test]

@@ -53,6 +53,34 @@ pub fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
         WireEventPayload::Checkpoint { label } => EventPayload::Checkpoint {
             label: label.clone(),
         },
+        WireEventPayload::ToolApprovalDecision {
+            approval_id,
+            tool_call_id,
+            tool_name,
+            outcome,
+        } => EventPayload::ToolApprovalDecision(
+            event_log::ToolApprovalDecision::try_new(
+                (*approval_id).into(),
+                tool_call_id.clone(),
+                tool_name.clone(),
+                match outcome {
+                    protocol::ToolApprovalOutcome::Approved => {
+                        event_log::ToolApprovalOutcome::Approved
+                    }
+                    protocol::ToolApprovalOutcome::Denied => event_log::ToolApprovalOutcome::Denied,
+                    protocol::ToolApprovalOutcome::TimedOut => {
+                        event_log::ToolApprovalOutcome::TimedOut
+                    }
+                    protocol::ToolApprovalOutcome::Cancelled => {
+                        event_log::ToolApprovalOutcome::Cancelled
+                    }
+                    protocol::ToolApprovalOutcome::Disconnected => {
+                        event_log::ToolApprovalOutcome::Disconnected
+                    }
+                },
+            )
+            .map_err(event_error)?,
+        ),
         WireEventPayload::ModelProfileSelected { profile } => EventPayload::ModelProfileSelected {
             profile: profile.clone(),
         },
@@ -106,6 +134,22 @@ pub fn to_wire_event(event: &LogEvent) -> WireEvent {
         },
         EventPayload::Checkpoint { label } => WireEventPayload::Checkpoint {
             label: label.clone(),
+        },
+        EventPayload::ToolApprovalDecision(decision) => WireEventPayload::ToolApprovalDecision {
+            approval_id: decision.approval_id().into(),
+            tool_call_id: decision.tool_call_id().to_owned(),
+            tool_name: decision.tool_name().to_owned(),
+            outcome: match decision.outcome() {
+                event_log::ToolApprovalOutcome::Approved => protocol::ToolApprovalOutcome::Approved,
+                event_log::ToolApprovalOutcome::Denied => protocol::ToolApprovalOutcome::Denied,
+                event_log::ToolApprovalOutcome::TimedOut => protocol::ToolApprovalOutcome::TimedOut,
+                event_log::ToolApprovalOutcome::Cancelled => {
+                    protocol::ToolApprovalOutcome::Cancelled
+                }
+                event_log::ToolApprovalOutcome::Disconnected => {
+                    protocol::ToolApprovalOutcome::Disconnected
+                }
+            },
         },
         EventPayload::ModelProfileSelected { profile } => WireEventPayload::ModelProfileSelected {
             profile: profile.clone(),

@@ -43,7 +43,14 @@ pub(crate) fn operation_deadline(timeout: Duration) -> Instant {
 pub(crate) fn request_id_for_frame(frame: &Frame) -> Option<id_base::Id> {
     match &frame.message {
         Message::Command(command) => Some(match command {
-            Command::Pair { request_id, .. }
+            Command::ListToolApprovals { request_id, .. }
+            | Command::RespondToolApproval { request_id, .. }
+            | Command::InspectWorkspace { request_id, .. }
+            | Command::CommitWorkspace { request_id, .. }
+            | Command::ApplyWorkspace { request_id, .. }
+            | Command::ReadWorkspaceArtifact { request_id, .. }
+            | Command::CleanupWorkspace { request_id, .. }
+            | Command::Pair { request_id, .. }
             | Command::CreateSession { request_id }
             | Command::ListSessions { request_id, .. }
             | Command::ListModelProfiles { request_id, .. }

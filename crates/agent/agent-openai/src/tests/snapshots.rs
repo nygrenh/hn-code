@@ -17,6 +17,27 @@ fn test_config() -> OpenAiConfig {
         .unwrap()
 }
 
+#[test]
+fn workspace_context_is_separate_from_the_current_user_message() {
+    let config = test_config();
+    let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "test my edits")
+        .unwrap()
+        .with_workspace_context("session branch tau/session/example; changed src/main.rs")
+        .unwrap();
+    let body = RequestBody::new(
+        &config,
+        build_messages(&config, &request),
+        Vec::new(),
+        false,
+    );
+    let value = to_json_value(&body);
+    let messages = value["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[1]["role"], "system");
+    assert_eq!(messages[1]["content"], request.workspace_context().unwrap());
+    assert_eq!(messages[2]["content"], "test my edits");
+}
+
 /// Round-trips a value through JSON bytes into a `serde_json::Value`.
 ///
 /// insta's own serializer does not understand `RawValue`'s internal marker

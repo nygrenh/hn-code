@@ -1,10 +1,12 @@
 # Master command queue
 
-The master node holds one durable command queue per session; any connected
-client can add, reorder, replace, or cancel queued items while a single
-background worker claims and executes them one at a time, in order. This
-lets multiple clients edit future work concurrently without racing each
-other or the executing item.
+The master node holds one durable command queue shared across sessions; any
+connected client can add, reorder, replace, or cancel queued items while a
+single background worker claims and executes them one at a time, in order.
+This lets multiple clients edit future work concurrently without racing each
+other or the executing item. The FIFO is master-wide, so a busy session can
+keep other sessions waiting; the worker does not currently provide per-session
+fairness or independent execution lanes.
 
 ## Data model
 
@@ -139,8 +141,9 @@ returns the original item rather than inserting a duplicate.
 
 ## Execution model
 
-A single background worker executes queue items one at a time, in FIFO
-`(position, item_id)` order. Driven by `run_queue_worker`
+A single master-wide background worker executes queue items one at a time, in
+FIFO `(position, item_id)` order, regardless of their session. Driven by
+`run_queue_worker`
 (`crates/binaries/master/src/lib.rs:4516`):
 
 1. Acquires a singleton durable worker lease (`acquire_worker`/`release_worker`

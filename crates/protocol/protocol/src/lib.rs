@@ -1,6 +1,6 @@
 //! Versioned wire DTOs shared by Tau protocol codecs.
 //!
-//! The current wire contract is JSON-defined at protocol version 8. The
+//! The current wire contract is JSON-defined at protocol version 9. The
 //! explicit JSON codec is the authoritative boundary for size and semantic
 //! validation. Direct Serde use is supported as an adapter and reports the
 //! format's own diagnostics; callers should use the codec for untrusted
@@ -21,7 +21,9 @@ use json_base::serde_json;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time_base::Timestamp;
 
-pub const PROTOCOL_VERSION: u16 = 8;
+pub use workflow::*;
+
+pub const PROTOCOL_VERSION: u16 = 9;
 
 /// Maximum UTF-8 byte length for an administrator-defined model profile alias.
 pub const MAX_MODEL_PROFILE_ALIAS_BYTES: usize = 128;
@@ -278,6 +280,12 @@ pub struct WireEvent {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WireEventPayload {
+    ToolApprovalDecision {
+        approval_id: Id,
+        tool_call_id: String,
+        tool_name: String,
+        outcome: ToolApprovalOutcome,
+    },
     SessionStarted,
     Message {
         content: String,
@@ -312,6 +320,12 @@ pub enum WireEventPayload {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde", tag = "type", content = "data")]
 enum KnownWireEventPayload {
+    ToolApprovalDecision {
+        approval_id: Id,
+        tool_call_id: String,
+        tool_name: String,
+        outcome: ToolApprovalOutcome,
+    },
     SessionStarted,
     Message {
         content: String,
@@ -344,6 +358,18 @@ impl Serialize for WireEventPayload {
         S: Serializer,
     {
         match self {
+            Self::ToolApprovalDecision {
+                approval_id,
+                tool_call_id,
+                tool_name,
+                outcome,
+            } => KnownWireEventPayload::ToolApprovalDecision {
+                approval_id: *approval_id,
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                outcome: *outcome,
+            }
+            .serialize(serializer),
             Self::SessionStarted => KnownWireEventPayload::SessionStarted.serialize(serializer),
             Self::Message { content } => KnownWireEventPayload::Message {
                 content: content.clone(),
@@ -415,7 +441,8 @@ impl<'de> Deserialize<'de> for WireEventPayload {
         let event_type = payload.event_type;
 
         match event_type.as_str() {
-            "SessionStarted"
+            "ToolApprovalDecision"
+            | "SessionStarted"
             | "Message"
             | "AssistantResponse"
             | "ExecutionResult"
@@ -424,6 +451,21 @@ impl<'de> Deserialize<'de> for WireEventPayload {
             | "SessionCompleted" => {
                 let data = payload.data;
                 match event_type.as_str() {
+                    "ToolApprovalDecision" => {
+                        let data = data.ok_or_else(|| {
+                            serde::de::Error::custom("approval decision has no data")
+                        })?;
+                        let payload: workflow::ApprovalEventData =
+                            serde_json::from_str(data.get()).map_err(serde::de::Error::custom)?;
+                        workflow::validate_approval_event(&payload)
+                            .map_err(serde::de::Error::custom)?;
+                        Ok(Self::ToolApprovalDecision {
+                            approval_id: payload.approval_id,
+                            tool_call_id: payload.tool_call_id,
+                            tool_name: payload.tool_name,
+                            outcome: payload.outcome,
+                        })
+                    }
                     "SessionStarted" => {
                         reject_unit_payload(data, "SessionStarted", serde::de::Error::custom)?;
                         Ok(Self::SessionStarted)
@@ -756,6 +798,39 @@ pub struct WireQueueChange {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde")]
 pub enum Command {
+    ListToolApprovals {
+        request_id: Id,
+        session_id: Id,
+    },
+    RespondToolApproval {
+        request_id: Id,
+        session_id: Id,
+        approval_id: Id,
+        tool_call_id: String,
+        decision: ToolApprovalResponse,
+    },
+    InspectWorkspace {
+        request_id: Id,
+        session_id: Id,
+    },
+    CommitWorkspace {
+        request_id: Id,
+        session_id: Id,
+        message: String,
+    },
+    ApplyWorkspace {
+        request_id: Id,
+        session_id: Id,
+    },
+    ReadWorkspaceArtifact {
+        request_id: Id,
+        session_id: Id,
+        path: String,
+    },
+    CleanupWorkspace {
+        request_id: Id,
+        session_id: Id,
+    },
     Pair {
         request_id: Id,
         code: String,
@@ -896,6 +971,51 @@ impl Command {
         let mut bytes = Vec::with_capacity(64);
         bytes.extend_from_slice(b"tau:command-identity:v1");
         match self {
+            Self::ListToolApprovals { session_id, .. }
+            | Self::InspectWorkspace { session_id, .. }
+            | Self::ApplyWorkspace { session_id, .. }
+            | Self::CleanupWorkspace { session_id, .. } => {
+                let tag = match self {
+                    Self::ListToolApprovals { .. } => "list-tool-approvals",
+                    Self::InspectWorkspace { .. } => "inspect-workspace",
+                    Self::ApplyWorkspace { .. } => "apply-workspace",
+                    _ => "cleanup-workspace",
+                };
+                put_identity_tag(&mut bytes, tag.as_bytes());
+                put_identity_id(&mut bytes, *session_id);
+            }
+            Self::RespondToolApproval {
+                session_id,
+                approval_id,
+                tool_call_id,
+                decision,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"respond-tool-approval");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_id(&mut bytes, *approval_id);
+                put_identity_string(&mut bytes, tool_call_id);
+                bytes.push(match decision {
+                    ToolApprovalResponse::Approve => 1,
+                    ToolApprovalResponse::Deny => 0,
+                });
+            }
+            Self::CommitWorkspace {
+                session_id,
+                message,
+                ..
+            } => {
+                put_identity_tag(&mut bytes, b"commit-workspace");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, message);
+            }
+            Self::ReadWorkspaceArtifact {
+                session_id, path, ..
+            } => {
+                put_identity_tag(&mut bytes, b"read-workspace-artifact");
+                put_identity_id(&mut bytes, *session_id);
+                put_identity_string(&mut bytes, path);
+            }
             Self::Pair { code, .. } => {
                 put_identity_tag(&mut bytes, b"pair");
                 put_identity_string(&mut bytes, code);
@@ -2787,6 +2907,12 @@ pub struct ChatResponseChunk {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde")]
 pub enum Message {
+    ToolApprovalRequest(ToolApprovalRequest),
+    ToolApprovalList(ToolApprovalList),
+    ToolApprovalResolved(ToolApprovalResolved),
+    WorkspaceInspection(WorkspaceInspection),
+    WorkspaceResult(WorkspaceResult),
+    WorkspaceArtifact(WorkspaceArtifact),
     Command(Command),
     Pairing(PairingResponse),
     Event(WireEvent),
@@ -2866,6 +2992,12 @@ impl Frame {
         }
 
         match &self.message {
+            Message::ToolApprovalRequest(_)
+            | Message::ToolApprovalList(_)
+            | Message::ToolApprovalResolved(_)
+            | Message::WorkspaceInspection(_)
+            | Message::WorkspaceResult(_)
+            | Message::WorkspaceArtifact(_) => workflow::validate_workflow_message(&self.message),
             Message::Event(event) => validate_event_timestamp(event),
             Message::CommandEvent(response) => validate_command_event(response),
             Message::ChatResponse(response) => validate_chat_response(response),
@@ -2894,7 +3026,14 @@ impl Frame {
 
 fn validate_command(command: &Command) -> Result<(), Error> {
     let request_id = match command {
-        Command::Pair { request_id, .. }
+        Command::ListToolApprovals { request_id, .. }
+        | Command::RespondToolApproval { request_id, .. }
+        | Command::InspectWorkspace { request_id, .. }
+        | Command::CommitWorkspace { request_id, .. }
+        | Command::ApplyWorkspace { request_id, .. }
+        | Command::ReadWorkspaceArtifact { request_id, .. }
+        | Command::CleanupWorkspace { request_id, .. }
+        | Command::Pair { request_id, .. }
         | Command::CreateSession { request_id }
         | Command::ListSessions { request_id, .. }
         | Command::ListModelProfiles { request_id, .. }
@@ -2917,6 +3056,7 @@ fn validate_command(command: &Command) -> Result<(), Error> {
         Command::ResumeQueue(request) => request.request_id,
     };
     validate_request_id(request_id, "command")?;
+    workflow::validate_workflow_command(command)?;
     if let Command::ListSessions { page_sessions, .. } = command
         && *page_sessions == 0
     {
@@ -3516,6 +3656,20 @@ fn validate_pairing_response(response: &PairingResponse) -> Result<(), Error> {
 
 fn validate_event_timestamp(event: &WireEvent) -> Result<(), Error> {
     event.occurred_at.to_timestamp()?;
+    if let WireEventPayload::ToolApprovalDecision {
+        approval_id,
+        tool_call_id,
+        tool_name,
+        outcome,
+    } = &event.payload
+    {
+        workflow::validate_approval_event(&workflow::ApprovalEventData {
+            approval_id: *approval_id,
+            tool_call_id: tool_call_id.clone(),
+            tool_name: tool_name.clone(),
+            outcome: *outcome,
+        })?;
+    }
     if let WireEventPayload::AssistantResponse {
         request_id,
         content,
@@ -3618,3 +3772,5 @@ impl<'de> Deserialize<'de> for Frame {
 pub mod prelude;
 
 pub mod re_exports;
+
+mod workflow;

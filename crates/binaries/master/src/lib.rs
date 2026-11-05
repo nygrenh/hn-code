@@ -22,6 +22,9 @@ error_base::define_error!(
 
 pub use config::{run_master, startup_error};
 
+mod approvals;
+mod chat_context;
+
 #[macro_use]
 mod config;
 #[macro_use]

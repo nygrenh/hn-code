@@ -72,6 +72,35 @@ impl<R> MasterService<R>
 where
     R: SessionRepository,
 {
+    /// Appends a terminal tool approval decision with retry correlation.
+    ///
+    /// # Errors
+    /// Returns invalid-request errors for invalid event metadata and repository
+    /// errors for absent/completed sessions, conflicting decisions, or storage
+    /// failures. A successful retry returns the original event.
+    ///
+    /// # Cancellation
+    /// The caller owns the deadline. Repository commit is atomic and ordered
+    /// with other session events; cancellation during commit leaves its outcome
+    /// uncertain. Retry the same decision to recover it. No blocking work or
+    /// background cleanup is retained by this method.
+    ///
+    /// # Panics
+    /// Does not panic for invalid input or operational failure.
+    pub async fn append_tool_approval_decision(
+        &self,
+        session_id: SessionId,
+        occurred_at: Timestamp,
+        decision: event_log::ToolApprovalDecision,
+    ) -> Result<event_log::LogEvent, Error> {
+        let key = IdempotencyKey::new(decision.approval_id(), decision.command_identity());
+        let input = EventInput::new(occurred_at, EventPayload::ToolApprovalDecision(decision))
+            .map_err(invalid_request)?;
+        self.append_idempotent(session_id, key, input)
+            .await
+            .map(|outcome| outcome.event().clone())
+    }
+
     /// Recovers a previously committed idempotent session creation.
     ///
     /// This lookup is intentionally available before generating candidate
@@ -911,6 +940,48 @@ mod tests {
         );
         assert!(!page.has_more());
         assert_eq!(page.persisted_last_sequence(), 3);
+    }
+
+    #[runtime_base::tokio::test]
+    async fn approval_records_replay_and_conflicting_decisions_do_not_commit() {
+        let service = MasterService::new(MemoryRepository::default());
+        let session_id = SessionId::new().unwrap();
+        service
+            .start_session(session_id, ProjectId::new().unwrap(), Timestamp::UNIX_EPOCH)
+            .await
+            .unwrap();
+        let approval_id = RequestId::new().unwrap();
+        let decision = event_log::ToolApprovalDecision::try_new(
+            approval_id,
+            "call-1".into(),
+            "run_command".into(),
+            event_log::ToolApprovalOutcome::Denied,
+        )
+        .unwrap();
+        let first = service
+            .append_tool_approval_decision(session_id, Timestamp::UNIX_EPOCH, decision.clone())
+            .await
+            .unwrap();
+        let replay = service
+            .append_tool_approval_decision(session_id, Timestamp::UNIX_EPOCH, decision)
+            .await
+            .unwrap();
+        assert_eq!(first, replay);
+        assert_eq!(service.session(session_id).await.unwrap().event_count(), 2);
+        let conflict = event_log::ToolApprovalDecision::try_new(
+            approval_id,
+            "call-1".into(),
+            "run_command".into(),
+            event_log::ToolApprovalOutcome::Approved,
+        )
+        .unwrap();
+        assert!(
+            service
+                .append_tool_approval_decision(session_id, Timestamp::UNIX_EPOCH, conflict)
+                .await
+                .is_err()
+        );
+        assert_eq!(service.session(session_id).await.unwrap().event_count(), 2);
     }
 
     #[runtime_base::tokio::test]

@@ -266,6 +266,57 @@ async fn run(cli: Cli, context: &mut FailureContext) -> Result<(), Error> {
     resume_queue_until_complete(&mut client, &mut queue_exchange).await?;
 
     match cli.command {
+        CliCommand::Checkpoints => {
+            let snapshot = client.snapshot();
+            let checkpoints:Vec<_>=snapshot.checkpoints().iter().map(|checkpoint|serde_json::json!({"sequence":checkpoint.sequence(),"label":checkpoint.label()})).collect();
+            println!(
+                "{}",
+                serde_json::json!({"session_id":session_id.into_uuid().to_string(),"checkpoints":checkpoints})
+            );
+        }
+        CliCommand::ApprovalList
+        | CliCommand::ApprovalRespond { .. }
+        | CliCommand::WorkspaceStatus
+        | CliCommand::WorkspaceCommit { .. }
+        | CliCommand::WorkspaceApply { .. }
+        | CliCommand::WorkspaceOutput { .. }
+        | CliCommand::WorkspaceCleanup => {
+            let template =
+                workflow_cli_frame(&client, &cli.command, RequestId::from_uuid(Id::nil()))?;
+            let mutating = matches!(
+                cli.command,
+                CliCommand::WorkspaceCommit { .. } | CliCommand::WorkspaceApply { .. }
+            );
+            let identity = command_identity(template)?;
+            let request_id = if mutating {
+                pending_store.acquire(identity, explicit_request_id).await?
+            } else {
+                RequestId::new().map_err(id_error)?
+            };
+            context.request_id = Some(request_id);
+            let frame = workflow_cli_frame(&client, &cli.command, request_id)?;
+            send_frame(&mut transport, &mut channel, &codec, &frame).await?;
+            let response = receive_workflow_response(
+                &mut transport,
+                &mut channel,
+                &codec,
+                &mut client,
+                request_id,
+            )
+            .await?;
+            validate_workflow_response_session(&response, session_id)?;
+            println!(
+                "{}",
+                serde_json::to_string(&response.message).map_err(|error| cli_err!(
+                    Output,
+                    "failed to encode coding workflow response",
+                    error
+                ))?
+            );
+            if mutating {
+                pending_store.clear(request_id, identity).await?;
+            }
+        }
         CliCommand::Resume => {
             write_client_output(command_name, None, &client, "synchronized", None)?;
         }
@@ -636,6 +687,12 @@ async fn send_frame_until(
 
 fn frame_kind(message: &Message) -> &'static str {
     match message {
+        Message::ToolApprovalRequest(_) => "tool-approval-request",
+        Message::ToolApprovalList(_) => "tool-approval-list",
+        Message::ToolApprovalResolved(_) => "tool-approval-resolved",
+        Message::WorkspaceInspection(_) => "workspace-inspection",
+        Message::WorkspaceResult(_) => "workspace-result",
+        Message::WorkspaceArtifact(_) => "workspace-artifact",
         Message::Command(_) => "command",
         Message::CommandEvent(_) => "command-event",
         Message::Pairing(_) => "pairing",
@@ -679,7 +736,15 @@ impl ResumePageExchange for TransportResumeExchange<'_> {
         let deadline = self.deadline;
         Box::pin(async move {
             send_frame_until(self.transport, self.channel, self.codec, &frame, deadline).await?;
-            receive_frame_until(self.transport, self.channel, self.codec, deadline).await
+            loop {
+                let response =
+                    receive_frame_until(self.transport, self.channel, self.codec, deadline).await?;
+                if let Message::ToolApprovalRequest(request) = &response.message {
+                    print_approval_request(request, SessionId::from_uuid(request.session_id));
+                    continue;
+                }
+                return Ok(response);
+            }
         })
     }
 }
@@ -1473,7 +1538,13 @@ fn correlated_chat_response(
             }
             Err(cli_err!(Protocol, error.message))
         }
-        Message::Command(_)
+        Message::ToolApprovalRequest(_)
+        | Message::ToolApprovalList(_)
+        | Message::ToolApprovalResolved(_)
+        | Message::WorkspaceInspection(_)
+        | Message::WorkspaceResult(_)
+        | Message::WorkspaceArtifact(_)
+        | Message::Command(_)
         | Message::Pairing(_)
         | Message::Event(_)
         | Message::CommandEvent(_)
@@ -1565,19 +1636,28 @@ struct ChatSession<'a, S> {
 /// Owns normal REPL input without retaining a read-ahead buffer.  Secret entry
 /// uses `rpassword` on the same stdin device, so keeping a `BufReader` alive
 /// here could otherwise retain a pasted secret and later submit it as chat.
-struct ChatLines;
+#[derive(Default)]
+struct ChatLines {
+    pending: Option<tokio::task::JoinHandle<std::io::Result<Option<String>>>>,
+}
 
 impl ChatLines {
     async fn next_line(&mut self) -> std::io::Result<Option<String>> {
-        ::tokio::task::spawn_blocking(|| {
-            use std::io::BufRead;
-
-            let mut value = String::new();
-            let read = std::io::stdin().lock().read_line(&mut value)?;
-            if read == 0 { Ok(None) } else { Ok(Some(value)) }
-        })
-        .await
-        .map_err(|error| std::io::Error::other(format!("chat input task failed: {error}")))?
+        // Preserve the same blocking reader when a notification wins select!,
+        // so approval prompts cannot create competing stdin reads or lose a line.
+        let task = self.pending.get_or_insert_with(|| {
+            tokio::task::spawn_blocking(|| {
+                use std::io::BufRead;
+                let mut value = String::new();
+                let read = std::io::stdin().lock().read_line(&mut value)?;
+                if read == 0 { Ok(None) } else { Ok(Some(value)) }
+            })
+        });
+        let result = task
+            .await
+            .map_err(|error| std::io::Error::other(format!("chat input task failed: {error}")));
+        self.pending.take();
+        result?
     }
 }
 
@@ -1590,6 +1670,31 @@ enum LoopSignal {
 /// `(name, args hint, one-line description)` for every `/`-prefixed chat
 /// command; backs `/help` and documents `process_chat_line`'s dispatch.
 const CHAT_COMMANDS: &[(&str, &str, &str)] = &[
+    ("approvals", "", "list pending tool approvals"),
+    (
+        "checkpoints",
+        "",
+        "list checkpoint labels and event sequences",
+    ),
+    (
+        "approve",
+        "<approval-id> <tool-call-id>",
+        "approve the exact displayed call",
+    ),
+    (
+        "deny",
+        "<approval-id> <tool-call-id>",
+        "deny the exact displayed call",
+    ),
+    ("workspace", "", "review retained changed files and diff"),
+    ("commit", "<message>", "explicitly commit retained changes"),
+    ("apply", "", "apply committed changes, preserving conflicts"),
+    (
+        "output",
+        "<artifact-path>",
+        "read bounded retained command output",
+    ),
+    ("cleanup", "", "remove an unchanged workspace"),
     ("help", "", "list available commands"),
     ("exit", "", "leave the chat session (alias: /quit)"),
     ("clear", "", "clear the terminal screen"),
@@ -1653,7 +1758,7 @@ where
         pending_store,
         session_id,
     };
-    let mut lines = ChatLines;
+    let mut lines = ChatLines::default();
     loop {
         print!("> ");
         std::io::stdout()
@@ -1664,6 +1769,7 @@ where
             frame = receive_frame(ctx.transport, ctx.channel, ctx.codec) => {
                 let frame = frame?;
                 match frame.message {
+                    Message::ToolApprovalRequest(request) => {print_approval_request(&request,ctx.session_id);continue;}
                     Message::QueueChanged(change) => {
                         ctx.client.apply_queue_change(change.clone()).map_err(|error| cli_err!(Protocol, "queue update is invalid", error))?;
                         print_queue_notification(&change);
@@ -1730,6 +1836,11 @@ where
     };
     let (name, rest) = split_slash_command(command_line);
     match name {
+        "approvals" | "approve" | "deny" | "workspace" | "commit" | "apply" | "output"
+        | "cleanup" => {
+            chat_workflow(ctx, name, rest).await?;
+            Ok(LoopSignal::Continue)
+        }
         "exit" | "quit" => Ok(LoopSignal::Exit),
         "help" => {
             chat_help();
@@ -1753,6 +1864,13 @@ where
         }
         "resume" => {
             chat_resume(ctx).await?;
+            Ok(LoopSignal::Continue)
+        }
+        "checkpoints" => {
+            chat_resume(ctx).await?;
+            for checkpoint in ctx.client.snapshot().checkpoints() {
+                println!("{}: {}", checkpoint.sequence(), checkpoint.label());
+            }
             Ok(LoopSignal::Continue)
         }
         "checkpoint" => {
@@ -2753,6 +2871,8 @@ where
 }
 
 mod command_args;
+mod workflow;
+use workflow::*;
 mod output;
 mod pending;
 pub mod prelude;

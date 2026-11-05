@@ -31,6 +31,7 @@ error_base::define_error!(
     }
 );
 
+pub use approval::{ToolApprovalDecision, ToolApprovalOutcome};
 pub use event::{
     AssistantResponse, EventHash, EventPayload, ExecutionOutcome, ExecutionResult, LogEvent,
 };
@@ -47,6 +48,7 @@ pub const MAX_EVENT_BODY_BYTES: usize = 1_048_576;
 /// Maximum UTF-8 byte length of durable assistant response content.
 pub const MAX_ASSISTANT_RESPONSE_CONTENT_BYTES: usize = 256 * 1024;
 
+mod approval;
 mod event;
 mod log;
 

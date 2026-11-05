@@ -399,6 +399,7 @@ pub enum EventPayload {
     },
     AssistantResponse(AssistantResponse),
     ExecutionResult(ExecutionResult),
+    ToolApprovalDecision(crate::ToolApprovalDecision),
     Checkpoint {
         label: String,
     },
@@ -425,6 +426,7 @@ impl EventPayload {
             Self::Message { .. } => "message",
             Self::AssistantResponse(_) => ASSISTANT_RESPONSE_KIND,
             Self::ExecutionResult(_) => EXECUTION_RESULT_KIND,
+            Self::ToolApprovalDecision(_) => "tool_approval_decision",
             Self::Checkpoint { .. } => "checkpoint",
             Self::ModelProfileSelected { .. } => MODEL_PROFILE_SELECTED_KIND,
             Self::SessionCompleted => "session_completed",
@@ -441,6 +443,7 @@ impl EventPayload {
             | Self::ModelProfileSelected { profile: content } => content,
             Self::AssistantResponse(response) => response.body(),
             Self::ExecutionResult(result) => result.body(),
+            Self::ToolApprovalDecision(decision) => decision.body(),
             Self::Unknown { data, .. } => data,
         }
     }
@@ -486,6 +489,7 @@ impl EventPayload {
                     | "message"
                     | ASSISTANT_RESPONSE_KIND
                     | EXECUTION_RESULT_KIND
+                    | "tool_approval_decision"
                     | "checkpoint"
                     | MODEL_PROFILE_SELECTED_KIND
                     | "session_completed"
@@ -527,6 +531,9 @@ impl EventPayload {
             EXECUTION_RESULT_KIND => {
                 Ok(Self::ExecutionResult(ExecutionResult::from_storage(body)?))
             }
+            "tool_approval_decision" => Ok(Self::ToolApprovalDecision(
+                crate::ToolApprovalDecision::from_storage(body)?,
+            )),
             "checkpoint" => Ok(Self::Checkpoint { label: body }),
             MODEL_PROFILE_SELECTED_KIND if !body.is_empty() => {
                 Ok(Self::ModelProfileSelected { profile: body })

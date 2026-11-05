@@ -13,7 +13,6 @@ use std::{
     time::Duration,
 };
 
-use agent::{ChatRequest, ChatRole, ChatTurn};
 use exec::{Cancellation, CommandExecutor, CommandRequest, RelativeDirectory};
 use id_base::{RequestId, SessionId};
 use master_services::MasterService;
@@ -689,13 +688,14 @@ where
                         )
                     })?
                 };
-                let history = self
-                    .queued_message_history(summary.session_id(), snapshot.last_sequence())
+                let request = self
+                    .build_chat_request(
+                        summary.request_id(),
+                        summary.session_id().into_uuid(),
+                        snapshot.last_sequence(),
+                        content.clone(),
+                    )
                     .await?;
-                let request = ChatRequest::try_new(summary.request_id(), history, content.clone())
-                    .map_err(|error| {
-                        master_err!(Model, "queued model request is invalid", error)
-                    })?;
                 let generation = self.complete_with_tools(
                     provider.as_ref(),
                     summary.request_id(),
@@ -704,14 +704,26 @@ where
                 );
                 tokio::pin!(generation);
                 let (response, _usage) = ::tokio::select! {
-                    result = ::tokio::time::timeout(self.config.model_timeout(), &mut generation) => result
-                        .map_err(|error| master_err!(Model, "queued model completion timed out", error))??,
+                    result = ::tokio::time::timeout(self.config.model_timeout(), &mut generation) => match result {
+                        Ok(result) => result?,
+                        Err(error) => {
+                            if self.cancel_active_tool(summary.session_id().into_uuid())? {
+                                match ::tokio::time::timeout(TOOL_CANCELLATION_CLEANUP_TIMEOUT, &mut generation).await {
+                                    Ok(Ok(_)) => {}
+                                    Ok(Err(cleanup_error)) if is_expected_execution_cancellation(&cleanup_error) => {}
+                                    Ok(Err(cleanup_error)) => return Err(cleanup_error),
+                                    Err(cleanup_error) => return Err(master_err!(Lifecycle, "queued tool cleanup timed out", cleanup_error)),
+                                }
+                            }
+                            return Err(master_err!(Model, "queued model completion timed out", error));
+                        }
+                    },
                     _ = shutdown.changed() => {
                         // Mirror the per-connection handler's graceful cancel: give
                         // an in-flight tool a bounded window to unwind instead of
                         // dropping `generation` (and its worktree/process state)
                         // outright.
-                        if self.cancel_active_tool()? {
+                        if self.cancel_active_tool(summary.session_id().into_uuid())? {
                             match ::tokio::time::timeout(TOOL_CANCELLATION_CLEANUP_TIMEOUT, &mut generation)
                                 .await
                             {
@@ -837,47 +849,6 @@ where
         }
     }
 
-    /// Loads the bounded conversational prefix for a queued message. The
-    /// command's own persisted user event is the current session tail when a
-    /// FIFO claim begins, so it is excluded: it remains the request content,
-    /// not duplicated as a history turn.
-    async fn queued_message_history(
-        &self,
-        session_id: SessionId,
-        last_sequence: u64,
-    ) -> Result<Vec<ChatTurn>, Error> {
-        let history_start = last_sequence
-            .saturating_sub(HISTORY_WINDOW_EVENTS as u64)
-            .max(1);
-        if history_start >= last_sequence {
-            return Ok(Vec::new());
-        }
-        let page = self
-            .service
-            .event_page(
-                session_id,
-                history_start,
-                (last_sequence - history_start) as usize,
-            )
-            .await
-            .map_err(|error| {
-                master_err!(Service, "master could not load queued chat history", error)
-            })?;
-        Ok(page
-            .events()
-            .iter()
-            .filter_map(|event| match event.payload() {
-                event_log::EventPayload::Message { content } => {
-                    ChatTurn::try_new(ChatRole::User, content.clone()).ok()
-                }
-                event_log::EventPayload::AssistantResponse(response) => {
-                    ChatTurn::try_new(ChatRole::Assistant, response.content()).ok()
-                }
-                _ => None,
-            })
-            .collect())
-    }
-
     /// Executes a previously claimed argv payload. The execution-attempt
     /// reservation is acquired before creating a worktree or process, so an
     /// expired/recovered direct execution can never be silently launched
@@ -953,63 +924,33 @@ where
                     master_err!(Protocol, "queued execution environment is invalid", error)
                 })?;
         }
-        let branch = BranchName::new(format!("tau/execute/{request_id}"))
-            .map_err(|error| master_err!(Protocol, "queued execution branch is invalid", error))?;
-        let worktree_request = WorktreeRequest::new(
-            runtime.repository.clone(),
-            runtime.worktree_root.join(request_id.to_string()),
-            branch,
-            payload.revision().to_owned(),
-        )
-        .map_err(|error| {
-            master_err!(
-                Protocol,
-                "queued execution worktree request is invalid",
-                error
-            )
-        })?;
-        let control = OperationControl::new(Duration::from_millis(payload.timeout_ms())).map_err(
-            |error| master_err!(Protocol, "queued execution deadline is invalid", error),
-        )?;
         let cancellation = Cancellation::default();
         let _active_execution = runtime.install_execution_cancellation(
-            format!("queue-execute/{request_id}"),
+            format!("execution/{session_id}/{request_id}"),
             cancellation.clone(),
         )?;
-        let worktree = runtime
-            .worktrees
-            .create(worktree_request, control)
-            .await
-            .map_err(|error| {
-                master_err!(Service, "queued execution worktree creation failed", error)
-            })?;
-        let result = with_worktree(runtime, worktree, async |worktree| {
-            let command_result = runtime
-                .executor
-                .execute(worktree.path(), command, cancellation)
-                .await
-                .map_err(|error| master_err!(Service, "queued local execution failed", error))?;
-            let stdout_artifact = store_execution_output(
-                &runtime.blobs,
-                command_result.stdout(),
-                payload.output_limit(),
-            )
+        let command_result = runtime
+            .execute_session_command(session_id, command, cancellation)
             .await?;
-            let stderr_artifact = store_execution_output(
-                &runtime.blobs,
-                command_result.stderr(),
-                payload.output_limit(),
-            )
-            .await?;
-            execution_event_result(
-                summary.request_id(),
-                identity,
-                &command_result,
-                stdout_artifact,
-                stderr_artifact,
-            )
-        })
+        let stdout_artifact = store_execution_output(
+            &runtime.blobs,
+            command_result.stdout(),
+            payload.output_limit(),
+        )
         .await?;
+        let stderr_artifact = store_execution_output(
+            &runtime.blobs,
+            command_result.stderr(),
+            payload.output_limit(),
+        )
+        .await?;
+        let result = execution_event_result(
+            summary.request_id(),
+            identity,
+            &command_result,
+            stdout_artifact,
+            stderr_artifact,
+        )?;
         let change = self
             .queue
             .complete_execution(

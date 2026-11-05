@@ -155,6 +155,11 @@ impl OpenAiProvider {
     }
 
     async fn attempt_once(&self, request: &ChatRequest) -> Result<ChatOutcome, Error> {
+        request
+            .validate_provider_context(self.config.system_prompt().map_or(0, str::len))
+            .map_err(|error| {
+                agent_openai_err!(InvalidConfig, "provider context exceeds its budget", error)
+            })?;
         let url = self.config.chat_completions_url();
         let body = RequestBody::new(
             &self.config,
@@ -264,6 +269,11 @@ impl OpenAiProvider {
     }
 
     async fn attempt_stream_once(&self, request: &ChatRequest) -> Result<FirstOutcome, Error> {
+        request
+            .validate_provider_context(self.config.system_prompt().map_or(0, str::len))
+            .map_err(|error| {
+                agent_openai_err!(InvalidConfig, "provider context exceeds its budget", error)
+            })?;
         let url = self.config.chat_completions_url();
         let body = RequestBody::new(
             &self.config,
@@ -309,6 +319,11 @@ pub(crate) fn build_messages<'a>(
         .system_prompt()
         .map(|system_prompt| text_message(WireRole::System, system_prompt))
         .into_iter()
+        .chain(
+            request
+                .workspace_context()
+                .map(|context| text_message(WireRole::System, context)),
+        )
         .chain(
             request
                 .history()

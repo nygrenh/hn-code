@@ -66,6 +66,35 @@ impl Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// List pending model tool approvals for the selected session.
+    ApprovalList,
+    /// List checkpoint labels and event sequences after synchronization.
+    Checkpoints,
+    /// Approve or deny one exact pending tool call.
+    ApprovalRespond {
+        approval_id: String,
+        tool_call_id: String,
+        #[arg(value_enum)]
+        decision: ApprovalDecision,
+    },
+    /// Inspect the retained coding workspace and review its diff.
+    WorkspaceStatus,
+    /// Explicitly commit the retained workspace changes.
+    WorkspaceCommit {
+        message: String,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Apply committed workspace changes, preserving conflicts.
+    WorkspaceApply {
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Read bounded output from a retained workspace artifact.
+    WorkspaceOutput { path: String },
+    /// Remove an unchanged workspace; changed files and unapplied commits are preserved.
+    WorkspaceCleanup,
+
     /// Show local state; requires --replica-database or TAU_REPLICA_DATABASE.
     Status,
     /// Synchronize the selected session from the master.
@@ -144,6 +173,20 @@ pub(crate) enum Command {
     },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub(crate) enum ApprovalDecision {
+    Approve,
+    Deny,
+}
+impl From<ApprovalDecision> for protocol::ToolApprovalResponse {
+    fn from(value: ApprovalDecision) -> Self {
+        match value {
+            ApprovalDecision::Approve => Self::Approve,
+            ApprovalDecision::Deny => Self::Deny,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum QueueCommand {
     List {
@@ -214,6 +257,14 @@ pub(crate) enum QueueCommand {
 impl Command {
     pub(crate) const fn name(&self) -> &'static str {
         match self {
+            Self::ApprovalList => "approval_list",
+            Self::Checkpoints => "checkpoints",
+            Self::ApprovalRespond { .. } => "approval_respond",
+            Self::WorkspaceStatus => "workspace_status",
+            Self::WorkspaceCommit { .. } => "workspace_commit",
+            Self::WorkspaceApply { .. } => "workspace_apply",
+            Self::WorkspaceOutput { .. } => "workspace_output",
+            Self::WorkspaceCleanup => "workspace_cleanup",
             Self::Status => "status",
             Self::Resume => "resume",
             Self::Chat => "chat",
@@ -236,6 +287,15 @@ impl Command {
 
     pub(crate) fn request_id(&self) -> Option<&str> {
         match self {
+            Self::WorkspaceCommit { request_id, .. } | Self::WorkspaceApply { request_id } => {
+                request_id.as_deref()
+            }
+            Self::Checkpoints
+            | Self::ApprovalList
+            | Self::ApprovalRespond { .. }
+            | Self::WorkspaceStatus
+            | Self::WorkspaceOutput { .. }
+            | Self::WorkspaceCleanup => None,
             Self::CreateSession { request_id }
             | Self::ListSessions { request_id, .. }
             | Self::Message { request_id, .. }
@@ -355,5 +415,46 @@ mod tests {
             CredentialBackend::platform_default(),
             CredentialBackend::Filesystem
         );
+    }
+}
+
+#[cfg(test)]
+mod workflow_tests {
+    use super::Cli;
+    use crate::prelude::*;
+    #[test]
+    fn approval_requires_an_explicit_decision_and_exact_correlation_arguments() {
+        let approval = "00000000-0000-4000-8000-000000000001";
+        for decision in ["approve", "deny"] {
+            Cli::parse_from(["tau-cli", "approval-respond", approval, "call-1", decision]).unwrap();
+        }
+        Cli::parse_from(["tau-cli", "approval-respond", approval, "approve"]).unwrap_err();
+        Cli::parse_from(["tau-cli", "approval-respond", approval, "call-1", "maybe"]).unwrap_err();
+    }
+    #[test]
+    fn workspace_mutations_accept_explicit_retry_identity() {
+        let request = "00000000-0000-4000-8000-000000000001";
+        for args in [
+            vec![
+                "tau-cli",
+                "workspace-commit",
+                "reviewed change",
+                "--request-id",
+                request,
+            ],
+            vec!["tau-cli", "workspace-apply", "--request-id", request],
+        ] {
+            let cli = Cli::parse_from(args).unwrap();
+            assert_eq!(cli.command.request_id(), Some(request));
+        }
+        for args in [
+            vec!["tau-cli", "approval-list"],
+            vec!["tau-cli", "workspace-status"],
+            vec!["tau-cli", "workspace-output", "@output"],
+            vec!["tau-cli", "workspace-cleanup"],
+            vec!["tau-cli", "checkpoints"],
+        ] {
+            Cli::parse_from(args).unwrap();
+        }
     }
 }

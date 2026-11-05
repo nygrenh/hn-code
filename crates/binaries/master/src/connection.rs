@@ -60,7 +60,8 @@ pub struct MasterEndpoint<R> {
     /// cannot both observe a missing assistant response and invoke the model.
     pub(crate) legacy_message_generation: Arc<::tokio::sync::Mutex<()>>,
     pub(crate) execution: Option<Arc<ExecutionRuntime>>,
-    pub(crate) approval_policy: Arc<dyn agent::ApprovalPolicy>,
+    pub(crate) approval_policy: Option<Arc<dyn agent::ApprovalPolicy>>,
+    pub(crate) approvals: Arc<crate::approvals::ApprovalRegistry>,
     pub(crate) tools: HashMap<String, Arc<dyn agent::Tool>>,
     /// No-op worker plumbing for the durable command queue (unit U5, step 1
     /// of 5): not yet dispatched to by `handle_command` and not backed by a
@@ -82,7 +83,8 @@ impl<R> Clone for MasterEndpoint<R> {
             model_profile_configuration: Arc::clone(&self.model_profile_configuration),
             legacy_message_generation: Arc::clone(&self.legacy_message_generation),
             execution: self.execution.clone(),
-            approval_policy: Arc::clone(&self.approval_policy),
+            approval_policy: self.approval_policy.clone(),
+            approvals: Arc::clone(&self.approvals),
             tools: self.tools.clone(),
             queue: self.queue.clone(),
             queue_enabled: self.queue_enabled,
@@ -363,7 +365,8 @@ impl<R> MasterEndpoint<R> {
             model_profile_configuration: Arc::new(::tokio::sync::Mutex::new(())),
             legacy_message_generation: Arc::new(::tokio::sync::Mutex::new(())),
             execution: None,
-            approval_policy: Arc::new(agent::AutoApprove),
+            approval_policy: None,
+            approvals: Arc::new(crate::approvals::ApprovalRegistry::default()),
             tools: HashMap::new(),
             queue,
             queue_enabled: false,
@@ -404,7 +407,7 @@ impl<R> MasterEndpoint<R> {
     /// Sets the approval policy consulted before running a model-requested
     /// tool call. Not yet wired to any external configuration surface.
     pub fn with_approval_policy(mut self, policy: Arc<dyn agent::ApprovalPolicy>) -> Self {
-        self.approval_policy = policy;
+        self.approval_policy = Some(policy);
         self
     }
 
@@ -476,15 +479,17 @@ impl<R> MasterEndpoint<R> {
             .map_err(|error| master_err!(Startup, "blob store configuration is invalid", error,))?;
         let execution = Arc::new(ExecutionRuntime {
             executor,
+            task_owner: self.security.task_owner.clone(),
             worktrees: GitWorktreeManager::default(),
             blobs,
             repository,
             worktree_root,
             workspace,
             active_execution_cancellations: Mutex::new(HashMap::new()),
+            workspace_locks: Default::default(),
+            apply_lock: Default::default(),
         });
         let run_command_tool = RunCommandTool {
-            runtime: Arc::clone(&execution),
             definition: run_command_tool_definition()?,
         };
         let mut tools: HashMap<String, Arc<dyn agent::Tool>> = HashMap::new();
@@ -708,6 +713,7 @@ impl Drop for HandlerTaskOwner {
 pub(crate) enum AppendMessageMode<'a> {
     NonStreaming,
     Streaming(ConnectionContext<'a>),
+    StreamingFrames(tokio::sync::mpsc::Sender<Frame>),
 }
 
 /// The write path for one connection: the writer half of the split
@@ -1115,14 +1121,33 @@ where
             None
         };
 
+        let mut approval_subscription = if self.security.is_trusted(channel.peer_identity())? {
+            Some(self.approvals.subscribe()?)
+        } else {
+            None
+        };
+
         // Split so a queue-change broadcast can be pushed without blocking on
         // a pending read: `recv_until` is now cancellation-safe (dropping it
         // when a sibling select! branch wins loses no state), so it can be
         // constructed fresh each iteration instead of pinned and reused.
         let (mut reader, mut writer) = connection.into_split();
 
+        let (legacy_sender, mut legacy_chunks) = tokio::sync::mpsc::channel::<Frame>(16);
+        type LegacyTurn = (
+            id_base::Id,
+            id_base::Id,
+            std::pin::Pin<Box<dyn Future<Output = Result<Frame, Error>> + Send>>,
+        );
+        let mut legacy_turn: Option<LegacyTurn> = None;
+        let mut closing_for_shutdown = false;
+        let mut connection_fault = None;
         'serving: loop {
-            let deadline = operation_deadline(self.config.io_timeout());
+            let deadline = operation_deadline(if legacy_turn.is_some() {
+                Duration::from_millis(protocol::TOOL_APPROVAL_TIMEOUT_MS)
+            } else {
+                self.config.io_timeout()
+            });
             let bytes = loop {
                 let notification = async {
                     match queue_subscription.as_mut() {
@@ -1130,10 +1155,34 @@ where
                         None => std::future::pending().await,
                     }
                 };
+                let approval_notification = async {
+                    match approval_subscription.as_mut() {
+                        Some(subscription) => subscription.recv().await,
+                        None => std::future::pending().await,
+                    }
+                };
+                let has_legacy_turn = legacy_turn.is_some();
+                let completion = async {
+                    match legacy_turn.as_mut() {
+                        Some((request_id, _session_id, future)) => {
+                            Some((*request_id, future.await))
+                        }
+                        None => std::future::pending().await,
+                    }
+                };
                 ::tokio::select! {
-                    result = reader.recv_until(deadline) => break result.map_err(|error| {
-                        master_err!(Transport, "master failed to receive a frame", error,)
-                    })?,
+                    completed = completion => {
+                        if let Some((request_id,result))=completed {
+                            legacy_turn=None;
+                            // Flush buffered chunks before the correlated terminal response.
+                            while let Ok(frame)=legacy_chunks.try_recv() {self.send_frame_to(&mut ConnectionContext {writer:&mut writer,channel:&mut channel},frame.message).await?;}
+                            let response=match result {Ok(frame)=>frame,Err(error)=>Frame::new(Message::Error{request_id:Some(request_id),error:wire_error(&error)})};
+                            self.send_frame_to(&mut ConnectionContext {writer:&mut writer,channel:&mut channel},response.message).await?;
+                        }
+                    },
+                    chunk = legacy_chunks.recv(), if has_legacy_turn => {if let Some(frame)=chunk {if let Err(error)=self.send_frame_to(&mut ConnectionContext {writer:&mut writer,channel:&mut channel},frame.message).await {connection_fault=Some(error);break 'serving;}}},
+                    approval = approval_notification => match approval {Some(frame)=>{if let Err(error)=self.send_frame_to(&mut ConnectionContext {writer:&mut writer,channel:&mut channel},frame.message).await {connection_fault=Some(error);break 'serving;}},None=>break 'serving},
+                    result = reader.recv_until(deadline) => match result {Ok(bytes)=>break bytes,Err(error)=>{connection_fault=Some(master_err!(Transport,"master failed to receive a frame",error));break 'serving;}},
                     notification = notification => match notification {
                         Some(message) => {
                             self.send_frame_to(
@@ -1150,7 +1199,7 @@ where
                         // other collaborator and the worker unaffected.
                         None => break 'serving,
                     },
-                    _ = shutdown.changed() => break 'serving,
+                    _ = shutdown.changed() => {closing_for_shutdown=true;break 'serving;},
                 }
             };
             let Some(bytes) = bytes else {
@@ -1170,20 +1219,72 @@ where
                 Ok(IncomingFrame::Request(frame)) => {
                     let frame = *frame;
                     let request_id = request_id_for_frame(&frame);
+                    if !self.queue_enabled
+                        && let Message::Command(Command::AppendMessage {
+                            request_id,
+                            session_id,
+                            content,
+                        }) = &frame.message
+                    {
+                        self.security.require_trusted(channel.peer_identity())?;
+                        if legacy_turn.is_some() {
+                            self.send_frame_to(
+                                &mut ConnectionContext {
+                                    writer: &mut writer,
+                                    channel: &mut channel,
+                                },
+                                Message::Error {
+                                    request_id: Some(*request_id),
+                                    error: protocol::WireError::new(
+                                        protocol::WireErrorCode::Conflict,
+                                        "a chat turn is already active",
+                                    ),
+                                },
+                            )
+                            .await?;
+                        } else {
+                            let endpoint = self.clone();
+                            let sender = legacy_sender.clone();
+                            let request_id = *request_id;
+                            let session_id = *session_id;
+                            let content = content.clone();
+                            legacy_turn = Some((
+                                request_id,
+                                session_id,
+                                Box::pin(async move {
+                                    let _guard = endpoint.legacy_message_generation.lock().await;
+                                    endpoint
+                                        .handle_append_message(
+                                            request_id,
+                                            session_id,
+                                            content,
+                                            AppendMessageMode::StreamingFrames(sender),
+                                        )
+                                        .await
+                                }),
+                            ));
+                        }
+                        continue 'serving;
+                    }
                     let peer = channel.peer_identity().clone();
                     let mut request_ctx = ConnectionContext {
                         writer: &mut writer,
                         channel: &mut channel,
+                    };
+                    let cancellation_session = match &frame.message {
+                        Message::Command(
+                            Command::Execute { session_id, .. }
+                            | Command::AppendMessage { session_id, .. },
+                        ) => Some(*session_id),
+                        _ => None,
                     };
                     let handling = self.handle(frame, &peer, &mut request_ctx);
                     tokio::pin!(handling);
                     let response = ::tokio::select! {
                         response = &mut handling => response,
                         _ = shutdown.changed() => {
-                            let Some(runtime) = self.execution.as_ref() else {
-                                break;
-                            };
-                            if !runtime.cancel_active_execution()? {
+                            let Some(session_id) = cancellation_session else {break;};
+                            if !self.cancel_active_tool(session_id)? {
                                 break;
                             }
                             match ::tokio::time::timeout(
@@ -1266,7 +1367,32 @@ where
             // trusted collaborator without requiring a reconnect.
             if queue_subscription.is_none() && self.security.is_trusted(channel.peer_identity())? {
                 queue_subscription = Some(self.subscribe_queue_changes(channel.peer_identity())?);
+                approval_subscription = Some(self.approvals.subscribe()?);
             }
+        }
+        drop(approval_subscription.take());
+        legacy_chunks.close();
+        // No legacy worker is detached. Cooperative process cancellation is
+        // followed by a bounded drain before dropping the generation future.
+        if let Some((_request_id, session_id, mut future)) = legacy_turn.take() {
+            let cancelled_tool = self.cancel_active_tool(session_id)?;
+            if !closing_for_shutdown || cancelled_tool {
+                match tokio::time::timeout(TOOL_CANCELLATION_CLEANUP_TIMEOUT, &mut future).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) if is_expected_execution_cancellation(&error) => {}
+                    Ok(Err(error)) => return Err(error),
+                    Err(error) => {
+                        return Err(master_err!(
+                            Lifecycle,
+                            "legacy chat cleanup timed out",
+                            error
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(error) = connection_fault {
+            return Err(error);
         }
         debug!(
             peer = %peer_fingerprint(channel.peer_identity()),
@@ -1313,7 +1439,7 @@ where
                 self.security.require_trusted(peer)?;
                 self.handle_resume_queue(request).await
             }
-            Message::Event(_)
+            Message::ToolApprovalRequest(_) | Message::ToolApprovalList(_) | Message::ToolApprovalResolved(_) | Message::WorkspaceInspection(_) | Message::WorkspaceResult(_) | Message::WorkspaceArtifact(_) | Message::Event(_)
             | Message::CommandEvent(_)
             | Message::Pairing(_)
             | Message::ChatResponse(_)
@@ -1371,6 +1497,141 @@ where
             command => command,
         };
         match command {
+            Command::ListToolApprovals {
+                request_id,
+                session_id,
+            } => {
+                self.security.require_trusted(peer)?;
+                Ok(Frame::new(Message::ToolApprovalList(
+                    protocol::ToolApprovalList {
+                        request_id,
+                        session_id,
+                        pending: self.approvals.list(session_id)?,
+                    },
+                )))
+            }
+            Command::RespondToolApproval {
+                request_id,
+                session_id,
+                approval_id,
+                tool_call_id,
+                decision,
+            } => {
+                self.security.require_trusted(peer)?;
+                self.approvals
+                    .respond(session_id, approval_id, &tool_call_id, decision)?;
+                Ok(Frame::new(Message::ToolApprovalResolved(
+                    protocol::ToolApprovalResolved {
+                        request_id,
+                        session_id,
+                        approval_id,
+                        decision,
+                    },
+                )))
+            }
+            Command::InspectWorkspace {
+                request_id,
+                session_id,
+            } => {
+                self.security.require_trusted(peer)?;
+                let runtime = self
+                    .execution
+                    .as_ref()
+                    .ok_or_else(|| master_err!(Unavailable, "local execution is not configured"))?;
+                let inspection = runtime.inspect_workspace(session_id).await?;
+                Ok(Frame::new(Message::WorkspaceInspection(
+                    protocol::WorkspaceInspection {
+                        request_id,
+                        session_id,
+                        base_revision: inspection.base_revision,
+                        head_revision: inspection.head_revision,
+                        branch: inspection.branch,
+                        path: inspection.path,
+                        status: inspection.status,
+                        diff: inspection.diff,
+                        truncated: inspection.truncated,
+                    },
+                )))
+            }
+            Command::CommitWorkspace {
+                request_id,
+                session_id,
+                message,
+            } => {
+                self.security.require_trusted(peer)?;
+                let runtime = self
+                    .execution
+                    .as_ref()
+                    .ok_or_else(|| master_err!(Unavailable, "local execution is not configured"))?;
+                let revision = runtime
+                    .commit_workspace(session_id, request_id, message)
+                    .await?;
+                Ok(Frame::new(Message::WorkspaceResult(
+                    protocol::WorkspaceResult {
+                        request_id,
+                        session_id,
+                        revision,
+                    },
+                )))
+            }
+            Command::ApplyWorkspace {
+                request_id,
+                session_id,
+            } => {
+                self.security.require_trusted(peer)?;
+                let runtime = self
+                    .execution
+                    .as_ref()
+                    .ok_or_else(|| master_err!(Unavailable, "local execution is not configured"))?;
+                let revision = runtime.apply_workspace(session_id, request_id).await?;
+                Ok(Frame::new(Message::WorkspaceResult(
+                    protocol::WorkspaceResult {
+                        request_id,
+                        session_id,
+                        revision,
+                    },
+                )))
+            }
+            Command::ReadWorkspaceArtifact {
+                request_id,
+                session_id,
+                path,
+            } => {
+                self.security.require_trusted(peer)?;
+                let runtime = self
+                    .execution
+                    .as_ref()
+                    .ok_or_else(|| master_err!(Unavailable, "local execution is not configured"))?;
+                let content = runtime
+                    .read_workspace_artifact(session_id, path.clone())
+                    .await?;
+                Ok(Frame::new(Message::WorkspaceArtifact(
+                    protocol::WorkspaceArtifact {
+                        request_id,
+                        session_id,
+                        path,
+                        content,
+                    },
+                )))
+            }
+            Command::CleanupWorkspace {
+                request_id,
+                session_id,
+            } => {
+                self.security.require_trusted(peer)?;
+                let runtime = self
+                    .execution
+                    .as_ref()
+                    .ok_or_else(|| master_err!(Unavailable, "local execution is not configured"))?;
+                runtime.cleanup_workspace(session_id).await?;
+                Ok(Frame::new(Message::WorkspaceResult(
+                    protocol::WorkspaceResult {
+                        request_id,
+                        session_id,
+                        revision: String::new(),
+                    },
+                )))
+            }
             Command::Pair { request_id, code } => {
                 self.handle_pair(RequestId::from_uuid(request_id), code, peer)
                     .await
@@ -2183,6 +2444,9 @@ where
                 if snapshot.status() != session::SessionStatus::Active {
                     return Err(master_err!(Lifecycle, "execution session is complete"));
                 }
+                runtime
+                    .validate_session_revision(session_id, &revision)
+                    .await?;
                 match self
                     .service
                     .reserve_execution_attempt(semantic_session, semantic_request, identity)
@@ -2247,67 +2511,27 @@ where
                         master_err!(Protocol, "execution environment is invalid", error,)
                     })?;
                 }
-                let branch =
-                    BranchName::new(format!("tau/execute/{request_id}")).map_err(|error| {
-                        master_err!(Protocol, "execution branch is invalid", error,)
-                    })?;
-                let worktree_request = WorktreeRequest::new(
-                    runtime.repository.clone(),
-                    runtime.worktree_root.join(request_id.to_string()),
-                    branch,
-                    revision,
-                )
-                .map_err(|error| {
-                    master_err!(Protocol, "execution worktree request is invalid", error,)
-                })?;
-                let control =
-                    OperationControl::new(Duration::from_millis(timeout_ms)).map_err(|error| {
-                        master_err!(Protocol, "execution deadline is invalid", error,)
-                    })?;
                 let cancellation = Cancellation::default();
                 let _active_execution = runtime.install_execution_cancellation(
-                    format!("execute/{request_id}"),
+                    format!("execution/{session_id}/{request_id}"),
                     cancellation.clone(),
                 )?;
-                let worktree = runtime
-                    .worktrees
-                    .create(worktree_request, control)
-                    .await
-                    .map_err(|error| {
-                        master_err!(Service, "execution worktree creation failed", error,)
-                    })?;
-                let result = with_worktree(runtime, worktree, async |worktree| {
-                    let command_result = runtime
-                        .executor
-                        .execute(worktree.path(), command, cancellation)
-                        .await
-                        .map_err(|error| master_err!(Service, "local execution failed", error,))?;
-                    info!(
-                        session = %session_id,
-                        status = ?command_result.status(),
-                        "execution completed"
-                    );
-                    let stdout_artifact = store_execution_output(
-                        &runtime.blobs,
-                        command_result.stdout(),
-                        output_limit,
-                    )
+                let command_result = runtime
+                    .execute_session_command(session_id, command, cancellation)
                     .await?;
-                    let stderr_artifact = store_execution_output(
-                        &runtime.blobs,
-                        command_result.stderr(),
-                        output_limit,
-                    )
-                    .await?;
-                    execution_event_result(
-                        semantic_request,
-                        identity,
-                        &command_result,
-                        stdout_artifact,
-                        stderr_artifact,
-                    )
-                })
-                .await?;
+                let stdout_artifact =
+                    store_execution_output(&runtime.blobs, command_result.stdout(), output_limit)
+                        .await?;
+                let stderr_artifact =
+                    store_execution_output(&runtime.blobs, command_result.stderr(), output_limit)
+                        .await?;
+                let result = execution_event_result(
+                    semantic_request,
+                    identity,
+                    &command_result,
+                    stdout_artifact,
+                    stderr_artifact,
+                )?;
                 let outcome = self
                     .service
                     .append_execution_result(

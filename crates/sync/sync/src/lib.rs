@@ -48,6 +48,7 @@ pub struct SyncState {
     hashes: BTreeMap<u64, EventHash>,
     assistant_response_requests: HashSet<RequestId>,
     execution_requests: HashSet<RequestId>,
+    approval_requests: HashSet<RequestId>,
 }
 
 /// Hash-only synchronization metadata that has not been validated against
@@ -72,6 +73,7 @@ impl SyncState {
             hashes: BTreeMap::new(),
             assistant_response_requests: HashSet::new(),
             execution_requests: HashSet::new(),
+            approval_requests: HashSet::new(),
         }
     }
 
@@ -181,6 +183,9 @@ impl SyncState {
             }
             if let EventPayload::ExecutionResult(result) = event.payload() {
                 state.execution_requests.insert(result.request_id());
+            }
+            if let EventPayload::ToolApprovalDecision(decision) = event.payload() {
+                state.approval_requests.insert(decision.approval_id());
             }
             state.hashes.insert(event.sequence(), event.hash());
             state.cursor = Cursor {
@@ -372,6 +377,14 @@ impl SyncState {
             ));
         }
 
+        if let EventPayload::ToolApprovalDecision(decision) = canonical.payload()
+            && self.approval_requests.contains(&decision.approval_id())
+        {
+            return Err(sync_err!(
+                InvalidEvent,
+                "tool approval request is duplicated"
+            ));
+        }
         let next_sequence = event
             .sequence
             .checked_add(1)
@@ -383,6 +396,9 @@ impl SyncState {
         }
         if let EventPayload::ExecutionResult(result) = canonical.payload() {
             self.execution_requests.insert(result.request_id());
+        }
+        if let EventPayload::ToolApprovalDecision(decision) = canonical.payload() {
+            self.approval_requests.insert(decision.approval_id());
         }
         self.cursor = Cursor {
             next_sequence,
@@ -450,6 +466,7 @@ impl UnvalidatedSyncState {
             hashes: self.hashes,
             assistant_response_requests: HashSet::new(),
             execution_requests: HashSet::new(),
+            approval_requests: HashSet::new(),
         }
     }
 }
@@ -493,6 +510,34 @@ fn from_wire_event(event: &WireEvent) -> Result<LogEvent, Error> {
         protocol::WireEventPayload::Checkpoint { label } => EventPayload::Checkpoint {
             label: label.clone(),
         },
+        protocol::WireEventPayload::ToolApprovalDecision {
+            approval_id,
+            tool_call_id,
+            tool_name,
+            outcome,
+        } => EventPayload::ToolApprovalDecision(
+            event_log::ToolApprovalDecision::try_new(
+                (*approval_id).into(),
+                tool_call_id.clone(),
+                tool_name.clone(),
+                match outcome {
+                    protocol::ToolApprovalOutcome::Approved => {
+                        event_log::ToolApprovalOutcome::Approved
+                    }
+                    protocol::ToolApprovalOutcome::Denied => event_log::ToolApprovalOutcome::Denied,
+                    protocol::ToolApprovalOutcome::TimedOut => {
+                        event_log::ToolApprovalOutcome::TimedOut
+                    }
+                    protocol::ToolApprovalOutcome::Cancelled => {
+                        event_log::ToolApprovalOutcome::Cancelled
+                    }
+                    protocol::ToolApprovalOutcome::Disconnected => {
+                        event_log::ToolApprovalOutcome::Disconnected
+                    }
+                },
+            )
+            .map_err(|error| sync_err!(InvalidEvent, "tool approval event is invalid", error))?,
+        ),
         protocol::WireEventPayload::ModelProfileSelected { profile } => {
             EventPayload::ModelProfileSelected {
                 profile: profile.clone(),
@@ -605,6 +650,30 @@ mod tests {
                 EventPayload::Checkpoint { label } => WireEventPayload::Checkpoint {
                     label: label.clone(),
                 },
+                EventPayload::ToolApprovalDecision(decision) => {
+                    WireEventPayload::ToolApprovalDecision {
+                        approval_id: decision.approval_id().into(),
+                        tool_call_id: decision.tool_call_id().to_owned(),
+                        tool_name: decision.tool_name().to_owned(),
+                        outcome: match decision.outcome() {
+                            event_log::ToolApprovalOutcome::Approved => {
+                                protocol::ToolApprovalOutcome::Approved
+                            }
+                            event_log::ToolApprovalOutcome::Denied => {
+                                protocol::ToolApprovalOutcome::Denied
+                            }
+                            event_log::ToolApprovalOutcome::TimedOut => {
+                                protocol::ToolApprovalOutcome::TimedOut
+                            }
+                            event_log::ToolApprovalOutcome::Cancelled => {
+                                protocol::ToolApprovalOutcome::Cancelled
+                            }
+                            event_log::ToolApprovalOutcome::Disconnected => {
+                                protocol::ToolApprovalOutcome::Disconnected
+                            }
+                        },
+                    }
+                }
                 EventPayload::ModelProfileSelected { profile } => {
                     WireEventPayload::ModelProfileSelected {
                         profile: profile.clone(),
@@ -624,6 +693,61 @@ mod tests {
             events.first().expect("history has a first event"),
             events.get(1).expect("history has a second event"),
         )
+    }
+
+    #[test]
+    fn approval_replay_and_duplicate_decisions_preserve_cursor() {
+        let session_id = SessionId::new().unwrap();
+        let mut log = EventLog::new(session_id);
+        let started = log
+            .append(
+                EventId::new().unwrap(),
+                time_base::Timestamp::UNIX_EPOCH,
+                EventPayload::SessionStarted,
+            )
+            .unwrap()
+            .clone();
+        let decision = event_log::ToolApprovalDecision::try_new(
+            RequestId::new().unwrap(),
+            "call-1".into(),
+            "run_command".into(),
+            event_log::ToolApprovalOutcome::Denied,
+        )
+        .unwrap();
+        let event = log
+            .append(
+                EventId::new().unwrap(),
+                time_base::Timestamp::UNIX_EPOCH,
+                EventPayload::ToolApprovalDecision(decision.clone()),
+            )
+            .unwrap()
+            .clone();
+        let mut state = SyncState::new(session_id);
+        state.ingest(&wire(&started)).unwrap();
+        assert_eq!(
+            state.ingest(&wire(&event)).unwrap(),
+            IngestDecision::Applied
+        );
+        assert_eq!(
+            state.ingest(&wire(&event)).unwrap(),
+            IngestDecision::Duplicate
+        );
+        let duplicate = LogEvent::new(
+            session_id,
+            3,
+            EventId::new().unwrap(),
+            time_base::Timestamp::UNIX_EPOCH,
+            Some(event.hash()),
+            EventPayload::ToolApprovalDecision(decision),
+        )
+        .unwrap();
+        let cursor = state.cursor();
+        assert!(state.ingest(&wire(&duplicate)).is_err());
+        assert_eq!(state.cursor(), cursor);
+        assert_eq!(
+            SyncState::from_history(session_id, log.events().to_vec()).unwrap(),
+            state
+        );
     }
 
     #[test]
@@ -768,6 +892,7 @@ mod tests {
             hashes: BTreeMap::new(),
             assistant_response_requests: HashSet::new(),
             execution_requests: HashSet::new(),
+            approval_requests: HashSet::new(),
         };
         let error = state.ingest(&wire(&event)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::SequenceOverflow);

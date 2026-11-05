@@ -1814,3 +1814,217 @@ async fn cancelled_serving_future_supervises_pending_handler() {
     .expect("cancelled serving should supervise handler cleanup");
     drop(transport);
 }
+
+struct ApprovalTestProvider;
+impl ModelProvider for ApprovalTestProvider {
+    fn complete<'a>(
+        &'a self,
+        request: ChatRequest,
+    ) -> agent::re_exports::BoxFuture<'a, Result<agent::ChatOutcome, agent::Error>> {
+        Box::pin(async move {
+            if request.tool_activity().is_empty() {
+                agent::ChatOutcome::try_tool_calls(vec![agent::ToolCall::try_new(
+                    "approval-call",
+                    "count",
+                    "{}",
+                )?])
+            } else {
+                agent::ChatResponse::try_new("finished").map(agent::ChatOutcome::Message)
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn legacy_loopback_receives_approval_response_while_model_waits() {
+    let session_id = SessionId::new().unwrap();
+    let service = open_master("sqlite::memory:").await.unwrap();
+    service
+        .start_session(session_id, ProjectId::new().unwrap(), Timestamp::now_utc())
+        .await
+        .unwrap();
+    let verification = service.clone();
+    let invocations = Arc::new(AtomicUsize::new(0));
+    let mut endpoint = MasterEndpoint::new(service, Arc::new(ApprovalTestProvider)).unwrap();
+    endpoint.tools.insert(
+        "count".to_owned(),
+        Arc::new(CountingTool {
+            definition: agent::ToolDefinition::try_new("count", "count calls", "{}").unwrap(),
+            invocations: Arc::clone(&invocations),
+        }),
+    );
+    let server = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+    let address = server.local_addr().unwrap();
+    let server_task = tokio::spawn(endpoint.serve_once(server));
+    let deadline = fixture_deadline();
+    let (mut transport, mut channel, codec) = connect_test_client_until(address, deadline).await;
+    let request_id = RequestId::new().unwrap();
+    send_frame_until(
+        &mut transport,
+        &mut channel,
+        &codec,
+        &append_frame(request_id, session_id, "run"),
+        deadline,
+    )
+    .await;
+    let request = recv_frame_until(&mut transport, &mut channel, &codec, deadline).await;
+    let Message::ToolApprovalRequest(approval) = request.message else {
+        panic!("expected approval prompt before execution")
+    };
+    assert_eq!(invocations.load(Ordering::SeqCst), 0);
+    let respond = RequestId::new().unwrap();
+    send_frame_until(
+        &mut transport,
+        &mut channel,
+        &codec,
+        &Frame::new(Message::Command(Command::RespondToolApproval {
+            request_id: respond.into_uuid(),
+            session_id: session_id.into_uuid(),
+            approval_id: approval.approval_id,
+            tool_call_id: approval.tool_call_id.clone(),
+            decision: protocol::ToolApprovalResponse::Approve,
+        })),
+        deadline,
+    )
+    .await;
+    let first = recv_frame_until(&mut transport, &mut channel, &codec, deadline).await;
+    assert!(
+        matches!(first.message,Message::ToolApprovalResolved(value) if value.request_id==respond.into_uuid())
+    );
+    let terminal = recv_frame_until(&mut transport, &mut channel, &codec, deadline).await;
+    assert!(
+        matches!(terminal.message,Message::ChatResponse(value) if value.request_id==request_id.into_uuid() && value.content=="finished")
+    );
+    assert_eq!(invocations.load(Ordering::SeqCst), 1);
+    let events = verification.events(session_id).await.unwrap();
+    assert!(events.iter().any(|event|matches!(event.payload(),event_log::EventPayload::ToolApprovalDecision(decision) if decision.approval_id().into_uuid()==approval.approval_id && decision.outcome()==event_log::ToolApprovalOutcome::Approved)));
+    transport.close_until(deadline).await.unwrap();
+    join_fixture(server_task, deadline).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn no_client_and_cancelled_approval_denies_and_persists_outcome() {
+    let (endpoint, peer) = queue_test_endpoint().await;
+    let session_id = create_test_session(&endpoint, &peer).await;
+    let call = agent::ToolCall::try_new("call-1", "count", "{}").unwrap();
+    assert_eq!(
+        endpoint
+            .request_tool_approval(session_id, &call, Cancellation::default())
+            .await
+            .unwrap(),
+        agent::Approval::Denied
+    );
+    let cancellation = Cancellation::default();
+    cancellation.cancel();
+    assert_eq!(
+        endpoint
+            .request_tool_approval(session_id, &call, cancellation)
+            .await
+            .unwrap(),
+        agent::Approval::Denied
+    );
+    let events = endpoint
+        .service
+        .events(SessionId::from_uuid(session_id))
+        .await
+        .unwrap();
+    assert!(events.iter().any(|event|matches!(event.payload(),event_log::EventPayload::ToolApprovalDecision(decision) if decision.outcome()==event_log::ToolApprovalOutcome::Disconnected)));
+    assert!(events.iter().any(|event|matches!(event.payload(),event_log::EventPayload::ToolApprovalDecision(decision) if decision.outcome()==event_log::ToolApprovalOutcome::Cancelled)));
+}
+
+#[tokio::test]
+async fn pending_approval_timeout_and_cancellation_are_durable_denials() {
+    let (endpoint, peer) = queue_test_endpoint().await;
+    let endpoint = endpoint.with_config(
+        MasterConfig::default()
+            .with_model_timeout(Duration::from_millis(100))
+            .unwrap(),
+    );
+    let session_id = create_test_session(&endpoint, &peer).await;
+    let mut subscription = endpoint.approvals.subscribe().unwrap();
+    let call = agent::ToolCall::try_new("timeout-call", "count", "{}").unwrap();
+    let denied = tokio::time::timeout(
+        Duration::from_secs(1),
+        endpoint.request_tool_approval(session_id, &call, Cancellation::default()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(denied, agent::Approval::Denied);
+    let cancellation = Cancellation::default();
+    let waiting = endpoint.request_tool_approval(session_id, &call, cancellation.clone());
+    let cancel = async {
+        let _first = subscription.recv().await.unwrap();
+        let _second = subscription.recv().await.unwrap();
+        cancellation.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(1), async {
+        tokio::join!(waiting, cancel)
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.unwrap(), agent::Approval::Denied);
+    let events = endpoint
+        .service
+        .events(SessionId::from_uuid(session_id))
+        .await
+        .unwrap();
+    assert!(events.iter().any(|event|matches!(event.payload(),event_log::EventPayload::ToolApprovalDecision(decision) if decision.outcome()==event_log::ToolApprovalOutcome::TimedOut)));
+    assert!(events.iter().any(|event|matches!(event.payload(),event_log::EventPayload::ToolApprovalDecision(decision) if decision.outcome()==event_log::ToolApprovalOutcome::Cancelled)));
+    assert!(endpoint.approvals.list(session_id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn untrusted_peers_cannot_resolve_approvals_or_read_and_mutate_workspaces() {
+    let fixture = ModelConfigFixture::new();
+    let service = open_master("sqlite::memory:").await.unwrap();
+    let endpoint = MasterEndpoint::with_key_store(
+        service,
+        None,
+        Arc::new(FileKeyStore::new(fixture.file("keys"))),
+        "master",
+        None,
+    )
+    .unwrap();
+    let peer = test_peer_identity();
+    let request_id = RequestId::new().unwrap().into_uuid();
+    let session_id = SessionId::new().unwrap().into_uuid();
+    for command in [
+        Command::ListToolApprovals {
+            request_id,
+            session_id,
+        },
+        Command::RespondToolApproval {
+            request_id,
+            session_id,
+            approval_id: RequestId::new().unwrap().into_uuid(),
+            tool_call_id: "call-1".into(),
+            decision: protocol::ToolApprovalResponse::Approve,
+        },
+        Command::InspectWorkspace {
+            request_id,
+            session_id,
+        },
+        Command::CommitWorkspace {
+            request_id,
+            session_id,
+            message: "change".into(),
+        },
+        Command::ApplyWorkspace {
+            request_id,
+            session_id,
+        },
+        Command::ReadWorkspaceArtifact {
+            request_id,
+            session_id,
+            path: "@output".into(),
+        },
+        Command::CleanupWorkspace {
+            request_id,
+            session_id,
+        },
+    ] {
+        let error = endpoint.handle_command(command, &peer).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Pairing);
+    }
+}

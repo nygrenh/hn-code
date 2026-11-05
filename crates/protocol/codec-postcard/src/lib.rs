@@ -1,6 +1,6 @@
 //! Postcard codec status for Tau protocol.
 //!
-//! Postcard is intentionally unsupported. Tau protocol version 4 is
+//! Postcard is intentionally unsupported. Tau protocol version 9 is
 //! JSON-defined, and this crate remains a reserved compatibility scaffold
 //! until a codec-neutral wire representation and postcard compatibility
 //! policy are designed. It defines no codec type, consumes no input, and emits
