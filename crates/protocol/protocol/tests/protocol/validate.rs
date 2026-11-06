@@ -1,0 +1,890 @@
+//! `Validate` negatives: one past each bound fails with the field named.
+use tau_protocol::re_exports::*;
+use tau_protocol::*;
+
+use crate::samples::*;
+use crate::server_bodies::wire_error;
+
+use BoundReason::{Malformed, OutOfRange, TooLong, TooMany, TooShort};
+
+#[track_caller]
+fn rejects<T: Validate>(value: &T, field: &str, reason: BoundReason) {
+    match value.validate().map_err(|error| error.kind()) {
+        Err(ErrorKind::Bound {
+            field: actual,
+            reason: actual_reason,
+        }) => {
+            assert_eq!(actual, field);
+            assert_eq!(actual_reason, reason, "field {field}");
+        }
+        other => panic!("expected {field} {reason:?}, got {other:?}"),
+    }
+}
+
+const K: [u8; 16] = [1; 16];
+
+fn sid() -> SessionId {
+    SessionId::from_bytes(K)
+}
+
+fn key() -> IdempotencyKey {
+    IdempotencyKey::from_bytes(K)
+}
+
+fn ext_over(entries: usize, each: usize) -> Vec<Ext> {
+    vec![
+        Ext {
+            tag: 1,
+            body: WireBytes::new(vec![0; each]),
+        };
+        entries
+    ]
+}
+
+#[test]
+fn shared_types_reject_values_past_their_bounds() {
+    rejects(
+        &BlobRefW {
+            media_type: s(129),
+            ..blob_ref()
+        },
+        "media_type",
+        TooLong,
+    );
+    for name in [String::new(), "a/b".to_owned(), "a\0b".to_owned(), s(256)] {
+        let reason = match name.len() {
+            0 => TooShort,
+            256 => TooLong,
+            _ => Malformed,
+        };
+        rejects(
+            &AttachmentRefW {
+                blob: blob_ref(),
+                name,
+            },
+            "name",
+            reason,
+        );
+    }
+    rejects(
+        &MessageContent::Inline {
+            markdown: s(MAX_INLINE_TEXT + 1),
+        },
+        "markdown",
+        TooLong,
+    );
+    rejects(
+        &MessageContent::Blob {
+            blob: blob_ref(),
+            preview: s(MAX_PREVIEW + 1),
+        },
+        "preview",
+        TooLong,
+    );
+    let mut state = item_state();
+    if let Some(outcome) = state.outcome.as_mut() {
+        outcome.message = s(MAX_OUTCOME_MESSAGE + 1);
+    }
+    rejects(&state, "outcome.message", TooLong);
+    rejects(
+        &PageToken(WireBytes::new(vec![0; MAX_PAGE_TOKEN + 1])),
+        "page_token",
+        TooLong,
+    );
+    rejects(
+        &AllowRuleSpecW {
+            tool: String::new(),
+            ..rule_spec()
+        },
+        "tool",
+        TooShort,
+    );
+    let long_glob = RuleMatcher::PathGlob(s(MAX_MATCHER_TEXT + 1))
+        .to_open()
+        .expect("encode");
+    rejects(
+        &AllowRuleSpecW {
+            matcher: long_glob,
+            ..rule_spec()
+        },
+        "matcher",
+        TooLong,
+    );
+    let long_argv = RuleMatcher::ArgvPrefix(vec![s(MAX_MATCHER_TEXT / 2 + 1); 2]);
+    rejects(
+        &AllowRuleSpecW {
+            matcher: long_argv.to_open().expect("encode"),
+            ..rule_spec()
+        },
+        "matcher",
+        TooLong,
+    );
+    rejects(
+        &ProjectInfo {
+            ext: ext_over(17, 0),
+            ..project()
+        },
+        "ext",
+        TooMany,
+    );
+    rejects(
+        &ProjectInfo {
+            ext: ext_over(2, 2_049),
+            ..project()
+        },
+        "ext",
+        TooLong,
+    );
+    rejects(&WireEvent { seq: 0, ..event() }, "seq", OutOfRange);
+    rejects(
+        &WireEvent {
+            record: WireBytes::default(),
+            ..event()
+        },
+        "record",
+        TooShort,
+    );
+    rejects(
+        &WireEvent {
+            record: WireBytes::new(vec![0; MAX_EVENT_BYTES + 1]),
+            ..event()
+        },
+        "record",
+        TooLong,
+    );
+}
+
+fn event() -> WireEvent {
+    WireEvent {
+        seq: 1,
+        hash: WireEventHash::from_bytes([0; 32]),
+        record: WireBytes::new(vec![0; 8]),
+    }
+}
+
+#[test]
+fn bootstrap_kinds_reject_values_past_their_bounds() {
+    rejects(
+        &Hello {
+            codecs: vec![CodecName("json".to_owned()); 5],
+            ..hello()
+        },
+        "codecs",
+        TooMany,
+    );
+    rejects(
+        &Hello {
+            codecs: vec![CodecName(s(17))],
+            ..hello()
+        },
+        "codecs",
+        TooLong,
+    );
+    let mut long_kind = hello();
+    long_kind.client.kind = s(17);
+    rejects(&long_kind, "client.kind", TooLong);
+    rejects(
+        &Hello {
+            capabilities: vec![Capability::new("x"); 33],
+            ..hello()
+        },
+        "capabilities",
+        TooMany,
+    );
+    rejects(
+        &Hello {
+            capabilities: vec![Capability(s(33))],
+            ..hello()
+        },
+        "capability",
+        TooLong,
+    );
+    let mut unnamed = welcome();
+    unnamed.device = Some(WelcomeDevice {
+        id: DeviceId::from_bytes([0; 32]),
+        name: String::new(),
+    });
+    rejects(&unnamed, "device.name", TooShort);
+    let mut huge = welcome();
+    huge.limits.max_body = u32::MAX;
+    rejects(&huge, "limits.max_body", OutOfRange);
+    let mut chunk = welcome();
+    chunk.limits.max_blob_chunk = 49_153;
+    rejects(&chunk, "limits.max_blob_chunk", OutOfRange);
+    rejects(
+        &Reject {
+            message: s(257),
+            ..reject()
+        },
+        "message",
+        TooLong,
+    );
+    rejects(
+        &Reject {
+            code: RejectCode(String::new()),
+            ..reject()
+        },
+        "code",
+        TooShort,
+    );
+}
+
+#[test]
+fn connection_and_pairing_kinds_reject_values_past_their_bounds() {
+    rejects(
+        &Goodbye {
+            reason: GoodbyeReason::IDLE,
+            message: s(257),
+            retry_after_ms: None,
+        },
+        "message",
+        TooLong,
+    );
+    let info = MasterInfo {
+        master_id: MasterId::from_bytes([0; 32]),
+        name: String::new(),
+        provider_kinds: Vec::new(),
+        modes: vec![Mode::ASK; 17],
+        tools: Vec::new(),
+        caps: MasterCaps {
+            max_executing_sessions: 1,
+            max_processes: 1,
+        },
+        ext: Vec::new(),
+    };
+    rejects(&info, "modes", TooMany);
+    let tool = ToolInfoW {
+        name: s(1),
+        effects: vec![ToolEffect::NETWORK; 9],
+        description: s(1),
+    };
+    rejects(
+        &MasterInfo {
+            modes: Vec::new(),
+            tools: vec![tool],
+            ..info.clone()
+        },
+        "tools.effects",
+        TooMany,
+    );
+    let pair = Pair {
+        invite_id: InviteId::from_bytes(K),
+        code: PairingCode::from_bytes(K),
+        device_name: String::new(),
+        device_kind: DeviceKind::CLI,
+    };
+    rejects(&pair, "device_name", TooShort);
+    rejects(
+        &Pair {
+            device_name: s(MAX_NAME + 1),
+            ..pair
+        },
+        "device_name",
+        TooLong,
+    );
+    for ttl_s in [MIN_INVITE_TTL_S - 1, MAX_INVITE_TTL_S + 1] {
+        rejects(
+            &CreateInvite {
+                label: String::new(),
+                ttl_s,
+                idempotency_key: key(),
+            },
+            "ttl_s",
+            OutOfRange,
+        );
+    }
+    rejects(
+        &CreateInvite {
+            label: s(65),
+            ttl_s: 60,
+            idempotency_key: key(),
+        },
+        "label",
+        TooLong,
+    );
+    let created = InviteCreated {
+        invite_id: InviteId::from_bytes(K),
+        code: PairingCode::from_bytes(K),
+        master_id: MasterId::from_bytes([0; 32]),
+        master_static_pub: StaticPub::from_bytes([0; 32]),
+        endpoints: vec![s(1); 9],
+        expires_at_ms: UnixMillis(0),
+        uri: InviteUri(s(1)),
+    };
+    rejects(&created, "endpoints", TooMany);
+    rejects(
+        &InviteCreated {
+            endpoints: vec![s(257)],
+            ..created.clone()
+        },
+        "endpoints",
+        TooLong,
+    );
+    rejects(
+        &InviteCreated {
+            endpoints: Vec::new(),
+            uri: InviteUri(s(MAX_INVITE_URI + 1)),
+            ..created
+        },
+        "uri",
+        TooLong,
+    );
+    rejects(
+        &DeviceList {
+            devices: vec![device(); 257],
+        },
+        "devices",
+        TooMany,
+    );
+    rejects(
+        &RenameDevice {
+            device_id: DeviceId::from_bytes([0; 32]),
+            name: s(65),
+            idempotency_key: key(),
+        },
+        "name",
+        TooLong,
+    );
+}
+
+#[test]
+fn catalog_kinds_reject_values_past_their_bounds() {
+    rejects(
+        &ProjectInfo {
+            repo_path: s(MAX_PATH + 1),
+            ..project()
+        },
+        "repo_path",
+        TooLong,
+    );
+    rejects(
+        &ProjectInfo {
+            name: String::new(),
+            ..project()
+        },
+        "name",
+        TooShort,
+    );
+    rejects(
+        &ProjectList {
+            projects: vec![project(); 257],
+        },
+        "projects",
+        TooMany,
+    );
+    rejects(
+        &SessionSummary {
+            title: s(MAX_TITLE + 1),
+            ..summary()
+        },
+        "title",
+        TooLong,
+    );
+    let register = RegisterProject {
+        name: s(1),
+        repo_path: s(1),
+        default_branch: Some(s(MAX_BRANCH + 1)),
+        idempotency_key: key(),
+    };
+    rejects(&register, "default_branch", TooLong);
+    let create = CreateSession {
+        project_id: ProjectId::from_bytes(K),
+        title: Some(String::new()),
+        policy: None,
+        idempotency_key: key(),
+    };
+    rejects(&create, "title", TooShort);
+    rejects(
+        &RenameSession {
+            session_id: sid(),
+            title: s(MAX_TITLE + 1),
+            idempotency_key: key(),
+        },
+        "title",
+        TooLong,
+    );
+    let list = ListSessions {
+        project_id: None,
+        include_archived: Archived::No,
+        after: None,
+        limit: 0,
+    };
+    rejects(&list, "limit", OutOfRange);
+    rejects(
+        &ListSessions {
+            limit: 201,
+            ..list.clone()
+        },
+        "limit",
+        OutOfRange,
+    );
+    rejects(
+        &ListSessions {
+            after: Some(PageToken(WireBytes::new(vec![0; 65]))),
+            limit: 1,
+            ..list
+        },
+        "page_token",
+        TooLong,
+    );
+    rejects(
+        &SessionPage {
+            sessions: vec![summary(); 201],
+            next: None,
+        },
+        "sessions",
+        TooMany,
+    );
+    let search = SearchSessions {
+        query: String::new(),
+        project_id: None,
+        include_archived: Archived::No,
+        limit: 1,
+    };
+    rejects(&search, "query", TooShort);
+    rejects(
+        &SearchSessions {
+            query: s(1),
+            limit: 101,
+            ..search
+        },
+        "limit",
+        OutOfRange,
+    );
+    let worktree = WorktreeInfoW {
+        branch: s(1),
+        base_revision: s(65),
+    };
+    rejects(&worktree, "worktree.base_revision", TooLong);
+    let mut policy = policy();
+    policy.allow_rules = vec![policy.allow_rules[0].clone(); 129];
+    rejects(&SessionPolicyInfo { policy }, "allow_rules", TooMany);
+}
+
+#[test]
+fn profile_kinds_reject_values_past_their_bounds() {
+    rejects(
+        &ProfileInfo {
+            model: s(129),
+            ..profile()
+        },
+        "model",
+        TooLong,
+    );
+    rejects(
+        &ProfileInfo {
+            provider_kind: String::new(),
+            ..profile()
+        },
+        "provider_kind",
+        TooShort,
+    );
+    rejects(
+        &ProfileInfo {
+            base_url: Some(s(513)),
+            ..profile()
+        },
+        "base_url",
+        TooLong,
+    );
+    rejects(
+        &ProfileList {
+            profiles: vec![profile(); 129],
+            title_profile: None,
+        },
+        "profiles",
+        TooMany,
+    );
+    let add = AddProfile {
+        name: s(1),
+        provider_kind: s(1),
+        model: s(1),
+        base_url: None,
+        params: ProfileParamsW::default(),
+        secret: Some(WriteOnlySecret::new(Vec::new())),
+        idempotency_key: key(),
+    };
+    rejects(&add, "secret", TooShort);
+    let update = UpdateProfile {
+        profile_id: ProfileId::from_bytes(K),
+        expected_revision: 0,
+        name: None,
+        model: None,
+        base_url: BaseUrlChoice::Set(String::new()),
+        params: None,
+        idempotency_key: key(),
+    };
+    rejects(&update, "base_url", TooShort);
+}
+
+fn turn_item() -> TurnItem {
+    TurnItem {
+        content: MessageContent::Inline { markdown: s(1) },
+        attachments: Vec::new(),
+        overrides: TurnOverrides::default(),
+        delivery: Delivery::NextTurn,
+    }
+}
+
+#[test]
+fn work_item_payloads_reject_values_past_their_bounds() {
+    let mut many = attachments();
+    many.push(many[0].clone());
+    rejects(
+        &TurnItem {
+            attachments: many.clone(),
+            ..turn_item()
+        },
+        "attachments",
+        TooMany,
+    );
+    let edit = EditAndResendItem {
+        turn_id: TurnId::from_bytes(K),
+        content: MessageContent::Inline {
+            markdown: s(MAX_INLINE_TEXT + 1),
+        },
+        attachments: Vec::new(),
+        overrides: TurnOverrides::default(),
+    };
+    rejects(&edit, "markdown", TooLong);
+    let policy = SetPolicyItem {
+        mode: None,
+        default_profile: ProfileChoice::Keep,
+        add_rules: vec![rule_spec(); 17],
+        remove_rules: Vec::new(),
+        approval_timeout: TimeoutChoice::Keep,
+    };
+    rejects(&policy, "add_rules", TooMany);
+    rejects(
+        &SetPolicyItem {
+            add_rules: Vec::new(),
+            remove_rules: vec![WireRuleId(1); 17],
+            ..policy.clone()
+        },
+        "remove_rules",
+        TooMany,
+    );
+    for seconds in [MIN_APPROVAL_TIMEOUT_S - 1, MAX_APPROVAL_TIMEOUT_S + 1] {
+        rejects(
+            &SetPolicyItem {
+                add_rules: Vec::new(),
+                approval_timeout: TimeoutChoice::Set(seconds),
+                ..policy.clone()
+            },
+            "approval_timeout",
+            OutOfRange,
+        );
+    }
+    let execute = ExecuteItem {
+        argv: Vec::new(),
+        cwd: String::new(),
+        timeout_s: 1,
+    };
+    rejects(&execute, "argv", TooShort);
+    rejects(
+        &ExecuteItem {
+            argv: vec![s(1); 65],
+            ..execute.clone()
+        },
+        "argv",
+        TooMany,
+    );
+    rejects(
+        &ExecuteItem {
+            argv: vec![s(MAX_PATH + 1)],
+            ..execute.clone()
+        },
+        "argv",
+        TooLong,
+    );
+    for cwd in ["/abs", "a\0b"] {
+        rejects(
+            &ExecuteItem {
+                argv: vec![s(1)],
+                cwd: cwd.to_owned(),
+                ..execute.clone()
+            },
+            "cwd",
+            Malformed,
+        );
+    }
+    for timeout_s in [0, 1_801] {
+        rejects(
+            &ExecuteItem {
+                argv: vec![s(1)],
+                timeout_s,
+                ..execute.clone()
+            },
+            "timeout_s",
+            OutOfRange,
+        );
+    }
+    rejects(
+        &CommitItem {
+            message: String::new(),
+        },
+        "message",
+        TooShort,
+    );
+    rejects(&CommitItem { message: s(4_097) }, "message", TooLong);
+    rejects(
+        &ApplyItem {
+            target: ApplyTarget::Branch(String::new()),
+        },
+        "target",
+        TooShort,
+    );
+    rejects(
+        &SetTitleItem {
+            title: s(MAX_TITLE + 1),
+        },
+        "title",
+        TooLong,
+    );
+    let enqueue = EnqueueTurn {
+        session_id: sid(),
+        idempotency_key: key(),
+        item: TurnItem {
+            attachments: many,
+            ..turn_item()
+        },
+    };
+    rejects(&enqueue, "attachments", TooMany);
+}
+
+#[test]
+fn queue_and_approval_kinds_reject_values_past_their_bounds() {
+    rejects(
+        &WorkItemSummary {
+            preview: s(513),
+            ..work_item()
+        },
+        "preview",
+        TooLong,
+    );
+    let mut lane = work_item();
+    lane.lane.key = Some(String::new());
+    rejects(&lane, "lane.key", TooShort);
+    rejects(
+        &ListQueue {
+            session_id: sid(),
+            include_terminal: 65,
+        },
+        "include_terminal",
+        OutOfRange,
+    );
+    rejects(
+        &SubscribeQueue {
+            session_id: sid(),
+            from: None,
+            include_terminal: 65,
+        },
+        "include_terminal",
+        OutOfRange,
+    );
+    let target = StopTargetW {
+        item_id: ItemId::from_bytes(K),
+        state: item_state(),
+    };
+    rejects(
+        &StopAccepted {
+            stop_item_id: ItemId::from_bytes(K),
+            targets: vec![target; 257],
+            replayed: Replayed::No,
+        },
+        "targets",
+        TooMany,
+    );
+    rejects(
+        &QueuePage {
+            items: vec![work_item(); 321],
+            queue_change_seq: 0,
+            page: Page::Last,
+        },
+        "items",
+        TooMany,
+    );
+    let detail = WorkItemDetail {
+        item: work_item(),
+        payload: WorkItemPayload::GenerateTitle.to_open().expect("encode"),
+        attempts: Vec::new(),
+        linked: vec![ItemId::from_bytes(K); 33],
+    };
+    rejects(&detail, "linked", TooMany);
+    let respond = RespondApproval {
+        session_id: sid(),
+        approval_id: ApprovalId::from_bytes(K),
+        decision: Decision::Deny { reason: s(1_025) },
+        remember: None,
+        idempotency_key: key(),
+    };
+    rejects(&respond, "reason", TooLong);
+    rejects(
+        &RespondApproval {
+            decision: Decision::Approve,
+            remember: Some(AllowRuleSpecW {
+                tool: s(65),
+                ..rule_spec()
+            }),
+            ..respond
+        },
+        "tool",
+        TooLong,
+    );
+    for limit in [0, 65] {
+        rejects(
+            &ListApprovals {
+                session_id: None,
+                state: ApprovalFilter::Pending,
+                limit,
+            },
+            "limit",
+            OutOfRange,
+        );
+    }
+}
+
+#[test]
+fn push_and_blob_kinds_reject_values_past_their_bounds() {
+    rejects(&SessionEvents { events: Vec::new() }, "events", TooShort);
+    rejects(
+        &SessionEvents {
+            events: vec![event(); MAX_PUSH_ENTRIES + 1],
+        },
+        "events",
+        TooMany,
+    );
+    rejects(
+        &QueueChanges {
+            changes: Vec::new(),
+        },
+        "changes",
+        TooShort,
+    );
+    rejects(
+        &SessionListChanges {
+            changes: Vec::new(),
+        },
+        "changes",
+        TooShort,
+    );
+    rejects(
+        &AttentionChanges {
+            entries: Vec::new(),
+        },
+        "entries",
+        TooShort,
+    );
+    let mut entry = attention();
+    entry.state = AttentionState::AwaitingApproval {
+        approval_id: ApprovalId::from_bytes(K),
+        tool: s(1),
+        args_preview: s(513),
+    }
+    .to_open()
+    .expect("encode");
+    rejects(&entry, "state.args_preview", TooLong);
+    entry.state = OpenEnum {
+        tag: 1,
+        body: WireBytes::new(vec![0xFF]),
+    };
+    rejects(&entry, "state", Malformed);
+    let snapshot = BlockSnapshot {
+        turn_id: TurnId::from_bytes(K),
+        block_id: BlockId::from_bytes(K),
+        block_kind: BlockKind::TEXT,
+        upto_delta_seq: 0,
+        omitted_prefix_bytes: 0,
+        text: s(MAX_SNAPSHOT_TEXT + 1),
+    };
+    rejects(&snapshot, "text", TooLong);
+    rejects(
+        &BlockDelta {
+            block_id: BlockId::from_bytes(K),
+            delta_seq: 1,
+            text: s(MAX_DELTA + 1),
+        },
+        "text",
+        TooLong,
+    );
+    rejects(
+        &ToolArgsDelta {
+            tool_call_id: ToolCallId::from_bytes(K),
+            delta_seq: 1,
+            json_text: s(MAX_DELTA + 1),
+        },
+        "json_text",
+        TooLong,
+    );
+    rejects(
+        &ToolOutputDelta {
+            tool_call_id: ToolCallId::from_bytes(K),
+            stream: OutputStream::STDOUT,
+            offset: 0,
+            data: WireBytes::new(vec![0; MAX_DELTA + 1]),
+        },
+        "data",
+        TooLong,
+    );
+    let digest = WireDigest::from_bytes([0; 32]);
+    for len in [0, MAX_BLOB_CHUNK_POSTCARD as u32 + 1] {
+        rejects(
+            &ReadBlob {
+                session_id: sid(),
+                digest,
+                offset: 0,
+                len,
+            },
+            "len",
+            OutOfRange,
+        );
+    }
+    let chunk = PutBlobChunk {
+        upload_id: UploadId::from_bytes(K),
+        offset: 0,
+        data: WireBytes::default(),
+    };
+    rejects(&chunk, "data", TooShort);
+    rejects(
+        &PutBlobChunk {
+            data: WireBytes::new(vec![0; MAX_BLOB_CHUNK_POSTCARD + 1]),
+            ..chunk
+        },
+        "data",
+        TooLong,
+    );
+    let begin = PutBlobBegin {
+        session_id: sid(),
+        size: 0,
+        digest,
+        media_type: String::new(),
+        name: None,
+        idempotency_key: key(),
+    };
+    rejects(&begin, "size", OutOfRange);
+    rejects(
+        &PutBlobBegin {
+            size: MAX_UPLOAD + 1,
+            ..begin.clone()
+        },
+        "size",
+        OutOfRange,
+    );
+    rejects(
+        &PutBlobBegin {
+            size: 1,
+            name: Some(String::new()),
+            ..begin
+        },
+        "name",
+        TooShort,
+    );
+    rejects(
+        &WireError {
+            message: s(MAX_ERROR_MESSAGE + 1),
+            ..wire_error()
+        },
+        "message",
+        TooLong,
+    );
+}

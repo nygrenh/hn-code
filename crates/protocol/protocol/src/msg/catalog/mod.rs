@@ -1,0 +1,236 @@
+//! Catalog: projects, sessions, policy reads (0x02xx, S3-2 §3.3).
+use crate::prelude::*;
+
+use id_base::{IdempotencyKey, ProfileId, ProjectId, SessionId};
+use serde::{Deserialize, Serialize};
+
+use crate::types::{
+    Archived, Ext, MAX_BRANCH, MAX_PATH, MAX_TITLE, Mode, Replayed, SessionFlags, SessionStatus,
+    TitleSource, UnixMillis, WireActor, ext_list,
+};
+use crate::validate::{list, opt_text, text};
+
+pub use session::*;
+
+mod session;
+
+/// Most bytes of a project name.
+pub const MAX_PROJECT_NAME: usize = 128;
+const MAX_PROJECTS: usize = 256;
+
+/// A registered project.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectInfo {
+    /// The project.
+    pub project_id: ProjectId,
+    /// Name, at most 128 bytes.
+    pub name: String,
+    /// Master-local repo path, at most 4096 bytes.
+    pub repo_path: String,
+    /// Default branch, at most 255 bytes.
+    pub default_branch: String,
+    /// Archive state.
+    pub archived: Archived,
+    /// Creator.
+    pub created_by: WireActor,
+    /// Creation time.
+    pub created_at_ms: UnixMillis,
+    /// Revision for `UpdateProject` preconditions.
+    pub revision: u32,
+    /// Extensions.
+    pub ext: Vec<Ext>,
+}
+
+impl Validate for ProjectInfo {
+    fn validate(&self) -> Result<(), Error> {
+        text("name", &self.name, 1, MAX_PROJECT_NAME)?;
+        text("repo_path", &self.repo_path, 1, MAX_PATH)?;
+        text("default_branch", &self.default_branch, 0, MAX_BRANCH)?;
+        ext_list(&self.ext)
+    }
+}
+
+/// A session row in listings and feeds.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionSummary {
+    /// The session.
+    pub session_id: SessionId,
+    /// Its project.
+    pub project_id: ProjectId,
+    /// Title, at most 200 bytes.
+    pub title: String,
+    /// Title origin.
+    pub title_source: TitleSource,
+    /// Derived status.
+    pub status: SessionStatus,
+    /// Flags.
+    pub flags: SessionFlags,
+    /// Last activity.
+    pub last_activity_ms: UnixMillis,
+    /// Head event sequence.
+    pub head_seq: u64,
+    /// Queued item count.
+    pub queued: u16,
+    /// Pending approval count.
+    pub pending_approvals: u16,
+    /// Creator.
+    pub created_by: WireActor,
+    /// Creation time.
+    pub created_at_ms: UnixMillis,
+    /// Extensions.
+    pub ext: Vec<Ext>,
+}
+
+impl Validate for SessionSummary {
+    fn validate(&self) -> Result<(), Error> {
+        text("title", &self.title, 0, MAX_TITLE)?;
+        ext_list(&self.ext)
+    }
+}
+
+/// Lists projects (0x0201).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListProjects {
+    /// Whether archived projects are included.
+    pub include_archived: Archived,
+}
+
+/// Project listing (0x0202).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectList {
+    /// At most 256 projects.
+    pub projects: Vec<ProjectInfo>,
+}
+
+impl Validate for ProjectList {
+    fn validate(&self) -> Result<(), Error> {
+        list("projects", &self.projects, 0, MAX_PROJECTS)
+    }
+}
+
+/// Registers a git repo as a project (0x0203).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegisterProject {
+    /// Name, 1..128 bytes.
+    pub name: String,
+    /// Absolute master-local repo path.
+    pub repo_path: String,
+    /// Default branch; `None` = detect.
+    pub default_branch: Option<String>,
+    /// Idempotency key.
+    pub idempotency_key: IdempotencyKey,
+}
+
+impl Validate for RegisterProject {
+    fn validate(&self) -> Result<(), Error> {
+        text("name", &self.name, 1, MAX_PROJECT_NAME)?;
+        text("repo_path", &self.repo_path, 1, MAX_PATH)?;
+        opt_text(
+            "default_branch",
+            self.default_branch.as_ref(),
+            1,
+            MAX_BRANCH,
+        )
+    }
+}
+
+/// Answer to project mutations (0x0204).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectUpdated {
+    /// The project after the change.
+    pub project: ProjectInfo,
+    /// Replay marker.
+    pub replayed: Replayed,
+}
+
+impl Validate for ProjectUpdated {
+    fn validate(&self) -> Result<(), Error> {
+        self.project.validate()
+    }
+}
+
+/// Updates a project; `None` fields are unchanged (0x0205).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateProject {
+    /// The project.
+    pub project_id: ProjectId,
+    /// Revision precondition.
+    pub expected_revision: u32,
+    /// New name.
+    pub name: Option<String>,
+    /// New default branch.
+    pub default_branch: Option<String>,
+    /// Idempotency key.
+    pub idempotency_key: IdempotencyKey,
+}
+
+impl Validate for UpdateProject {
+    fn validate(&self) -> Result<(), Error> {
+        opt_text("name", self.name.as_ref(), 1, MAX_PROJECT_NAME)?;
+        opt_text(
+            "default_branch",
+            self.default_branch.as_ref(),
+            1,
+            MAX_BRANCH,
+        )
+    }
+}
+
+/// Archives a project whose sessions are all archived (0x0207).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveProject {
+    /// The project.
+    pub project_id: ProjectId,
+    /// Idempotency key.
+    pub idempotency_key: IdempotencyKey,
+}
+
+/// Initial session policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionPolicySpec {
+    /// Mode.
+    pub mode: Mode,
+    /// Default model profile.
+    pub default_profile: Option<ProfileId>,
+}
+
+/// Creates a session (0x0209).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateSession {
+    /// The project.
+    pub project_id: ProjectId,
+    /// Title, at most 200 bytes; `None` = auto-title after the first turn.
+    pub title: Option<String>,
+    /// Initial policy; `None` = master default.
+    pub policy: Option<SessionPolicySpec>,
+    /// Idempotency key.
+    pub idempotency_key: IdempotencyKey,
+}
+
+impl Validate for CreateSession {
+    fn validate(&self) -> Result<(), Error> {
+        opt_text("title", self.title.as_ref(), 1, MAX_TITLE)
+    }
+}
+
+no_bounds!(ListProjects, ArchiveProject, SessionPolicySpec);
+
+wire_body! {
+    ListProjects => LIST_PROJECTS,
+    ProjectList => PROJECT_LIST,
+    RegisterProject => REGISTER_PROJECT,
+    ProjectUpdated => PROJECT_UPDATED,
+    UpdateProject => UPDATE_PROJECT,
+    ArchiveProject => ARCHIVE_PROJECT,
+    CreateSession => CREATE_SESSION,
+}

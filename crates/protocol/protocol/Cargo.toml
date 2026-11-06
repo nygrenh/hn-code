@@ -10,10 +10,12 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-base = { workspace = true }
-id-base = { workspace = true }
-time-base = { workspace = true }
 error-base = { workspace = true }
-integrity-base = { workspace = true }
+id-base = { workspace = true }
 serde = { workspace = true }
-json-base = { workspace = true }
+serde-base = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+postcard = { workspace = true }
+serde_json = { workspace = true }

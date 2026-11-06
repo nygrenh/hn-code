@@ -1,0 +1,169 @@
+//! Named open-code registries (append-only; S3-2 §3, S3-3 code table).
+use crate::prelude::*;
+
+open_code!(
+    /// Session policy mode (D5.3).
+    Mode { ASK = 1 => "ask", PLAN = 2 => "plan", AGENT = 3 => "agent" }
+);
+open_code!(
+    /// Core-derived session status (D3.3).
+    SessionStatus {
+        IDLE = 1 => "idle",
+        QUEUED = 2 => "queued",
+        RUNNING = 3 => "running",
+        AWAITING_APPROVAL = 4 => "awaiting_approval",
+        ERROR = 5 => "error",
+    }
+);
+open_code!(
+    /// Work-item state.
+    ItemState {
+        QUEUED = 1 => "queued",
+        RUNNING = 2 => "running",
+        STOPPING = 3 => "stopping",
+        SUCCEEDED = 4 => "succeeded",
+        FAILED = 5 => "failed",
+        STOPPED = 6 => "stopped",
+        INTERRUPTED = 7 => "interrupted",
+        CANCELLED = 8 => "cancelled",
+        DELIVERED = 9 => "delivered",
+    }
+);
+open_code!(
+    /// Durable failure class (S3-2 §7.2).
+    FailureClass {
+        PROVIDER_AUTH = 1 => "provider_auth",
+        PROVIDER_RATE_LIMITED = 2 => "provider_rate_limited",
+        PROVIDER_UNAVAILABLE = 3 => "provider_unavailable",
+        PROVIDER_TIMEOUT = 4 => "provider_timeout",
+        PROVIDER_INVALID_RESPONSE = 5 => "provider_invalid_response",
+        PROVIDER_INVALID_REQUEST = 6 => "provider_invalid_request",
+        CONTEXT_TOO_LARGE = 7 => "context_too_large",
+        NO_PROFILE = 8 => "no_profile",
+        ROUND_LIMIT = 9 => "round_limit",
+        TURN_BUDGET_EXCEEDED = 10 => "turn_budget_exceeded",
+        WORKSPACE_ERROR = 11 => "workspace_error",
+        WORKSPACE_BUSY = 12 => "workspace_busy",
+        RESOURCE_BUSY = 13 => "resource_busy",
+        INTERNAL = 14 => "internal",
+    }
+);
+open_code!(
+    /// Whether effects may have happened before an interruption.
+    Effects { NONE = 1 => "none", POSSIBLE = 2 => "possible" }
+);
+open_code!(
+    /// A tool effect class (S3-3 `Effect`).
+    ToolEffect {
+        READ_WORKSPACE = 1 => "read_workspace",
+        WRITE_WORKSPACE = 2 => "write_workspace",
+        RUN_PROCESS = 3 => "run_process",
+        NETWORK = 4 => "network",
+        EXTERNAL = 5 => "external",
+    }
+);
+open_code!(
+    /// Device kind given at pairing.
+    DeviceKind { CLI = 1 => "cli", GUI = 2 => "gui", MOBILE = 3 => "mobile", OTHER = 4 => "other" }
+);
+open_code!(
+    /// Why a peer said goodbye.
+    GoodbyeReason {
+        SHUTDOWN = 1 => "shutdown",
+        REVOKED = 2 => "revoked",
+        IDLE = 3 => "idle",
+        PROTOCOL_ERROR = 4 => "protocol_error",
+        CLIENT_CLOSING = 5 => "client_closing",
+        REPLACED_BY_UPGRADE = 6 => "replaced_by_upgrade",
+    }
+);
+open_code!(
+    /// How a session got its title.
+    TitleSource { AUTO = 1 => "auto", USER = 2 => "user", NONE = 3 => "none" }
+);
+open_code!(
+    /// Provider reasoning effort.
+    ReasoningLevel { LOW = 1 => "low", MEDIUM = 2 => "medium", HIGH = 3 => "high" }
+);
+open_code!(
+    /// Queue lane kind.
+    LaneKind {
+        CONTROL = 1 => "control",
+        TURN = 2 => "turn",
+        WORKSPACE = 3 => "workspace",
+        BACKGROUND = 4 => "background",
+        SUBAGENT = 5 => "subagent",
+    }
+);
+open_code!(
+    /// Work-item kind. Code 4 is reserved and never emitted (S4 R-05).
+    ItemKind {
+        TURN = 1 => "turn",
+        REGENERATE = 2 => "regenerate",
+        EDIT_AND_RESEND = 3 => "edit_and_resend",
+        SET_POLICY = 5 => "set_policy",
+        SET_ACTIVE_BRANCH = 6 => "set_active_branch",
+        EXECUTE = 7 => "execute",
+        COMMIT = 8 => "commit",
+        APPLY = 9 => "apply",
+        GENERATE_TITLE = 10 => "generate_title",
+        STOP = 11 => "stop",
+        SET_TITLE = 12 => "set_title",
+    }
+);
+open_code!(
+    /// State of one execution attempt.
+    AttemptState { STARTED = 1 => "started", FINISHED = 2 => "finished" }
+);
+open_code!(
+    /// Outcome of an approval response.
+    ApprovalOutcome { APPROVED = 1 => "approved", DENIED = 2 => "denied" }
+);
+open_code!(
+    /// State of an approval in a listing.
+    ApprovalState {
+        PENDING = 1 => "pending",
+        APPROVED = 2 => "approved",
+        DENIED = 3 => "denied",
+        TIMED_OUT = 4 => "timed_out",
+        CANCELLED_BY_STOP = 5 => "cancelled_by_stop",
+        INTERRUPTED = 6 => "interrupted",
+    }
+);
+open_code!(
+    /// Why a subscription was reset.
+    ResetReason {
+        LAGGED = 1 => "lagged",
+        SOURCE_RESTARTED = 2 => "source_restarted",
+        RESYNC_REQUIRED = 3 => "resync_required",
+    }
+);
+open_code!(
+    /// Why a subscription ended.
+    EndReason {
+        REPLAY_COMPLETE = 1 => "replay_complete",
+        TARGET_GONE = 2 => "target_gone",
+        REVOKED = 3 => "revoked",
+        SHUTDOWN = 4 => "shutdown",
+    }
+);
+open_code!(
+    /// Content block kind.
+    BlockKind { TEXT = 1 => "text", THINKING = 2 => "thinking" }
+);
+open_code!(
+    /// Process output stream.
+    OutputStream { STDOUT = 1 => "stdout", STDERR = 2 => "stderr" }
+);
+open_code!(
+    /// What a running turn is doing.
+    TurnPhase {
+        WAITING_FOR_MODEL = 1 => "waiting_for_model",
+        STREAMING = 2 => "streaming",
+        RUNNING_TOOL = 3 => "running_tool",
+        AWAITING_APPROVAL = 4 => "awaiting_approval",
+        WAITING_FOR_WORKSPACE = 5 => "waiting_for_workspace",
+        WAITING_FOR_RESOURCE = 6 => "waiting_for_resource",
+        STOPPING = 7 => "stopping",
+    }
+);
