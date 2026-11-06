@@ -1,3 +1,4 @@
 pub use crate::{
-    ClientTransport, ConfigError, ConfigErrorKind, Error, ErrorKind, RawMessage, TransportConfig,
+    ClientReader, ClientTransport, ClientWriter, CloseCause, ConfigError, ConfigErrorKind, Error,
+    ErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig,
 };

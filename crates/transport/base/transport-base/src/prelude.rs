@@ -1,1 +1,4 @@
-pub use crate::{ConfigError, ConfigErrorKind, MAX_MESSAGE_SIZE, RawMessage, TransportConfig};
+pub use crate::{
+    CloseCause, ConfigError, ConfigErrorKind, ConnectionState, MAX_MESSAGE_SIZE, RawMessage,
+    TerminalGuard, TransportConfig,
+};
