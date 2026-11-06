@@ -11,10 +11,18 @@ path = "src/lib.rs"
 
 [dependencies]
 base = { workspace = true }
-tokio = { workspace = true }
+error-base = { workspace = true }
+# TaskOwner, BlockingPool and their deadlines need rt, sync and time.
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+# CancellationToken only; no tokio-util feature is enabled.
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [features]
 default = []
+# These gate only the upstream facade in `tau_runtime_base::tokio`.
 rt = ["tokio/rt"]
 rt-multi-thread = ["rt", "tokio/rt-multi-thread"]
 macros = ["tokio/macros"]

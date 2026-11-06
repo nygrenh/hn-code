@@ -2819,7 +2819,9 @@ name = "tau-runtime-base"
 version = "0.1.0"
 dependencies = [
  "tau-base",
+ "tau-error-base",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
