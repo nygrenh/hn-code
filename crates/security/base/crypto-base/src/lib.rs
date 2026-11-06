@@ -6,7 +6,7 @@
 /// module is an internal compatibility facade for the reviewed Noise pattern;
 /// higher-level callers should use `secure-channel` instead.
 pub mod snow {
-    pub use ::snow::{Builder, HandshakeState, TransportState};
+    pub use ::snow::{Builder, Error, HandshakeState, StatelessTransportState};
 
     pub mod params {
         pub use ::snow::params::NoiseParams;
