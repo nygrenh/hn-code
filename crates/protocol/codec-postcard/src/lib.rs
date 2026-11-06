@@ -1,39 +1,35 @@
-//! Postcard codec status for Tau protocol.
+//! The postcard body codec of Tau protocol v10 (S3-2 §1.4, §6).
 //!
-//! Postcard is intentionally unsupported. Tau protocol version 9 is
-//! JSON-defined, and this crate remains a reserved compatibility scaffold
-//! until a codec-neutral wire representation and postcard compatibility
-//! policy are designed. It defines no codec type, consumes no input, and emits
-//! no bytes. Do not use this crate to encode or decode protocol messages.
-
+//! [`PostcardCodec`] implements [`protocol::Codec`] for every kind after
+//! `Welcome`. Bootstrap kinds (`Hello`, `Welcome`, `Reject`) are always JSON:
+//! this codec refuses to encode them and reports them as `unexpected_kind`.
+//!
+//! # Strictness
+//!
+//! Bodies are decoded strictly: a body must be the canonical postcard encoding
+//! of its decoded value (re-encoding yields the same bytes, as
+//! `tau_serde_base::decode_strict` checks for event records). Non-minimal
+//! varints, unsorted map keys and other non-canonical forms are
+//! `invalid_frame{body_decode}`; bytes after the value are
+//! `invalid_frame{trailing_bytes}`. One value has exactly one encoding, so the
+//! codec differential test and any future relay or hashing use of a body are
+//! not malleable. Unknown kinds are never decoded and keep their raw bytes.
+//!
+//! Postcard itself is private; only this crate's frame API is public.
 #![forbid(unsafe_code)]
 
-error_base::define_error!(Error, ErrorKind, codec_postcard_err { Unsupported });
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    codec_postcard_err {
+        BootstrapKind { kind: protocol::Kind }
+    }
+);
 
-/// Returns the explicit status error for the reserved Postcard codec.
-///
-/// The status is independent of protocol version. This function consumes no
-/// input, emits no bytes, and has no side effects.
-pub fn unsupported() -> Error {
-    codec_postcard_err!(Unsupported, "postcard protocol encoding is unsupported")
-}
+pub use codec::{MAX_BLOB_CHUNK, PostcardCodec};
+
+mod codec;
 
 pub mod prelude;
 
 pub mod re_exports;
-
-#[cfg(test)]
-mod tests {
-    use crate::prelude::*;
-
-    #[test]
-    fn reserved_codec_reports_unsupported() {
-        let error = unsupported();
-
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert_eq!(
-            error.to_string(),
-            "postcard protocol encoding is unsupported"
-        );
-    }
-}
