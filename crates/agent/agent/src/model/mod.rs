@@ -96,7 +96,7 @@ impl ChatTurn {
 /// A validated request sent to a model provider.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ChatRequest {
-    request_id: RequestId,
+    request_id: TurnId,
     history: Vec<ChatTurn>,
     content: String,
     workspace_context: Option<String>,
@@ -124,7 +124,7 @@ impl ChatRequest {
     ///
     /// This constructor does not panic for any UTF-8 string input.
     pub fn try_new(
-        request_id: RequestId,
+        request_id: TurnId,
         history: Vec<ChatTurn>,
         content: impl Into<String>,
     ) -> Result<Self, Error> {
@@ -167,7 +167,7 @@ impl ChatRequest {
     ///
     /// This constructor does not panic for any UTF-8 string input.
     pub fn try_new_bounded(
-        request_id: RequestId,
+        request_id: TurnId,
         history: Vec<ChatTurn>,
         content: impl Into<String>,
         budget: ContextBudget,
@@ -193,7 +193,7 @@ impl ChatRequest {
     }
 
     /// Returns the local correlation id.
-    pub const fn request_id(&self) -> RequestId {
+    pub const fn request_id(&self) -> TurnId {
         self.request_id
     }
 

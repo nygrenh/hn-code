@@ -387,7 +387,7 @@ mod tests {
             output,
             CapturedOutput::new(Vec::new(), CaptureStatus::Complete),
             Timestamp::UNIX_EPOCH,
-            Timestamp::from_unix_timestamp(1).expect("timestamp"),
+            Timestamp::from_unix_millis(1_000).expect("timestamp"),
         )
         .expect("ordered result");
         assert_eq!(result.stdout(), b"out");

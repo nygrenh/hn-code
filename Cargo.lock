@@ -2524,7 +2524,7 @@ dependencies = [
  "tau-base",
  "tau-crypto-base",
  "tau-error-base",
- "tau-integrity-base",
+ "tau-id-base",
 ]
 
 [[package]]

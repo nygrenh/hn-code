@@ -48,7 +48,7 @@ async fn successful_completion_sends_private_auth_and_extracts_one_choice() {
     let provider = OpenAiProvider::new(config).unwrap();
     let response = expect_message(
         provider
-            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
             .await
             .unwrap(),
     );
@@ -64,7 +64,7 @@ async fn unset_model_parameters_are_omitted_from_the_request_body() {
     let (server, captured) = mock_json(200, r#"{"choices":[{"message":{"content":"ok"}}]}"#).await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let _response = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
     let request = last_request(&captured);
@@ -93,7 +93,7 @@ async fn set_model_parameters_are_sent_and_usage_is_parsed() {
     let provider = OpenAiProvider::new(config).unwrap();
     let response = expect_message(
         provider
-            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
             .await
             .unwrap(),
     );
@@ -112,7 +112,7 @@ async fn missing_usage_is_tolerated() {
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let response = expect_message(
         provider
-            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
             .await
             .unwrap(),
     );
@@ -133,7 +133,7 @@ async fn system_prompt_is_sent_first_when_configured() {
     .unwrap();
     let provider = OpenAiProvider::new(config).unwrap();
     let _response = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
     let request = last_request(&captured);
@@ -153,7 +153,7 @@ async fn history_turns_are_sent_in_order_with_mapped_roles() {
         agent::ChatTurn::try_new(ChatRole::Assistant, "Paris.").unwrap(),
     ];
     let _response = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), history, "and Germany?").unwrap())
+        .complete(ChatRequest::try_new(TurnId::random().unwrap(), history, "and Germany?").unwrap())
         .await
         .unwrap();
     let request = last_request(&captured);
@@ -183,7 +183,7 @@ async fn tools_are_sent_and_tool_calls_are_parsed_from_the_response() {
     .unwrap();
     let outcome = provider
         .complete(
-            ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "list files")
+            ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "list files")
                 .unwrap()
                 .with_tools(vec![tool])
                 .unwrap(),
@@ -213,7 +213,7 @@ async fn tool_activity_is_sent_as_assistant_and_tool_messages() {
     let call = agent::ToolCall::try_new("call-1", "run_command", r#"{"command":"ls"}"#).unwrap();
     let result = agent::ToolResult::try_new("call-1", "file.txt").unwrap();
     let activity = agent::ToolActivity::try_new(vec![call], vec![result]).unwrap();
-    let request_value = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "list files")
+    let request_value = ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "list files")
         .unwrap()
         .with_tool_activity(activity)
         .unwrap();
@@ -231,7 +231,7 @@ async fn invalid_tool_parameters_schema_is_rejected_before_the_request_is_sent()
     let tool = ToolDefinition::try_new("run_command", "runs a shell command", "not json").unwrap();
     let error = provider
         .complete(
-            ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello")
+            ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello")
                 .unwrap()
                 .with_tools(vec![tool])
                 .unwrap(),
@@ -252,7 +252,7 @@ async fn status_errors_are_safe_and_semantic() {
         let (server, captured) = mock_json(status, r#"{"error":"sk-secret"}"#).await;
         let provider = provider_for(server.base_url(), Duration::from_secs(2));
         let error = provider
-            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), kind);
@@ -274,7 +274,7 @@ async fn retryable_failure_recovers_on_a_later_attempt() {
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let response = expect_message(
         provider
-            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
             .await
             .unwrap(),
     );
@@ -294,7 +294,7 @@ async fn rate_limited_failure_recovers_on_a_later_attempt() {
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let response = expect_message(
         provider
-            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
             .await
             .unwrap(),
     );
@@ -307,7 +307,7 @@ async fn non_retryable_failure_does_not_reconnect() {
     let (server, captured) = mock_json(401, "{}").await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let error = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap_err();
     assert_eq!(error.kind(), agent::ErrorKind::Authentication);
@@ -325,7 +325,7 @@ async fn malformed_and_ambiguous_responses_are_rejected() {
         let (server, _captured) = mock_json(200, body).await;
         let provider = provider_for(server.base_url(), Duration::from_secs(2));
         let error = provider
-            .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+            .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), agent::ErrorKind::InvalidResponse);
@@ -337,7 +337,7 @@ async fn provider_translation_preserves_source_chain_and_safe_message() {
     let (server, _captured) = mock_json(200, "not json").await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let error = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap_err();
 
@@ -355,7 +355,7 @@ async fn oversized_response_body_is_rejected_before_decode() {
     let (server, _captured) = mock_json(200, &body).await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let error = provider
-        .complete(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .complete(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap_err();
     assert_eq!(error.kind(), agent::ErrorKind::RequestFailed);
@@ -392,7 +392,7 @@ async fn timeout_and_cancellation_do_not_leave_provider_work() {
     let result = timeout(
         retry_budget,
         provider.complete(
-            ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap(),
+            ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap(),
         ),
     )
     .await
@@ -415,7 +415,7 @@ async fn stream_ordered_multi_delta_concatenation_is_correct() {
     let (server, _captured) = mock_sse(&body).await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
-        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .stream(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
     let mut collected = String::new();
@@ -437,7 +437,7 @@ async fn stream_final_delta_carries_usage_when_reported() {
     let (server, _captured) = mock_sse(&body).await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
-        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .stream(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
     let first = stream.next().await.unwrap().unwrap();
@@ -465,7 +465,7 @@ async fn stream_clean_done_termination_yields_no_trailing_error() {
     let (server, _captured) = mock_sse(&body).await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let stream = provider
-        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .stream(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
     let mut items: Vec<_> = stream.collect().await;
@@ -483,7 +483,7 @@ async fn stream_malformed_fragment_mid_stream_is_terminal_with_no_reconnect() {
     let (server, captured) = mock_sse(&body).await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
-        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .stream(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
     let first = stream.next().await.unwrap().unwrap();
@@ -512,7 +512,7 @@ async fn stream_connection_failure_before_first_delta_retries() {
     .await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
-        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .stream(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
     let first = stream.next().await.unwrap().unwrap();
@@ -534,7 +534,7 @@ async fn stream_cumulative_size_bound_is_enforced_across_many_deltas() {
     let (server, _captured) = mock_sse(&body).await;
     let provider = provider_for(server.base_url(), Duration::from_secs(2));
     let mut stream = provider
-        .stream(ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap())
+        .stream(ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap())
         .await
         .unwrap();
     let mut saw_error = false;

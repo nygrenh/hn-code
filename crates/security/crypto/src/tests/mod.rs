@@ -1,6 +1,6 @@
 use crate::prelude::*;
 
-use crate::{DEVICE_ID_TAG, MASTER_ID_TAG, generate_noise_keypair, keys::derive_public_key};
+use crate::{generate_noise_keypair, keys::derive_public_key};
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -89,14 +89,6 @@ fn public_key_try_from_rejects_wrong_length() {
     );
     let key = StaticPublicKey::try_from([7_u8; 32].as_slice()).unwrap();
     assert_eq!(key.as_ref(), [7_u8; 32].as_slice());
-}
-
-#[test]
-fn fingerprint_tags_match_specification() {
-    assert_eq!(MASTER_ID_TAG, b"tau:master-id:v1");
-    assert_eq!(DEVICE_ID_TAG, b"tau:device-id:v1");
-    assert_eq!(FingerprintDomain::MasterId.tag(), MASTER_ID_TAG);
-    assert_eq!(FingerprintDomain::DeviceId.tag(), DEVICE_ID_TAG);
 }
 
 #[test]

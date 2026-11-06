@@ -34,14 +34,14 @@ fn start(kind: SecretKind, payload_len: usize) -> RecordBytes {
 pub(crate) fn encode_identity(identity: &NoiseKeyPair) -> RecordBytes {
     let mut bytes = start(SecretKind::MasterIdentity, 2 * KEY_LEN);
     bytes.extend_from_slice(identity.private_key());
-    bytes.extend_from_slice(identity.public_key());
+    bytes.extend_from_slice(identity.public_key().as_bytes());
     bytes
 }
 
 pub(crate) fn encode_credential(credential: &DeviceCredential) -> RecordBytes {
     let mut bytes = start(SecretKind::DeviceCredential, 3 * KEY_LEN);
     bytes.extend_from_slice(credential.device_keypair().private_key());
-    bytes.extend_from_slice(credential.device_keypair().public_key());
+    bytes.extend_from_slice(credential.device_keypair().public_key().as_bytes());
     bytes.extend_from_slice(credential.master_static_key());
     bytes
 }

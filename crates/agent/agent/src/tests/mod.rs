@@ -14,7 +14,7 @@ mod tool_properties;
 
 #[test]
 fn constructors_validate_empty_whitespace_and_utf8_byte_limits() {
-    let request_id = RequestId::new().unwrap();
+    let request_id = TurnId::random().unwrap();
 
     let empty_request = ChatRequest::try_new(request_id, Vec::new(), "").unwrap_err();
     assert_eq!(empty_request.kind(), ErrorKind::InvalidRequest);
@@ -46,7 +46,7 @@ fn constructors_validate_empty_whitespace_and_utf8_byte_limits() {
 
 #[test]
 fn getters_and_consuming_content_accessors_preserve_ownership() {
-    let request_id = RequestId::new().unwrap();
+    let request_id = TurnId::random().unwrap();
     let request_content = String::from("request text");
     let history_turn = ChatTurn::try_new(ChatRole::User, "earlier turn").unwrap();
     let request =
@@ -67,7 +67,7 @@ fn getters_and_consuming_content_accessors_preserve_ownership() {
 
 #[test]
 fn debug_redacts_content_and_reports_structural_metadata() {
-    let request_id = RequestId::new().unwrap();
+    let request_id = TurnId::random().unwrap();
     let request_secret = "request secret";
     let history_secret = "history secret";
     let history_turn = ChatTurn::try_new(ChatRole::Assistant, history_secret).unwrap();
@@ -91,7 +91,7 @@ fn debug_redacts_content_and_reports_structural_metadata() {
 
 #[test]
 fn history_is_bounded_by_turn_count_and_total_bytes() {
-    let request_id = RequestId::new().unwrap();
+    let request_id = TurnId::random().unwrap();
 
     let too_many_turns: Vec<ChatTurn> = (0..41)
         .map(|_| ChatTurn::try_new(ChatRole::User, "turn").unwrap())
@@ -133,7 +133,7 @@ fn model_port_types_and_trait_objects_are_send_sync() {
     assert_send_sync::<Arc<dyn ApprovalPolicy>>();
 
     let provider = SuccessfulProvider;
-    let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
+    let request = ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap();
     let provider_object: &dyn ModelProvider = &provider;
     let outcome = poll_once(provider_object.complete(request)).unwrap();
     let ChatOutcome::Message(response) = outcome else {
@@ -142,7 +142,7 @@ fn model_port_types_and_trait_objects_are_send_sync() {
     assert_eq!(response.content(), "completed");
 
     let provider: Arc<dyn ModelProvider> = Arc::new(SuccessfulProvider);
-    let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
+    let request = ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap();
     let outcome = poll_once(provider.complete(request)).unwrap();
     let ChatOutcome::Message(response) = outcome else {
         panic!("expected a message outcome");
@@ -153,7 +153,7 @@ fn model_port_types_and_trait_objects_are_send_sync() {
 #[test]
 fn fake_provider_returns_success_and_source_bearing_semantic_failure() {
     let success = SuccessfulProvider;
-    let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
+    let request = ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap();
     let outcome = poll_once(success.complete(request)).unwrap();
     let ChatOutcome::Message(response) = outcome else {
         panic!("expected a message outcome");
@@ -161,7 +161,7 @@ fn fake_provider_returns_success_and_source_bearing_semantic_failure() {
     assert_eq!(response.into_content(), "completed");
 
     let failure = FailingProvider;
-    let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
+    let request = ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap();
     let error = poll_once(failure.complete(request)).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::RequestFailed);
     assert_eq!(error.to_string(), "provider request failed");
@@ -232,7 +232,7 @@ fn tool_types_validate_bounds_and_pair_calls_with_results() {
 
 #[test]
 fn chat_request_bounds_tools_and_tool_activity() {
-    let request_id = RequestId::new().unwrap();
+    let request_id = TurnId::random().unwrap();
     let tool = ToolDefinition::try_new("run_command", "runs a shell command", "{}").unwrap();
     let request = ChatRequest::try_new(request_id, Vec::new(), "hello")
         .unwrap()
@@ -267,7 +267,7 @@ fn auto_approve_approves_every_call() {
 #[test]
 fn default_stream_is_unavailable_and_performs_no_io() {
     let provider = SuccessfulProvider;
-    let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "hello").unwrap();
+    let request = ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "hello").unwrap();
     let provider_object: &dyn ModelProvider = &provider;
     let result = poll_once(provider_object.stream(request));
     let Err(error) = result else {

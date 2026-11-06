@@ -20,7 +20,7 @@ fn test_config() -> OpenAiConfig {
 #[test]
 fn workspace_context_is_separate_from_the_current_user_message() {
     let config = test_config();
-    let request = ChatRequest::try_new(RequestId::new().unwrap(), Vec::new(), "test my edits")
+    let request = ChatRequest::try_new(TurnId::random().unwrap(), Vec::new(), "test my edits")
         .unwrap()
         .with_workspace_context("session branch tau/session/example; changed src/main.rs")
         .unwrap();
@@ -66,7 +66,7 @@ fn weather_tool() -> ToolDefinition {
 #[test]
 fn request_body_with_history_and_tool_activity_has_a_stable_wire_shape() {
     let config = test_config();
-    let request_id = RequestId::new().unwrap();
+    let request_id = TurnId::random().unwrap();
     let history = vec![
         agent::ChatTurn::try_new(ChatRole::User, "what is the weather in Oslo?").unwrap(),
         agent::ChatTurn::try_new(ChatRole::Assistant, "let me check that for you").unwrap(),
@@ -95,7 +95,7 @@ fn request_body_with_history_and_tool_activity_has_a_stable_wire_shape() {
 #[test]
 fn streaming_request_body_sets_stream_options() {
     let config = test_config();
-    let request_id = RequestId::new().unwrap();
+    let request_id = TurnId::random().unwrap();
     let request = ChatRequest::try_new(request_id, Vec::new(), "stream this, please").unwrap();
 
     let messages = build_messages(&config, &request);
