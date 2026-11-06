@@ -1,18 +1,45 @@
-//! A validated append-only event log.
+//! Hash-chain verification over opaque event records (S3-3 §4.1, §10).
 //!
-//! [`EventLog`] owns sequence, lifecycle, and hash-chain invariants. Raw
-//! protocol or persistence records must cross an explicit conversion such as
-//! [`LogEvent::from_storage`] before they can be used as domain events. The
-//! replica crate owns the separate wire conversion because it also owns the
-//! protocol dependency.
+//! A session's events form one linear chain: record `n + 1` carries
+//! `seq = n + 1`, the same `session_id` and `prev_hash` = the hash of record
+//! `n`; record 1 is `SessionCreated` with no `prev_hash`. Each hash is
+//! [`EventHash::of_record`] over the exact stored bytes, which
+//! [`EncodedRecord`] computes. Bodies stay opaque here: `tau-session` and the
+//! client projection validate body semantics.
+//!
+//! [`verify_genesis`] and [`verify_next`] check one record against the chain
+//! head and return the new head; [`Verifier`] streams a whole chain;
+//! [`verify_claimed`] checks the redundant `seq`/`hash` copies a store or the
+//! wire carries. [`ProjectionGate`] applies the unknown-kind rules of S3-3
+//! §4.5 for readers that project.
 //!
 //! ```
-//! use tau_event_log::{EventId, EventLog, EventPayload, SessionId, Timestamp};
+//! use tau_event_log::{UnknownKinds, Verifier};
+//! use event_records::{
+//!     Actor, ChainLink, EncodedRecord, EventRecord, ExtList, Mode, RecordMeta, SessionCreated,
+//!     re_exports::{EventId, MasterId, ProjectId, SessionId, Timestamp},
+//! };
 //!
-//! # fn main() -> Result<(), tau_event_log::Error> {
-//! let mut log = EventLog::new(SessionId::new().unwrap());
-//! log.append(EventId::new().unwrap(), Timestamp::UNIX_EPOCH, EventPayload::SessionStarted)?;
-//! assert_eq!(log.events().len(), 1);
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let session = SessionId::from_bytes([1; 16]);
+//! let body = SessionCreated {
+//!     master_id: MasterId::from_bytes([2; 32]),
+//!     project_id: ProjectId::from_bytes([3; 16]),
+//!     mode: Mode::Ask,
+//!     default_profile_id: None,
+//!     ext: ExtList::empty(),
+//! };
+//! let meta = RecordMeta {
+//!     event_id: EventId::from_bytes([4; 16]),
+//!     occurred_at: Timestamp::UNIX_EPOCH,
+//!     actor: Actor::Master,
+//! };
+//! let record = EventRecord::new(ChainLink::genesis(session), meta, &body.into())?;
+//! let genesis = EncodedRecord::encode(record)?;
+//!
+//! let mut verifier = Verifier::new(session, UnknownKinds::Reject);
+//! let head = verifier.push(&genesis)?;
+//! assert_eq!(head.hash(), genesis.hash());
 //! # Ok(())
 //! # }
 //! ```
@@ -22,38 +49,26 @@ error_base::define_error!(
     Error,
     ErrorKind,
     event_log_err {
-        InvalidEvent,
-        InvalidLifecycle,
-        SequenceBreak,
-        HashBreak,
-        InvalidPayload,
+        InvalidRecord,
+        SessionMismatch { seq: u64 },
+        SequenceBreak { expected: u64, actual: u64 },
+        PrevHashMismatch { seq: u64 },
+        HashMismatch { seq: u64 },
+        InvalidGenesis,
+        MisplacedGenesis { seq: u64 },
+        UnknownKind { seq: u64, kind: u16 },
         SequenceOverflow
     }
 );
 
-pub use approval::{ToolApprovalDecision, ToolApprovalOutcome};
-pub use event::{
-    AssistantResponse, EventHash, EventPayload, ExecutionOutcome, ExecutionResult, LogEvent,
-};
-pub use id_base::{EventId, RequestId, SessionId};
-pub use log::EventLog;
-pub use time_base::Timestamp;
+pub use event_records::{EncodedRecord, EventHash, EventSeq};
+pub use gate::{Admission, ProjectionGate};
+pub use head::ChainHead;
+pub use verify::{UnknownKinds, Verifier, verify_claimed, verify_genesis, verify_next};
 
-/// Maximum UTF-8 byte length of a persisted event kind.
-pub const MAX_EVENT_KIND_BYTES: usize = 64;
-
-/// Maximum UTF-8 byte length of a persisted event body.
-pub const MAX_EVENT_BODY_BYTES: usize = 1_048_576;
-
-/// Maximum UTF-8 byte length of durable assistant response content.
-pub const MAX_ASSISTANT_RESPONSE_CONTENT_BYTES: usize = 256 * 1024;
-
-mod approval;
-mod event;
-mod log;
+mod gate;
+mod head;
+mod verify;
 
 pub mod prelude;
 pub mod re_exports;
-
-#[cfg(test)]
-mod tests;

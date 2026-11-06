@@ -2560,10 +2560,20 @@ version = "0.1.0"
 name = "tau-event-log"
 version = "0.1.0"
 dependencies = [
- "tau-base",
+ "tau-error-base",
+ "tau-event-records",
+ "tau-id-base",
+]
+
+[[package]]
+name = "tau-event-records"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "tau-error-base",
  "tau-id-base",
  "tau-integrity-base",
+ "tau-serde-base",
  "tau-time-base",
 ]
 

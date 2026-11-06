@@ -1,4 +1,4 @@
 pub use crate::{
-    AssistantResponse, Error, ErrorKind, EventHash, EventLog, EventPayload, ExecutionOutcome,
-    ExecutionResult, LogEvent,
+    Admission, ChainHead, EncodedRecord, Error, ErrorKind, EventHash, EventSeq, ProjectionGate,
+    UnknownKinds, Verifier,
 };

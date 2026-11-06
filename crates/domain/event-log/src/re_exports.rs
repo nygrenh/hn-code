@@ -1,5 +1,4 @@
-//! Explicit boundary exports for raw identifiers and timestamps used by
-//! storage/protocol adapters. Domain code should prefer the root types.
+//! Boundary types that appear in chain signatures.
 
-pub use id_base::{EventId, SessionId};
-pub use time_base::Timestamp;
+pub use event_records::{EventKind, EventRecord};
+pub use id_base::SessionId;

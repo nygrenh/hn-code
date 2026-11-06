@@ -10,8 +10,9 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-base = { workspace = true }
-id-base = { workspace = true }
-time-base = { workspace = true }
 error-base = { workspace = true }
-integrity-base = { workspace = true }
+event-records = { workspace = true }
+id-base = { workspace = true }
+
+[dev-dependencies]
+event-records = { workspace = true, features = ["test-kinds"] }
