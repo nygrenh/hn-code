@@ -1,1 +1,1 @@
-// This module intentionally exports no upstream JSON implementation types.
+//! This crate intentionally re-exports no upstream JSON implementation types.

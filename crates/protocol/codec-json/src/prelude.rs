@@ -1,1 +1,2 @@
-pub use crate::{DEFAULT_MAX_FRAME_SIZE, Error, ErrorKind, JsonCodec};
+//! Items most callers of the JSON codec need.
+pub use crate::{Error, ErrorKind, JsonCodec, ServerBootstrap};
