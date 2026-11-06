@@ -152,6 +152,9 @@ package = "tau-process-base"
 [workspace.dependencies.domain]
 path = "crates/domain/domain"
 package = "tau-domain"
+[workspace.dependencies.event-records]
+path = "crates/protocol/event-records"
+package = "tau-event-records"
 [workspace.dependencies.event-log]
 path = "crates/domain/event-log"
 package = "tau-event-log"

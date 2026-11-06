@@ -1,0 +1,22 @@
+[package]
+name = "tau-event-records"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# Allows encoding records of the reserved test kind range (S3-3 §4.5); tests only.
+test-kinds = []
+
+[dependencies]
+error-base = { workspace = true }
+id-base = { workspace = true }
+integrity-base = { workspace = true }
+serde = { workspace = true }
+serde-base = { workspace = true }
+time-base = { workspace = true }

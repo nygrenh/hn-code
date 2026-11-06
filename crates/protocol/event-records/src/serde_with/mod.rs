@@ -1,0 +1,49 @@
+//! Serde `with` helpers for foreign value types without a Serde impl.
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module uses no prelude item"
+)]
+use crate::prelude::*;
+
+/// `BlobDigest` as 32 raw bytes (rule E5).
+pub(crate) mod blob_digest {
+    use integrity_base::{BlobDigest, DIGEST_LEN};
+    use serde::{Deserializer, Serializer};
+
+    pub(crate) fn serialize<S>(digest: &BlobDigest, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serde_base::fixed_bytes::serialize(digest.as_bytes(), serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<BlobDigest, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        serde_base::fixed_bytes::deserialize::<D, DIGEST_LEN>(deserializer).map(BlobDigest::from)
+    }
+}
+
+/// `Option<Timestamp>` as `Option<i64>` Unix milliseconds (zigzag varint).
+pub(crate) mod option_timestamp {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+    use time_base::Timestamp;
+
+    pub(crate) fn serialize<S>(value: &Option<Timestamp>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        value.map(Timestamp::unix_millis).serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Option<Timestamp>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Option::<i64>::deserialize(deserializer)?
+            .map(Timestamp::from_unix_millis)
+            .transpose()
+            .map_err(de::Error::custom)
+    }
+}

@@ -1,0 +1,122 @@
+//! Turn and transcript kinds (0x0100-0x01FF).
+use crate::prelude::*;
+
+use id_base::{BlockId, ItemId, MessageId, ProfileId, TurnId};
+
+use crate::{
+    AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content, Effects,
+    FailureClass, FinishReason, InterruptReason, Mode, ModelCallStatus, TurnOrigin, TurnOutcome,
+    Usage,
+};
+
+event_body!(
+    /// `0x0100`, critical: a turn began.
+    TurnStarted {
+        turn_id: TurnId,
+        item_id: ItemId,
+        parent_turn_id: Option<TurnId>,
+        supersedes_turn_id: Option<TurnId>,
+        origin: TurnOrigin,
+        retry_of_item: Option<ItemId>,
+        profile_id: Option<ProfileId>,
+        provider_kind: BoundedText<32>,
+        model: BoundedText<128>,
+        mode: Mode,
+    }
+);
+
+event_body!(
+    /// `0x0101`: the user message that opened a turn.
+    UserMessage {
+        turn_id: TurnId,
+        message_id: MessageId,
+        content: Content,
+        attachments: BoundedVec<AttachmentRef, 16>,
+    }
+);
+
+event_body!(
+    /// `0x0102`: a queued steer delivered into a running turn.
+    SteerDelivered {
+        turn_id: TurnId,
+        item_id: ItemId,
+        message_id: MessageId,
+        before_round: u32,
+        content: Content,
+        attachments: BoundedVec<AttachmentRef, 16>,
+    }
+);
+
+event_body!(
+    /// `0x0103`, critical: a turn ended.
+    TurnFinished {
+        turn_id: TurnId,
+        outcome: TurnOutcome,
+        failure_class: Option<FailureClass>,
+        message: Option<BoundedText<1024>>,
+        stop_item_id: Option<ItemId>,
+        effects: Option<Effects>,
+        interrupt_reason: Option<InterruptReason>,
+        cleanup_incomplete: bool,
+        rounds: u32,
+        usage: Usage,
+        active_ms: u64,
+        wall_ms: u64,
+    }
+);
+
+event_body!(
+    /// `0x0110`: a model call began.
+    ModelCallStarted {
+        turn_id: TurnId,
+        round: u32,
+        profile_id: ProfileId,
+        model: BoundedText<128>,
+        context_bytes: u64,
+        context_turns: u32,
+    }
+);
+
+event_body!(
+    /// `0x0111`: a model call ended.
+    ModelCallCompleted {
+        turn_id: TurnId,
+        round: u32,
+        status: ModelCallStatus,
+        finish_reason: Option<FinishReason>,
+        error_class: Option<FailureClass>,
+        usage: Usage,
+        latency_ms: u64,
+        first_event_ms: Option<u64>,
+    }
+);
+
+event_body!(
+    /// `0x0120`: a streamed block opened.
+    BlockStarted {
+        turn_id: TurnId,
+        block_id: BlockId,
+        round: u32,
+        ordinal: u32,
+        kind: BlockKind,
+    }
+);
+
+event_body!(
+    /// `0x0121`: a streamed block completed.
+    BlockCompleted {
+        turn_id: TurnId,
+        block_id: BlockId,
+        content: Content,
+        partial: bool,
+    }
+);
+
+event_body!(
+    /// `0x0122`: a streamed block was aborted.
+    BlockAborted {
+        turn_id: TurnId,
+        block_id: BlockId,
+        reason: BlockAbortReason,
+    }
+);
