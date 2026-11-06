@@ -1,0 +1,388 @@
+//! One maximal master-to-client body per kind.
+use tau_protocol::re_exports::*;
+use tau_protocol::*;
+
+use crate::samples::*;
+
+const ID: [u8; 16] = [0xFF; 16];
+
+fn hash() -> WireEventHash {
+    WireEventHash::from_bytes([0xFF; 32])
+}
+
+fn dig() -> WireDigest {
+    WireDigest::from_bytes([0xFF; 32])
+}
+
+fn up() -> UploadId {
+    UploadId::from_bytes(ID)
+}
+
+pub fn wire_error() -> WireError {
+    WireError::new(
+        &ErrorDetail::PreconditionFailed {
+            current: PreconditionCurrent::ItemState(item_state())
+                .to_open()
+                .expect("precondition encodes"),
+        },
+        s(MAX_ERROR_MESSAGE),
+        Some(u32::MAX),
+    )
+    .expect("error encodes")
+}
+
+fn event() -> WireEvent {
+    WireEvent {
+        seq: u64::MAX,
+        hash: hash(),
+        record: WireBytes::new(vec![0xFF; MAX_EVENT_BYTES]),
+    }
+}
+
+pub fn server_bodies() -> Vec<ServerBody> {
+    let master = MasterId::from_bytes([0xFF; 32]);
+    let device_id = DeviceId::from_bytes([0xFF; 32]);
+    vec![
+        welcome().into(),
+        reject().into(),
+        Pong {
+            nonce: u64::MAX,
+            server_time_ms: ms(),
+        }
+        .into(),
+        Goodbye {
+            reason: GoodbyeReason::new(u16::MAX),
+            message: s(256),
+            retry_after_ms: Some(u32::MAX),
+        }
+        .into(),
+        MasterInfo {
+            master_id: master,
+            name: s(MAX_NAME),
+            provider_kinds: vec![ProviderKindW {
+                kind: s(32),
+                label: s(MAX_NAME),
+            }],
+            modes: vec![Mode::new(u16::MAX); 16],
+            tools: vec![ToolInfoW {
+                name: s(MAX_NAME),
+                effects: vec![ToolEffect::new(u16::MAX); 8],
+                description: s(512),
+            }],
+            caps: MasterCaps {
+                max_executing_sessions: u16::MAX,
+                max_processes: u16::MAX,
+            },
+            ext: ext(),
+        }
+        .into(),
+        wire_error().into(),
+        Paired {
+            master_id: master,
+            device_id,
+            device_name: s(MAX_NAME),
+            capabilities: vec![Capability(s(32)); 32],
+            limits: valid_limits(),
+        }
+        .into(),
+        InviteCreated {
+            invite_id: InviteId::from_bytes(ID),
+            code: PairingCode::from_bytes(ID),
+            master_id: master,
+            master_static_pub: StaticPub::from_bytes([0xFF; 32]),
+            endpoints: vec![s(256); 8],
+            expires_at_ms: ms(),
+            uri: InviteUri(s(MAX_INVITE_URI)),
+        }
+        .into(),
+        InviteList {
+            invites: vec![
+                InviteInfoW {
+                    invite_id: InviteId::from_bytes(ID),
+                    label: s(MAX_NAME),
+                    created_by: actor(),
+                    expires_at_ms: ms(),
+                    used_at_ms: Some(ms()),
+                    used_by: Some(device_id),
+                    attempts_left: u8::MAX,
+                };
+                64
+            ],
+        }
+        .into(),
+        InviteRevoked {
+            invite_id: InviteId::from_bytes(ID),
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        DeviceList {
+            devices: vec![device()],
+        }
+        .into(),
+        DeviceUpdated {
+            device: device(),
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        ProjectList {
+            projects: vec![project()],
+        }
+        .into(),
+        ProjectUpdated {
+            project: project(),
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        SessionUpdated {
+            session: summary(),
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        SessionDeleted {
+            session_id: SessionId::from_bytes(ID),
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        SessionPage {
+            sessions: vec![summary()],
+            next: Some(PageToken(WireBytes::new(vec![0xFF; MAX_PAGE_TOKEN]))),
+        }
+        .into(),
+        SessionDetail {
+            session: summary(),
+            head_hash: Some(hash()),
+            active_leaf: Some(TurnId::from_bytes(ID)),
+            policy: policy(),
+            worktree: Some(WorktreeInfoW {
+                branch: s(MAX_BRANCH),
+                base_revision: s(64),
+            }),
+        }
+        .into(),
+        SessionPolicyInfo { policy: policy() }.into(),
+        ProfileList {
+            profiles: vec![profile()],
+            title_profile: Some(ProfileId::from_bytes(ID)),
+        }
+        .into(),
+        ProfileUpdated {
+            profile: profile(),
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        ProfileRemoved {
+            profile_id: ProfileId::from_bytes(ID),
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        Enqueued {
+            item: work_item(),
+            queue_change_seq: u64::MAX,
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        QueueItemEdited {
+            item: work_item(),
+            queue_change_seq: u64::MAX,
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        StopAccepted {
+            stop_item_id: ItemId::from_bytes(ID),
+            targets: vec![StopTargetW {
+                item_id: ItemId::from_bytes(ID),
+                state: item_state(),
+            }],
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        QueuePage {
+            items: vec![work_item()],
+            queue_change_seq: u64::MAX,
+            page: Page::More,
+        }
+        .into(),
+        WorkItemDetail {
+            item: work_item(),
+            payload: WorkItemPayload::Execute(ExecuteItem {
+                argv: vec![s(MAX_PATH)],
+                cwd: s(MAX_PATH),
+                timeout_s: 1_800,
+            })
+            .to_open()
+            .expect("payload encodes"),
+            attempts: vec![
+                AttemptW {
+                    attempt: u16::MAX,
+                    started_at_ms: ms(),
+                    finished_at_ms: Some(ms()),
+                    state: AttemptState::new(u16::MAX),
+                };
+                32
+            ],
+            linked: vec![ItemId::from_bytes(ID); 32],
+        }
+        .into(),
+        ApprovalResponded {
+            approval_id: ApprovalId::from_bytes(ID),
+            outcome: ApprovalOutcome::new(u16::MAX),
+            by: actor(),
+            resolved_seq: u64::MAX,
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        ApprovalList {
+            approvals: vec![ApprovalSummaryW {
+                session_id: SessionId::from_bytes(ID),
+                approval_id: ApprovalId::from_bytes(ID),
+                turn_id: TurnId::from_bytes(ID),
+                tool_call_id: ToolCallId::from_bytes(ID),
+                tool: s(MAX_NAME),
+                effects: vec![ToolEffect::new(u16::MAX); 8],
+                args_preview: s(MAX_PREVIEW),
+                args: Some(blob_ref()),
+                requested_at_ms: ms(),
+                state: ApprovalState::new(u16::MAX),
+                by: Some(actor()),
+            }],
+        }
+        .into(),
+        Subscribed {
+            head: SubHead::Session {
+                head_seq: u64::MAX,
+                head_hash: Some(hash()),
+                status: SessionStatus::new(u16::MAX),
+            },
+        }
+        .into(),
+        Unsubscribed {
+            target_sub: SubId(u32::MAX),
+        }
+        .into(),
+        SessionEvents {
+            events: vec![event()],
+        }
+        .into(),
+        Live { next: u64::MAX }.into(),
+        SessionListSnapshotPage {
+            page: Page::More,
+            projects: vec![project()],
+            sessions: vec![summary()],
+            cursor: FeedCursor { seq: u64::MAX },
+        }
+        .into(),
+        SessionListChanges {
+            changes: vec![CatalogChangeEntry {
+                seq: u64::MAX,
+                change: CatalogChange::ProjectUpsert(project()),
+            }],
+        }
+        .into(),
+        QueueSnapshotPage {
+            page: Page::More,
+            items: vec![work_item()],
+            cursor: QueueCursor {
+                change_seq: u64::MAX,
+            },
+        }
+        .into(),
+        QueueChanges {
+            changes: vec![QueueChangeEntry {
+                change_seq: u64::MAX,
+                change: QueueChange::Upsert(work_item()),
+            }],
+        }
+        .into(),
+        AttentionSnapshotPage {
+            page: Page::More,
+            entries: vec![attention()],
+            cursor: AttentionCursor { seq: u64::MAX },
+        }
+        .into(),
+        AttentionChanges {
+            entries: vec![attention()],
+        }
+        .into(),
+        SessionStatusPush {
+            status: SessionStatus::new(u16::MAX),
+            flags: SessionFlags {
+                archived: Archived::Yes,
+                unavailable: Availability::Unavailable,
+            },
+            head_seq: u64::MAX,
+        }
+        .into(),
+        SubscriptionReset {
+            reason: ResetReason::new(u16::MAX),
+            resume_from: u64::MAX,
+        }
+        .into(),
+        SubscriptionEnded {
+            reason: EndReason::new(u16::MAX),
+        }
+        .into(),
+        BlockSnapshot {
+            turn_id: TurnId::from_bytes(ID),
+            block_id: BlockId::from_bytes(ID),
+            block_kind: BlockKind::new(u16::MAX),
+            upto_delta_seq: u32::MAX,
+            omitted_prefix_bytes: u64::MAX,
+            text: s(MAX_SNAPSHOT_TEXT),
+        }
+        .into(),
+        BlockDelta {
+            block_id: BlockId::from_bytes(ID),
+            delta_seq: u32::MAX,
+            text: s(MAX_DELTA),
+        }
+        .into(),
+        ToolArgsDelta {
+            tool_call_id: ToolCallId::from_bytes(ID),
+            delta_seq: u32::MAX,
+            json_text: s(MAX_DELTA),
+        }
+        .into(),
+        ToolOutputDelta {
+            tool_call_id: ToolCallId::from_bytes(ID),
+            stream: OutputStream::new(u16::MAX),
+            offset: u64::MAX,
+            data: WireBytes::new(vec![0xFF; MAX_DELTA]),
+        }
+        .into(),
+        TurnProgress {
+            turn_id: TurnId::from_bytes(ID),
+            phase: TurnPhase::new(u16::MAX),
+            round: u16::MAX,
+            usage: Some(UsageW {
+                input: u64::MAX,
+                output: u64::MAX,
+            }),
+        }
+        .into(),
+        DeltaGap {
+            target: GapTarget::ToolArgs(ToolCallId::from_bytes(ID)),
+        }
+        .into(),
+        BlobChunk {
+            digest: dig(),
+            offset: u64::MAX,
+            total_size: u64::MAX,
+            data: WireBytes::new(vec![0xFF; MAX_BLOB_CHUNK_POSTCARD]),
+            end: End::Eof,
+        }
+        .into(),
+        PutBlobReady {
+            upload_id: up(),
+            received: u64::MAX,
+            already_present: Present::Yes,
+        }
+        .into(),
+        PutBlobAck {
+            upload_id: up(),
+            received: u64::MAX,
+        }
+        .into(),
+        BlobStored { blob: blob_ref() }.into(),
+        PutBlobAborted { upload_id: up() }.into(),
+    ]
+}

@@ -1,0 +1,414 @@
+//! One maximal body per kind, by direction.
+use tau_protocol::re_exports::*;
+use tau_protocol::*;
+
+use crate::samples::*;
+
+const ID: [u8; 16] = [0xFF; 16];
+
+fn sid() -> SessionId {
+    SessionId::from_bytes(ID)
+}
+
+fn key() -> IdempotencyKey {
+    IdempotencyKey::from_bytes(ID)
+}
+
+fn iid() -> ItemId {
+    ItemId::from_bytes(ID)
+}
+
+fn tid() -> TurnId {
+    TurnId::from_bytes(ID)
+}
+
+fn pid() -> ProjectId {
+    ProjectId::from_bytes(ID)
+}
+
+fn prof() -> ProfileId {
+    ProfileId::from_bytes(ID)
+}
+
+fn up() -> UploadId {
+    UploadId::from_bytes(ID)
+}
+
+fn dig() -> WireDigest {
+    WireDigest::from_bytes([0xFF; 32])
+}
+
+fn hash() -> WireEventHash {
+    WireEventHash::from_bytes([0xFF; 32])
+}
+
+fn dev() -> DeviceId {
+    DeviceId::from_bytes([0xFF; 32])
+}
+
+fn turn_item() -> TurnItem {
+    TurnItem {
+        content: content(),
+        attachments: attachments(),
+        overrides: overrides(),
+        delivery: Delivery::Steer,
+    }
+}
+
+pub fn client_bodies() -> Vec<ClientBody> {
+    vec![
+        hello().into(),
+        Ping { nonce: u64::MAX }.into(),
+        Goodbye {
+            reason: GoodbyeReason::new(u16::MAX),
+            message: s(256),
+            retry_after_ms: Some(u32::MAX),
+        }
+        .into(),
+        CancelRequest {
+            target: Corr(u32::MAX),
+        }
+        .into(),
+        GetMasterInfo {}.into(),
+        Pair {
+            invite_id: InviteId::from_bytes(ID),
+            code: PairingCode::from_bytes(ID),
+            device_name: s(MAX_NAME),
+            device_kind: DeviceKind::new(u16::MAX),
+        }
+        .into(),
+        CreateInvite {
+            label: s(MAX_NAME),
+            ttl_s: MAX_INVITE_TTL_S,
+            idempotency_key: key(),
+        }
+        .into(),
+        ListInvites {}.into(),
+        RevokeInvite {
+            invite_id: InviteId::from_bytes(ID),
+            idempotency_key: key(),
+        }
+        .into(),
+        ListDevices {}.into(),
+        RenameDevice {
+            device_id: dev(),
+            name: s(MAX_NAME),
+            idempotency_key: key(),
+        }
+        .into(),
+        RevokeDevice {
+            device_id: dev(),
+            idempotency_key: key(),
+        }
+        .into(),
+        ListProjects {
+            include_archived: Archived::Yes,
+        }
+        .into(),
+        RegisterProject {
+            name: s(MAX_PROJECT_NAME),
+            repo_path: s(MAX_PATH),
+            default_branch: Some(s(MAX_BRANCH)),
+            idempotency_key: key(),
+        }
+        .into(),
+        UpdateProject {
+            project_id: pid(),
+            expected_revision: u32::MAX,
+            name: Some(s(MAX_PROJECT_NAME)),
+            default_branch: Some(s(MAX_BRANCH)),
+            idempotency_key: key(),
+        }
+        .into(),
+        ArchiveProject {
+            project_id: pid(),
+            idempotency_key: key(),
+        }
+        .into(),
+        CreateSession {
+            project_id: pid(),
+            title: Some(s(MAX_TITLE)),
+            policy: Some(SessionPolicySpec {
+                mode: Mode::new(u16::MAX),
+                default_profile: Some(prof()),
+            }),
+            idempotency_key: key(),
+        }
+        .into(),
+        RenameSession {
+            session_id: sid(),
+            title: s(MAX_TITLE),
+            idempotency_key: key(),
+        }
+        .into(),
+        ArchiveSession {
+            session_id: sid(),
+            idempotency_key: key(),
+        }
+        .into(),
+        UnarchiveSession {
+            session_id: sid(),
+            idempotency_key: key(),
+        }
+        .into(),
+        DeleteSession {
+            session_id: sid(),
+            idempotency_key: key(),
+        }
+        .into(),
+        ListSessions {
+            project_id: Some(pid()),
+            include_archived: Archived::Yes,
+            after: Some(PageToken(WireBytes::new(vec![0xFF; MAX_PAGE_TOKEN]))),
+            limit: 200,
+        }
+        .into(),
+        SearchSessions {
+            query: s(MAX_TITLE),
+            project_id: Some(pid()),
+            include_archived: Archived::Yes,
+            limit: 100,
+        }
+        .into(),
+        GetSession { session_id: sid() }.into(),
+        ReopenSession { session_id: sid() }.into(),
+        GetSessionPolicy { session_id: sid() }.into(),
+        ListProfiles {}.into(),
+        AddProfile {
+            name: s(MAX_NAME),
+            provider_kind: s(32),
+            model: s(128),
+            base_url: Some(s(512)),
+            params: ProfileParamsW {
+                max_output_tokens: Some(u32::MAX),
+                temperature_milli: Some(u16::MAX),
+                reasoning: Some(ReasoningLevel::new(u16::MAX)),
+            },
+            secret: Some(WriteOnlySecret::new(vec![0xFF; MAX_SECRET])),
+            idempotency_key: key(),
+        }
+        .into(),
+        UpdateProfile {
+            profile_id: prof(),
+            expected_revision: u32::MAX,
+            name: Some(s(MAX_NAME)),
+            model: Some(s(128)),
+            base_url: BaseUrlChoice::Set(s(512)),
+            params: Some(ProfileParamsW::default()),
+            idempotency_key: key(),
+        }
+        .into(),
+        SetProfileSecret {
+            profile_id: prof(),
+            secret: WriteOnlySecret::new(vec![0xFF; MAX_SECRET]),
+            idempotency_key: key(),
+        }
+        .into(),
+        RemoveProfile {
+            profile_id: prof(),
+            idempotency_key: key(),
+        }
+        .into(),
+        EnqueueTurn {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: turn_item(),
+        }
+        .into(),
+        EnqueueRegenerate {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: RegenerateItem {
+                turn_id: tid(),
+                overrides: overrides(),
+            },
+        }
+        .into(),
+        EnqueueEditAndResend {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: EditAndResendItem {
+                turn_id: tid(),
+                content: content(),
+                attachments: attachments(),
+                overrides: overrides(),
+            },
+        }
+        .into(),
+        EnqueueRetry {
+            session_id: sid(),
+            idempotency_key: key(),
+            item_id: iid(),
+            overrides: Some(overrides()),
+        }
+        .into(),
+        EnqueueSetActiveBranch {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: SetActiveBranchItem {
+                leaf_turn_id: tid(),
+            },
+        }
+        .into(),
+        EnqueueSetPolicy {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: SetPolicyItem {
+                mode: Some(Mode::new(u16::MAX)),
+                default_profile: ProfileChoice::Set(prof()),
+                add_rules: vec![rule_spec(); 16],
+                remove_rules: vec![WireRuleId(u32::MAX); 16],
+                approval_timeout: TimeoutChoice::Set(MAX_APPROVAL_TIMEOUT_S),
+            },
+        }
+        .into(),
+        EnqueueExecute {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: ExecuteItem {
+                argv: vec![s(MAX_PATH)],
+                cwd: s(MAX_PATH),
+                timeout_s: 1_800,
+            },
+        }
+        .into(),
+        EnqueueCommit {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: CommitItem { message: s(4_096) },
+        }
+        .into(),
+        EnqueueApply {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: ApplyItem {
+                target: ApplyTarget::Branch(s(MAX_BRANCH)),
+            },
+        }
+        .into(),
+        EnqueueGenerateTitle {
+            session_id: sid(),
+            idempotency_key: key(),
+        }
+        .into(),
+        MoveQueueItem {
+            session_id: sid(),
+            idempotency_key: key(),
+            item_id: iid(),
+            expected_revision: u32::MAX,
+            to: MoveTo::After(iid()),
+        }
+        .into(),
+        ReplaceQueueItem {
+            session_id: sid(),
+            idempotency_key: key(),
+            item_id: iid(),
+            expected_revision: u32::MAX,
+            content: content(),
+            attachments: attachments(),
+        }
+        .into(),
+        SetQueueItemOptions {
+            session_id: sid(),
+            idempotency_key: key(),
+            item_id: iid(),
+            expected_revision: u32::MAX,
+            delivery: Some(Delivery::Steer),
+            overrides: Some(overrides()),
+        }
+        .into(),
+        CancelQueueItem {
+            session_id: sid(),
+            idempotency_key: key(),
+            item_id: iid(),
+            expected_revision: Some(u32::MAX),
+        }
+        .into(),
+        Stop {
+            session_id: sid(),
+            idempotency_key: key(),
+            scope: StopScope::Item(iid()),
+        }
+        .into(),
+        ListQueue {
+            session_id: sid(),
+            include_terminal: MAX_INCLUDE_TERMINAL,
+        }
+        .into(),
+        GetWorkItem {
+            session_id: sid(),
+            item_id: iid(),
+        }
+        .into(),
+        RespondApproval {
+            session_id: sid(),
+            approval_id: ApprovalId::from_bytes(ID),
+            decision: Decision::Deny { reason: s(1_024) },
+            remember: Some(rule_spec()),
+            idempotency_key: key(),
+        }
+        .into(),
+        ListApprovals {
+            session_id: Some(sid()),
+            state: ApprovalFilter::Recent,
+            limit: 64,
+        }
+        .into(),
+        SubscribeSessionList {
+            from: Some(FeedCursor { seq: u64::MAX }),
+            project_id: Some(pid()),
+            include_archived: Archived::Yes,
+        }
+        .into(),
+        SubscribeSession {
+            session_id: sid(),
+            from: EventCursor {
+                after_seq: u64::MAX,
+                after_hash: Some(hash()),
+            },
+            deltas: DeltaMode::OnWithToolArgs,
+            follow: Follow::ReplayOnly,
+        }
+        .into(),
+        SubscribeQueue {
+            session_id: sid(),
+            from: Some(QueueCursor {
+                change_seq: u64::MAX,
+            }),
+            include_terminal: MAX_INCLUDE_TERMINAL,
+        }
+        .into(),
+        SubscribeAttention {
+            from: Some(AttentionCursor { seq: u64::MAX }),
+        }
+        .into(),
+        Unsubscribe {
+            target_sub: SubId(u32::MAX),
+        }
+        .into(),
+        ReadBlob {
+            session_id: sid(),
+            digest: dig(),
+            offset: u64::MAX,
+            len: MAX_BLOB_CHUNK_POSTCARD as u32,
+        }
+        .into(),
+        PutBlobBegin {
+            session_id: sid(),
+            size: MAX_UPLOAD,
+            digest: dig(),
+            media_type: s(MAX_MEDIA_TYPE),
+            name: Some(s(MAX_FILE_NAME)),
+            idempotency_key: key(),
+        }
+        .into(),
+        PutBlobChunk {
+            upload_id: up(),
+            offset: u64::MAX,
+            data: WireBytes::new(vec![0xFF; MAX_BLOB_CHUNK_POSTCARD]),
+        }
+        .into(),
+        PutBlobFinish { upload_id: up() }.into(),
+        PutBlobAbort { upload_id: up() }.into(),
+    ]
+}

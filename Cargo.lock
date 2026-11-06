@@ -2671,13 +2671,13 @@ dependencies = [
 name = "tau-protocol"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "serde",
- "tau-base",
+ "serde_json",
  "tau-error-base",
  "tau-id-base",
- "tau-integrity-base",
- "tau-json-base",
- "tau-time-base",
+ "tau-serde-base",
+ "zeroize",
 ]
 
 [[package]]
