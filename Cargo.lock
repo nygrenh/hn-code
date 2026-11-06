@@ -2678,7 +2678,6 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "security-framework",
- "tau-base",
  "tau-crypto",
  "tau-error-base",
  "zeroize",

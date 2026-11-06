@@ -10,11 +10,10 @@ workspace = true
 path = "src/lib.rs"
 
 [features]
-# Exposes internal record-parsing functions for cargo-fuzz; not for production use.
+# Exposes the record parser to cargo-fuzz; not for production use.
 fuzzing = []
 
 [dependencies]
-base = { workspace = true }
 error-base = { workspace = true }
 crypto = { workspace = true }
 zeroize = { workspace = true }
