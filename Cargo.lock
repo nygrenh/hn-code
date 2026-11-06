@@ -2502,10 +2502,8 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "serde",
- "tau-base",
+ "serde_json",
  "tau-error-base",
- "tau-id-base",
- "tau-json-base",
  "tau-protocol",
 ]
 
