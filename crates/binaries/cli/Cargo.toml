@@ -5,37 +5,3 @@ edition.workspace = true
 publish = false
 [lints]
 workspace = true
-
-[lib]
-# Fuzz-only; empty unless the `fuzzing` feature is enabled. See src/lib.rs.
-path = "src/lib.rs"
-
-[features]
-fuzzing = []
-
-[dependencies]
-error-base = { workspace = true }
-client-core = { workspace = true }
-id-base = { workspace = true }
-replica-sqlite = { workspace = true }
-replica = { workspace = true }
-key-store = { workspace = true }
-transport-client = { workspace = true }
-codec-json = { workspace = true }
-secure-channel = { workspace = true }
-observe-base = { workspace = true }
-process-base = { workspace = true }
-protocol = { workspace = true }
-runtime-base = { workspace = true, features = ["rt-multi-thread", "macros"] }
-tokio = { workspace = true, features = [
-  "rt-multi-thread",
-  "io-std",
-  "io-util",
-] }
-clap = { workspace = true, features = ["derive", "std"] }
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
-rpassword = "7.4.0"
-
-[dev-dependencies]
-event-log = { workspace = true }

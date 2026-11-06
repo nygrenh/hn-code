@@ -8,11 +8,3 @@ workspace = true
 
 [lib]
 path = "src/lib.rs"
-
-[dependencies]
-base = { workspace = true }
-error-base = { workspace = true }
-domain = { workspace = true }
-event-log = { workspace = true }
-id-base = { workspace = true }
-time-base = { workspace = true }
