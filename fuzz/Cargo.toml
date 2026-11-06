@@ -14,16 +14,16 @@ arbitrary = { version = "1", features = ["derive"] }
 agent-openai = { path = "../crates/agent/agent-openai", package = "tau-agent-openai", features = [
   "fuzzing",
 ] }
-codec-json = { path = "../crates/protocol/codec-json", package = "tau-codec-json" }
+codec-postcard = { path = "../crates/protocol/codec-postcard", package = "tau-codec-postcard" }
+protocol = { path = "../crates/protocol/protocol", package = "tau-protocol" }
+event-records = { path = "../crates/protocol/event-records", package = "tau-event-records" }
+crypto = { path = "../crates/security/crypto", package = "tau-crypto" }
 secure-channel = { path = "../crates/security/secure-channel", package = "tau-secure-channel" }
 key-store = { path = "../crates/platform/key-store", package = "tau-key-store", features = [
   "fuzzing",
 ] }
 worktree = { path = "../crates/workspace/worktree", package = "tau-worktree" }
 id-base = { path = "../crates/foundation/base/id-base", package = "tau-id-base" }
-cli = { path = "../crates/binaries/cli", package = "tau-cli", features = [
-  "fuzzing",
-] }
 
 [[bin]]
 name = "sse_parse"
@@ -82,8 +82,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "cli_pending_record"
-path = "fuzz_targets/cli_pending_record.rs"
+name = "event_record_decode"
+path = "fuzz_targets/event_record_decode.rs"
 test = false
 doc = false
 bench = false

@@ -1,9 +1,13 @@
 #![no_main]
 
-use id_base::Id;
+use std::str::FromStr;
+
+use id_base::{DeviceId, MasterId, SessionId};
 use libfuzzer_sys::fuzz_target;
 
-// `Id::parse` wraps `Uuid::parse_str` over arbitrary text. Must never panic.
+// UUID and fingerprint ids parse arbitrary text. Must never panic.
 fuzz_target!(|data: &str| {
-    let _ = Id::parse(data);
+    let _ = SessionId::from_str(data);
+    let _ = DeviceId::from_str(data);
+    let _ = MasterId::from_str(data);
 });

@@ -14,3 +14,6 @@ base = { workspace = true }
 error-base = { workspace = true }
 crypto = { workspace = true }
 crypto-base = { workspace = true }
+
+[dev-dependencies]
+transport-base = { workspace = true }
