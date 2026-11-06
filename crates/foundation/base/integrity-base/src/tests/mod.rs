@@ -1,0 +1,104 @@
+use crate::prelude::*;
+
+#[test]
+fn event_hash_matches_known_answer_vectors() {
+    assert_eq!(
+        EventHash::of_record(b"").to_string(),
+        "2de476bd80698366e3ae3e50bc01a2fcd0ca9743db1cd7f9dca04be088c3b3f9"
+    );
+    assert_eq!(
+        EventHash::of_record(b"abc").to_string(),
+        "1be12f8685c26aab52b3cfe62eb82265fb449129b3ce3ba800f25b279ea1b71d"
+    );
+}
+
+#[test]
+fn blob_digest_is_untagged_sha256() {
+    let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(BlobDigest::of(b"abc").to_string(), expected);
+    let mut hasher = BlobDigest::hasher();
+    hasher.update(b"a");
+    hasher.update(b"bc");
+    assert_eq!(hasher.finalize().to_string(), expected);
+}
+
+#[test]
+fn tagged_hasher_prefixes_the_tag() {
+    let mut tagged = Sha256Hasher::tagged(DomainTag::EVENT_V1);
+    tagged.update(b"abc");
+    let mut manual = Sha256Hasher::new();
+    manual.update(b"tau:event:v1\0abc");
+    assert_eq!(tagged.finalize(), manual.finalize());
+}
+
+#[test]
+fn registered_tags_are_exact_and_distinct() {
+    assert_eq!(DomainTag::EVENT_V1.as_bytes(), b"tau:event:v1\0");
+    assert_eq!(DomainTag::MASTER_ID_V1.as_bytes(), b"tau:master-id:v1");
+    assert_eq!(DomainTag::DEVICE_ID_V1.as_bytes(), b"tau:device-id:v1");
+    assert_eq!(DomainTag::INVITE_CODE_V1.as_bytes(), b"tau:invite:v1");
+    for (index, tag) in DomainTag::ALL.iter().enumerate() {
+        for other in DomainTag::ALL.iter().skip(index + 1) {
+            assert_ne!(tag, other);
+            // Prefix-free, so no tagged input of one domain starts like another's.
+            assert!(
+                !tag.as_bytes().starts_with(other.as_bytes()),
+                "{tag:?} {other:?}"
+            );
+            assert!(
+                !other.as_bytes().starts_with(tag.as_bytes()),
+                "{tag:?} {other:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn device_tag_hash_differs_from_event_tag_hash_for_the_same_input() {
+    let input = [7_u8; 32];
+    let mut device = Sha256Hasher::tagged(DomainTag::DEVICE_ID_V1);
+    device.update(&input);
+    let mut event = Sha256Hasher::tagged(DomainTag::EVENT_V1);
+    event.update(&input);
+    assert_ne!(device.finalize(), event.finalize());
+}
+
+#[test]
+fn digest_from_slice_rejects_wrong_length() {
+    let error = EventHash::try_from([0_u8; 31].as_slice()).unwrap_err();
+    assert_eq!(
+        error.kind(),
+        ErrorKind::InvalidLength {
+            expected: 32,
+            actual: 31
+        }
+    );
+    assert_eq!(error.to_string(), "digest must contain exactly 32 bytes");
+    let digest = BlobDigest::try_from([9_u8; 32].as_slice()).unwrap();
+    assert_eq!(digest.into_bytes(), [9; 32]);
+}
+
+#[test]
+fn debug_names_the_semantic_type() {
+    let hash = EventHash::from_bytes([0xab; 32]);
+    assert_eq!(
+        format!("{hash:?}"),
+        format!("EventHash({})", "ab".repeat(32))
+    );
+    assert_eq!(
+        format!("{:?}", DomainTag::EVENT_V1),
+        "DomainTag(tau:event:v1\\x00)"
+    );
+}
+
+#[test]
+fn public_types_are_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Sha256Digest>();
+    assert_send_sync::<BlobDigest>();
+    assert_send_sync::<EventHash>();
+    assert_send_sync::<Sha256Hasher>();
+    assert_send_sync::<BlobHasher>();
+    assert_send_sync::<DomainTag>();
+    assert_send_sync::<Error>();
+}

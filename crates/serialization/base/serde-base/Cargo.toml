@@ -8,3 +8,11 @@ workspace = true
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+error-base = { workspace = true }
+postcard = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

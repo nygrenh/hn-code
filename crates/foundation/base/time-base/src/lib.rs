@@ -1,92 +1,39 @@
-//! Timestamp types used at Tau boundaries.
+//! Tau's UTC timestamp.
 //!
-//! Public APIs use Tau's [`Timestamp`] instead of exposing the replaceable
-//! `time` representation or its error types.
+//! [`Timestamp`] is whole Unix epoch milliseconds (UTC) in an `i64`, the form
+//! stored in `*_at INTEGER` columns and event records (S3-3 §0, §4.1). Its range
+//! is `1970-01-01T00:00:00.000Z ..= 9999-12-31T23:59:59.999Z`. Its one text form
+//! is RFC 3339 with exactly millisecond precision and a `Z` suffix.
+//!
+//! ```
+//! use tau_time_base::Timestamp;
+//!
+//! # fn main() -> Result<(), tau_time_base::Error> {
+//! let at = Timestamp::from_unix_millis(1_793_968_496_789)?;
+//! assert_eq!(at.to_string(), "2026-11-06T12:34:56.789Z");
+//! assert_eq!("2026-11-06T12:34:56.789Z".parse::<Timestamp>()?, at);
+//! # Ok(())
+//! # }
+//! ```
 #![forbid(unsafe_code)]
 
-use time::OffsetDateTime;
-
-error_base::define_error!(Error, ErrorKind, time_err { InvalidTimestamp });
-
-/// An absolute timestamp used by domain events and wire DTOs.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct Timestamp(OffsetDateTime);
-
-impl Timestamp {
-    /// The Unix epoch.
-    pub const UNIX_EPOCH: Self = Self(OffsetDateTime::UNIX_EPOCH);
-
-    /// Creates a timestamp from whole Unix seconds.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ErrorKind::InvalidTimestamp`] when `seconds` cannot be
-    /// represented by Tau's timestamp range.
-    pub fn from_unix_timestamp(seconds: i64) -> Result<Self, Error> {
-        OffsetDateTime::from_unix_timestamp(seconds)
-            .map(Self)
-            .map_err(|error| time_err!(InvalidTimestamp, "timestamp is invalid", error,))
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    time_err {
+        OutOfRange,
+        InvalidFormat,
+        Clock
     }
+);
 
-    /// Returns the current UTC timestamp.
-    pub fn now_utc() -> Self {
-        Self(OffsetDateTime::now_utc())
-    }
+pub use timestamp::Timestamp;
 
-    /// Returns whole Unix seconds.
-    pub const fn unix_timestamp(self) -> i64 {
-        self.0.unix_timestamp()
-    }
+mod civil;
+mod timestamp;
 
-    /// Returns the nanosecond within the current second.
-    pub const fn nanosecond(self) -> u32 {
-        self.0.nanosecond()
-    }
-
-    /// Replaces the nanosecond component.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ErrorKind::InvalidTimestamp`] when `nanosecond` is outside
-    /// the valid range.
-    pub fn replace_nanosecond(self, nanosecond: u32) -> Result<Self, Error> {
-        self.0
-            .replace_nanosecond(nanosecond)
-            .map(Self)
-            .map_err(|error| time_err!(InvalidTimestamp, "timestamp is invalid", error,))
-    }
-}
-
-/// Commonly used Tau time imports.
 pub mod prelude;
-
-/// Explicit compatibility exports for the supported time surface.
 pub mod re_exports;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn timestamp_round_trips_boundary_components() {
-        let timestamp = Timestamp::from_unix_timestamp(42)
-            .unwrap()
-            .replace_nanosecond(7)
-            .unwrap();
-        assert_eq!(timestamp.unix_timestamp(), 42);
-        assert_eq!(timestamp.nanosecond(), 7);
-        assert_eq!(Timestamp::UNIX_EPOCH.unix_timestamp(), 0);
-    }
-
-    #[test]
-    fn timestamp_reports_invalid_boundary_values() {
-        let error = Timestamp::from_unix_timestamp(i64::MAX).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidTimestamp);
-
-        let error = Timestamp::UNIX_EPOCH
-            .replace_nanosecond(1_000_000_000)
-            .unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidTimestamp);
-        assert!(!error.to_string().is_empty());
-    }
-}
+mod tests;

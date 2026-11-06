@@ -1,32 +1,43 @@
-//! Representation-level hashing support and semantic command identities.
+//! SHA-256 digests and domain-separated hashing for Tau.
 //!
-//! Protocol and storage layers may use [`Digest`] as their raw 32-byte
-//! representation. Domain APIs use semantic hash types when the
-//! interpretation matters.
+//! Each hashed meaning has its own type: [`EventHash`] (stored event record,
+//! tag [`DomainTag::EVENT_V1`]) and [`BlobDigest`] (untagged content address).
+//! [`Sha256Digest`] is the output of [`Sha256Hasher`] for domain hashes owned
+//! by other crates (fingerprints, command and invite digests); those crates
+//! wrap it in their own semantic type. Every tag lives in [`DomainTag`], so
+//! tags are registered once and cannot collide.
+//!
+//! ```
+//! use tau_integrity_base::{DomainTag, EventHash, Sha256Hasher};
+//!
+//! let record = b"record bytes";
+//! let mut hasher = Sha256Hasher::tagged(DomainTag::EVENT_V1);
+//! hasher.update(record);
+//! assert_eq!(hasher.finalize().as_bytes(), EventHash::of_record(record).as_bytes());
+//! ```
 #![forbid(unsafe_code)]
 
-/// The raw SHA-256-sized byte representation used at boundaries.
-pub type Digest = [u8; 32];
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    integrity_err {
+        InvalidLength { expected: usize, actual: usize }
+    }
+);
 
-/// The small SHA-2 surface supported by Tau's hashing implementations.
-pub mod sha2 {
-    pub use ::sha2::{Digest, Sha256};
-}
+pub use digest::{BlobDigest, EventHash, Sha256Digest};
+pub use hasher::{BlobHasher, Sha256Hasher};
+pub use tag::DomainTag;
 
-/// Commonly used Tau integrity types and hashing traits.
+/// Byte length of every SHA-256 digest.
+pub const DIGEST_LEN: usize = 32;
+
+mod digest;
+mod hasher;
+mod tag;
+
 pub mod prelude;
-
-/// Explicit compatibility exports for the supported hashing surface.
 pub mod re_exports;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn digest_is_a_raw_boundary_representation() {
-        let digest: Digest = [7; 32];
-
-        assert_eq!(digest.len(), 32);
-    }
-}
+mod tests;

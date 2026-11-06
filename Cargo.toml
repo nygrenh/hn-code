@@ -81,6 +81,7 @@ tokio = { version = "1.45.1", default-features = false }
 tokio-util = { version = "0.7.19", default-features = false }
 sha2 = "0.10.9"
 serde = { version = "1.0.219", features = ["derive"] }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
 toml = "0.8.23"
 rand_core = "0.9.3"
@@ -130,6 +131,9 @@ package = "tau-runtime-base"
 [workspace.dependencies.integrity-base]
 path = "crates/foundation/base/integrity-base"
 package = "tau-integrity-base"
+[workspace.dependencies.serde-base]
+path = "crates/serialization/base/serde-base"
+package = "tau-serde-base"
 [workspace.dependencies.json-base]
 path = "crates/serialization/base/json-base"
 package = "tau-json-base"
