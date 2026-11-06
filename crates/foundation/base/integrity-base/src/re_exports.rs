@@ -1,1 +1,1 @@
-pub use crate::Digest;
+// The sha2 implementation is intentionally not re-exported.

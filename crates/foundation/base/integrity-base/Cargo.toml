@@ -10,5 +10,5 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-base = { workspace = true }
+error-base = { workspace = true }
 sha2 = { workspace = true }
