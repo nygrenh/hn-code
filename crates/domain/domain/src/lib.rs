@@ -7,8 +7,8 @@
 //! ```
 //! use tau_domain::ProjectId;
 //!
-//! let project = ProjectId::new().unwrap();
-//! assert_eq!(project, ProjectId::from_uuid(project.into_uuid()));
+//! let project = ProjectId::random().unwrap();
+//! assert_eq!(project, ProjectId::from_bytes(project.into_bytes()));
 //! ```
 #![forbid(unsafe_code)]
 
