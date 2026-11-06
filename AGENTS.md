@@ -299,7 +299,7 @@ nix develop --command cargo clippy --workspace --all-targets --all-features -- -
 nix develop --command hk run tau-conventions --all --check
 nix develop --command env PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_check_conventions.py
 nix develop --command scripts/check_crate_graph.*
-nix develop --command scripts/sqlx-prepare.sh --check
+nix develop --command scripts/sqlx-prepare.sh -p <schema-crate> --check   # per crate with .sqlx/
 git diff --check
 ```
 
