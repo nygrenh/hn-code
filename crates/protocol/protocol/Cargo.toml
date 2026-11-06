@@ -17,4 +17,3 @@ error-base = { workspace = true }
 integrity-base = { workspace = true }
 serde = { workspace = true }
 json-base = { workspace = true }
-session = { workspace = true }

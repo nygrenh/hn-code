@@ -165,24 +165,12 @@ package = "tau-crypto"
 [workspace.dependencies.secure-channel]
 path = "crates/security/secure-channel"
 package = "tau-secure-channel"
-[workspace.dependencies.sync]
-path = "crates/sync/sync"
-package = "tau-sync"
 [workspace.dependencies.session]
 path = "crates/domain/session"
 package = "tau-session"
-[workspace.dependencies.replica]
-path = "crates/domain/replica"
-package = "tau-replica"
-[workspace.dependencies.storage]
-path = "crates/storage/storage"
-package = "tau-storage"
 [workspace.dependencies.session-sqlite]
 path = "crates/storage/session-sqlite"
 package = "tau-session-sqlite"
-[workspace.dependencies.replica-sqlite]
-path = "crates/storage/replica-sqlite"
-package = "tau-replica-sqlite"
 [workspace.dependencies.blobs]
 path = "crates/blobs/blobs"
 package = "tau-blobs"
@@ -207,15 +195,6 @@ package = "tau-exec"
 [workspace.dependencies.exec-local]
 path = "crates/execution/exec-local"
 package = "tau-exec-local"
-[workspace.dependencies.master-services]
-path = "crates/application/master-services"
-package = "tau-master-services"
-[workspace.dependencies.client-core]
-path = "crates/application/client-core"
-package = "tau-client-core"
-[workspace.dependencies.mobile-core]
-path = "crates/application/mobile-core"
-package = "tau-mobile-core"
 [workspace.dependencies.key-store]
 path = "crates/platform/key-store"
 package = "tau-key-store"
@@ -231,6 +210,3 @@ package = "tau-master"
 [workspace.dependencies.cli]
 path = "crates/binaries/cli"
 package = "tau-cli"
-[workspace.dependencies.relay]
-path = "crates/binaries/relay"
-package = "tau-relay"

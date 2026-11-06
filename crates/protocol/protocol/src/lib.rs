@@ -609,7 +609,7 @@ struct ExecutionResultPayload {
 }
 
 /// The kind of work a queue item performs, mirrored from
-/// [`session::QueueItemKind`].
+/// the v9 session queue item kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde", rename_all = "snake_case")]
 pub enum WireQueueItemKind {
@@ -621,7 +621,7 @@ pub enum WireQueueItemKind {
 }
 
 /// The lifecycle state of a queue item, mirrored from
-/// [`session::QueueItemState`].
+/// the v9 session queue item state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde", rename_all = "snake_case")]
 pub enum WireQueueItemState {
@@ -631,18 +631,6 @@ pub enum WireQueueItemState {
     Failed,
     Cancelled,
     Unknown,
-}
-
-impl From<session::QueueItemKind> for WireQueueItemKind {
-    fn from(kind: session::QueueItemKind) -> Self {
-        match kind {
-            session::QueueItemKind::Message => Self::Message,
-            session::QueueItemKind::Execute => Self::Execute,
-            session::QueueItemKind::CreateCheckpoint => Self::CreateCheckpoint,
-            session::QueueItemKind::CompleteSession => Self::CompleteSession,
-            session::QueueItemKind::SelectModelProfile => Self::SelectModelProfile,
-        }
-    }
 }
 
 /// A relative destination for a queued item.
@@ -656,7 +644,7 @@ pub enum WireQueueMoveAnchor {
 }
 
 /// The payload of one queue item at the protocol boundary: message text or a
-/// validated execution request. Mirrors [`session::QueueItemPayload`]; never
+/// validated execution request. Mirrors the v9 session queue payload; never
 /// carries an API key or other secret.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde", rename_all = "snake_case", deny_unknown_fields)]
@@ -695,81 +683,8 @@ impl WireQueueItemPayload {
     }
 }
 
-impl TryFrom<WireQueueItemPayload> for session::QueueItemPayload {
-    type Error = Error;
-
-    fn try_from(payload: WireQueueItemPayload) -> Result<Self, Self::Error> {
-        match payload {
-            WireQueueItemPayload::Message { content } => {
-                session::QueueItemPayload::message(content).map_err(|error| {
-                    protocol_err!(InvalidCorrelation, "queue payload is invalid", error)
-                })
-            }
-            WireQueueItemPayload::Execute {
-                workspace,
-                revision,
-                program,
-                arguments,
-                directory,
-                environment,
-                timeout_ms,
-                output_limit,
-            } => session::QueueExecutePayload::try_new(
-                workspace,
-                revision,
-                program,
-                arguments,
-                directory,
-                environment,
-                timeout_ms,
-                output_limit,
-            )
-            .map(session::QueueItemPayload::Execute)
-            .map_err(|error| protocol_err!(InvalidCorrelation, "queue payload is invalid", error)),
-            WireQueueItemPayload::CreateCheckpoint { label } => {
-                session::QueueItemPayload::create_checkpoint(label).map_err(|error| {
-                    protocol_err!(InvalidCorrelation, "queue payload is invalid", error)
-                })
-            }
-            WireQueueItemPayload::CompleteSession => {
-                Ok(session::QueueItemPayload::complete_session())
-            }
-            WireQueueItemPayload::SelectModelProfile { profile } => {
-                session::QueueItemPayload::select_model_profile(profile).map_err(|error| {
-                    protocol_err!(InvalidCorrelation, "queue payload is invalid", error)
-                })
-            }
-        }
-    }
-}
-
-impl From<session::QueueItemPayload> for WireQueueItemPayload {
-    fn from(payload: session::QueueItemPayload) -> Self {
-        match payload {
-            session::QueueItemPayload::Message { content } => Self::Message { content },
-            session::QueueItemPayload::Execute(execute) => Self::Execute {
-                workspace: execute.workspace().to_owned(),
-                revision: execute.revision().to_owned(),
-                program: execute.program().to_owned(),
-                arguments: execute.arguments().to_vec(),
-                directory: execute.directory().map(ToOwned::to_owned),
-                environment: execute.environment().clone(),
-                timeout_ms: execute.timeout_ms(),
-                output_limit: execute.output_limit(),
-            },
-            session::QueueItemPayload::CreateCheckpoint { label } => {
-                Self::CreateCheckpoint { label }
-            }
-            session::QueueItemPayload::CompleteSession => Self::CompleteSession,
-            session::QueueItemPayload::SelectModelProfile { profile } => {
-                Self::SelectModelProfile { profile }
-            }
-        }
-    }
-}
-
 /// A cheap-to-materialize projection of one queue item, for bounded listings
-/// and change notifications. Mirrors [`session::QueueItemSummary`].
+/// and change notifications. Mirrors the v9 session queue item summary.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "serde")]
 pub struct WireQueueItemSummary {
@@ -3772,5 +3687,18 @@ impl<'de> Deserialize<'de> for Frame {
 pub mod prelude;
 
 pub mod re_exports;
+
+/// Queue limits formerly owned by the removed v9 `tau-session` crate.
+mod session {
+    pub(crate) const MAX_QUEUE_LIST_PAGE_ITEMS: usize = 128;
+    pub(crate) const MAX_QUEUE_CHANGE_PAGE_ITEMS: usize = 128;
+    pub(crate) const MAX_QUEUE_MESSAGE_BYTES: usize = 256 * 1024;
+    pub(crate) const MAX_QUEUE_CONTROL_TEXT_BYTES: usize = 128;
+    pub(crate) const MAX_QUEUE_EXECUTE_ARGUMENTS: usize = 128;
+    pub(crate) const MAX_QUEUE_EXECUTE_ENVIRONMENT: usize = 64;
+    pub(crate) const MAX_QUEUE_EXECUTE_ITEM_BYTES: usize = 4096;
+    pub(crate) const MAX_QUEUE_EXECUTE_OUTPUT_BYTES: usize = 1024 * 1024;
+    pub(crate) const MAX_QUEUE_EXECUTE_TIMEOUT_MS: u64 = 5 * 60 * 1000;
+}
 
 mod workflow;

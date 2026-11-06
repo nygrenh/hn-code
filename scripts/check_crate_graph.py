@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Enforce Tau's crate dependency direction (S3-1 §4.2, AGENTS A-3) via cargo metadata."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+
+# Protocol-category crates domain crates may depend on (canonical event bytes).
+DOMAIN_ALLOWED_PROTOCOL = frozenset({"tau-event-records"})
+# Concrete adapters only binaries may compose.
+ADAPTERS = frozenset(
+    {
+        "tau-agent-openai",
+        "tau-blobs-fs",
+        "tau-exec-local",
+        "tau-worktree-git",
+        "tau-tools-workspace",
+    }
+)
+# Direct dependencies tau-client-state must not have (sans-I/O).
+CLIENT_STATE_FORBIDDEN = frozenset(
+    {
+        "tokio",
+        "tau-crypto",
+        "tau-crypto-base",
+        "tau-key-store",
+        "tau-secure-channel",
+        "tau-transport-base",
+        "tau-transport-client",
+        "tau-transport-server",
+    }
+)
+# Storage adapters whose port lives in client-state.
+CLIENT_PORT_STORAGE = frozenset({"tau-client-cache-sqlite"})
+
+
+@dataclass(frozen=True)
+class Crate:
+    name: str
+    category: str
+    is_base: bool
+    deps: frozenset[str]
+
+    @property
+    def is_binary(self) -> bool:
+        return self.category == "binaries" and not self.is_base
+
+
+def classify(manifest: str, root: str) -> tuple[str, bool]:
+    """Return (category, is_base) from `crates/<cat>/[base/]<crate>/Cargo.toml`."""
+    parts = PurePosixPath(manifest).relative_to(root).parts
+    if len(parts) < 3 or parts[0] != "crates":
+        return ("other", False)
+    return (parts[1], parts[2] == "base")
+
+
+def load_crates(metadata: dict[str, Any]) -> dict[str, Crate]:
+    root = metadata["workspace_root"]
+    members = set(metadata["workspace_members"])
+    crates: dict[str, Crate] = {}
+    for package in metadata["packages"]:
+        if package["id"] not in members:
+            continue
+        category, is_base = classify(package["manifest_path"], root)
+        deps = frozenset(dep["name"] for dep in package["dependencies"])
+        crates[package["name"]] = Crate(package["name"], category, is_base, deps)
+    return crates
+
+
+def violations(crates: dict[str, Crate]) -> list[str]:
+    found: list[str] = []
+    for crate in sorted(crates.values(), key=lambda c: c.name):
+        for dep_name in sorted(crate.deps):
+            dep = crates.get(dep_name)
+            reason = _violation(crate, dep_name, dep)
+            if reason is not None:
+                found.append(f"{crate.name} -> {dep_name}: {reason}")
+    return found
+
+
+def _violation(crate: Crate, dep_name: str, dep: Crate | None) -> str | None:
+    if crate.is_binary and dep_name == "sqlx":
+        return "binaries must not depend on sqlx directly"
+    if crate.name == "tau-client-state" and dep_name in CLIENT_STATE_FORBIDDEN:
+        return "client-state is sans-I/O"
+    if dep is None:
+        return None
+    if dep.is_binary:
+        return "no crate may depend on a binary crate"
+    if crate.category == "protocol" and dep.category in {"domain", "application", "storage", "client", "binaries"} and not dep.is_base:
+        return "protocol crates must not depend on domain, application, storage, client or binary crates"
+    if crate.category == "domain" and dep.category == "protocol" and dep.name not in DOMAIN_ALLOWED_PROTOCOL:
+        return "domain crates may only use the event-records protocol crate"
+    if crate.category == "application" and (dep.name in ADAPTERS or (dep.category == "storage" and not dep.is_base)):
+        return "application crates must not depend on concrete adapters"
+    if crate.category == "storage" and dep.category == "application":
+        return "storage adapters must not depend on application crates"
+    if dep.category == "client" and crate.category not in {"client", "binaries"} and crate.name not in CLIENT_PORT_STORAGE:
+        return "core crates must not depend on client crates"
+    return None
+
+
+def main() -> int:
+    output = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    found = violations(load_crates(json.loads(output)))
+    for line in found:
+        print(f"crate graph violation: {line}", file=sys.stderr)
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
