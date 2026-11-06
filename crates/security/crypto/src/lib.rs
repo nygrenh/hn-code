@@ -5,9 +5,7 @@
 //! `DeviceId`) live in `tau-id-base` and wrap the raw fingerprints produced
 //! here.
 
-pub use fingerprint::{
-    DEVICE_ID_TAG, FINGERPRINT_LEN, FingerprintDomain, MASTER_ID_TAG, static_key_fingerprint,
-};
+pub use fingerprint::{FINGERPRINT_LEN, FingerprintDomain, static_key_fingerprint};
 pub use keys::{NoiseKeyPair, STATIC_KEY_LEN, StaticPublicKey, generate_noise_keypair};
 
 error_base::define_error!(

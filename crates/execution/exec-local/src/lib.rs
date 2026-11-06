@@ -126,7 +126,7 @@ impl CommandExecutor for LocalExecutor {
                 use std::os::unix::process::CommandExt;
                 command.as_std_mut().process_group(0);
             }
-            let started_at = Timestamp::now_utc();
+            let started_at = now()?;
             let mut child = command
                 .spawn()
                 .map_err(|error| exec_local_err!(Spawn, "failed to start command", error,))?;
@@ -193,7 +193,7 @@ impl CommandExecutor for LocalExecutor {
                     },
                 ),
                 started_at,
-                Timestamp::now_utc(),
+                now()?,
             )
             .map_err(|error| exec_local_err!(Internal, "command result is invalid", error,))
         })
@@ -305,7 +305,7 @@ async fn run_kill(id: u32, signal: &str) -> Result<std::process::ExitStatus, Err
 }
 
 fn empty_result(status: CommandStatus) -> Result<CommandResult, Error> {
-    let now = Timestamp::now_utc();
+    let now = now()?;
     CommandResult::new(
         status,
         CapturedOutput::new(Vec::new(), CaptureStatus::Complete),
@@ -715,4 +715,9 @@ mod tests {
             .await
             .expect("clean worktree removed");
     }
+}
+
+fn now() -> Result<Timestamp, Error> {
+    Timestamp::now()
+        .map_err(|error| exec_local_err!(Internal, "system clock is unavailable", error,))
 }

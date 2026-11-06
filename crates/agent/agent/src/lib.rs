@@ -16,7 +16,7 @@ error_base::define_error!(
 );
 
 pub use context::{ContextBudget, ContextStats};
-pub use id_base::RequestId;
+pub use id_base::TurnId;
 pub use model::{
     ChatDelta, ChatRequest, ChatResponse, ChatRole, ChatTurn, ChatUsage, ModelProvider,
 };

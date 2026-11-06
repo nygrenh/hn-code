@@ -8,7 +8,7 @@ fn candidate_page_boundary_does_not_discard_latest_complete_exchange() {
         crate::ChatTurn::try_new(crate::ChatRole::Assistant, "recent answer").unwrap(),
     ];
     let request = crate::ChatRequest::try_new_bounded(
-        id_base::RequestId::new().unwrap(),
+        id_base::TurnId::random().unwrap(),
         history,
         "next",
         crate::ContextBudget::try_new(1024, 24, 64).unwrap(),
@@ -26,7 +26,7 @@ fn candidate_page_boundary_does_not_discard_latest_complete_exchange() {
 #[test]
 fn provider_system_text_is_checked_before_the_request_is_sent() {
     let request = ChatRequest::try_new_bounded(
-        RequestId::new().unwrap(),
+        TurnId::random().unwrap(),
         Vec::new(),
         "now",
         ContextBudget::try_new(8, 0, 0).unwrap(),
@@ -48,7 +48,7 @@ proptest::proptest! {
             ChatTurn::try_new(ChatRole::User, user).unwrap(),
             ChatTurn::try_new(ChatRole::Assistant, assistant).unwrap(),
         ];
-        let result = ChatRequest::try_new_bounded(RequestId::new().unwrap(), history, current.clone(), ContextBudget::try_new(limit, 2, 0).unwrap(), reserved);
+        let result = ChatRequest::try_new_bounded(TurnId::random().unwrap(), history, current.clone(), ContextBudget::try_new(limit, 2, 0).unwrap(), reserved);
         match result {
             Ok(request) => {
                 proptest::prop_assert_eq!(request.content(), current.as_str());
@@ -80,7 +80,7 @@ fn bounded_request_keeps_newest_complete_pairs_and_reports_omissions() {
         turn(ChatRole::Assistant, "a2"),
     ];
     let request = ChatRequest::try_new_bounded(
-        RequestId::new().unwrap(),
+        TurnId::random().unwrap(),
         history,
         "now",
         budget(15, 4, 4),
@@ -103,7 +103,7 @@ fn bounded_selection_counts_utf8_bytes_and_never_slices_assistant_text() {
         turn(ChatRole::Assistant, &"界🙂".repeat(1_000)),
     ];
     let request = ChatRequest::try_new_bounded(
-        RequestId::new().unwrap(),
+        TurnId::random().unwrap(),
         history,
         "current",
         budget(16, 2, 0),
@@ -129,7 +129,7 @@ fn oversized_assistant_turn_can_be_truncated_on_utf8_boundary_with_report() {
 fn workspace_context_replaces_its_reservation_in_usage_stats() {
     let history = vec![turn(ChatRole::User, "u"), turn(ChatRole::Assistant, "a")];
     let request = ChatRequest::try_new_bounded(
-        RequestId::new().unwrap(),
+        TurnId::random().unwrap(),
         history,
         "now",
         budget(24, 2, 0),
@@ -147,7 +147,7 @@ fn workspace_context_replaces_its_reservation_in_usage_stats() {
 #[test]
 fn bounded_constructor_rejects_current_message_that_cannot_fit() {
     let error = ChatRequest::try_new_bounded(
-        RequestId::new().unwrap(),
+        TurnId::random().unwrap(),
         Vec::new(),
         "🙂🙂",
         budget(7, 0, 0),
@@ -165,7 +165,7 @@ fn aggregate_tool_activity_is_rejected_before_request_can_reach_provider() {
         ToolActivity::try_new(vec![call], vec![result]).unwrap()
     };
     let request = ChatRequest::try_new_bounded(
-        RequestId::new().unwrap(),
+        TurnId::random().unwrap(),
         Vec::new(),
         "x",
         budget(64, 0, 12),
@@ -183,7 +183,7 @@ fn aggregate_tool_activity_is_rejected_before_request_can_reach_provider() {
 fn tool_definitions_are_included_in_the_aggregate_input_budget() {
     let tool = ToolDefinition::try_new("tool", "description", "{}").unwrap();
     let request = ChatRequest::try_new_bounded(
-        RequestId::new().unwrap(),
+        TurnId::random().unwrap(),
         Vec::new(),
         "x",
         budget(17, 0, 20),
