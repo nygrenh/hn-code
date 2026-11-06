@@ -2075,6 +2075,12 @@ version = "0.1.0"
 [[package]]
 name = "tau-storage-base"
 version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "tau-error-base",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "tau-time-base"

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "CREATE TABLE w (id INTEGER)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "2c6ad05ebc8e46fe5bae6e5b7272c15bf60140b9582d5d956c3a50142577dc80"
+}
