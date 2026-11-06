@@ -2513,8 +2513,10 @@ dependencies = [
 name = "tau-codec-postcard"
 version = "0.1.0"
 dependencies = [
- "tau-base",
+ "postcard",
  "tau-error-base",
+ "tau-protocol",
+ "tau-serde-base",
 ]
 
 [[package]]
