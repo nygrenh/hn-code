@@ -11,5 +11,9 @@ path = "src/lib.rs"
 
 [dependencies]
 id-base = { workspace = true }
+integrity-base = { workspace = true }
 time-base = { workspace = true }
 error-base = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
