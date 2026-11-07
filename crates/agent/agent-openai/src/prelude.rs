@@ -1,5 +1,5 @@
-pub use crate::{Error, ErrorKind, OpenAiConfig, OpenAiProvider, model_provider};
+pub use crate::{Error, ErrorKind, OpenAiConfig, OpenAiProvider, ReasoningEffort, model_provider};
 pub use agent::{
-    ChatDelta, ChatOutcome, ChatRequest, ChatResponse, ChatRole, ChatUsage, ModelProvider,
-    ToolCall, ToolCallId, ToolDefinition, TurnId,
+    BlockIndex, BlockKind, ChatMessage, ChatRequest, FinishReason, ModelEvent, ModelProvider,
+    ProviderCallId, ProviderCaps, ReasoningReplay, TokenUsage, ToolDescriptor, ToolName,
 };

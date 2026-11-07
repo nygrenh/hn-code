@@ -1,27 +1,47 @@
 use crate::prelude::*;
 
-use std::{fmt, time::Duration};
+use std::fmt;
+use zeroize::Zeroizing;
 
 const MAX_API_KEY_BYTES: usize = 4 * 1024;
 const MAX_MODEL_BYTES: usize = 256;
 const MAX_BASE_URL_BYTES: usize = 2 * 1024;
-const MAX_SYSTEM_PROMPT_BYTES: usize = 32 * 1024;
 const OPENAI_BASE_URL: &str = "https://api.openai.com";
 const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api";
-const MIN_TIMEOUT: Duration = Duration::from_millis(1);
-const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 const MIN_TEMPERATURE: f32 = 0.0;
 const MAX_TEMPERATURE: f32 = 2.0;
 
-/// Validated settings for the OpenAI-compatible chat-completions endpoint.
+/// How hard a reasoning model thinks.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ReasoningEffort {
+    /// Least reasoning.
+    Low,
+    /// The usual amount.
+    Medium,
+    /// Most reasoning.
+    High,
+}
+
+impl ReasoningEffort {
+    pub(crate) const fn wire_name(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+/// Validated settings of one model profile for an OpenAI-compatible endpoint.
+///
+/// The API key is zeroized on drop and never appears in `Debug`.
 pub struct OpenAiConfig {
-    api_key: String,
+    api_key: Zeroizing<String>,
     model: String,
     base_url: String,
-    timeout: Duration,
     max_tokens: Option<u32>,
     temperature: Option<f32>,
-    system_prompt: Option<String>,
+    reasoning_effort: Option<ReasoningEffort>,
 }
 
 impl OpenAiConfig {
@@ -29,34 +49,22 @@ impl OpenAiConfig {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::InvalidConfig`] for invalid or oversized values,
-    /// or for a timeout outside the finite one-millisecond to two-minute range.
-    /// No external I/O or background work occurs, and no partially validated
-    /// configuration is returned on error.
-    ///
-    /// # Panics
-    ///
-    /// This constructor does not panic for arbitrary string inputs or
-    /// durations.
+    /// Returns [`ErrorKind::InvalidConfig`] for invalid or oversized values.
+    /// No I/O occurs.
     ///
     /// # Example
     ///
     /// ```
-    /// use std::time::Duration;
     /// use tau_agent_openai::OpenAiConfig;
     ///
     /// # fn main() -> Result<(), tau_agent_openai::Error> {
-    /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini", Duration::from_secs(30))?;
+    /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini")?;
     /// assert_eq!(config.model(), "gpt-4o-mini");
     /// # Ok(())
     /// # }
     /// ```
-    pub fn try_new(
-        api_key: impl Into<String>,
-        model: impl Into<String>,
-        timeout: Duration,
-    ) -> Result<Self, Error> {
-        Self::try_new_with_base_url(api_key, model, None::<String>, timeout)
+    pub fn try_new(api_key: impl Into<String>, model: impl Into<String>) -> Result<Self, Error> {
+        Self::try_new_with_base_url(api_key, model, None::<String>)
     }
 
     /// Creates settings for OpenRouter's OpenAI-compatible API.
@@ -68,28 +76,16 @@ impl OpenAiConfig {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::InvalidConfig`] for invalid or oversized values,
-    /// or for a timeout outside the finite one-millisecond to two-minute range.
-    /// No external I/O or background work occurs, and no partially validated
-    /// configuration is returned on error.
-    ///
-    /// # Panics
-    ///
-    /// This constructor does not panic for arbitrary string inputs or
-    /// durations.
+    /// Returns [`ErrorKind::InvalidConfig`] for invalid or oversized values.
+    /// No I/O occurs.
     ///
     /// # Example
     ///
     /// ```
-    /// use std::time::Duration;
     /// use tau_agent_openai::OpenAiConfig;
     ///
     /// # fn main() -> Result<(), tau_agent_openai::Error> {
-    /// let config = OpenAiConfig::try_new_openrouter(
-    ///     "sk-or-v1-test-key",
-    ///     "openai/gpt-4o-mini",
-    ///     Duration::from_secs(30),
-    /// )?;
+    /// let config = OpenAiConfig::try_new_openrouter("sk-or-v1-test-key", "openai/gpt-4o-mini")?;
     /// assert_eq!(config.base_url(), "https://openrouter.ai/api");
     /// # Ok(())
     /// # }
@@ -97,9 +93,8 @@ impl OpenAiConfig {
     pub fn try_new_openrouter(
         api_key: impl Into<String>,
         model: impl Into<String>,
-        timeout: Duration,
     ) -> Result<Self, Error> {
-        Self::try_new_with_base_url(api_key, model, Some(OPENROUTER_BASE_URL), timeout)
+        Self::try_new_with_base_url(api_key, model, Some(OPENROUTER_BASE_URL))
     }
 
     /// Creates settings for an OpenAI-compatible HTTP(S) endpoint.
@@ -107,19 +102,11 @@ impl OpenAiConfig {
     /// # Errors
     ///
     /// Returns [`ErrorKind::InvalidConfig`] for invalid or oversized values.
-    /// This constructor performs no external I/O.
-    /// The timeout is retained as the per-request HTTP timeout; callers own
-    /// any larger overall completion deadline and cancellation policy.
-    ///
-    /// # Panics
-    ///
-    /// This constructor does not panic for arbitrary string inputs or
-    /// durations.
+    /// No I/O occurs.
     ///
     /// # Example
     ///
     /// ```
-    /// use std::time::Duration;
     /// use tau_agent_openai::OpenAiConfig;
     ///
     /// # fn main() -> Result<(), tau_agent_openai::Error> {
@@ -127,7 +114,6 @@ impl OpenAiConfig {
     ///     "sk-test-key",
     ///     "gpt-4o-mini",
     ///     Some("https://api.example.com"),
-    ///     Duration::from_secs(30),
     /// )?;
     /// assert_eq!(config.base_url(), "https://api.example.com");
     /// # Ok(())
@@ -137,9 +123,8 @@ impl OpenAiConfig {
         api_key: impl Into<String>,
         model: impl Into<String>,
         base_url: Option<impl Into<String>>,
-        timeout: Duration,
     ) -> Result<Self, Error> {
-        let api_key = api_key.into();
+        let api_key = Zeroizing::new(api_key.into());
         let model = model.into();
         let base_url = base_url
             .map(Into::into)
@@ -148,20 +133,13 @@ impl OpenAiConfig {
         validate_nonempty_bounded(&model, MAX_MODEL_BYTES, "model")?;
         validate_base_url(&base_url)?;
         validate_openrouter_base_url(&base_url)?;
-        if timeout < MIN_TIMEOUT || timeout > MAX_TIMEOUT {
-            return Err(agent_openai_err!(
-                InvalidConfig,
-                "timeout must be between one millisecond and two minutes",
-            ));
-        }
         Ok(Self {
             api_key,
             model,
             base_url,
-            timeout,
             max_tokens: None,
             temperature: None,
-            system_prompt: None,
+            reasoning_effort: None,
         })
     }
 
@@ -174,14 +152,13 @@ impl OpenAiConfig {
     /// # Example
     ///
     /// ```
-    /// use std::time::Duration;
-    /// use tau_agent_openai::OpenAiConfig;
+    /// use tau_agent_openai::{OpenAiConfig, ReasoningEffort};
     ///
     /// # fn main() -> Result<(), tau_agent_openai::Error> {
-    /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini", Duration::from_secs(30))?
+    /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini")?
     ///     .with_max_tokens(512)?
     ///     .with_temperature(0.7)?
-    ///     .with_system_prompt("be terse")?;
+    ///     .with_reasoning_effort(ReasoningEffort::Low);
     /// assert_eq!(config.max_tokens(), Some(512));
     /// # Ok(())
     /// # }
@@ -214,17 +191,11 @@ impl OpenAiConfig {
         Ok(self)
     }
 
-    /// Sets a system prompt prepended to every request's messages.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ErrorKind::InvalidConfig`] when `system_prompt` is empty or
-    /// exceeds 32 KiB in UTF-8 bytes.
-    pub fn with_system_prompt(mut self, system_prompt: impl Into<String>) -> Result<Self, Error> {
-        let system_prompt = system_prompt.into();
-        validate_nonempty_bounded(&system_prompt, MAX_SYSTEM_PROMPT_BYTES, "system prompt")?;
-        self.system_prompt = Some(system_prompt);
-        Ok(self)
+    /// Sets the reasoning effort sent with every request.
+    #[must_use]
+    pub const fn with_reasoning_effort(mut self, effort: ReasoningEffort) -> Self {
+        self.reasoning_effort = Some(effort);
+        self
     }
 
     pub(crate) fn api_key(&self) -> &str {
@@ -250,11 +221,6 @@ impl OpenAiConfig {
         }
     }
 
-    /// Returns the request timeout.
-    pub const fn timeout(&self) -> Duration {
-        self.timeout
-    }
-
     /// Returns the configured maximum completion token count, if any.
     pub const fn max_tokens(&self) -> Option<u32> {
         self.max_tokens
@@ -265,9 +231,9 @@ impl OpenAiConfig {
         self.temperature
     }
 
-    /// Returns the configured system prompt, if any.
-    pub fn system_prompt(&self) -> Option<&str> {
-        self.system_prompt.as_deref()
+    /// Returns the configured reasoning effort, if any.
+    pub const fn reasoning_effort(&self) -> Option<ReasoningEffort> {
+        self.reasoning_effort
     }
 }
 
@@ -278,13 +244,9 @@ impl fmt::Debug for OpenAiConfig {
             .field("api_key", &"[REDACTED]")
             .field("model", &self.model)
             .field("base_url", &self.base_url)
-            .field("timeout", &self.timeout)
             .field("max_tokens", &self.max_tokens)
             .field("temperature", &self.temperature)
-            .field(
-                "system_prompt_bytes",
-                &self.system_prompt.as_ref().map(String::len),
-            )
+            .field("reasoning_effort", &self.reasoning_effort)
             .finish()
     }
 }

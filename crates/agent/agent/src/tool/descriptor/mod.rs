@@ -1,0 +1,227 @@
+use crate::prelude::*;
+
+use std::{fmt, time::Duration};
+
+const MAX_DESCRIPTION_BYTES: usize = 4 * 1024;
+const MAX_INPUT_SCHEMA_BYTES: usize = 64 * 1024;
+
+/// What a tool can do to the world. Mode policy decides per effect.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Effect {
+    /// Reads the workspace.
+    ReadWorkspace,
+    /// Changes the workspace.
+    WriteWorkspace,
+    /// Runs a process.
+    RunProcess,
+    /// Reaches the network.
+    Network,
+    /// Anything else outside Tau's control; the default for MCP tools.
+    External,
+}
+
+impl Effect {
+    /// Every effect, in bit order.
+    pub const ALL: [Self; 5] = [
+        Self::ReadWorkspace,
+        Self::WriteWorkspace,
+        Self::RunProcess,
+        Self::Network,
+        Self::External,
+    ];
+
+    const fn bit(self) -> u32 {
+        match self {
+            Self::ReadWorkspace => 1 << 0,
+            Self::WriteWorkspace => 1 << 1,
+            Self::RunProcess => 1 << 2,
+            Self::Network => 1 << 3,
+            Self::External => 1 << 4,
+        }
+    }
+}
+
+/// A set of [`Effect`]s.
+#[derive(Clone, Copy, Default, Eq, Hash, PartialEq)]
+pub struct EffectSet(u32);
+
+impl EffectSet {
+    /// The empty set.
+    pub const EMPTY: Self = Self(0);
+
+    /// Returns the set with `effect` added.
+    #[must_use]
+    pub const fn with(self, effect: Effect) -> Self {
+        Self(self.0 | effect.bit())
+    }
+
+    /// Returns whether `effect` is in the set.
+    pub const fn contains(self, effect: Effect) -> bool {
+        self.0 & effect.bit() != 0
+    }
+
+    /// Returns the effects in the set, in bit order.
+    pub fn iter(self) -> impl Iterator<Item = Effect> {
+        Effect::ALL
+            .into_iter()
+            .filter(move |effect| self.contains(*effect))
+    }
+
+    /// Returns the bits, as stored in `ToolCallRequested.effects`.
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<Effect> for EffectSet {
+    fn from(effect: Effect) -> Self {
+        Self::EMPTY.with(effect)
+    }
+}
+
+impl FromIterator<Effect> for EffectSet {
+    fn from_iter<I: IntoIterator<Item = Effect>>(effects: I) -> Self {
+        effects.into_iter().fold(Self::EMPTY, Self::with)
+    }
+}
+
+impl fmt::Debug for EffectSet {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_set().entries(self.iter()).finish()
+    }
+}
+
+/// The shape of a tool's output.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum OutputKind {
+    /// Text returned once.
+    Text,
+    /// Process output, streamed through [`ToolProgress`].
+    Process,
+    /// A diff of the workspace.
+    Diff,
+}
+
+/// A tool's execution deadlines.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ToolDeadlines {
+    default_deadline: Duration,
+    max_deadline: Duration,
+}
+
+impl ToolDeadlines {
+    /// Validates the deadlines.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidRequest`] when `default_deadline` is zero or
+    /// above `max_deadline`. The global `tool_deadline_max` is the engine's to
+    /// apply. No side effects.
+    pub fn try_new(default_deadline: Duration, max_deadline: Duration) -> Result<Self, Error> {
+        if default_deadline.is_zero() || default_deadline > max_deadline {
+            return Err(agent_err!(InvalidRequest, "tool deadlines are invalid"));
+        }
+        Ok(Self {
+            default_deadline,
+            max_deadline,
+        })
+    }
+
+    /// Returns the deadline when a call does not ask for one.
+    pub const fn default_deadline(self) -> Duration {
+        self.default_deadline
+    }
+
+    /// Returns the longest deadline a call may ask for.
+    pub const fn max_deadline(self) -> Duration {
+        self.max_deadline
+    }
+}
+
+/// What a tool is and what it may do.
+#[derive(Clone, Eq, PartialEq)]
+pub struct ToolDescriptor {
+    name: ToolName,
+    description: String,
+    input_schema: String,
+    effects: EffectSet,
+    deadlines: ToolDeadlines,
+    output: OutputKind,
+}
+
+impl ToolDescriptor {
+    /// Validates a descriptor. `input_schema` is opaque JSON Schema text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidRequest`] when `description` or
+    /// `input_schema` is empty or too large. Schema syntax is checked by the
+    /// adapter that sends it. No side effects.
+    pub fn try_new(
+        name: ToolName,
+        description: impl Into<String>,
+        input_schema: impl Into<String>,
+        effects: EffectSet,
+        deadlines: ToolDeadlines,
+        output: OutputKind,
+    ) -> Result<Self, Error> {
+        let description = description.into();
+        let input_schema = input_schema.into();
+        if description.is_empty() || description.len() > MAX_DESCRIPTION_BYTES {
+            return Err(agent_err!(InvalidRequest, "tool description is invalid"));
+        }
+        if input_schema.is_empty() || input_schema.len() > MAX_INPUT_SCHEMA_BYTES {
+            return Err(agent_err!(InvalidRequest, "tool input schema is invalid"));
+        }
+        Ok(Self {
+            name,
+            description,
+            input_schema,
+            effects,
+            deadlines,
+            output,
+        })
+    }
+
+    /// Returns the tool's name.
+    pub const fn name(&self) -> &ToolName {
+        &self.name
+    }
+
+    /// Returns the description shown to the model.
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    /// Returns the JSON Schema text of the arguments.
+    pub fn input_schema(&self) -> &str {
+        &self.input_schema
+    }
+
+    /// Returns the tool's effects.
+    pub const fn effects(&self) -> EffectSet {
+        self.effects
+    }
+
+    /// Returns the tool's deadlines.
+    pub const fn deadlines(&self) -> ToolDeadlines {
+        self.deadlines
+    }
+
+    /// Returns the shape of the tool's output.
+    pub const fn output(&self) -> OutputKind {
+        self.output
+    }
+}
+
+impl fmt::Debug for ToolDescriptor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ToolDescriptor")
+            .field("name", &self.name)
+            .field("effects", &self.effects)
+            .field("deadlines", &self.deadlines)
+            .field("output", &self.output)
+            .finish_non_exhaustive()
+    }
+}

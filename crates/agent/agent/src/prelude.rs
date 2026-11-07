@@ -1,5 +1,8 @@
 pub use crate::{
-    Approval, ApprovalPolicy, AutoApprove, ChatDelta, ChatOutcome, ChatRequest, ChatResponse,
-    ChatRole, ChatTurn, ChatUsage, ContextBudget, ContextStats, Error, ErrorKind, ModelProvider,
-    Tool, ToolActivity, ToolCall, ToolCallId, ToolDefinition, ToolResult, TurnId,
+    BlobRef, BlobSink, BlockIndex, BlockKind, BoundedRead, ChatBlock, ChatMessage, ChatRequest,
+    ChatRequestParts, DiffFileSummary, DiffSummary, Effect, EffectSet, Error, ErrorKind,
+    FileChange, FileDiff, FinishReason, Hunk, Line, LineOp, ModelCallRef, ModelEvent,
+    ModelProvider, OutputKind, ProviderCallId, ProviderCaps, ReasoningReplay, StaticToolRegistry,
+    StructuredDiff, TokenUsage, Tool, ToolArgs, ToolCallRequest, ToolContext, ToolDeadlines,
+    ToolDescriptor, ToolName, ToolOutcome, ToolProgress, ToolRegistry, ToolStatus, WorkspaceHandle,
 };
