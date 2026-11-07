@@ -2473,11 +2473,11 @@ dependencies = [
 name = "tau-blobs"
 version = "0.1.0"
 dependencies = [
- "sha2",
  "tau-base",
  "tau-error-base",
  "tau-id-base",
  "tau-integrity-base",
+ "tau-time-base",
 ]
 
 [[package]]
@@ -2487,8 +2487,10 @@ dependencies = [
  "tau-base",
  "tau-blobs",
  "tau-error-base",
- "tau-observe-base",
+ "tau-id-base",
+ "tau-integrity-base",
  "tau-runtime-base",
+ "tau-time-base",
  "tokio",
 ]
 

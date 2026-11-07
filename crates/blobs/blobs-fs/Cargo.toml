@@ -12,10 +12,11 @@ path = "src/lib.rs"
 [dependencies]
 base = { workspace = true }
 error-base = { workspace = true }
-observe-base = { workspace = true }
+id-base = { workspace = true }
+integrity-base = { workspace = true }
 runtime-base = { workspace = true }
+time-base = { workspace = true }
 blobs = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }
