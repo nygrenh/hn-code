@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET attention_approval_id = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "d056c5f686987018094f9ee62465809baf99d31e9ebd1c492eb42a6b803fb88a"
+}

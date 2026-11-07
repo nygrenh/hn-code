@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT tombstone_floor, next_change_seq - 1 AS \"head!: i64\"\n           FROM master_metadata WHERE singleton = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "tombstone_floor",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "head!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false]
+  },
+  "hash": "5f403726f8c43f70f7ba62f0f8bfd257b6854ffb1d0202c21eceb3b6518eeb99"
+}

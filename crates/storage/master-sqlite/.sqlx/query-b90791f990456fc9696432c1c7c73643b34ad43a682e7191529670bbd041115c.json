@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM catalog_tombstones\n             WHERE removed_at < ?2 AND change_seq IN (\n               SELECT change_seq FROM catalog_tombstones\n               ORDER BY change_seq DESC LIMIT -1 OFFSET ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b90791f990456fc9696432c1c7c73643b34ad43a682e7191529670bbd041115c"
+}

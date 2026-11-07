@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO catalog_tombstones (change_seq, scope, entity_id, removed_at, removed_by_kind,\n            removed_by_device)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "cee48774507e1a2b3020fbac538945ae041dccae4c985965a70b7c1e7fd2bdf3"
+}

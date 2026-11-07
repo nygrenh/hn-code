@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO devices (device_id, static_pub, name, kind, paired_at, paired_via_invite,\n            change_seq)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "334b060d1c7d145aeba8b9eef8d04651778647cf18136a51f6ebee8429111db0"
+}

@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT device_id AS \"device_id!\", change_seq, kind, last_seen_at, name, paired_at,\n            paired_via_invite, revoked_at, revoked_by_device, revoked_by_kind, static_pub\n           FROM devices WHERE device_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "device_id!",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "change_seq",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_seen_at",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "paired_at",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "paired_via_invite",
+        "ordinal": 6,
+        "type_info": "Blob"
+      },
+      {
+        "name": "revoked_at",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "revoked_by_device",
+        "ordinal": 8,
+        "type_info": "Blob"
+      },
+      {
+        "name": "revoked_by_kind",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "static_pub",
+        "ordinal": 10,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, true, false, false, true, true, true, true, false]
+  },
+  "hash": "9a2d5bf4f075e21475b91f97e675c3408ce7e83a8587527d2d36a541168c5d77"
+}

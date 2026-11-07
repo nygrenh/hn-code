@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE master_metadata SET next_change_seq = next_change_seq + ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9658df65381e659dbdf1090b885eb213d61288d3f5e6fd0feac0f20002ea2130"
+}

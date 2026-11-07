@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH RECURSIVE numbers(n) AS (\n           SELECT ?1 UNION ALL SELECT n + 1 FROM numbers WHERE n + 1 < ?1 + ?2\n         )\n         INSERT INTO catalog_tombstones (change_seq, scope, entity_id, removed_at, removed_by_kind)\n         SELECT n, 'session', zeroblob(16), 1000, 'master' FROM numbers",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "87712a213e28ba97c108845f1c8e77048b288c9289a30bafe5bfbd15cd1e5554"
+}

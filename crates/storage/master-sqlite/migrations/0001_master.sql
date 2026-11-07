@@ -1,0 +1,185 @@
+-- Master catalog schema (S3-3 §2.2). `ACTOR(p)` columns are written out in full, and
+-- table constraints follow the columns, as SQLite requires.
+
+CREATE TABLE master_metadata (
+  singleton            INTEGER PRIMARY KEY CHECK (singleton = 1),
+  master_id            BLOB NOT NULL CHECK (length(master_id) = 32),
+  master_static_pub    BLOB NOT NULL CHECK (length(master_static_pub) = 32),
+  identity_alias       TEXT NOT NULL CHECK (identity_alias = 'master-identity'),
+  key_store_backend    TEXT NOT NULL CHECK (key_store_backend IN ('file','os')),
+  display_name         TEXT NOT NULL CHECK (length(CAST(display_name AS BLOB)) BETWEEN 1 AND 64),
+  created_at           INTEGER NOT NULL CHECK (created_at >= 0),
+  boot_epoch           INTEGER NOT NULL CHECK (boot_epoch >= 0),
+  next_change_seq      INTEGER NOT NULL CHECK (next_change_seq >= 1),
+  tombstone_floor      INTEGER NOT NULL DEFAULT 0 CHECK (tombstone_floor >= 0),
+  default_profile_id   BLOB NULL REFERENCES model_profiles(profile_id) ON DELETE RESTRICT,
+  title_profile_id     BLOB NULL REFERENCES model_profiles(profile_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE projects (
+  project_id          BLOB PRIMARY KEY CHECK (length(project_id) = 16),
+  name                TEXT NOT NULL CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 128),
+  slug                TEXT NOT NULL UNIQUE CHECK (length(slug) BETWEEN 1 AND 48 AND slug NOT GLOB '*[^a-z0-9-]*'),
+  repo_path           TEXT NOT NULL UNIQUE CHECK (length(CAST(repo_path AS BLOB)) BETWEEN 2 AND 4096 AND substr(repo_path,1,1) = '/'),
+  default_branch      TEXT NOT NULL CHECK (length(CAST(default_branch AS BLOB)) BETWEEN 1 AND 255),
+  created_by_kind     TEXT NOT NULL CHECK (created_by_kind IN ('master','device')),
+  created_by_device   BLOB NULL CHECK (created_by_device IS NULL OR length(created_by_device) = 32) REFERENCES devices(device_id),
+  created_at          INTEGER NOT NULL CHECK (created_at >= 0),
+  updated_at          INTEGER NOT NULL CHECK (updated_at >= 0),
+  revision            INTEGER NOT NULL CHECK (revision >= 1),
+  archived_at         INTEGER NULL CHECK (archived_at >= 0),
+  archived_by_kind    TEXT NULL CHECK (archived_by_kind IN ('master','device')),
+  archived_by_device  BLOB NULL CHECK (archived_by_device IS NULL OR length(archived_by_device) = 32) REFERENCES devices(device_id),
+  change_seq          INTEGER NOT NULL UNIQUE,
+  CHECK ((created_by_kind IS 'device') = (created_by_device IS NOT NULL)),
+  CHECK ((archived_by_kind IS 'device') = (archived_by_device IS NOT NULL)),
+  CHECK ((archived_at IS NULL) = (archived_by_kind IS NULL))
+) STRICT;
+
+CREATE TABLE devices (
+  device_id          BLOB PRIMARY KEY CHECK (length(device_id) = 32),
+  static_pub         BLOB NOT NULL UNIQUE CHECK (length(static_pub) = 32),
+  name               TEXT NOT NULL CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 64),
+  kind               TEXT NOT NULL CHECK (kind IN ('cli','gui','mobile','other')),
+  paired_at          INTEGER NOT NULL CHECK (paired_at >= 0),
+  paired_via_invite  BLOB NULL REFERENCES invites(invite_id),
+  last_seen_at       INTEGER NULL CHECK (last_seen_at >= 0),
+  revoked_at         INTEGER NULL CHECK (revoked_at >= 0),
+  revoked_by_kind    TEXT NULL CHECK (revoked_by_kind IN ('master','device')),
+  revoked_by_device  BLOB NULL CHECK (revoked_by_device IS NULL OR length(revoked_by_device) = 32) REFERENCES devices(device_id),
+  change_seq         INTEGER NOT NULL UNIQUE,
+  CHECK ((revoked_by_kind IS 'device') = (revoked_by_device IS NOT NULL)),
+  CHECK ((revoked_at IS NULL) = (revoked_by_kind IS NULL))
+) STRICT;
+
+CREATE TABLE invites (
+  invite_id           BLOB PRIMARY KEY CHECK (length(invite_id) = 16),
+  code_salt           BLOB NOT NULL CHECK (length(code_salt) = 16),
+  code_hash           BLOB NOT NULL CHECK (length(code_hash) = 32),
+  label               TEXT NOT NULL CHECK (length(CAST(label AS BLOB)) <= 64),
+  created_by_kind     TEXT NOT NULL CHECK (created_by_kind IN ('master','device')),
+  created_by_device   BLOB NULL CHECK (created_by_device IS NULL OR length(created_by_device) = 32) REFERENCES devices(device_id),
+  created_at          INTEGER NOT NULL CHECK (created_at >= 0),
+  expires_at          INTEGER NOT NULL CHECK (expires_at > created_at AND expires_at - created_at <= 900000),
+  attempts_left       INTEGER NOT NULL CHECK (attempts_left BETWEEN 0 AND 5),
+  state               TEXT NOT NULL CHECK (state IN ('open','used','exhausted','cancelled')),
+  used_at             INTEGER NULL CHECK (used_at >= 0),
+  used_by_device      BLOB NULL REFERENCES devices(device_id) DEFERRABLE INITIALLY DEFERRED,
+  CHECK ((created_by_kind IS 'device') = (created_by_device IS NOT NULL)),
+  CHECK ((state = 'used') = (used_at IS NOT NULL)),
+  CHECK ((state = 'used') = (used_by_device IS NOT NULL)),
+  CHECK (state <> 'exhausted' OR attempts_left = 0)
+) STRICT;
+CREATE INDEX invites_open ON invites(expires_at) WHERE state = 'open';
+
+CREATE TABLE model_profiles (
+  profile_id            BLOB PRIMARY KEY CHECK (length(profile_id) = 16),
+  name                  TEXT NOT NULL UNIQUE CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 64),
+  provider_kind         TEXT NOT NULL CHECK (length(provider_kind) BETWEEN 1 AND 32 AND provider_kind NOT GLOB '*[^a-z0-9_-]*'),
+  model                 TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 128),
+  base_url              TEXT NULL CHECK (base_url IS NULL OR (length(base_url) <= 2048 AND (base_url GLOB 'https://*' OR base_url GLOB 'http://*'))),
+  max_output_tokens     INTEGER NULL CHECK (max_output_tokens IS NULL OR max_output_tokens BETWEEN 1 AND 1048576),
+  context_window_tokens INTEGER NULL CHECK (context_window_tokens IS NULL OR context_window_tokens BETWEEN 1 AND 16777216),
+  temperature_milli     INTEGER NULL CHECK (temperature_milli IS NULL OR temperature_milli BETWEEN 0 AND 2000),
+  reasoning_effort      TEXT NULL CHECK (reasoning_effort IN ('low','medium','high')),
+  credential_ref        TEXT NULL UNIQUE CHECK (credential_ref GLOB 'provider-*'),
+  secret_state          TEXT NOT NULL CHECK (secret_state IN ('none','set')),
+  created_by_kind       TEXT NOT NULL CHECK (created_by_kind IN ('master','device')),
+  created_by_device     BLOB NULL CHECK (created_by_device IS NULL OR length(created_by_device) = 32) REFERENCES devices(device_id),
+  created_at            INTEGER NOT NULL CHECK (created_at >= 0),
+  updated_by_kind       TEXT NOT NULL CHECK (updated_by_kind IN ('master','device')),
+  updated_by_device     BLOB NULL CHECK (updated_by_device IS NULL OR length(updated_by_device) = 32) REFERENCES devices(device_id),
+  updated_at            INTEGER NOT NULL CHECK (updated_at >= 0),
+  revision              INTEGER NOT NULL CHECK (revision >= 1),
+  change_seq            INTEGER NOT NULL UNIQUE,
+  CHECK ((credential_ref IS NULL) = (secret_state = 'none')),
+  CHECK ((created_by_kind IS 'device') = (created_by_device IS NOT NULL)),
+  CHECK ((updated_by_kind IS 'device') = (updated_by_device IS NOT NULL))
+) STRICT;
+
+CREATE TABLE sessions (
+  session_id           BLOB PRIMARY KEY CHECK (length(session_id) = 16),
+  project_id           BLOB NOT NULL REFERENCES projects(project_id) ON DELETE RESTRICT,
+  lifecycle            TEXT NOT NULL CHECK (lifecycle IN ('creating','active','archived','deleting')),
+  availability         TEXT NOT NULL DEFAULT 'ok' CHECK (availability IN ('ok','unavailable','missing')),
+  availability_reason  TEXT NULL CHECK (length(CAST(availability_reason AS BLOB)) <= 256),
+  title                TEXT NOT NULL DEFAULT '' CHECK (length(CAST(title AS BLOB)) <= 200),
+  title_fold           TEXT NOT NULL DEFAULT '',
+  title_source         TEXT NOT NULL CHECK (title_source IN ('none','auto','user')),
+  status               TEXT NOT NULL CHECK (status IN ('idle','queued','running','awaiting_approval','error')),
+  error_reason         TEXT NULL CHECK (error_reason IN ('failed','interrupted')),
+  mode                 TEXT NOT NULL CHECK (mode IN ('ask','plan','agent')),
+  default_profile_id   BLOB NULL CHECK (default_profile_id IS NULL OR length(default_profile_id) = 16),
+  queued_count         INTEGER NOT NULL DEFAULT 0 CHECK (queued_count BETWEEN 0 AND 256),
+  pending_approval_id  BLOB NULL CHECK (pending_approval_id IS NULL OR length(pending_approval_id) = 16),
+  attention_kind       TEXT NOT NULL DEFAULT 'none' CHECK (attention_kind IN ('none','awaiting_approval','turn_finished','turn_failed','interrupted')),
+  attention_turn_id    BLOB NULL CHECK (attention_turn_id IS NULL OR length(attention_turn_id) = 16),
+  attention_at         INTEGER NULL CHECK (attention_at >= 0),
+  attention_seq        INTEGER NULL UNIQUE,
+  attention_approval_id BLOB NULL CHECK (attention_approval_id IS NULL OR length(attention_approval_id) = 16),
+  attention_detail     BLOB NULL CHECK (attention_detail IS NULL OR length(attention_detail) <= 1024),
+  last_resolved_approval_id BLOB NULL CHECK (last_resolved_approval_id IS NULL OR length(last_resolved_approval_id) = 16),
+  last_resolved_outcome TEXT NULL CHECK (last_resolved_outcome IN ('approved','denied','timed_out','cancelled_by_stop','interrupted')),
+  last_resolved_by     BLOB NULL,
+  pending_approvals    INTEGER NOT NULL DEFAULT 0 CHECK (pending_approvals BETWEEN 0 AND 1),
+  last_activity_at     INTEGER NOT NULL CHECK (last_activity_at >= 0),
+  indexed_through_seq  INTEGER NOT NULL CHECK (indexed_through_seq >= 1),
+  summary_version      INTEGER NOT NULL CHECK (summary_version >= 1),
+  open_epoch           INTEGER NULL,
+  created_by_kind      TEXT NOT NULL CHECK (created_by_kind IN ('master','device')),
+  created_by_device    BLOB NULL CHECK (created_by_device IS NULL OR length(created_by_device) = 32) REFERENCES devices(device_id),
+  created_at           INTEGER NOT NULL CHECK (created_at >= 0),
+  archived_at          INTEGER NULL CHECK (archived_at >= 0),
+  archived_by_kind     TEXT NULL CHECK (archived_by_kind IN ('master','device')),
+  archived_by_device   BLOB NULL CHECK (archived_by_device IS NULL OR length(archived_by_device) = 32) REFERENCES devices(device_id),
+  delete_requested_at  INTEGER NULL CHECK (delete_requested_at >= 0),
+  deleted_by_kind      TEXT NULL CHECK (deleted_by_kind IN ('master','device')),
+  deleted_by_device    BLOB NULL CHECK (deleted_by_device IS NULL OR length(deleted_by_device) = 32) REFERENCES devices(device_id),
+  change_seq           INTEGER NOT NULL UNIQUE,
+  CHECK ((availability = 'ok') = (availability_reason IS NULL)),
+  CHECK ((status = 'error') = (error_reason IS NOT NULL)),
+  CHECK ((status = 'awaiting_approval') = (pending_approval_id IS NOT NULL)),
+  -- A cleared attention keeps its seq only to announce a resolved approval.
+  CHECK (attention_kind <> 'none' OR attention_seq IS NULL OR last_resolved_approval_id IS NOT NULL),
+  CHECK (attention_kind = 'none' OR attention_seq IS NOT NULL),
+  CHECK ((created_by_kind IS 'device') = (created_by_device IS NOT NULL)),
+  CHECK ((archived_by_kind IS 'device') = (archived_by_device IS NOT NULL)),
+  CHECK ((lifecycle = 'archived') = (archived_at IS NOT NULL)),
+  CHECK ((archived_at IS NULL) = (archived_by_kind IS NULL)),
+  CHECK ((deleted_by_kind IS 'device') = (deleted_by_device IS NOT NULL)),
+  CHECK ((lifecycle = 'deleting') = (delete_requested_at IS NOT NULL)),
+  CHECK ((delete_requested_at IS NULL) = (deleted_by_kind IS NULL))
+) STRICT;
+CREATE INDEX sessions_by_project  ON sessions(project_id, last_activity_at DESC) WHERE lifecycle IN ('active','archived');
+CREATE INDEX sessions_by_activity ON sessions(last_activity_at DESC)             WHERE lifecycle IN ('active','archived');
+CREATE INDEX sessions_open        ON sessions(open_epoch)                        WHERE open_epoch IS NOT NULL;
+CREATE INDEX sessions_attention   ON sessions(attention_seq)                     WHERE attention_seq IS NOT NULL;
+CREATE INDEX sessions_by_profile  ON sessions(default_profile_id)                WHERE default_profile_id IS NOT NULL;
+
+CREATE TABLE catalog_tombstones (
+  change_seq         INTEGER PRIMARY KEY,
+  scope              TEXT NOT NULL CHECK (scope IN ('session','profile')),
+  entity_id          BLOB NOT NULL CHECK (length(entity_id) = 16),
+  removed_at         INTEGER NOT NULL CHECK (removed_at >= 0),
+  removed_by_kind    TEXT NOT NULL CHECK (removed_by_kind IN ('master','device')),
+  removed_by_device  BLOB NULL CHECK (removed_by_device IS NULL OR length(removed_by_device) = 32) REFERENCES devices(device_id),
+  CHECK ((removed_by_kind IS 'device') = (removed_by_device IS NOT NULL))
+) STRICT;
+
+CREATE TABLE master_idempotency (
+  actor_key           BLOB NOT NULL CHECK (length(actor_key) = 32),
+  idempotency_key     BLOB NOT NULL CHECK (length(idempotency_key) = 16),
+  command_kind        TEXT NOT NULL CHECK (length(command_kind) <= 48),
+  command_digest      BLOB NOT NULL CHECK (length(command_digest) = 32),
+  state               TEXT NOT NULL CHECK (state IN ('pending','done')),
+  result              BLOB NULL CHECK (result IS NULL OR length(result) <= 4096),
+  -- Links a pending record to its index row, so recovery cannot create a second session.
+  pending_session_id  BLOB NULL CHECK (pending_session_id IS NULL OR length(pending_session_id) = 16),
+  created_at          INTEGER NOT NULL CHECK (created_at >= 0),
+  completed_at        INTEGER NULL CHECK (completed_at >= 0),
+  CHECK ((state = 'done') = (result IS NOT NULL)),
+  CHECK ((state = 'pending') = (pending_session_id IS NOT NULL)),
+  PRIMARY KEY (actor_key, idempotency_key)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX master_idempotency_age ON master_idempotency(created_at);
+CREATE INDEX master_idempotency_pending ON master_idempotency(pending_session_id) WHERE state = 'pending';

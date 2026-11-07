@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE invites SET attempts_left = ?2, state = ?3, used_at = ?4, used_by_device = ?5\n         WHERE invite_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "0841cd13355f345af363353ec0aade3e54285c1313a5d8f2afeea2f266e0ce49"
+}

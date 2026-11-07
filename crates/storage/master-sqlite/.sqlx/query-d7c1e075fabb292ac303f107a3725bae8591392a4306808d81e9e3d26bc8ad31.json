@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM sessions WHERE session_id = ?1 AND lifecycle = 'creating'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "d7c1e075fabb292ac303f107a3725bae8591392a4306808d81e9e3d26bc8ad31"
+}

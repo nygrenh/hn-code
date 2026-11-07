@@ -1,0 +1,43 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT change_seq AS \"change_seq!\", scope, entity_id, removed_at, removed_by_kind,\n            removed_by_device\n           FROM catalog_tombstones WHERE scope = 'session' AND change_seq > ?1\n           ORDER BY change_seq LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "change_seq!",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "scope",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "entity_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "removed_at",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "removed_by_kind",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "removed_by_device",
+        "ordinal": 5,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false, false, false, false, false, true]
+  },
+  "hash": "dcfdfc211ec9fc196ac88f3165e674c5aa61da3ba46d0be16c4218d1f40981b3"
+}

@@ -1,0 +1,73 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT invite_id AS \"invite_id!\", attempts_left, code_hash, code_salt, created_at,\n            created_by_device, created_by_kind, expires_at, label, state, used_at, used_by_device\n           FROM invites WHERE invite_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "invite_id!",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "attempts_left",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "code_hash",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "code_salt",
+        "ordinal": 3,
+        "type_info": "Blob"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_by_device",
+        "ordinal": 5,
+        "type_info": "Blob"
+      },
+      {
+        "name": "created_by_kind",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "label",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "state",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "used_at",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "used_by_device",
+        "ordinal": 11,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, false, false, true, false, false, false, false, true, true]
+  },
+  "hash": "aac24c107e09f80f53dc648bf8ebedc9affc7fa85545dc9a7e82ddc1b20a466f"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM master_idempotency WHERE state = 'done' AND created_at < ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "5e38603d336e729188ea6b78879e22919b2394be7b77f7a587fec84d01cbcb51"
+}

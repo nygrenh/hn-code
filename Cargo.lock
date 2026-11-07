@@ -2653,9 +2653,15 @@ version = "0.1.0"
 name = "tau-master-sqlite"
 version = "0.1.0"
 dependencies = [
+ "sqlx",
+ "tau-base",
  "tau-catalog",
  "tau-error-base",
+ "tau-id-base",
  "tau-storage-base",
+ "tau-time-base",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

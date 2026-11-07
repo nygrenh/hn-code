@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE master_metadata SET master_id = zeroblob(32)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "d9a67d586e70ea1c5b2bb64a0e160c0f1e13a24815e2600f6b14c8bcca786150"
+}

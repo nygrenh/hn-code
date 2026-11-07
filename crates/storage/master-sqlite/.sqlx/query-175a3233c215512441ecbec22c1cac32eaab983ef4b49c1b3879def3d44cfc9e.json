@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET lifecycle = 'active', title = ?2, title_fold = ?3, title_source = ?4,\n            status = ?5, error_reason = ?6, mode = ?7, default_profile_id = ?8, queued_count = ?9,\n            pending_approval_id = ?10, pending_approvals = ?11, last_activity_at = ?12,\n            indexed_through_seq = ?13, summary_version = ?14, change_seq = ?15\n         WHERE session_id = ?1 AND lifecycle = 'creating'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": []
+  },
+  "hash": "175a3233c215512441ecbec22c1cac32eaab983ef4b49c1b3879def3d44cfc9e"
+}

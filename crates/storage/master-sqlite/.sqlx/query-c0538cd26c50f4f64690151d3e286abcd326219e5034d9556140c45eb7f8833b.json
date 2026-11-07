@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT next_change_seq FROM master_metadata WHERE singleton = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "next_change_seq",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "c0538cd26c50f4f64690151d3e286abcd326219e5034d9556140c45eb7f8833b"
+}
