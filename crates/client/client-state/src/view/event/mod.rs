@@ -1,0 +1,280 @@
+//! Events the core emits for UIs.
+use crate::prelude::*;
+
+use id_base::{BlockId, DeviceId, MasterId, SessionId, TurnId};
+
+use super::codes::{BlockKind, SessionStatus, TurnOutcome, TurnPhase};
+use super::connection::MasterPhase;
+use super::intent::{IntentId, IntentStatus, RpcFailure};
+
+/// Why a record failed verification.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum IntegrityFault {
+    /// The record bytes do not decode strictly.
+    InvalidRecord,
+    /// The redundant `seq` or `hash` copy differs from the record.
+    ClaimedMismatch,
+    /// A sequence gap or repeat.
+    SequenceBreak {
+        /// The next sequence the chain allows.
+        expected: u64,
+        /// The sequence found.
+        actual: u64,
+    },
+    /// `prev_hash` does not link to the previous record.
+    PrevHashMismatch,
+    /// The record belongs to another session.
+    SessionMismatch,
+    /// The chain does not start with `SessionCreated`, or has a second one.
+    InvalidGenesis,
+    /// The chain was created by another master.
+    MasterMismatch,
+    /// A known kind's body does not decode.
+    InvalidBody,
+    /// The body refers to something the chain never created.
+    InvalidProjection,
+    /// `Live` disagrees with the verified head.
+    LiveMismatch,
+}
+
+/// A record the master sent failed verification; the session stops following.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct IntegrityFailure {
+    /// The sequence the failing record claimed.
+    pub seq: u64,
+    /// Why.
+    pub fault: IntegrityFault,
+}
+
+/// A frame broke a protocol rule. Never hangs anything: the frame is dropped and
+/// a pending request fails.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ProtocolViolation {
+    /// A response whose `corr` is not in flight.
+    UnexpectedCorr {
+        /// The `corr`.
+        corr: u32,
+        /// The frame's kind.
+        kind: String,
+    },
+    /// A response of another kind than the request declares.
+    WrongKind {
+        /// `corr` of the request.
+        corr: u32,
+        /// The declared kind.
+        expected: String,
+        /// The kind that arrived.
+        actual: String,
+    },
+    /// A push that carries a `corr`.
+    PushWithCorr {
+        /// The `corr`.
+        corr: u32,
+        /// The push kind.
+        kind: String,
+    },
+    /// A frame that is not valid in the current phase or role.
+    UnexpectedFrame {
+        /// The frame's kind.
+        kind: String,
+    },
+    /// A push naming a subscription this client never opened.
+    UnknownSubscription {
+        /// The subscription id.
+        sub: u32,
+        /// The push kind.
+        kind: String,
+    },
+    /// A frame whose body could not be used.
+    MalformedBody {
+        /// The frame's kind.
+        kind: String,
+    },
+    /// The master answered a frame of ours with a connection-level error.
+    ConnectionError(RpcFailure),
+    /// An ephemeral frame named a block the chain never started.
+    UnknownBlock {
+        /// The block.
+        block: BlockId,
+    },
+}
+
+/// What changed in an opened session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum SessionChange {
+    /// The local projection was dropped and is being rebuilt: redraw from scratch.
+    ProjectionReset,
+    /// Title or policy changed.
+    Metadata,
+    /// Status as received.
+    Status(SessionStatus),
+    /// Subscription state or replay position changed.
+    Sync,
+    /// Replay finished: from here on, events happen as they commit.
+    CaughtUp,
+    /// A turn began.
+    TurnStarted(TurnId),
+    /// A turn's phase or round changed.
+    TurnProgress {
+        /// The turn.
+        turn: TurnId,
+        /// Its phase.
+        phase: TurnPhase,
+    },
+    /// A turn ended.
+    TurnFinished {
+        /// The turn.
+        turn: TurnId,
+        /// How.
+        outcome: TurnOutcome,
+    },
+    /// The active branch changed.
+    ActiveBranch(Option<TurnId>),
+    /// A user message was recorded.
+    UserMessage(TurnId),
+    /// A block opened.
+    BlockStarted {
+        /// Its turn.
+        turn: TurnId,
+        /// The block.
+        block: BlockId,
+        /// Text or thinking.
+        kind: BlockKind,
+    },
+    /// Text to append to an open block's overlay.
+    BlockDelta {
+        /// Its turn.
+        turn: TurnId,
+        /// The block.
+        block: BlockId,
+        /// Last delta this text includes.
+        delta_seq: u32,
+        /// The text.
+        text: String,
+    },
+    /// The overlay was replaced from a snapshot: redraw it.
+    BlockSnapshot {
+        /// Its turn.
+        turn: TurnId,
+        /// The block.
+        block: BlockId,
+    },
+    /// Deltas were lost: the overlay stays as shown until a snapshot or completion.
+    BlockFrozen {
+        /// Its turn.
+        turn: TurnId,
+        /// The block.
+        block: BlockId,
+    },
+    /// The block's durable content supersedes the overlay.
+    BlockCompleted {
+        /// Its turn.
+        turn: TurnId,
+        /// The block.
+        block: BlockId,
+    },
+    /// The block ended without content.
+    BlockAborted {
+        /// Its turn.
+        turn: TurnId,
+        /// The block.
+        block: BlockId,
+    },
+}
+
+/// Something a UI may want to react to. Current state is always available from
+/// the views; events say when to look.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ClientEvent {
+    /// A master's connection phase changed.
+    Connection {
+        /// The master.
+        master: MasterId,
+        /// The phase.
+        phase: MasterPhase,
+    },
+    /// The master does not know this device and has no invite to redeem.
+    PairingRequired {
+        /// The master.
+        master: MasterId,
+    },
+    /// Pairing succeeded; persist the credential and registry entry.
+    Paired {
+        /// The master.
+        master: MasterId,
+        /// This device.
+        device: DeviceId,
+        /// Its name.
+        device_name: String,
+    },
+    /// The invite was refused; a different one is needed.
+    PairingFailed {
+        /// The master.
+        master: MasterId,
+        /// What the master said.
+        failure: RpcFailure,
+    },
+    /// The outbox lives in memory only, and a restart loses it.
+    OutboxVolatile {
+        /// The master.
+        master: MasterId,
+    },
+    /// An intent advanced.
+    Intent {
+        /// The intent.
+        id: IntentId,
+        /// Its status.
+        status: IntentStatus,
+    },
+    /// Projects or session rows changed.
+    SessionListChanged {
+        /// The master.
+        master: MasterId,
+    },
+    /// An opened session changed.
+    Session {
+        /// The session.
+        session: Q<SessionId>,
+        /// What changed.
+        change: SessionChange,
+    },
+    /// A record could not be verified; the session stopped following.
+    IntegrityFailed {
+        /// The session.
+        session: Q<SessionId>,
+        /// What failed.
+        failure: IntegrityFailure,
+    },
+    /// An unknown critical record froze the projection; a client upgrade is needed.
+    UpgradeRequired {
+        /// The session.
+        session: Q<SessionId>,
+        /// The record's sequence.
+        seq: u64,
+        /// Its kind number.
+        kind: u16,
+    },
+    /// A `MUST_UNDERSTAND` frame arrived that this build does not know.
+    UpgradeRequiredByFrame {
+        /// The master.
+        master: MasterId,
+        /// The frame kind.
+        kind: u16,
+    },
+    /// The master ended or refused this session's subscription, for good.
+    SessionGone {
+        /// The session.
+        session: Q<SessionId>,
+    },
+    /// A frame broke a protocol rule.
+    Protocol {
+        /// The master.
+        master: MasterId,
+        /// What happened.
+        violation: ProtocolViolation,
+    },
+}

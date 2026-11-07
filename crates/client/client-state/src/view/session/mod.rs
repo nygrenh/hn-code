@@ -1,0 +1,347 @@
+//! The transcript of one session: durable blocks plus the live overlay.
+use crate::prelude::*;
+
+use std::sync::Arc;
+
+use event_records::re_exports::BlobDigest;
+use id_base::{BlockId, DeviceId, ItemId, MessageId, ProfileId, ProjectId, SessionId, TurnId};
+use time_base::Timestamp;
+
+use super::codes::{
+    BlockAbortReason, BlockKind, Effects, FailureClass, InterruptReason, Mode, SessionStatus,
+    TitleSource, TurnOrigin, TurnOutcome, TurnPhase,
+};
+use super::event::IntegrityFailure;
+
+/// Who did something.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Actor {
+    /// A paired device.
+    Device(DeviceId),
+    /// The master itself.
+    Master,
+}
+
+/// A reference to a content-addressed session blob.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct BlobRefView {
+    /// SHA-256 of the content.
+    pub digest: BlobDigest,
+    /// Size in bytes.
+    pub size: u64,
+    /// Media type.
+    pub media_type: String,
+}
+
+/// Durable message or block content.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum ContentView {
+    /// Markdown or plain text held inline.
+    Inline(String),
+    /// Stored as a blob; render the preview and fetch lazily.
+    Blob {
+        /// The blob.
+        blob: BlobRefView,
+        /// UTF-8 safe prefix of the content.
+        preview: String,
+    },
+}
+
+/// A named attachment.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct AttachmentView {
+    /// The blob.
+    pub blob: BlobRefView,
+    /// Display file name.
+    pub name: String,
+}
+
+/// How a user message entered its turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MessageOrigin {
+    /// The message that opened the turn.
+    TurnStart,
+    /// A steer delivered before a tool round.
+    Steer {
+        /// The steered item.
+        item_id: ItemId,
+        /// The round it preceded.
+        before_round: u32,
+    },
+}
+
+/// A user message in a turn.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserMessageView {
+    /// The message.
+    pub message_id: MessageId,
+    /// How it entered the turn.
+    pub origin: MessageOrigin,
+    /// Its content.
+    pub content: ContentView,
+    /// Its attachments.
+    pub attachments: Vec<AttachmentView>,
+    /// Who sent it.
+    pub sent_by: Actor,
+    /// When it was recorded.
+    pub at: Timestamp,
+}
+
+/// Whether live deltas are still extending an open block.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StreamState {
+    /// Deltas apply in order.
+    Live,
+    /// Deltas were lost; the text stays as shown until a snapshot or completion.
+    Frozen,
+}
+
+/// An open block's ephemeral overlay: snapshot plus deltas, never stored.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OpenBlock {
+    /// Text known so far.
+    pub text: String,
+    /// Bytes before `text` that a snapshot left out.
+    pub omitted_prefix_bytes: u64,
+    /// Last delta included in `text`.
+    pub last_delta_seq: u32,
+    /// Whether deltas still apply.
+    pub stream: StreamState,
+}
+
+/// A block's durable state; completion supersedes the overlay.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum BlockState {
+    /// Streaming.
+    Open(OpenBlock),
+    /// Durably complete.
+    Completed {
+        /// The full content.
+        content: ContentView,
+        /// Whether the block was cut short, for example by Stop.
+        partial: bool,
+    },
+    /// Ended without content.
+    Aborted {
+        /// Why.
+        reason: BlockAbortReason,
+    },
+}
+
+/// One text or thinking block.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BlockView {
+    /// The block.
+    pub id: BlockId,
+    /// Text or thinking.
+    pub kind: BlockKind,
+    /// Model round.
+    pub round: u32,
+    /// Position within the round.
+    pub ordinal: u32,
+    /// State.
+    pub state: BlockState,
+}
+
+/// One row of a turn, in commit order. Tool rows and approvals join in P4.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TranscriptEntry {
+    /// A user message.
+    User(UserMessageView),
+    /// A model block.
+    Block(BlockView),
+}
+
+/// Token counters.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct UsageView {
+    /// Input tokens.
+    pub input: u64,
+    /// Output tokens.
+    pub output: u64,
+    /// Reasoning tokens.
+    pub reasoning: u64,
+    /// Cache-read tokens.
+    pub cache_read: u64,
+    /// Cache-write tokens.
+    pub cache_write: u64,
+}
+
+/// How a finished turn ended.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TurnFinish {
+    /// Outcome.
+    pub outcome: TurnOutcome,
+    /// Failure class of a failed turn.
+    pub failure_class: Option<FailureClass>,
+    /// Sanitised message.
+    pub message: Option<String>,
+    /// Stop item that ended the turn.
+    pub stop_item: Option<ItemId>,
+    /// For an interruption: whether effects may have happened.
+    pub effects: Option<Effects>,
+    /// For an interruption: why.
+    pub interrupt_reason: Option<InterruptReason>,
+    /// Whether cleanup did not finish.
+    pub cleanup_incomplete: bool,
+    /// Model rounds run.
+    pub rounds: u32,
+    /// Time spent working, in milliseconds.
+    pub active_ms: u64,
+    /// Wall-clock time, in milliseconds.
+    pub wall_ms: u64,
+    /// When it finished.
+    pub at: Timestamp,
+}
+
+/// Whether a turn is still running.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TurnState {
+    /// Running.
+    Running {
+        /// Latest phase, when the master has reported one.
+        phase: Option<TurnPhase>,
+        /// Latest model round.
+        round: u16,
+    },
+    /// Finished.
+    Finished(TurnFinish),
+}
+
+/// One turn with its entries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TurnView {
+    /// The turn.
+    pub id: TurnId,
+    /// The work item it ran as.
+    pub item_id: ItemId,
+    /// Parent turn in the tree.
+    pub parent: Option<TurnId>,
+    /// The sibling this turn supersedes.
+    pub supersedes: Option<TurnId>,
+    /// Why it started.
+    pub origin: TurnOrigin,
+    /// Model profile used.
+    pub profile: Option<ProfileId>,
+    /// Provider kind.
+    pub provider_kind: String,
+    /// Model.
+    pub model: String,
+    /// Mode for this turn.
+    pub mode: Mode,
+    /// Who submitted it.
+    pub submitted_by: Actor,
+    /// When it started.
+    pub started_at: Timestamp,
+    /// Running or finished.
+    pub state: TurnState,
+    /// Token usage so far.
+    pub usage: UsageView,
+    /// Rows in commit order.
+    pub entries: Vec<TranscriptEntry>,
+}
+
+impl TurnView {
+    /// The block with `id`, if it belongs to this turn.
+    pub fn block(&self, id: BlockId) -> Option<&BlockView> {
+        self.entries.iter().find_map(|entry| match entry {
+            TranscriptEntry::Block(block) if block.id == id => Some(block),
+            _ => None,
+        })
+    }
+}
+
+/// Whether the projection follows the chain.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ProjectionState {
+    /// Every verified record so far is projected or deliberately skipped.
+    Current,
+    /// An unknown critical kind stopped projection before `seq`; later records
+    /// are still verified and kept.
+    UpgradeRequired {
+        /// The record that froze projection.
+        seq: u64,
+        /// Its kind number.
+        kind: u16,
+    },
+    /// The master sent a record that failed verification.
+    IntegrityFailed(IntegrityFailure),
+}
+
+/// How this client's subscription to the session stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SyncState {
+    /// No live subscription.
+    Detached,
+    /// Requested or replaying.
+    CatchingUp,
+    /// Replay done; events arrive as they commit.
+    Live,
+}
+
+/// A record kept but not projected.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct KeptRecordView {
+    /// Its position in the chain.
+    pub seq: u64,
+    /// Its kind number.
+    pub kind: u16,
+}
+
+/// A snapshot of one opened session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionView {
+    /// The session.
+    pub session: Q<SessionId>,
+    /// Its project, from the first event.
+    pub project: Option<ProjectId>,
+    /// Title; empty until set.
+    pub title: String,
+    /// Where the title came from.
+    pub title_source: TitleSource,
+    /// Session mode.
+    pub mode: Mode,
+    /// Default model profile.
+    pub default_profile: Option<ProfileId>,
+    /// Status as received.
+    pub status: SessionStatus,
+    /// Whether the session is archived.
+    pub archived: bool,
+    /// Whether the session's actor could not open.
+    pub unavailable: bool,
+    /// Last verified sequence; 0 before the first event.
+    pub head_seq: u64,
+    /// Head the master last reported.
+    pub server_head_seq: u64,
+    /// Subscription state.
+    pub sync: SyncState,
+    /// Whether the projection is still following the chain.
+    pub projection: ProjectionState,
+    /// Leaf of the active branch.
+    pub active_leaf: Option<TurnId>,
+    /// Active branch from root to leaf.
+    pub active_path: Vec<TurnId>,
+    /// Every turn, in start order.
+    pub turns: Vec<Arc<TurnView>>,
+    /// Records kept but not projected.
+    pub kept_records: Vec<KeptRecordView>,
+}
+
+impl SessionView {
+    /// The turn with `id`.
+    pub fn turn(&self, id: TurnId) -> Option<&TurnView> {
+        self.turns
+            .iter()
+            .find(|turn| turn.id == id)
+            .map(Arc::as_ref)
+    }
+
+    /// The turns of the active branch, root first.
+    pub fn active_turns(&self) -> impl Iterator<Item = &TurnView> {
+        self.active_path.iter().filter_map(|id| self.turn(*id))
+    }
+}

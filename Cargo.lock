@@ -2769,6 +2769,7 @@ dependencies = [
 name = "tau-client-state"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "tau-error-base",
  "tau-event-log",
  "tau-event-records",

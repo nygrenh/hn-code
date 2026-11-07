@@ -1,0 +1,84 @@
+//! `WireEvent` to verified record, and record values to view values.
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module uses no prelude item"
+)]
+use crate::prelude::*;
+
+use event_log::{EncodedRecord, EventHash, EventSeq, verify_claimed};
+use event_records::{Actor as RecordActor, AttachmentRef, BlobRef, Content, Usage};
+use protocol::WireEvent;
+
+use crate::view::{
+    Actor, AttachmentView, BlobRefView, ContentView, IntegrityFailure, IntegrityFault, UsageView,
+};
+
+/// Decodes the record strictly and checks the redundant `seq` and `hash` copies.
+pub(crate) fn verified_record(event: WireEvent) -> Result<EncodedRecord, IntegrityFailure> {
+    let WireEvent { seq, hash, record } = event;
+    let failure = |fault| IntegrityFailure { seq, fault };
+    let record = EncodedRecord::decode_strict(record.into_vec())
+        .map_err(|_error| failure(IntegrityFault::InvalidRecord))?;
+    let claimed = EventSeq::new(seq).map_err(|_error| failure(IntegrityFault::ClaimedMismatch))?;
+    verify_claimed(&record, claimed, EventHash::from_bytes(hash.into_bytes()))
+        .map_err(|_error| failure(IntegrityFault::ClaimedMismatch))?;
+    Ok(record)
+}
+
+/// The semantic fault of a chain verification error.
+pub(crate) fn fault_of(error: &event_log::Error) -> IntegrityFault {
+    match error.kind() {
+        event_log::ErrorKind::SequenceBreak { expected, actual } => {
+            IntegrityFault::SequenceBreak { expected, actual }
+        }
+        event_log::ErrorKind::SessionMismatch { .. } => IntegrityFault::SessionMismatch,
+        event_log::ErrorKind::PrevHashMismatch { .. } => IntegrityFault::PrevHashMismatch,
+        event_log::ErrorKind::InvalidGenesis | event_log::ErrorKind::MisplacedGenesis { .. } => {
+            IntegrityFault::InvalidGenesis
+        }
+        event_log::ErrorKind::HashMismatch { .. } => IntegrityFault::ClaimedMismatch,
+        _ => IntegrityFault::InvalidRecord,
+    }
+}
+
+pub(crate) const fn actor_view(actor: RecordActor) -> Actor {
+    match actor {
+        RecordActor::Device(device) => Actor::Device(device),
+        RecordActor::Master => Actor::Master,
+    }
+}
+
+fn blob_view(blob: BlobRef) -> BlobRefView {
+    BlobRefView {
+        digest: blob.digest,
+        size: blob.size,
+        media_type: blob.media_type.as_str().to_owned(),
+    }
+}
+
+pub(crate) fn content_view(content: Content) -> ContentView {
+    match content {
+        Content::Inline(text) => ContentView::Inline(text.into_string()),
+        Content::Blob { blob, preview } => ContentView::Blob {
+            blob: blob_view(blob),
+            preview: preview.into_string(),
+        },
+    }
+}
+
+pub(crate) fn attachment_view(attachment: &AttachmentRef) -> AttachmentView {
+    AttachmentView {
+        name: attachment.name.as_str().to_owned(),
+        blob: blob_view(attachment.blob.clone()),
+    }
+}
+
+pub(crate) const fn usage_view(usage: Usage) -> UsageView {
+    UsageView {
+        input: usage.input,
+        output: usage.output,
+        reasoning: usage.reasoning,
+        cache_read: usage.cache_read,
+        cache_write: usage.cache_write,
+    }
+}

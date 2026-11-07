@@ -1,0 +1,486 @@
+//! One master: connection lifecycle, heartbeat, and sending what is due.
+use crate::prelude::*;
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use id_base::{MasterId, SessionId};
+use protocol::{
+    Capability, ClientBody, ClientInfo, CodecName, Corr, FrameHeaderParts, Goodbye, GoodbyeReason,
+    Hello, LimitsW, Ping, ProtocolRange, StaticPub, SubId, WireCodec,
+};
+
+use crate::catalog::CatalogProjection;
+use crate::config::ClientConfig;
+use crate::correlation::{CorrTable, Pending, Purpose};
+use crate::machine::{ConnectionId, OutboundFrame, TransportEvent};
+use crate::outbox::Outbox;
+use crate::ports::Entropy;
+use crate::session::SessionModel;
+use crate::subscriptions::{SubTable, Target, Wanted};
+use crate::view::{
+    ClientEvent, ConnectionView, DeltaPreference, DeviceView, FollowMode, IntentFailure, IntentId,
+    IntentStatus, MasterPhase, MasterSpec, OutboxRow, PairingTicket, ProtocolViolation,
+    SessionChange, SessionListView, SessionView, SyncState,
+};
+
+mod frames;
+mod intents;
+mod pump;
+
+/// What one `handle` call works with.
+pub(crate) struct Ctx<'a> {
+    pub(crate) now: Instant,
+    pub(crate) config: &'a ClientConfig,
+    pub(crate) entropy: &'a mut dyn Entropy,
+    pub(crate) next_conn: &'a mut u64,
+    pub(crate) effects: &'a mut Vec<Effect>,
+}
+
+impl Ctx<'_> {
+    pub(crate) fn emit(&mut self, event: ClientEvent) {
+        self.effects.push(Effect::Emit(event));
+    }
+
+    pub(crate) fn intent(&mut self, id: IntentId, status: IntentStatus) {
+        self.emit(ClientEvent::Intent { id, status });
+    }
+}
+
+/// What `Welcome` and `Paired` settled for the current connection.
+#[derive(Debug)]
+pub(crate) struct Negotiated {
+    pub(crate) codec: WireCodec,
+    pub(crate) limits: LimitsW,
+    pub(crate) capabilities: Vec<Capability>,
+}
+
+#[derive(Debug)]
+pub(crate) struct MasterState {
+    id: MasterId,
+    label: String,
+    endpoints: Vec<String>,
+    phase: MasterPhase,
+    conn: Option<ConnectionId>,
+    ticket: Option<PairingTicket>,
+    negotiated: Option<Negotiated>,
+    device: Option<DeviceView>,
+    master_name: Option<String>,
+    corr: CorrTable,
+    subs: SubTable,
+    outbox: Outbox,
+    catalog: CatalogProjection,
+    sessions: BTreeMap<SessionId, SessionModel>,
+    phase_deadline: Option<Instant>,
+    next_ping: Option<Instant>,
+    liveness_deadline: Option<Instant>,
+    ping_nonce: u64,
+    backoff_attempt: u32,
+}
+
+impl MasterState {
+    pub(crate) fn new(spec: MasterSpec, config: &ClientConfig) -> Self {
+        let mut subs = SubTable::new();
+        subs.want(
+            Target::SessionList,
+            Wanted::new(DeltaPreference::Off, FollowMode::Live),
+        );
+        Self {
+            id: spec.id,
+            label: spec.label,
+            endpoints: spec.endpoints,
+            phase: MasterPhase::Disconnected,
+            conn: None,
+            ticket: spec.ticket,
+            negotiated: None,
+            device: None,
+            master_name: None,
+            corr: CorrTable::new(),
+            subs,
+            outbox: Outbox::new(config.max_outbox),
+            catalog: CatalogProjection::default(),
+            sessions: BTreeMap::new(),
+            phase_deadline: None,
+            next_ping: None,
+            liveness_deadline: None,
+            ping_nonce: 0,
+            backoff_attempt: 0,
+        }
+    }
+
+    pub(crate) fn connection_view(&self) -> ConnectionView {
+        ConnectionView {
+            master: self.id,
+            label: self.label.clone(),
+            master_name: self.master_name.clone(),
+            phase: self.phase,
+            device: self.device.clone(),
+            capabilities: self
+                .negotiated
+                .as_ref()
+                .map_or_else(Vec::new, |negotiated| {
+                    negotiated
+                        .capabilities
+                        .iter()
+                        .map(|capability| capability.0.clone())
+                        .collect()
+                }),
+        }
+    }
+
+    pub(crate) fn session_list(&self) -> SessionListView {
+        self.catalog.view()
+    }
+
+    pub(crate) fn session(&self, session: SessionId) -> Option<&SessionView> {
+        self.sessions.get(&session).map(SessionModel::view)
+    }
+
+    pub(crate) fn outbox_rows(&self) -> Vec<OutboxRow> {
+        self.outbox.rows()
+    }
+
+    pub(crate) fn kept_record(&self, session: SessionId, seq: u64) -> Option<&[u8]> {
+        self.sessions.get(&session)?.kept_bytes(seq)
+    }
+
+    pub(crate) fn next_deadline(&self, now: Instant) -> Option<Instant> {
+        let backoff = match self.phase {
+            MasterPhase::Backoff { until } => Some(until),
+            _ => None,
+        };
+        // Retries only run while connected; other phases wake for their own deadline.
+        let ready = self.phase == MasterPhase::Ready;
+        [
+            backoff,
+            self.phase_deadline,
+            self.next_ping,
+            self.liveness_deadline,
+            self.corr.next_deadline(),
+            self.outbox.next_retry(now).filter(|_| ready),
+            self.subs.next_retry(now).filter(|_| ready),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    fn set_phase(&mut self, ctx: &mut Ctx<'_>, phase: MasterPhase) {
+        if self.phase != phase {
+            self.phase = phase;
+            ctx.emit(ClientEvent::Connection {
+                master: self.id,
+                phase,
+            });
+        }
+    }
+
+    /// Opens a connection unless one is under way or the phase forbids it.
+    pub(crate) fn connect(&mut self, ctx: &mut Ctx<'_>) {
+        if self.conn.is_some() || self.phase.is_terminal() {
+            return;
+        }
+        let conn = ConnectionId::new(*ctx.next_conn);
+        *ctx.next_conn = ctx.next_conn.saturating_add(1);
+        self.conn = Some(conn);
+        self.phase_deadline = Some(ctx.now + ctx.config.connect_deadline);
+        self.set_phase(ctx, MasterPhase::Connecting);
+        ctx.effects.push(Effect::Connect {
+            master: self.id,
+            conn,
+            endpoints: self.endpoints.clone(),
+        });
+    }
+
+    pub(crate) fn on_transport(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        conn: ConnectionId,
+        event: TransportEvent,
+    ) {
+        if self.conn != Some(conn) {
+            return;
+        }
+        match event {
+            TransportEvent::Connected => {
+                if self.phase == MasterPhase::Connecting {
+                    self.phase_deadline = Some(ctx.now + ctx.config.connect_deadline);
+                    self.set_phase(ctx, MasterPhase::Handshaking);
+                }
+            }
+            TransportEvent::Closed | TransportEvent::Failed => {
+                self.connection_ended(ctx, None);
+            }
+        }
+    }
+
+    pub(crate) fn on_handshake(&mut self, ctx: &mut Ctx<'_>, conn: ConnectionId, peer: StaticPub) {
+        if self.conn != Some(conn) || self.phase != MasterPhase::Handshaking {
+            return;
+        }
+        if MasterId::from_static_pub(peer.as_bytes()) != self.id {
+            self.enter_terminal(ctx, MasterPhase::WrongMaster);
+            return;
+        }
+        let hello = Hello {
+            protocol: ProtocolRange::V10,
+            codecs: ctx
+                .config
+                .codecs
+                .iter()
+                .map(|codec| CodecName::from(*codec))
+                .collect(),
+            master_id: self.id,
+            client: ClientInfo {
+                kind: ctx.config.client_kind.clone(),
+                name: ctx.config.client_name.clone(),
+                build: ctx.config.client_build.clone(),
+            },
+            capabilities: vec![Capability::new(Capability::DELTAS)],
+            idle_ms: ctx.config.idle_ms,
+            ext: protocol::BootstrapExt::default(),
+        };
+        self.phase_deadline = Some(ctx.now + ctx.config.connect_deadline);
+        self.set_phase(ctx, MasterPhase::Negotiating);
+        self.send_raw(ctx, FrameHeaderParts::default(), ClientBody::Hello(hello));
+    }
+
+    /// Pushes a frame of the current connection.
+    fn send_raw(&self, ctx: &mut Ctx<'_>, parts: FrameHeaderParts, body: ClientBody) {
+        if let Some(conn) = self.conn {
+            ctx.effects.push(Effect::Send {
+                master: self.id,
+                conn,
+                frame: OutboundFrame { parts, body },
+            });
+        }
+    }
+
+    /// Sends a request and records which reply it expects.
+    fn send_request(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        purpose: Purpose,
+        sub: SubId,
+        deadline: Duration,
+        body: ClientBody,
+    ) -> Corr {
+        // Every kind sent here is a request and declares its response.
+        let expected = body.kind().info().and_then(|info| info.response);
+        let corr = self.corr.insert(Pending {
+            expected: expected.unwrap_or(protocol::Kind::ERROR),
+            purpose,
+            deadline: ctx.now + deadline,
+        });
+        let parts = FrameHeaderParts {
+            corr,
+            sub,
+            ..FrameHeaderParts::default()
+        };
+        self.send_raw(ctx, parts, body);
+        corr
+    }
+
+    /// Ends the current connection from our side and retries after a backoff.
+    pub(crate) fn fail_connection(&mut self, ctx: &mut Ctx<'_>, retry_after: Option<Duration>) {
+        if let Some(conn) = self.conn {
+            ctx.effects.push(Effect::Disconnect {
+                master: self.id,
+                conn,
+            });
+        }
+        self.connection_ended(ctx, retry_after);
+    }
+
+    /// Everything tied to the connection dies; what is wanted stays wanted.
+    fn connection_ended(&mut self, ctx: &mut Ctx<'_>, retry_after: Option<Duration>) {
+        self.clear_connection(ctx);
+        match self.phase {
+            MasterPhase::PairingRequired | MasterPhase::Disconnected => {}
+            phase if phase.is_terminal() => {}
+            _ => self.schedule_backoff(ctx, retry_after),
+        }
+    }
+
+    fn clear_connection(&mut self, ctx: &mut Ctx<'_>) {
+        self.conn = None;
+        self.negotiated = None;
+        self.phase_deadline = None;
+        self.next_ping = None;
+        self.liveness_deadline = None;
+        for pending in self.corr.reset() {
+            if let Purpose::Read(intent) = pending.purpose {
+                ctx.intent(intent, IntentStatus::Failed(IntentFailure::ConnectionLost));
+            }
+        }
+        for intent in self.outbox.connection_lost() {
+            ctx.intent(intent, IntentStatus::Uncertain);
+        }
+        for target in self.subs.connection_lost() {
+            if let Target::Session(session) = target {
+                self.detach_session(ctx, session);
+            }
+        }
+    }
+
+    /// The session's live stream ended: overlays freeze until a new snapshot.
+    fn detach_session(&mut self, ctx: &mut Ctx<'_>, session: SessionId) {
+        if let Some(model) = self.sessions.get_mut(&session) {
+            model.set_sync(SyncState::Detached);
+            model.freeze_streams();
+            ctx.emit(ClientEvent::Session {
+                session: Q::new(self.id, session),
+                change: SessionChange::Sync,
+            });
+        }
+    }
+
+    /// Jittered exponential delay within `[base / 2, base]`, or the master's hint.
+    fn schedule_backoff(&mut self, ctx: &mut Ctx<'_>, retry_after: Option<Duration>) {
+        let shift = self.backoff_attempt.min(16);
+        let base = ctx
+            .config
+            .backoff_min
+            .saturating_mul(1_u32 << shift)
+            .min(ctx.config.backoff_max);
+        self.backoff_attempt = self.backoff_attempt.saturating_add(1);
+        // A random id doubles as jitter; without entropy the delay is just longer.
+        let jitter = ctx.entropy.idempotency_key().map_or(u16::MAX, |key| {
+            let [first, second, ..] = key.into_bytes();
+            u16::from_le_bytes([first, second])
+        });
+        let half = base / 2;
+        let spread = half.mul_f64(f64::from(jitter) / f64::from(u16::MAX));
+        let delay = retry_after.unwrap_or(half + spread);
+        self.set_phase(
+            ctx,
+            MasterPhase::Backoff {
+                until: ctx.now + delay,
+            },
+        );
+    }
+
+    /// Moves to a phase only the user can leave. Unconfirmed changes fail.
+    fn enter_terminal(&mut self, ctx: &mut Ctx<'_>, phase: MasterPhase) {
+        self.set_phase(ctx, phase);
+        self.fail_connection(ctx, None);
+        self.fail_outbox(ctx);
+    }
+
+    fn fail_outbox(&mut self, ctx: &mut Ctx<'_>) {
+        for intent in self.outbox.drain() {
+            ctx.intent(
+                intent,
+                IntentStatus::Failed(IntentFailure::MasterUnavailable),
+            );
+        }
+    }
+
+    /// Closes politely and stops retrying. Unconfirmed changes wait for a reconnect.
+    pub(crate) fn disconnect(&mut self, ctx: &mut Ctx<'_>) {
+        if self.conn.is_some() {
+            self.send_goodbye(ctx);
+        }
+        self.backoff_attempt = 0;
+        self.set_phase(ctx, MasterPhase::Disconnected);
+        self.fail_connection(ctx, None);
+    }
+
+    /// The master is being forgotten: nothing it owes can arrive any more.
+    pub(crate) fn shut_down(&mut self, ctx: &mut Ctx<'_>) {
+        self.disconnect(ctx);
+        self.fail_outbox(ctx);
+    }
+
+    fn send_goodbye(&self, ctx: &mut Ctx<'_>) {
+        let goodbye = Goodbye {
+            reason: GoodbyeReason::CLIENT_CLOSING,
+            message: String::new(),
+            retry_after_ms: None,
+        };
+        self.send_raw(
+            ctx,
+            FrameHeaderParts::default(),
+            ClientBody::Goodbye(goodbye),
+        );
+    }
+
+    /// Enters `Ready`, arms the heartbeat and sends whatever is due.
+    fn enter_ready(&mut self, ctx: &mut Ctx<'_>, limits: &LimitsW) {
+        self.backoff_attempt = 0;
+        self.phase_deadline = None;
+        self.next_ping = Some(ctx.now + Duration::from_millis(u64::from(limits.ping_interval_ms)));
+        self.liveness_deadline = Some(ctx.now + Duration::from_millis(u64::from(limits.idle_ms)));
+        self.set_phase(ctx, MasterPhase::Ready);
+        self.pump(ctx);
+    }
+
+    pub(crate) fn on_tick(&mut self, ctx: &mut Ctx<'_>) {
+        let now = ctx.now;
+        if let MasterPhase::Backoff { until } = self.phase
+            && until <= now
+        {
+            self.connect(ctx);
+        }
+        if self.phase_deadline.is_some_and(|at| at <= now) {
+            self.fail_connection(ctx, None);
+        }
+        if self.liveness_deadline.is_some_and(|at| at <= now) {
+            // Silence past the idle window: the link is gone even if no one said so.
+            self.fail_connection(ctx, None);
+        }
+        for (_, pending) in self.corr.expire(now) {
+            self.request_expired(ctx, pending);
+        }
+        for intent in self.outbox.take_expired(now, ctx.config.outbox_max_age) {
+            ctx.intent(intent, IntentStatus::Failed(IntentFailure::Abandoned));
+        }
+        if self.phase == MasterPhase::Ready {
+            if self.next_ping.is_some_and(|at| at <= now) {
+                self.send_ping(ctx);
+            }
+            self.pump(ctx);
+        }
+    }
+
+    fn send_ping(&mut self, ctx: &mut Ctx<'_>) {
+        let Some(interval) = self
+            .negotiated
+            .as_ref()
+            .map(|negotiated| negotiated.limits.ping_interval_ms)
+        else {
+            return;
+        };
+        self.ping_nonce = self.ping_nonce.wrapping_add(1);
+        let interval = Duration::from_millis(u64::from(interval));
+        self.next_ping = Some(ctx.now + interval);
+        let body = ClientBody::Ping(Ping {
+            nonce: self.ping_nonce,
+        });
+        self.send_request(ctx, Purpose::Ping, SubId(0), interval, body);
+    }
+
+    fn request_expired(&mut self, ctx: &mut Ctx<'_>, pending: Pending) {
+        match pending.purpose {
+            Purpose::Ping | Purpose::Unsubscribe(_) => {}
+            Purpose::Read(intent) => {
+                ctx.intent(intent, IntentStatus::Failed(IntentFailure::Timeout));
+            }
+            Purpose::Outbox(intent) if self.outbox.get(intent).is_some() => {
+                let delay = self.outbox.retry_delay(intent, ctx.config.backoff_max);
+                self.outbox.mark_uncertain(intent, Some(ctx.now + delay));
+                ctx.intent(intent, IntentStatus::Uncertain);
+            }
+            Purpose::Outbox(_) => {}
+            // A subscribe or pair without an answer leaves ids in an unknown state.
+            Purpose::Subscribe(_) | Purpose::Pair => self.fail_connection(ctx, None),
+        }
+    }
+
+    fn violation(&self, ctx: &mut Ctx<'_>, violation: ProtocolViolation) {
+        ctx.emit(ClientEvent::Protocol {
+            master: self.id,
+            violation,
+        });
+    }
+}

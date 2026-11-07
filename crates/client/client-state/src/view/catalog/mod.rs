@@ -1,0 +1,247 @@
+//! Projects, sessions, profiles and work items as the UI sees them.
+use crate::prelude::*;
+
+use event_records::re_exports::BlobDigest;
+use id_base::{ItemId, MasterId, ProfileId, ProjectId, SessionId, TurnId};
+use time_base::Timestamp;
+
+use super::codes::{
+    Effects, FailureClass, ItemKind, ItemState, LaneKind, Mode, ReasoningLevel, SessionStatus,
+    TitleSource, ToolEffect,
+};
+use super::intent::{Delivery, TurnOverrides};
+use super::session::Actor;
+
+/// A registered project.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectView {
+    /// The project.
+    pub id: Q<ProjectId>,
+    /// Name.
+    pub name: String,
+    /// Master-local repository path.
+    pub repo_path: String,
+    /// Default branch.
+    pub default_branch: String,
+    /// Whether it is archived.
+    pub archived: bool,
+    /// Who registered it.
+    pub created_by: Actor,
+    /// When.
+    pub created_at: Timestamp,
+    /// Revision for edit preconditions.
+    pub revision: u32,
+}
+
+/// One row of the session list.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionRow {
+    /// The session.
+    pub id: Q<SessionId>,
+    /// Its project.
+    pub project: ProjectId,
+    /// Title.
+    pub title: String,
+    /// Where the title came from.
+    pub title_source: TitleSource,
+    /// Core-derived status.
+    pub status: SessionStatus,
+    /// Whether it is archived.
+    pub archived: bool,
+    /// Whether its actor could not open.
+    pub unavailable: bool,
+    /// Last activity.
+    pub last_activity: Timestamp,
+    /// Head event sequence.
+    pub head_seq: u64,
+    /// Queued items.
+    pub queued: u16,
+    /// Pending approvals.
+    pub pending_approvals: u16,
+    /// Who created it.
+    pub created_by: Actor,
+    /// When.
+    pub created_at: Timestamp,
+}
+
+/// The session list of one master: grouped by project at the UI's discretion.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SessionListView {
+    /// Projects by name.
+    pub projects: Vec<ProjectView>,
+    /// Sessions, newest activity first.
+    pub sessions: Vec<SessionRow>,
+    /// Whether the first snapshot has arrived.
+    pub loaded: bool,
+}
+
+impl SessionListView {
+    /// The sessions of one project, newest activity first.
+    pub fn sessions_in(&self, project: ProjectId) -> impl Iterator<Item = &SessionRow> {
+        self.sessions
+            .iter()
+            .filter(move |session| session.project == project)
+    }
+}
+
+/// One session in detail.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionDetailView {
+    /// Summary.
+    pub row: SessionRow,
+    /// Mode.
+    pub mode: Mode,
+    /// Default model profile.
+    pub default_profile: Option<ProfileId>,
+    /// Active branch leaf.
+    pub active_leaf: Option<TurnId>,
+}
+
+/// Model parameters; `None` means the provider default.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ProfileParams {
+    /// Output token cap.
+    pub max_output_tokens: Option<u32>,
+    /// Temperature × 1000.
+    pub temperature_milli: Option<u16>,
+    /// Reasoning effort.
+    pub reasoning: Option<ReasoningLevel>,
+}
+
+/// A model profile; never its secret.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProfileView {
+    /// The profile.
+    pub id: Q<ProfileId>,
+    /// Name.
+    pub name: String,
+    /// Provider kind.
+    pub provider_kind: String,
+    /// Model.
+    pub model: String,
+    /// Custom base URL.
+    pub base_url: Option<String>,
+    /// Parameters.
+    pub params: ProfileParams,
+    /// Whether a secret is stored.
+    pub has_secret: bool,
+    /// Revision for edit preconditions.
+    pub revision: u32,
+}
+
+/// A work item as a reply reports it. Queue lanes build on this row in P5.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorkItemView {
+    /// The item.
+    pub id: Q<ItemId>,
+    /// Lane kind.
+    pub lane: LaneKind,
+    /// Lane key.
+    pub lane_key: Option<String>,
+    /// Item kind.
+    pub kind: ItemKind,
+    /// Position within the lane.
+    pub position: u32,
+    /// State.
+    pub state: ItemState,
+    /// Failure class of a failed item.
+    pub failure_class: Option<FailureClass>,
+    /// For an interruption: whether effects may have happened.
+    pub effects: Option<Effects>,
+    /// Sanitised outcome message.
+    pub outcome_message: Option<String>,
+    /// Who stopped or cancelled it.
+    pub ended_by: Option<Actor>,
+    /// Revision for edit preconditions.
+    pub revision: u32,
+    /// Delivery of a turn item.
+    pub delivery: Option<Delivery>,
+    /// Overrides of a turn item.
+    pub overrides: Option<TurnOverrides>,
+    /// Preview.
+    pub preview: String,
+    /// The turn it ran as.
+    pub turn: Option<TurnId>,
+    /// The item it retries.
+    pub retry_of: Option<ItemId>,
+    /// Who submitted it.
+    pub submitted_by: Actor,
+    /// When.
+    pub submitted_at: Timestamp,
+    /// Who last edited it.
+    pub last_edited_by: Option<Actor>,
+    /// Last change.
+    pub updated_at: Timestamp,
+}
+
+/// One item a stop reached.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StopTargetView {
+    /// The item.
+    pub item: ItemId,
+    /// Its state after the stop record.
+    pub state: ItemState,
+}
+
+/// A stop the master accepted; the outcome arrives through durable events.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StopAcceptedView {
+    /// The control-lane stop item.
+    pub stop_item: ItemId,
+    /// Items it reached.
+    pub targets: Vec<StopTargetView>,
+}
+
+/// A tool the master offers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ToolView {
+    /// Name.
+    pub name: String,
+    /// Declared effects.
+    pub effects: Vec<ToolEffect>,
+    /// Description.
+    pub description: String,
+}
+
+/// What a master says about itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MasterInfoView {
+    /// The master.
+    pub id: MasterId,
+    /// Display name.
+    pub name: String,
+    /// Provider kinds as `(kind, label)`.
+    pub provider_kinds: Vec<(String, String)>,
+    /// Supported modes.
+    pub modes: Vec<Mode>,
+    /// Offered tools.
+    pub tools: Vec<ToolView>,
+}
+
+/// One chunk of a blob. The caller verifies the digest over the whole blob.
+#[derive(Clone, Eq, PartialEq)]
+pub struct BlobChunkView {
+    /// The blob.
+    pub digest: BlobDigest,
+    /// Offset of `data`.
+    pub offset: u64,
+    /// Total blob size.
+    pub total_size: u64,
+    /// The bytes.
+    pub data: Vec<u8>,
+    /// Whether this is the last chunk.
+    pub last: bool,
+}
+
+impl std::fmt::Debug for BlobChunkView {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BlobChunkView")
+            .field("digest", &self.digest)
+            .field("offset", &self.offset)
+            .field("total_size", &self.total_size)
+            .field("len", &self.data.len())
+            .field("last", &self.last)
+            .finish()
+    }
+}

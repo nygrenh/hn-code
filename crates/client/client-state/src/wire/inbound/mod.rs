@@ -1,0 +1,277 @@
+//! Server DTOs to view types.
+use crate::prelude::*;
+
+use event_records::re_exports::BlobDigest;
+use id_base::MasterId;
+use protocol::{
+    Archived, Availability, BlobChunk, End, ErrorDetail, HasSecret, MasterInfo,
+    PreconditionCurrent, ProfileInfo, ProfileParamsW, ProjectInfo, ServerBody, SessionDetail,
+    SessionSummary, StopAccepted, WireActor, WireError, WorkItemSummary,
+};
+
+use crate::error::timestamp;
+use crate::view::{
+    Actor, BlobChunkView, Delivery, Effects, FailureClass, IntentReply, ItemKind, ItemState,
+    LaneKind, MasterInfoView, Mode, NotFoundEntity, PageCursor, PreconditionView, ProfileParams,
+    ProfileView, ProjectView, ReasoningLevel, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
+    SessionDetailView, SessionRow, SessionStatus, StopAcceptedView, StopTargetView, TitleSource,
+    ToolEffect, ToolView, TurnOverrides, WorkItemView,
+};
+
+pub(crate) const fn actor(actor: WireActor) -> Actor {
+    match actor {
+        WireActor::Device(device) => Actor::Device(device),
+        WireActor::Master => Actor::Master,
+    }
+}
+
+const fn replayed(replayed: protocol::Replayed) -> Replayed {
+    match replayed {
+        protocol::Replayed::No => Replayed::No,
+        protocol::Replayed::Yes => Replayed::Yes,
+    }
+}
+
+pub(crate) fn project_view(master: MasterId, project: ProjectInfo) -> Result<ProjectView, Error> {
+    Ok(ProjectView {
+        id: Q::new(master, project.project_id),
+        name: project.name,
+        repo_path: project.repo_path,
+        default_branch: project.default_branch,
+        archived: project.archived == Archived::Yes,
+        created_by: actor(project.created_by),
+        created_at: timestamp("project.created_at_ms", project.created_at_ms)?,
+        revision: project.revision,
+    })
+}
+
+pub(crate) fn session_row(master: MasterId, session: SessionSummary) -> Result<SessionRow, Error> {
+    Ok(SessionRow {
+        id: Q::new(master, session.session_id),
+        project: session.project_id,
+        title: session.title,
+        title_source: TitleSource::from_code(session.title_source.get()),
+        status: SessionStatus::from_code(session.status.get()),
+        archived: session.flags.archived == Archived::Yes,
+        unavailable: session.flags.unavailable == Availability::Unavailable,
+        last_activity: timestamp("session.last_activity_ms", session.last_activity_ms)?,
+        head_seq: session.head_seq,
+        queued: session.queued,
+        pending_approvals: session.pending_approvals,
+        created_by: actor(session.created_by),
+        created_at: timestamp("session.created_at_ms", session.created_at_ms)?,
+    })
+}
+
+fn profile_view(master: MasterId, profile: ProfileInfo) -> ProfileView {
+    let ProfileParamsW {
+        max_output_tokens,
+        temperature_milli,
+        reasoning,
+    } = profile.params;
+    ProfileView {
+        id: Q::new(master, profile.profile_id),
+        name: profile.name,
+        provider_kind: profile.provider_kind,
+        model: profile.model,
+        base_url: profile.base_url,
+        params: ProfileParams {
+            max_output_tokens,
+            temperature_milli,
+            reasoning: reasoning.map(|level| ReasoningLevel::from_code(level.get())),
+        },
+        has_secret: profile.has_secret == HasSecret::Yes,
+        revision: profile.revision,
+    }
+}
+
+fn work_item(master: MasterId, item: WorkItemSummary) -> Result<WorkItemView, Error> {
+    let outcome = item.state.outcome;
+    Ok(WorkItemView {
+        id: Q::new(master, item.item_id),
+        lane: LaneKind::from_code(item.lane.kind.get()),
+        lane_key: item.lane.key,
+        kind: ItemKind::from_code(item.kind.get()),
+        position: item.position,
+        state: ItemState::from_code(item.state.state.get()),
+        failure_class: outcome
+            .as_ref()
+            .map(|outcome| FailureClass::from_code(outcome.class.get())),
+        effects: outcome
+            .as_ref()
+            .and_then(|outcome| outcome.effects)
+            .map(|effects| Effects::from_code(effects.get())),
+        ended_by: outcome.as_ref().and_then(|outcome| outcome.by).map(actor),
+        outcome_message: outcome.map(|outcome| outcome.message),
+        revision: item.revision,
+        delivery: item.delivery.map(|delivery| match delivery {
+            protocol::Delivery::NextTurn => Delivery::NextTurn,
+            protocol::Delivery::Steer => Delivery::Steer,
+        }),
+        overrides: item.overrides.map(|overrides| TurnOverrides {
+            profile: overrides.profile,
+            mode: overrides.mode.map(|mode| Mode::from_code(mode.get())),
+        }),
+        preview: item.preview,
+        turn: item.turn_id,
+        retry_of: item.retry_of,
+        submitted_by: actor(item.submitted_by),
+        submitted_at: timestamp("item.submitted_at_ms", item.submitted_at_ms)?,
+        last_edited_by: item.last_edited_by.map(actor),
+        updated_at: timestamp("item.updated_at_ms", item.updated_at_ms)?,
+    })
+}
+
+fn stop_view(stop: StopAccepted) -> StopAcceptedView {
+    StopAcceptedView {
+        stop_item: stop.stop_item_id,
+        targets: stop
+            .targets
+            .into_iter()
+            .map(|target| StopTargetView {
+                item: target.item_id,
+                state: ItemState::from_code(target.state.state.get()),
+            })
+            .collect(),
+    }
+}
+
+fn master_info(info: MasterInfo) -> MasterInfoView {
+    MasterInfoView {
+        id: info.master_id,
+        name: info.name,
+        provider_kinds: info
+            .provider_kinds
+            .into_iter()
+            .map(|provider| (provider.kind, provider.label))
+            .collect(),
+        modes: info
+            .modes
+            .into_iter()
+            .map(|mode| Mode::from_code(mode.get()))
+            .collect(),
+        tools: info
+            .tools
+            .into_iter()
+            .map(|tool| ToolView {
+                name: tool.name,
+                effects: tool
+                    .effects
+                    .into_iter()
+                    .map(|effect| ToolEffect::from_code(effect.get()))
+                    .collect(),
+                description: tool.description,
+            })
+            .collect(),
+    }
+}
+
+fn session_detail(master: MasterId, detail: SessionDetail) -> Result<SessionDetailView, Error> {
+    Ok(SessionDetailView {
+        row: session_row(master, detail.session)?,
+        mode: Mode::from_code(detail.policy.mode.get()),
+        default_profile: detail.policy.default_profile,
+        active_leaf: detail.active_leaf,
+    })
+}
+
+fn blob_chunk(chunk: BlobChunk) -> BlobChunkView {
+    BlobChunkView {
+        digest: BlobDigest::from_bytes(chunk.digest.into_bytes()),
+        offset: chunk.offset,
+        total_size: chunk.total_size,
+        data: chunk.data.into_vec(),
+        last: chunk.end == End::Eof,
+    }
+}
+
+/// The view of a success reply whose kind already matched the request.
+pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, Error> {
+    Ok(match body {
+        ServerBody::ProjectUpdated(body) => {
+            IntentReply::Project(project_view(master, body.project)?, replayed(body.replayed))
+        }
+        ServerBody::SessionUpdated(body) => {
+            IntentReply::Session(session_row(master, body.session)?, replayed(body.replayed))
+        }
+        ServerBody::ProfileUpdated(body) => {
+            IntentReply::Profile(profile_view(master, body.profile), replayed(body.replayed))
+        }
+        ServerBody::Enqueued(body) => IntentReply::Enqueued(
+            Box::new(work_item(master, body.item)?),
+            replayed(body.replayed),
+        ),
+        ServerBody::StopAccepted(body) => {
+            let replay = replayed(body.replayed);
+            IntentReply::StopAccepted(stop_view(body), replay)
+        }
+        ServerBody::ProjectList(body) => IntentReply::Projects(
+            body.projects
+                .into_iter()
+                .map(|project| project_view(master, project))
+                .collect::<Result<_, _>>()?,
+        ),
+        ServerBody::SessionPage(body) => IntentReply::Sessions {
+            rows: body
+                .sessions
+                .into_iter()
+                .map(|session| session_row(master, session))
+                .collect::<Result<_, _>>()?,
+            next: body.next.map(|token| PageCursor(token.0.into_vec())),
+        },
+        ServerBody::SessionDetail(body) => {
+            IntentReply::SessionDetail(Box::new(session_detail(master, body)?))
+        }
+        ServerBody::ProfileList(body) => IntentReply::Profiles {
+            profiles: body
+                .profiles
+                .into_iter()
+                .map(|profile| profile_view(master, profile))
+                .collect(),
+            title_profile: body.title_profile,
+        },
+        ServerBody::MasterInfo(body) => IntentReply::MasterInfo(Box::new(master_info(body))),
+        ServerBody::BlobChunk(body) => IntentReply::BlobChunk(blob_chunk(body)),
+        _ => IntentReply::Done,
+    })
+}
+
+fn precondition(current: PreconditionCurrent) -> PreconditionView {
+    match current {
+        PreconditionCurrent::Revision(revision) => PreconditionView::Revision(revision),
+        PreconditionCurrent::SessionBusy(status) => {
+            PreconditionView::SessionBusy(SessionStatus::from_code(status.get()))
+        }
+        PreconditionCurrent::Archived => PreconditionView::Archived,
+        PreconditionCurrent::ProjectArchived => PreconditionView::ProjectArchived,
+        PreconditionCurrent::AlreadyRegistered(project) => {
+            PreconditionView::AlreadyRegistered(project)
+        }
+        PreconditionCurrent::NameTaken => PreconditionView::NameTaken,
+        PreconditionCurrent::InUse(count) => PreconditionView::InUse(count),
+        _ => PreconditionView::Other,
+    }
+}
+
+/// The view of an RPC error. A malformed detail keeps code and message.
+pub(crate) fn rpc_failure(error: &WireError) -> RpcFailure {
+    let detail = match error.detail() {
+        Ok(Some(ErrorDetail::InvalidRequest { field, .. })) => RpcFailureDetail::Field(field),
+        Ok(Some(ErrorDetail::NotFound { entity })) => {
+            RpcFailureDetail::NotFound(NotFoundEntity::from_code(entity.get()))
+        }
+        Ok(Some(ErrorDetail::PreconditionFailed { current })) => {
+            match PreconditionCurrent::from_open(&current) {
+                Ok(Some(current)) => RpcFailureDetail::Precondition(precondition(current)),
+                _ => RpcFailureDetail::Precondition(PreconditionView::Other),
+            }
+        }
+        _ => RpcFailureDetail::None,
+    };
+    RpcFailure {
+        code: RpcCode::from_code(error.code.get()),
+        message: error.message.clone(),
+        retry_after_ms: error.retry_after_ms,
+        detail,
+    }
+}
