@@ -1,0 +1,22 @@
+//! Behaviour of the session aggregate through its public API.
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::get_unwrap,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::assertions_on_result_states,
+    clippy::unwrap_in_result,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
+
+mod approvals;
+mod completion;
+mod contracts;
+mod conversions;
+mod fixtures;
+mod policy;
+mod projection;
+mod rows;
+mod status;
+mod validation;

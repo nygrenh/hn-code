@@ -1,0 +1,342 @@
+//! Maps one validated event to its row changes (S3-3 §5.1).
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module uses no prelude item"
+)]
+use crate::prelude::*;
+
+use event_records::{EventSeq, Usage};
+use time_base::Timestamp;
+use work_queue::Actor;
+
+use crate::{
+    AllowRule, AllowRuleRecord, ApprovalRecord, BlockRecord, BlockState, MessageOrigin,
+    MessageRecord, ModelCallRecord, ProjectionChange as Change, SessionEvent as Event,
+    SessionState, ToolCallRecord, ToolCallState, TurnLineage, TurnOrigin, TurnRecord, TurnState,
+    WorkspaceActionRecord, WorkspaceRecord,
+};
+
+use super::TurnEnded;
+
+/// The record header values rows keep.
+#[derive(Clone, Copy)]
+pub(super) struct Context {
+    pub(super) seq: EventSeq,
+    pub(super) at: Timestamp,
+    pub(super) actor: Actor,
+}
+
+pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> Vec<Change> {
+    let Context { seq, at, actor } = context;
+    match event {
+        Event::SessionCreated(event) => vec![Change::SessionInitialized(event)],
+        Event::TitleSet(event) => vec![Change::TitleChanged {
+            title: event.title,
+            source: event.source,
+        }],
+        Event::PolicySet(event) => {
+            let mut changes = vec![Change::PolicyChanged {
+                mode: event.mode,
+                default_profile_id: event.default_profile_id,
+                approval_timeout: event.approval_timeout,
+                policy_revision: state.policy().revision().saturating_add(1),
+            }];
+            changes.extend(
+                event
+                    .rules_added
+                    .into_iter()
+                    .map(|rule| rule_added(rule, seq, actor)),
+            );
+            changes.extend(
+                event
+                    .rules_removed
+                    .into_iter()
+                    .map(|rule_id| Change::RuleRemoved {
+                        rule_id,
+                        removed_seq: seq,
+                    }),
+            );
+            changes
+        }
+        Event::AllowRuleAdded(event) => {
+            let policy = state.policy();
+            vec![
+                Change::PolicyChanged {
+                    mode: policy.mode(),
+                    default_profile_id: policy.default_profile(),
+                    approval_timeout: policy.approval_timeout(),
+                    policy_revision: policy.revision().saturating_add(1),
+                },
+                rule_added(event.rule, seq, actor),
+            ]
+        }
+        Event::ActiveBranchSet(event) => vec![Change::ActiveLeafChanged {
+            leaf: event.leaf_turn_id,
+        }],
+        Event::TurnStarted(event) => {
+            let parent = event.parent_turn_id;
+            let depth = parent
+                .and_then(|parent| state.tree().turn(parent))
+                .map_or(0, |parent| parent.depth.saturating_add(1));
+            let implicit_leaf = parent == state.tree().active_leaf();
+            let turn_id = event.turn_id;
+            let turn = TurnRecord {
+                turn_id,
+                item_id: event.item_id,
+                parent_turn_id: parent,
+                supersedes_turn_id: event.lineage.supersedes(),
+                origin: match event.lineage {
+                    TurnLineage::New => TurnOrigin::New,
+                    TurnLineage::Regenerate { .. } => TurnOrigin::Regenerate,
+                    TurnLineage::Edit { .. } => TurnOrigin::Edit,
+                    TurnLineage::Retry { .. } => TurnOrigin::Retry,
+                },
+                depth,
+                state: TurnState::Running,
+                profile_id: event.profile_id,
+                provider_kind: event.provider_kind,
+                model: event.model,
+                mode: event.mode,
+                failure_class: None,
+                interrupted_effects: None,
+                rounds: 0,
+                usage: Usage::default(),
+                active_ms: None,
+                started_seq: seq,
+                finished_seq: None,
+                started_at: at,
+                finished_at: None,
+            };
+            let mut changes = vec![Change::TurnInserted(Box::new(turn))];
+            if implicit_leaf {
+                changes.push(Change::ActiveLeafChanged { leaf: turn_id });
+            }
+            changes
+        }
+        Event::UserMessage(event) => {
+            let item_id = state.running().map(|running| running.item_id());
+            item_id.map_or_else(Vec::new, |item_id| {
+                vec![Change::MessageInserted(Box::new(MessageRecord {
+                    message_id: event.message_id,
+                    turn_id: event.turn_id,
+                    item_id,
+                    origin: MessageOrigin::User,
+                    before_round: 0,
+                    content: event.content,
+                    attachments: event.attachments.into_vec(),
+                    seq,
+                }))]
+            })
+        }
+        Event::SteerDelivered(event) => vec![Change::MessageInserted(Box::new(MessageRecord {
+            message_id: event.message_id,
+            turn_id: event.turn_id,
+            item_id: event.item_id,
+            origin: MessageOrigin::Steer,
+            before_round: event.before_round,
+            content: event.content,
+            attachments: event.attachments.into_vec(),
+            seq,
+        }))],
+        Event::TurnFinished(event) => vec![Change::TurnEnded(Box::new(TurnEnded {
+            event: *event,
+            finished_seq: seq,
+            finished_at: at,
+        }))],
+        Event::ModelCallStarted(event) => {
+            vec![Change::ModelCallInserted(Box::new(ModelCallRecord {
+                turn_id: event.turn_id,
+                round: event.round,
+                profile_id: event.profile_id,
+                model: event.model,
+                status: None,
+                finish_reason: None,
+                error_class: None,
+                usage: None,
+                latency_ms: None,
+                first_event_ms: None,
+                context_bytes: event.context_bytes,
+                started_seq: seq,
+                completed_seq: None,
+            }))]
+        }
+        Event::ModelCallCompleted(event) => {
+            let total = state
+                .tree()
+                .turn(event.turn_id)
+                .map_or(Usage::default(), |turn| add_usage(turn.usage, event.usage));
+            vec![
+                Change::TurnUsage {
+                    turn_id: event.turn_id,
+                    rounds: event.round,
+                    usage: total,
+                },
+                Change::ModelCallEnded {
+                    event,
+                    completed_seq: seq,
+                },
+            ]
+        }
+        Event::BlockStarted(event) => vec![Change::BlockInserted(Box::new(BlockRecord {
+            block_id: event.block_id,
+            turn_id: event.turn_id,
+            round: event.round,
+            ordinal: event.ordinal,
+            kind: event.kind,
+            state: BlockState::Open,
+            partial: false,
+            content: None,
+            started_seq: seq,
+            ended_seq: None,
+        }))],
+        Event::BlockCompleted(event) => vec![Change::BlockEnded {
+            block_id: event.block_id,
+            state: BlockState::Completed,
+            partial: event.partial,
+            content: Some(event.content),
+            ended_seq: seq,
+        }],
+        Event::BlockAborted(event) => vec![Change::BlockEnded {
+            block_id: event.block_id,
+            state: BlockState::Aborted,
+            partial: false,
+            content: None,
+            ended_seq: seq,
+        }],
+        Event::ToolCallRequested(event) => {
+            vec![Change::ToolCallInserted(Box::new(ToolCallRecord {
+                tool_call_id: event.tool_call_id,
+                turn_id: event.turn_id,
+                round: event.round,
+                ordinal: event.ordinal,
+                provider_call_id: event.provider_call_id,
+                tool_name: event.tool_name,
+                effects: event.effects,
+                args: event.args,
+                decision: event.decision,
+                state: ToolCallState::Requested,
+                status: None,
+                exit_code: None,
+                summary: None,
+                output: None,
+                output_preview: None,
+                output_truncated: false,
+                diff: None,
+                duration_ms: None,
+                requested_seq: seq,
+                started_seq: None,
+                completed_seq: None,
+            }))]
+        }
+        Event::ToolCallStarted(event) => vec![Change::ToolCallRunning {
+            tool_call_id: event.tool_call_id,
+            attempt_id: event.attempt_id,
+            started_seq: seq,
+        }],
+        Event::ToolCallCompleted(event) => vec![Change::ToolCallEnded {
+            event,
+            completed_seq: seq,
+        }],
+        Event::ApprovalRequested(event) => {
+            let item_id = state.running().map(|running| running.item_id());
+            item_id.map_or_else(Vec::new, |item_id| {
+                vec![
+                    Change::ToolCallAwaitingApproval {
+                        tool_call_id: event.tool_call_id,
+                    },
+                    Change::ApprovalInserted(Box::new(ApprovalRecord {
+                        approval_id: event.approval_id,
+                        item_id,
+                        turn_id: event.turn_id,
+                        tool_call_id: event.tool_call_id,
+                        tool_name: event.tool_name,
+                        effects: event.effects,
+                        args_preview: event.args_preview,
+                        args: event.args,
+                        resolution: None,
+                        requested_at: at,
+                        timeout_at: event.timeout_at,
+                        requested_seq: seq,
+                        resolved_seq: None,
+                        resolved_at: None,
+                        resolved_by: None,
+                        deny_reason: None,
+                    })),
+                ]
+            })
+        }
+        Event::ApprovalResolved(event) => vec![
+            Change::ToolCallAnswered {
+                tool_call_id: event.tool_call_id,
+            },
+            Change::ApprovalEnded {
+                event,
+                resolved_seq: seq,
+                resolved_at: at,
+                resolved_by: actor,
+            },
+        ],
+        Event::WorkspacePrepared(event) => {
+            vec![Change::WorkspacePrepared(Box::new(WorkspaceRecord {
+                branch: event.branch,
+                base_revision: event.base_revision,
+                head_revision: None,
+                prepared_seq: seq,
+            }))]
+        }
+        Event::WorkspaceActionStarted(event) => {
+            vec![Change::WorkspaceActionInserted(Box::new(
+                WorkspaceActionRecord {
+                    item_id: event.item_id,
+                    action: event.action,
+                    attempt_id: event.attempt_id,
+                    end: None,
+                    exit_code: None,
+                    revision_before: None,
+                    revision_after: None,
+                    output: None,
+                    output_preview: None,
+                    diff: None,
+                    duration_ms: None,
+                    started_seq: seq,
+                    finished_seq: None,
+                },
+            ))]
+        }
+        Event::WorkspaceActionFinished(event) => {
+            let mut changes = Vec::new();
+            if let Some(head_revision) = event
+                .revision_after
+                .clone()
+                .filter(|_| state.workspace().is_some())
+            {
+                changes.push(Change::WorkspaceHeadChanged { head_revision });
+            }
+            changes.push(Change::WorkspaceActionEnded {
+                event,
+                finished_seq: seq,
+            });
+            changes
+        }
+        Event::StopRequested(_) | Event::StopApplied(_) | Event::Recovered(_) => Vec::new(),
+    }
+}
+
+fn rule_added(rule: AllowRule, seq: EventSeq, actor: Actor) -> Change {
+    Change::RuleAdded(Box::new(AllowRuleRecord {
+        rule,
+        added_seq: seq,
+        removed_seq: None,
+        added_by: actor,
+    }))
+}
+
+fn add_usage(left: Usage, right: Usage) -> Usage {
+    Usage {
+        input: left.input.saturating_add(right.input),
+        output: left.output.saturating_add(right.output),
+        reasoning: left.reasoning.saturating_add(right.reasoning),
+        cache_read: left.cache_read.saturating_add(right.cache_read),
+        cache_write: left.cache_write.saturating_add(right.cache_write),
+    }
+}

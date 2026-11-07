@@ -15,12 +15,15 @@ pub struct DomainTag(&'static [u8]);
 
 impl DomainTag {
     /// Every registered tag.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
+        Self::COMMAND_V1,
         Self::EVENT_V1,
         Self::MASTER_ID_V1,
         Self::DEVICE_ID_V1,
         Self::INVITE_CODE_V1,
     ];
+    /// Idempotency digest over a validated domain command.
+    pub const COMMAND_V1: Self = Self(b"tau:command:v1\0");
     /// `DeviceId = SHA-256(tag ‖ device_static_pub)`; distinct from the master tag.
     pub const DEVICE_ID_V1: Self = Self(b"tau:device-id:v1");
     /// Stored event record hash, event format 1 (S3-3 §4.1).

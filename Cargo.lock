@@ -2727,10 +2727,13 @@ dependencies = [
 name = "tau-session"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+ "tau-base",
  "tau-error-base",
  "tau-event-log",
  "tau-event-records",
  "tau-id-base",
+ "tau-integrity-base",
  "tau-time-base",
  "tau-work-queue",
 ]

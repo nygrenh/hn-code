@@ -33,6 +33,7 @@ fn tagged_hasher_prefixes_the_tag() {
 
 #[test]
 fn registered_tags_are_exact_and_distinct() {
+    assert_eq!(DomainTag::COMMAND_V1.as_bytes(), b"tau:command:v1\0");
     assert_eq!(DomainTag::EVENT_V1.as_bytes(), b"tau:event:v1\0");
     assert_eq!(DomainTag::MASTER_ID_V1.as_bytes(), b"tau:master-id:v1");
     assert_eq!(DomainTag::DEVICE_ID_V1.as_bytes(), b"tau:device-id:v1");

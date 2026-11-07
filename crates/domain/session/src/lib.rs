@@ -1,3 +1,115 @@
-//! Placeholder for the v10 session domain crate; rebuilt in P2.
-
+//! The pure session aggregate (S3-1 §2.3-§2.10, S3-3 §3-§5).
+//!
+//! No I/O, no async runtime, no SQL, no protocol DTOs. The actor plans a change
+//! against a [`Session`], commits the resulting [`SessionCommit`] through the
+//! [`SessionDb`] port, and only then adopts the planned next state.
+//!
+//! - [`SessionEvent`] holds typed domain events with explicit `TryFrom` conversions
+//!   to and from `tau-event-records` bodies. Passive shared body values (see
+//!   [`re_exports`]) are reused rather than mirrored. Mode, effect, failure class,
+//!   effects and interrupt reason are the closed work-queue types, so an unknown code
+//!   there fails conversion; the other codes stay open.
+//! - [`project`] validates one record against the S3-3 §4.4 table and returns the
+//!   [`ProjectionDelta`] of §5.1. [`rebuild`] folds a whole chain.
+//! - [`Policy`] evaluates mode and allow-rules, [`derive_status`] the status,
+//!   [`TurnTree`] the branch rules, and [`ApprovalEntry`] first-writer-wins.
+//! - [`CommitBuilder`] composes one transaction and enforces completion atomicity:
+//!   a turn or workspace end and its item's terminal state are in one commit.
 #![forbid(unsafe_code)]
+
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    session_err {
+        InvalidValue { field: &'static str },
+        InvalidEvent { field: &'static str },
+        Validation { rule: ValidationRule },
+        UnknownCriticalKind { kind: u16 },
+        Queue { kind: work_queue::ErrorKind },
+        Record { kind: event_records::ErrorKind },
+        Entropy,
+        Conflict { entity: SessionEntity, field: &'static str, current: ConflictCurrent },
+        IdempotencyConflict,
+        NotFound { entity: SessionEntity },
+        FenceLost,
+        Corrupt { entity: SessionEntity, detail: &'static str },
+        LimitExceeded { limit: SessionLimit },
+        SchemaMismatch,
+        Misconfigured,
+        Busy,
+        Database,
+        Io
+    }
+);
+
+pub use approval::{ApprovalDecision, ApprovalEntry, ApprovalState, DenyReason};
+pub use branch::{
+    BranchLimits, BranchTurn, BranchView, BranchViewBuilder, BudgetStep, DEFAULT_MAX_BRANCH_TURNS,
+};
+pub use commit::{
+    AttemptChange, BlobHold, BlobHolder, BlobRegistration, CommitBuilder, CommitReceipt, NewEvent,
+    PlannedCommit, QueueWrite, SessionCommit, StopTargetRecord,
+};
+pub use content::{
+    ContentPlacement, MAX_ARGS_INLINE_BYTES, MAX_CONTENT_PREVIEW_BYTES, MAX_INLINE_TEXT_BYTES,
+    MAX_OUTPUT_PREVIEW_BYTES, ResolvedMessage, content_preview, place_args, place_text,
+};
+pub use event::{
+    ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolution, ApprovalResolved,
+    BlockAborted, BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted, PolicySet,
+    Recovered, SessionCreated, SessionEvent, SteerDelivered, StopApplied, StopRequested, TitleSet,
+    TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnEnd, TurnFinished,
+    TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd, WorkspaceActionFinished,
+    WorkspaceActionStarted, WorkspacePrepared,
+};
+pub use failure::{ConflictCurrent, SessionEntity, SessionLimit, ValidationRule};
+pub use idempotency::{
+    ActorKey, CommandKindText, IDEMPOTENCY_RETENTION, IdempotencyOutcome, IdempotencyRecord,
+    IdempotencyRef, IdempotencyStatus, QUEUE_CHANGE_RETENTION, approval_digest, check_idempotency,
+};
+pub use ids::IdSource;
+pub use plan::{
+    Completion, CompletionPath, DEFAULT_MAX_TOOL_ROUNDS, MessageSource, ModelChoice, OpenBlockEnd,
+    RecoveryInput, Session, SessionKey, SessionSeed, SpooledOutput, StopOrigin, TurnClaim,
+    TurnPlacement, WorkspaceEnd,
+};
+pub use policy::{AllowRule, MAX_LIVE_RULES, Policy, ToolArgs, ToolDecision};
+pub use project::{ProjectionChange, ProjectionDelta, TurnEnded, project, rebuild};
+pub use record::{
+    AllowRuleRecord, ApprovalRecord, BlockRecord, BlockState, MessageOrigin, MessageRecord,
+    ModelCallRecord, ToolCallRecord, ToolCallState, TurnRecord, TurnState, WorkspaceActionRecord,
+    WorkspaceRecord,
+};
+pub use state::{RunningTurn, SessionState, ToolPhase, ToolRun};
+pub use status::{ErrorReason, SessionStatus, StatusInputs, derive_status, error_mark_from_rows};
+pub use store::{
+    ActorInstance, EventPage, Fence, Lease, OpenMode, QueueChange, QueueDelta, QueueMeta,
+    QueueRead, QueueSnapshot, RunningRows, SessionDb, SessionMeta, SessionSnapshot, SessionStore,
+    SessionSummary, TitleOrigin,
+};
+pub use tree::{TurnOrigin, TurnTree};
+
+// Declared first so its macros are in textual scope for every module.
+#[macro_use]
+mod macros;
+
+mod approval;
+mod branch;
+mod commit;
+mod content;
+mod convert;
+mod event;
+mod failure;
+mod idempotency;
+mod ids;
+mod plan;
+mod policy;
+mod project;
+mod record;
+mod state;
+mod status;
+mod store;
+mod tree;
+
+pub mod prelude;
+pub mod re_exports;

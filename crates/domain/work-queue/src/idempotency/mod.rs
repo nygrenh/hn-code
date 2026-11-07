@@ -3,12 +3,9 @@ use crate::prelude::*;
 
 use std::fmt;
 
-use integrity_base::{DIGEST_LEN, Sha256Hasher};
+use integrity_base::{DIGEST_LEN, DomainTag, Sha256Hasher};
 
 mod encode;
-
-/// The domain-separation prefix hashed first.
-const COMMAND_DIGEST_PREFIX: &[u8] = b"tau:command:v1\0";
 
 // One-byte field framing, so that no two field sequences hash the same input.
 const FIELD_BYTES: u8 = 1;
@@ -79,9 +76,7 @@ pub struct CommandDigestBuilder(Sha256Hasher);
 impl CommandDigestBuilder {
     /// Starts a digest for the command kind `kind`.
     pub fn new(kind: &str) -> Self {
-        let mut hasher = Sha256Hasher::new();
-        hasher.update(COMMAND_DIGEST_PREFIX);
-        let mut builder = Self(hasher);
+        let mut builder = Self(Sha256Hasher::tagged(DomainTag::COMMAND_V1));
         builder.text(kind);
         builder
     }
