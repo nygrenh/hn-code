@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH RECURSIVE n(x) AS (SELECT 2 UNION ALL SELECT x + 1 FROM n WHERE x < ?1 + 1)\n         INSERT INTO queue_changes (change_seq, item_id, change, item_revision, by_kind, at)\n         SELECT x, ?2, 'moved', 1, 'master', 0 FROM n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9fc519265fe3fc17d0c10c84a9e45d7e7090eac96af1e0665173fb783ba6727f"
+}

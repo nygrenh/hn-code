@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE work_items SET kind = ?1, state = ?2, position = ?3, steer = ?4,\n           profile_override = ?5, mode_override = ?6, item_revision = ?7, payload_bytes = ?8,\n           edited_by_kind = ?9, edited_by_device = ?10, edited_at = ?11, claimed_at = ?12,\n           cancel_requested_at = ?13, finished_at = ?14,\n           claim_seq = COALESCE(?15, claim_seq), terminal_seq = COALESCE(?16, terminal_seq),\n           failure_class = ?17, failure_message = ?18, interrupted_effects = ?19,\n           interrupt_reason = ?20, ended_by_item = ?21, ended_by_kind = ?22, ended_by_device = ?23,\n           delivered_turn_id = ?24, change_seq = ?25\n         WHERE item_id = ?26",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 26
+    },
+    "nullable": []
+  },
+  "hash": "a3d2a3a4bc3f3454f61f19b745d5aefc8e6b0c80e51278e76d83a7bb90efa04f"
+}

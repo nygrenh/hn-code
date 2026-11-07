@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM payload_set_active_branch WHERE item_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "61fd403c93986ebd4db2734e2997514ac5b4776741b439d5eafaa3f01b15bee4"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO model_calls (turn_id, round, profile_id, model, status, latency_ms, first_event_ms, context_bytes,\n       started_seq, completed_seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "9140afe99224f07c2f6d112f52a42d587182ce46dad1ca3ec4af7cee2dc698ee"
+}

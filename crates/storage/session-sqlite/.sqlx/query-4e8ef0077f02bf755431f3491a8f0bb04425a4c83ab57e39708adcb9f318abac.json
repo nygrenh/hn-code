@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO queue_meta (singleton, revision, next_change_seq, change_floor)\n         VALUES (1, 0, 1, 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "4e8ef0077f02bf755431f3491a8f0bb04425a4c83ab57e39708adcb9f318abac"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "CREATE TRIGGER fail_terminal BEFORE UPDATE OF state ON work_items\n         WHEN NEW.state NOT IN ('queued','running','stopping')\n         BEGIN SELECT RAISE(ABORT, 'injected failure'); END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "ad2522c07edd6e5a2f3589beb28f3a3e15eefcd8f12e040ede9ba3e37e2f5c1c"
+}

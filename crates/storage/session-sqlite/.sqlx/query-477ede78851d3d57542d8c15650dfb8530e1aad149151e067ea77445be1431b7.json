@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mode, default_profile, default_profile_id, approval_timeout, approval_timeout_ms\n         FROM payload_set_policy WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "mode",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "default_profile",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "default_profile_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "approval_timeout",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "approval_timeout_ms",
+        "ordinal": 4,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [true, false, true, false, true]
+  },
+  "hash": "477ede78851d3d57542d8c15650dfb8530e1aad149151e067ea77445be1431b7"
+}

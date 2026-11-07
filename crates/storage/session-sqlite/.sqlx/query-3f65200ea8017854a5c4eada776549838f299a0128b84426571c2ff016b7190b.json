@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO idempotency (actor_key, idempotency_key, command_kind, command_digest, result, created_at)\n     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "3f65200ea8017854a5c4eada776549838f299a0128b84426571c2ff016b7190b"
+}

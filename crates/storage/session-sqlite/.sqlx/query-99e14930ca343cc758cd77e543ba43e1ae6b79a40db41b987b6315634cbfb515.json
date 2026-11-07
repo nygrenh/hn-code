@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM work_item_resources",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "99e14930ca343cc758cd77e543ba43e1ae6b79a40db41b987b6315634cbfb515"
+}

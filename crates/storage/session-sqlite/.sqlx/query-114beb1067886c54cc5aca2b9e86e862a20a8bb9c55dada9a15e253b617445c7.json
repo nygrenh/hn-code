@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO work_items\n           (item_id, lane_kind, lane_key, kind, state, position, steer, profile_override,\n            mode_override, retry_of, item_revision, payload_bytes, submitted_by_kind,\n            submitted_by_device, submitted_at, edited_by_kind, edited_by_device, edited_at,\n            claimed_at, cancel_requested_at, finished_at, claim_seq, terminal_seq, failure_class,\n            failure_message, interrupted_effects, interrupt_reason, ended_by_item, ended_by_kind,\n            ended_by_device, delivered_turn_id, change_seq)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,\n                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 32
+    },
+    "nullable": []
+  },
+  "hash": "114beb1067886c54cc5aca2b9e86e862a20a8bb9c55dada9a15e253b617445c7"
+}

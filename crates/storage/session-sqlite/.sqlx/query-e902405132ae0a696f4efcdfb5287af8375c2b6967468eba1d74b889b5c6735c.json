@@ -1,0 +1,43 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT session_id, master_id, project_id, created_at, created_by_kind, created_by_device\n         FROM session_meta",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "master_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "project_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_by_kind",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_by_device",
+        "ordinal": 5,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, false, false, false, true]
+  },
+  "hash": "e902405132ae0a696f4efcdfb5287af8375c2b6967468eba1d74b889b5c6735c"
+}

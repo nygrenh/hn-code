@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT content_inline, content_blob, content_preview, content_len\n         FROM payload_turn WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "content_inline",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "content_blob",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "content_preview",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "content_len",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [true, true, true, false]
+  },
+  "hash": "2d16f6ae121218f0ee7b0ac4cbcba65e541131fb3527fd110f3a88068b48be6f"
+}

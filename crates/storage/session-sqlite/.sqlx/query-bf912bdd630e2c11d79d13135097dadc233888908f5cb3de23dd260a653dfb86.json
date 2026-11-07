@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT from_turn_id FROM payload_generate_title WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "from_turn_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "bf912bdd630e2c11d79d13135097dadc233888908f5cb3de23dd260a653dfb86"
+}

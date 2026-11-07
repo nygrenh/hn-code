@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO events (seq, event_id, kind, flags, occurred_at, actor_kind, actor_device, turn_id, record, hash)\n     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "7024bff1adbc2acb3683a410c0759d3899a8016472a22ce39a98112a3fad2990"
+}

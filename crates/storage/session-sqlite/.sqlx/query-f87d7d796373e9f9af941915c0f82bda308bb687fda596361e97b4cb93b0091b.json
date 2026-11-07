@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_id FROM work_items WHERE finished_at IS NOT NULL\n             ORDER BY change_seq DESC LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "f87d7d796373e9f9af941915c0f82bda308bb687fda596361e97b4cb93b0091b"
+}

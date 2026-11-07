@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT title FROM payload_set_title WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "title",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "aaeb844f91e555666dd4e193259cdbd38ca29e92546002ddc7b290f8769e7c2d"
+}

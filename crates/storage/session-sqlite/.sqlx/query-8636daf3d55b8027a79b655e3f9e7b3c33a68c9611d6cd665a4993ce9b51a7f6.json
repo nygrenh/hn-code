@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO execution_attempts (attempt_id, item_id, tool_call_id, action, state, started_at, finished_at)\n     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "8636daf3d55b8027a79b655e3f9e7b3c33a68c9611d6cd665a4993ce9b51a7f6"
+}

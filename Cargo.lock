@@ -2748,9 +2748,21 @@ dependencies = [
 name = "tau-session-sqlite"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+ "sqlx",
+ "tau-base",
+ "tau-error-base",
+ "tau-event-log",
+ "tau-event-records",
+ "tau-id-base",
+ "tau-integrity-base",
+ "tau-serde-base",
  "tau-session",
  "tau-storage-base",
+ "tau-time-base",
  "tau-work-queue",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

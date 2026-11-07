@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_turn (item_id, content_inline, content_blob, content_preview, content_len) VALUES (?1, ?2, ?3, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f46955ddbb2f8858da16746c62c2f79c2d72d4fc48223f170c5d5d99a01d7c11"
+}

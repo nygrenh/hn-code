@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_id, change_seq FROM work_items WHERE change_seq > ?1 ORDER BY change_seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "change_seq",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false]
+  },
+  "hash": "29be23f18281f7fc1f791f0ac39235e27c540813a3dace05be9533fbcf547245"
+}

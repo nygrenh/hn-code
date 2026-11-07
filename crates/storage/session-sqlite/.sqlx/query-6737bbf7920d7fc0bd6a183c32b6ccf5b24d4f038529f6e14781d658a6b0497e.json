@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "CREATE TRIGGER fail_stop BEFORE INSERT ON stop_targets\n         BEGIN SELECT RAISE(ABORT, 'injected failure'); END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "6737bbf7920d7fc0bd6a183c32b6ccf5b24d4f038529f6e14781d658a6b0497e"
+}

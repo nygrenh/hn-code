@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE events SET occurred_at = occurred_at + 1 WHERE seq = 2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "03967318611eaa14bee50c9ef8e22242346f64cad32214546b3bf35cc76874ff"
+}

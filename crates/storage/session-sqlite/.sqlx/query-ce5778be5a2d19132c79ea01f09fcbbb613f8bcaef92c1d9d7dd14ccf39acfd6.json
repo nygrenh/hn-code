@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_id FROM work_items WHERE state IN ('queued','running','stopping')\n         ORDER BY item_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "ce5778be5a2d19132c79ea01f09fcbbb613f8bcaef92c1d9d7dd14ccf39acfd6"
+}

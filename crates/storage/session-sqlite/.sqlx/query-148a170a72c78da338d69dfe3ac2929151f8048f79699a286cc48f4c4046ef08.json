@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < ?1 - 1)\n         INSERT INTO idempotency (actor_key, idempotency_key, command_kind, command_digest, result, created_at)\n         SELECT zeroblob(32), randomblob(16), 'enqueue', zeroblob(32), x'', 2000 + x FROM n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "148a170a72c78da338d69dfe3ac2929151f8048f79699a286cc48f4c4046ef08"
+}

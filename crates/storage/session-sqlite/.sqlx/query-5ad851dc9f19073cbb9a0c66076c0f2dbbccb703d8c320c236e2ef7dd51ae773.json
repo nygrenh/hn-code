@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM queue_changes WHERE change_seq <= ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "5ad851dc9f19073cbb9a0c66076c0f2dbbccb703d8c320c236e2ef7dd51ae773"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE events SET kind = kind + 1 WHERE seq = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "f2959abefad7da29927d3ca6cd3a723323da5e47746893e714f8018b32fc327e"
+}

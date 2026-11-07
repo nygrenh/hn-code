@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT target_item_id, prior_state, resulting_state FROM stop_targets\n             WHERE stop_item_id = ?1 ORDER BY target_item_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "target_item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "prior_state",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "resulting_state",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false]
+  },
+  "hash": "17a8d39ebe6b7af47f21903846caa51649e9a7dc7a0c905651fcfa892618eed1"
+}

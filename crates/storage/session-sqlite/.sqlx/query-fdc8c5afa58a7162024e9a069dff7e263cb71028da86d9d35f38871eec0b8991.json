@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_regenerate (item_id, turn_id) VALUES (?1, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "fdc8c5afa58a7162024e9a069dff7e263cb71028da86d9d35f38871eec0b8991"
+}

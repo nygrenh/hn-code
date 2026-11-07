@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_id FROM work_items\n         WHERE finished_at IS NOT NULL AND lane_kind IN ('turn','workspace')\n         ORDER BY finished_at DESC, change_seq DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "09f0d15f39d7d6e46842201f631a6cdc3859379bba9094072f682ff0e4ef1b09"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO queue_changes (change_seq, item_id, change, item_revision, by_kind, by_device, at)\n     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "55beb73e3783910790d969fb9b0f4ac819e54461e29b26b566e67da58412914a"
+}

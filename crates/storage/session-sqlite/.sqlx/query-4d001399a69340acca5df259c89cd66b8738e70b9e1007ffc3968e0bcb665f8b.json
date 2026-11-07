@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE approvals SET state = ?1, resolved_seq = ?2, resolved_at = ?3,\n           resolved_by_kind = ?4, resolved_by_device = ?5, deny_reason = ?6, remember_rule_id = ?7\n         WHERE approval_id = ?8 AND state = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "4d001399a69340acca5df259c89cd66b8738e70b9e1007ffc3968e0bcb665f8b"
+}

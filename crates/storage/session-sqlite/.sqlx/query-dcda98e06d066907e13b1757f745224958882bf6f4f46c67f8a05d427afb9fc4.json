@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE workspace SET state = 'prepared', branch = ?1, base_revision = ?2,\n           head_revision = ?3, prepared_seq = ?4\n         WHERE state = 'absent'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "dcda98e06d066907e13b1757f745224958882bf6f4f46c67f8a05d427afb9fc4"
+}

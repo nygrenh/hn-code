@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_execute (item_id, argv, cwd, timeout_ms) VALUES (?1, ?2, ?3, ?4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "42e254af246dce73a291da967a551df53a9945bcec8780e510ae76141c86d7c9"
+}

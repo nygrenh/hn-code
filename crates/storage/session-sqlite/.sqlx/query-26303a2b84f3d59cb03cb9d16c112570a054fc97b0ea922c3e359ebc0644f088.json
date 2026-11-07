@@ -1,0 +1,116 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT turn_id, round, profile_id, model, status, finish_reason, error_class, usage_input,\n                usage_output, usage_reasoning, usage_cache_read, usage_cache_write, latency_ms,\n                first_event_ms, context_bytes, started_seq, completed_seq\n         FROM model_calls WHERE turn_id = ?1 ORDER BY round",
+  "describe": {
+    "columns": [
+      {
+        "name": "turn_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "round",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "profile_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "model",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "finish_reason",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "error_class",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "usage_input",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_output",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_reasoning",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_cache_read",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_cache_write",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "latency_ms",
+        "ordinal": 12,
+        "type_info": "Integer"
+      },
+      {
+        "name": "first_event_ms",
+        "ordinal": 13,
+        "type_info": "Integer"
+      },
+      {
+        "name": "context_bytes",
+        "ordinal": 14,
+        "type_info": "Integer"
+      },
+      {
+        "name": "started_seq",
+        "ordinal": 15,
+        "type_info": "Integer"
+      },
+      {
+        "name": "completed_seq",
+        "ordinal": 16,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "26303a2b84f3d59cb03cb9d16c112570a054fc97b0ea922c3e359ebc0644f088"
+}

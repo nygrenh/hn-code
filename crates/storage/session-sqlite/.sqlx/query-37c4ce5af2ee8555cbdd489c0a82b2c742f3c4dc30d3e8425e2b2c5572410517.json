@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE queue_meta SET change_floor = max(change_floor, ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "37c4ce5af2ee8555cbdd489c0a82b2c742f3c4dc30d3e8425e2b2c5572410517"
+}

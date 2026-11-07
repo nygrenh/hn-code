@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DROP TRIGGER events_append_only_u",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "fd66782f25914c71bb1b6532c584065bbfd188ec305c71bddcb42079397efa50"
+}

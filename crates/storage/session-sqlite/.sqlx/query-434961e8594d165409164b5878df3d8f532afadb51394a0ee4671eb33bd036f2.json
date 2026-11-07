@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE actor_lease SET last_commit_at = COALESCE(?1, last_commit_at)\n         WHERE fence = ?2 AND holder = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "434961e8594d165409164b5878df3d8f532afadb51394a0ee4671eb33bd036f2"
+}

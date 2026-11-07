@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO blob_refs (digest, holder_event_seq, holder_item_id) VALUES (?1, ?2, ?3)\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "7453ae623ff38002a10e0da73ae3a168055711940ed8229d6977f18eb7e4d703"
+}

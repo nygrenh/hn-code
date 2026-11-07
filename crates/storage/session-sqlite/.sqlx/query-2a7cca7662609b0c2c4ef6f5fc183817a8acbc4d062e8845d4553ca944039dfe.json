@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM idempotency WHERE (actor_key, idempotency_key) IN (\n           SELECT actor_key, idempotency_key FROM idempotency\n           ORDER BY created_at DESC, actor_key DESC, idempotency_key DESC\n           LIMIT -1 OFFSET ?1\n         )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "2a7cca7662609b0c2c4ef6f5fc183817a8acbc4d062e8845d4553ca944039dfe"
+}

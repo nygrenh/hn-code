@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO workspace (singleton, state, branch, base_revision, head_revision, prepared_seq)\n     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "44d1d2fc7e48fbbe54db901bb9b101c2e63b0b9fe426cbf52905f90046e6daea"
+}

@@ -1,0 +1,251 @@
+//! `turns`.
+use crate::prelude::*;
+
+use event_records::Usage;
+use id_base::TurnId;
+use session::{TurnEnded, TurnRecord};
+use work_queue::{Effects, FailureClass};
+
+use crate::columns::{
+    UsageColumns, blob, bounded, bytes_from, int_from, optional_blob, optional_bytes_from,
+    optional_int, optional_int_from, optional_seq, optional_seq_from, optional_text_from,
+    optional_time_from, seq, seq_from, text_from, time_from,
+};
+
+use super::one_row;
+
+const ENTITY: SessionEntity = SessionEntity::Turn;
+
+struct TurnRow {
+    turn_id: Vec<u8>,
+    item_id: Vec<u8>,
+    parent_turn_id: Option<Vec<u8>>,
+    supersedes_turn_id: Option<Vec<u8>>,
+    origin: String,
+    depth: i64,
+    state: String,
+    profile_id: Option<Vec<u8>>,
+    provider_kind: String,
+    model: String,
+    mode: String,
+    failure_class: Option<String>,
+    interrupted_effects: Option<String>,
+    rounds: i64,
+    usage_input: i64,
+    usage_output: i64,
+    usage_reasoning: i64,
+    usage_cache_read: i64,
+    usage_cache_write: i64,
+    active_ms: Option<i64>,
+    started_seq: i64,
+    finished_seq: Option<i64>,
+    started_at: i64,
+    finished_at: Option<i64>,
+}
+
+impl TryFrom<TurnRow> for TurnRecord {
+    type Error = session::Error;
+
+    fn try_from(row: TurnRow) -> StoreResult<Self> {
+        let usage = UsageColumns {
+            input: row.usage_input,
+            output: row.usage_output,
+            reasoning: row.usage_reasoning,
+            cache_read: row.usage_cache_read,
+            cache_write: row.usage_cache_write,
+        };
+        Ok(Self {
+            turn_id: bytes_from(&row.turn_id, ENTITY, "turn_id")?,
+            item_id: bytes_from(&row.item_id, ENTITY, "item_id")?,
+            parent_turn_id: optional_bytes_from(row.parent_turn_id.as_deref(), ENTITY, "parent")?,
+            supersedes_turn_id: optional_bytes_from(
+                row.supersedes_turn_id.as_deref(),
+                ENTITY,
+                "supersedes",
+            )?,
+            origin: text_from(&row.origin, ENTITY, "origin")?,
+            depth: int_from(row.depth, ENTITY, "depth")?,
+            state: text_from(&row.state, ENTITY, "state")?,
+            profile_id: optional_bytes_from(row.profile_id.as_deref(), ENTITY, "profile_id")?,
+            provider_kind: bounded(row.provider_kind, ENTITY, "provider_kind")?,
+            model: bounded(row.model, ENTITY, "model")?,
+            mode: text_from(&row.mode, ENTITY, "mode")?,
+            failure_class: optional_text_from::<FailureClass>(
+                row.failure_class.as_deref(),
+                ENTITY,
+                "failure_class",
+            )?,
+            interrupted_effects: optional_text_from::<Effects>(
+                row.interrupted_effects.as_deref(),
+                ENTITY,
+                "interrupted_effects",
+            )?,
+            rounds: int_from(row.rounds, ENTITY, "rounds")?,
+            usage: usage.into_usage(ENTITY)?,
+            active_ms: optional_int_from(row.active_ms, ENTITY, "active_ms")?,
+            started_seq: seq_from(row.started_seq, ENTITY, "started_seq")?,
+            finished_seq: optional_seq_from(row.finished_seq, ENTITY, "finished_seq")?,
+            started_at: time_from(row.started_at, ENTITY, "started_at")?,
+            finished_at: optional_time_from(row.finished_at, ENTITY, "finished_at")?,
+        })
+    }
+}
+
+pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> StoreResult<()> {
+    let id = blob(&turn.turn_id);
+    let item = blob(&turn.item_id);
+    let parent = optional_blob(turn.parent_turn_id.as_ref());
+    let supersedes = optional_blob(turn.supersedes_turn_id.as_ref());
+    let origin = turn.origin.as_str();
+    let depth = i64::from(turn.depth);
+    let state = turn.state.as_str();
+    let profile = optional_blob(turn.profile_id.as_ref());
+    let provider = turn.provider_kind.as_str();
+    let model = turn.model.as_str();
+    let mode = turn.mode.as_str();
+    let class = turn.failure_class.map(FailureClass::as_str);
+    let effects = turn.interrupted_effects.map(Effects::as_str);
+    let rounds = i64::from(turn.rounds);
+    let usage = UsageColumns::try_from(turn.usage)?;
+    let active = optional_int(turn.active_ms, "active_ms")?;
+    let started = seq(turn.started_seq)?;
+    let finished = optional_seq(turn.finished_seq)?;
+    let started_at = turn.started_at.unix_millis();
+    let finished_at = turn.finished_at.map(Timestamp::unix_millis);
+    sqlx::query!(
+        "INSERT INTO turns
+           (turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state, profile_id,
+            provider_kind, model, mode, failure_class, interrupted_effects, rounds, usage_input,
+            usage_output, usage_reasoning, usage_cache_read, usage_cache_write, active_ms,
+            started_seq, finished_seq, started_at, finished_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                 ?19, ?20, ?21, ?22, ?23, ?24)",
+        id,
+        item,
+        parent,
+        supersedes,
+        origin,
+        depth,
+        state,
+        profile,
+        provider,
+        model,
+        mode,
+        class,
+        effects,
+        rounds,
+        usage.input,
+        usage.output,
+        usage.reasoning,
+        usage.cache_read,
+        usage.cache_write,
+        active,
+        started,
+        finished,
+        started_at,
+        finished_at,
+    )
+    .execute(&mut *conn)
+    .await
+    .sql(ENTITY)?;
+    Ok(())
+}
+
+pub(super) async fn set_usage(
+    conn: &mut SqliteConnection,
+    turn: TurnId,
+    rounds: u32,
+    usage: Usage,
+) -> StoreResult<()> {
+    let id = blob(&turn);
+    let rounds = i64::from(rounds);
+    let usage = UsageColumns::try_from(usage)?;
+    let changed = sqlx::query!(
+        "UPDATE turns SET rounds = ?1, usage_input = ?2, usage_output = ?3, usage_reasoning = ?4,
+           usage_cache_read = ?5, usage_cache_write = ?6
+         WHERE turn_id = ?7",
+        rounds,
+        usage.input,
+        usage.output,
+        usage.reasoning,
+        usage.cache_read,
+        usage.cache_write,
+        id,
+    )
+    .execute(&mut *conn)
+    .await
+    .sql(ENTITY)?
+    .rows_affected();
+    one_row(changed, ENTITY, "unknown turn")
+}
+
+pub(super) async fn end(conn: &mut SqliteConnection, ended: &TurnEnded) -> StoreResult<()> {
+    let id = blob(&ended.event.turn_id);
+    let state = ended.state().as_str();
+    let class = ended.failure_class().map(FailureClass::as_str);
+    let effects = ended.interrupted_effects().map(Effects::as_str);
+    let rounds = i64::from(ended.event.rounds);
+    let usage = UsageColumns::try_from(ended.event.usage)?;
+    let active = optional_int(Some(ended.event.active_ms), "active_ms")?;
+    let finished = seq(ended.finished_seq)?;
+    let finished_at = ended.finished_at.unix_millis();
+    let changed = sqlx::query!(
+        "UPDATE turns SET state = ?1, failure_class = ?2, interrupted_effects = ?3, rounds = ?4,
+           usage_input = ?5, usage_output = ?6, usage_reasoning = ?7, usage_cache_read = ?8,
+           usage_cache_write = ?9, active_ms = ?10, finished_seq = ?11, finished_at = ?12
+         WHERE turn_id = ?13 AND state = 'running'",
+        state,
+        class,
+        effects,
+        rounds,
+        usage.input,
+        usage.output,
+        usage.reasoning,
+        usage.cache_read,
+        usage.cache_write,
+        active,
+        finished,
+        finished_at,
+        id,
+    )
+    .execute(&mut *conn)
+    .await
+    .sql(ENTITY)?
+    .rows_affected();
+    one_row(changed, ENTITY, "turn is not running")
+}
+
+/// Reads one turn.
+pub(crate) async fn select_turn(
+    conn: &mut SqliteConnection,
+    turn: TurnId,
+) -> StoreResult<Option<TurnRecord>> {
+    let id = blob(&turn);
+    let row = sqlx::query_as!(
+        TurnRow,
+        "SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,
+                profile_id, provider_kind, model, mode, failure_class, interrupted_effects, rounds,
+                usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,
+                active_ms, started_seq, finished_seq, started_at, finished_at
+         FROM turns WHERE turn_id = ?1",
+        id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .sql(ENTITY)?;
+    row.map(TurnRecord::try_from).transpose()
+}
+
+/// Reads every turn in id order.
+pub(crate) async fn read_all_turns(conn: &mut SqliteConnection) -> StoreResult<Vec<TurnRecord>> {
+    let ids = sqlx::query_scalar!("SELECT turn_id FROM turns ORDER BY turn_id")
+        .fetch_all(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    let mut turns = Vec::with_capacity(ids.len());
+    for id in ids {
+        let id: TurnId = bytes_from(&id, ENTITY, "turn_id")?;
+        turns.extend(select_turn(conn, id).await?);
+    }
+    Ok(turns)
+}

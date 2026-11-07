@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_stop (item_id, scope, target_item_id) VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "1cf649da5aa7cbe13ac10bfe74c6f9cb263fcb93742d651a85181dac0a721354"
+}

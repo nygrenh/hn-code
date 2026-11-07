@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO turns (turn_id, item_id, supersedes_turn_id, origin, depth, state, profile_id, provider_kind,\n       model, mode, failure_class, interrupted_effects, rounds, active_ms, started_seq, finished_seq,\n       started_at, finished_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 18
+    },
+    "nullable": []
+  },
+  "hash": "1dc544fecd2d9f2394f267dc49102bab28f4252400f2b55a3f22da06eafaf35d"
+}

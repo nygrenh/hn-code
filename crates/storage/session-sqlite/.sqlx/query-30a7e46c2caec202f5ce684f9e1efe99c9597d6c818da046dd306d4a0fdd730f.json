@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT target_branch, strategy FROM payload_apply WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "target_branch",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "strategy",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [true, false]
+  },
+  "hash": "30a7e46c2caec202f5ce684f9e1efe99c9597d6c818da046dd306d4a0fdd730f"
+}

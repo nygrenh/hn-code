@@ -1,0 +1,48 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT actor_key, idempotency_key, command_kind, command_digest, item_id, result, created_at\n         FROM idempotency WHERE actor_key = ?1 AND idempotency_key = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "actor_key",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "idempotency_key",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "command_kind",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "command_digest",
+        "ordinal": 3,
+        "type_info": "Blob"
+      },
+      {
+        "name": "item_id",
+        "ordinal": 4,
+        "type_info": "Blob"
+      },
+      {
+        "name": "result",
+        "ordinal": 5,
+        "type_info": "Blob"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false, false, false, false, true, false, false]
+  },
+  "hash": "efda8ed5517a2f00da4df30be347ba87226a369c788eb73d6431c71ef29ba8cd"
+}

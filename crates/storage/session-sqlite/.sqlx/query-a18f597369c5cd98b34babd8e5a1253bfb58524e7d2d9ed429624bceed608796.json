@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_revision FROM work_items WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_revision",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "a18f597369c5cd98b34babd8e5a1253bfb58524e7d2d9ed429624bceed608796"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO actor_lease (singleton, fence, clean_close) VALUES (1, 0, 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "1d32f0e77d0f1f1b54bb815eba8ce971dbb3839671e3ddbb4d1531f1d9ea1146"
+}

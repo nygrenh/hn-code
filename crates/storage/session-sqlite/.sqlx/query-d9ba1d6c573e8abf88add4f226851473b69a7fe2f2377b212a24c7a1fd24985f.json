@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM blob_refs WHERE digest = ?1 AND holder_item_id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d9ba1d6c573e8abf88add4f226851473b69a7fe2f2377b212a24c7a1fd24985f"
+}

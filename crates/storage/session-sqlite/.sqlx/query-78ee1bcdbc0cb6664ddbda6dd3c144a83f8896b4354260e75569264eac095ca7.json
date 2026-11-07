@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR REPLACE INTO session_state\n           (singleton, head_seq, head_hash, title, title_source, mode, default_profile_id,\n            approval_timeout_ms, active_leaf_turn_id, status, error_reason, last_activity_at,\n            summary_version, policy_revision)\n         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "78ee1bcdbc0cb6664ddbda6dd3c144a83f8896b4354260e75569264eac095ca7"
+}

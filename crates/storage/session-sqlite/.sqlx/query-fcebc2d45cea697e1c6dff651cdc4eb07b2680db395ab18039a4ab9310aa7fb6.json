@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE turns SET rounds = ?1, usage_input = ?2, usage_output = ?3, usage_reasoning = ?4,\n           usage_cache_read = ?5, usage_cache_write = ?6\n         WHERE turn_id = ?7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "fcebc2d45cea697e1c6dff651cdc4eb07b2680db395ab18039a4ab9310aa7fb6"
+}

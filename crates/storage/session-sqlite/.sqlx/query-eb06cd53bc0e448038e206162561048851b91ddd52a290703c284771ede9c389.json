@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT argv, cwd, timeout_ms FROM payload_execute WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "argv",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "cwd",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "timeout_ms",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false]
+  },
+  "hash": "eb06cd53bc0e448038e206162561048851b91ddd52a290703c284771ede9c389"
+}

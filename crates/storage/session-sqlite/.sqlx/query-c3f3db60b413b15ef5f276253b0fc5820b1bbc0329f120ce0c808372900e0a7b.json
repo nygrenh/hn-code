@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_id, lane_kind, lane_key, kind, state, position, steer, profile_override,\n                mode_override, retry_of, item_revision, submitted_by_kind, submitted_by_device,\n                submitted_at, edited_by_kind, edited_by_device, edited_at, claimed_at,\n                cancel_requested_at, finished_at, failure_class, failure_message,\n                interrupted_effects, interrupt_reason, ended_by_item, ended_by_kind,\n                ended_by_device, delivered_turn_id\n         FROM work_items WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "lane_kind",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "lane_key",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "kind",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "state",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "position",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "steer",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "profile_override",
+        "ordinal": 7,
+        "type_info": "Blob"
+      },
+      {
+        "name": "mode_override",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "retry_of",
+        "ordinal": 9,
+        "type_info": "Blob"
+      },
+      {
+        "name": "item_revision",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "submitted_by_kind",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "submitted_by_device",
+        "ordinal": 12,
+        "type_info": "Blob"
+      },
+      {
+        "name": "submitted_at",
+        "ordinal": 13,
+        "type_info": "Integer"
+      },
+      {
+        "name": "edited_by_kind",
+        "ordinal": 14,
+        "type_info": "Text"
+      },
+      {
+        "name": "edited_by_device",
+        "ordinal": 15,
+        "type_info": "Blob"
+      },
+      {
+        "name": "edited_at",
+        "ordinal": 16,
+        "type_info": "Integer"
+      },
+      {
+        "name": "claimed_at",
+        "ordinal": 17,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cancel_requested_at",
+        "ordinal": 18,
+        "type_info": "Integer"
+      },
+      {
+        "name": "finished_at",
+        "ordinal": 19,
+        "type_info": "Integer"
+      },
+      {
+        "name": "failure_class",
+        "ordinal": 20,
+        "type_info": "Text"
+      },
+      {
+        "name": "failure_message",
+        "ordinal": 21,
+        "type_info": "Text"
+      },
+      {
+        "name": "interrupted_effects",
+        "ordinal": 22,
+        "type_info": "Text"
+      },
+      {
+        "name": "interrupt_reason",
+        "ordinal": 23,
+        "type_info": "Text"
+      },
+      {
+        "name": "ended_by_item",
+        "ordinal": 24,
+        "type_info": "Blob"
+      },
+      {
+        "name": "ended_by_kind",
+        "ordinal": 25,
+        "type_info": "Text"
+      },
+      {
+        "name": "ended_by_device",
+        "ordinal": 26,
+        "type_info": "Blob"
+      },
+      {
+        "name": "delivered_turn_id",
+        "ordinal": 27,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c3f3db60b413b15ef5f276253b0fc5820b1bbc0329f120ce0c808372900e0a7b"
+}

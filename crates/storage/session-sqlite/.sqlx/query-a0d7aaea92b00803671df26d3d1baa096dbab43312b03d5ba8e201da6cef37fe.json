@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT fence, clean_close FROM actor_lease",
+  "describe": {
+    "columns": [
+      {
+        "name": "fence",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "clean_close",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false]
+  },
+  "hash": "a0d7aaea92b00803671df26d3d1baa096dbab43312b03d5ba8e201da6cef37fe"
+}

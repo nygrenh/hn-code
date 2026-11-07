@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO allow_rules (rule_id, tool_name, effect, matcher, pattern, added_seq, removed_seq,\n       added_by_kind, added_by_device) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "afb9c57e4a09649e32886469f6aabc7baac7d422146200b73379e26bc0ccab66"
+}

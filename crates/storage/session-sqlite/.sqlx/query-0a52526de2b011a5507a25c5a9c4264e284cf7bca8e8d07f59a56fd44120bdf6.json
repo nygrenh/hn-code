@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT max(submitted_at) AS \"at: i64\" FROM work_items WHERE lane_kind <> 'control'",
+  "describe": {
+    "columns": [
+      {
+        "name": "at: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [true]
+  },
+  "hash": "0a52526de2b011a5507a25c5a9c4264e284cf7bca8e8d07f59a56fd44120bdf6"
+}

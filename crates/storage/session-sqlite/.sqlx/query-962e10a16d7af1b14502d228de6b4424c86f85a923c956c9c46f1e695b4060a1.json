@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT approval_id FROM approvals WHERE state = 'pending'",
+  "describe": {
+    "columns": [
+      {
+        "name": "approval_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "962e10a16d7af1b14502d228de6b4424c86f85a923c956c9c46f1e695b4060a1"
+}

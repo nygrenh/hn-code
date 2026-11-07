@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE events SET record = CAST(substr(record, 1, length(record) - 1) || x'FF' AS BLOB) WHERE seq = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "8a2e1d1b382165e5d08d1faac548140afa833d00444b8e8df5a3875790b6db45"
+}

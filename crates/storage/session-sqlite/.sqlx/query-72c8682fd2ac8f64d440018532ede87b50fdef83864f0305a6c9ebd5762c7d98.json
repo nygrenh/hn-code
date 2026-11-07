@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT size, media_type FROM blobs WHERE digest = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "size",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "media_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false]
+  },
+  "hash": "72c8682fd2ac8f64d440018532ede87b50fdef83864f0305a6c9ebd5762c7d98"
+}

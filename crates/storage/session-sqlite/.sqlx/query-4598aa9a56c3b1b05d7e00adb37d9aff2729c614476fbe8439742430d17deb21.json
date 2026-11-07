@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_set_policy (item_id, mode, default_profile, default_profile_id, approval_timeout, approval_timeout_ms)\n     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "4598aa9a56c3b1b05d7e00adb37d9aff2729c614476fbe8439742430d17deb21"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM message_attachments",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "880ea69d6f2d4f28d32a4e121a9abc10873058bb7e0479590ec64b9734d9f26b"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE events SET turn_id = zeroblob(16) WHERE seq = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "7f0ccaa5333db09bf81660f2c1f33a29746a16eaf38d9de392a59b5d7af92277"
+}

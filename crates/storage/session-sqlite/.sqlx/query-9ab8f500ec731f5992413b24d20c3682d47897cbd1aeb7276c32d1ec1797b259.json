@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE work_items SET state = 'failed', finished_at = 1, failure_class = 'nonsense'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "9ab8f500ec731f5992413b24d20c3682d47897cbd1aeb7276c32d1ec1797b259"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE events SET actor_kind = 'master', actor_device = NULL WHERE seq = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "c7fec14fc8deb9c9fcbc8fd4a9c1cc78b926a7938913b6cad8c7537c41e366d0"
+}

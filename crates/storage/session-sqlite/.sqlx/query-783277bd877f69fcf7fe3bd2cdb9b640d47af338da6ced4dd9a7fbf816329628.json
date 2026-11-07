@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM payload_turn",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "783277bd877f69fcf7fe3bd2cdb9b640d47af338da6ced4dd9a7fbf816329628"
+}

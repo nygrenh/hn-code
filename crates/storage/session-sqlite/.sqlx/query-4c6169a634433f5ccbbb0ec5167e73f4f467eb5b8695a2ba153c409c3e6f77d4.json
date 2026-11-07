@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_set_policy_rules (item_id, ordinal, op, tool_name, effect, matcher, pattern, rule_id)\n     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "4c6169a634433f5ccbbb0ec5167e73f4f467eb5b8695a2ba153c409c3e6f77d4"
+}

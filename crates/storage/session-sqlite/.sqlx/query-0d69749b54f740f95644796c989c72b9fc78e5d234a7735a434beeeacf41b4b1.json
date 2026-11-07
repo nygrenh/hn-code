@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO blobs (digest, size, media_type, created_at) VALUES (?1, ?2, ?3, ?4)\n         ON CONFLICT (digest) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "0d69749b54f740f95644796c989c72b9fc78e5d234a7735a434beeeacf41b4b1"
+}

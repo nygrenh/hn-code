@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_edit_and_resend\n                   (item_id, turn_id, content_inline, content_blob, content_preview, content_len)\n                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "0094bebd033ada5b42d99035f56f188b25bff3475d8d438fbf6f54b1eb3b89e0"
+}

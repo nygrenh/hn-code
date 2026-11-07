@@ -1,0 +1,27 @@
+//! `SqliteSessionDb` against real SQLite files, through the public port.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::expect_used,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
+
+// Declared first so its macros are in textual scope for every module.
+#[macro_use]
+mod schema_macros;
+
+mod approvals;
+mod blobs;
+mod completion;
+mod fence;
+mod idempotency;
+mod log;
+mod open;
+mod props;
+mod queue;
+mod rebuild;
+mod schema_log;
+mod schema_projections;
+mod schema_queue;
+mod support;

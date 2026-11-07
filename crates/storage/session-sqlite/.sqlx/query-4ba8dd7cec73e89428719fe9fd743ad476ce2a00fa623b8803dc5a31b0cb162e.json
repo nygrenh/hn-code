@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT seq, hash FROM events ORDER BY seq DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "seq",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "hash",
+        "ordinal": 1,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false]
+  },
+  "hash": "4ba8dd7cec73e89428719fe9fd743ad476ce2a00fa623b8803dc5a31b0cb162e"
+}

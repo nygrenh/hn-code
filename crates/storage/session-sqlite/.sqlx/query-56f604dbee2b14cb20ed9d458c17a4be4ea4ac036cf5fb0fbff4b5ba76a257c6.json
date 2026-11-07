@@ -1,0 +1,92 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT head_seq, head_hash, title, title_source, mode, default_profile_id,\n                approval_timeout_ms, active_leaf_turn_id, status, error_reason, last_activity_at,\n                summary_version, policy_revision\n         FROM session_state",
+  "describe": {
+    "columns": [
+      {
+        "name": "head_seq",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "head_hash",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "title",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "title_source",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "mode",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "default_profile_id",
+        "ordinal": 5,
+        "type_info": "Blob"
+      },
+      {
+        "name": "approval_timeout_ms",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "active_leaf_turn_id",
+        "ordinal": 7,
+        "type_info": "Blob"
+      },
+      {
+        "name": "status",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "error_reason",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_activity_at",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "summary_version",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "policy_revision",
+        "ordinal": 12,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "56f604dbee2b14cb20ed9d458c17a4be4ea4ac036cf5fb0fbff4b5ba76a257c6"
+}

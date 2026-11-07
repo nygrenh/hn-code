@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO stop_targets (stop_item_id, target_item_id, prior_state, resulting_state) VALUES (?1, ?2, ?3, ?4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "3efe2d0d5e2f32acece186406408cd0e5ad0dfe266363c833677d84ac9439b8d"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE turns SET rounds = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "8f5e5fea8c5923b7a3edfeeddf82faa808e6f4179d091f4c8ba3e837c935ef53"
+}

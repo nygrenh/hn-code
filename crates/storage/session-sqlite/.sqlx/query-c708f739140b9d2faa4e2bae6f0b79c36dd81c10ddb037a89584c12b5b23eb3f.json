@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM turns",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "c708f739140b9d2faa4e2bae6f0b79c36dd81c10ddb037a89584c12b5b23eb3f"
+}

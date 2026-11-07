@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO blocks\n           (block_id, turn_id, round, ordinal, kind, state, partial, content_inline, content_blob,\n            content_preview, content_len, started_seq, ended_seq)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "1f88fcd36bf224dc2c85d08cbae729083aad0ac7c1d5f71790ed6a74a67a3ff4"
+}

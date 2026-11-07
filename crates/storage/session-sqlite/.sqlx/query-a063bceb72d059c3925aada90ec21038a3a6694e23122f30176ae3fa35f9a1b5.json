@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE work_items SET position = ?1 WHERE item_id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "a063bceb72d059c3925aada90ec21038a3a6694e23122f30176ae3fa35f9a1b5"
+}

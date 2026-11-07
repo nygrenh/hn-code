@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE execution_attempts SET state = 'finished', finished_at = ?1\n                 WHERE attempt_id = ?2 AND state = 'started'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4a3f6f344b5a20d6f88801f9998941a95e9dc4a0fad3781f6203c5e7e9e10039"
+}

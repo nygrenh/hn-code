@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.digest, a.name, b.size AS \"size?\", b.media_type AS \"media_type?\"\n           FROM message_attachments a LEFT JOIN blobs b ON b.digest = a.digest\n           WHERE a.message_id = ?1 ORDER BY a.ordinal",
+  "describe": {
+    "columns": [
+      {
+        "name": "digest",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "size?",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "media_type?",
+        "ordinal": 3,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, false]
+  },
+  "hash": "28ed3187bc1f1e7d577ae8d8e7160f105cfa882f3bf4302dc03d5dbd8e259901"
+}

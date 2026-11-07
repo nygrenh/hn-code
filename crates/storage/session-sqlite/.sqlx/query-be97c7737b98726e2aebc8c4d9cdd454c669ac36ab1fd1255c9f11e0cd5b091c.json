@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM tool_calls",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "be97c7737b98726e2aebc8c4d9cdd454c669ac36ab1fd1255c9f11e0cd5b091c"
+}

@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT k.block_id, k.turn_id, k.round, k.ordinal, k.kind, k.state, k.partial,\n                  k.content_inline, k.content_blob, k.content_preview, k.started_seq, k.ended_seq,\n                  b.size AS \"blob_size?\", b.media_type AS \"blob_media_type?\"\n           FROM blocks k LEFT JOIN blobs b ON b.digest = k.content_blob\n           WHERE k.turn_id = ?1 ORDER BY k.ordinal",
+  "describe": {
+    "columns": [
+      {
+        "name": "block_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "turn_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "round",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "ordinal",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "kind",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "state",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "partial",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "content_inline",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "content_blob",
+        "ordinal": 8,
+        "type_info": "Blob"
+      },
+      {
+        "name": "content_preview",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "started_seq",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "ended_seq",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "blob_size?",
+        "ordinal": 12,
+        "type_info": "Integer"
+      },
+      {
+        "name": "blob_media_type?",
+        "ordinal": 13,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "d2e19a7ca24d9049a4105ef0fe3787913be98e3977912a3322d28166f776cde2"
+}

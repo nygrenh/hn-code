@@ -10,6 +10,27 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+base = { workspace = true }
+error-base = { workspace = true }
+event-log = { workspace = true }
+event-records = { workspace = true }
+id-base = { workspace = true }
+integrity-base = { workspace = true }
+serde-base = { workspace = true }
 session = { workspace = true }
-work-queue = { workspace = true }
+sqlx = { workspace = true, features = [
+  "sqlite",
+  "runtime-tokio",
+  "migrate",
+  "macros",
+] }
 storage-base = { workspace = true }
+time-base = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
+work-queue = { workspace = true }
+
+[dev-dependencies]
+event-records = { workspace = true, features = ["test-kinds"] }
+proptest = { workspace = true }
+tempfile = { version = "3.27.0", default-features = false }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

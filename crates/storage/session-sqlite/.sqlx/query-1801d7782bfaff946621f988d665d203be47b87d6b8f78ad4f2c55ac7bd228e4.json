@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE approvals SET state = 'timed_out', resolved_seq = 1, resolved_at = 1,\n           resolved_by_kind = 'master'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "1801d7782bfaff946621f988d665d203be47b87d6b8f78ad4f2c55ac7bd228e4"
+}

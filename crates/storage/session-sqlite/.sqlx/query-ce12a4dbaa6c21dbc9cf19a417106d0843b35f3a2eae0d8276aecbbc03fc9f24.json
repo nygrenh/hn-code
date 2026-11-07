@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tool_calls\n           (tool_call_id, turn_id, round, ordinal, provider_call_id, tool_name, effects, args_inline,\n            args_blob, args_preview, decision, matched_rule, state, requested_seq, started_seq)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": []
+  },
+  "hash": "ce12a4dbaa6c21dbc9cf19a417106d0843b35f3a2eae0d8276aecbbc03fc9f24"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tool_calls SET state = 'running', started_seq = ?1 WHERE tool_call_id = ?2 AND state = 'requested'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e480762b9dbe25605f7a376b7f8014dfc061aabba3348867c356ea7cf7fd39ee"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_set_active_branch (item_id, leaf_turn_id) VALUES (?1, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1553ae8d5b071d60a32e3ec95fc41f1dba6cea6a44066250238700b90aa0f12f"
+}

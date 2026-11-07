@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT message FROM payload_commit WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "message",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "1d31a4dd1c7447b58700b88139ffc7aa834d9b33afdcbb1a06e98c7a3572f2ab"
+}

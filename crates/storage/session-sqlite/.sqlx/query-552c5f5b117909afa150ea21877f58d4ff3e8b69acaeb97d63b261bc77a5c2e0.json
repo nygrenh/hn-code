@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT occurred_at FROM events",
+  "describe": {
+    "columns": [
+      {
+        "name": "occurred_at",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "552c5f5b117909afa150ea21877f58d4ff3e8b69acaeb97d63b261bc77a5c2e0"
+}

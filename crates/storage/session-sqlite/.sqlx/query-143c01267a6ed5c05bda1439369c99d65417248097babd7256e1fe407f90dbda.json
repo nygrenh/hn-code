@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE allow_rules SET removed_seq = ?1 WHERE rule_id = ?2 AND removed_seq IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "143c01267a6ed5c05bda1439369c99d65417248097babd7256e1fe407f90dbda"
+}

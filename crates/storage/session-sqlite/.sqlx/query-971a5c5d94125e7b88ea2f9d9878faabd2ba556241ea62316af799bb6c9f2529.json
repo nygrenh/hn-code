@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT state, branch, base_revision, head_revision, prepared_seq FROM workspace",
+  "describe": {
+    "columns": [
+      {
+        "name": "state",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "branch",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "base_revision",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "head_revision",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "prepared_seq",
+        "ordinal": 4,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, true, true, true, true]
+  },
+  "hash": "971a5c5d94125e7b88ea2f9d9878faabd2ba556241ea62316af799bb6c9f2529"
+}

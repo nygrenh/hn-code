@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT approval_id FROM approvals ORDER BY approval_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "approval_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "0ed0b01bd8e7ffa29a8040e25d63eb68166366e604d21a01cb29ff925325e0d8"
+}

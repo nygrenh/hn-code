@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE session_state SET head_seq = 1, title = 'stale'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "77e37b261fac0f4a68ab81b19ee13b2b0bf7d43c1157ae97b5fca1cb2e114974"
+}

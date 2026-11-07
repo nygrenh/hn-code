@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT revision, next_change_seq, change_floor FROM queue_meta",
+  "describe": {
+    "columns": [
+      {
+        "name": "revision",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "next_change_seq",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "change_floor",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, false]
+  },
+  "hash": "5dbc92d8a6a604b58a9435e6070b8fc91cc200fa4b566b936745d6a519049c0c"
+}

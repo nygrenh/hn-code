@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT leaf_turn_id FROM payload_set_active_branch WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "leaf_turn_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "074acafde65c3f33fa818961e0635872d5a7e29bb2d36436d9b9481e68906b3e"
+}

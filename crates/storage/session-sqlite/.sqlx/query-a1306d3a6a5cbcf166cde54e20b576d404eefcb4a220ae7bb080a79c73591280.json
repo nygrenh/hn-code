@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT scope, target_item_id FROM payload_stop WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "scope",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "target_item_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, true]
+  },
+  "hash": "a1306d3a6a5cbcf166cde54e20b576d404eefcb4a220ae7bb080a79c73591280"
+}

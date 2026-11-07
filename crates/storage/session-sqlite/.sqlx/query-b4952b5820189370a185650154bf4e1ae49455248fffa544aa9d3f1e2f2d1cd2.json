@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE queue_meta SET revision = ?1, next_change_seq = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b4952b5820189370a185650154bf4e1ae49455248fffa544aa9d3f1e2f2d1cd2"
+}

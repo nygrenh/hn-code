@@ -1,0 +1,134 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.approval_id, p.item_id, p.turn_id, p.tool_call_id, p.tool_name, p.effects,\n                  p.args_preview, p.args_blob, p.state, p.requested_at, p.timeout_at,\n                  p.requested_seq, p.resolved_seq, p.resolved_at, p.resolved_by_kind,\n                  p.resolved_by_device, p.deny_reason, p.remember_rule_id,\n                  b.size AS \"blob_size?\", b.media_type AS \"blob_media_type?\"\n           FROM approvals p LEFT JOIN blobs b ON b.digest = p.args_blob\n           WHERE p.approval_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "approval_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "item_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "turn_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "tool_call_id",
+        "ordinal": 3,
+        "type_info": "Blob"
+      },
+      {
+        "name": "tool_name",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "effects",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "args_preview",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "args_blob",
+        "ordinal": 7,
+        "type_info": "Blob"
+      },
+      {
+        "name": "state",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "requested_at",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "timeout_at",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "requested_seq",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "resolved_seq",
+        "ordinal": 12,
+        "type_info": "Integer"
+      },
+      {
+        "name": "resolved_at",
+        "ordinal": 13,
+        "type_info": "Integer"
+      },
+      {
+        "name": "resolved_by_kind",
+        "ordinal": 14,
+        "type_info": "Text"
+      },
+      {
+        "name": "resolved_by_device",
+        "ordinal": 15,
+        "type_info": "Blob"
+      },
+      {
+        "name": "deny_reason",
+        "ordinal": 16,
+        "type_info": "Text"
+      },
+      {
+        "name": "remember_rule_id",
+        "ordinal": 17,
+        "type_info": "Blob"
+      },
+      {
+        "name": "blob_size?",
+        "ordinal": 18,
+        "type_info": "Integer"
+      },
+      {
+        "name": "blob_media_type?",
+        "ordinal": 19,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "0b614aaf4667ff5dccd4d21d76d48bd910e27275621534319cd99aabde75af00"
+}

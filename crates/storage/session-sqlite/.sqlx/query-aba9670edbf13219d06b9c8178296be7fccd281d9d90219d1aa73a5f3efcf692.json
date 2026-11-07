@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT change_seq FROM queue_changes ORDER BY change_seq DESC LIMIT 1 OFFSET ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "change_seq",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "aba9670edbf13219d06b9c8178296be7fccd281d9d90219d1aa73a5f3efcf692"
+}

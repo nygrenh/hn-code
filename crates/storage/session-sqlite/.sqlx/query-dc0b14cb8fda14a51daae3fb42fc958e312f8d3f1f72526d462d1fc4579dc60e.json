@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE actor_lease SET clean_close = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "dc0b14cb8fda14a51daae3fb42fc958e312f8d3f1f72526d462d1fc4579dc60e"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tool_calls SET state = 'awaiting_approval' WHERE tool_call_id = ?1 AND state = 'requested'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "64c87c6ea6a54e7e478e1394a9f2011217f34813f55aff59f080fe4dd4e7e26c"
+}

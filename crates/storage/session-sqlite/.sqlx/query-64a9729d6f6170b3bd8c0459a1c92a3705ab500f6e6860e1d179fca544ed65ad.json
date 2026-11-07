@@ -1,0 +1,43 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT op, tool_name, effect, matcher, pattern, rule_id\n         FROM payload_set_policy_rules WHERE item_id = ?1 ORDER BY ordinal",
+  "describe": {
+    "columns": [
+      {
+        "name": "op",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "tool_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "effect",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "matcher",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "pattern",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "rule_id",
+        "ordinal": 5,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, true, true, true, true, true]
+  },
+  "hash": "64a9729d6f6170b3bd8c0459a1c92a3705ab500f6e6860e1d179fca544ed65ad"
+}
