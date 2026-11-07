@@ -2,12 +2,20 @@
 #![forbid(unsafe_code)]
 
 use base::BoxFuture;
-use blobs::{Blob, BlobDigest, BlobStore};
+use blobs::{BlobDigest, BlobStore, PutExpect};
 use exec::{
     Cancellation, CaptureStatus, CapturedOutput, CommandExecutor, CommandRequest, CommandResult,
     CommandStatus,
 };
-use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use time_base::Timestamp;
 use tokio::{
     io::AsyncReadExt,
@@ -371,6 +379,8 @@ pub struct LocalExecutionService<E, W, B> {
     blobs: B,
     inline_limit: usize,
     blob_limit: usize,
+    scratch_dir: PathBuf,
+    scratch_counter: Arc<AtomicU64>,
 }
 impl<E, W, B> LocalExecutionService<E, W, B> {
     /// Creates a service with inline and persisted artifact bounds.
@@ -378,6 +388,7 @@ impl<E, W, B> LocalExecutionService<E, W, B> {
     /// # Errors
     /// Returns [`ErrorKind::InvalidConfiguration`] for zero inline capacity or when the blob
     /// capacity is smaller than the inline capacity.
+    /// Overflowing output is staged as a file in `scratch_dir` before `put_file`.
     ///
     /// # Panics
     /// This constructor does not panic for capacity values.
@@ -387,6 +398,7 @@ impl<E, W, B> LocalExecutionService<E, W, B> {
         blobs: B,
         inline_limit: usize,
         blob_limit: usize,
+        scratch_dir: impl Into<PathBuf>,
     ) -> Result<Self, Error> {
         if inline_limit == 0 || blob_limit < inline_limit {
             return Err(exec_local_err!(
@@ -400,6 +412,8 @@ impl<E, W, B> LocalExecutionService<E, W, B> {
             blobs,
             inline_limit,
             blob_limit,
+            scratch_dir: scratch_dir.into(),
+            scratch_counter: Arc::new(AtomicU64::new(0)),
         })
     }
 }
@@ -458,14 +472,26 @@ where
         if bytes.len() <= self.inline_limit {
             return Ok(None);
         }
-        let blob = Blob::new(bytes.to_vec(), self.blob_limit).map_err(|error| {
-            exec_local_err!(Blob, "command output exceeds artifact limit", error,)
-        })?;
-        self.blobs
-            .put(blob)
+        let path = self.scratch_dir.join(format!(
+            "output-{}-{}.tmp",
+            std::process::id(),
+            self.scratch_counter.fetch_add(1, Ordering::Relaxed)
+        ));
+        tokio::fs::write(&path, bytes)
             .await
-            .map(Some)
-            .map_err(|error| exec_local_err!(Blob, "failed to store command output", error,))
+            .map_err(|error| exec_local_err!(Io, "failed to stage command output", error,))?;
+        let limit = u64::try_from(self.blob_limit).unwrap_or(u64::MAX);
+        let stored = self
+            .blobs
+            .put_file(path.clone(), PutExpect::up_to(limit))
+            .await
+            .map(|info| Some(info.digest()))
+            .map_err(|error| exec_local_err!(Blob, "failed to store command output", error,));
+        let removed = tokio::fs::remove_file(&path).await;
+        let digest = stored?;
+        removed
+            .map_err(|error| exec_local_err!(Cleanup, "failed to remove staged output", error,))?;
+        Ok(digest)
     }
 }
 
@@ -479,7 +505,8 @@ pub mod re_exports;
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use blobs_fs::FileBlobStore;
+    use blobs_fs::{FileBlobStore, FsLimits};
+    use runtime_base::{BlockingPool, BlockingPoolLimits};
     use std::{
         ffi::OsString,
         path::PathBuf,
@@ -678,13 +705,22 @@ mod tests {
         )
         .expect("command request");
         let worktrees = GitWorktreeManager::default();
-        let blobs = FileBlobStore::new(fixture.0.join("blobs")).expect("blob store");
+        let blobs = FileBlobStore::new(
+            fixture.0.join("session"),
+            BlockingPool::new(BlockingPoolLimits::DEFAULT),
+            FsLimits::DEFAULT,
+        )
+        .expect("blob store");
+        tokio::fs::create_dir_all(fixture.0.join("scratch"))
+            .await
+            .expect("scratch dir");
         let service = LocalExecutionService::new(
             LocalExecutor::new(1).expect("executor"),
             worktrees.clone(),
             blobs.clone(),
             3,
             16,
+            fixture.0.join("scratch"),
         )
         .expect("service");
         let artifacts = service
@@ -697,15 +733,12 @@ mod tests {
             .await
             .expect("vertical slice");
         let digest = artifacts.stdout_blob().expect("large output is stored");
-        assert_eq!(
-            blobs
-                .get(digest, 16)
-                .await
-                .expect("blob read")
-                .expect("blob exists")
-                .bytes(),
-            b"artifact"
-        );
+        let range = blobs.open_range(digest, 8, 0, 8).await.expect("blob read");
+        assert_eq!(range.bytes(), b"artifact");
+        let mut scratch = tokio::fs::read_dir(fixture.0.join("scratch"))
+            .await
+            .expect("scratch listing");
+        assert!(scratch.next_entry().await.expect("entry").is_none());
         worktrees
             .remove(
                 &repository,
