@@ -1,0 +1,287 @@
+//! An in-memory model of the §3.2 tables, written only from deltas, as the adapter is.
+
+use std::collections::BTreeMap;
+
+use event_records::EncodedRecord;
+use tau_session::{
+    AllowRuleRecord, ApprovalRecord, AttemptChange, BlockRecord, MessageRecord, ModelCallRecord,
+    ProjectionChange as Change, ProjectionDelta, QueueMeta, RunningRows, Session, SessionCommit,
+    SessionMeta, SessionSnapshot, TitleSource, ToolCallRecord, ToolCallState, TurnRecord,
+    TurnState, WorkspaceActionRecord, WorkspaceRecord,
+    re_exports::{
+        ApprovalId, AttemptId, BlockId, ExecutionAttempt, ItemId, MessageId, RuleId, ToolCallId,
+        TurnId,
+    },
+};
+use work_queue::AttemptState;
+
+pub struct Rows {
+    pub meta: SessionMeta,
+    pub rules: BTreeMap<RuleId, AllowRuleRecord>,
+    pub turns: BTreeMap<TurnId, TurnRecord>,
+    pub messages: BTreeMap<MessageId, MessageRecord>,
+    pub blocks: BTreeMap<BlockId, BlockRecord>,
+    pub model_calls: BTreeMap<(TurnId, u32), ModelCallRecord>,
+    pub tool_calls: BTreeMap<ToolCallId, ToolCallRecord>,
+    pub approvals: BTreeMap<ApprovalId, ApprovalRecord>,
+    pub workspace: Option<WorkspaceRecord>,
+    pub actions: BTreeMap<ItemId, WorkspaceActionRecord>,
+    pub attempts: BTreeMap<AttemptId, ExecutionAttempt>,
+    pub title: Option<(String, TitleSource)>,
+    pub active_leaf: Option<TurnId>,
+    pub policy_revision: u64,
+}
+
+impl Rows {
+    pub fn new(meta: SessionMeta) -> Self {
+        Self {
+            meta,
+            rules: BTreeMap::new(),
+            turns: BTreeMap::new(),
+            messages: BTreeMap::new(),
+            blocks: BTreeMap::new(),
+            model_calls: BTreeMap::new(),
+            tool_calls: BTreeMap::new(),
+            approvals: BTreeMap::new(),
+            workspace: None,
+            actions: BTreeMap::new(),
+            attempts: BTreeMap::new(),
+            title: None,
+            active_leaf: None,
+            policy_revision: 1,
+        }
+    }
+
+    pub fn apply_commit(&mut self, commit: &SessionCommit) {
+        self.apply(commit.projection());
+        for change in commit.attempts() {
+            match change {
+                AttemptChange::Started { attempt, .. } => {
+                    self.attempts.insert(attempt.id, *attempt);
+                }
+                AttemptChange::Finished { id, .. } => {
+                    self.attempts.get_mut(id).unwrap().state = AttemptState::Finished;
+                }
+            }
+        }
+    }
+
+    pub fn apply(&mut self, delta: &ProjectionDelta) {
+        for change in delta.changes() {
+            self.apply_change(change);
+        }
+    }
+
+    fn apply_change(&mut self, change: &Change) {
+        match change {
+            Change::SessionInitialized(_) => {}
+            Change::TitleChanged { title, source } => {
+                self.title = Some((title.as_str().to_owned(), *source));
+            }
+            Change::PolicyChanged {
+                policy_revision, ..
+            } => self.policy_revision = *policy_revision,
+            Change::RuleAdded(record) => {
+                self.rules.insert(record.rule.id, (**record).clone());
+            }
+            Change::RuleRemoved {
+                rule_id,
+                removed_seq,
+            } => self.rules.get_mut(rule_id).unwrap().removed_seq = Some(*removed_seq),
+            Change::ActiveLeafChanged { leaf } => self.active_leaf = Some(*leaf),
+            Change::TurnInserted(turn) => {
+                self.turns.insert(turn.turn_id, (**turn).clone());
+            }
+            Change::TurnUsage {
+                turn_id,
+                rounds,
+                usage,
+            } => {
+                let turn = self.turns.get_mut(turn_id).unwrap();
+                turn.rounds = *rounds;
+                turn.usage = *usage;
+            }
+            Change::TurnEnded(ended) => {
+                let turn = self.turns.get_mut(&ended.event.turn_id).unwrap();
+                turn.state = ended.state();
+                turn.failure_class = ended.failure_class();
+                turn.interrupted_effects = ended.interrupted_effects();
+                turn.rounds = ended.event.rounds;
+                turn.usage = ended.event.usage;
+                turn.active_ms = Some(ended.event.active_ms);
+                turn.finished_seq = Some(ended.finished_seq);
+                turn.finished_at = Some(ended.finished_at);
+            }
+            Change::MessageInserted(message) => {
+                self.messages
+                    .insert(message.message_id, (**message).clone());
+            }
+            Change::BlockInserted(block) => {
+                self.blocks.insert(block.block_id, (**block).clone());
+            }
+            Change::BlockEnded {
+                block_id,
+                state,
+                partial,
+                content,
+                ended_seq,
+            } => {
+                let block = self.blocks.get_mut(block_id).unwrap();
+                block.state = *state;
+                block.partial = *partial;
+                block.content.clone_from(content);
+                block.ended_seq = Some(*ended_seq);
+            }
+            Change::ModelCallInserted(call) => {
+                self.model_calls
+                    .insert((call.turn_id, call.round), (**call).clone());
+            }
+            Change::ModelCallEnded {
+                event,
+                completed_seq,
+            } => {
+                let call = self
+                    .model_calls
+                    .get_mut(&(event.turn_id, event.round))
+                    .unwrap();
+                call.status = Some(event.status);
+                call.finish_reason = event.finish_reason;
+                call.error_class = event.error_class;
+                call.usage = Some(event.usage);
+                call.latency_ms = Some(event.latency_ms);
+                call.first_event_ms = event.first_event_ms;
+                call.completed_seq = Some(*completed_seq);
+            }
+            Change::ToolCallInserted(call) => {
+                self.tool_calls.insert(call.tool_call_id, (**call).clone());
+            }
+            Change::ToolCallAwaitingApproval { tool_call_id } => {
+                self.tool_calls.get_mut(tool_call_id).unwrap().state =
+                    ToolCallState::AwaitingApproval;
+            }
+            Change::ToolCallAnswered { tool_call_id } => {
+                self.tool_calls.get_mut(tool_call_id).unwrap().state = ToolCallState::Requested;
+            }
+            Change::ToolCallRunning {
+                tool_call_id,
+                started_seq,
+                ..
+            } => {
+                let call = self.tool_calls.get_mut(tool_call_id).unwrap();
+                call.state = ToolCallState::Running;
+                call.started_seq = Some(*started_seq);
+            }
+            Change::ToolCallEnded {
+                event,
+                completed_seq,
+            } => {
+                let call = self.tool_calls.get_mut(&event.tool_call_id).unwrap();
+                call.state = ToolCallState::Completed;
+                call.status = Some(event.status);
+                call.completed_seq = Some(*completed_seq);
+            }
+            Change::ApprovalInserted(approval) => {
+                self.approvals
+                    .insert(approval.approval_id, (**approval).clone());
+            }
+            Change::ApprovalEnded {
+                event,
+                resolved_seq,
+                resolved_at,
+                resolved_by,
+            } => {
+                let approval = self.approvals.get_mut(&event.approval_id).unwrap();
+                approval.resolution = Some(event.resolution);
+                approval.resolved_seq = Some(*resolved_seq);
+                approval.resolved_at = Some(*resolved_at);
+                approval.resolved_by = Some(*resolved_by);
+                approval.deny_reason.clone_from(&event.reason);
+            }
+            Change::WorkspacePrepared(record) => self.workspace = Some((**record).clone()),
+            Change::WorkspaceHeadChanged { head_revision } => {
+                self.workspace.as_mut().unwrap().head_revision = Some(head_revision.clone());
+            }
+            Change::WorkspaceActionInserted(action) => {
+                self.actions.insert(action.item_id, (**action).clone());
+            }
+            Change::WorkspaceActionEnded {
+                event,
+                finished_seq,
+            } => {
+                let action = self.actions.get_mut(&event.item_id).unwrap();
+                action.end = Some(event.end);
+                action.finished_seq = Some(*finished_seq);
+            }
+        }
+    }
+
+    /// What `SessionDb::load` returns, with the live summary and queue from `session`.
+    pub fn snapshot(&self, session: &Session) -> SessionSnapshot {
+        let turn_running = self
+            .turns
+            .values()
+            .find(|turn| turn.state == TurnState::Running)
+            .map(|turn| turn.turn_id);
+        let running = turn_running.map(|turn| RunningRows {
+            blocks: self
+                .blocks
+                .values()
+                .filter(|block| block.turn_id == turn)
+                .cloned()
+                .collect(),
+            model_calls: self
+                .model_calls
+                .values()
+                .filter(|call| call.turn_id == turn)
+                .cloned()
+                .collect(),
+            tool_calls: self
+                .tool_calls
+                .values()
+                .filter(|call| call.turn_id == turn)
+                .cloned()
+                .collect(),
+        });
+        SessionSnapshot {
+            meta: self.meta,
+            summary: session.summary().unwrap().clone(),
+            rules: self.rules.values().cloned().collect(),
+            turns: self.turns.values().cloned().collect(),
+            running,
+            approvals: self.approvals.values().cloned().collect(),
+            workspace: self.workspace.clone(),
+            open_actions: self
+                .actions
+                .values()
+                .filter(|action| action.end.is_none())
+                .cloned()
+                .collect(),
+            items: session.queue().items().cloned().collect(),
+            attempts: self
+                .attempts
+                .values()
+                .filter(|attempt| attempt.state == AttemptState::Started)
+                .copied()
+                .collect(),
+            queue: QueueMeta {
+                revision: 0,
+                next_change_seq: 1,
+                change_floor: 0,
+            },
+        }
+    }
+}
+
+/// Decodes the kinds of a commit's events.
+pub fn kinds(commit: &SessionCommit) -> Vec<event_records::EventKind> {
+    commit
+        .events()
+        .iter()
+        .map(|event| event.record.record().kind())
+        .collect()
+}
+
+/// Returns an encoded record's typed event.
+pub fn typed(record: &EncodedRecord) -> tau_session::SessionEvent {
+    tau_session::SessionEvent::try_from(record.record().decode_body().unwrap()).unwrap()
+}

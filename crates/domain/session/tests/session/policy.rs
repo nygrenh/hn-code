@@ -1,0 +1,377 @@
+//! The mode × effect table, rule matching and policy changes.
+
+use event_records::EffectSet;
+use tau_session::{
+    AllowRule, ErrorKind, IdSource, MAX_LIVE_RULES, Policy, ToolArgs, ToolDecision, ValidationRule,
+    re_exports::{
+        AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Effect, Mode, RuleId,
+        RulePattern, SetPolicy,
+    },
+};
+use work_queue::{PolicyRuleChange, ProfileChoice, TimeoutChoice};
+
+use crate::fixtures::{Ids, profile};
+
+const NO_ARGS: ToolArgs<'static> = ToolArgs {
+    argv: None,
+    paths: &[],
+};
+
+fn with_rules(rules: Vec<AllowRule>) -> Policy {
+    let mut ids = Ids::default();
+    let changes = rules
+        .iter()
+        .map(|rule| {
+            PolicyRuleChange::Add(AllowRuleSpec {
+                tool: rule.tool.clone(),
+                effect: rule.effect,
+                matcher: rule.matcher.clone(),
+            })
+        })
+        .collect();
+    let change = SetPolicy::new(None, ProfileChoice::Keep, TimeoutChoice::Keep, changes).unwrap();
+    let base = Policy::new(Mode::Agent, None);
+    let event = base.plan_set(None, &change, &mut ids).unwrap();
+    // Apply through the projector's public path by rebuilding from a harness.
+    let mut harness = crate::fixtures::Harness::new();
+    harness.event(event);
+    harness.session.state().policy().clone()
+}
+
+fn rule(tool: &str, effect: Effect, matcher: AllowMatcher) -> AllowRule {
+    AllowRule {
+        id: RuleId::from_bytes([0; 16]),
+        tool: AllowRuleTool::new(tool).unwrap(),
+        effect,
+        matcher,
+    }
+}
+
+fn pattern(text: &str) -> RulePattern {
+    RulePattern::new(text).unwrap()
+}
+
+/// The table of S3-1 §2.10 without any rule.
+#[test]
+fn mode_by_effect_table_without_rules() {
+    use Effect::{External, Network, ReadWorkspace, RunProcess, WriteWorkspace};
+    use Mode::{Agent, Ask, Plan};
+    use ToolDecision::{AutoAllowed, NeedsApproval, NotPermitted};
+    let table = [
+        (Ask, ReadWorkspace, AutoAllowed),
+        (Ask, WriteWorkspace, NotPermitted),
+        (Ask, RunProcess, NotPermitted),
+        (Ask, Network, NotPermitted),
+        (Ask, External, NotPermitted),
+        (Plan, ReadWorkspace, AutoAllowed),
+        (Plan, WriteWorkspace, NotPermitted),
+        (Plan, RunProcess, NotPermitted),
+        (Plan, Network, NotPermitted),
+        (Plan, External, NotPermitted),
+        (Agent, ReadWorkspace, AutoAllowed),
+        (Agent, WriteWorkspace, NeedsApproval),
+        (Agent, RunProcess, NeedsApproval),
+        (Agent, Network, NeedsApproval),
+        (Agent, External, NeedsApproval),
+    ];
+    assert_eq!(table.len(), Mode::ALL.len() * Effect::ALL.len());
+    let policy = Policy::new(Agent, None);
+    for (mode, effect, expected) in table {
+        assert_eq!(
+            policy.evaluate(mode, "tool", effect, &NO_ARGS),
+            expected,
+            "{mode} {effect}"
+        );
+    }
+}
+
+/// With an `Any` rule naming the tool, only Agent changes, and it changes to allowed.
+#[test]
+fn mode_by_effect_table_with_a_matching_rule() {
+    for effect in Effect::ALL.iter().copied() {
+        let policy = with_rules(vec![rule("tool", effect, AllowMatcher::Any)]);
+        let id = policy.rules().next().unwrap().id;
+        for mode in Mode::ALL.iter().copied() {
+            let expected = match (mode, effect) {
+                (_, Effect::ReadWorkspace) => ToolDecision::AutoAllowed,
+                (Mode::Agent, _) => ToolDecision::RuleAllowed(id),
+                _ => ToolDecision::NotPermitted,
+            };
+            assert_eq!(
+                policy.evaluate(mode, "tool", effect, &NO_ARGS),
+                expected,
+                "{mode} {effect}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_wildcard_rule_covers_writes_and_processes_but_is_not_explicit_for_network_or_external() {
+    for (effect, allowed) in [
+        (Effect::WriteWorkspace, true),
+        (Effect::RunProcess, true),
+        (Effect::Network, false),
+        (Effect::External, false),
+    ] {
+        let policy = with_rules(vec![rule("*", effect, AllowMatcher::Any)]);
+        let decision = policy.evaluate(Mode::Agent, "tool", effect, &NO_ARGS);
+        assert_eq!(decision != ToolDecision::NeedsApproval, allowed, "{effect}");
+    }
+}
+
+#[test]
+fn a_rule_covers_only_its_tool_and_effect() {
+    let policy = with_rules(vec![rule(
+        "edit",
+        Effect::WriteWorkspace,
+        AllowMatcher::Any,
+    )]);
+    assert_eq!(
+        policy.evaluate(Mode::Agent, "write", Effect::WriteWorkspace, &NO_ARGS),
+        ToolDecision::NeedsApproval
+    );
+    assert_eq!(
+        policy.evaluate(Mode::Agent, "edit", Effect::RunProcess, &NO_ARGS),
+        ToolDecision::NeedsApproval
+    );
+}
+
+#[test]
+fn argv_prefix_matches_whole_words_and_never_an_unsplit_command() {
+    let matcher = AllowMatcher::ArgvPrefix(pattern("cargo test"));
+    let policy = with_rules(vec![rule("run", Effect::RunProcess, matcher)]);
+    let check = |argv: Option<&[String]>| {
+        let args = ToolArgs { argv, paths: &[] };
+        matches!(
+            policy.evaluate(Mode::Agent, "run", Effect::RunProcess, &args),
+            ToolDecision::RuleAllowed(_)
+        )
+    };
+    let argv = |words: &[&str]| words.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert!(check(Some(&argv(&["cargo", "test", "--all"]))));
+    assert!(check(Some(&argv(&["cargo", "test"]))));
+    assert!(!check(Some(&argv(&["cargo"]))));
+    assert!(!check(Some(&argv(&["cargo", "testing"]))));
+    assert!(!check(Some(&argv(&["sudo", "cargo", "test"]))));
+    assert!(!check(None));
+}
+
+#[test]
+fn path_glob_needs_every_path_to_match_within_segments() {
+    let matcher = AllowMatcher::PathGlob(pattern("src/**/*.rs"));
+    let policy = with_rules(vec![rule("edit", Effect::WriteWorkspace, matcher)]);
+    let check = |paths: &[&str]| {
+        let paths: Vec<String> = paths.iter().map(ToString::to_string).collect();
+        let args = ToolArgs {
+            argv: None,
+            paths: &paths,
+        };
+        matches!(
+            policy.evaluate(Mode::Agent, "edit", Effect::WriteWorkspace, &args),
+            ToolDecision::RuleAllowed(_)
+        )
+    };
+    assert!(check(&["src/a.rs"]));
+    assert!(check(&["src/x/y/a.rs"]));
+    assert!(check(&["src/a.rs", "src/b/c.rs"]));
+    assert!(!check(&["src/a.rs", "README.md"]));
+    assert!(!check(&["src/a.txt"]));
+    assert!(!check(&["other/a.rs"]));
+    assert!(!check(&[]), "a call with no declared path does not match");
+    assert!(
+        !check(&["src/../../etc/a.rs"]),
+        "a parent segment never matches"
+    );
+}
+
+#[test]
+fn a_star_stays_within_one_segment_and_question_mark_is_one_character() {
+    let policy = |glob: &str| {
+        with_rules(vec![rule(
+            "edit",
+            Effect::WriteWorkspace,
+            AllowMatcher::PathGlob(pattern(glob)),
+        )])
+    };
+    let check = |glob: &str, path: &str| {
+        let paths = [path.to_owned()];
+        let args = ToolArgs {
+            argv: None,
+            paths: &paths,
+        };
+        matches!(
+            policy(glob).evaluate(Mode::Agent, "edit", Effect::WriteWorkspace, &args),
+            ToolDecision::RuleAllowed(_)
+        )
+    };
+    assert!(check("*.rs", "a.rs"));
+    assert!(!check("*.rs", "src/a.rs"));
+    assert!(check("a?.rs", "ab.rs"));
+    assert!(!check("a?.rs", "a.rs"));
+    assert!(check("**", "any/depth/at/all"));
+    assert!(check("**/a", "a"));
+}
+
+#[test]
+fn a_pathological_glob_finishes_quickly() {
+    let glob = format!("{}b", "*a".repeat(200));
+    let matcher = AllowMatcher::PathGlob(pattern(&glob));
+    let policy = with_rules(vec![rule("edit", Effect::WriteWorkspace, matcher)]);
+    let paths = ["a".repeat(4000)];
+    let args = ToolArgs {
+        argv: None,
+        paths: &paths,
+    };
+    assert_eq!(
+        policy.evaluate(Mode::Agent, "edit", Effect::WriteWorkspace, &args),
+        ToolDecision::NeedsApproval
+    );
+}
+
+fn effects(list: &[event_records::Effect]) -> EffectSet {
+    list.iter()
+        .fold(EffectSet::default(), |set, effect| set.with(*effect))
+}
+
+#[test]
+fn a_call_takes_the_most_restrictive_decision_over_its_effects() {
+    use event_records::Effect as Code;
+    let policy = with_rules(vec![rule("run", Effect::RunProcess, AllowMatcher::Any)]);
+    let id = policy.rules().next().unwrap().id;
+    let call = |mode, set| policy.evaluate_call(mode, "run", set, &NO_ARGS);
+    assert_eq!(
+        call(Mode::Agent, effects(&[Code::ReadWorkspace])),
+        ToolDecision::AutoAllowed
+    );
+    assert_eq!(
+        call(
+            Mode::Agent,
+            effects(&[Code::ReadWorkspace, Code::RunProcess])
+        ),
+        ToolDecision::RuleAllowed(id)
+    );
+    assert_eq!(
+        call(
+            Mode::Agent,
+            effects(&[Code::RunProcess, Code::WriteWorkspace])
+        ),
+        ToolDecision::NeedsApproval
+    );
+    assert_eq!(
+        call(
+            Mode::Plan,
+            effects(&[Code::ReadWorkspace, Code::RunProcess])
+        ),
+        ToolDecision::NotPermitted
+    );
+    assert_eq!(
+        call(Mode::Ask, EffectSet::default()),
+        ToolDecision::AutoAllowed
+    );
+}
+
+#[test]
+fn an_unknown_effect_bit_counts_as_external() {
+    let unknown = EffectSet::from_bits(1 << 20);
+    let policy = Policy::new(Mode::Agent, None);
+    assert_eq!(
+        policy.evaluate_call(Mode::Agent, "t", unknown, &NO_ARGS),
+        ToolDecision::NeedsApproval
+    );
+    assert_eq!(
+        policy.evaluate_call(Mode::Ask, "t", unknown, &NO_ARGS),
+        ToolDecision::NotPermitted
+    );
+    assert!(!Policy::offered(Mode::Ask, unknown));
+    assert!(Policy::offered(Mode::Agent, unknown));
+}
+
+#[test]
+fn the_offered_set_matches_the_table() {
+    use event_records::Effect as Code;
+    assert!(Policy::offered(Mode::Ask, effects(&[Code::ReadWorkspace])));
+    assert!(Policy::offered(Mode::Plan, EffectSet::default()));
+    assert!(!Policy::offered(
+        Mode::Plan,
+        effects(&[Code::WriteWorkspace])
+    ));
+    assert!(Policy::offered(Mode::Agent, effects(&[Code::External])));
+}
+
+#[test]
+fn a_decision_is_a_pure_function_of_the_policy() {
+    let policy = with_rules(vec![rule(
+        "edit",
+        Effect::WriteWorkspace,
+        AllowMatcher::Any,
+    )]);
+    let copy = policy.clone();
+    let first = policy.evaluate(Mode::Agent, "edit", Effect::WriteWorkspace, &NO_ARGS);
+    assert_eq!(
+        first,
+        copy.evaluate(Mode::Agent, "edit", Effect::WriteWorkspace, &NO_ARGS)
+    );
+}
+
+#[test]
+fn applying_a_policy_mints_rule_ids_and_yields_the_resulting_scalars() {
+    let mut ids = Ids::default();
+    let spec = AllowRuleSpec {
+        tool: AllowRuleTool::new("t").unwrap(),
+        effect: Effect::RunProcess,
+        matcher: AllowMatcher::Any,
+    };
+    let timeout = ApprovalTimeout::from_millis(60_000).unwrap();
+    let change = SetPolicy::new(
+        Some(Mode::Plan),
+        ProfileChoice::Set(profile()),
+        TimeoutChoice::Set(timeout),
+        vec![
+            PolicyRuleChange::Add(spec.clone()),
+            PolicyRuleChange::Add(spec),
+        ],
+    )
+    .unwrap();
+    let event = Policy::new(Mode::Agent, None)
+        .plan_set(None, &change, &mut ids)
+        .unwrap();
+    assert_eq!(event.mode, Mode::Plan);
+    assert_eq!(event.default_profile_id, Some(profile()));
+    assert_eq!(event.approval_timeout, Some(timeout));
+    assert_ne!(event.rules_added[0].id, event.rules_added[1].id);
+
+    let keep = SetPolicy::new(None, ProfileChoice::Clear, TimeoutChoice::Keep, Vec::new()).unwrap();
+    let current = Policy::new(Mode::Ask, Some(profile()));
+    let event = current.plan_set(None, &keep, &mut ids).unwrap();
+    assert_eq!(
+        event.mode,
+        Mode::Ask,
+        "an absent mode keeps the current one"
+    );
+    assert_eq!(event.default_profile_id, None);
+    assert_eq!(event.approval_timeout, None);
+}
+
+#[test]
+fn removing_a_dead_rule_fails_when_planned() {
+    let mut ids = Ids::default();
+    let dead = ids.rule_id().unwrap();
+    let change = SetPolicy::new(
+        None,
+        ProfileChoice::Keep,
+        TimeoutChoice::Keep,
+        vec![PolicyRuleChange::Remove(dead)],
+    )
+    .unwrap();
+    let error = Policy::new(Mode::Agent, None)
+        .plan_set(None, &change, &mut ids)
+        .unwrap_err();
+    assert_eq!(
+        error.kind(),
+        ErrorKind::Validation {
+            rule: ValidationRule::RuleNotLive
+        }
+    );
+    assert_eq!(MAX_LIVE_RULES, 256);
+}

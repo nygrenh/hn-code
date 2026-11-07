@@ -1,0 +1,178 @@
+//! The commit-level rows: items, steer and completion atomicity (S3-3 §3.5, §4.4).
+use crate::prelude::*;
+
+use std::collections::BTreeMap;
+
+use id_base::ItemId;
+use work_queue::{QueueChangeKind, StateKind};
+
+use crate::{
+    CommitBuilder, PlannedCommit, SessionCommit, TurnEnd, WorkspaceActionEnd, failure::violated,
+};
+
+impl CommitBuilder<'_> {
+    pub(super) fn check(&self) -> Result<(), Error> {
+        self.next.state.ensure_settled()?;
+        if self.events.is_empty()
+            && self.queue.is_empty()
+            && self.attempts.is_empty()
+            && self.idempotency.is_none()
+        {
+            return Err(violated(ValidationRule::EmptyCommit));
+        }
+        self.check_items()?;
+        self.check_steer()?;
+        self.check_completions()
+    }
+
+    fn check_items(&self) -> Result<(), Error> {
+        for event in &self.typed {
+            match event {
+                SessionEvent::TitleSet(_)
+                | SessionEvent::PolicySet(_)
+                | SessionEvent::ActiveBranchSet(_)
+                | SessionEvent::TurnStarted(_) => {
+                    if event.item_id().is_some_and(|item| !self.item_known(item)) {
+                        return Err(violated(ValidationRule::UnknownItem));
+                    }
+                }
+                SessionEvent::WorkspaceActionStarted(event) => {
+                    let claimed = self.queue.iter().any(|mutation| {
+                        mutation.item().id() == event.item_id
+                            && mutation.change() == QueueChangeKind::Claimed
+                    }) || self
+                        .base_item(event.item_id)
+                        .is_some_and(|item| item.state().is_executing());
+                    if !claimed {
+                        return Err(violated(ValidationRule::ItemNotClaimed));
+                    }
+                }
+                SessionEvent::StopApplied(event) => {
+                    let stopping = self
+                        .base_item(event.item_id)
+                        .is_some_and(|item| item.state().kind() == StateKind::Stopping);
+                    if !stopping {
+                        return Err(violated(ValidationRule::TargetNotStopping));
+                    }
+                }
+                SessionEvent::StopRequested(event) if !self.item_known(event.stop_item_id) => {
+                    return Err(violated(ValidationRule::UnknownItem));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// `SteerDelivered` and the item's `delivered` change come together.
+    fn check_steer(&self) -> Result<(), Error> {
+        let events: Vec<ItemId> = self
+            .typed
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::SteerDelivered(event) => Some(event.item_id),
+                _ => None,
+            })
+            .collect();
+        let delivered: Vec<ItemId> = self
+            .queue
+            .iter()
+            .filter(|mutation| mutation.change() == QueueChangeKind::Delivered)
+            .map(|mutation| mutation.item().id())
+            .collect();
+        if events != delivered {
+            return Err(violated(ValidationRule::SteerMismatch));
+        }
+        Ok(())
+    }
+
+    /// No turn or workspace end without its item's terminal state, and vice versa.
+    fn check_completions(&self) -> Result<(), Error> {
+        let mut ends: BTreeMap<ItemId, StateKind> = BTreeMap::new();
+        for event in &self.typed {
+            match event {
+                SessionEvent::TurnFinished(event) => {
+                    let item = self
+                        .next
+                        .state
+                        .tree()
+                        .turn(event.turn_id)
+                        .map(|turn| turn.item_id)
+                        .ok_or_else(|| violated(ValidationRule::CompletionMismatch))?;
+                    ends.insert(item, turn_end_item_state(&event.end));
+                }
+                SessionEvent::WorkspaceActionFinished(event) => {
+                    ends.insert(event.item_id, action_end_item_state(event.end));
+                }
+                _ => {}
+            }
+        }
+        for (item, expected) in &ends {
+            let terminal = self.queue.iter().rfind(|mutation| {
+                mutation.item().id() == *item && mutation.item().state().is_terminal()
+            });
+            if terminal.is_none_or(|mutation| mutation.item().state().kind() != *expected) {
+                return Err(violated(ValidationRule::CompletionMismatch));
+            }
+        }
+        let state = &self.next.state;
+        for mutation in &self.queue {
+            let item = mutation.item();
+            if !item.state().is_terminal() {
+                continue;
+            }
+            let turn_open = state
+                .running()
+                .is_some_and(|running| running.item_id() == item.id());
+            if turn_open || state.open_action(item.id()).is_some() {
+                return Err(violated(ValidationRule::CompletionMismatch));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn into_planned(mut self) -> Result<PlannedCommit, Error> {
+        let writes = self.writes();
+        let expected_head = self.base.head;
+        let summary = self.next.next_summary(
+            self.base.summary.as_ref(),
+            self.at,
+            !self.events.is_empty() || !self.queue.is_empty(),
+        )?;
+        self.next.summary = Some(summary.clone());
+        Ok(PlannedCommit {
+            commit: SessionCommit {
+                expected_head,
+                events: self.events,
+                projection: self.projection,
+                queue: writes,
+                stop_targets: self.stop_targets,
+                attempts: self.attempts,
+                blobs: self.blobs,
+                blob_holds: self.blob_holds,
+                blob_releases: self.blob_releases,
+                idempotency: self.idempotency,
+                summary,
+            },
+            next: self.next,
+        })
+    }
+}
+
+fn turn_end_item_state(end: &TurnEnd) -> StateKind {
+    match end {
+        TurnEnd::Completed => StateKind::Succeeded,
+        TurnEnd::Stopped { .. } => StateKind::Stopped,
+        TurnEnd::Failed { .. } => StateKind::Failed,
+        TurnEnd::Interrupted { .. } => StateKind::Interrupted,
+    }
+}
+
+fn action_end_item_state(end: WorkspaceActionEnd) -> StateKind {
+    match end {
+        WorkspaceActionEnd::Succeeded => StateKind::Succeeded,
+        WorkspaceActionEnd::Stopped => StateKind::Stopped,
+        WorkspaceActionEnd::Failed { .. } => StateKind::Failed,
+        WorkspaceActionEnd::Interrupted { .. } => StateKind::Interrupted,
+    }
+}

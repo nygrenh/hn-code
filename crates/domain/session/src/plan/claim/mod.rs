@@ -1,0 +1,290 @@
+//! Claiming a turn: parent resolution and the claim transaction (S3-1 §2.6).
+use crate::prelude::*;
+
+use event_records::{BoundedText, BranchCause};
+use id_base::{ItemId, ProfileId, TurnId};
+use time_base::Timestamp;
+use work_queue::{
+    Actor, Attribution, FailureClass, FinishOutcome, ItemPayload, TurnMessage, TurnPayload,
+    WorkItem,
+};
+
+use crate::{
+    ActiveBranchSet, IdSource, PlannedCommit, ResolvedMessage, Session, SteerDelivered, TurnEnd,
+    TurnFinished, TurnLineage, TurnStarted, UserMessage, convert::queue_error,
+};
+
+/// Where a claimed turn goes in the tree.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TurnPlacement {
+    /// The parent.
+    pub parent: Option<TurnId>,
+    /// Why it exists.
+    pub lineage: TurnLineage,
+    /// Whether it leaves the active leaf, so the claim also writes `ActiveBranchSet`.
+    pub branch_start: bool,
+}
+
+/// Where a claimed turn's message comes from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MessageSource<'a> {
+    /// The item's payload.
+    Payload(&'a TurnMessage),
+    /// The stored user message of this turn (`SessionDb::user_message`), for regenerate.
+    OriginalOf(TurnId),
+}
+
+/// The profile a claim resolved through the catalog.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelChoice {
+    /// The profile.
+    pub profile_id: ProfileId,
+    /// Its provider kind.
+    pub provider_kind: BoundedText<32>,
+    /// Its model.
+    pub model: BoundedText<128>,
+}
+
+/// What the actor resolved before claiming a turn item.
+#[derive(Clone, Debug)]
+pub struct TurnClaim {
+    /// The head of the turn lane.
+    pub item: ItemId,
+    /// The resolved model; `None` fails the turn `no_profile` inside this claim.
+    pub model: Option<ModelChoice>,
+    /// The message with its blobs resolved.
+    pub message: ResolvedMessage,
+    /// When.
+    pub at: Timestamp,
+}
+
+impl Session {
+    /// Resolves parent and lineage at claim time.
+    ///
+    /// A plain turn continues the active leaf. Regenerate, edit and retry take the parent
+    /// of the turn they replace, and supersede it. A retried item is `Retry` whatever kind
+    /// it repeats, naming the turn the retried item ran.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] for a replaced turn that does not exist, and
+    /// [`ErrorKind::InvalidValue`] for an item that does not start a turn.
+    pub fn placement(&self, item: &WorkItem) -> Result<TurnPlacement, Error> {
+        let tree = self.state.tree();
+        let leaf = tree.active_leaf();
+        let missing = || {
+            session_err!(
+                NotFound {
+                    entity: SessionEntity::Turn
+                },
+                "the turn to replace does not exist"
+            )
+        };
+        let replaced = |turn: TurnId| tree.turn(turn).ok_or_else(missing);
+        let (parent, lineage) = match (item.retry_of(), item.payload()) {
+            (
+                Some(retry_of_item),
+                ItemPayload::Turn(
+                    TurnPayload::Turn(_)
+                    | TurnPayload::Regenerate { .. }
+                    | TurnPayload::EditAndResend { .. },
+                ),
+            ) => {
+                let turn = tree.turn_of_item(retry_of_item).ok_or_else(missing)?;
+                let lineage = TurnLineage::Retry {
+                    supersedes: turn.turn_id,
+                    retry_of_item,
+                };
+                (turn.parent_turn_id, lineage)
+            }
+            (None, ItemPayload::Turn(TurnPayload::Turn(_))) => (leaf, TurnLineage::New),
+            (None, ItemPayload::Turn(TurnPayload::Regenerate { turn })) => (
+                replaced(*turn)?.parent_turn_id,
+                TurnLineage::Regenerate { supersedes: *turn },
+            ),
+            (None, ItemPayload::Turn(TurnPayload::EditAndResend { turn, .. })) => (
+                replaced(*turn)?.parent_turn_id,
+                TurnLineage::Edit { supersedes: *turn },
+            ),
+            _ => {
+                return Err(session_err!(
+                    InvalidValue { field: "item_kind" },
+                    "this item does not start a turn"
+                ));
+            }
+        };
+        Ok(TurnPlacement {
+            parent,
+            lineage,
+            branch_start: parent != leaf,
+        })
+    }
+
+    /// Returns where a turn item's message comes from, or `None` for another kind.
+    pub fn message_source<'a>(&self, item: &'a WorkItem) -> Option<MessageSource<'a>> {
+        match item.payload() {
+            ItemPayload::Turn(
+                TurnPayload::Turn(message) | TurnPayload::EditAndResend { message, .. },
+            ) => Some(MessageSource::Payload(message)),
+            ItemPayload::Turn(TurnPayload::Regenerate { turn }) => {
+                Some(MessageSource::OriginalOf(*turn))
+            }
+            _ => None,
+        }
+    }
+
+    /// Plans a claim: `TurnStarted`, `UserMessage`, `ActiveBranchSet` on a branch start, and
+    /// `TurnFinished{failed: no_profile}` without a model, with the item's change.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Queue`] when the item is not the head of a free lane, the
+    /// [`placement`](Self::placement) errors, and the errors of the builder and `ids`.
+    pub fn claim_turn(
+        &self,
+        claim: TurnClaim,
+        ids: &mut dyn IdSource,
+    ) -> Result<PlannedCommit, Error> {
+        let TurnClaim {
+            item,
+            model,
+            message,
+            at,
+        } = claim;
+        let row = self.queue.item(item).ok_or_else(|| {
+            session_err!(
+                NotFound {
+                    entity: SessionEntity::WorkItem
+                },
+                "no such live queue item"
+            )
+        })?;
+        let placement = self.placement(row)?;
+        let submitter = row.submitted().by;
+        let mode = row.overrides().mode.unwrap_or(self.state.policy().mode());
+        let turn_id = ids.turn_id()?;
+        let master = Attribution {
+            by: Actor::Master,
+            at,
+        };
+        let failed = model.is_none();
+        let (profile_id, provider_kind, model_name) = match model {
+            Some(choice) => (Some(choice.profile_id), choice.provider_kind, choice.model),
+            None => (None, BoundedText::default(), BoundedText::default()),
+        };
+        let mut builder = self.begin(at);
+        builder.event(
+            ids.event_id()?,
+            submitter,
+            TurnStarted {
+                turn_id,
+                item_id: item,
+                parent_turn_id: placement.parent,
+                lineage: placement.lineage,
+                profile_id,
+                provider_kind,
+                model: model_name,
+                mode,
+            },
+        )?;
+        let (content, attachments) = message.into_parts();
+        builder.event(
+            ids.event_id()?,
+            submitter,
+            UserMessage {
+                turn_id,
+                message_id: ids.message_id()?,
+                content,
+                attachments,
+            },
+        )?;
+        if placement.branch_start {
+            builder.event(
+                ids.event_id()?,
+                Actor::Master,
+                ActiveBranchSet {
+                    leaf_turn_id: turn_id,
+                    item_id: None,
+                    cause: BranchCause::BranchStarted,
+                },
+            )?;
+        }
+        if failed {
+            builder.event(
+                ids.event_id()?,
+                Actor::Master,
+                TurnFinished {
+                    turn_id,
+                    end: TurnEnd::Failed {
+                        class: FailureClass::NoProfile,
+                        message: None,
+                    },
+                    cleanup_incomplete: false,
+                    rounds: 0,
+                    usage: event_records::Usage::default(),
+                    active_ms: 0,
+                    wall_ms: 0,
+                },
+            )?;
+            let outcome = FinishOutcome::Failed {
+                class: FailureClass::NoProfile,
+                message: None,
+            };
+            let mutations = self
+                .queue
+                .claim_and_finish(item, outcome, master)
+                .map_err(queue_error)?;
+            builder.queue_all(mutations);
+        } else {
+            builder.queue(self.queue.claim(item, master).map_err(queue_error)?);
+        }
+        builder.finish()
+    }
+
+    /// Plans the steer boundary: `SteerDelivered` per pending steer item, in lane order.
+    ///
+    /// `resolve` turns a queued message into its event form.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Validation`] with `TurnNotRunning` and `EmptyCommit` without pending
+    /// steer, and the errors of `resolve`, the builder and `ids`.
+    pub fn deliver_steer(
+        &self,
+        at: Timestamp,
+        resolve: &dyn Fn(&TurnMessage) -> Result<ResolvedMessage, Error>,
+        ids: &mut dyn IdSource,
+    ) -> Result<PlannedCommit, Error> {
+        let running = self
+            .state
+            .running()
+            .ok_or_else(|| crate::failure::violated(ValidationRule::TurnNotRunning))?;
+        let turn_id = running.turn_id();
+        let before_round = running.rounds().saturating_add(1);
+        let by = Attribution {
+            by: Actor::Master,
+            at,
+        };
+        let mut builder = self.begin(at);
+        for item in self.queue.pending_steer() {
+            let Some(MessageSource::Payload(message)) = self.message_source(item) else {
+                continue;
+            };
+            let (content, attachments) = resolve(message)?.into_parts();
+            builder.event(
+                ids.event_id()?,
+                item.submitted().by,
+                SteerDelivered {
+                    turn_id,
+                    item_id: item.id(),
+                    message_id: ids.message_id()?,
+                    before_round,
+                    content,
+                    attachments,
+                },
+            )?;
+        }
+        builder.queue_all(self.queue.deliver_steer(turn_id, by).map_err(queue_error)?);
+        builder.finish()
+    }
+}

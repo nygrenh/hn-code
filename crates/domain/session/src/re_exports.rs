@@ -1,0 +1,25 @@
+//! Explicit boundary exports: the upstream types in this crate's public signatures.
+//!
+//! Shared stored-event values stay owned by `tau-event-records`, ids and time by
+//! their base crates, and queue types by `tau-work-queue`.
+
+pub use event_log::ChainHead;
+pub use event_records::{
+    ApprovalOutcome, ArgsContent, AttachmentName, AttachmentRef, BlobRef, BlockAbortReason,
+    BlockKind, BoundedText, BoundedVec, BranchCause, Content, DiffFile, DiffSummary, EffectSet,
+    EncodedRecord, EventHash, EventKind, EventRecord, EventSeq, FinishReason, GitRev, MediaType,
+    ModelCallStatus, RecoveryReason, StopResult, StopScope as StoredStopScope, StopTarget,
+    ToolStatus, Usage, WorkspaceAction,
+};
+pub use id_base::{
+    ApprovalId, AttemptId, BlockId, DeviceId, EventId, IdempotencyKey, ItemId, MasterId, MessageId,
+    ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
+};
+pub use integrity_base::BlobDigest;
+pub use time_base::Timestamp;
+pub use work_queue::{
+    Actor, AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Attribution, CommandDigest,
+    CommandKind, Effect, Effects, ExecutionAttempt, FailureClass, FailureMessage, InterruptReason,
+    ItemRevision, ItemState, Mode, QueueConfig, QueueLimits, QueueMutation, RulePattern, SetPolicy,
+    StopScope, Title, WorkItem, WorkQueue,
+};

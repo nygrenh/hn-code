@@ -1,0 +1,178 @@
+//! The vocabulary of session errors.
+use crate::prelude::*;
+
+use event_records::ApprovalOutcome;
+use work_queue::ItemRevision;
+
+text_enum!(
+    /// What an error is about.
+    SessionEntity, "entity" {
+        /// `session_meta`.
+        Session = "session",
+        /// `events`.
+        Event = "event",
+        /// `session_state` and the projections.
+        Projection = "projection",
+        /// `turns`.
+        Turn = "turn",
+        /// `messages`.
+        Message = "message",
+        /// `blocks`.
+        Block = "block",
+        /// `tool_calls`.
+        ToolCall = "tool_call",
+        /// `approvals`.
+        Approval = "approval",
+        /// `allow_rules`.
+        AllowRule = "allow_rule",
+        /// `workspace` and `workspace_actions`.
+        Workspace = "workspace",
+        /// `work_items`.
+        WorkItem = "work_item",
+        /// `execution_attempts`.
+        Attempt = "attempt",
+        /// `idempotency`.
+        Idempotency = "idempotency",
+        /// `blobs` and `blob_refs`.
+        Blob = "blob",
+    }
+);
+
+text_enum!(
+    /// A storage bound.
+    SessionLimit, "limit" {
+        /// More than `MAX_LIVE_RULES` live allow-rules.
+        LiveRules = "live_rules",
+        /// `MAX_EVENT_BYTES` or a per-field event bound.
+        EventSize = "event_size",
+        /// The session's blob quota.
+        SessionStorage = "session_storage",
+        /// The queue bound.
+        Queue = "queue",
+        /// `max_tool_rounds`.
+        ToolRounds = "tool_rounds",
+    }
+);
+
+/// What the row a conflict lost against now holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConflictCurrent {
+    /// Nothing further to report.
+    Unspecified,
+    /// The first writer's approval outcome.
+    Approval(ApprovalOutcome),
+    /// The item's current revision.
+    ItemRevision(ItemRevision),
+}
+
+text_enum!(
+    /// One broken row of the validation table (S3-3 §4.4) or commit composition (§3.5).
+    ValidationRule, "rule" {
+        /// The record names another session.
+        ForeignSession = "foreign_session",
+        /// The record's sequence does not follow the head.
+        SequenceGap = "sequence_gap",
+        /// A session event other than `SessionCreated` came first.
+        MissingGenesis = "missing_genesis",
+        /// `SessionCreated` at any position but 1.
+        MisplacedGenesis = "misplaced_genesis",
+        /// `SessionCreated.master_id` is not this master.
+        ForeignMaster = "foreign_master",
+        /// A turn is already running.
+        TurnAlreadyRunning = "turn_already_running",
+        /// A turn id or its item was used before.
+        DuplicateTurn = "duplicate_turn",
+        /// `parent_turn_id` names no turn.
+        UnknownParent = "unknown_parent",
+        /// `parent_turn_id` names a running turn.
+        RunningParent = "running_parent",
+        /// `supersedes_turn_id` names no turn.
+        UnknownSupersedes = "unknown_supersedes",
+        /// `supersedes_turn_id` has another parent.
+        SupersedesDifferentParent = "supersedes_different_parent",
+        /// A turn branched off without `ActiveBranchSet` in its transaction.
+        BranchStartWithoutActiveBranchSet = "branch_start_without_active_branch_set",
+        /// `ActiveBranchSet` leaf names no turn.
+        UnknownLeaf = "unknown_leaf",
+        /// `branch_started` outside a branch start, or naming another turn.
+        UnexpectedBranchCause = "unexpected_branch_cause",
+        /// A profileless turn was not failed `no_profile` in its transaction.
+        NoProfileNotFailed = "no_profile_not_failed",
+        /// The event names a turn that is not running.
+        TurnNotRunning = "turn_not_running",
+        /// `UserMessage` not right after its `TurnStarted`.
+        MisplacedUserMessage = "misplaced_user_message",
+        /// `before_round` is not the next round.
+        InvalidSteerRound = "invalid_steer_round",
+        /// `TurnFinished` while a block is open.
+        OpenBlockLeft = "open_block_left",
+        /// `TurnFinished` while a tool call has not completed.
+        ToolCallLeft = "tool_call_left",
+        /// `TurnFinished` while an approval is pending.
+        PendingApprovalLeft = "pending_approval_left",
+        /// `TurnFinished` while a model call is open.
+        ModelCallLeft = "model_call_left",
+        /// `TurnFinished.rounds` disagrees with the model calls.
+        RoundsMismatch = "rounds_mismatch",
+        /// `ModelCallStarted.round` is not previous + 1, or a call is open.
+        InvalidRound = "invalid_round",
+        /// `ModelCallCompleted` matches no open call.
+        NoOpenModelCall = "no_open_model_call",
+        /// More than the allowed open blocks.
+        TooManyOpenBlocks = "too_many_open_blocks",
+        /// `BlockStarted` round or ordinal is not the next one.
+        InvalidBlockOrder = "invalid_block_order",
+        /// A block id was used before.
+        DuplicateBlock = "duplicate_block",
+        /// The block is not open.
+        BlockNotOpen = "block_not_open",
+        /// `ToolCallRequested` outside its round, or at a used ordinal.
+        InvalidToolCallOrder = "invalid_tool_call_order",
+        /// A tool call id was used before.
+        DuplicateToolCall = "duplicate_tool_call",
+        /// The recorded decision contradicts the policy.
+        DecisionMismatch = "decision_mismatch",
+        /// The tool call is not in a state this event accepts.
+        InvalidToolCallState = "invalid_tool_call_state",
+        /// The approval's call does not need approval, or another is pending.
+        InvalidApprovalRequest = "invalid_approval_request",
+        /// The approval id was used before.
+        DuplicateApproval = "duplicate_approval",
+        /// `ApprovalResolved` disagrees with its request.
+        ApprovalMismatch = "approval_mismatch",
+        /// A policy adds a rule id already used.
+        DuplicateRule = "duplicate_rule",
+        /// A policy removes a rule that is not live.
+        RuleNotLive = "rule_not_live",
+        /// `AllowRuleAdded` matches no approved remember.
+        UnrememberedRule = "unremembered_rule",
+        /// The worktree is already prepared.
+        WorkspaceAlreadyPrepared = "workspace_already_prepared",
+        /// The event names another project.
+        ForeignProject = "foreign_project",
+        /// The action started before.
+        DuplicateWorkspaceAction = "duplicate_workspace_action",
+        /// `WorkspaceActionFinished` matches no started action.
+        NoStartedWorkspaceAction = "no_started_workspace_action",
+        /// A terminal stop target has `prior != result`.
+        InvalidStopTarget = "invalid_stop_target",
+        /// `StopApplied` names an item that was not stopping.
+        TargetNotStopping = "target_not_stopping",
+        /// `Recovered` is not the commit's first event.
+        MisplacedRecovered = "misplaced_recovered",
+        /// The event names an item neither queued nor changed by the commit.
+        UnknownItem = "unknown_item",
+        /// `WorkspaceActionStarted` for an item that is not claimed.
+        ItemNotClaimed = "item_not_claimed",
+        /// `SteerDelivered` without its item's delivery, or the reverse.
+        SteerMismatch = "steer_mismatch",
+        /// A turn or workspace end without its item's terminal state, or the reverse.
+        CompletionMismatch = "completion_mismatch",
+        /// The commit changes nothing.
+        EmptyCommit = "empty_commit",
+    }
+);
+
+pub(crate) fn violated(rule: ValidationRule) -> Error {
+    session_err!(Validation { rule }, format!("event breaks rule {rule}"))
+}
