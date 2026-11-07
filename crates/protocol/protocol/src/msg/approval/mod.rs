@@ -16,6 +16,7 @@ const MAX_EFFECTS: usize = 8;
 
 /// The answer to an approval. Variant order is append-only.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Decision {
     /// Run the tool call.
     Approve,

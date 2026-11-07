@@ -1,5 +1,5 @@
 [package]
-name = "tau-domain"
+name = "tau-work-queue"
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -10,7 +10,6 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-base = { workspace = true }
 id-base = { workspace = true }
 time-base = { workspace = true }
 error-base = { workspace = true }

@@ -64,6 +64,7 @@ impl Validate for AttachmentRefW {
 
 /// User message content. Variant order is append-only.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum MessageContent {
     /// Markdown up to `max_inline_text` bytes.
     Inline {

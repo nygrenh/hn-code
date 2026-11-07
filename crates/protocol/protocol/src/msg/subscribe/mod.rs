@@ -102,6 +102,7 @@ pub struct SubscribeAttention {
 
 /// The head of a target at registration. Variant order is append-only.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum SubHead {
     /// Session subscription.
     Session {

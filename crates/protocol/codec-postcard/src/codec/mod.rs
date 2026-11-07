@@ -69,20 +69,33 @@ fn is_bootstrap(kind: protocol::Kind) -> bool {
         .is_some_and(|info| info.class == KindClass::Bootstrap)
 }
 
+/// Decoding step for one body of a known kind and direction.
+struct BodyStep {
+    kind: protocol::Kind,
+    direction: Direction,
+}
+
+impl<'a> serde_base::DecodeWith<'a> for BodyStep {
+    type Output = Option<Body>;
+
+    fn decode<D>(self, deserializer: D) -> Result<Option<Body>, D::Error>
+    where
+        D: serde::Deserializer<'a>,
+    {
+        Body::deserialize_kind(self.kind, self.direction, deserializer)
+    }
+}
+
 fn decode_body(kind: protocol::Kind, direction: Direction, bytes: &[u8]) -> BodyOutcome {
     if is_bootstrap(kind) {
         return Err(InvalidFrameReason::UNEXPECTED_KIND);
     }
-    let mut deserializer = postcard::Deserializer::from_bytes(bytes);
-    let Some(body) = Body::deserialize_kind(kind, direction, &mut deserializer)
-        .map_err(|_error| InvalidFrameReason::BODY_DECODE)?
-    else {
+    let (decoded, rest) = serde_base::decode_with(bytes, BodyStep { kind, direction })
+        .map_err(|_error| InvalidFrameReason::BODY_DECODE)?;
+    let Some(body) = decoded else {
         return Ok(None);
     };
-    let rest = deserializer
-        .finalize()
-        .map_err(|_error| InvalidFrameReason::BODY_DECODE)?;
-    if !rest.is_empty() {
+    if rest != 0 {
         return Err(InvalidFrameReason::TRAILING_BYTES);
     }
     // Canonical form: the value must re-encode to exactly the received bytes.

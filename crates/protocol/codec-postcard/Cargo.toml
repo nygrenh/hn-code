@@ -11,6 +11,9 @@ path = "src/lib.rs"
 
 [dependencies]
 error-base = { workspace = true }
-postcard = { workspace = true }
 protocol = { workspace = true }
+serde = { workspace = true }
 serde-base = { workspace = true }
+
+[dev-dependencies]
+protocol = { workspace = true, features = ["test-support"] }

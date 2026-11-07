@@ -1,7 +1,8 @@
 //! A maximal instance of every kind: each string, number and list at its
 //! bound. `Encoded`-fit kinds carry one maximal list entry (the sender packs).
-use tau_protocol::re_exports::*;
-use tau_protocol::*;
+use crate::prelude::*;
+use crate::re_exports::*;
+use crate::*;
 
 pub fn s(len: usize) -> String {
     "a".repeat(len)

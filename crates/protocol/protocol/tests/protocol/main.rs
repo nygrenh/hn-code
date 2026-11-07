@@ -7,7 +7,8 @@
     reason = "test fixtures assert their setup invariants by panicking"
 )]
 
-mod bodies;
+use tau_protocol::test_support::{bodies, samples, server_bodies};
+
 mod bootstrap;
 mod common;
 mod contracts;
@@ -16,8 +17,7 @@ mod json_size;
 mod kinds;
 mod lint;
 mod open;
-mod samples;
 mod secrets;
-mod server_bodies;
 mod sizes;
+mod unknown_fields;
 mod validate;

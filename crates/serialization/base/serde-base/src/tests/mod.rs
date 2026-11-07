@@ -176,6 +176,38 @@ fn byte_buf_rejects_length_beyond_input() {
     );
 }
 
+struct RecordStep;
+
+impl<'a> DecodeWith<'a> for RecordStep {
+    type Output = Record;
+
+    fn decode<D>(self, deserializer: D) -> Result<Record, D::Error>
+    where
+        D: serde::Deserializer<'a>,
+    {
+        Record::deserialize(deserializer)
+    }
+}
+
+#[test]
+fn decode_with_reports_the_number_of_unread_bytes() {
+    let mut bytes = encode(&sample()).unwrap();
+    bytes.extend_from_slice(&[9, 9]);
+    let (value, rest) = decode_with(&bytes, RecordStep).unwrap();
+    assert_eq!(value, sample());
+    assert_eq!(rest, 2);
+}
+
+#[test]
+fn decode_with_rejects_truncated_input_as_decode_error() {
+    let bytes = encode(&sample()).unwrap();
+    let (truncated, _) = bytes.split_at(3);
+    assert_eq!(
+        decode_with(truncated, RecordStep).unwrap_err().kind(),
+        ErrorKind::Decode
+    );
+}
+
 #[test]
 fn error_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}

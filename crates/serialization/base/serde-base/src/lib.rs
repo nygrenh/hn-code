@@ -36,7 +36,7 @@ error_base::define_error!(
     }
 );
 
-pub use canonical::{decode, decode_strict, encode};
+pub use canonical::{DecodeWith, decode, decode_strict, decode_with, encode};
 
 pub mod base64url;
 pub mod byte_buf;

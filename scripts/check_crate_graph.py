@@ -35,6 +35,8 @@ CLIENT_STATE_FORBIDDEN = frozenset(
         "tau-transport-server",
     }
 )
+# Core-side storage adapters client crates must not use.
+CORE_STORAGE = frozenset({"tau-session-sqlite", "tau-master-sqlite"})
 # Storage adapters whose port lives in client-state.
 CLIENT_PORT_STORAGE = frozenset({"tau-client-cache-sqlite"})
 
@@ -98,6 +100,8 @@ def _violation(crate: Crate, dep_name: str, dep: Crate | None) -> str | None:
         return "domain crates may only use the event-records protocol crate"
     if crate.category == "application" and (dep.name in ADAPTERS or (dep.category == "storage" and not dep.is_base)):
         return "application crates must not depend on concrete adapters"
+    if crate.category == "client" and (dep.category == "application" or dep.name in CORE_STORAGE):
+        return "client crates must not depend on application crates or core storage adapters"
     if crate.category == "storage" and dep.category == "application":
         return "storage adapters must not depend on application crates"
     if dep.category == "client" and crate.category not in {"client", "binaries"} and crate.name not in CLIENT_PORT_STORAGE:

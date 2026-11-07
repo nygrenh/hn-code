@@ -1,8 +1,9 @@
 //! One maximal master-to-client body per kind.
-use tau_protocol::re_exports::*;
-use tau_protocol::*;
+use crate::prelude::*;
+use crate::re_exports::*;
+use crate::*;
 
-use crate::samples::*;
+use crate::test_support::samples::*;
 
 const ID: [u8; 16] = [0xFF; 16];
 

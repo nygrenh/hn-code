@@ -149,9 +149,15 @@ package = "tau-transport-base"
 [workspace.dependencies.process-base]
 path = "crates/binaries/base/process-base"
 package = "tau-process-base"
-[workspace.dependencies.domain]
-path = "crates/domain/domain"
-package = "tau-domain"
+[workspace.dependencies.catalog]
+path = "crates/domain/catalog"
+package = "tau-catalog"
+[workspace.dependencies.work-queue]
+path = "crates/domain/work-queue"
+package = "tau-work-queue"
+[workspace.dependencies.master-sqlite]
+path = "crates/storage/master-sqlite"
+package = "tau-master-sqlite"
 [workspace.dependencies.event-records]
 path = "crates/protocol/event-records"
 package = "tau-event-records"

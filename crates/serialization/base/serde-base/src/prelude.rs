@@ -1,1 +1,1 @@
-pub use crate::{Error, ErrorKind, decode, decode_strict, encode};
+pub use crate::{DecodeWith, Error, ErrorKind, decode, decode_strict, decode_with, encode};

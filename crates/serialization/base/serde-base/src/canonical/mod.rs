@@ -41,6 +41,46 @@ where
     Ok(value)
 }
 
+/// Caller-supplied decoding step run by [`decode_with`].
+///
+/// A trait rather than a closure so the step can be generic over the
+/// deserializer, which keeps postcard types out of the public API.
+pub trait DecodeWith<'a> {
+    /// The decoded value.
+    type Output;
+
+    /// Reads one value from `deserializer`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the deserializer's error for malformed input.
+    fn decode<D>(self, deserializer: D) -> Result<Self::Output, D::Error>
+    where
+        D: serde::Deserializer<'a>;
+}
+
+/// Runs `step` on a postcard deserializer over `bytes` and returns its value
+/// with the number of bytes left unread.
+///
+/// Unlike [`decode`] it does not reject trailing bytes; the caller decides.
+///
+/// # Errors
+///
+/// Returns [`ErrorKind::Decode`] when `step` fails or the input is malformed.
+pub fn decode_with<'a, W>(bytes: &'a [u8], step: W) -> Result<(W::Output, usize), Error>
+where
+    W: DecodeWith<'a>,
+{
+    let mut deserializer = postcard::Deserializer::from_bytes(bytes);
+    let value = step
+        .decode(&mut deserializer)
+        .map_err(|error| serde_err!(Decode, "failed to decode postcard value", error))?;
+    let rest = deserializer
+        .finalize()
+        .map_err(|error| serde_err!(Decode, "failed to decode postcard value", error))?;
+    Ok((value, rest.len()))
+}
+
 /// Decodes one postcard value, re-encodes it and requires identical bytes.
 ///
 /// Rejects non-minimal varints and any other input whose re-encoding differs

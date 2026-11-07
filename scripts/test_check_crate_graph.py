@@ -82,6 +82,23 @@ class CrateGraphTests(unittest.TestCase):
         self.assertEqual(len(check(state, app)), 1)
         self.assertEqual(check(state, cache), [])
 
+    def test_client_depending_on_application_or_core_storage_is_rejected(self) -> None:
+        app = package("tau-master-runtime", "crates/application/master-runtime")
+        session_db = package("tau-session-sqlite", "crates/storage/session-sqlite")
+        master_db = package("tau-master-sqlite", "crates/storage/master-sqlite")
+        for target in (app, session_db, master_db):
+            runtime = package("tau-client-runtime", "crates/client/client-runtime", target["name"])
+            self.assertEqual(len(check(target, runtime)), 1, target["name"])
+
+    def test_new_domain_and_storage_crates_conform(self) -> None:
+        queue = package("tau-work-queue", "crates/domain/work-queue", "tau-id-base")
+        catalog = package("tau-catalog", "crates/domain/catalog", "tau-id-base")
+        base = package("tau-storage-base", "crates/storage/base/storage-base")
+        master_db = package("tau-master-sqlite", "crates/storage/master-sqlite", "tau-catalog", "tau-storage-base")
+        session_db = package("tau-session-sqlite", "crates/storage/session-sqlite", "tau-session", "tau-work-queue")
+        session = package("tau-session", "crates/domain/session", "tau-work-queue")
+        self.assertEqual(check(BASE, queue, catalog, base, master_db, session_db, session), [])
+
     def test_non_member_packages_are_ignored(self) -> None:
         metadata = {
             "workspace_root": ROOT,
