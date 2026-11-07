@@ -1,0 +1,58 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT actor_key, command_digest, command_kind, completed_at, created_at,\n                idempotency_key, pending_session_id, result, state\n             FROM master_idempotency WHERE actor_key = ?1 AND idempotency_key = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "actor_key",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "command_digest",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "command_kind",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "completed_at",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "idempotency_key",
+        "ordinal": 5,
+        "type_info": "Blob"
+      },
+      {
+        "name": "pending_session_id",
+        "ordinal": 6,
+        "type_info": "Blob"
+      },
+      {
+        "name": "result",
+        "ordinal": 7,
+        "type_info": "Blob"
+      },
+      {
+        "name": "state",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false, false, false, true, false, false, true, true, false]
+  },
+  "hash": "36999e7776534d30c9ca691edbb41ed65493aca67c1b9a4edf9e462a438e521f"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE _sqlx_migrations SET checksum = x'00'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "c9c3b195e727ba04e0e16aa8f6f1e44013adb3befeea1c7c55b9256132c7fbd5"
+}

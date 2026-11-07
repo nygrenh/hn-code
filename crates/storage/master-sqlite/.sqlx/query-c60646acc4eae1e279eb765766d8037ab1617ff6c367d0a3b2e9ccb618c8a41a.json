@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE projects SET default_branch = 'bad' || char(0) || 'branch'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "c60646acc4eae1e279eb765766d8037ab1617ff6c367d0a3b2e9ccb618c8a41a"
+}

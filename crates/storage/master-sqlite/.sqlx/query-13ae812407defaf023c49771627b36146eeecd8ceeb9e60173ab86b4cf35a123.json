@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET lifecycle = ?2, archived_at = ?3, archived_by_kind = ?4,\n            archived_by_device = ?5, delete_requested_at = ?6, deleted_by_kind = ?7,\n            deleted_by_device = ?8, change_seq = ?9\n         WHERE session_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "13ae812407defaf023c49771627b36146eeecd8ceeb9e60173ab86b4cf35a123"
+}

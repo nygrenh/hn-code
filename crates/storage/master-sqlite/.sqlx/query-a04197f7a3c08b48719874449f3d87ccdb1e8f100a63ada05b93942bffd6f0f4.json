@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE master_idempotency\n         SET state = 'done', result = ?2, completed_at = ?3, pending_session_id = NULL\n         WHERE state = 'pending' AND pending_session_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "a04197f7a3c08b48719874449f3d87ccdb1e8f100a63ada05b93942bffd6f0f4"
+}

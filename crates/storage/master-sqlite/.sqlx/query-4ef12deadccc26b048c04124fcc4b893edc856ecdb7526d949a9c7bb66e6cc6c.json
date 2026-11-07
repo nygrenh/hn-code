@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_profiles SET credential_ref = ?1, secret_state = 'set'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "4ef12deadccc26b048c04124fcc4b893edc856ecdb7526d949a9c7bb66e6cc6c"
+}

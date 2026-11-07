@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM model_profiles WHERE profile_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "de559ac32ee8b8b3c679abd5a636ce519598f761debc3c5d75e1528ff63133cf"
+}

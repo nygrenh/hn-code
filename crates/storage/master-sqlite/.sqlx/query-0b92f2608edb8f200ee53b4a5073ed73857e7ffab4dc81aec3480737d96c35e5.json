@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET pending_approvals = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "0b92f2608edb8f200ee53b4a5073ed73857e7ffab4dc81aec3480737d96c35e5"
+}

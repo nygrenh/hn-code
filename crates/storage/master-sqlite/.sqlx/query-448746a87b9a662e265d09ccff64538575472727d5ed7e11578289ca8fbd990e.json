@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE master_metadata SET default_profile_id = ?1, title_profile_id = ?2\n             WHERE singleton = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "448746a87b9a662e265d09ccff64538575472727d5ed7e11578289ca8fbd990e"
+}

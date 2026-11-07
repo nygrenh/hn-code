@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET availability = ?2, availability_reason = ?3, change_seq = ?4\n             WHERE session_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "d669ae91d07068e5f430b77da6a5b71907999394baeec4fedd5dddeee6a3c960"
+}

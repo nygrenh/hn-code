@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE master_metadata SET next_change_seq = next_change_seq + 1 WHERE singleton = 1\n           RETURNING next_change_seq - 1 AS \"seq!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "seq!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "b87172c8b37e38a1a27595aa31df2414f44da860a9e89fc9af8879a2dd4b1cb0"
+}

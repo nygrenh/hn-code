@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM master_idempotency WHERE state = 'pending' AND pending_session_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "5d5dc6644185884169d52d37fc2c614ebf251e9ef995cab2f4925e92f32822f4"
+}

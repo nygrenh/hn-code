@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO master_metadata (singleton, master_id, master_static_pub, identity_alias,\n                key_store_backend, display_name, created_at, boot_epoch, next_change_seq)\n             VALUES (1, ?1, ?2, 'master-identity', ?3, ?4, ?5, 0, 1)\n             ON CONFLICT (singleton) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "6f70ebdaf4171c32821add8ee9b84aaee737fe68d988357ec5d1ac7275adcefc"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE master_metadata SET tombstone_floor = ?1 WHERE singleton = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c3400e3d55346c9b0bb5dfb60fc17127e5e60638404465554953f83002c665a1"
+}

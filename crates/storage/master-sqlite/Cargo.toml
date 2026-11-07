@@ -10,6 +10,19 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+base = { workspace = true }
 catalog = { workspace = true }
-storage-base = { workspace = true }
 error-base = { workspace = true }
+id-base = { workspace = true }
+sqlx = { workspace = true, features = [
+  "sqlite",
+  "runtime-tokio",
+  "migrate",
+  "macros",
+] }
+storage-base = { workspace = true }
+time-base = { workspace = true }
+
+[dev-dependencies]
+tempfile = { version = "3.27.0", default-features = false }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

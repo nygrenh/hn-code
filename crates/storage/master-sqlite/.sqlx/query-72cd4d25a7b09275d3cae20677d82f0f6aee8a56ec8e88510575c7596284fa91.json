@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO master_idempotency (actor_key, idempotency_key, command_kind, command_digest,\n            state, result, created_at, completed_at)\n         VALUES (?1, ?2, ?3, ?4, 'done', ?5, ?6, ?6)\n         ON CONFLICT (actor_key, idempotency_key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "72cd4d25a7b09275d3cae20677d82f0f6aee8a56ec8e88510575c7596284fa91"
+}

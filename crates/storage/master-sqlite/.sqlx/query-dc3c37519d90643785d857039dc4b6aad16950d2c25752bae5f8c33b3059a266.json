@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET last_resolved_by = x'0102'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "dc3c37519d90643785d857039dc4b6aad16950d2c25752bae5f8c33b3059a266"
+}

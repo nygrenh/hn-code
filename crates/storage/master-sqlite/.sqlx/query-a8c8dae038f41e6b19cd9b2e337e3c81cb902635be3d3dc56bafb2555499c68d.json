@@ -1,0 +1,236 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT session_id AS \"session_id!\", project_id, lifecycle, availability,\n                availability_reason, title, title_source, status, error_reason, mode,\n                default_profile_id, queued_count, pending_approval_id, attention_kind,\n                attention_turn_id, attention_at, attention_seq, attention_approval_id,\n                attention_detail, last_resolved_approval_id, last_resolved_outcome,\n                last_resolved_by, pending_approvals, last_activity_at, indexed_through_seq,\n                summary_version, open_epoch, created_by_kind, created_by_device, created_at,\n                archived_at, archived_by_kind, archived_by_device, delete_requested_at,\n                deleted_by_kind, deleted_by_device, change_seq\n               FROM sessions WHERE lifecycle IN ('active', 'archived')\n                AND (?1 IS NULL OR project_id = ?1)\n                AND (?2 OR lifecycle = 'active')\n                AND (?3 IS NULL OR last_activity_at < ?3\n                     OR (last_activity_at = ?3 AND session_id > ?4))\n             ORDER BY last_activity_at DESC, session_id LIMIT ?5",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "project_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "lifecycle",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "availability",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "availability_reason",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "title",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "title_source",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "error_reason",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "mode",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "default_profile_id",
+        "ordinal": 10,
+        "type_info": "Blob"
+      },
+      {
+        "name": "queued_count",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "pending_approval_id",
+        "ordinal": 12,
+        "type_info": "Blob"
+      },
+      {
+        "name": "attention_kind",
+        "ordinal": 13,
+        "type_info": "Text"
+      },
+      {
+        "name": "attention_turn_id",
+        "ordinal": 14,
+        "type_info": "Blob"
+      },
+      {
+        "name": "attention_at",
+        "ordinal": 15,
+        "type_info": "Integer"
+      },
+      {
+        "name": "attention_seq",
+        "ordinal": 16,
+        "type_info": "Integer"
+      },
+      {
+        "name": "attention_approval_id",
+        "ordinal": 17,
+        "type_info": "Blob"
+      },
+      {
+        "name": "attention_detail",
+        "ordinal": 18,
+        "type_info": "Blob"
+      },
+      {
+        "name": "last_resolved_approval_id",
+        "ordinal": 19,
+        "type_info": "Blob"
+      },
+      {
+        "name": "last_resolved_outcome",
+        "ordinal": 20,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_resolved_by",
+        "ordinal": 21,
+        "type_info": "Blob"
+      },
+      {
+        "name": "pending_approvals",
+        "ordinal": 22,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_activity_at",
+        "ordinal": 23,
+        "type_info": "Integer"
+      },
+      {
+        "name": "indexed_through_seq",
+        "ordinal": 24,
+        "type_info": "Integer"
+      },
+      {
+        "name": "summary_version",
+        "ordinal": 25,
+        "type_info": "Integer"
+      },
+      {
+        "name": "open_epoch",
+        "ordinal": 26,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_by_kind",
+        "ordinal": 27,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_by_device",
+        "ordinal": 28,
+        "type_info": "Blob"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 29,
+        "type_info": "Integer"
+      },
+      {
+        "name": "archived_at",
+        "ordinal": 30,
+        "type_info": "Integer"
+      },
+      {
+        "name": "archived_by_kind",
+        "ordinal": 31,
+        "type_info": "Text"
+      },
+      {
+        "name": "archived_by_device",
+        "ordinal": 32,
+        "type_info": "Blob"
+      },
+      {
+        "name": "delete_requested_at",
+        "ordinal": 33,
+        "type_info": "Integer"
+      },
+      {
+        "name": "deleted_by_kind",
+        "ordinal": 34,
+        "type_info": "Text"
+      },
+      {
+        "name": "deleted_by_device",
+        "ordinal": 35,
+        "type_info": "Blob"
+      },
+      {
+        "name": "change_seq",
+        "ordinal": 36,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "a8c8dae038f41e6b19cd9b2e337e3c81cb902635be3d3dc56bafb2555499c68d"
+}

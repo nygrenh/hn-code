@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT project_id AS \"project_id!\", name, slug, repo_path, default_branch,\n                created_by_kind, created_by_device, created_at, updated_at, revision, archived_at,\n                archived_by_kind, archived_by_device, change_seq\n               FROM projects WHERE project_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "project_id!",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "slug",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "repo_path",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "default_branch",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_by_kind",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_by_device",
+        "ordinal": 6,
+        "type_info": "Blob"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "revision",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "archived_at",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "archived_by_kind",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "archived_by_device",
+        "ordinal": 12,
+        "type_info": "Blob"
+      },
+      {
+        "name": "change_seq",
+        "ordinal": 13,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "6250ce059cbec42da6954dbdfbffb31762d343d72f8733398353a4978eb6dff3"
+}

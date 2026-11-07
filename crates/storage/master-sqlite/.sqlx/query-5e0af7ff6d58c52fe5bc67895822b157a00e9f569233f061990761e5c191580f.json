@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE projects SET name = ?2, default_branch = ?3, updated_at = ?4, revision = ?5,\n            archived_at = ?6, archived_by_kind = ?7, archived_by_device = ?8, change_seq = ?9\n         WHERE project_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "5e0af7ff6d58c52fe5bc67895822b157a00e9f569233f061990761e5c191580f"
+}

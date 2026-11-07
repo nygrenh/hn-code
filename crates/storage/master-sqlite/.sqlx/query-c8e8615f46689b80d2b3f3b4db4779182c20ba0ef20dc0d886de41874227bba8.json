@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT credential_ref AS \"credential_ref!\" FROM model_profiles\n               WHERE credential_ref IS NOT NULL ORDER BY credential_ref",
+  "describe": {
+    "columns": [
+      {
+        "name": "credential_ref!",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [true]
+  },
+  "hash": "c8e8615f46689b80d2b3f3b4db4779182c20ba0ef20dc0d886de41874227bba8"
+}

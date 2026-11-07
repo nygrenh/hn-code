@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE devices SET static_pub = zeroblob(32)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "f36c58247db320964f8631bdb5096a1f075264d83591115cfbe72d3fc1b160a7"
+}

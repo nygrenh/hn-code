@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"count!: i64\" FROM sessions\n           WHERE project_id = ?1 AND lifecycle IN ('creating', 'active')",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "dd29ad9df3b064d0979d8d8a4c0006a83161e6f39387a758910743127b3460db"
+}

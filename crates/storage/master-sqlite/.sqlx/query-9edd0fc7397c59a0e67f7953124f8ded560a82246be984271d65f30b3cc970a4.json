@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET open_epoch = ?2 WHERE session_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9edd0fc7397c59a0e67f7953124f8ded560a82246be984271d65f30b3cc970a4"
+}

@@ -1,0 +1,58 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT boot_epoch, created_at, default_profile_id, display_name, key_store_backend,\n            master_id, master_static_pub, title_profile_id, tombstone_floor\n         FROM master_metadata WHERE singleton = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "boot_epoch",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "default_profile_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "key_store_backend",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "master_id",
+        "ordinal": 5,
+        "type_info": "Blob"
+      },
+      {
+        "name": "master_static_pub",
+        "ordinal": 6,
+        "type_info": "Blob"
+      },
+      {
+        "name": "title_profile_id",
+        "ordinal": 7,
+        "type_info": "Blob"
+      },
+      {
+        "name": "tombstone_floor",
+        "ordinal": 8,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, true, false, false, false, false, true, false]
+  },
+  "hash": "713f53ff672dffdbb37ad3b8230d1793d0d2233979d458ba90293780c03eb857"
+}

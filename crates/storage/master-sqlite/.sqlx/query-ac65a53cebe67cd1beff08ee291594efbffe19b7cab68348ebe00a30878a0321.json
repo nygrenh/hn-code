@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MAX(change_seq) AS \"highest: i64\" FROM catalog_tombstones\n               WHERE removed_at < ?2 AND change_seq IN (\n                 SELECT change_seq FROM catalog_tombstones\n                 ORDER BY change_seq DESC LIMIT -1 OFFSET ?1)",
+  "describe": {
+    "columns": [
+      {
+        "name": "highest: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [true]
+  },
+  "hash": "ac65a53cebe67cd1beff08ee291594efbffe19b7cab68348ebe00a30878a0321"
+}

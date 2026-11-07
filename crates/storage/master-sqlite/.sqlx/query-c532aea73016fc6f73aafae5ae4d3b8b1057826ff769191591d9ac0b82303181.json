@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE devices SET name = ?2, last_seen_at = ?3, revoked_at = ?4, revoked_by_kind = ?5,\n            revoked_by_device = ?6, change_seq = ?7\n         WHERE device_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "c532aea73016fc6f73aafae5ae4d3b8b1057826ff769191591d9ac0b82303181"
+}
