@@ -1,0 +1,10 @@
+//! Wire-to-view conversion, in one place per direction (S3-2 §9.3).
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module only declares submodules"
+)]
+use crate::prelude::*;
+
+pub(crate) mod events;
+pub(crate) mod inbound;
+pub(crate) mod intent_out;

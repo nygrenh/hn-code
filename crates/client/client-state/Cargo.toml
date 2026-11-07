@@ -16,3 +16,7 @@ event-log = { workspace = true }
 id-base = { workspace = true }
 time-base = { workspace = true }
 error-base = { workspace = true }
+
+[dev-dependencies]
+event-records = { workspace = true, features = ["test-kinds"] }
+proptest = { workspace = true }

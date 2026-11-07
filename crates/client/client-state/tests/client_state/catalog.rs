@@ -1,0 +1,278 @@
+//! Session list and project projection from the catalog feed.
+
+use std::time::Duration;
+
+use protocol::{
+    Archived, CatalogChange, CatalogChangeEntry, ClientBody, FeedCursor, Page, ProjectInfo,
+    ProjectUpdated, Replayed, ServerBody, SessionListChanges, SessionListSnapshotPage, SessionPage,
+    SessionUpdated, UnixMillis, WireActor,
+};
+use tau_client_state::TransportEvent;
+use tau_client_state::view::{
+    ClientEvent, IncludeArchived, Intent, IntentReply, IntentStatus, Mutation, ReadRequest,
+    SessionStatus,
+};
+
+use crate::common::{
+    FEED_SUB, Harness, OTHER_SESSION, PROJECT, SESSION, disconnected, events, master, sends,
+    statuses, summary,
+};
+
+fn project(name: &str, revision: u32) -> ProjectInfo {
+    ProjectInfo {
+        project_id: PROJECT,
+        name: name.to_owned(),
+        repo_path: String::from("/repo"),
+        default_branch: String::from("main"),
+        archived: Archived::No,
+        created_by: WireActor::Master,
+        created_at_ms: UnixMillis(1),
+        revision,
+        ext: Vec::new(),
+    }
+}
+
+fn page(
+    more: Page,
+    projects: Vec<ProjectInfo>,
+    sessions: Vec<protocol::SessionSummary>,
+    cursor: u64,
+) -> ServerBody {
+    ServerBody::SessionListSnapshotPage(SessionListSnapshotPage {
+        page: more,
+        projects,
+        sessions,
+        cursor: FeedCursor { seq: cursor },
+    })
+}
+
+fn changes(entries: Vec<(u64, CatalogChange)>) -> ServerBody {
+    ServerBody::SessionListChanges(SessionListChanges {
+        changes: entries
+            .into_iter()
+            .map(|(seq, change)| CatalogChangeEntry { seq, change })
+            .collect(),
+    })
+}
+
+fn list(harness: &Harness) -> tau_client_state::view::SessionListView {
+    harness.state.session_list(master()).unwrap()
+}
+
+#[test]
+fn snapshot_pages_replace_the_projection_atomically_at_last() {
+    let mut harness = Harness::ready();
+    assert!(!list(&harness).loaded);
+    let effects = harness.push(
+        FEED_SUB,
+        page(Page::More, vec![project("tau", 1)], Vec::new(), 0),
+    );
+    assert!(
+        events(&effects)
+            .iter()
+            .any(|event| matches!(event, ClientEvent::SessionListChanged { .. }))
+    );
+    assert!(
+        list(&harness).projects.is_empty(),
+        "nothing until the last page"
+    );
+    harness.push(
+        FEED_SUB,
+        page(Page::Last, Vec::new(), vec![summary(SESSION, "a", 5)], 10),
+    );
+    let view = list(&harness);
+    assert!(view.loaded);
+    assert_eq!(view.projects[0].name, "tau");
+    assert_eq!(view.sessions[0].title, "a");
+}
+
+#[test]
+fn sessions_sort_by_activity_and_group_by_project() {
+    let mut harness = Harness::ready();
+    harness.push(
+        FEED_SUB,
+        page(
+            Page::Last,
+            vec![project("tau", 1)],
+            vec![summary(SESSION, "old", 5), summary(OTHER_SESSION, "new", 9)],
+            10,
+        ),
+    );
+    let view = list(&harness);
+    assert_eq!(view.sessions[0].title, "new");
+    assert_eq!(view.sessions_in(PROJECT).count(), 2);
+}
+
+#[test]
+fn unknown_status_code_is_kept_not_rejected() {
+    let mut harness = Harness::ready();
+    harness.push(
+        FEED_SUB,
+        page(Page::Last, Vec::new(), vec![summary(SESSION, "a", 5)], 1),
+    );
+    assert_eq!(
+        list(&harness).sessions[0].status,
+        SessionStatus::Unknown(4242)
+    );
+}
+
+#[test]
+fn changes_apply_in_order_and_ones_at_or_below_the_cursor_are_skipped() {
+    let mut harness = Harness::ready();
+    harness.push(
+        FEED_SUB,
+        page(Page::Last, Vec::new(), vec![summary(SESSION, "a", 5)], 10),
+    );
+    harness.push(
+        FEED_SUB,
+        changes(vec![
+            (
+                10,
+                CatalogChange::SessionUpsert(summary(SESSION, "stale", 6)),
+            ),
+            (11, CatalogChange::SessionUpsert(summary(SESSION, "b", 7))),
+            (12, CatalogChange::ProjectUpsert(project("tau", 2))),
+        ]),
+    );
+    let view = list(&harness);
+    assert_eq!(view.sessions[0].title, "b");
+    assert_eq!(view.projects[0].revision, 2);
+    harness.push(
+        FEED_SUB,
+        changes(vec![(13, CatalogChange::SessionRemoved(SESSION))]),
+    );
+    assert!(list(&harness).sessions.is_empty());
+}
+
+#[test]
+fn reconnect_resubscribes_the_feed_from_its_cursor() {
+    let mut harness = Harness::ready();
+    harness.push(FEED_SUB, page(Page::Last, Vec::new(), Vec::new(), 10));
+    harness.push(
+        FEED_SUB,
+        changes(vec![(14, CatalogChange::SessionRemoved(SESSION))]),
+    );
+    harness.transport(TransportEvent::Closed);
+    harness.advance(Duration::from_secs(60));
+    let effects = harness.connect_ready();
+    let frames = sends(&effects);
+    let ClientBody::SubscribeSessionList(subscribe) = &frames[0].body else {
+        panic!("feed subscribe");
+    };
+    assert_eq!(subscribe.from, Some(FeedCursor { seq: 14 }));
+}
+
+#[test]
+fn half_received_snapshot_is_dropped_when_the_subscription_restarts() {
+    let mut harness = Harness::ready();
+    harness.push(
+        FEED_SUB,
+        page(Page::More, vec![project("half", 1)], Vec::new(), 0),
+    );
+    harness.transport(TransportEvent::Closed);
+    harness.advance(Duration::from_secs(60));
+    harness.connect_ready();
+    harness.push(FEED_SUB, page(Page::Last, Vec::new(), Vec::new(), 1));
+    assert!(list(&harness).projects.is_empty());
+}
+
+#[test]
+fn row_with_an_impossible_timestamp_resyncs_instead_of_being_skipped() {
+    let mut harness = Harness::ready();
+    let effects = harness.push(
+        FEED_SUB,
+        page(Page::Last, Vec::new(), vec![summary(SESSION, "a", -1)], 1),
+    );
+    assert!(disconnected(&effects));
+    assert!(
+        events(&effects)
+            .iter()
+            .any(|event| matches!(event, ClientEvent::Protocol { .. }))
+    );
+}
+
+#[test]
+fn create_reply_adds_the_row_before_the_feed_does() {
+    let mut harness = Harness::ready();
+    let (id, effects) = harness.intent(Intent::Mutate(Mutation::RegisterProject {
+        master: master(),
+        name: String::from("tau"),
+        repo_path: String::from("/repo"),
+        default_branch: None,
+    }));
+    let corr = sends(&effects)[0].parts.corr;
+    let effects = harness.reply(
+        corr,
+        ServerBody::ProjectUpdated(ProjectUpdated {
+            project: project("tau", 2),
+            replayed: Replayed::No,
+        }),
+    );
+    assert!(matches!(
+        statuses(&effects, id).as_slice(),
+        [IntentStatus::Completed(IntentReply::Project(_, _))]
+    ));
+    assert_eq!(list(&harness).projects[0].revision, 2);
+
+    // An older revision in a later reply does not move the row backwards.
+    let (_, effects) = harness.intent(Intent::Mutate(Mutation::RegisterProject {
+        master: master(),
+        name: String::from("tau"),
+        repo_path: String::from("/repo"),
+        default_branch: None,
+    }));
+    let corr = sends(&effects)[0].parts.corr;
+    harness.reply(
+        corr,
+        ServerBody::ProjectUpdated(ProjectUpdated {
+            project: project("tau", 1),
+            replayed: Replayed::Yes,
+        }),
+    );
+    assert_eq!(list(&harness).projects[0].revision, 2);
+
+    let (_, effects) = harness.intent(Intent::Mutate(Mutation::CreateSession {
+        project: tau_client_state::view::Q::new(master(), PROJECT),
+        title: None,
+        policy: None,
+    }));
+    let corr = sends(&effects)[0].parts.corr;
+    harness.reply(
+        corr,
+        ServerBody::SessionUpdated(SessionUpdated {
+            session: summary(SESSION, "new", 1),
+            replayed: Replayed::No,
+        }),
+    );
+    assert_eq!(list(&harness).sessions.len(), 1);
+}
+
+#[test]
+fn list_sessions_reply_converts_rows_and_keeps_the_page_cursor_opaque() {
+    let mut harness = Harness::ready();
+    let (id, effects) = harness.intent(Intent::Read(ReadRequest::ListSessions {
+        master: master(),
+        project: None,
+        include_archived: IncludeArchived::No,
+        after: None,
+        limit: 10,
+    }));
+    let corr = sends(&effects)[0].parts.corr;
+    let effects = harness.reply(
+        corr,
+        ServerBody::SessionPage(SessionPage {
+            sessions: vec![summary(SESSION, "a", 5)],
+            next: Some(protocol::PageToken(protocol::WireBytes::new(vec![1]))),
+        }),
+    );
+    let found = statuses(&effects, id);
+    let [IntentStatus::Completed(IntentReply::Sessions { rows, next })] = found.as_slice() else {
+        panic!("sessions, got {found:?}");
+    };
+    assert_eq!(rows[0].id.master(), master());
+    assert!(next.is_some());
+    assert!(
+        list(&harness).sessions.is_empty(),
+        "a read does not patch the feed"
+    );
+}

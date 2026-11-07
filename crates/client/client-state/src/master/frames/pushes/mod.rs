@@ -1,0 +1,229 @@
+//! Pushes, routed by subscription id.
+use crate::prelude::*;
+
+use id_base::SessionId;
+use protocol::{
+    DeltaGap, EndReason, FrameHeader, GapTarget, ResetReason, ServerBody, SubId, SubscriptionReset,
+};
+
+use super::kind_name;
+use crate::master::{Ctx, MasterState};
+use crate::session::UnknownBlock;
+use crate::subscriptions::{SubLookup, Target};
+use crate::view::{
+    ClientEvent, IntegrityFailure, IntegrityFault, ProtocolViolation, SessionChange, SyncState,
+};
+
+impl MasterState {
+    pub(super) fn on_push(&mut self, ctx: &mut Ctx<'_>, header: FrameHeader, body: ServerBody) {
+        let target = match self.subs.lookup(header.sub) {
+            SubLookup::Active(target) => target,
+            SubLookup::Stale => return,
+            SubLookup::Unknown => {
+                return self.violation(
+                    ctx,
+                    ProtocolViolation::UnknownSubscription {
+                        sub: header.sub.0,
+                        kind: kind_name(header.kind),
+                    },
+                );
+            }
+        };
+        match body {
+            ServerBody::SubscriptionReset(reset) => self.on_reset(ctx, header.sub, target, reset),
+            ServerBody::SubscriptionEnded(ended) => {
+                self.on_ended(ctx, header.sub, target, ended.reason);
+            }
+            body => match target {
+                Target::SessionList => self.on_catalog_push(ctx, header, body),
+                Target::Session(session) => self.on_session_push(ctx, header, session, body),
+            },
+        }
+    }
+
+    /// The sub is dead; the next pump resubscribes from the client's own cursor,
+    /// never from the advisory `resume_from` (S3-2 §5.5).
+    pub(super) fn on_reset(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        sub: SubId,
+        target: Target,
+        reset: SubscriptionReset,
+    ) {
+        self.subs.drop_sub(sub);
+        if let Target::Session(session) = target {
+            self.detach_session(ctx, session);
+        }
+        if reset.reason == ResetReason::RESYNC_REQUIRED
+            && let Target::SessionList = target
+        {
+            self.catalog = crate::catalog::CatalogProjection::default();
+        }
+    }
+
+    pub(super) fn on_ended(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        sub: SubId,
+        target: Target,
+        reason: EndReason,
+    ) {
+        self.subs.drop_sub(sub);
+        let session = match target {
+            Target::Session(session) => {
+                self.detach_session(ctx, session);
+                Some(session)
+            }
+            Target::SessionList => None,
+        };
+        if reason == EndReason::REPLAY_COMPLETE {
+            self.subs.unwant(target);
+        } else if reason == EndReason::SHUTDOWN {
+            self.subs.suspend(target);
+        } else {
+            self.subs.unwant(target);
+            if let Some(session) = session {
+                ctx.emit(ClientEvent::SessionGone {
+                    session: Q::new(self.id, session),
+                });
+            }
+        }
+    }
+
+    pub(super) fn on_catalog_push(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        header: FrameHeader,
+        body: ServerBody,
+    ) {
+        let result = match body {
+            ServerBody::SessionListSnapshotPage(page) => self.catalog.apply_snapshot(self.id, page),
+            ServerBody::SessionListChanges(changes) => self.catalog.apply_changes(self.id, changes),
+            ServerBody::Live(_) => return,
+            _ => {
+                return self.violation(
+                    ctx,
+                    ProtocolViolation::UnexpectedFrame {
+                        kind: kind_name(header.kind),
+                    },
+                );
+            }
+        };
+        match result {
+            Ok(()) => ctx.emit(ClientEvent::SessionListChanged { master: self.id }),
+            Err(_) => {
+                // The feed cannot be resumed past a row we refuse; resync on reconnect.
+                self.violation(
+                    ctx,
+                    ProtocolViolation::MalformedBody {
+                        kind: kind_name(header.kind),
+                    },
+                );
+                self.fail_connection(ctx, None);
+            }
+        }
+    }
+
+    pub(super) fn on_session_push(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        header: FrameHeader,
+        session: SessionId,
+        body: ServerBody,
+    ) {
+        let qualified = Q::new(self.id, session);
+        let Some(model) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let mut changes = Vec::new();
+        let mut failure = None;
+        let mut unknown_block = None;
+        let was_upgrade = matches!(
+            model.view().projection,
+            crate::view::ProjectionState::UpgradeRequired { .. }
+        );
+        match body {
+            ServerBody::SessionEvents(events) => {
+                failure = model.apply_events(events.events, &mut changes).err();
+            }
+            ServerBody::Live(live) => {
+                let head = model.view().head_seq;
+                if live.next == head.saturating_add(1) {
+                    model.set_sync(SyncState::Live);
+                    changes.push(SessionChange::CaughtUp);
+                } else {
+                    let found = IntegrityFailure {
+                        seq: live.next,
+                        fault: IntegrityFault::LiveMismatch,
+                    };
+                    model.fail_integrity(found);
+                    failure = Some(found);
+                }
+            }
+            ServerBody::SessionStatusPush(push) => {
+                changes.push(SessionChange::Status(model.apply_status_push(&push)));
+            }
+            ServerBody::BlockSnapshot(snapshot) => match model.apply_snapshot(snapshot) {
+                Ok(change) => changes.extend(change),
+                Err(UnknownBlock(block)) => unknown_block = Some(block),
+            },
+            ServerBody::BlockDelta(delta) => match model.apply_delta(delta) {
+                Ok(change) => changes.extend(change),
+                Err(UnknownBlock(block)) => unknown_block = Some(block),
+            },
+            ServerBody::DeltaGap(DeltaGap {
+                target: GapTarget::Block(block),
+            }) => match model.apply_gap(block) {
+                Ok(change) => changes.extend(change),
+                Err(UnknownBlock(block)) => unknown_block = Some(block),
+            },
+            ServerBody::TurnProgress(progress) => changes.extend(model.apply_progress(&progress)),
+            // Tool rows arrive in P4; these frames are lossy and safe to skip.
+            ServerBody::ToolArgsDelta(_)
+            | ServerBody::ToolOutputDelta(_)
+            | ServerBody::DeltaGap(_) => {}
+            _ => {
+                return self.violation(
+                    ctx,
+                    ProtocolViolation::UnexpectedFrame {
+                        kind: kind_name(header.kind),
+                    },
+                );
+            }
+        }
+        let upgrade = match model.view().projection {
+            crate::view::ProjectionState::UpgradeRequired { seq, kind } if !was_upgrade => {
+                Some((seq, kind))
+            }
+            _ => None,
+        };
+        for change in changes {
+            ctx.emit(ClientEvent::Session {
+                session: qualified,
+                change,
+            });
+        }
+        if let Some((seq, kind)) = upgrade {
+            ctx.emit(ClientEvent::UpgradeRequired {
+                session: qualified,
+                seq,
+                kind,
+            });
+        }
+        if let Some(block) = unknown_block {
+            self.violation(ctx, ProtocolViolation::UnknownBlock { block });
+        }
+        if let Some(failure) = failure {
+            ctx.emit(ClientEvent::IntegrityFailed {
+                session: qualified,
+                failure,
+            });
+            // No retry: a master serving a bad chain won't fix itself on a resubscribe.
+            self.subs.unwant(Target::Session(session));
+            self.send_unsubscribe(ctx, Target::Session(session));
+            if let Some(model) = self.sessions.get_mut(&session) {
+                model.set_sync(SyncState::Detached);
+            }
+        }
+    }
+}
