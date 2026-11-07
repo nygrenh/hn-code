@@ -2800,8 +2800,10 @@ dependencies = [
 name = "tau-work-queue"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "tau-error-base",
  "tau-id-base",
+ "tau-integrity-base",
  "tau-time-base",
 ]
 
