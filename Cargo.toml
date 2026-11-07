@@ -109,6 +109,12 @@ security-framework = { version = "3.7.0", default-features = false }
 httpmock = "0.8.3"
 proptest = "1"
 insta = "1"
+ratatui = { version = "0.29.0", default-features = false, features = [
+  "crossterm",
+] }
+crossterm = { version = "0.28.1", default-features = false }
+unicode-width = "0.2.0"
+vt100 = "0.15.2"
 
 [workspace.dependencies.base]
 path = "crates/foundation/base/base"
@@ -224,3 +230,24 @@ package = "tau-master"
 [workspace.dependencies.cli]
 path = "crates/binaries/cli"
 package = "tau-cli"
+[workspace.dependencies.turn-engine]
+path = "crates/application/turn-engine"
+package = "tau-turn-engine"
+[workspace.dependencies.session-runtime]
+path = "crates/application/session-runtime"
+package = "tau-session-runtime"
+[workspace.dependencies.master-runtime]
+path = "crates/application/master-runtime"
+package = "tau-master-runtime"
+[workspace.dependencies.master-endpoint]
+path = "crates/application/master-endpoint"
+package = "tau-master-endpoint"
+[workspace.dependencies.client-state]
+path = "crates/client/client-state"
+package = "tau-client-state"
+[workspace.dependencies.client-runtime]
+path = "crates/client/client-runtime"
+package = "tau-client-runtime"
+[workspace.dependencies.tui-inline]
+path = "crates/client/tui-inline"
+package = "tau-tui-inline"

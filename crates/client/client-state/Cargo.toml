@@ -1,0 +1,18 @@
+[package]
+name = "tau-client-state"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+protocol = { workspace = true }
+event-records = { workspace = true }
+event-log = { workspace = true }
+id-base = { workspace = true }
+time-base = { workspace = true }
+error-base = { workspace = true }

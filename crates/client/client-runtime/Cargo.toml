@@ -1,0 +1,21 @@
+[package]
+name = "tau-client-runtime"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+client-state = { workspace = true }
+protocol = { workspace = true }
+codec-json = { workspace = true }
+codec-postcard = { workspace = true }
+secure-channel = { workspace = true }
+transport-client = { workspace = true }
+key-store = { workspace = true }
+runtime-base = { workspace = true }
+error-base = { workspace = true }

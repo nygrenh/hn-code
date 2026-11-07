@@ -35,6 +35,12 @@ CLIENT_STATE_FORBIDDEN = frozenset(
         "tau-transport-server",
     }
 )
+# Domain crates whose wire conversion lives only in WIRE_CONVERSION_CRATES.
+DOMAIN_TYPE_CRATES = frozenset({"tau-session", "tau-catalog", "tau-work-queue"})
+# The only crates that may combine protocol DTOs with domain types.
+WIRE_CONVERSION_CRATES = frozenset({"tau-master-endpoint", "tau-client-state"})
+# Wire and codec crates the master binary must leave to master-endpoint.
+MASTER_BINARY_FORBIDDEN = frozenset({"sqlx", "tau-protocol", "tau-codec-json", "tau-codec-postcard"})
 # Core-side storage adapters client crates must not use.
 CORE_STORAGE = frozenset({"tau-session-sqlite", "tau-master-sqlite"})
 # Storage adapters whose port lives in client-state.
@@ -86,8 +92,16 @@ def violations(crates: dict[str, Crate]) -> list[str]:
 
 
 def _violation(crate: Crate, dep_name: str, dep: Crate | None) -> str | None:
+    if (
+        crate.name not in WIRE_CONVERSION_CRATES
+        and dep_name == "tau-protocol"
+        and crate.deps & DOMAIN_TYPE_CRATES
+    ):
+        return "wire-to-domain conversion lives only in master-endpoint and client-state"
     if crate.is_binary and dep_name == "sqlx":
         return "binaries must not depend on sqlx directly"
+    if crate.name == "tau-master" and dep_name in MASTER_BINARY_FORBIDDEN:
+        return "the master binary only composes; wire, codec and sqlx use belong in library crates"
     if crate.name == "tau-client-state" and dep_name in CLIENT_STATE_FORBIDDEN:
         return "client-state is sans-I/O"
     if dep is None:

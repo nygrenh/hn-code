@@ -1,0 +1,19 @@
+[package]
+name = "tau-master-endpoint"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+master-runtime = { workspace = true }
+protocol = { workspace = true }
+codec-json = { workspace = true }
+codec-postcard = { workspace = true }
+secure-channel = { workspace = true }
+transport-base = { workspace = true }
+error-base = { workspace = true }

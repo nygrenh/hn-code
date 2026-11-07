@@ -99,6 +99,44 @@ class CrateGraphTests(unittest.TestCase):
         session = package("tau-session", "crates/domain/session", "tau-work-queue")
         self.assertEqual(check(BASE, queue, catalog, base, master_db, session_db, session), [])
 
+    def test_client_state_forbidden_dependencies_are_rejected(self) -> None:
+        for name in ("tau-crypto", "tau-key-store", "tau-secure-channel", "tau-transport-client", "tau-transport-base"):
+            state = package("tau-client-state", "crates/client/client-state", name)
+            self.assertIn("sans-I/O", check(state)[0], name)
+
+    def test_wire_to_domain_conversion_is_confined(self) -> None:
+        protocol = package("tau-protocol", "crates/protocol/protocol")
+        for path, name in (
+            ("application/master-endpoint", "tau-master-endpoint"),
+            ("client/client-state", "tau-client-state"),
+        ):
+            ok = package(name, f"crates/{path}", "tau-protocol", "tau-session")
+            self.assertEqual(check(protocol, SESSION, BASE, ok), [], name)
+        bad = package("tau-master-runtime", "crates/application/master-runtime", "tau-protocol", "tau-catalog")
+        self.assertIn("wire-to-domain", check(protocol, bad)[0])
+
+    def test_application_may_use_protocol_without_domain_types(self) -> None:
+        protocol = package("tau-protocol", "crates/protocol/protocol")
+        app = package("tau-master-endpoint", "crates/application/master-endpoint", "tau-protocol")
+        self.assertEqual(check(protocol, app), [])
+
+    def test_application_depending_on_storage_adapter_is_rejected(self) -> None:
+        for target in ("tau-session-sqlite", "tau-master-sqlite"):
+            store = package(target, f"crates/storage/{target[4:]}")
+            app = package("tau-master-runtime", "crates/application/master-runtime", target)
+            self.assertEqual(len(check(store, app)), 1, target)
+
+    def test_master_binary_must_not_use_wire_codec_or_sqlx(self) -> None:
+        for dep in ("sqlx", "tau-protocol", "tau-codec-json", "tau-codec-postcard"):
+            master = package("tau-master", "crates/binaries/master", dep)
+            self.assertEqual(len(check(master, package(dep, "crates/protocol/x"))), 1, dep)
+
+    def test_master_binary_may_compose_runtime_and_adapters(self) -> None:
+        endpoint = package("tau-master-endpoint", "crates/application/master-endpoint")
+        db = package("tau-master-sqlite", "crates/storage/master-sqlite")
+        master = package("tau-master", "crates/binaries/master", "tau-master-endpoint", "tau-master-sqlite")
+        self.assertEqual(check(endpoint, db, master), [])
+
     def test_non_member_packages_are_ignored(self) -> None:
         metadata = {
             "workspace_root": ROOT,
