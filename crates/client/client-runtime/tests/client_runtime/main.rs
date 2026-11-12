@@ -1,0 +1,13 @@
+//! Runtime tests against in-test masters over loopback transport and Noise.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
+
+mod common;
+mod connect;
+mod contracts;
+mod fake;
+mod lifecycle;
+mod pairing;

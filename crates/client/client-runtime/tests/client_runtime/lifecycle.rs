@@ -1,0 +1,117 @@
+//! Event backpressure, shutdown and configuration bounds.
+
+use std::sync::Arc;
+
+use protocol::ClientBody;
+use tau_client_runtime::re_exports::view::{ClientEvent, Intent, IntentFailure, IntentStatus};
+use tau_client_runtime::{
+    ClientRuntime, ErrorKind, MasterKey, MemoryRegistry, RuntimeConfig, RuntimeEvent,
+};
+
+use crate::common::{Fixture, bounded, config, deadline, wait_event, wait_ready};
+use crate::fake::{FakeMaster, Options, Seen};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slow_consumer_gets_resync_and_never_blocks_the_runtime() {
+    bounded(async {
+        let fixture = Fixture::new();
+        let (runtime, mut slow) = fixture
+            .start(RuntimeConfig {
+                event_capacity: 4,
+                ..config()
+            })
+            .await;
+        let handle = runtime.handle();
+        let unknown = MasterKey::from_bytes([3; 32]).master_id();
+        let ids: Vec<_> = (0..20)
+            .map(|_| handle.intent(Intent::Connect(unknown)).unwrap())
+            .collect();
+        let last = *ids.last().unwrap();
+        // Commands run in order, so the probe's event follows all twenty.
+        let mut probe = handle.events();
+        let probe_id = handle.intent(Intent::Connect(unknown)).unwrap();
+        wait_event(&mut probe, |event| match event {
+            RuntimeEvent::Client(ClientEvent::Intent { id, .. }) => (id == probe_id).then_some(()),
+            _ => None,
+        })
+        .await;
+
+        let first = slow.next().await.unwrap();
+        let RuntimeEvent::Resync { missed } = first else {
+            panic!("the slow reader is told it lagged: {first:?}");
+        };
+        assert!(missed >= 16, "missed {missed}");
+        // After the resync marker, the newest events are still delivered in order.
+        let mut seen_last = false;
+        while let Some(event) = slow.try_next() {
+            if let RuntimeEvent::Client(ClientEvent::Intent { id, status }) = event {
+                assert_eq!(status, IntentStatus::Failed(IntentFailure::UnknownMaster));
+                seen_last |= id == last;
+            }
+        }
+        assert!(seen_last);
+        runtime.shutdown(deadline()).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_says_goodbye_and_joins_every_task() {
+    bounded(async {
+        let mut fake = FakeMaster::start(Options::default()).await;
+        let fixture = Fixture::new();
+        fixture.paired_with(&fake);
+        let (runtime, mut events) = fixture.start(config()).await;
+        let mut handle = runtime.handle();
+        wait_ready(&mut handle, fake.id()).await;
+        runtime.shutdown(deadline()).await.unwrap();
+        fake.expect(|seen| match seen {
+            Seen::Frame {
+                body: ClientBody::Goodbye(_),
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+        fake.expect(|seen| matches!(seen, Seen::Closed).then_some(()))
+            .await;
+        let error = handle.intent(Intent::Connect(fake.id())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ShuttingDown);
+        // Snapshots published during shutdown are still readable, then the watch ends.
+        let error = loop {
+            if let Err(error) = handle.changed().await {
+                break error;
+            }
+        };
+        assert_eq!(error.kind(), ErrorKind::ShuttingDown);
+        // Streams end once the owner is gone.
+        while events.next().await.is_some() {}
+        assert!(handle.events().next().await.is_none());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zero_capacities_are_rejected_before_anything_starts() {
+    bounded(async {
+        let fixture = Fixture::new();
+        let keys: Arc<dyn key_store::KeyStore> = fixture.keys.clone();
+        let error = ClientRuntime::start(
+            RuntimeConfig {
+                event_capacity: 0,
+                ..config()
+            },
+            keys,
+            Arc::new(MemoryRegistry::new()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.kind(),
+            ErrorKind::Invalid {
+                field: "event_capacity"
+            }
+        );
+    })
+    .await;
+}
