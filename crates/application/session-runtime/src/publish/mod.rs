@@ -1,0 +1,184 @@
+//! Status and index publication (S3-1 §2.3, S3-3 §8.6) and the durable commit notifier.
+use crate::prelude::*;
+
+use session::{
+    SessionStatus, SessionSummary, TurnEnd,
+    re_exports::{EventSeq, ItemId, SessionId, TurnId},
+};
+use tokio::sync::{broadcast, watch};
+
+/// A durable wake-up; subscribers read the data from the store.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Notice {
+    /// Events up to `head` are committed.
+    Committed { head: EventSeq },
+    /// The actor closed cleanly; no further commit follows.
+    Closed,
+}
+
+/// The core-derived status as last committed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StatusView {
+    /// The status.
+    pub status: SessionStatus,
+    /// The head it reflects.
+    pub head_seq: EventSeq,
+    /// The summary version it reflects.
+    pub summary_version: u64,
+}
+
+/// The last turn that ended, for the attention feed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TurnEndNotice {
+    /// The turn.
+    pub turn_id: TurnId,
+    /// Its item.
+    pub item_id: ItemId,
+    /// How it ended.
+    pub end: TurnEnd,
+}
+
+/// A summary refresh for the catalog, sent after each commit that bumped
+/// `summary_version`. Only the newest is kept: updates coalesce.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IndexUpdate {
+    /// The session.
+    pub session_id: SessionId,
+    /// The committed `session_state` image.
+    pub summary: SessionSummary,
+    /// The most recent turn end the actor committed, if any since it opened.
+    pub last_turn: Option<TurnEndNotice>,
+}
+
+/// Watches the status. Cheap to clone.
+#[derive(Clone, Debug)]
+pub struct StatusWatch(watch::Receiver<StatusView>);
+
+impl StatusWatch {
+    /// Returns the latest status.
+    pub fn current(&self) -> StatusView {
+        *self.0.borrow()
+    }
+
+    /// Waits for a status newer than the last one seen here and returns it.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unavailable`] once the actor has stopped.
+    ///
+    /// # Cancellation
+    ///
+    /// Cancel-safe; no deadline, select against the caller's own.
+    pub async fn changed(&mut self) -> Result<StatusView, Error> {
+        self.0
+            .changed()
+            .await
+            .map_err(|_closed| Error::unavailable())?;
+        Ok(*self.0.borrow_and_update())
+    }
+}
+
+/// Watches index updates for master-runtime's catalog writer. Cheap to clone.
+#[derive(Clone, Debug)]
+pub struct IndexWatch(watch::Receiver<IndexUpdate>);
+
+impl IndexWatch {
+    /// Returns the newest update.
+    pub fn current(&self) -> IndexUpdate {
+        self.0.borrow().clone()
+    }
+
+    /// Waits for an update newer than the last one seen here and returns it.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unavailable`] once the actor has stopped; [`Self::current`] still
+    /// holds its final summary.
+    ///
+    /// # Cancellation
+    ///
+    /// Cancel-safe; no deadline, select against the caller's own.
+    pub async fn changed(&mut self) -> Result<IndexUpdate, Error> {
+        self.0
+            .changed()
+            .await
+            .map_err(|_closed| Error::unavailable())?;
+        Ok(self.0.borrow_and_update().clone())
+    }
+}
+
+/// The actor's publication side.
+#[derive(Debug)]
+pub(crate) struct Publisher {
+    notices: broadcast::Sender<Notice>,
+    status: watch::Sender<StatusView>,
+    index: watch::Sender<IndexUpdate>,
+    last_turn: Option<TurnEndNotice>,
+}
+
+impl Publisher {
+    pub(crate) fn new(capacity: usize, session_id: SessionId, summary: &SessionSummary) -> Self {
+        let (notices, _) = broadcast::channel(capacity);
+        let (status, _) = watch::channel(status_of(summary));
+        let (index, _) = watch::channel(IndexUpdate {
+            session_id,
+            summary: summary.clone(),
+            last_turn: None,
+        });
+        Self {
+            notices,
+            status,
+            index,
+            last_turn: None,
+        }
+    }
+
+    pub(crate) fn notices(&self) -> broadcast::Receiver<Notice> {
+        self.notices.subscribe()
+    }
+
+    pub(crate) fn status(&self) -> StatusWatch {
+        StatusWatch(self.status.subscribe())
+    }
+
+    pub(crate) fn index(&self) -> IndexWatch {
+        IndexWatch(self.index.subscribe())
+    }
+
+    /// Publishes one commit: wake-ups first, then status and index when they moved.
+    pub(crate) fn committed(&mut self, summary: &SessionSummary, turn: Option<TurnEndNotice>) {
+        let _no_receivers = self.notices.send(Notice::Committed {
+            head: summary.head.seq(),
+        });
+        if turn.is_some() {
+            self.last_turn = turn;
+        }
+        self.status.send_if_modified(|current| {
+            let next = status_of(summary);
+            let changed = *current != next;
+            *current = next;
+            changed
+        });
+        let last_turn = self.last_turn.clone();
+        self.index.send_if_modified(|current| {
+            let newer = summary.summary_version > current.summary.summary_version;
+            if newer {
+                current.summary = summary.clone();
+                current.last_turn = last_turn;
+            }
+            newer
+        });
+    }
+
+    pub(crate) fn closed(&self) {
+        let _no_receivers = self.notices.send(Notice::Closed);
+    }
+}
+
+fn status_of(summary: &SessionSummary) -> StatusView {
+    StatusView {
+        status: summary.status,
+        head_seq: summary.head.seq(),
+        summary_version: summary.summary_version,
+    }
+}
