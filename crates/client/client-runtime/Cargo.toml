@@ -17,5 +17,19 @@ codec-postcard = { workspace = true }
 secure-channel = { workspace = true }
 transport-client = { workspace = true }
 key-store = { workspace = true }
+crypto = { workspace = true }
+id-base = { workspace = true }
 runtime-base = { workspace = true }
 error-base = { workspace = true }
+# select!, channels and timers of the state owner and connection tasks.
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+transport-server = { workspace = true }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
+tempfile = { version = "3.27.0", default-features = false }

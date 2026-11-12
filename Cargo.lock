@@ -2737,12 +2737,17 @@ dependencies = [
  "tau-client-state",
  "tau-codec-json",
  "tau-codec-postcard",
+ "tau-crypto",
  "tau-error-base",
+ "tau-id-base",
  "tau-key-store",
  "tau-protocol",
  "tau-runtime-base",
  "tau-secure-channel",
  "tau-transport-client",
+ "tau-transport-server",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
