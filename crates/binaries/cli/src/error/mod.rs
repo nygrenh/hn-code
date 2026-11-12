@@ -1,0 +1,77 @@
+//! Error reporting and translations from the crates the CLI drives.
+use crate::prelude::*;
+
+use client_state::view::IntentFailure;
+use observe_base::tracing::debug;
+
+/// Machine-readable name of an error kind, for `--json`.
+pub(crate) const fn kind_name(kind: &ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::Usage => "usage",
+        ErrorKind::Config => "config",
+        ErrorKind::LocalStore => "local_store",
+        ErrorKind::Unreachable => "unreachable",
+        ErrorKind::Pairing => "pairing",
+        ErrorKind::Rejected => "rejected",
+        ErrorKind::Timeout => "timeout",
+        ErrorKind::Interrupted => "interrupted",
+        ErrorKind::Terminal => "terminal",
+        ErrorKind::Runtime => "runtime",
+    }
+}
+
+/// Prints the safe message of a failed command to stderr and picks the exit.
+/// With `json`, stderr gets one JSON object instead.
+pub(crate) fn report(error: &Error, json: bool) -> Exit {
+    debug!(?error, "command failed");
+    let exit = Exit::of(&error.kind());
+    if json {
+        let value = serde_json::json!({
+            "error": {
+                "kind": kind_name(&error.kind()),
+                "message": error.message(),
+                "exit_code": exit.code(),
+            }
+        });
+        eprintln!("{value}");
+    } else {
+        eprintln!("tau: {}", error.message());
+    }
+    exit
+}
+
+impl Error {
+    /// A runtime handle or task failure.
+    pub(crate) fn runtime(error: client_runtime::Error) -> Self {
+        match error.kind() {
+            client_runtime::ErrorKind::LocalStore => {
+                cli_err!(LocalStore, "local client store failed", error)
+            }
+            client_runtime::ErrorKind::Busy => {
+                cli_err!(Rejected, "the client is busy; try again", error)
+            }
+            _ => cli_err!(Runtime, "client runtime failed", error),
+        }
+    }
+
+    /// An intent that ended without success.
+    pub(crate) fn intent(failure: &IntentFailure) -> Self {
+        let message = failure.to_string();
+        match failure {
+            IntentFailure::UnknownMaster
+            | IntentFailure::NotConnected
+            | IntentFailure::ConnectionLost
+            | IntentFailure::MasterUnavailable => cli_err!(Unreachable, message),
+            IntentFailure::Timeout | IntentFailure::Abandoned => cli_err!(Timeout, message),
+            IntentFailure::UnexpectedResponse { .. }
+            | IntentFailure::MalformedResponse
+            | IntentFailure::EntropyUnavailable => cli_err!(Runtime, message),
+            _ => cli_err!(Rejected, message),
+        }
+    }
+
+    /// The terminal could not be driven.
+    pub(crate) fn terminal(message: &'static str, error: tui_inline::Error) -> Self {
+        cli_err!(Terminal, message, error)
+    }
+}

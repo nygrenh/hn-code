@@ -1,0 +1,101 @@
+//! Where the CLI keeps its files and how long it waits.
+use crate::prelude::*;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use client_runtime::RuntimeConfig;
+use client_runtime::re_exports::ClientConfig;
+
+/// Name of the registry file inside the config directory.
+const REGISTRY_FILE: &str = "masters.json";
+/// Key-store directory inside the config directory.
+const KEYS_DIR: &str = "keys";
+
+/// Resolved settings of one invocation.
+#[derive(Clone, Debug)]
+pub(crate) struct Settings {
+    dir: PathBuf,
+    timeout: Duration,
+}
+
+impl Settings {
+    /// Settings from `--config-dir`/`TAU_CONFIG_DIR`, else the platform default.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Config`] when no directory is given and none can be derived
+    /// from the environment.
+    pub(crate) fn resolve(dir: Option<PathBuf>, timeout: Duration) -> Result<Self, Error> {
+        let dir = match dir {
+            Some(dir) => dir,
+            None => default_dir().ok_or_else(|| {
+                cli_err!(
+                    Config,
+                    "no config directory: set TAU_CONFIG_DIR or --config-dir"
+                )
+            })?,
+        };
+        Ok(Self { dir, timeout })
+    }
+
+    /// The config directory.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The master registry file.
+    pub(crate) fn registry_path(&self) -> PathBuf {
+        self.dir.join(REGISTRY_FILE)
+    }
+
+    /// The device key store.
+    pub(crate) fn keys_path(&self) -> PathBuf {
+        self.dir.join(KEYS_DIR)
+    }
+
+    /// Deadline of connecting and of each request.
+    pub(crate) const fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    /// Runtime settings for a CLI device.
+    pub(crate) fn runtime(&self) -> RuntimeConfig {
+        RuntimeConfig {
+            client: ClientConfig {
+                client_kind: String::from("cli"),
+                client_name: String::from("tau"),
+                client_build: String::from(env!("CARGO_PKG_VERSION")),
+                request_deadline: self.timeout,
+                connect_deadline: self.timeout,
+                ..ClientConfig::default()
+            },
+            ..RuntimeConfig::default()
+        }
+    }
+}
+
+/// `$XDG_CONFIG_HOME/tau`, `~/.config/tau`, or `%APPDATA%\tau` on Windows.
+fn default_dir() -> Option<PathBuf> {
+    let from = |name: &str| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    if cfg!(windows) {
+        return from("APPDATA").map(|dir| dir.join("tau"));
+    }
+    from("XDG_CONFIG_HOME")
+        .map(|dir| dir.join("tau"))
+        .or_else(|| from("HOME").map(|home| home.join(".config").join("tau")))
+}
+
+/// The name this device pairs under when none is given.
+pub(crate) fn default_device_name() -> String {
+    ["HOSTNAME", "COMPUTERNAME"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .map(|name| name.trim().chars().take(64).collect::<String>())
+        .find(|name| !name.is_empty())
+        .unwrap_or_else(|| String::from("tau-cli"))
+}

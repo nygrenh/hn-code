@@ -1,0 +1,111 @@
+//! Runs the binary with a private config directory and bounded deadlines.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde_json::Value;
+use tempfile::TempDir;
+use tokio::io::AsyncWriteExt;
+
+use crate::fake::FakeMaster;
+
+/// Upper bound of one CLI run.
+const RUN_BOUND: Duration = Duration::from_secs(30);
+
+/// What one run printed and how it exited.
+#[derive(Debug)]
+pub(crate) struct Run {
+    pub(crate) code: i32,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+impl Run {
+    /// The single JSON object on stdout.
+    pub(crate) fn json(&self) -> Value {
+        assert_eq!(self.code, 0, "{self:?}");
+        serde_json::from_str(self.stdout.trim()).unwrap_or_else(|error| panic!("{error}: {self:?}"))
+    }
+
+    /// One JSON value per stdout line.
+    pub(crate) fn ndjson(&self) -> Vec<Value> {
+        assert_eq!(self.code, 0, "{self:?}");
+        self.stdout
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
+
+/// A private config directory, removed on drop.
+pub(crate) struct Env {
+    dir: TempDir,
+    extra: Vec<(String, String)>,
+}
+
+impl Env {
+    pub(crate) fn new() -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+            extra: Vec::new(),
+        }
+    }
+
+    pub(crate) fn config_dir(&self) -> PathBuf {
+        self.dir.path().join("config")
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub(crate) fn set(&mut self, name: &str, value: &str) {
+        self.extra.push((name.to_owned(), value.to_owned()));
+    }
+
+    /// Runs `tau args…` with `stdin`, killing it at the bound.
+    pub(crate) async fn run(&self, args: &[&str], stdin: &str) -> Run {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_tau"));
+        command
+            .args(args)
+            .env("TAU_CONFIG_DIR", self.config_dir())
+            .env("TAU_TIMEOUT", "10")
+            .env("TAU_LOG", "warn")
+            .env_remove("TAU_MASTER")
+            .env_remove("TAU_SESSION")
+            .env_remove("TAU_LOG_FILE")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        for (name, value) in &self.extra {
+            command.env(name, value);
+        }
+        let mut child = command.spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(stdin.as_bytes()).await.unwrap();
+        drop(input);
+        let output = tokio::time::timeout(RUN_BOUND, child.wait_with_output())
+            .await
+            .unwrap_or_else(|_| panic!("tau {args:?} finished in time"))
+            .unwrap();
+        Run {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8(output.stdout).unwrap(),
+            stderr: String::from_utf8(output.stderr).unwrap(),
+        }
+    }
+
+    /// Pairs with `fake` through `masters add`, the invite on stdin.
+    pub(crate) async fn pair(&self, fake: &FakeMaster) -> Run {
+        let run = self
+            .run(
+                &["--json", "masters", "add"],
+                &format!("{}\n", fake.invite_uri()),
+            )
+            .await;
+        assert_eq!(run.code, 0, "{run:?}");
+        run
+    }
+}

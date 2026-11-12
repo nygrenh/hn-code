@@ -1,0 +1,19 @@
+//! Unit tests of the CLI internals; the end-to-end JSON contract is in `tests/cli`.
+#![expect(
+    clippy::indexing_slicing,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; the test modules use their own imports"
+)]
+use crate::prelude::*;
+
+mod args;
+mod exit;
+mod invite;
+mod plain;
+mod registry;
+mod secrets;
+mod terminal;
+mod transcript;

@@ -1,0 +1,14 @@
+//! The `tau` binary against an in-test master over loopback: JSON shapes,
+//! exit codes and secret handling, with every wait bounded.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
+
+mod common;
+mod fake;
+mod json;
+mod script;
+mod secrets;

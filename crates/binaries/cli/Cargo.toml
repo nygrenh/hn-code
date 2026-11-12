@@ -5,3 +5,62 @@ edition.workspace = true
 publish = false
 [lints]
 workspace = true
+
+[[bin]]
+name = "tau"
+path = "src/main.rs"
+
+[dependencies]
+client-runtime = { workspace = true }
+client-state = { workspace = true }
+tui-inline = { workspace = true }
+key-store = { workspace = true }
+error-base = { workspace = true }
+observe-base = { workspace = true }
+process-base = { workspace = true }
+serde-base = { workspace = true }
+clap = { workspace = true, features = [
+  "derive",
+  "std",
+  "env",
+  "help",
+  "usage",
+  "error-context",
+] }
+# Key and resize events as an async stream; `windows` enables the Win32 console backend.
+crossterm = { workspace = true, features = [
+  "event-stream",
+  "bracketed-paste",
+  "windows",
+] }
+futures-util = { workspace = true }
+serde_json = { workspace = true }
+zeroize = { workspace = true }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+
+[target.'cfg(unix)'.dependencies]
+# Ctrl-Z: stop the process after the terminal is restored.
+signal-hook = { version = "0.3.18", default-features = false }
+
+[dev-dependencies]
+protocol = { workspace = true }
+codec-json = { workspace = true }
+codec-postcard = { workspace = true }
+event-records = { workspace = true }
+crypto = { workspace = true }
+secure-channel = { workspace = true }
+transport-server = { workspace = true }
+tokio = { workspace = true, features = [
+  "macros",
+  "process",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
+tempfile = { version = "3.27.0", default-features = false }
