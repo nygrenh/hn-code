@@ -12,9 +12,9 @@ path = "src/lib.rs"
 [dependencies]
 client-state = { workspace = true }
 error-base = { workspace = true }
-ratatui = { workspace = true }
 crossterm = { workspace = true }
 unicode-width = { workspace = true }
 
 [dev-dependencies]
+proptest = { workspace = true }
 vt100 = { workspace = true }
