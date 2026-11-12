@@ -1,0 +1,123 @@
+//! The runtime's domain commands and their results. Protocol DTOs convert into these
+//! in `tau-master-endpoint`; the acting `Actor` is never part of a command.
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module uses no prelude item"
+)]
+use crate::prelude::*;
+
+use std::{fmt, path::PathBuf};
+
+use catalog::{
+    BaseUrl, Device, Invite, InviteCode, InviteLabel, InviteRejection, InviteTtl, ModelName,
+    NewDevice, ProfileName, ProfileParams, ProjectName, ProviderKind,
+};
+use id_base::{InviteId, MasterId, ProfileId, ProjectId};
+use key_store::WriteOnlySecret;
+use work_queue::{Mode, Title};
+
+/// A command's result and whether it replayed an earlier run with the same key.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommandOutcome<T> {
+    /// The result.
+    pub value: T,
+    /// The idempotency key was seen before with the same command.
+    pub replayed: bool,
+}
+
+/// `CreateSession`: a catalog row and a session database, without a worktree.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreateSession {
+    /// The owning project.
+    pub project_id: ProjectId,
+    /// An initial title.
+    pub title: Option<Title>,
+    /// The initial mode.
+    pub mode: Mode,
+    /// The default profile; `None` takes the master default.
+    pub default_profile: Option<ProfileId>,
+}
+
+/// `RegisterProject`: a local git repository.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RegisterProject {
+    /// An absolute path to the repository; it is canonicalized.
+    pub repo_path: PathBuf,
+    /// A display name; `None` takes the directory name.
+    pub name: Option<ProjectName>,
+}
+
+/// `AddProfile`. `Debug` redacts the secret.
+pub struct AddProfile {
+    /// Unique name.
+    pub name: ProfileName,
+    /// Provider factory name.
+    pub provider_kind: ProviderKind,
+    /// Model name.
+    pub model: ModelName,
+    /// Endpoint override.
+    pub base_url: Option<BaseUrl>,
+    /// Optional parameters.
+    pub params: ProfileParams,
+    /// The provider key, stored in the key store and never returned.
+    pub secret: Option<WriteOnlySecret>,
+}
+
+impl fmt::Debug for AddProfile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AddProfile")
+            .field("name", &self.name)
+            .field("provider_kind", &self.provider_kind)
+            .field("model", &self.model)
+            .field("base_url", &self.base_url)
+            .field("params", &self.params)
+            .field("has_secret", &self.secret.is_some())
+            .finish()
+    }
+}
+
+/// `CreateInvite`, from a paired device or the local `tau-master invite`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreateInvite {
+    /// A free-form label.
+    pub label: InviteLabel,
+    /// The lifetime, at most 15 minutes.
+    pub ttl: InviteTtl,
+}
+
+/// A created invite: what a QR code or `tau://pair` link carries.
+///
+/// `code` is present only on the first run: the plaintext code is never stored, so a
+/// replay cannot return it. `Debug` redacts it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InviteCreated {
+    /// The stored invite, with its salted hash only.
+    pub invite: Invite,
+    /// The one-time code.
+    pub code: Option<InviteCode>,
+    /// The master the invite pairs with.
+    pub master_id: MasterId,
+    /// The master's Noise static public key.
+    pub master_static_pub: [u8; 32],
+}
+
+/// A `Pair` attempt on an unpaired connection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PairRequest {
+    /// The invite named by the link.
+    pub invite_id: InviteId,
+    /// The presented code.
+    pub code: InviteCode,
+    /// The device to record; its key is the connection's static key.
+    pub device: NewDevice,
+}
+
+/// The result of a `Pair` attempt. The wire reports every rejection uniformly.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PairOutcome {
+    /// The device is recorded and the invite used.
+    Paired(Device),
+    /// The attempt was refused; a wrong code burned an attempt.
+    Rejected(InviteRejection),
+}

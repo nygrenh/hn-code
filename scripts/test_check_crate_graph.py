@@ -31,7 +31,24 @@ SESSION = package("tau-session", "crates/domain/session", "tau-id-base")
 MASTER = package("tau-master", "crates/binaries/master", "tau-session")
 
 
+def dev(name: str) -> dict[str, Any]:
+    return {"name": name, "kind": "dev"}
+
+
 class CrateGraphTests(unittest.TestCase):
+    def test_dev_dependency_on_adapter_is_allowed(self) -> None:
+        store = package("tau-session-sqlite", "crates/storage/session-sqlite")
+        adapter = package("tau-blobs-fs", "crates/blobs/blobs-fs")
+        app = package("tau-session-runtime", "crates/application/session-runtime")
+        app["dependencies"] = [dev("tau-session-sqlite"), dev("tau-blobs-fs")]
+        self.assertEqual(check(store, adapter, app), [])
+
+    def test_normal_dependency_next_to_dev_dependency_is_still_checked(self) -> None:
+        store = package("tau-session-sqlite", "crates/storage/session-sqlite")
+        app = package("tau-session-runtime", "crates/application/session-runtime")
+        app["dependencies"] = [dev("tau-session-sqlite"), {"name": "tau-session-sqlite", "kind": None}]
+        self.assertEqual(len(check(store, app)), 1)
+
     def test_conforming_graph_has_no_violations(self) -> None:
         protocol = package("tau-protocol", "crates/protocol/protocol", "tau-id-base", "serde")
         self.assertEqual(check(BASE, SESSION, MASTER, protocol), [])

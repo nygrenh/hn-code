@@ -10,9 +10,37 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-session-runtime = { workspace = true }
+agent = { workspace = true }
+base = { workspace = true }
+blobs = { workspace = true }
 catalog = { workspace = true }
-session = { workspace = true }
-key-store = { workspace = true }
-runtime-base = { workspace = true }
+# The master identity keypair handed to the endpoint.
+crypto = { workspace = true }
 error-base = { workspace = true }
+# Invite codes and salts.
+getrandom = { workspace = true }
+id-base = { workspace = true }
+integrity-base = { workspace = true }
+key-store = { workspace = true }
+observe-base = { workspace = true }
+runtime-base = { workspace = true }
+session = { workspace = true }
+session-runtime = { workspace = true }
+time-base = { workspace = true }
+# Supervisor and catalog inboxes, semaphores, deadlines and the select loops.
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+work-queue = { workspace = true }
+
+[dev-dependencies]
+blobs-fs = { workspace = true }
+futures-util = { workspace = true }
+master-sqlite = { workspace = true }
+session-sqlite = { workspace = true }
+tempfile = { version = "3.27.0", default-features = false }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }

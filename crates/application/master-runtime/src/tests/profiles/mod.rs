@@ -1,0 +1,152 @@
+//! Profiles: in-use refusal, secret handling, and secrets kept out of Debug and logs.
+use crate::prelude::*;
+
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
+
+use catalog::{PageLimit, Precondition};
+use key_store::{KeyAlias, KeyStore};
+use tracing_subscriber::{fmt::MakeWriter, util::SubscriberInitExt};
+
+use super::fixtures::{
+    Env, add_profile, create, device, enqueue, key, profile_command, register, shutdown,
+    text_round, wait_for,
+};
+
+const SECRET: &str = "sk-test-0123456789-very-secret";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn profile_in_use_by_a_session_default_cannot_be_removed() {
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    let project = register(&runtime, &env).await;
+    let profile = add_profile(&runtime, "used", Some(SECRET)).await;
+    let profile_id = profile.parts().profile_id;
+    create(&runtime, &project, Some(profile_id)).await;
+    let error = runtime
+        .remove_profile(profile_id, device(), key())
+        .await
+        .expect_err("in use");
+    assert!(matches!(
+        error.kind(),
+        ErrorKind::Catalog {
+            kind: catalog::ErrorKind::PreconditionFailed {
+                reason: Precondition::ProfileInUse { count: 1 }
+            }
+        }
+    ));
+    let alias = KeyAlias::provider(profile_id.as_bytes());
+    env.keys().get_provider_key(&alias).expect("secret kept");
+    shutdown(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_an_unused_profile_deletes_its_secret() {
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    let profile = add_profile(&runtime, "unused", Some(SECRET)).await;
+    let profile_id = profile.parts().profile_id;
+    runtime
+        .remove_profile(profile_id, device(), key())
+        .await
+        .expect("removed");
+    let alias = KeyAlias::provider(profile_id.as_bytes());
+    let missing = env
+        .keys()
+        .get_provider_key(&alias)
+        .expect_err("secret gone");
+    assert_eq!(missing.kind(), key_store::ErrorKind::NotFound);
+    let limit = PageLimit::try_from(8_u16).expect("limit");
+    assert!(runtime.list_profiles(limit).await.expect("list").is_empty());
+    shutdown(runtime).await;
+}
+
+/// Collects formatted log lines.
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Captured {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+// Current-thread runtime: every task logs on this thread, under the default subscriber.
+#[tokio::test]
+async fn secrets_are_absent_from_debug_and_tracing_output() {
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing_subscriber::filter::LevelFilter::TRACE)
+        .with_writer(captured.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = subscriber.set_default();
+    let env = Env::new(vec![text_round("ok")]);
+    let runtime = env.start().await;
+    let project = register(&runtime, &env).await;
+    let command = profile_command("secret", Some(SECRET));
+    let command_debug = format!("{command:?}");
+    let profile = runtime
+        .add_profile(command, device(), key())
+        .await
+        .expect("add")
+        .value;
+    let session = create(&runtime, &project, Some(profile.parts().profile_id)).await;
+    let session_id = session.parts().session_id;
+    enqueue(&runtime, session_id, "hello").await;
+    wait_for("turn finished", || async {
+        let entry = runtime.get_session(session_id).await.ok()?;
+        (entry.parts().summary.status == catalog::SessionStatus::Idle
+            && entry.parts().summary.indexed_through.get() > 1)
+            .then_some(())
+    })
+    .await;
+    assert_eq!(
+        env.factory.secret_lengths.lock().expect("lock").as_slice(),
+        &[SECRET.len()],
+        "the provider got the secret"
+    );
+    let limit = PageLimit::try_from(8_u16).expect("limit");
+    let listing = runtime.list_profiles(limit).await.expect("list");
+    let alias = KeyAlias::provider(profile.parts().profile_id.as_bytes());
+    let stored = env.keys().get_provider_key(&alias).expect("stored");
+    let debug = [
+        command_debug,
+        format!("{profile:?}"),
+        format!("{listing:?}"),
+        format!("{runtime:?}"),
+        format!("{session:?}"),
+        format!("{stored:?}"),
+    ];
+    shutdown(runtime).await;
+    for text in debug {
+        assert!(
+            !text.contains(SECRET),
+            "debug output leaks the secret: {text}"
+        );
+    }
+    let logs = String::from_utf8(captured.0.lock().expect("lock").clone()).expect("utf-8");
+    assert!(
+        logs.contains("master runtime started"),
+        "logs were captured"
+    );
+    assert!(!logs.contains(SECRET), "logs leak the secret");
+}

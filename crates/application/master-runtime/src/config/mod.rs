@@ -1,0 +1,120 @@
+//! Runtime bounds and deadlines (S3-1 §2.2, §5.2, §5.3).
+use crate::prelude::*;
+
+use std::time::Duration;
+
+use catalog::{KeyStoreBackend, MasterDisplayName};
+use session_runtime::ActorConfig;
+
+/// The unvalidated values of a [`RuntimeConfig`]; [`Default`] holds the S3-1 defaults.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuntimeConfigParts {
+    /// Open session actors; idle ones are closed to make room.
+    pub max_open_sessions: usize,
+    /// Holders of a `session-active` permit.
+    pub max_executing_sessions: usize,
+    /// Concurrent provider calls per profile, the `model(profile)` permits.
+    pub model_calls_per_profile: usize,
+    /// Master process slots.
+    pub process_slots: usize,
+    /// An idle actor without subscribers is closed after this long.
+    pub actor_idle_close: Duration,
+    /// How often idle actors are looked for.
+    pub idle_sweep: Duration,
+    /// Waits before the first, second and third restart of a failed actor.
+    pub restart_backoff: [Duration; 3],
+    /// Failures counted for the restart limit are those within this window.
+    pub restart_window: Duration,
+    /// From a shutdown signal to the abort of actors still running.
+    pub actor_shutdown_deadline: Duration,
+    /// One catalog or session store call made by the runtime.
+    pub store_op_deadline: Duration,
+    /// Session actor configuration.
+    pub actor: ActorConfig,
+    /// Providers kept built, one per profile.
+    pub provider_cache: usize,
+    /// Largest blob a session writes.
+    pub blob_max_bytes: u64,
+    /// Display name written at first start.
+    pub display_name: MasterDisplayName,
+    /// Which key-store backend the binary composed, recorded at first start.
+    pub key_store_backend: KeyStoreBackend,
+}
+
+impl RuntimeConfigParts {
+    /// The S3-1 defaults with this display name and key-store backend.
+    pub fn new(display_name: MasterDisplayName, key_store_backend: KeyStoreBackend) -> Self {
+        Self {
+            max_open_sessions: 256,
+            max_executing_sessions: 16,
+            model_calls_per_profile: 4,
+            process_slots: 8,
+            actor_idle_close: Duration::from_secs(300),
+            idle_sweep: Duration::from_secs(30),
+            restart_backoff: [
+                Duration::from_secs(1),
+                Duration::from_secs(5),
+                Duration::from_secs(30),
+            ],
+            restart_window: Duration::from_secs(600),
+            actor_shutdown_deadline: Duration::from_secs(15),
+            store_op_deadline: Duration::from_secs(10),
+            actor: ActorConfig::default(),
+            provider_cache: 32,
+            blob_max_bytes: 64 * 1024 * 1024,
+            display_name,
+            key_store_backend,
+        }
+    }
+}
+
+/// Validated runtime configuration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuntimeConfig(RuntimeConfigParts);
+
+impl RuntimeConfig {
+    /// Validates the parts.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Invalid`] naming the field for a zero bound or deadline. No side effects.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub fn try_new(parts: RuntimeConfigParts) -> Result<Self, Error> {
+        let bounds = [
+            ("max_open_sessions", parts.max_open_sessions),
+            ("max_executing_sessions", parts.max_executing_sessions),
+            ("model_calls_per_profile", parts.model_calls_per_profile),
+            ("process_slots", parts.process_slots),
+            ("provider_cache", parts.provider_cache),
+        ];
+        if let Some((field, _)) = bounds.iter().find(|(_, value)| *value == 0) {
+            return Err(invalid(field));
+        }
+        let deadlines = [
+            ("actor_idle_close", parts.actor_idle_close),
+            ("idle_sweep", parts.idle_sweep),
+            ("restart_window", parts.restart_window),
+            ("actor_shutdown_deadline", parts.actor_shutdown_deadline),
+            ("store_op_deadline", parts.store_op_deadline),
+        ];
+        if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
+            return Err(invalid(field));
+        }
+        if parts.blob_max_bytes == 0 {
+            return Err(invalid("blob_max_bytes"));
+        }
+        Ok(Self(parts))
+    }
+
+    /// Returns the validated values.
+    pub const fn parts(&self) -> &RuntimeConfigParts {
+        &self.0
+    }
+}
+
+fn invalid(field: &'static str) -> Error {
+    master_runtime_err!(Invalid { field }, "runtime config value is invalid")
+}

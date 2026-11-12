@@ -1,0 +1,260 @@
+//! The profile service (S3-1 §2.11): metadata in the catalog, secrets in the key store.
+//! Secrets are never logged, digested, returned or stored in idempotency outcomes.
+use crate::prelude::*;
+
+use std::sync::Arc;
+
+use catalog::{
+    Actor, CredentialRef, IdempotencyClaim, IdempotencyOutcome, IdempotentWrite, ModelProfile,
+    PageLimit, ProfileListing, ProfileParams, ReasoningEffort, RemoveProfile, SecretState,
+    SetProfileCredential,
+};
+use id_base::{IdempotencyKey, ProfileId};
+use key_store::{KeyAlias, WriteOnlySecret};
+use observe_base::tracing::warn;
+
+use crate::{
+    AddProfile, CommandOutcome,
+    digest::{CommandIdentity, reference},
+    ids,
+    shared::Shared,
+    startup::now,
+};
+
+/// Adds a profile; its secret is written to the key store before the metadata.
+pub(crate) async fn add_profile(
+    shared: &Shared,
+    command: AddProfile,
+    by: Actor,
+    key: IdempotencyKey,
+) -> Result<CommandOutcome<ModelProfile>, Error> {
+    let identity = CommandIdentity::new("add_profile")?
+        .field(command.name.as_str().as_bytes())
+        .field(command.provider_kind.as_str().as_bytes())
+        .field(command.model.as_str().as_bytes())
+        .optional(command.base_url.as_ref().map(|url| url.as_str().as_bytes()))
+        .field(&params_bytes(&command.params))
+        .field(&[u8::from(command.secret.is_some())]);
+    let reference = reference(by, shared.master_id, key);
+    if let Some(profile) = replay(shared, identity.peek(), reference).await? {
+        return Ok(profile);
+    }
+    let profile_id = ids::mint(ProfileId::random)?;
+    let secret = match command.secret {
+        Some(secret) => {
+            store_secret(shared, profile_id, secret).await?;
+            SecretState::Set(CredentialRef::for_profile(profile_id))
+        }
+        None => SecretState::None,
+    };
+    let at = now()?;
+    let add = catalog::AddProfile {
+        profile_id,
+        name: command.name,
+        provider_kind: command.provider_kind,
+        model: command.model,
+        base_url: command.base_url,
+        params: command.params,
+        secret: secret.clone(),
+        by,
+        at,
+    };
+    let write = write(identity.claim(reference, at), profile_id)?;
+    match shared
+        .call(shared.store().add_profile(add, write), "profile not added")
+        .await
+    {
+        Ok(profile) => Ok(CommandOutcome {
+            value: profile,
+            replayed: false,
+        }),
+        Err(error) => {
+            if secret != SecretState::None {
+                delete_secret(shared, profile_id).await;
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Replaces a profile's secret.
+pub(crate) async fn set_profile_secret(
+    shared: &Shared,
+    profile_id: ProfileId,
+    secret: WriteOnlySecret,
+    by: Actor,
+    key: IdempotencyKey,
+) -> Result<CommandOutcome<ModelProfile>, Error> {
+    let identity = CommandIdentity::new("set_profile_secret")?.field(profile_id.as_bytes());
+    let reference = reference(by, shared.master_id, key);
+    if let Some(profile) = replay(shared, identity.peek(), reference).await? {
+        return Ok(profile);
+    }
+    store_secret(shared, profile_id, secret).await?;
+    let at = now()?;
+    let command = SetProfileCredential {
+        profile_id,
+        credential: CredentialRef::for_profile(profile_id),
+        by,
+        at,
+    };
+    let write = write(identity.claim(reference, at), profile_id)?;
+    let profile = shared
+        .call(
+            shared.store().set_profile_credential(command, write),
+            "profile secret not recorded",
+        )
+        .await?;
+    Ok(CommandOutcome {
+        value: profile,
+        replayed: false,
+    })
+}
+
+/// Removes a profile nothing references, then its secret.
+pub(crate) async fn remove_profile(
+    shared: &Shared,
+    profile_id: ProfileId,
+    by: Actor,
+    key: IdempotencyKey,
+) -> Result<CommandOutcome<()>, Error> {
+    let identity = CommandIdentity::new("remove_profile")?.field(profile_id.as_bytes());
+    let reference = reference(by, shared.master_id, key);
+    if let Some(record) = shared
+        .call(
+            shared.store().idempotency_lookup(reference),
+            "idempotency read failed",
+        )
+        .await?
+    {
+        let (kind, digest) = identity.peek();
+        record
+            .replay(&kind, &digest)
+            .map_err(|source| Error::catalog(source, "profile removal replay refused"))?;
+        return Ok(CommandOutcome {
+            value: (),
+            replayed: true,
+        });
+    }
+    let at = now()?;
+    let command = RemoveProfile { profile_id, by, at };
+    let write = write(identity.claim(reference, at), profile_id)?;
+    shared
+        .call(
+            shared.store().remove_profile(command, write),
+            "profile not removed",
+        )
+        .await?;
+    delete_secret(shared, profile_id).await;
+    Ok(CommandOutcome {
+        value: (),
+        replayed: false,
+    })
+}
+
+/// Lists profiles with their usage; no secret is read.
+pub(crate) async fn list_profiles(
+    shared: &Shared,
+    limit: PageLimit,
+) -> Result<Vec<ProfileListing>, Error> {
+    shared
+        .call(shared.store().list_profiles(limit), "profiles not listed")
+        .await
+}
+
+async fn replay(
+    shared: &Shared,
+    identity: (catalog::CommandKind, catalog::CommandDigest),
+    reference: catalog::IdempotencyRef,
+) -> Result<Option<CommandOutcome<ModelProfile>>, Error> {
+    let Some(record) = shared
+        .call(
+            shared.store().idempotency_lookup(reference),
+            "idempotency read failed",
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let outcome = record
+        .replay(&identity.0, &identity.1)
+        .map_err(|source| Error::catalog(source, "profile replay refused"))?;
+    let profile_id = ProfileId::try_from(outcome.as_bytes())
+        .map_err(|source| master_runtime_err!(Internal, "stored outcome is invalid", source))?;
+    let profile = shared
+        .call(
+            shared.store().get_profile(profile_id),
+            "profile read failed",
+        )
+        .await?;
+    Ok(Some(CommandOutcome {
+        value: profile,
+        replayed: true,
+    }))
+}
+
+/// A fixed encoding of the optional parameters for the command digest.
+fn params_bytes(params: &ProfileParams) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(16);
+    for value in [
+        params.max_output_tokens.map(|tokens| tokens.get()),
+        params.context_window_tokens.map(|tokens| tokens.get()),
+        params.temperature_milli.map(|milli| u32::from(milli.get())),
+        params.reasoning_effort.map(|effort| match effort {
+            ReasoningEffort::Low => 0,
+            ReasoningEffort::Medium => 1,
+            ReasoningEffort::High => 2,
+        }),
+    ] {
+        match value {
+            None => bytes.push(0),
+            Some(value) => {
+                bytes.push(1);
+                bytes.extend_from_slice(&value.to_be_bytes());
+            }
+        }
+    }
+    bytes
+}
+
+async fn store_secret(
+    shared: &Shared,
+    profile_id: ProfileId,
+    secret: WriteOnlySecret,
+) -> Result<(), Error> {
+    let keys = Arc::clone(&shared.ports.keys);
+    let alias = KeyAlias::provider(profile_id.as_bytes());
+    shared
+        .blocking("store-provider-secret", move || {
+            keys.put_provider_key(&alias, secret)
+                .map_err(|source| Error::key_store(source, "provider secret not stored"))
+        })
+        .await
+}
+
+/// Deletes a profile's secret; a failure leaves an orphan that startup removes.
+async fn delete_secret(shared: &Shared, profile_id: ProfileId) {
+    let keys = Arc::clone(&shared.ports.keys);
+    let alias = KeyAlias::provider(profile_id.as_bytes());
+    let deleted = shared
+        .blocking("delete-provider-secret", move || {
+            match keys.delete(&alias) {
+                Err(error) if error.kind() != key_store::ErrorKind::NotFound => {
+                    Err(Error::key_store(error, "provider secret not deleted"))
+                }
+                _ => Ok(()),
+            }
+        })
+        .await;
+    if let Err(error) = deleted {
+        warn!(profile = %profile_id, error = %error, "provider secret left for startup reconcile");
+    }
+}
+
+fn write(claim: IdempotencyClaim, profile_id: ProfileId) -> Result<IdempotentWrite, Error> {
+    Ok(IdempotentWrite {
+        claim,
+        outcome: IdempotencyOutcome::try_from(profile_id.as_bytes().to_vec())
+            .map_err(|source| Error::catalog(source, "invalid outcome"))?,
+    })
+}
