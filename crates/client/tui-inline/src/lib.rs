@@ -1,15 +1,34 @@
-//! Inline terminal renderer for client views.
+//! Inline terminal renderer: native scrollback holds finished history, and only
+//! a short live region at the bottom is redrawn.
+//!
+//! [`Committer`] decides which transcript rows are final and prints each exactly
+//! once above the live region; [`LiveRegion`] lays out the streaming tail, the
+//! status line and the [`Composer`]. [`InlineTerminal`] paints both through a
+//! [`TerminalBackend`], so tests can drive a terminal emulator instead of a TTY.
+//! The renderer never uses the alternate screen and only appends to scrollback,
+//! except for an explicit clear-and-replay (session or branch switch, reflow).
 #![forbid(unsafe_code)]
 
-error_base::define_error!(
-    Error,
-    ErrorKind,
-    tui_inline_err {
-        Invalid { field: &'static str }
-    }
-);
+error_base::define_error!(Error, ErrorKind, tui_inline_err { Io, Mode });
 
+pub use backend::{StdoutBackend, TermSize, TerminalBackend};
+pub use committer::{Advance, Committer};
+pub use composer::{Composer, ComposerAction, ComposerKey};
+pub use guard::{CrosstermModes, TerminalGuard, TerminalModes, restore_terminal};
+pub use live::{LiveFrame, LiveRegion};
+pub use terminal::{InlineOptions, InlineTerminal, ResizePolicy};
+pub use text::{Row, RowStyle, WrapWidth, sanitize, wrap};
+
+mod backend;
+mod committer;
+mod composer;
 mod error;
+mod guard;
+mod live;
+mod screen;
+mod spill;
+mod terminal;
+mod text;
 
 pub mod prelude;
 pub mod re_exports;

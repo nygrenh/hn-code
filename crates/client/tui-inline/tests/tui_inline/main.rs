@@ -1,0 +1,14 @@
+//! Public-API tests of the inline renderer against a vt100 emulator.
+#![expect(
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
+
+mod common;
+mod composer;
+mod contracts;
+mod guard;
+mod properties;
+mod scenarios;
+mod vt;
