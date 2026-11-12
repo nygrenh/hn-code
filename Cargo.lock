@@ -2777,12 +2777,29 @@ dependencies = [
 name = "tau-master-runtime"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
+ "getrandom 0.3.4",
+ "tau-agent",
+ "tau-base",
+ "tau-blobs",
+ "tau-blobs-fs",
  "tau-catalog",
+ "tau-crypto",
  "tau-error-base",
+ "tau-id-base",
+ "tau-integrity-base",
  "tau-key-store",
+ "tau-master-sqlite",
+ "tau-observe-base",
  "tau-runtime-base",
  "tau-session",
  "tau-session-runtime",
+ "tau-session-sqlite",
+ "tau-time-base",
+ "tau-work-queue",
+ "tempfile",
+ "tokio",
+ "tracing-subscriber",
 ]
 
 [[package]]

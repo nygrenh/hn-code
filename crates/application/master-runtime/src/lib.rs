@@ -1,15 +1,78 @@
-//! Master runtime: session supervisor, catalog actor, pairing and profiles.
+//! The master runtime (S3-1 §2.1-§2.2, §2.11-§2.14, §5): startup reconcile, the session
+//! supervisor, the catalog writer, projects, profiles, pairing and master resources.
+//!
+//! [`DataDir::open`] validates and locks the data directory. The binary then opens its
+//! adapters at the paths it names and passes them as [`MasterPorts`] to
+//! [`MasterRuntime::start`], which checks the identity, reconciles the catalog against
+//! `sessions/*` and starts the catalog actor and the supervisor. Every command of
+//! [`MasterRuntime`] takes domain types and an [`Actor`](catalog::Actor) set by the caller
+//! from the connection, never from a request body. [`MasterRuntime::shutdown`] drains every
+//! actor and joins every task.
+//!
+//! Error kinds: `Invalid` (a rejected value), `InsecurePermissions`, `DataDirLocked`,
+//! `IdentityMismatch`, `NotRepository`, `SessionUnavailable`, `Busy`, `ShuttingDown`,
+//! `Timeout` (`store_op_deadline`), `Io`, `Entropy`, `Catalog` (a catalog rule or store
+//! kind), `Session` (a session actor kind), `SessionStore`, `KeyStore`, `Provider`
+//! (a provider factory failure) and `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
     Error,
     ErrorKind,
     master_runtime_err {
-        Invalid { field: &'static str }
+        Invalid { field: &'static str },
+        InsecurePermissions,
+        DataDirLocked,
+        IdentityMismatch,
+        NotRepository,
+        SessionUnavailable,
+        Busy,
+        ShuttingDown,
+        Timeout,
+        Io,
+        Entropy,
+        Catalog { kind: catalog::ErrorKind },
+        Session { kind: session_runtime::ErrorKind },
+        SessionStore { kind: session::ErrorKind },
+        KeyStore { kind: key_store::ErrorKind },
+        Provider,
+        Internal
     }
 );
 
+pub use commands::{
+    AddProfile, CommandOutcome, CreateInvite, CreateSession, InviteCreated, PairOutcome,
+    PairRequest, RegisterProject,
+};
+pub use config::{RuntimeConfig, RuntimeConfigParts};
+pub use data_dir::DataDir;
+pub use feeds::FeedWatch;
+pub use ports::{MasterPorts, ModelProviderFactory, SessionBlobsFactory, StoreBlobsFactory};
+pub use runtime::{MasterRuntime, SessionSubscription};
+
+mod catalog_actor;
+mod commands;
+mod config;
+mod convert;
+mod create;
+mod data_dir;
+mod digest;
 mod error;
+mod feeds;
+mod ids;
+mod models;
+mod pairing;
+mod ports;
+mod profiles;
+mod projects;
+mod resources;
+mod runtime;
+mod shared;
+mod startup;
+mod supervisor;
 
 pub mod prelude;
 pub mod re_exports;
+
+#[cfg(test)]
+mod tests;

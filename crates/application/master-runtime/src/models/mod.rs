@@ -1,0 +1,209 @@
+//! The [`ModelResolver`] port: profile lookup, secret fetch and a bounded provider cache.
+use crate::prelude::*;
+
+use std::{
+    collections::{HashMap, VecDeque},
+    fmt,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use agent::ModelProvider;
+use base::BoxFuture;
+use catalog::{ModelProfile, Revision, SecretState};
+use id_base::ProfileId;
+use key_store::{KeyAlias, ProviderSecret};
+use session::{ModelChoice, re_exports::BoundedText};
+use session_runtime::{ModelResolver, ResolvedModel, re_exports::ContextBudget};
+
+use crate::shared::Shared;
+
+/// Bytes of context per token of the profile's window: a coarse estimate.
+const BYTES_PER_TOKEN: u64 = 3;
+/// Context budget of a profile without a window.
+const DEFAULT_CONTEXT_BYTES: u64 = 512 * 1024;
+
+/// Resolves profiles to providers for session actors.
+pub(crate) struct Resolver {
+    shared: Arc<Shared>,
+    cache: Mutex<Cache>,
+}
+
+#[derive(Default)]
+struct Cache {
+    built: HashMap<ProfileId, (Revision, Arc<dyn ModelProvider>)>,
+    order: VecDeque<ProfileId>,
+}
+
+impl fmt::Debug for Resolver {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Resolver")
+            .field("cached", &self.lock().built.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Resolver {
+    pub(crate) fn new(shared: Arc<Shared>) -> Self {
+        Self {
+            shared,
+            cache: Mutex::new(Cache::default()),
+        }
+    }
+
+    /// Drops the cached provider of `profile` after a change to it.
+    pub(crate) fn invalidate(&self, profile: ProfileId) {
+        let mut cache = self.lock();
+        cache.built.remove(&profile);
+        cache.order.retain(|cached| *cached != profile);
+    }
+
+    async fn resolve_profile(
+        &self,
+        profile: Option<ProfileId>,
+    ) -> Result<Option<ResolvedModel>, Error> {
+        let shared = &self.shared;
+        let profile_id = match profile {
+            Some(profile_id) => profile_id,
+            None => match shared
+                .call(shared.store().load_master(), "master read failed")
+                .await?
+            {
+                Some(master) => match master.parts().default_profile {
+                    Some(profile_id) => profile_id,
+                    None => return Ok(None),
+                },
+                None => return Ok(None),
+            },
+        };
+        let profile = match shared
+            .call(
+                shared.store().get_profile(profile_id),
+                "profile read failed",
+            )
+            .await
+        {
+            Ok(profile) => profile,
+            Err(error) if is_not_found(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let Some(provider) = self.provider(&profile).await? else {
+            return Ok(None);
+        };
+        let parts = profile.parts();
+        let choice = ModelChoice {
+            profile_id,
+            provider_kind: BoundedText::new(parts.provider_kind.as_str()).map_err(|source| {
+                master_runtime_err!(
+                    Invalid {
+                        field: "provider_kind"
+                    },
+                    "provider kind too long",
+                    source
+                )
+            })?,
+            model: BoundedText::new(parts.model.as_str()).map_err(|source| {
+                master_runtime_err!(Invalid { field: "model" }, "model name too long", source)
+            })?,
+        };
+        let budget = match parts.params.context_window_tokens {
+            Some(tokens) => {
+                let tokens = u64::from(tokens.get());
+                ContextBudget::new(tokens.saturating_mul(BYTES_PER_TOKEN))
+                    .with_max_input_tokens(tokens)
+            }
+            None => ContextBudget::new(DEFAULT_CONTEXT_BYTES),
+        };
+        Ok(Some(ResolvedModel {
+            choice,
+            provider,
+            budget,
+            system: None,
+        }))
+    }
+
+    async fn provider(
+        &self,
+        profile: &ModelProfile,
+    ) -> Result<Option<Arc<dyn ModelProvider>>, Error> {
+        let parts = profile.parts();
+        if let Some((revision, provider)) = self.lock().built.get(&parts.profile_id)
+            && *revision == parts.revision
+        {
+            return Ok(Some(Arc::clone(provider)));
+        }
+        let secret = match &parts.secret {
+            SecretState::None => None,
+            SecretState::Set(credential) => self.secret(credential.as_str()).await?,
+        };
+        let built = self
+            .shared
+            .ports
+            .providers
+            .build(profile, secret.as_ref())?;
+        drop(secret);
+        if let Some(provider) = &built {
+            self.remember(parts.profile_id, parts.revision, Arc::clone(provider));
+        }
+        Ok(built)
+    }
+
+    /// Reads a provider secret on the blocking pool; a missing one is `None`.
+    async fn secret(&self, credential: &str) -> Result<Option<ProviderSecret>, Error> {
+        let alias = KeyAlias::parse(credential)
+            .map_err(|source| Error::key_store(source, "stored credential reference is invalid"))?;
+        let keys = Arc::clone(&self.shared.ports.keys);
+        self.shared
+            .blocking("read-provider-secret", move || {
+                match keys.get_provider_key(&alias) {
+                    Ok(secret) => Ok(Some(secret)),
+                    Err(error) if error.kind() == key_store::ErrorKind::NotFound => Ok(None),
+                    Err(error) => Err(Error::key_store(error, "provider secret not read")),
+                }
+            })
+            .await
+    }
+
+    fn remember(&self, profile: ProfileId, revision: Revision, provider: Arc<dyn ModelProvider>) {
+        let bound = self.shared.config.parts().provider_cache;
+        let mut cache = self.lock();
+        cache.order.retain(|cached| *cached != profile);
+        while cache.order.len() >= bound {
+            if let Some(evicted) = cache.order.pop_front() {
+                cache.built.remove(&evicted);
+            }
+        }
+        cache.order.push_back(profile);
+        cache.built.insert(profile, (revision, provider));
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl ModelResolver for Resolver {
+    fn resolve(
+        &self,
+        profile: Option<ProfileId>,
+    ) -> BoxFuture<'_, Result<Option<ResolvedModel>, session_runtime::Error>> {
+        Box::pin(async move {
+            self.resolve_profile(profile).await.map_err(|source| {
+                error_base::translate(
+                    source,
+                    session_runtime::ErrorKind::Port,
+                    "model resolution failed",
+                )
+            })
+        })
+    }
+}
+
+fn is_not_found(error: &Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::Catalog {
+            kind: catalog::ErrorKind::NotFound { .. }
+        }
+    )
+}

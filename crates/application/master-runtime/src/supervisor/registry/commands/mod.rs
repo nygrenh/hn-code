@@ -1,0 +1,150 @@
+//! Requests to the registry and the idle sweep.
+use crate::prelude::*;
+
+use id_base::SessionId;
+use runtime_base::TaskOwner;
+use session::SessionStatus;
+use tokio::time::Instant;
+
+use super::{Registry, Slot};
+use crate::supervisor::{Activated, ActivityLease, Command, Reply};
+
+impl Registry {
+    pub(super) async fn on_command(&mut self, command: Command, actors: &mut TaskOwner) {
+        match command {
+            Command::Activate(session_id, reply) => self.activate(session_id, reply, actors),
+            Command::Reopen(session_id, reply) => {
+                self.failures.remove(&session_id);
+                if matches!(
+                    self.slots.get(&session_id),
+                    Some(Slot::Unavailable | Slot::Backoff { .. })
+                ) {
+                    self.slots.remove(&session_id);
+                    self.marked.insert(session_id);
+                }
+                self.activate(session_id, reply, actors);
+            }
+            Command::OpenActors(reply) => {
+                let _gone = reply.send(self.open_actors());
+            }
+        }
+    }
+
+    fn activate(&mut self, session_id: SessionId, reply: Reply<Activated>, actors: &mut TaskOwner) {
+        match self.slots.get_mut(&session_id) {
+            Some(Slot::Running {
+                handle,
+                lease,
+                last_used,
+                ..
+            }) => {
+                *last_used = Instant::now();
+                let _gone = reply.send(Ok(Activated {
+                    handle: handle.clone(),
+                    lease: lease.clone(),
+                }));
+            }
+            Some(Slot::Opening { waiters, .. } | Slot::Closing { waiters, .. }) => {
+                waiters.push(reply);
+            }
+            Some(Slot::Backoff { .. } | Slot::Unavailable) => {
+                let _gone = reply.send(Err(Error::unavailable("session is unavailable")));
+            }
+            None => {
+                if self.open_actors() >= self.context.shared.config.parts().max_open_sessions
+                    && !self.evict_one()
+                {
+                    let _gone =
+                        reply.send(Err(master_runtime_err!(Busy, "too many open sessions")));
+                    return;
+                }
+                match self.spawn(session_id, actors) {
+                    Ok((generation, token)) => {
+                        self.slots.insert(
+                            session_id,
+                            Slot::Opening {
+                                generation,
+                                token,
+                                waiters: vec![reply],
+                            },
+                        );
+                    }
+                    Err(error) => {
+                        let _gone = reply.send(Err(error));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Closes idle actors past `actor_idle_close` that nobody holds a lease on.
+    pub(super) fn sweep_idle(&mut self) {
+        let idle_close = self.context.shared.config.parts().actor_idle_close;
+        let now = Instant::now();
+        let due: Vec<SessionId> = self
+            .slots
+            .iter()
+            .filter(|(_, slot)| match slot {
+                Slot::Running {
+                    handle,
+                    lease,
+                    last_used,
+                    ..
+                } => is_idle(handle, lease) && now.duration_since(*last_used) >= idle_close,
+                _ => false,
+            })
+            .map(|(session_id, _)| *session_id)
+            .collect();
+        for session_id in due {
+            self.close(session_id);
+        }
+    }
+
+    /// Closes the least recently used idle actor to make room.
+    fn evict_one(&mut self) -> bool {
+        let oldest = self
+            .slots
+            .iter()
+            .filter_map(|(session_id, slot)| match slot {
+                Slot::Running {
+                    handle,
+                    lease,
+                    last_used,
+                    ..
+                } if is_idle(handle, lease) => Some((*last_used, *session_id)),
+                _ => None,
+            })
+            .min();
+        match oldest {
+            Some((_, session_id)) => {
+                self.close(session_id);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn close(&mut self, session_id: SessionId) {
+        if let Some(Slot::Running {
+            generation, token, ..
+        }) = self.slots.remove(&session_id)
+        {
+            token.cancel();
+            self.slots.insert(
+                session_id,
+                Slot::Closing {
+                    generation,
+                    waiters: Vec::new(),
+                },
+            );
+        }
+    }
+}
+
+fn is_idle(handle: &session_runtime::SessionHandle, lease: &ActivityLease) -> bool {
+    !ActivityLease::is_shared(lease)
+        && matches!(
+            handle.status().current().status,
+            SessionStatus::Idle | SessionStatus::Error(_)
+        )
+}

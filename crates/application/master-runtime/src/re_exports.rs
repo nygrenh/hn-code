@@ -1,1 +1,23 @@
 //! Explicit boundary exports: the upstream types in this crate's public signatures.
+
+pub use agent::{ModelProvider, ToolRegistry};
+pub use base::BoxFuture;
+pub use blobs::BlobStore;
+pub use catalog::{
+    Actor, ArchivedFilter, AttentionEntry, CatalogEntity, ChangeSeq, Device, DeviceStaticPub,
+    FeedChange, FeedCursor, FeedPosition, FeedRead, InviteCode, InviteLabel, InviteRejection,
+    InviteTtl, KeyStoreBackend, MasterDisplayName, MasterStore, ModelProfile, NewDevice, Page,
+    PageLimit, ProfileListing, ProfileName, ProfileParams, Project, ProjectName, SessionFilter,
+    SessionIndexEntry, SessionPageCursor,
+};
+pub use crypto::NoiseKeyPair;
+pub use id_base::{DeviceId, IdempotencyKey, InviteId, MasterId, ProfileId, ProjectId, SessionId};
+pub use key_store::{KeyStore, ProviderSecret, WriteOnlySecret};
+pub use runtime_base::BlockingPool;
+pub use session::SessionStore;
+pub use session_runtime::{
+    ActorConfig, EnqueueRequest, Enqueued, SessionBlobs, SessionHandle, SetTitleRequest,
+    StatusView, StopAccepted, StopRequest, SubscribeRequest, SubscriptionItem, TitleAccepted,
+};
+pub use time_base::Timestamp;
+pub use work_queue::{Mode, Title};

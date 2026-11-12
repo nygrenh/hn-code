@@ -75,7 +75,10 @@ def load_crates(metadata: dict[str, Any]) -> dict[str, Crate]:
         if package["id"] not in members:
             continue
         category, is_base = classify(package["manifest_path"], root)
-        deps = frozenset(dep["name"] for dep in package["dependencies"])
+        # Tests may use concrete adapters, so dev-dependencies are exempt from every rule.
+        deps = frozenset(
+            dep["name"] for dep in package["dependencies"] if dep.get("kind") != "dev"
+        )
         crates[package["name"]] = Crate(package["name"], category, is_base, deps)
     return crates
 
