@@ -3023,16 +3023,20 @@ dependencies = [
 name = "tau-session-runtime"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "tau-agent",
+ "tau-base",
  "tau-blobs",
- "tau-catalog",
+ "tau-blobs-fs",
  "tau-error-base",
- "tau-exec",
+ "tau-event-records",
  "tau-runtime-base",
  "tau-session",
+ "tau-session-sqlite",
  "tau-turn-engine",
  "tau-work-queue",
- "tau-worktree",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

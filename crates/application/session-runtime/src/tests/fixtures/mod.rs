@@ -1,0 +1,538 @@
+//! A real SQLite session with a fake provider, fake master ports and an owned actor task.
+use crate::prelude::*;
+
+use std::{
+    collections::{BTreeMap, VecDeque},
+    num::NonZeroUsize,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use agent::{
+    BlockIndex, BlockKind as ModelBlockKind, ChatRequest, FinishReason, ModelEvent, ModelProvider,
+    ProviderCaps, ReasoningReplay, StaticToolRegistry, TokenUsage,
+    re_exports::{BoxFuture, BoxStream, CancellationToken},
+};
+use blobs_fs::{FileBlobStore, FsLimits};
+use event_records::EventBody;
+use runtime_base::{BlockingPool, BlockingPoolLimits, TaskOwner};
+use session::{
+    ModelChoice, OpenMode, Session, SessionDb, SessionEvent, SessionKey, SessionSeed, SessionStore,
+    re_exports::{
+        Actor, BoundedText, DeviceId, EventHash, IdempotencyKey, ItemId, MasterId, Mode, ProfileId,
+        ProjectId, QueueLimits, SessionId, Timestamp,
+    },
+};
+use session_sqlite::SqliteSessionStore;
+use tempfile::TempDir;
+use tokio::{
+    sync::{Semaphore, oneshot},
+    time::{Instant, sleep, timeout},
+};
+use turn_engine::{ContextBudget, TurnConfig, TurnConfigParts};
+use work_queue::{
+    Delivery, EnqueueCommand, ItemPayload, ItemState, Lane, MessageContent, ResourceRequest,
+    TurnMessage, TurnOverrides, TurnPayload, WorkItem,
+};
+
+use crate::{
+    ActorConfig, ActorConfigParts, DeltaMode, EnqueueRequest, EventCursor, MasterResources,
+    ModelResolver, ResolvedModel, ResourcePermit, SessionActor, SessionHandle, SessionPorts,
+    StoreBlobs, SubscribeRequest, Subscription, SubscriptionItem, actor::Faults, ids::OsIds,
+};
+
+/// Every wait in these tests is bounded by this.
+pub(crate) const WAIT: Duration = Duration::from_secs(10);
+/// The actor's and the engine's drain deadline in tests.
+pub(crate) const DRAIN: Duration = Duration::from_millis(300);
+
+/// One scripted step of a provider stream.
+#[derive(Clone, Debug)]
+pub(crate) enum Step {
+    Event(ModelEvent),
+    Hang,
+}
+
+pub(crate) fn start() -> Step {
+    Step::Event(ModelEvent::BlockStart {
+        index: BlockIndex::new(0),
+        kind: ModelBlockKind::Text,
+    })
+}
+
+pub(crate) fn delta(body: &str) -> Step {
+    Step::Event(ModelEvent::TextDelta {
+        index: BlockIndex::new(0),
+        text: body.to_owned(),
+    })
+}
+
+pub(crate) fn text_round(body: &str) -> Vec<Step> {
+    vec![
+        start(),
+        delta(body),
+        Step::Event(ModelEvent::Usage(TokenUsage {
+            input: 10,
+            output: 5,
+            ..TokenUsage::default()
+        })),
+        Step::Event(ModelEvent::Finish {
+            reason: FinishReason::EndTurn,
+        }),
+    ]
+}
+
+/// A text block that streams `parts` and then never ends.
+pub(crate) fn hanging_round(parts: &[&str]) -> Vec<Step> {
+    let mut steps = vec![start()];
+    steps.extend(parts.iter().map(|part| delta(part)));
+    steps.push(Step::Hang);
+    steps
+}
+
+/// Plays one script per call; the last script repeats.
+pub(crate) struct FakeProvider {
+    scripts: Mutex<VecDeque<Vec<Step>>>,
+    last: Mutex<Vec<Step>>,
+    pub(crate) calls: AtomicUsize,
+}
+
+impl FakeProvider {
+    pub(crate) fn new(scripts: Vec<Vec<Step>>) -> Self {
+        Self {
+            scripts: Mutex::new(scripts.into()),
+            last: Mutex::new(Vec::new()),
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    pub(crate) fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl ModelProvider for FakeProvider {
+    fn stream<'a>(
+        &'a self,
+        _request: ChatRequest,
+        _cancel: CancellationToken,
+    ) -> BoxStream<'a, Result<ModelEvent, agent::Error>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let steps = match self.scripts.lock().expect("lock").pop_front() {
+            Some(steps) => {
+                self.last.lock().expect("lock").clone_from(&steps);
+                steps
+            }
+            None => self.last.lock().expect("lock").clone(),
+        };
+        Box::pin(futures_util::stream::unfold(
+            steps.into_iter(),
+            |mut steps| async move {
+                match steps.next()? {
+                    Step::Event(event) => Some((Ok(event), steps)),
+                    Step::Hang => std::future::pending().await,
+                }
+            },
+        ))
+    }
+
+    fn capabilities(&self) -> ProviderCaps {
+        ProviderCaps {
+            tool_calls: true,
+            thinking: true,
+            reasoning_replay: ReasoningReplay::NotRequired,
+        }
+    }
+}
+
+/// Semaphore-backed master resources.
+pub(crate) struct FakeResources {
+    pub(crate) session_active: Arc<Semaphore>,
+    pub(crate) model: Arc<Semaphore>,
+}
+
+pub(crate) const SLOTS: usize = 4;
+
+impl FakeResources {
+    fn new() -> Self {
+        Self {
+            session_active: Arc::new(Semaphore::new(SLOTS)),
+            model: Arc::new(Semaphore::new(SLOTS)),
+        }
+    }
+
+    /// Returns `true` when every permit is back.
+    pub(crate) fn all_released(&self) -> bool {
+        self.session_active.available_permits() == SLOTS && self.model.available_permits() == SLOTS
+    }
+}
+
+impl MasterResources for FakeResources {
+    fn acquire(&self, request: ResourceRequest) -> BoxFuture<'_, Result<ResourcePermit, Error>> {
+        let semaphore = match request.resource() {
+            work_queue::Resource::Model(_) => Arc::clone(&self.model),
+            _ => Arc::clone(&self.session_active),
+        };
+        Box::pin(async move {
+            let permit = semaphore
+                .acquire_owned()
+                .await
+                .map_err(|source| session_runtime_err!(Port, "semaphore closed", source))?;
+            Ok(ResourcePermit::new(permit))
+        })
+    }
+}
+
+/// Resolves every profile to the fake provider, or to nothing.
+pub(crate) struct FakeModels {
+    provider: Arc<FakeProvider>,
+    pub(crate) no_profile: bool,
+}
+
+impl ModelResolver for FakeModels {
+    fn resolve(
+        &self,
+        profile: Option<ProfileId>,
+    ) -> BoxFuture<'_, Result<Option<ResolvedModel>, Error>> {
+        let resolved = profile.filter(|_| !self.no_profile).map(|profile_id| {
+            let provider: Arc<dyn ModelProvider> = Arc::clone(&self.provider) as _;
+            ResolvedModel {
+                choice: ModelChoice {
+                    profile_id,
+                    provider_kind: BoundedText::new("fake").expect("fits"),
+                    model: BoundedText::new("fake-model").expect("fits"),
+                },
+                provider,
+                budget: ContextBudget::new(1 << 20),
+                system: None,
+            }
+        });
+        Box::pin(async move { Ok(resolved) })
+    }
+}
+
+pub(crate) fn key() -> SessionKey {
+    SessionKey {
+        session_id: SessionId::from_bytes([2; 16]),
+        master_id: MasterId::from_bytes([1; 32]),
+    }
+}
+
+pub(crate) fn device() -> Actor {
+    Actor::Device(DeviceId::from_bytes([7; 32]))
+}
+
+pub(crate) fn idempotency_key() -> IdempotencyKey {
+    IdempotencyKey::random().expect("entropy")
+}
+
+pub(crate) fn turn_command(body: &str) -> EnqueueCommand {
+    let message = TurnMessage::new(MessageContent::inline(body).expect("inline"), Vec::new())
+        .expect("message");
+    EnqueueCommand::new(
+        Lane::Turn,
+        ItemPayload::Turn(TurnPayload::Turn(message)),
+        TurnOverrides::default(),
+        Delivery::NextTurn,
+    )
+    .expect("turn command")
+}
+
+pub(crate) fn config(change: impl FnOnce(&mut ActorConfigParts)) -> ActorConfig {
+    let turn = TurnConfig::try_new(TurnConfigParts {
+        stop_drain_deadline: DRAIN,
+        ..TurnConfigParts::default()
+    })
+    .expect("turn config");
+    let mut parts = ActorConfigParts {
+        stop_drain_deadline: DRAIN,
+        store_op_deadline: Duration::from_secs(5),
+        turn,
+        ..ActorConfigParts::default()
+    };
+    change(&mut parts);
+    ActorConfig::try_new(parts).expect("actor config")
+}
+
+/// What an actor task ended with.
+pub(crate) type Exit = oneshot::Receiver<Result<(), crate::ErrorKind>>;
+
+/// A session database in a temp dir, its ports, and the tasks of its actors.
+pub(crate) struct Harness {
+    _dir: TempDir,
+    pub(crate) path: PathBuf,
+    session_dir: PathBuf,
+    pub(crate) provider: Arc<FakeProvider>,
+    pub(crate) resources: Arc<FakeResources>,
+    pub(crate) models: Arc<FakeModels>,
+    pub(crate) owner: TaskOwner,
+    pub(crate) config: ActorConfig,
+    pool: BlockingPool,
+}
+
+impl Harness {
+    pub(crate) async fn new(scripts: Vec<Vec<Step>>, config: ActorConfig) -> Self {
+        let dir = TempDir::new().expect("temp dir");
+        let session_dir = dir.path().join("session");
+        std::fs::create_dir_all(&session_dir).expect("session dir");
+        let path = session_dir.join("session.db");
+        let seed = SessionSeed {
+            key: key(),
+            project_id: ProjectId::from_bytes([3; 16]),
+            mode: Mode::Agent,
+            default_profile_id: Some(ProfileId::from_bytes([4; 16])),
+            policy: None,
+            title: None,
+            created_by: device(),
+            created_at: Timestamp::now().expect("clock"),
+            limits: QueueLimits::default(),
+            max_tool_rounds: 64,
+        };
+        let mut ids = OsIds;
+        let (genesis, _) = Session::create(&seed, &mut ids)
+            .expect("genesis")
+            .into_parts();
+        let store = SqliteSessionStore::new();
+        let db = timeout(
+            WAIT,
+            SessionStore::create(&store, &path, seed.meta(), genesis),
+        )
+        .await
+        .expect("create in time")
+        .expect("create session");
+        drop(db);
+        let provider = Arc::new(FakeProvider::new(scripts));
+        Self {
+            _dir: dir,
+            path,
+            session_dir,
+            models: Arc::new(FakeModels {
+                provider: Arc::clone(&provider),
+                no_profile: false,
+            }),
+            provider,
+            resources: Arc::new(FakeResources::new()),
+            owner: TaskOwner::new("test-actors", NonZeroUsize::new(4).expect("nonzero")),
+            config,
+            pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
+        }
+    }
+
+    pub(crate) fn ports(&self) -> SessionPorts {
+        let blobs = FileBlobStore::new(&self.session_dir, self.pool.clone(), FsLimits::DEFAULT)
+            .expect("blob store");
+        SessionPorts {
+            store: Arc::new(SqliteSessionStore::new()),
+            resources: Arc::clone(&self.resources) as _,
+            models: Arc::clone(&self.models) as _,
+            blobs: Arc::new(StoreBlobs::new(
+                blobs,
+                self.session_dir.join("tmp"),
+                self.pool.clone(),
+                64 * 1024 * 1024,
+            )),
+            tools: Arc::new(StaticToolRegistry::empty()),
+        }
+    }
+
+    pub(crate) async fn try_open(&self) -> Result<(SessionActor, SessionHandle), Error> {
+        timeout(
+            WAIT,
+            SessionActor::open(
+                &self.path,
+                key(),
+                self.ports(),
+                self.config,
+                self.owner.token(),
+            ),
+        )
+        .await
+        .expect("open in time")
+    }
+
+    /// Opens an actor and runs it as an owned task.
+    pub(crate) async fn start(&mut self) -> (SessionHandle, Exit) {
+        self.start_with(Faults::default()).await
+    }
+
+    pub(crate) async fn start_with(&mut self, faults: Faults) -> (SessionHandle, Exit) {
+        let (actor, handle) = self.try_open().await.expect("open actor");
+        let actor = actor.with_faults(faults);
+        let (exit_tx, exit) = oneshot::channel();
+        self.owner
+            .spawn("actor", move |_token| async move {
+                let result = actor.run().await;
+                let _gone = exit_tx.send(result.as_ref().map(drop).map_err(|e| e.kind().clone()));
+                result
+            })
+            .expect("spawn actor");
+        (handle, exit)
+    }
+
+    /// Aborts and joins every actor task, as a crash would.
+    pub(crate) async fn crash(&mut self) {
+        let _report = self.owner.shutdown(std::time::Instant::now()).await;
+        self.owner = TaskOwner::new("test-actors", NonZeroUsize::new(4).expect("nonzero"));
+    }
+
+    /// A read-only view of the database.
+    pub(crate) async fn reader(&self) -> Box<dyn SessionDb> {
+        timeout(
+            WAIT,
+            SessionStore::open(&SqliteSessionStore::new(), &self.path, OpenMode::ReadOnly),
+        )
+        .await
+        .expect("open in time")
+        .expect("open reader")
+    }
+
+    pub(crate) async fn item(&self, item: ItemId) -> WorkItem {
+        self.reader()
+            .await
+            .work_item(item)
+            .await
+            .expect("read item")
+            .expect("item exists")
+    }
+
+    /// Polls the item until `done` holds.
+    pub(crate) async fn wait_item(
+        &self,
+        item: ItemId,
+        done: impl Fn(&ItemState) -> bool,
+    ) -> WorkItem {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let row = self.item(item).await;
+            if done(row.state()) {
+                return row;
+            }
+            assert!(Instant::now() < deadline, "item stayed {:?}", row.state());
+            sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+pub(crate) async fn enqueue(handle: &SessionHandle, body: &str) -> ItemId {
+    let request = EnqueueRequest {
+        command: turn_command(body),
+        by: device(),
+        key: idempotency_key(),
+    };
+    timeout(WAIT, handle.enqueue(request))
+        .await
+        .expect("enqueue in time")
+        .expect("enqueue")
+        .item
+        .id()
+}
+
+pub(crate) async fn subscribe(
+    handle: &SessionHandle,
+    after_seq: u64,
+    after_hash: Option<EventHash>,
+    deltas: DeltaMode,
+) -> Subscription {
+    let request = SubscribeRequest {
+        from: EventCursor {
+            after_seq,
+            after_hash,
+        },
+        deltas,
+    };
+    timeout(WAIT, handle.subscribe(request))
+        .await
+        .expect("subscribe in time")
+        .expect("subscribe")
+}
+
+pub(crate) async fn next(subscription: &mut Subscription) -> SubscriptionItem {
+    timeout(WAIT, subscription.next())
+        .await
+        .expect("item in time")
+        .expect("subscription read")
+        .expect("subscription open")
+}
+
+pub(crate) fn decode(item: &SubscriptionItem) -> Vec<SessionEvent> {
+    match item {
+        SubscriptionItem::Events(records) => records
+            .iter()
+            .map(|record| {
+                let body: EventBody = record.record().decode_body().expect("known kind");
+                SessionEvent::try_from(body).expect("session event")
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Reads every event committed so far.
+pub(crate) async fn events(handle: &SessionHandle) -> Vec<SessionEvent> {
+    let mut subscription = subscribe(handle, 0, None, DeltaMode::Off).await;
+    let mut events = Vec::new();
+    loop {
+        let item = next(&mut subscription).await;
+        if matches!(item, SubscriptionItem::Live { .. }) {
+            return events;
+        }
+        events.extend(decode(&item));
+    }
+}
+
+/// Polls the events until `done` holds and returns them.
+pub(crate) async fn wait_events(
+    handle: &SessionHandle,
+    done: impl Fn(&[SessionEvent]) -> bool,
+) -> Vec<SessionEvent> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let events = events(handle).await;
+        if done(&events) {
+            return events;
+        }
+        assert!(Instant::now() < deadline, "events never matched");
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+pub(crate) fn finished(events: &[SessionEvent]) -> Vec<&session::TurnFinished> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::TurnFinished(finished) => Some(&**finished),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Waits for the subscription's delta text to reach `expected`.
+pub(crate) async fn wait_delta_text(subscription: &mut Subscription, expected: &str) {
+    let mut text: BTreeMap<session::re_exports::BlockId, String> = BTreeMap::new();
+    loop {
+        match next(subscription).await {
+            SubscriptionItem::BlockDelta {
+                block_id, text: t, ..
+            } => text.entry(block_id).or_default().push_str(&t),
+            SubscriptionItem::BlockSnapshot(snapshot) => {
+                text.insert(snapshot.block_id, snapshot.text);
+            }
+            _ => {}
+        }
+        if text.values().any(|text| text == expected) {
+            return;
+        }
+    }
+}
+
+/// Waits for an actor task's exit.
+pub(crate) async fn exit_of(exit: Exit) -> Result<(), crate::ErrorKind> {
+    timeout(WAIT, exit)
+        .await
+        .expect("actor exits in time")
+        .expect("exit reported")
+}

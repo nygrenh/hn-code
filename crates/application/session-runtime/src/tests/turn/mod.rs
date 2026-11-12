@@ -1,0 +1,115 @@
+//! Streamed turns end to end, content placement, and pre-effect failures.
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module uses no prelude item"
+)]
+use crate::prelude::*;
+
+use std::sync::Arc;
+
+use session::{
+    SessionEvent, SessionStatus, TurnEnd,
+    re_exports::{Content, FailureClass},
+};
+use work_queue::{ItemState, StateKind};
+
+use crate::DeltaMode;
+
+use super::fixtures::Step;
+use super::fixtures::{
+    Harness, config, delta, enqueue, events, exit_of, finished, start, subscribe, text_round,
+    wait_delta_text, wait_events,
+};
+
+#[tokio::test(flavor = "multi_thread")]
+async fn streamed_turn_commits_its_block_and_succeeds_against_sqlite() {
+    let script = vec![
+        start(),
+        delta("hello "),
+        delta("streamed "),
+        delta("world"),
+        Step::Event(agent::ModelEvent::Finish {
+            reason: agent::FinishReason::EndTurn,
+        }),
+    ];
+    let mut harness = Harness::new(vec![script], config(|_| {})).await;
+    let (handle, exit) = harness.start().await;
+    let mut live = subscribe(&handle, 0, None, DeltaMode::On).await;
+    let item = enqueue(&handle, "say hello").await;
+    wait_delta_text(&mut live, "hello streamed world").await;
+    let row = harness.wait_item(item, |state| state.is_terminal()).await;
+    assert_eq!(row.state(), &ItemState::Succeeded);
+    let events = events(&handle).await;
+    let kinds: Vec<_> = events.iter().map(SessionEvent::kind).collect();
+    let completed = events.iter().find_map(|event| match event {
+        SessionEvent::BlockCompleted(block) => Some(block.content.clone()),
+        _ => None,
+    });
+    assert!(
+        matches!(completed, Some(Content::Inline(text)) if text.as_str() == "hello streamed world")
+    );
+    assert!(matches!(finished(&events)[..], [finished] if finished.end == TurnEnd::Completed));
+    assert!(
+        kinds.len() >= 8,
+        "claim, round, block and completion events"
+    );
+    assert_eq!(handle.status().current().status, SessionStatus::Idle);
+    assert!(harness.resources.all_released());
+    timeout_shutdown(&handle).await;
+    assert_eq!(exit_of(exit).await, Ok(()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reply_longer_than_the_inline_limit_is_stored_as_a_blob() {
+    let body = "x".repeat(30 * 1024);
+    let mut harness = Harness::new(vec![text_round(&body)], config(|_| {})).await;
+    let (handle, _exit) = harness.start().await;
+    let item = enqueue(&handle, "long").await;
+    harness.wait_item(item, ItemState::is_terminal).await;
+    let events = events(&handle).await;
+    let content = events.iter().find_map(|event| match event {
+        SessionEvent::BlockCompleted(block) => Some(block.content.clone()),
+        _ => None,
+    });
+    let Some(Content::Blob { blob, preview }) = content else {
+        panic!("expected a blob, got {content:?}");
+    };
+    assert_eq!(blob.size, 30 * 1024);
+    assert!(preview.as_str().len() <= 2048);
+    let reader = harness.reader().await;
+    assert!(reader.blob_authorised(blob.digest).await.expect("read"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turn_without_a_profile_fails_no_profile_at_claim() {
+    let mut harness = Harness::new(vec![text_round("unused")], config(|_| {})).await;
+    Arc::get_mut(&mut harness.models)
+        .expect("unshared")
+        .no_profile = true;
+    let (handle, _exit) = harness.start().await;
+    let item = enqueue(&handle, "hello").await;
+    let row = harness.wait_item(item, ItemState::is_terminal).await;
+    assert_eq!(row.state().kind(), StateKind::Failed);
+    let events = wait_events(&handle, |events| !finished(events).is_empty()).await;
+    assert!(matches!(
+        finished(&events).first().map(|end| &end.end),
+        Some(TurnEnd::Failed {
+            class: FailureClass::NoProfile,
+            ..
+        })
+    ));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::UserMessage(_)))
+    );
+    assert_eq!(harness.provider.calls(), 0);
+    assert!(harness.resources.all_released());
+}
+
+pub(super) async fn timeout_shutdown(handle: &crate::SessionHandle) {
+    tokio::time::timeout(super::fixtures::WAIT, handle.shutdown())
+        .await
+        .expect("shutdown in time")
+        .expect("shutdown accepted");
+}
