@@ -1,0 +1,56 @@
+//! Why the round loop ended early.
+use crate::prelude::*;
+
+use runtime_base::CancellationToken;
+use session::re_exports::{FailureClass, FailureMessage};
+
+use crate::{Disposition, TurnFailure, disposition};
+
+/// Ends the round loop before the model finished.
+#[derive(Debug)]
+pub(super) enum Halt {
+    /// The token fired.
+    Stop,
+    /// The turn failed.
+    Fail(Box<TurnFailure>),
+}
+
+impl Halt {
+    pub(super) fn fail(class: FailureClass, message: &str) -> Self {
+        Self::Fail(Box::new(TurnFailure::new(class, message)))
+    }
+
+    pub(super) fn budget() -> Self {
+        Self::fail(
+            FailureClass::TurnBudgetExceeded,
+            "turn active budget is spent",
+        )
+    }
+
+    pub(super) fn invalid_response(message: &str) -> Self {
+        Self::fail(FailureClass::ProviderInvalidResponse, message)
+    }
+
+    /// Maps an error. `Cancelled` is a Stop only when the token really fired.
+    pub(super) fn from_error(error: Error, cancel: &CancellationToken) -> Self {
+        let (class, retry_after) = match error.kind() {
+            ErrorKind::Agent { kind } => match disposition(&kind) {
+                Disposition::Stop if cancel.is_cancelled() => return Self::Stop,
+                Disposition::Stop => (FailureClass::Internal, None),
+                Disposition::Failed { class, retry_after } => (class, retry_after),
+            },
+            ErrorKind::WorkspaceBusy => (FailureClass::WorkspaceBusy, None),
+            ErrorKind::ResourceBusy => (FailureClass::ResourceBusy, None),
+            ErrorKind::Port
+            | ErrorKind::InvalidConfig { .. }
+            | ErrorKind::CorruptView { .. }
+            | ErrorKind::Entropy => (FailureClass::Internal, None),
+        };
+        Self::Fail(Box::new(TurnFailure {
+            class,
+            message: FailureMessage::truncated(error.message()),
+            retry_after,
+            source: Some(error),
+        }))
+    }
+}

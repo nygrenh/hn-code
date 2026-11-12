@@ -3123,11 +3123,15 @@ dependencies = [
 name = "tau-turn-engine"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
+ "proptest",
  "tau-agent",
  "tau-error-base",
+ "tau-event-records",
  "tau-runtime-base",
  "tau-session",
  "tau-work-queue",
+ "tokio",
 ]
 
 [[package]]

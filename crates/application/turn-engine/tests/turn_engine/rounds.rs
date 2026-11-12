@@ -1,0 +1,353 @@
+//! The round loop: text rounds, tool rounds, limits, policy and write-ahead order.
+
+use std::{sync::Arc, time::Duration};
+
+use agent::{ChatMessage, FinishReason, ModelEvent, re_exports::CancellationToken};
+use session::{
+    ToolDecision,
+    re_exports::{FailureClass, Mode, ModelCallStatus, ToolStatus},
+};
+use tau_turn_engine::{Outcome, TurnDelta, TurnFact};
+
+use crate::{deadlines::class, fixtures::*};
+
+fn completed_statuses(port: &FakePort) -> Vec<ToolStatus> {
+    port.facts()
+        .iter()
+        .filter_map(|fact| match fact {
+            TurnFact::ToolCallCompleted { status, .. } => Some(*status),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn text_round_completes_with_one_block_and_deltas() {
+    let provider = FakeProvider::new(vec![text_round("hello")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(report.rounds, 1);
+    let kinds: Vec<&str> = port
+        .facts()
+        .iter()
+        .map(|fact| match fact {
+            TurnFact::RoundStarted { .. } => "round_started",
+            TurnFact::BlockStarted { .. } => "block_started",
+            TurnFact::BlockCompleted { .. } => "block_completed",
+            TurnFact::RoundCompleted { .. } => "round_completed",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "round_started",
+            "block_started",
+            "block_completed",
+            "round_completed"
+        ]
+    );
+    let texts: Vec<String> = port
+        .deltas()
+        .into_iter()
+        .filter_map(|delta| match delta {
+            TurnDelta::Block { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["hello"]);
+    let request = &provider.requests()[0];
+    assert_eq!(request.call().round(), 1);
+    assert_eq!(request.system(), Some("be brief"));
+    assert!(matches!(&request.messages()[0], ChatMessage::User { text } if text == "hi"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn tool_round_then_final_text_round_sends_the_tool_result_back() {
+    let watched = Arc::new(FakePort::new("hi"));
+    let tool = Arc::new(
+        FakeTool::new(
+            "read",
+            read_effects(),
+            Duration::from_secs(5),
+            Behavior::Reply("file body"),
+        )
+        .watching(watched.clone()),
+    );
+    let provider = FakeProvider::new(vec![tool_round("c1", "read"), text_round("done")]);
+    let report = run_default(&provider, vec![tool.clone()], &watched).await;
+    assert!(
+        matches!(report.outcome, Outcome::Completed { .. }),
+        "{report:?}"
+    );
+    assert_eq!(report.rounds, 2);
+    assert_eq!(completed_statuses(&watched), [ToolStatus::Ok]);
+    // Write-ahead: ToolCallStarted was acked before the tool ran.
+    let facts = watched.facts();
+    let started_at = facts
+        .iter()
+        .position(|f| matches!(f, TurnFact::ToolCallStarted { .. }))
+        .expect("started");
+    let invoked_with = tool.invoked.lock().expect("lock")[0];
+    assert_eq!(invoked_with, started_at + 1);
+    let requested = facts.iter().find_map(|f| match f {
+        TurnFact::ToolCallRequested {
+            decision,
+            round,
+            ordinal,
+            ..
+        } => Some((*decision, *round, *ordinal)),
+        _ => None,
+    });
+    assert_eq!(requested, Some((ToolDecision::AutoAllowed, 1, 0)));
+    let second = &provider.requests()[1];
+    assert_eq!(second.call().round(), 2);
+    let messages = second.messages();
+    assert!(
+        matches!(&messages[1], ChatMessage::Assistant { tool_calls, .. } if tool_calls.len() == 1)
+    );
+    assert!(
+        matches!(&messages[2], ChatMessage::ToolResult { content, .. } if content == "file body")
+    );
+    let output = watched
+        .deltas()
+        .into_iter()
+        .any(|d| matches!(d, TurnDelta::ToolOutput { chunk, .. } if chunk == "working"));
+    assert!(output);
+}
+
+#[tokio::test(start_paused = true)]
+async fn round_started_is_committed_before_the_provider_is_called() {
+    let provider = FakeProvider::new(vec![text_round("x")]);
+    let port = FakePort::new("hi");
+    port.edit(|state| {
+        state.fail_commit = Some(|fact| matches!(fact, TurnFact::RoundStarted { .. }))
+    });
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert_eq!(class(&report), FailureClass::Internal);
+    assert!(
+        provider.requests().is_empty(),
+        "no provider call without an ack"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn max_tool_rounds_fails_round_limit_without_running_the_last_tools() {
+    let tool = Arc::new(FakeTool::new(
+        "read",
+        read_effects(),
+        Duration::from_secs(5),
+        Behavior::Reply("ok"),
+    ));
+    let provider = FakeProvider::new(vec![tool_round("c1", "read")]);
+    let port = FakePort::new("hi");
+    let config = config(|p| p.max_tool_rounds = 2);
+    let report = run(
+        &provider,
+        vec![tool.clone()],
+        &port,
+        spec(Mode::Agent, config),
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(class(&report), FailureClass::RoundLimit);
+    assert_eq!(report.rounds, 2);
+    assert_eq!(tool.invoked.lock().expect("lock").len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn unknown_tool_is_not_permitted_and_the_model_sees_it() {
+    let provider = FakeProvider::new(vec![tool_round("c1", "ghost"), text_round("ok")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(completed_statuses(&port), [ToolStatus::NotPermitted]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn write_tool_is_not_offered_in_ask_mode_and_a_call_is_not_permitted() {
+    let tool = Arc::new(FakeTool::new(
+        "write",
+        write_effects(),
+        Duration::from_secs(5),
+        Behavior::Reply("ok"),
+    ));
+    let provider = FakeProvider::new(vec![tool_round("c1", "write"), text_round("ok")]);
+    let port = FakePort::with_mode("hi", Mode::Ask);
+    let report = run(
+        &provider,
+        vec![tool.clone()],
+        &port,
+        spec(Mode::Ask, Default::default()),
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert!(provider.requests()[0].tools().is_empty());
+    assert_eq!(completed_statuses(&port), [ToolStatus::NotPermitted]);
+    assert!(tool.invoked.lock().expect("lock").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn approval_stub_denial_completes_the_call_denied_without_running_it() {
+    let tool = Arc::new(FakeTool::new(
+        "write",
+        write_effects(),
+        Duration::from_secs(5),
+        Behavior::Reply("ok"),
+    ));
+    let provider = FakeProvider::new(vec![tool_round("c1", "write"), text_round("ok")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, vec![tool.clone()], &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(completed_statuses(&port), [ToolStatus::Denied]);
+    assert_eq!(port.state.lock().expect("lock").approvals.len(), 1);
+    assert!(tool.invoked.lock().expect("lock").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn workspace_busy_at_tool_start_completes_the_call_and_continues() {
+    let tool = Arc::new(FakeTool::new(
+        "read",
+        read_effects(),
+        Duration::from_secs(5),
+        Behavior::Reply("ok"),
+    ));
+    let provider = FakeProvider::new(vec![tool_round("c1", "read"), text_round("ok")]);
+    let port = FakePort::new("hi");
+    port.edit(|state| state.busy = Some(tau_turn_engine::ErrorKind::WorkspaceBusy));
+    let report = run_default(&provider, vec![tool.clone()], &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(completed_statuses(&port), [ToolStatus::WorkspaceBusy]);
+    assert!(tool.invoked.lock().expect("lock").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn tool_port_error_fails_the_turn_with_its_class() {
+    let tool = Arc::new(FakeTool::new(
+        "read",
+        read_effects(),
+        Duration::from_secs(5),
+        Behavior::Fail(agent::ErrorKind::Workspace),
+    ));
+    let provider = FakeProvider::new(vec![tool_round("c1", "read")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, vec![tool], &port).await;
+    assert_eq!(class(&report), FailureClass::WorkspaceError);
+    assert_eq!(completed_statuses(&port), [ToolStatus::Error]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn max_tokens_finish_drops_tool_calls_unrun() {
+    let mut steps = tool_steps("c1", "read", "{\"pa");
+    steps.push(finish(FinishReason::MaxTokens));
+    let tool = Arc::new(FakeTool::new(
+        "read",
+        read_effects(),
+        Duration::from_secs(5),
+        Behavior::Reply("ok"),
+    ));
+    let provider = FakeProvider::new(vec![steps]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, vec![tool.clone()], &port).await;
+    assert!(
+        matches!(report.outcome, Outcome::Completed { finish } if finish == session::re_exports::FinishReason::MaxTokens)
+    );
+    assert!(tool.invoked.lock().expect("lock").is_empty());
+    assert!(
+        !port
+            .facts()
+            .iter()
+            .any(|f| matches!(f, TurnFact::ToolCallRequested { .. }))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn stream_contract_violations_fail_provider_invalid_response() {
+    let violations: Vec<Vec<Step>> = vec![
+        vec![delta(0, "no block")],
+        vec![start(0)],
+        vec![finish(FinishReason::ToolUse)],
+        {
+            let mut steps = tool_steps("c1", "read", "{}");
+            steps.extend(tool_steps("c1", "read", "{}"));
+            steps
+        },
+        vec![Step::Event(ModelEvent::ToolCallEnd {
+            call_id: call_id("nope"),
+        })],
+    ];
+    for steps in violations {
+        let provider = FakeProvider::new(vec![steps]);
+        let port = FakePort::new("hi");
+        let report = run_default(&provider, Vec::new(), &port).await;
+        assert_eq!(class(&report), FailureClass::ProviderInvalidResponse);
+        let failed_round = port.facts().iter().any(|f| {
+            matches!(
+                f,
+                TurnFact::RoundCompleted {
+                    status: ModelCallStatus::Error,
+                    ..
+                }
+            )
+        });
+        assert!(failed_round);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn block_over_max_block_bytes_ends_and_a_new_block_starts() {
+    let provider = FakeProvider::new(vec![vec![
+        start(0),
+        delta(0, "abcdefghij"),
+        finish(FinishReason::EndTurn),
+    ]]);
+    let port = FakePort::new("hi");
+    let config = config(|p| p.max_block_bytes = 4);
+    let report = run(
+        &provider,
+        Vec::new(),
+        &port,
+        spec(Mode::Agent, config),
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    let texts: Vec<String> = port
+        .facts()
+        .into_iter()
+        .filter_map(|fact| match fact {
+            TurnFact::BlockCompleted { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["abcd", "efgh", "ij"]);
+    let ordinals: Vec<u32> = port
+        .facts()
+        .into_iter()
+        .filter_map(|fact| match fact {
+            TurnFact::BlockStarted { ordinal, .. } => Some(ordinal),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ordinals, [0, 1, 2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn too_many_tool_calls_in_a_round_fail_invalid_response() {
+    let mut steps = tool_steps("c1", "read", "{}");
+    steps.extend(tool_steps("c2", "read", "{}"));
+    let provider = FakeProvider::new(vec![steps]);
+    let port = FakePort::new("hi");
+    let config = config(|p| p.max_tool_calls_per_round = 1);
+    let report = run(
+        &provider,
+        Vec::new(),
+        &port,
+        spec(Mode::Agent, config),
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(class(&report), FailureClass::ProviderInvalidResponse);
+}
