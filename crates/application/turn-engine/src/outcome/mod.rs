@@ -1,0 +1,90 @@
+//! How a turn ended, as the engine reports it to the actor.
+use crate::prelude::*;
+
+use std::{fmt, time::Duration};
+
+use session::re_exports::{BlockId, FailureClass, FailureMessage, FinishReason, ItemId};
+
+/// An open block's text when the turn ended, kept as `BlockCompleted{partial: true}`.
+#[derive(Clone, Eq, PartialEq)]
+pub struct PartialBlock {
+    /// The block.
+    pub block: BlockId,
+    /// Its non-empty text so far; open blocks without text are aborted.
+    pub text: String,
+}
+
+impl fmt::Debug for PartialBlock {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PartialBlock")
+            .field("block", &self.block)
+            .field("text_bytes", &self.text.len())
+            .finish()
+    }
+}
+
+/// Why a turn failed.
+#[derive(Debug)]
+pub struct TurnFailure {
+    /// The durable class.
+    pub class: FailureClass,
+    /// A safe human message.
+    pub message: FailureMessage,
+    /// The provider's retry hint, for `provider_rate_limited`.
+    pub retry_after: Option<Duration>,
+    /// The cause, for diagnostics; `None` when a deadline or limit ended the turn.
+    pub source: Option<Error>,
+}
+
+impl TurnFailure {
+    pub(crate) fn new(class: FailureClass, message: &str) -> Self {
+        Self {
+            class,
+            message: FailureMessage::truncated(message),
+            retry_after: None,
+            source: None,
+        }
+    }
+}
+
+/// How a turn ended. Never an RPC error: the actor records it durably.
+#[derive(Debug)]
+pub enum Outcome {
+    /// The model finished.
+    Completed {
+        /// The last round's finish reason.
+        finish: FinishReason,
+    },
+    /// The token fired and the engine drained.
+    Stopped {
+        /// Open blocks with content.
+        partial: Vec<PartialBlock>,
+        /// A running tool outlived `stop_drain_deadline` and its future was dropped.
+        drain_timed_out: bool,
+    },
+    /// The turn failed.
+    Failed {
+        /// Why.
+        failure: TurnFailure,
+        /// Open blocks with content.
+        partial: Vec<PartialBlock>,
+    },
+}
+
+/// What [`run_turn`](crate::run_turn) returns.
+#[derive(Debug)]
+pub struct TurnReport {
+    /// How the turn ended.
+    pub outcome: Outcome,
+    /// Rounds that reached their end.
+    pub rounds: u32,
+    /// Turn time excluding approval waits.
+    pub active: Duration,
+    /// Wall time.
+    pub wall: Duration,
+    /// Steer items delivered at a boundary, in delivery order.
+    pub delivered_steer: Vec<ItemId>,
+    /// Steer items pending when no boundary was left; completion reverts them.
+    pub undelivered_steer: Vec<ItemId>,
+}

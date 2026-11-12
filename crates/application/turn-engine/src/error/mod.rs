@@ -1,8 +1,29 @@
+//! Constructors for the errors a port implementation returns.
 use crate::prelude::*;
 
 impl Error {
-    /// Error for a rejected value in `field`.
-    pub fn invalid_field(field: &'static str) -> Self {
-        turn_engine_err!(Invalid { field }, "invalid field")
+    /// The actor could not commit or read; `source` keeps the cause.
+    pub fn port(
+        message: impl Into<String>,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        turn_engine_err!(Port, message.into(), source)
+    }
+
+    /// The worktree stayed busy past `resource_wait_max`.
+    pub fn workspace_busy() -> Self {
+        turn_engine_err!(WorkspaceBusy, "worktree stayed busy")
+    }
+
+    /// A model or process slot stayed busy past `resource_wait_max`.
+    pub fn resource_busy() -> Self {
+        turn_engine_err!(ResourceBusy, "resource stayed busy")
+    }
+
+    /// Wraps a provider or tool port error, keeping its kind and safe message.
+    pub(crate) fn from_agent(source: agent::Error) -> Self {
+        let kind = source.kind();
+        let message = source.message().to_owned();
+        turn_engine_err!(Agent { kind }, message, source)
     }
 }

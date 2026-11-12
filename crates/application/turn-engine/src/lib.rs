@@ -1,15 +1,48 @@
-//! Turn round loop over the provider, tool registry and actor-commit ports.
+//! The turn round loop over the provider, tool registry and actor-commit ports.
+//!
+//! [`run_turn`] drives one claimed turn to an [`Outcome`]. It writes nothing
+//! itself: durable facts go through [`TurnPort::commit`], which acks only after the
+//! actor committed them, and ephemeral deltas through [`TurnPort::delta`].
+//! [`assemble`] is the pure context selection over a `BranchView`.
+//!
+//! Error kinds: `InvalidConfig` (a rejected [`TurnConfigParts`] value), `Port` (the
+//! actor could not commit or read), `WorkspaceBusy` and `ResourceBusy` (a resource
+//! wait expired behind the port), `Agent` (a provider or tool port error, with its
+//! kind), `CorruptView` (a stored value the context cannot use), `Entropy`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
     Error,
     ErrorKind,
     turn_engine_err {
-        Invalid { field: &'static str }
+        InvalidConfig { field: &'static str },
+        Port,
+        WorkspaceBusy,
+        ResourceBusy,
+        Agent { kind: agent::ErrorKind },
+        CorruptView { field: &'static str },
+        Entropy
     }
 );
 
+pub use config::{TurnConfig, TurnConfigParts};
+pub use context::{
+    AssembledContext, ContextBudget, ContextInput, DEFAULT_CONTEXT_BYTES, UsageSample, assemble,
+};
+pub use convert::{effect_from_agent, effect_set_to_record, effect_to_agent, usage_to_record};
+pub use engine::{TurnPorts, TurnSpec, run_turn};
+pub use failure::{Disposition, disposition};
+pub use outcome::{Outcome, PartialBlock, TurnFailure, TurnReport};
+pub use port::{ApprovalVerdict, ApprovalWait, TurnDelta, TurnFact, TurnPhase, TurnPort};
+
+mod config;
+mod context;
+mod convert;
+mod engine;
 mod error;
+mod failure;
+mod outcome;
+mod port;
 
 pub mod prelude;
 pub mod re_exports;
