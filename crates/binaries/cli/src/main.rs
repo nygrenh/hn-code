@@ -1,10 +1,62 @@
-//! Stub entry point while the CLI binary is rebuilt for v10.
-
+//! `tau`: the Tau command-line client.
+//!
+//! Without a subcommand it opens a session in the inline terminal UI, or
+//! follows it through the plain sink when stdout is not a terminal. Every
+//! subcommand runs on the same client runtime and works without the UI;
+//! `--json` prints a machine-readable result. Exit codes are listed in [`exit`].
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    cli_err {
+        Usage,
+        Config,
+        LocalStore,
+        Unreachable,
+        Pairing,
+        Rejected,
+        Timeout,
+        Interrupted,
+        Terminal,
+        Runtime,
+    }
+);
+
+mod args;
+mod client;
+mod commands;
+mod config;
+mod error;
+mod exit;
+mod invite;
+mod output;
+mod plain;
+mod prelude;
+mod registry;
+mod secret;
+mod tui;
+
+#[cfg(test)]
+mod tests;
+
 fn main() -> ExitCode {
-    eprintln!("tau is being rebuilt (v10); see docs/architecture.md");
-    ExitCode::FAILURE
+    let cli = match args::parse(std::env::args_os()) {
+        Ok(cli) => cli,
+        Err(parsed) => return parsed.report(),
+    };
+    process_base::init_tracing(cli.verbose);
+    let json = cli.json;
+    let result = process_base::block_on(commands::run(cli));
+    let exit = match result {
+        Ok(Ok(exit)) => exit,
+        Ok(Err(error)) => error::report(&error, json),
+        Err(error) => {
+            let error = cli_err!(Runtime, "async runtime could not start", error);
+            error::report(&error, json)
+        }
+    };
+    ExitCode::from(exit.code())
 }

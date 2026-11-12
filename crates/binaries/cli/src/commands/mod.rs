@@ -1,0 +1,153 @@
+//! Dispatch: one function per subcommand, all on the same client runtime.
+use crate::prelude::*;
+
+use std::io::IsTerminal;
+
+use client_runtime::re_exports::MasterId;
+use client_state::re_exports::SessionId;
+use client_state::view::{IncludeArchived, Intent, IntentReply, Mutation, Q, ReadRequest};
+use observe_base::tracing::debug;
+
+use crate::args::{
+    Cli, Command, MastersCommand, ProfilesCommand, ProjectsCommand, SessionsCommand,
+};
+use crate::client::Client;
+use crate::config::Settings;
+
+mod catalog;
+mod masters;
+mod turns;
+
+/// Runs the command `cli` names. Ctrl-C ends a subcommand with
+/// [`ErrorKind::Interrupted`]; the inline UI handles it as a key instead.
+///
+/// # Errors
+///
+/// Whatever the command fails with; [`Exit::of`] maps it to the exit code.
+pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
+    let settings = Settings::resolve(cli.config_dir.clone(), cli.timeout)?;
+    debug!(?cli, config = %settings.dir().display(), "running");
+    if cli.command.is_none() && interactive(cli.plain) {
+        return crate::tui::run(&settings, &cli).await;
+    }
+    tokio::select! {
+        result = dispatch(&settings, cli) => result,
+        () = interrupted() => Err(cli_err!(Interrupted, "interrupted")),
+    }
+}
+
+async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
+    let json = cli.json;
+    let wanted = cli.master.as_deref();
+    match cli.command {
+        None => turns::follow_default(settings, wanted, cli.session, json).await,
+        Some(Command::Masters(MastersCommand::Add(args))) => {
+            masters::add(settings, args, json).await
+        }
+        Some(Command::Masters(MastersCommand::Ls)) => masters::list(settings, json).await,
+        Some(Command::Sessions(SessionsCommand::Ls(args))) => {
+            catalog::list_sessions(settings, wanted, args, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::New(args))) => {
+            catalog::new_session(settings, wanted, args, json).await
+        }
+        Some(Command::Projects(ProjectsCommand::Add(args))) => {
+            catalog::add_project(settings, wanted, args, json).await
+        }
+        Some(Command::Projects(ProjectsCommand::Ls(args))) => {
+            catalog::list_projects(settings, wanted, args, json).await
+        }
+        Some(Command::Profiles(ProfilesCommand::Add(args))) => {
+            catalog::add_profile(settings, wanted, args, json).await
+        }
+        Some(Command::Profiles(ProfilesCommand::Ls)) => {
+            catalog::list_profiles(settings, wanted, json).await
+        }
+        Some(Command::Send(args)) => turns::send(settings, wanted, args, json).await,
+        Some(Command::Stop(args)) => turns::stop(settings, wanted, args, json).await,
+        Some(Command::Follow(args)) => turns::follow(settings, wanted, args, json).await,
+    }
+}
+
+/// Whether the inline UI can run: both ends are a capable terminal.
+fn interactive(plain: bool) -> bool {
+    !plain
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && std::env::var("TERM").map_or(true, |term| term != "dumb")
+}
+
+/// Resolves when the user presses Ctrl-C; never when the signal cannot be watched.
+async fn interrupted() {
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Starts the runtime and waits until the chosen master is ready.
+///
+/// # Errors
+///
+/// As [`Client::start`], [`Client::select_master`] and [`Client::ready`];
+/// the runtime is shut down on error.
+pub(crate) async fn connect(
+    settings: &Settings,
+    wanted: Option<&str>,
+) -> Result<(Client, MasterId), Error> {
+    let mut client = Client::start(settings).await?;
+    let master = match client.select_master(wanted) {
+        Ok(master) => master,
+        Err(error) => {
+            client.shutdown().await;
+            return Err(error);
+        }
+    };
+    if let Err(error) = client.ready(master).await {
+        client.shutdown().await;
+        return Err(error);
+    }
+    Ok((client, master))
+}
+
+/// The session to open: `wanted`, else the most recently active one, else a
+/// new session when the master has exactly one project.
+///
+/// # Errors
+///
+/// [`ErrorKind::Usage`] when there is nothing to open; request failures.
+pub(crate) async fn resolve_session(
+    client: &mut Client,
+    master: MasterId,
+    wanted: Option<SessionId>,
+) -> Result<Q<SessionId>, Error> {
+    if let Some(session) = wanted {
+        return Ok(Q::new(master, session));
+    }
+    let read = ReadRequest::ListSessions {
+        master,
+        project: None,
+        include_archived: IncludeArchived::No,
+        after: None,
+        limit: 1,
+    };
+    if let IntentReply::Sessions { rows, .. } = client.request(Intent::Read(read)).await?
+        && let Some(row) = rows.first()
+    {
+        return Ok(row.id);
+    }
+    let project = catalog::only_project(client, master).await?;
+    let create = Mutation::CreateSession {
+        project: Q::new(master, project),
+        title: None,
+        policy: None,
+    };
+    match client.request(Intent::Mutate(create)).await? {
+        IntentReply::Session(row, _) => Ok(row.id),
+        _ => Err(unexpected()),
+    }
+}
+
+/// A reply of another kind than the request's own.
+pub(crate) fn unexpected() -> Error {
+    cli_err!(Runtime, "the master sent an unexpected reply")
+}

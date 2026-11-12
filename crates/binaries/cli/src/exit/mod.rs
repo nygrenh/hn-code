@@ -1,0 +1,97 @@
+//! Process exit codes: distinct per failure class, stable for scripts.
+//!
+//! | code | meaning |
+//! |---|---|
+//! | 0 | success; for `send --wait`, the turn completed |
+//! | 1 | internal failure (runtime, terminal, protocol) |
+//! | 2 | usage error: bad arguments or no master/session to act on |
+//! | 3 | local configuration or store failure (registry, key store) |
+//! | 4 | the master could not be reached, or refuses this device |
+//! | 5 | the master rejected the request |
+//! | 6 | pairing failed |
+//! | 7 | the deadline passed; a change may or may not have been applied |
+//! | 8 | `send --wait`: the turn failed |
+//! | 9 | `send --wait`: the turn was stopped |
+//! | 10 | `send --wait`: the turn was interrupted |
+//! | 130 | interrupted by Ctrl-C |
+use crate::prelude::*;
+
+use client_state::view::TurnOutcome;
+
+/// How the process ends.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum Exit {
+    Success,
+    Internal,
+    Usage,
+    Config,
+    Unreachable,
+    Rejected,
+    Pairing,
+    Timeout,
+    TurnFailed,
+    TurnStopped,
+    TurnInterrupted,
+    Interrupted,
+}
+
+impl Exit {
+    /// Every exit, for the distinctness test.
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 12] = [
+        Self::Success,
+        Self::Internal,
+        Self::Usage,
+        Self::Config,
+        Self::Unreachable,
+        Self::Rejected,
+        Self::Pairing,
+        Self::Timeout,
+        Self::TurnFailed,
+        Self::TurnStopped,
+        Self::TurnInterrupted,
+        Self::Interrupted,
+    ];
+
+    /// The process exit code.
+    pub(crate) const fn code(self) -> u8 {
+        match self {
+            Self::Success => 0,
+            Self::Internal => 1,
+            Self::Usage => 2,
+            Self::Config => 3,
+            Self::Unreachable => 4,
+            Self::Rejected => 5,
+            Self::Pairing => 6,
+            Self::Timeout => 7,
+            Self::TurnFailed => 8,
+            Self::TurnStopped => 9,
+            Self::TurnInterrupted => 10,
+            Self::Interrupted => 130,
+        }
+    }
+
+    /// The exit of a failed command.
+    pub(crate) const fn of(kind: &ErrorKind) -> Self {
+        match kind {
+            ErrorKind::Usage => Self::Usage,
+            ErrorKind::Config | ErrorKind::LocalStore => Self::Config,
+            ErrorKind::Unreachable => Self::Unreachable,
+            ErrorKind::Pairing => Self::Pairing,
+            ErrorKind::Rejected => Self::Rejected,
+            ErrorKind::Timeout => Self::Timeout,
+            ErrorKind::Interrupted => Self::Interrupted,
+            ErrorKind::Terminal | ErrorKind::Runtime => Self::Internal,
+        }
+    }
+
+    /// The exit of a turn `send --wait` watched to its end.
+    pub(crate) const fn of_turn(outcome: TurnOutcome) -> Self {
+        match outcome {
+            TurnOutcome::Completed => Self::Success,
+            TurnOutcome::Stopped => Self::TurnStopped,
+            TurnOutcome::Interrupted => Self::TurnInterrupted,
+            _ => Self::TurnFailed,
+        }
+    }
+}

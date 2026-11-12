@@ -1,0 +1,350 @@
+//! The fake master's answers: fixed catalog rows and one scripted session.
+
+use client_state::re_exports::{
+    BlockId, DeviceId, ItemId, MasterId, MessageId, ProfileId, ProjectId, SessionId, TurnId,
+};
+use event_records::{
+    Actor, BlockCompleted, BlockKind, BlockStarted, ChainLink, Content, EncodedRecord, EventBody,
+    EventRecord, ExtList, Mode as RecordMode, RecordMeta, SessionCreated, TurnFinished, TurnOrigin,
+    TurnStarted, Usage, UserMessage,
+    re_exports::{EventId, Timestamp},
+};
+use protocol::{
+    Archived, Availability, ClientBody, Corr, EndReason, Enqueued, ErrorDetail, FeedCursor,
+    HasSecret, ItemKind, ItemState, ItemStateW, LaneKind, LaneW, Live, Page, Paired, PairingCode,
+    Pong, ProfileInfo, ProfileList, ProfileParamsW, ProfileUpdated, ProjectInfo, ProjectList,
+    ProjectUpdated, Replayed, ServerBody, SessionEvents, SessionFlags, SessionListSnapshotPage,
+    SessionPage, SessionStatus, SessionSummary, SessionUpdated, StopAccepted, StopTargetW, SubHead,
+    SubId, Subscribed, SubscriptionEnded, TitleSource, UnauthorizedReason, UnixMillis, WireActor,
+    WireBytes, WireError, WireEvent, WireEventHash, WorkItemSummary,
+};
+
+use crate::fake::{Reply, Shared, granted};
+
+pub(crate) const PROJECT: ProjectId = ProjectId::from_bytes([3; 16]);
+pub(crate) const SESSION: SessionId = SessionId::from_bytes([1; 16]);
+pub(crate) const ITEM: ItemId = ItemId::from_bytes([21; 16]);
+pub(crate) const PROFILE: ProfileId = ProfileId::from_bytes([5; 16]);
+pub(crate) const STOP_ITEM: ItemId = ItemId::from_bytes([22; 16]);
+const TURN: TurnId = TurnId::from_bytes([20; 16]);
+const BLOCK: BlockId = BlockId::from_bytes([30; 16]);
+/// The scripted assistant reply.
+pub(crate) const REPLY: &str = "Hello from the fake.\nSecond line.";
+
+pub(crate) fn respond(
+    shared: &Shared,
+    peer: [u8; 32],
+    (corr, sub): (Corr, SubId),
+    body: &ClientBody,
+) -> Vec<Reply> {
+    let reply = |body| vec![(corr, SubId(0), body)];
+    match body {
+        ClientBody::Ping(ping) => reply(ServerBody::Pong(Pong {
+            nonce: ping.nonce,
+            server_time_ms: UnixMillis(0),
+        })),
+        ClientBody::Pair(pair) => {
+            let (invite, code) = shared.options.invite;
+            if pair.invite_id != invite || pair.code != PairingCode::from_bytes(code) {
+                let detail = ErrorDetail::Unauthorized {
+                    reason: UnauthorizedReason::PAIRING_REJECTED,
+                };
+                return reply(ServerBody::WireError(
+                    WireError::new(&detail, "pairing rejected", None).unwrap(),
+                ));
+            }
+            shared.paired.lock().unwrap().insert(peer);
+            reply(ServerBody::Paired(Paired {
+                master_id: shared.master_id(),
+                device_id: DeviceId::from_static_pub(&peer),
+                device_name: pair.device_name.clone(),
+                capabilities: granted(),
+                limits: protocol::LimitsW::paired(protocol::WireCodec::Postcard, 45_000),
+            }))
+        }
+        ClientBody::SubscribeSessionList(_) => vec![
+            (
+                corr,
+                SubId(0),
+                ServerBody::Subscribed(Subscribed {
+                    head: SubHead::Feed { head_seq: 1 },
+                }),
+            ),
+            (
+                Corr(0),
+                sub,
+                ServerBody::SessionListSnapshotPage(SessionListSnapshotPage {
+                    page: Page::Last,
+                    projects: Vec::new(),
+                    sessions: Vec::new(),
+                    cursor: FeedCursor { seq: 1 },
+                }),
+            ),
+        ],
+        ClientBody::RegisterProject(register) => {
+            let mut project = project();
+            project.name.clone_from(&register.name);
+            project.repo_path.clone_from(&register.repo_path);
+            reply(ServerBody::ProjectUpdated(ProjectUpdated {
+                project,
+                replayed: Replayed::No,
+            }))
+        }
+        ClientBody::ListProjects(_) => reply(ServerBody::ProjectList(ProjectList {
+            projects: vec![project()],
+        })),
+        ClientBody::CreateSession(_) => reply(ServerBody::SessionUpdated(SessionUpdated {
+            session: session(),
+            replayed: Replayed::No,
+        })),
+        ClientBody::ListSessions(_) => reply(ServerBody::SessionPage(SessionPage {
+            sessions: vec![session()],
+            next: None,
+        })),
+        ClientBody::AddProfile(add) => {
+            if let Some(secret) = &add.secret {
+                shared
+                    .secrets
+                    .lock()
+                    .unwrap()
+                    .push(secret.expose().to_vec());
+            }
+            reply(ServerBody::ProfileUpdated(ProfileUpdated {
+                profile: profile(add.secret.is_some()),
+                replayed: Replayed::No,
+            }))
+        }
+        ClientBody::ListProfiles(_) => reply(ServerBody::ProfileList(ProfileList {
+            profiles: vec![profile(true)],
+            title_profile: None,
+        })),
+        ClientBody::EnqueueTurn(_) => reply(ServerBody::Enqueued(Enqueued {
+            item: item(),
+            queue_change_seq: 1,
+            replayed: Replayed::No,
+        })),
+        ClientBody::Stop(_) => reply(ServerBody::StopAccepted(StopAccepted {
+            stop_item_id: STOP_ITEM,
+            targets: vec![StopTargetW {
+                item_id: ITEM,
+                state: ItemStateW {
+                    state: ItemState::STOPPING,
+                    outcome: None,
+                },
+            }],
+            replayed: Replayed::No,
+        })),
+        ClientBody::SubscribeSession(subscribe) => {
+            let events = chain(shared.master_id(), shared.options.outcome);
+            let head = events.last().map_or(0, |event| event.seq);
+            let end = if subscribe.follow == protocol::Follow::ReplayOnly {
+                ServerBody::SubscriptionEnded(SubscriptionEnded {
+                    reason: EndReason::REPLAY_COMPLETE,
+                })
+            } else {
+                ServerBody::Live(Live { next: head + 1 })
+            };
+            vec![
+                (
+                    corr,
+                    SubId(0),
+                    ServerBody::Subscribed(Subscribed {
+                        head: SubHead::Session {
+                            head_seq: head,
+                            head_hash: None,
+                            status: SessionStatus::IDLE,
+                        },
+                    }),
+                ),
+                (
+                    Corr(0),
+                    sub,
+                    ServerBody::SessionEvents(SessionEvents { events }),
+                ),
+                (Corr(0), sub, end),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn project() -> ProjectInfo {
+    ProjectInfo {
+        project_id: PROJECT,
+        name: String::from("tau"),
+        repo_path: String::from("/srv/tau"),
+        default_branch: String::from("main"),
+        archived: Archived::No,
+        created_by: WireActor::Master,
+        created_at_ms: UnixMillis(1_000),
+        revision: 1,
+        ext: Vec::new(),
+    }
+}
+
+fn session() -> SessionSummary {
+    SessionSummary {
+        session_id: SESSION,
+        project_id: PROJECT,
+        title: String::from("first"),
+        title_source: TitleSource::USER,
+        status: SessionStatus::IDLE,
+        flags: SessionFlags {
+            archived: Archived::No,
+            unavailable: Availability::Ok,
+        },
+        last_activity_ms: UnixMillis(2_000),
+        head_seq: 6,
+        queued: 0,
+        pending_approvals: 0,
+        created_by: WireActor::Master,
+        created_at_ms: UnixMillis(1_000),
+        ext: Vec::new(),
+    }
+}
+
+fn profile(has_secret: bool) -> ProfileInfo {
+    ProfileInfo {
+        profile_id: PROFILE,
+        name: String::from("default"),
+        provider_kind: String::from("openai"),
+        model: String::from("gpt"),
+        base_url: None,
+        params: ProfileParamsW {
+            max_output_tokens: None,
+            temperature_milli: None,
+            reasoning: None,
+        },
+        has_secret: if has_secret {
+            HasSecret::Yes
+        } else {
+            HasSecret::No
+        },
+        used_by_sessions: 0,
+        revision: 1,
+        updated_by: WireActor::Master,
+        updated_at_ms: UnixMillis(1_000),
+        ext: Vec::new(),
+    }
+}
+
+fn item() -> WorkItemSummary {
+    WorkItemSummary {
+        item_id: ITEM,
+        lane: LaneW {
+            kind: LaneKind::TURN,
+            key: None,
+        },
+        kind: ItemKind::TURN,
+        position: 1,
+        state: ItemStateW {
+            state: ItemState::QUEUED,
+            outcome: None,
+        },
+        revision: 1,
+        delivery: Some(protocol::Delivery::NextTurn),
+        overrides: None,
+        preview: String::from("hello"),
+        turn_id: None,
+        retry_of: None,
+        target: None,
+        submitted_by: WireActor::Master,
+        submitted_at_ms: UnixMillis(3_000),
+        last_edited_by: None,
+        updated_at_ms: UnixMillis(3_000),
+        ext: Vec::new(),
+    }
+}
+
+/// A real hash chain: one turn of `ITEM` with a single text block.
+fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent> {
+    let bodies: Vec<EventBody> = vec![
+        SessionCreated {
+            master_id: master,
+            project_id: PROJECT,
+            mode: RecordMode::Agent,
+            default_profile_id: None,
+            ext: ExtList::empty(),
+        }
+        .into(),
+        TurnStarted {
+            turn_id: TURN,
+            item_id: ITEM,
+            parent_turn_id: None,
+            supersedes_turn_id: None,
+            origin: TurnOrigin::New,
+            retry_of_item: None,
+            profile_id: None,
+            provider_kind: "openai".try_into().unwrap(),
+            model: "gpt".try_into().unwrap(),
+            mode: RecordMode::Agent,
+            ext: ExtList::empty(),
+        }
+        .into(),
+        UserMessage {
+            turn_id: TURN,
+            message_id: MessageId::from_bytes([23; 16]),
+            content: Content::Inline("hello".try_into().unwrap()),
+            attachments: event_records::BoundedVec::default(),
+            ext: ExtList::empty(),
+        }
+        .into(),
+        BlockStarted {
+            turn_id: TURN,
+            block_id: BLOCK,
+            round: 1,
+            ordinal: 0,
+            kind: BlockKind::Text,
+            ext: ExtList::empty(),
+        }
+        .into(),
+        BlockCompleted {
+            turn_id: TURN,
+            block_id: BLOCK,
+            content: Content::Inline(REPLY.try_into().unwrap()),
+            partial: false,
+            ext: ExtList::empty(),
+        }
+        .into(),
+        TurnFinished {
+            turn_id: TURN,
+            outcome,
+            failure_class: None,
+            message: None,
+            stop_item_id: None,
+            effects: None,
+            interrupt_reason: None,
+            cleanup_incomplete: false,
+            rounds: 1,
+            usage: Usage {
+                input: 10,
+                output: 5,
+                ..Usage::default()
+            },
+            active_ms: 7,
+            wall_ms: 9,
+            ext: ExtList::empty(),
+        }
+        .into(),
+    ];
+    let mut link = ChainLink::genesis(SESSION);
+    bodies
+        .into_iter()
+        .zip(1_u8..)
+        .map(|(body, n)| {
+            let meta = RecordMeta {
+                event_id: EventId::from_bytes([n; 16]),
+                occurred_at: Timestamp::UNIX_EPOCH,
+                actor: Actor::Master,
+            };
+            let record =
+                EncodedRecord::encode(EventRecord::new(link, meta, &body).unwrap()).unwrap();
+            link = ChainLink::after(SESSION, record.record().seq(), record.hash()).unwrap();
+            WireEvent {
+                seq: record.record().seq().get(),
+                hash: WireEventHash::from_bytes(record.hash().into_bytes()),
+                record: WireBytes::new(record.as_bytes().to_vec()),
+            }
+        })
+        .collect()
+}
