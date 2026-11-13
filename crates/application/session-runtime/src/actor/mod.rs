@@ -1,7 +1,7 @@
 //! The session actor: one supervised task, the single writer of its database.
 use crate::prelude::*;
 
-use std::{fmt, sync::Arc};
+use std::{fmt, future::Future, sync::Arc, time::Duration};
 
 use event_records::EventBody;
 use runtime_base::CancellationToken;
@@ -72,6 +72,21 @@ impl fmt::Debug for SessionActor {
     }
 }
 
+/// Bounds one session-store operation and translates its result into actor errors.
+///
+/// Store operations are cancel-safe at the actor boundary: a timeout or cancellation drops
+/// the future and leaves the caller to apply the operation's documented atomicity contract.
+pub(crate) async fn bounded_store<T>(
+    deadline: Duration,
+    operation: impl Future<Output = Result<T, session::Error>>,
+    message: &'static str,
+) -> Result<T, Error> {
+    timeout(deadline, operation)
+        .await
+        .map_err(|_elapsed| Error::timeout())?
+        .map_err(|source| Error::session(source, message))
+}
+
 impl SessionActor {
     /// Commits a planned transaction, then adopts its state and publishes it.
     ///
@@ -79,13 +94,12 @@ impl SessionActor {
     async fn commit(&mut self, planned: PlannedCommit) -> Result<CommitReceipt, Error> {
         let (commit, next) = planned.into_parts();
         let ends = turn_ends(&commit);
-        let receipt = timeout(
+        let receipt = bounded_store(
             self.config.parts().store_op_deadline,
             self.db.commit(&self.lease, commit),
+            "session commit failed",
         )
-        .await
-        .map_err(|_elapsed| Error::timeout())?
-        .map_err(|source| Error::session(source, "session commit failed"))?;
+        .await?;
         self.session = next;
         let tree = self.session.state().tree();
         let last = ends.into_iter().rev().find_map(|(turn_id, end)| {
@@ -107,10 +121,7 @@ impl SessionActor {
         read: impl Future<Output = Result<T, session::Error>>,
         message: &'static str,
     ) -> Result<T, Error> {
-        timeout(self.config.parts().store_op_deadline, read)
-            .await
-            .map_err(|_elapsed| Error::timeout())?
-            .map_err(|source| Error::session(source, message))
+        bounded_store(self.config.parts().store_op_deadline, read, message).await
     }
 }
 

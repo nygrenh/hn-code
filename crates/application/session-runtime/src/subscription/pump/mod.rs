@@ -3,10 +3,11 @@ use crate::prelude::*;
 
 use event_records::EventBody;
 use session::re_exports::{BlockId, EncodedRecord, EventSeq};
-use tokio::{sync::broadcast::error::RecvError, time::timeout};
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     EndReason, ResetReason, Subscription, SubscriptionItem,
+    actor::bounded_store,
     live::{LiveMsg, MAX_DELTA_BYTES},
     publish::Notice,
 };
@@ -203,13 +204,12 @@ impl Subscription {
     async fn read_page(&mut self) -> Result<bool, Error> {
         let from = EventSeq::new(self.delivered.saturating_add(1))
             .map_err(|source| session_runtime_err!(Internal, "invalid replay cursor", source))?;
-        let page = timeout(
+        let page = bounded_store(
             self.store_deadline,
             self.db.read_events(from, self.page_bytes),
+            "event replay failed",
         )
-        .await
-        .map_err(|_elapsed| Error::timeout())?
-        .map_err(|source| Error::session(source, "event replay failed"))?;
+        .await?;
         let Some(last) = page.records.last() else {
             // Nothing past `delivered` is committed: stop asking for more.
             self.target = self.delivered;

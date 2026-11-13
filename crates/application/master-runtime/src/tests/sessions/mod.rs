@@ -260,6 +260,41 @@ async fn shutdown_interrupts_the_running_turn_and_joins_every_task() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn evicting_an_idle_actor_does_not_exceed_open_session_capacity() {
+    let env = Env::new(Vec::new());
+    let runtime = env
+        .try_start(config(|parts| parts.max_open_sessions = 1))
+        .await
+        .expect("start");
+    let project = register(&runtime, &env).await;
+    let first = create(&runtime, &project, None).await.parts().session_id;
+    let second = create(&runtime, &project, None).await.parts().session_id;
+
+    assert_eq!(
+        runtime
+            .session_status(first)
+            .await
+            .expect("first status")
+            .status,
+        session::SessionStatus::Idle
+    );
+    assert_eq!(runtime.open_actors().await.expect("one actor"), 1);
+
+    let error = runtime
+        .session_status(second)
+        .await
+        .expect_err("capacity is enforced while eviction is in flight");
+    assert_eq!(error.kind(), ErrorKind::Busy);
+    assert_eq!(runtime.open_actors().await.expect("capacity count"), 1);
+
+    wait_for("the evicted actor to close", || async {
+        (runtime.open_actors().await.ok()? == 0).then_some(())
+    })
+    .await;
+    shutdown(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_idle_actor_closes_unless_a_subscription_holds_it() {
     let env = Env::new(vec![text_round("ok")]);
     let runtime = env

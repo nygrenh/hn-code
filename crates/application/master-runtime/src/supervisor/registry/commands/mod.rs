@@ -51,9 +51,10 @@ impl Registry {
                 let _gone = reply.send(Err(Error::unavailable("session is unavailable")));
             }
             None => {
-                if self.open_actors() >= self.context.shared.config.parts().max_open_sessions
-                    && !self.evict_one()
-                {
+                if self.open_actors() >= self.context.shared.config.parts().max_open_sessions {
+                    // Closing remains counted until its actor exits. Do not start a new actor
+                    // while eviction is in flight: the capacity is a hard upper bound.
+                    self.evict_one();
                     let _gone =
                         reply.send(Err(master_runtime_err!(Busy, "too many open sessions")));
                     return;
@@ -101,7 +102,7 @@ impl Registry {
     }
 
     /// Closes the least recently used idle actor to make room.
-    fn evict_one(&mut self) -> bool {
+    fn evict_one(&mut self) {
         let oldest = self
             .slots
             .iter()
@@ -115,12 +116,8 @@ impl Registry {
                 _ => None,
             })
             .min();
-        match oldest {
-            Some((_, session_id)) => {
-                self.close(session_id);
-                true
-            }
-            None => false,
+        if let Some((_, session_id)) = oldest {
+            self.close(session_id);
         }
     }
 

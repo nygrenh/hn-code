@@ -8,13 +8,13 @@ use session::{
     OpenMode, RecoveryInput, Session, SessionDb, SessionKey,
     re_exports::{InterruptReason, RecoveryReason},
 };
-use tokio::{sync::mpsc, time::timeout};
+use tokio::sync::mpsc;
 
 use crate::{
     ActorConfig, RuntimeEntity, SessionHandle, SessionPorts, ids, live::Live, publish::Publisher,
 };
 
-use super::{SessionActor, now};
+use super::{SessionActor, bounded_store, now};
 
 // Child requests are serial per turn; a few slots cover the in-flight ones.
 const CHILD_INBOX: usize = 8;
@@ -51,12 +51,14 @@ impl SessionActor {
     ) -> Result<(Self, SessionHandle), Error> {
         let deadline = config.parts().store_op_deadline;
         let db: Arc<dyn SessionDb> = Arc::from(
-            timeout(deadline, ports.store.open(path, OpenMode::Writer))
-                .await
-                .map_err(|_elapsed| Error::timeout())?
-                .map_err(|source| Error::session(source, "session database open failed"))?,
+            bounded_store(
+                deadline,
+                ports.store.open(path, OpenMode::Writer),
+                "session database open failed",
+            )
+            .await?,
         );
-        let meta = bounded(deadline, db.meta(), "session identity read failed").await?;
+        let meta = bounded_store(deadline, db.meta(), "session identity read failed").await?;
         if meta.key() != key {
             return Err(session_runtime_err!(
                 NotFound {
@@ -65,22 +67,22 @@ impl SessionActor {
                 "database belongs to another session"
             ));
         }
-        let lease = bounded(
+        let lease = bounded_store(
             deadline,
             db.acquire(ids::instance()?, now()?),
             "lease failed",
         )
         .await?;
-        let head = bounded(deadline, db.verify_chain(), "chain verification failed").await?;
-        let mut snapshot = bounded(deadline, db.load(), "session load failed").await?;
+        let head = bounded_store(deadline, db.verify_chain(), "chain verification failed").await?;
+        let mut snapshot = bounded_store(deadline, db.load(), "session load failed").await?;
         if snapshot.summary.head != head {
-            bounded(
+            bounded_store(
                 deadline,
                 db.rebuild_projections(&lease),
                 "projection rebuild failed",
             )
             .await?;
-            snapshot = bounded(deadline, db.load(), "session load failed").await?;
+            snapshot = bounded_store(deadline, db.load(), "session load failed").await?;
         }
         let attempts = snapshot.attempts.clone();
         let parts = config.parts();
@@ -155,15 +157,4 @@ impl SessionActor {
         self.faults = faults;
         self
     }
-}
-
-async fn bounded<T>(
-    deadline: std::time::Duration,
-    read: impl Future<Output = Result<T, session::Error>>,
-    message: &'static str,
-) -> Result<T, Error> {
-    timeout(deadline, read)
-        .await
-        .map_err(|_elapsed| Error::timeout())?
-        .map_err(|source| Error::session(source, message))
 }

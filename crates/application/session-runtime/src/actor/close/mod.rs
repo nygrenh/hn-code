@@ -3,11 +3,11 @@ use crate::prelude::*;
 
 use tokio::{
     sync::oneshot,
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, sleep_until},
 };
 use turn_engine::{Outcome, TurnReport};
 
-use super::{SessionActor, turn};
+use super::{SessionActor, bounded_store, turn};
 
 impl SessionActor {
     /// Stops claims, drains the child within `stop_drain_deadline`, records what still
@@ -46,13 +46,12 @@ impl SessionActor {
                 _ => self.interrupt().await?,
             }
         }
-        timeout(
+        bounded_store(
             self.config.parts().store_op_deadline,
             self.db.close_clean(&self.lease),
+            "clean close failed",
         )
-        .await
-        .map_err(|_elapsed| Error::timeout())?
-        .map_err(|source| Error::session(source, "clean close failed"))?;
+        .await?;
         self.publisher.closed();
         Ok(())
     }
