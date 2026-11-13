@@ -76,6 +76,26 @@ fn corrupt_registry_is_a_clear_local_store_error() {
 }
 
 #[test]
+fn registry_updates_from_threads_do_not_lose_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("masters.json");
+    let mut workers = Vec::new();
+    for byte in 1..=8 {
+        let path = path.clone();
+        workers.push(std::thread::spawn(move || {
+            FileRegistry::new(path)
+                .save(&entry(byte, "worker"))
+                .unwrap();
+        }));
+    }
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    let entries = FileRegistry::new(path).entries().unwrap();
+    assert_eq!(entries.len(), 8);
+}
+
+#[test]
 fn master_selection_by_label_or_id_prefix() {
     let home = entry(1, "home");
     let work = entry(2, "work");

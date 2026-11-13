@@ -4,10 +4,13 @@
 //! secrets (device keys live in the key store) and has no migration path.
 use crate::prelude::*;
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use client_runtime::re_exports::MasterId;
 use client_runtime::{MasterEntry, MasterKey, RegistryStore};
@@ -17,6 +20,10 @@ use serde_json::{Value, json};
 const FORMAT: &str = "tau-cli-registry-1";
 /// Largest registry file read, far above any real registry.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+/// Maximum time to wait for another CLI process to finish its update.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+/// Delay between attempts to create the registry lock.
+const LOCK_RETRY: Duration = Duration::from_millis(10);
 
 /// Registry entries in one JSON file, rewritten atomically on every change.
 /// Methods block on file I/O.
@@ -62,6 +69,10 @@ impl FileRegistry {
     fn update(&self, change: impl FnOnce(&mut Vec<MasterEntry>)) -> Result<(), Error> {
         // The guard protects no data, so a poisoned lock is still usable.
         let _guard = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+        create_private_dir(self.path.parent().unwrap_or_else(|| Path::new(".")))
+            .map_err(|error| self.failure("cannot be written", error))?;
+        let _lock = RegistryLock::acquire(&self.path)
+            .map_err(|error| self.failure("cannot be locked", error))?;
         let mut entries = self.entries()?;
         change(&mut entries);
         let bytes = encode(&entries);
@@ -168,6 +179,49 @@ fn read_bounded(path: &Path) -> std::io::Result<Vec<u8>> {
         .take(MAX_FILE_BYTES)
         .read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// A sidecar lock serialized by atomic creation; all registry writers use it.
+struct RegistryLock {
+    path: PathBuf,
+    _file: fs::File,
+}
+
+impl RegistryLock {
+    fn acquire(registry: &Path) -> std::io::Result<Self> {
+        let file_name = registry
+            .file_name()
+            .map(OsStr::to_os_string)
+            .unwrap_or_else(|| OsString::from("registry"));
+        let mut lock_name = file_name;
+        lock_name.push(".lock");
+        let path = registry.with_file_name(lock_name);
+        let deadline = Instant::now() + LOCK_WAIT;
+        loop {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            match options.open(&path) {
+                Ok(file) => return Ok(Self { path, _file: file }),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if Instant::now() >= deadline {
+                        return Err(error);
+                    }
+                    thread::sleep(LOCK_RETRY);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+impl Drop for RegistryLock {
+    fn drop(&mut self) {
+        match fs::remove_file(&self.path) {
+            Ok(()) | Err(_) => {}
+        }
+    }
 }
 
 /// Writes a private temporary, syncs it and renames it over `path`.

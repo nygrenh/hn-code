@@ -16,7 +16,7 @@ use crate::config::Settings;
 
 mod catalog;
 mod masters;
-mod turns;
+pub(crate) mod turns;
 
 /// Runs the command `cli` names. Ctrl-C ends a subcommand with
 /// [`ErrorKind::Interrupted`]; the inline UI handles it as a key instead.

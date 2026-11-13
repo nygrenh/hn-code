@@ -262,10 +262,18 @@ fn open(client: &Client, session: Q<SessionId>, follow: FollowMode) -> Result<()
 }
 
 fn read_stdin() -> Result<String, Error> {
-    let mut text = String::new();
-    std::io::stdin()
-        .take(MAX_MESSAGE_BYTES)
-        .read_to_string(&mut text)
+    read_message(std::io::stdin())
+}
+
+pub(crate) fn read_message(input: impl Read) -> Result<String, Error> {
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_MESSAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| cli_err!(Usage, "the message on stdin cannot be read", error))?;
-    Ok(text)
+    if u64::try_from(bytes.len()).is_ok_and(|len| len > MAX_MESSAGE_BYTES) {
+        return Err(cli_err!(Usage, "the message on stdin is too large"));
+    }
+    String::from_utf8(bytes)
+        .map_err(|error| cli_err!(Usage, "the message on stdin is not valid UTF-8", error))
 }

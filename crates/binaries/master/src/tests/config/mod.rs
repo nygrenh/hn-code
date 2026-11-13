@@ -1,7 +1,12 @@
 //! Flag, environment, file and default precedence, and rejected values.
 use crate::prelude::*;
 
-use std::{ffi::OsString, net::SocketAddr, path::PathBuf};
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    net::SocketAddr,
+    path::PathBuf,
+};
 
 use crate::{
     args,
@@ -140,6 +145,43 @@ fn invalid_values_are_config_errors() {
 }
 
 #[test]
+fn endpoint_urls_are_structurally_validated() {
+    for endpoint in [
+        "ws://",
+        "ws://host:bad",
+        "ws://host:65536",
+        "ws://host name",
+        "ws://[::1",
+        "ws://::1",
+        "ws://[::1]oops",
+        "ws://host/%zz",
+    ] {
+        let overrides = Overrides {
+            endpoints: vec![endpoint.to_owned()],
+            ..Overrides::default()
+        };
+        let error = Settings::resolve(dir(), overrides, FileConfig::default()).unwrap_err();
+        assert!(
+            matches!(error.kind(), ErrorKind::Config),
+            "{endpoint}: {error}"
+        );
+    }
+    for endpoint in [
+        "ws://localhost",
+        "wss://tau.example/ws",
+        "ws://127.0.0.1:4321/path?query#fragment",
+        "ws://[::1]:4321",
+    ] {
+        let overrides = Overrides {
+            endpoints: vec![endpoint.to_owned()],
+            ..Overrides::default()
+        };
+        Settings::resolve(dir(), overrides, FileConfig::default())
+            .unwrap_or_else(|error| panic!("{endpoint}: {error}"));
+    }
+}
+
+#[test]
 fn invalid_config_files_are_rejected() {
     for text in [
         "listen = ",
@@ -206,6 +248,23 @@ fn data_dir_comes_from_flags_then_xdg_then_home_and_is_made_absolute() {
     };
     let settings = Settings::load(relative, &env(&[])).unwrap();
     assert!(settings.data_dir().is_absolute());
+}
+
+#[test]
+fn invite_output_treats_a_closed_pipe_as_success() {
+    struct ClosedPipe;
+
+    impl Write for ClosedPipe {
+        fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    args::write_invite_to(ClosedPipe, "tau://pair").unwrap();
 }
 
 #[test]

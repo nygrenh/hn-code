@@ -1,7 +1,13 @@
 //! Command-line arguments and subcommand dispatch.
 use crate::prelude::*;
 
-use std::{ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::{ArgAction, Args, Parser, Subcommand};
 
@@ -123,9 +129,28 @@ pub(crate) async fn run(command: Option<Command>, settings: Settings) -> Result<
         None | Some(Command::Serve) => crate::serve::serve(settings).await,
         Some(Command::Invite(args)) => {
             let link = crate::invite::invite(&settings, &args.label, args.ttl).await?;
-            println!("{link}");
-            Ok(())
+            write_invite(&link)
         }
+    }
+}
+
+fn write_invite(link: &str) -> Result<(), Error> {
+    write_invite_to(io::stdout().lock(), link)
+}
+
+pub(crate) fn write_invite_to(mut output: impl Write, link: &str) -> Result<(), Error> {
+    let result = output
+        .write_all(link.as_bytes())
+        .and_then(|()| output.write_all(b"\n"))
+        .and_then(|()| output.flush());
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(master_err!(
+            Runtime,
+            "invite output cannot be written",
+            error
+        )),
     }
 }
 
