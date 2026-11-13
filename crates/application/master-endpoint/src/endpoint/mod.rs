@@ -125,7 +125,7 @@ impl Endpoint {
 
 async fn accept(shared: Arc<Shared>, listener: Box<dyn RawListener>, token: CancellationToken) {
     let parts = shared.config.parts().clone();
-    let cap = parts.max_connections.saturating_add(parts.max_unpaired);
+    let cap = parts.max_connections;
     let mut connections = JoinSet::new();
     loop {
         let full = connections.len() >= cap;

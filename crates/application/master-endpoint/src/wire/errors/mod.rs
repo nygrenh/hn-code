@@ -50,6 +50,18 @@ pub(crate) fn local(detail: &ErrorDetail, message: &str, retry_after_ms: Option<
     WireError::new(detail, message, retry_after_ms).unwrap_or_else(|_unencodable| fallback())
 }
 
+/// Builds the endpoint's standard malformed-request error.
+pub(crate) fn malformed_request(field: &str) -> WireError {
+    local(
+        &ErrorDetail::InvalidRequest {
+            field: field.to_owned(),
+            reason: InvalidRequestReason::MALFORMED,
+        },
+        "invalid request",
+        None,
+    )
+}
+
 /// An `internal` error with a fresh incident id, logged under that id.
 pub(crate) fn internal(context: &str) -> WireError {
     let incident = incident();

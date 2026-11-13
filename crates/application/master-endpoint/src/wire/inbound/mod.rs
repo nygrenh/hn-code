@@ -14,29 +14,17 @@ use catalog::{
 };
 use id_base::SessionId;
 use master_runtime::{AddProfile, CreateInvite, CreateSession, PairRequest, RegisterProject};
-use protocol::{ErrorDetail, InvalidRequestReason, ReasoningLevel, WireError};
+use protocol::{ReasoningLevel, WireError};
 use session_runtime::{EnqueueRequest, EventCursor, StopRequest, SubscribeRequest};
 use work_queue::{
     Attachment, AttachmentName, ContentPreview, Delivery, EnqueueCommand, ItemPayload, Lane,
     MessageContent, Mode, StopScope, Title, TurnMessage, TurnOverrides, TurnPayload,
 };
 
-use crate::wire::errors::local;
-
-/// A rejected request field.
-pub(crate) fn invalid(field: &str) -> WireError {
-    local(
-        &ErrorDetail::InvalidRequest {
-            field: field.to_owned(),
-            reason: InvalidRequestReason::MALFORMED,
-        },
-        "invalid request",
-        None,
-    )
-}
+use crate::wire::errors::malformed_request;
 
 fn check<T, E>(field: &'static str, value: Result<T, E>) -> Result<T, WireError> {
-    value.map_err(|_rejected| invalid(field))
+    value.map_err(|_rejected| malformed_request(field))
 }
 
 pub(crate) fn mode(mode: protocol::Mode) -> Result<Mode, WireError> {
@@ -44,7 +32,7 @@ pub(crate) fn mode(mode: protocol::Mode) -> Result<Mode, WireError> {
         protocol::Mode::ASK => Ok(Mode::Ask),
         protocol::Mode::PLAN => Ok(Mode::Plan),
         protocol::Mode::AGENT => Ok(Mode::Agent),
-        _ => Err(invalid("mode")),
+        _ => Err(malformed_request("mode")),
     }
 }
 
@@ -53,7 +41,7 @@ pub(crate) fn register_project(
 ) -> Result<RegisterProject, WireError> {
     let path = PathBuf::from(&body.repo_path);
     if !path.is_absolute() {
-        return Err(invalid("repo_path"));
+        return Err(malformed_request("repo_path"));
     }
     Ok(RegisterProject {
         repo_path: path,
@@ -81,7 +69,7 @@ pub(crate) fn create_session(body: &protocol::CreateSession) -> Result<CreateSes
 
 pub(crate) fn title(text: &str) -> Result<Title, WireError> {
     if text.is_empty() {
-        return Err(invalid("title"));
+        return Err(malformed_request("title"));
     }
     check("title", Title::new(text))
 }
@@ -130,7 +118,7 @@ fn profile_params(params: protocol::ProfileParamsW) -> Result<ProfileParams, Wir
                 ReasoningLevel::LOW => Ok(ReasoningEffort::Low),
                 ReasoningLevel::MEDIUM => Ok(ReasoningEffort::Medium),
                 ReasoningLevel::HIGH => Ok(ReasoningEffort::High),
-                _ => Err(invalid("params.reasoning")),
+                _ => Err(malformed_request("params.reasoning")),
             })
             .transpose()?,
     })

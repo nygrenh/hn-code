@@ -17,9 +17,8 @@ use time_base::Timestamp;
 use crate::{
     conn::{Conn, reader::Order},
     wire::{
-        errors::{internal, local, wire_error},
-        inbound::{self, invalid},
-        outbound,
+        errors::{internal, local, malformed_request, wire_error},
+        inbound, outbound,
     },
 };
 
@@ -311,7 +310,7 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
 
 async fn pair(conn: &Conn, body: &protocol::Pair) -> Result<ServerBody, WireError> {
     if conn.device().is_some() {
-        return Err(invalid("pair"));
+        return Err(malformed_request("pair"));
     }
     let admission = &conn.shared.admission;
     if let Err(wait) = admission.pairing_attempt(conn.peer_key, conn.peer_addr, Instant::now()) {
@@ -375,7 +374,7 @@ async fn read_blob(conn: &Conn, body: &protocol::ReadBlob) -> Result<ServerBody,
     };
     let len = usize::try_from(body.len).unwrap_or(usize::MAX);
     if len == 0 || len > max_chunk {
-        return Err(invalid("range"));
+        return Err(malformed_request("range"));
     }
     conn.shared
         .runtime
@@ -389,7 +388,7 @@ async fn read_blob(conn: &Conn, body: &protocol::ReadBlob) -> Result<ServerBody,
         .read(body.session_id, digest, body.offset, len)
         .await
         .map_err(|error| match error.kind() {
-            ErrorKind::Invalid { .. } => invalid("range"),
+            ErrorKind::Invalid { .. } => malformed_request("range"),
             _ => internal("blob read failed"),
         })?;
     let Some(range) = range else {
@@ -425,7 +424,7 @@ fn precondition(current: &PreconditionCurrent) -> WireError {
 }
 
 fn limit(value: u16) -> Result<PageLimit, WireError> {
-    PageLimit::try_from(value).map_err(|_rejected| invalid("limit"))
+    PageLimit::try_from(value).map_err(|_rejected| malformed_request("limit"))
 }
 
 const fn archived(include: Archived) -> ArchivedFilter {
@@ -444,12 +443,16 @@ fn page_token(last_activity_ms: i64, session: id_base::SessionId) -> PageToken {
 
 fn page_cursor(token: &PageToken) -> Result<SessionPageCursor, WireError> {
     let bytes = token.as_bytes();
-    let (millis, id) = bytes.split_at_checked(8).ok_or_else(|| invalid("after"))?;
-    let millis: [u8; 8] = millis.try_into().map_err(|_short| invalid("after"))?;
-    let id: [u8; 16] = id.try_into().map_err(|_short| invalid("after"))?;
+    let (millis, id) = bytes
+        .split_at_checked(8)
+        .ok_or_else(|| malformed_request("after"))?;
+    let millis: [u8; 8] = millis
+        .try_into()
+        .map_err(|_short| malformed_request("after"))?;
+    let id: [u8; 16] = id.try_into().map_err(|_short| malformed_request("after"))?;
     Ok(SessionPageCursor {
         last_activity_at: Timestamp::from_unix_millis(i64::from_be_bytes(millis))
-            .map_err(|_invalid| invalid("after"))?,
+            .map_err(|_invalid| malformed_request("after"))?,
         session_id: id_base::SessionId::from_bytes(id),
     })
 }

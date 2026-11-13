@@ -16,9 +16,8 @@ use id_base::SessionId;
 use observe_base::tracing::debug;
 use protocol::{
     BusyScope, CancelRequest, ClientBody, Corr, DecodeContext, Decoded, Direction, ErrorDetail,
-    FrameHeader, Goodbye, GoodbyeReason, InvalidFrameReason, InvalidRequestReason, MAX_BODY,
-    NotFoundEntity, Pong, ServerBody, SubId, SubscriptionErrorReason, UNPAIRED_MAX_BODY,
-    Unsubscribed, WireError,
+    FrameHeader, Goodbye, GoodbyeReason, InvalidFrameReason, MAX_BODY, NotFoundEntity, Pong,
+    ServerBody, SubId, SubscriptionErrorReason, UNPAIRED_MAX_BODY, Unsubscribed,
 };
 use runtime_base::CancellationToken;
 use secure_channel::{RecvHalf, SendHalf};
@@ -27,7 +26,10 @@ use tokio::{sync::watch, task::JoinSet};
 use crate::{
     conn::{Conn, Inflight, SubEntry, bootstrap, dispatch, subs},
     transport::{RawReader, RawWriter, RecvOutcome},
-    wire::{errors::local, outbound::millis},
+    wire::{
+        errors::{local, malformed_request},
+        outbound::millis,
+    },
 };
 
 /// Why the read loop stopped.
@@ -272,7 +274,7 @@ impl Reader {
             return None;
         }
         if corr == Corr(0) {
-            self.conn.reject(corr, invalid_request("corr"));
+            self.conn.reject(corr, malformed_request("corr"));
             return None;
         }
         if let ClientBody::Unsubscribe(unsubscribe) = body {
@@ -284,7 +286,7 @@ impl Reader {
             let inflight = self.conn.inflight();
             if inflight.contains_key(&corr) {
                 drop(inflight);
-                self.conn.reject(corr, invalid_request("corr"));
+                self.conn.reject(corr, malformed_request("corr"));
                 return None;
             }
             if inflight.len() >= parts.max_inflight {
@@ -351,7 +353,7 @@ impl Reader {
 
     fn reserve_sub(&mut self, corr: Corr, sub: SubId) -> bool {
         if sub == SubId(0) {
-            self.conn.reject(corr, invalid_request("sub"));
+            self.conn.reject(corr, malformed_request("sub"));
             return false;
         }
         let mut subs = self.conn.subs();
@@ -437,17 +439,6 @@ impl Reader {
             local(&ErrorDetail::Cancelled, "request cancelled", None),
         );
     }
-}
-
-fn invalid_request(field: &str) -> WireError {
-    local(
-        &ErrorDetail::InvalidRequest {
-            field: field.to_owned(),
-            reason: InvalidRequestReason::MALFORMED,
-        },
-        "invalid request",
-        None,
-    )
 }
 
 /// Reads may be cancelled; a routed mutation always answers.

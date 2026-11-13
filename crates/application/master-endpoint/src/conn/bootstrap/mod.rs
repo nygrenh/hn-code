@@ -62,12 +62,19 @@ pub(crate) fn paired_capabilities() -> Vec<Capability> {
 }
 
 /// The limits a paired connection is granted.
-pub(crate) fn paired_limits(shared: &Shared, codec: WireCodec, idle_ms: u32) -> LimitsW {
-    let mut limits = LimitsW::paired(codec, idle_ms);
+fn configured_limits(shared: &Shared, mut limits: LimitsW) -> LimitsW {
     let parts = shared.config.parts();
     limits.max_inflight = u16::try_from(parts.max_inflight).unwrap_or(u16::MAX);
     limits.max_subscriptions = u16::try_from(parts.max_subscriptions).unwrap_or(u16::MAX);
     limits
+}
+
+pub(crate) fn paired_limits(shared: &Shared, codec: WireCodec, idle_ms: u32) -> LimitsW {
+    configured_limits(shared, LimitsW::paired(codec, idle_ms))
+}
+
+fn unpaired_limits(shared: &Shared, codec: WireCodec, idle_ms: u32) -> LimitsW {
+    configured_limits(shared, LimitsW::unpaired(codec, idle_ms))
 }
 
 /// Reads `Hello` and answers it. `None` means the connection was refused and closed.
@@ -238,7 +245,7 @@ fn welcome(shared: &Shared, negotiated: &Negotiated) -> Welcome {
         Admitted::Unpaired { .. } => (
             None,
             vec![Capability::new(Capability::PAIR)],
-            LimitsW::unpaired(codec, negotiated.idle_ms),
+            unpaired_limits(shared, codec, negotiated.idle_ms),
         ),
     };
     Welcome {

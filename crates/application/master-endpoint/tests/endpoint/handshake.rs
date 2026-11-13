@@ -32,6 +32,27 @@ async fn a_wrong_prologue_master_fails_the_handshake_without_an_app_frame() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn total_connection_cap_applies_to_unpaired_connections() {
+    bounded(async {
+        let master = Master::start_with(|parts| parts.max_connections = 1).await;
+        let first = Client::unpaired(&master, WireCodec::Postcard).await;
+        let second = tokio::time::timeout(
+            Duration::from_millis(500),
+            Client::boot(
+                &master,
+                device_key(),
+                hello(master.runtime.master_id(), WireCodec::Postcard),
+            ),
+        )
+        .await;
+        assert!(second.is_err(), "second connection exceeded total cap");
+        drop(first);
+        master.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hello_for_another_master_is_rejected_as_wrong_master() {
     bounded(async {
         let master = Master::start().await;
@@ -89,6 +110,24 @@ async fn a_revoked_device_completes_noise_but_its_hello_is_rejected_unauthorized
         .await
         .reject();
         assert_eq!(reject.code.reason(), Some(RejectReason::Unauthorized));
+        master.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paired_welcome_advertises_configured_request_capacities() {
+    bounded(async {
+        let master = Master::start_with(|parts| {
+            parts.max_inflight = 3;
+            parts.max_subscriptions = 2;
+        })
+        .await;
+        let client = Client::paired(&master, WireCodec::Postcard).await;
+        let limits = client.welcome.as_ref().expect("welcome").limits;
+        assert_eq!(limits.max_inflight, 3);
+        assert_eq!(limits.max_subscriptions, 2);
+        drop(client);
         master.stop().await;
     })
     .await;
