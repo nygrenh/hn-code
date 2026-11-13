@@ -1,0 +1,17 @@
+[package]
+name = "tau-tools-workspace"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+agent = { workspace = true }
+error-base = { workspace = true }
+exec = { workspace = true }
+runtime-base = { workspace = true }
+worktree = { workspace = true }

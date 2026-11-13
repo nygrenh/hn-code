@@ -112,6 +112,7 @@ crossterm = { version = "0.28.1", default-features = false }
 unicode-width = "0.2.0"
 vt100 = "0.15.2"
 signal-hook = { version = "0.3.18", default-features = false }
+iced = { version = "0.14.0", default-features = false }
 
 [workspace.dependencies.base]
 path = "crates/foundation/base/base"
@@ -200,6 +201,9 @@ package = "tau-agent"
 [workspace.dependencies.agent-openai]
 path = "crates/agent/agent-openai"
 package = "tau-agent-openai"
+[workspace.dependencies.tools-workspace]
+path = "crates/agent/tools-workspace"
+package = "tau-tools-workspace"
 [workspace.dependencies.worktree]
 path = "crates/workspace/worktree"
 package = "tau-worktree"

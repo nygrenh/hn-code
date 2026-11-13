@@ -41,6 +41,8 @@ DOMAIN_TYPE_CRATES = frozenset({"tau-session", "tau-catalog", "tau-work-queue"})
 WIRE_CONVERSION_CRATES = frozenset({"tau-master-endpoint", "tau-client-state"})
 # Wire and codec crates the master binary must leave to master-endpoint.
 MASTER_BINARY_FORBIDDEN = frozenset({"sqlx", "tau-protocol", "tau-codec-json", "tau-codec-postcard"})
+# Client binaries that follow the client-crate dependency rules.
+CLIENT_BINARIES = frozenset({"tau-gui"})
 # Core-side storage adapters client crates must not use.
 CORE_STORAGE = frozenset({"tau-session-sqlite", "tau-master-sqlite"})
 # Storage adapters whose port lives in client-state.
@@ -117,7 +119,9 @@ def _violation(crate: Crate, dep_name: str, dep: Crate | None) -> str | None:
         return "domain crates may only use the event-records protocol crate"
     if crate.category == "application" and (dep.name in ADAPTERS or (dep.category == "storage" and not dep.is_base)):
         return "application crates must not depend on concrete adapters"
-    if crate.category == "client" and (dep.category == "application" or dep.name in CORE_STORAGE):
+    if (crate.category == "client" or crate.name in CLIENT_BINARIES) and (
+        dep.category == "application" or dep.name in CORE_STORAGE
+    ):
         return "client crates must not depend on application crates or core storage adapters"
     if crate.category == "storage" and dep.category == "application":
         return "storage adapters must not depend on application crates"

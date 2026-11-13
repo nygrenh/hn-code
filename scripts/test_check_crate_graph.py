@@ -107,6 +107,26 @@ class CrateGraphTests(unittest.TestCase):
             runtime = package("tau-client-runtime", "crates/client/client-runtime", target["name"])
             self.assertEqual(len(check(target, runtime)), 1, target["name"])
 
+    def test_gui_depending_on_application_or_core_storage_is_rejected(self) -> None:
+        app = package("tau-master-runtime", "crates/application/master-runtime")
+        session_db = package("tau-session-sqlite", "crates/storage/session-sqlite")
+        for target in (app, session_db):
+            gui = package("tau-gui", "crates/binaries/gui", target["name"])
+            self.assertIn("client crates", check(target, gui)[0], target["name"])
+
+    def test_gui_may_compose_client_crates(self) -> None:
+        runtime = package("tau-client-runtime", "crates/client/client-runtime")
+        state = package("tau-client-state", "crates/client/client-state")
+        gui = package("tau-gui", "crates/binaries/gui", "tau-client-runtime", "tau-client-state")
+        self.assertEqual(check(runtime, state, gui), [])
+
+    def test_application_depending_on_tools_workspace_is_rejected(self) -> None:
+        tools = package("tau-tools-workspace", "crates/agent/tools-workspace")
+        app = package("tau-turn-engine", "crates/application/turn-engine", "tau-tools-workspace")
+        master = package("tau-master", "crates/binaries/master", "tau-tools-workspace")
+        self.assertEqual(len(check(tools, app)), 1)
+        self.assertEqual(check(tools, master), [])
+
     def test_new_domain_and_storage_crates_conform(self) -> None:
         queue = package("tau-work-queue", "crates/domain/work-queue", "tau-id-base")
         catalog = package("tau-catalog", "crates/domain/catalog", "tau-id-base")

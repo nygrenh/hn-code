@@ -1,0 +1,25 @@
+[package]
+name = "tau-gui"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[[bin]]
+name = "tau-gui"
+path = "src/main.rs"
+
+[dependencies]
+client-runtime = { workspace = true }
+client-state = { workspace = true }
+error-base = { workspace = true }
+process-base = { workspace = true }
+# wgpu with tiny-skia fallback, X11 and Wayland windowing, tokio executor shared with client-runtime.
+iced = { workspace = true, features = [
+  "wgpu",
+  "tiny-skia",
+  "x11",
+  "wayland",
+  "tokio",
+] }
