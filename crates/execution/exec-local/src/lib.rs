@@ -424,7 +424,7 @@ impl<E, W, B> LocalExecutionService<E, W, B> {
 }
 impl<E, W, B> LocalExecutionService<E, W, B>
 where
-    E: CommandExecutor,
+    E: CommandExecutor<Error = Error>,
     W: WorktreeManager,
     B: BlobStore,
 {
@@ -463,7 +463,7 @@ where
             .executor
             .execute(worktree.path(), command, cancellation)
             .await
-            .map_err(|error| exec_local_err!(Io, "command execution failed", error,))?;
+            .map_err(translate_command_error)?;
         let stdout_blob = self.store_if_large(result.stdout()).await?;
         let stderr_blob = self.store_if_large(result.stderr()).await?;
         Ok(ExecutionArtifacts {
@@ -514,10 +514,50 @@ where
         let removed = remove_staged_file(&path).await;
         match (stored, removed) {
             (Ok(digest), Ok(())) => Ok(digest),
-            (Err(error), _) => Err(error),
+            (Err(publication), Ok(())) => Err(publication),
+            (Err(publication), Err(cleanup)) => {
+                Err(publication_and_cleanup_error(publication, cleanup))
+            }
             (Ok(_), Err(error)) => Err(error),
         }
     }
+}
+
+fn translate_command_error(error: Error) -> Error {
+    match error.kind().clone() {
+        ErrorKind::InvalidConfiguration => error_base::translate(
+            error,
+            ErrorKind::InvalidConfiguration,
+            "command execution failed",
+        ),
+        ErrorKind::ResourceLimit => {
+            error_base::translate(error, ErrorKind::ResourceLimit, "command execution failed")
+        }
+        ErrorKind::Spawn => {
+            error_base::translate(error, ErrorKind::Spawn, "command execution failed")
+        }
+        ErrorKind::Io => error_base::translate(error, ErrorKind::Io, "command execution failed"),
+        ErrorKind::Cleanup => {
+            error_base::translate(error, ErrorKind::Cleanup, "command execution failed")
+        }
+        ErrorKind::Worktree => {
+            error_base::translate(error, ErrorKind::Worktree, "command execution failed")
+        }
+        ErrorKind::Blob => {
+            error_base::translate(error, ErrorKind::Blob, "command execution failed")
+        }
+        ErrorKind::Internal => {
+            error_base::translate(error, ErrorKind::Internal, "command execution failed")
+        }
+    }
+}
+
+fn publication_and_cleanup_error(publication: Error, cleanup: Error) -> Error {
+    exec_local_err!(
+        Blob,
+        format!("failed to store command output; failed to remove staged output: {cleanup}"),
+        publication,
+    )
 }
 
 async fn remove_staged_file(path: &Path) -> Result<(), Error> {
@@ -814,6 +854,165 @@ mod tests {
             )
             .await
             .expect("clean worktree removed");
+    }
+
+    fn injected_command_error(kind: ErrorKind) -> Error {
+        match kind {
+            ErrorKind::InvalidConfiguration => {
+                exec_local_err!(InvalidConfiguration, "injected command failure")
+            }
+            ErrorKind::ResourceLimit => exec_local_err!(ResourceLimit, "injected command failure"),
+            ErrorKind::Spawn => exec_local_err!(Spawn, "injected command failure"),
+            ErrorKind::Io => exec_local_err!(Io, "injected command failure"),
+            ErrorKind::Cleanup => exec_local_err!(Cleanup, "injected command failure"),
+            ErrorKind::Worktree => exec_local_err!(Worktree, "injected command failure"),
+            ErrorKind::Blob => exec_local_err!(Blob, "injected command failure"),
+            ErrorKind::Internal => exec_local_err!(Internal, "injected command failure"),
+        }
+    }
+
+    #[test]
+    fn translates_command_error_categories_without_collapsing_them() {
+        let kinds = [
+            ErrorKind::InvalidConfiguration,
+            ErrorKind::ResourceLimit,
+            ErrorKind::Spawn,
+            ErrorKind::Io,
+            ErrorKind::Cleanup,
+            ErrorKind::Worktree,
+            ErrorKind::Blob,
+            ErrorKind::Internal,
+        ];
+        for kind in kinds {
+            let expected = kind.clone();
+            let translated = translate_command_error(injected_command_error(kind));
+            assert_eq!(translated.kind(), expected);
+            assert_eq!(translated.to_string(), "command execution failed");
+            assert_eq!(
+                std::error::Error::source(&translated)
+                    .expect("translated command source")
+                    .to_string(),
+                "injected command failure"
+            );
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct PublicationFailureBlobStore;
+
+    #[derive(Debug)]
+    struct PublicationFailure;
+
+    impl std::fmt::Display for PublicationFailure {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("injected publication failure")
+        }
+    }
+
+    impl std::error::Error for PublicationFailure {}
+
+    fn publication_failure() -> PublicationFailure {
+        PublicationFailure
+    }
+
+    impl BlobStore for PublicationFailureBlobStore {
+        type Error = PublicationFailure;
+
+        fn put_file<'a>(
+            &'a self,
+            source: PathBuf,
+            _expect: PutExpect,
+        ) -> base::BoxFuture<'a, Result<blobs::BlobInfo, Self::Error>> {
+            Box::pin(async move {
+                let _remove_result = tokio::fs::remove_file(&source).await;
+                let _create_result = tokio::fs::create_dir(&source).await;
+                Err(publication_failure())
+            })
+        }
+
+        fn open_range<'a>(
+            &'a self,
+            _digest: BlobDigest,
+            _size: u64,
+            _offset: u64,
+            _len: usize,
+        ) -> base::BoxFuture<'a, Result<blobs::BlobRange, Self::Error>> {
+            Box::pin(async { Err(publication_failure()) })
+        }
+
+        fn exists<'a>(
+            &'a self,
+            _digest: BlobDigest,
+        ) -> base::BoxFuture<'a, Result<bool, Self::Error>> {
+            Box::pin(async { Err(publication_failure()) })
+        }
+
+        fn list<'a>(&'a self) -> base::BoxFuture<'a, Result<Vec<blobs::BlobEntry>, Self::Error>> {
+            Box::pin(async { Err(publication_failure()) })
+        }
+
+        fn delete<'a>(
+            &'a self,
+            _digest: BlobDigest,
+        ) -> base::BoxFuture<'a, Result<bool, Self::Error>> {
+            Box::pin(async { Err(publication_failure()) })
+        }
+
+        fn collect_garbage<'a>(
+            &'a self,
+            _request: blobs::GcRequest,
+        ) -> base::BoxFuture<'a, Result<blobs::GcReport, Self::Error>> {
+            Box::pin(async { Err(publication_failure()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn preserves_publication_source_when_staged_output_cleanup_fails() {
+        let fixture = Fixture::new();
+        let scratch = fixture.0.join("scratch");
+        tokio::fs::create_dir_all(&scratch)
+            .await
+            .expect("scratch directory");
+        let service = LocalExecutionService::new(
+            LocalExecutor::new(1).expect("executor"),
+            GitWorktreeManager::default(),
+            PublicationFailureBlobStore,
+            1,
+            16,
+            &scratch,
+        )
+        .expect("service");
+
+        let error = service
+            .store_if_large(b"oversized output")
+            .await
+            .expect_err("publication and cleanup failures");
+        assert_eq!(error.kind(), ErrorKind::Blob);
+        assert!(error.to_string().contains("failed to remove staged output"));
+        let publication = std::error::Error::source(&error).expect("publication source");
+        assert_eq!(publication.to_string(), "failed to store command output");
+        assert_eq!(
+            std::error::Error::source(publication)
+                .expect("blob publication source")
+                .to_string(),
+            "injected publication failure"
+        );
+        let mut entries = tokio::fs::read_dir(&scratch)
+            .await
+            .expect("scratch listing");
+        let staged = entries
+            .next_entry()
+            .await
+            .expect("staged entry result")
+            .expect("staged entry");
+        assert!(staged.file_type().await.expect("staged type").is_dir());
+        assert!(
+            entries
+                .next_entry()
+                .await
+                .expect("second entry result")
+                .is_none()
+        );
     }
 }
 
