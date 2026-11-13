@@ -29,6 +29,22 @@ async fn spool_appends_reads_tail_and_publishes_as_blob() {
 }
 
 #[tokio::test]
+async fn duplicate_spool_handles_share_per_key_accounting() {
+    let fixture = Fixture::new();
+    let store = fixture.store_with(FsLimits::DEFAULT.with_max_spool_bytes(8));
+    let first = store.open_spool(key(9)).await.unwrap();
+    let second = store.open_spool(key(9)).await.unwrap();
+    first.append(b"123456".to_vec()).await.unwrap();
+    assert_eq!(second.append(b"7890".to_vec()).await.unwrap(), 8);
+    assert!(second.truncated());
+    assert_eq!(first.tail(100).await.unwrap(), b"12345678");
+    first.discard().await.unwrap();
+    let replacement = store.open_spool(key(9)).await.unwrap();
+    replacement.append(b"fresh".to_vec()).await.unwrap();
+    assert_eq!(replacement.tail(100).await.unwrap(), b"fresh");
+}
+
+#[tokio::test]
 async fn spool_beyond_the_cap_is_truncated() {
     let fixture = Fixture::new();
     let store = fixture.store_with(FsLimits::DEFAULT.with_max_spool_bytes(8));
@@ -67,6 +83,24 @@ async fn foreign_files_in_logs_are_not_spool_keys() {
     fs::write(logs.join(".out"), b"x").unwrap();
     fs::write(logs.join("NOT-A-UUID.out"), b"x").unwrap();
     assert_eq!(store.spool_keys().await.unwrap(), [key(1)]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlinked_spool_file_is_rejected() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let logs = fixture.session().join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    std::os::unix::fs::symlink(
+        fixture.source("outside", b"secret"),
+        logs.join(format!("{}.out", key(7))),
+    )
+    .unwrap();
+    assert_eq!(
+        store.open_spool(key(7)).await.unwrap_err().kind(),
+        ErrorKind::Corrupt
+    );
 }
 
 #[test]

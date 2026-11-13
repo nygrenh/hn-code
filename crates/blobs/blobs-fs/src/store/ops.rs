@@ -12,8 +12,8 @@ use blobs::{BlobDigest, BlobEntry, BlobInfo, GcReport, GcRequest, PutExpect, par
 
 use crate::{
     fsops::{
-        create_new_file, ensure_private_dir, hash_copy, io_error, modified_at, regular_file_len,
-        remove_file_if_present, sync_dir, touch,
+        create_new_file, ensure_private_dir, hash_copy, io_error, modified_at, real_dir,
+        regular_file_len, remove_file_if_present, sync_dir, touch,
     },
     layout::shard_name,
     shared::Shared,
@@ -49,6 +49,17 @@ pub(crate) fn put_file(
     source: &Path,
     expect: PutExpect,
 ) -> Result<BlobInfo, Error> {
+    put_file_with_reserved(shared, source, expect, 0)
+}
+
+/// Publishes a file while treating `reserved` bytes as quota already held by
+/// its caller, such as an upload being converted into a blob.
+pub(crate) fn put_file_with_reserved(
+    shared: &Shared,
+    source: &Path,
+    expect: PutExpect,
+    reserved: u64,
+) -> Result<BlobInfo, Error> {
     let metadata = match fs::symlink_metadata(source) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -69,7 +80,15 @@ pub(crate) fn put_file(
     ensure_private_dir(&shared.layout.sha256_dir())?;
     ensure_private_dir(&shared.layout.tmp_dir())?;
     let (temporary, temporary_file) = create_temp(shared)?;
-    let result = stage_and_link(shared, source, expect, cap, &temporary, temporary_file);
+    let result = stage_and_link(
+        shared,
+        source,
+        expect,
+        cap,
+        reserved,
+        &temporary,
+        temporary_file,
+    );
     // On success the blob is already durable; a leftover temp is collected later.
     let cleanup =
         remove_file_if_present(&temporary).and_then(|_removed| sync_dir(&shared.layout.tmp_dir()));
@@ -87,6 +106,7 @@ fn stage_and_link(
     source: &Path,
     expect: PutExpect,
     cap: u64,
+    reserved: u64,
     temporary: &Path,
     mut temporary_file: File,
 ) -> Result<BlobInfo, Error> {
@@ -103,28 +123,39 @@ fn stage_and_link(
     }
     let _in_flight = shared.mark_inflight(digest)?;
     let destination = shared.layout.blob_path(digest);
+    let shard = shared.layout.shard_dir(digest);
+    ensure_private_dir(&shard)?;
     if regular_file_len(&destination)?.is_some() {
         return refresh_existing(&destination, digest, size);
     }
+    let mut quota = shared.lock_quota()?;
     let used = list(shared)?
         .iter()
         .fold(0_u64, |sum, entry| sum.saturating_add(entry.info().size()));
-    if used.saturating_add(size) > shared.limits.max_session_bytes() {
+    let additional = size.saturating_sub(reserved);
+    if used
+        .saturating_add(quota.reserved)
+        .saturating_add(additional)
+        > shared.limits.max_session_bytes()
+    {
         return Err(blobs_fs_err!(QuotaExceeded, "session blob quota exceeded"));
     }
-    temporary_file.sync_all().map_err(io_error)?;
-    drop(temporary_file);
-    let shard = shared.layout.shard_dir(digest);
-    ensure_private_dir(&shard)?;
-    match fs::hard_link(temporary, &destination) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            return refresh_existing(&destination, digest, size);
+    quota.reserved = quota.reserved.saturating_add(additional);
+    let result = (|| {
+        temporary_file.sync_all().map_err(io_error)?;
+        drop(temporary_file);
+        match fs::hard_link(temporary, &destination) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                return refresh_existing(&destination, digest, size);
+            }
+            Err(error) => return Err(io_error(error)),
         }
-        Err(error) => return Err(io_error(error)),
-    }
-    sync_dir(&shard)?;
-    Ok(BlobInfo::new(digest, size))
+        sync_dir(&shard)?;
+        Ok(BlobInfo::new(digest, size))
+    })();
+    quota.reserved = quota.reserved.saturating_sub(additional);
+    result
 }
 
 /// An identical blob already exists: verify it and restart its GC grace.
@@ -160,6 +191,9 @@ pub(crate) fn open_range(
     if len > shared.limits.max_chunk_bytes() {
         return Err(blobs_fs_err!(TooLarge, "read length exceeds chunk limit"));
     }
+    if !real_dir(&shared.layout.sha256_dir())? || !real_dir(&shared.layout.shard_dir(digest))? {
+        return Err(blobs_fs_err!(NotFound, "blob not found"));
+    }
     if offset > size {
         return Err(blobs_fs_err!(InvalidRequest, "read offset is past the end"));
     }
@@ -185,10 +219,16 @@ pub(crate) fn open_range(
 }
 
 pub(crate) fn exists(shared: &Shared, digest: BlobDigest) -> Result<bool, Error> {
+    if !real_dir(&shared.layout.sha256_dir())? || !real_dir(&shared.layout.shard_dir(digest))? {
+        return Ok(false);
+    }
     Ok(regular_file_len(&shared.layout.blob_path(digest))?.is_some())
 }
 
 pub(crate) fn delete(shared: &Shared, digest: BlobDigest) -> Result<bool, Error> {
+    if !real_dir(&shared.layout.sha256_dir())? || !real_dir(&shared.layout.shard_dir(digest))? {
+        return Ok(false);
+    }
     let removed = remove_file_if_present(&shared.layout.blob_path(digest))?;
     if removed {
         sync_dir(&shared.layout.shard_dir(digest))?;
@@ -198,6 +238,9 @@ pub(crate) fn delete(shared: &Shared, digest: BlobDigest) -> Result<bool, Error>
 
 /// Lists well-formed blob files; anything else under `blobs/sha256` is ignored.
 pub(crate) fn list(shared: &Shared) -> Result<Vec<BlobEntry>, Error> {
+    if !real_dir(&shared.layout.sha256_dir())? {
+        return Ok(Vec::new());
+    }
     let mut entries = Vec::new();
     for shard in read_dir_or_empty(&shared.layout.sha256_dir())? {
         let shard = shard.map_err(io_error)?;
@@ -238,6 +281,7 @@ fn read_dir_or_empty(path: &Path) -> Result<Vec<io::Result<fs::DirEntry>>, Error
 }
 
 pub(crate) fn collect_garbage(shared: &Shared, request: &GcRequest) -> Result<GcReport, Error> {
+    let _lifecycle = shared.lock_lifecycle()?;
     let staged: HashSet<BlobDigest> = upload::complete_targets(shared)?;
     let grace_ms = i64::try_from(request.grace().as_millis()).unwrap_or(i64::MAX);
     let cutoff = request.now().unix_millis().saturating_sub(grace_ms);
@@ -276,6 +320,9 @@ pub(crate) fn collect_garbage(shared: &Shared, request: &GcRequest) -> Result<Gc
 }
 
 fn remove_stale_temporaries(shared: &Shared, now_ms: i64, grace_ms: i64) -> Result<usize, Error> {
+    if !real_dir(&shared.layout.tmp_dir())? {
+        return Ok(0);
+    }
     let cutoff = now_ms.saturating_sub(grace_ms.max(MIN_STALE_TEMPORARY_MS));
     let mut count = 0;
     for entry in read_dir_or_empty(&shared.layout.tmp_dir())? {

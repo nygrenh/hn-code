@@ -17,6 +17,17 @@ pub(crate) fn io_error(error: io::Error) -> Error {
     blobs_fs_err!(Io, "blob filesystem operation failed", error,)
 }
 
+/// Confirms that `path` is a real directory. Missing directories are
+/// reported as `false`; symlinks and other entries are rejected.
+pub(crate) fn real_dir(path: &Path) -> Result<bool, Error> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_dir() => Ok(true),
+        Ok(_) => Err(blobs_fs_err!(InvalidRoot, "path is not a directory")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(error)),
+    }
+}
+
 /// Creates `path` and any missing parents with mode 0700, syncing each new
 /// entry's parent. An existing component must be a real directory.
 pub(crate) fn ensure_private_dir(path: &Path) -> Result<(), Error> {

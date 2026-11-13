@@ -320,6 +320,55 @@ async fn last_chunk_time_extends_the_expiry_deadline() {
 }
 
 #[tokio::test]
+async fn abort_propagates_corrupt_metadata() {
+    let fixture = Fixture::new();
+    let stage = fixture.store().upload_stage();
+    let id = begin(&stage, b"abc", 1, 1).await;
+    fs::write(upload_dir(&fixture, id).join("meta"), b"garbage").unwrap();
+    assert_eq!(
+        stage.abort(DEVICE, id).await.unwrap_err().kind(),
+        ErrorKind::Corrupt
+    );
+    assert!(upload_dir(&fixture, id).exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlinked_upload_data_is_rejected_without_following_it() {
+    let fixture = Fixture::new();
+    let stage = fixture.store().upload_stage();
+    let id = begin(&stage, b"abc", 1, 1).await;
+    let outside = fixture.source("upload-outside", b"outside");
+    fs::remove_file(upload_dir(&fixture, id).join("data")).unwrap();
+    std::os::unix::fs::symlink(&outside, upload_dir(&fixture, id).join("data")).unwrap();
+    assert_eq!(
+        stage
+            .chunk(DEVICE, id, 0, b"abc".to_vec(), now())
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Corrupt
+    );
+    assert_eq!(fs::read(outside).unwrap(), b"outside");
+}
+
+#[tokio::test]
+async fn concurrent_begins_reserve_quota_atomically() {
+    let fixture = Fixture::new();
+    let stage = fixture
+        .store_with(FsLimits::DEFAULT.with_max_session_bytes(10))
+        .upload_stage();
+    let mut first = begin_request(&[1; 6], 1, 1);
+    let mut second = begin_request(&[2; 6], 2, 2);
+    first.now = at(1);
+    second.now = at(2);
+    let (left, right) = tokio::join!(stage.begin(first), stage.begin(second));
+    assert_eq!(left.is_ok() as u8 + right.is_ok() as u8, 1);
+    let error = left.err().or_else(|| right.err()).unwrap();
+    assert_eq!(error.kind(), ErrorKind::QuotaExceeded);
+}
+
+#[tokio::test]
 async fn unreadable_staging_is_expired_and_reported_as_corrupt() {
     let fixture = Fixture::new();
     let stage = fixture.store().upload_stage();

@@ -4,18 +4,15 @@ use std::{
     fmt,
     fs::{self, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+    sync::Arc,
 };
 
 use blobs::{BlobInfo, PutExpect};
 use id_base::{ItemId, ToolCallId};
 
 use crate::{
-    fsops::{ensure_private_dir, io_error, remove_file_if_present, sync_dir},
-    shared::Shared,
+    fsops::{ensure_private_dir, io_error, real_dir, remove_file_if_present, sync_dir},
+    shared::{Shared, SpoolAccounting},
     store::ops,
 };
 
@@ -41,12 +38,6 @@ impl fmt::Display for SpoolKey {
     }
 }
 
-struct Inner {
-    file: Mutex<fs::File>,
-    written: AtomicU64,
-    truncated: AtomicBool,
-}
-
 /// Live spool of a running process's output.
 ///
 /// Appends are capped at [`FsLimits::max_spool_bytes`]; bytes beyond the cap
@@ -57,7 +48,7 @@ struct Inner {
 pub struct Spool {
     shared: Arc<Shared>,
     key: SpoolKey,
-    inner: Arc<Inner>,
+    inner: Arc<SpoolAccounting>,
 }
 
 impl fmt::Debug for Spool {
@@ -79,12 +70,14 @@ impl Spool {
 
     /// Returns the bytes kept so far.
     pub fn written(&self) -> u64 {
-        self.inner.written.load(Ordering::Acquire)
+        self.inner.bytes.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Returns whether output beyond the cap was dropped.
     pub fn truncated(&self) -> bool {
-        self.inner.truncated.load(Ordering::Acquire)
+        self.inner
+            .truncated
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Appends `data`, keeping only what fits under the cap; returns the
@@ -98,21 +91,29 @@ impl Spool {
         let inner = Arc::clone(&self.inner);
         self.shared
             .blocking("blobs.spool_append", move |shared| {
+                let _append = inner
+                    .append_lock
+                    .lock()
+                    .map_err(|_poisoned| blobs_fs_err!(Internal, "spool lock is poisoned"))?;
                 let mut file = inner
                     .file
                     .lock()
                     .map_err(|_poisoned| blobs_fs_err!(Internal, "spool lock is poisoned"))?;
-                let have = inner.written.load(Ordering::Acquire);
+                let have = inner.bytes.load(std::sync::atomic::Ordering::Acquire);
                 let room = shared.limits.max_spool_bytes().saturating_sub(have);
                 let keep = usize::try_from(room).map_or(data.len(), |room| room.min(data.len()));
                 if keep < data.len() {
-                    inner.truncated.store(true, Ordering::Release);
+                    inner
+                        .truncated
+                        .store(true, std::sync::atomic::Ordering::Release);
                 }
                 if let Some(kept) = data.get(..keep) {
                     file.write_all(kept).map_err(io_error)?;
                 }
                 let total = have.saturating_add(keep as u64);
-                inner.written.store(total, Ordering::Release);
+                inner
+                    .bytes
+                    .store(total, std::sync::atomic::Ordering::Release);
                 Ok(total)
             })
             .await
@@ -125,16 +126,21 @@ impl Spool {
     /// [`Self::append`].
     pub async fn tail(&self, max: usize) -> Result<Vec<u8>, Error> {
         let key = self.key;
+        let inner = Arc::clone(&self.inner);
         self.shared
             .blocking("blobs.spool_tail", move |shared| {
-                let mut file = match fs::File::open(shared.layout.spool_path(key)) {
-                    Ok(file) => file,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        return Err(blobs_fs_err!(NotFound, "spool not found"));
-                    }
-                    Err(error) => return Err(io_error(error)),
+                let _append = inner
+                    .append_lock
+                    .lock()
+                    .map_err(|_poisoned| blobs_fs_err!(Internal, "spool lock is poisoned"))?;
+                if !real_dir(&shared.layout.logs_dir())? {
+                    return Err(blobs_fs_err!(NotFound, "spool not found"));
+                }
+                let path = shared.layout.spool_path(key);
+                let Some(length) = crate::fsops::regular_file_len(&path)? else {
+                    return Err(blobs_fs_err!(NotFound, "spool not found"));
                 };
-                let length = file.metadata().map_err(io_error)?.len();
+                let mut file = fs::File::open(path).map_err(io_error)?;
                 let take = length.min(max as u64);
                 file.seek(SeekFrom::Start(length - take))
                     .map_err(io_error)?;
@@ -154,8 +160,13 @@ impl Spool {
     /// As [`BlobStore::put_file`](blobs::BlobStore::put_file).
     pub async fn into_blob(&self) -> Result<BlobInfo, Error> {
         let key = self.key;
+        let inner = Arc::clone(&self.inner);
         self.shared
             .blocking("blobs.spool_publish", move |shared| {
+                let _append = inner
+                    .append_lock
+                    .lock()
+                    .map_err(|_poisoned| blobs_fs_err!(Internal, "spool lock is poisoned"))?;
                 let source = shared.layout.spool_path(key);
                 let cap = shared.limits.max_spool_bytes();
                 ops::put_file(shared, &source, PutExpect::up_to(cap))
@@ -169,9 +180,19 @@ impl Spool {
     /// [`ErrorKind::Io`] on removal failure.
     pub async fn discard(&self) -> Result<(), Error> {
         let key = self.key;
+        let inner = Arc::clone(&self.inner);
         self.shared
             .blocking("blobs.spool_discard", move |shared| {
+                let _append = inner
+                    .append_lock
+                    .lock()
+                    .map_err(|_poisoned| blobs_fs_err!(Internal, "spool lock is poisoned"))?;
+                if !real_dir(&shared.layout.logs_dir())? {
+                    shared.remove_spool_accounting(key)?;
+                    return Ok(());
+                }
                 remove_file_if_present(&shared.layout.spool_path(key))?;
+                shared.remove_spool_accounting(key)?;
                 sync_dir(&shared.layout.logs_dir())
             })
             .await
@@ -190,25 +211,25 @@ impl FileBlobStore {
             .shared
             .blocking("blobs.spool_open", move |shared| {
                 ensure_private_dir(&shared.layout.logs_dir())?;
+                let path = shared.layout.spool_path(key);
+                let length = crate::fsops::regular_file_len(&path)?.unwrap_or_default();
                 let mut options = OpenOptions::new();
                 options.create(true).append(true);
                 #[cfg(unix)]
                 std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-                let file = options
-                    .open(shared.layout.spool_path(key))
-                    .map_err(io_error)?;
-                let length = file.metadata().map_err(io_error)?.len();
-                Ok(Inner {
-                    file: Mutex::new(file),
-                    written: AtomicU64::new(length),
-                    truncated: AtomicBool::new(length >= shared.limits.max_spool_bytes()),
-                })
+                let file = options.open(path).map_err(io_error)?;
+                shared.spool_accounting(
+                    key,
+                    file,
+                    length,
+                    length >= shared.limits.max_spool_bytes(),
+                )
             })
             .await?;
         Ok(Spool {
             shared: Arc::clone(&self.shared),
             key,
-            inner: Arc::new(inner),
+            inner,
         })
     }
 
@@ -219,6 +240,9 @@ impl FileBlobStore {
     pub async fn spool_keys(&self) -> Result<Vec<SpoolKey>, Error> {
         self.shared
             .blocking("blobs.spool_keys", |shared| {
+                if !real_dir(&shared.layout.logs_dir())? {
+                    return Ok(Vec::new());
+                }
                 let entries = match fs::read_dir(shared.layout.logs_dir()) {
                     Ok(entries) => entries,
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -228,11 +252,11 @@ impl FileBlobStore {
                 };
                 let mut keys = Vec::new();
                 for entry in entries {
-                    let name = entry
-                        .map_err(io_error)?
-                        .file_name()
-                        .to_string_lossy()
-                        .into_owned();
+                    let entry = entry.map_err(io_error)?;
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                        continue;
+                    }
                     let Some(stem) = name.strip_suffix(".out") else {
                         continue;
                     };

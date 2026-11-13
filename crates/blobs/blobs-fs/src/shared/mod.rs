@@ -2,9 +2,10 @@ use crate::prelude::*;
 
 use std::{
     collections::{HashMap, HashSet},
+    fs,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -12,7 +13,14 @@ use blobs::BlobDigest;
 use id_base::UploadId;
 use runtime_base::BlockingPool;
 
-use crate::layout::Layout;
+use crate::{layout::Layout, spool::SpoolKey};
+
+pub(crate) struct SpoolAccounting {
+    pub(crate) file: Mutex<fs::File>,
+    pub(crate) bytes: AtomicU64,
+    pub(crate) truncated: AtomicBool,
+    pub(crate) append_lock: Mutex<()>,
+}
 
 /// State shared by a store, its upload stage and its spools.
 pub(crate) struct Shared {
@@ -22,7 +30,9 @@ pub(crate) struct Shared {
     counter: AtomicU64,
     inflight: Mutex<HashMap<BlobDigest, usize>>,
     active_uploads: Mutex<HashSet<UploadId>>,
-    begin_lock: Mutex<()>,
+    lifecycle_lock: Mutex<()>,
+    quota: Mutex<QuotaState>,
+    spools: Mutex<HashMap<SpoolKey, Arc<SpoolAccounting>>>,
 }
 
 impl Shared {
@@ -34,7 +44,9 @@ impl Shared {
             counter: AtomicU64::new(0),
             inflight: Mutex::new(HashMap::new()),
             active_uploads: Mutex::new(HashSet::new()),
-            begin_lock: Mutex::new(()),
+            lifecycle_lock: Mutex::new(()),
+            quota: Mutex::new(QuotaState::default()),
+            spools: Mutex::new(HashMap::new()),
         }
     }
 
@@ -93,10 +105,43 @@ impl Shared {
         Ok(lock(&self.active_uploads)?.contains(&id))
     }
 
-    /// Serializes `begin` so two requests cannot both create the same upload.
-    pub(crate) fn lock_begin(&self) -> Result<MutexGuard<'_, ()>, Error> {
-        lock(&self.begin_lock)
+    /// Serializes upload lifecycle changes with begin, expiry and garbage collection.
+    pub(crate) fn lock_lifecycle(&self) -> Result<MutexGuard<'_, ()>, Error> {
+        lock(&self.lifecycle_lock)
     }
+
+    pub(crate) fn lock_quota(&self) -> Result<MutexGuard<'_, QuotaState>, Error> {
+        lock(&self.quota)
+    }
+
+    pub(crate) fn spool_accounting(
+        &self,
+        key: SpoolKey,
+        file: fs::File,
+        length: u64,
+        truncated: bool,
+    ) -> Result<Arc<SpoolAccounting>, Error> {
+        let mut spools = lock(&self.spools)?;
+        Ok(Arc::clone(spools.entry(key).or_insert_with(|| {
+            Arc::new(SpoolAccounting {
+                file: Mutex::new(file),
+                bytes: AtomicU64::new(length),
+                truncated: AtomicBool::new(truncated),
+                append_lock: Mutex::new(()),
+            })
+        })))
+    }
+
+    pub(crate) fn remove_spool_accounting(&self, key: SpoolKey) -> Result<(), Error> {
+        lock(&self.spools)?.remove(&key);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct QuotaState {
+    pub(crate) reserved: u64,
+    pub(crate) uploads: HashMap<UploadId, u64>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, Error> {

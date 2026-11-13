@@ -16,8 +16,8 @@ use time_base::Timestamp;
 use super::meta::Meta;
 use crate::{
     fsops::{
-        create_new_file, ensure_private_dir, io_error, regular_file_len, remove_file_if_present,
-        sync_dir,
+        create_new_file, ensure_private_dir, io_error, real_dir, regular_file_len,
+        remove_file_if_present, sync_dir,
     },
     shared::Shared,
     store,
@@ -47,8 +47,29 @@ fn write_meta(dir: &Path, meta: &Meta, durable: bool) -> Result<(), Error> {
 }
 
 fn read_meta(shared: &Shared, id: UploadId) -> Result<Meta, Error> {
+    if !real_dir(&shared.layout.uploads_dir())? {
+        return Err(blobs_fs_err!(NotFound, "upload not found"));
+    }
     let mut bytes = Vec::new();
-    match File::open(meta_path(&shared.layout.upload_dir(id))) {
+    let directory = shared.layout.upload_dir(id);
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Ok(_) => {
+            return Err(blobs_fs_err!(
+                Corrupt,
+                "upload directory is not a directory"
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(blobs_fs_err!(NotFound, "upload not found"));
+        }
+        Err(error) => return Err(io_error(error)),
+    }
+    let path = meta_path(&directory);
+    if crate::fsops::regular_file_len(&path)?.is_none() {
+        return Err(blobs_fs_err!(NotFound, "upload not found"));
+    }
+    match File::open(path) {
         Ok(mut file) => {
             // The record is fixed-size; reading one byte more exposes oversize files.
             (&mut file)
@@ -103,6 +124,9 @@ type Scanned = (UploadId, Result<Meta, Error>);
 
 /// Every well-named staging directory with its record or the reason it failed.
 fn scan(shared: &Shared) -> Result<Vec<Scanned>, Error> {
+    if !real_dir(&shared.layout.uploads_dir())? {
+        return Ok(Vec::new());
+    }
     let entries = match fs::read_dir(shared.layout.uploads_dir()) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -134,6 +158,9 @@ pub(crate) fn complete_targets(shared: &Shared) -> Result<HashSet<BlobDigest>, E
 }
 
 fn remove_staging(shared: &Shared, id: UploadId) -> Result<(), Error> {
+    if !real_dir(&shared.layout.uploads_dir())? {
+        return Ok(());
+    }
     match fs::remove_dir_all(shared.layout.upload_dir(id)) {
         Ok(()) => sync_dir(&shared.layout.uploads_dir()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -142,7 +169,7 @@ fn remove_staging(shared: &Shared, id: UploadId) -> Result<(), Error> {
 }
 
 pub(crate) fn begin(shared: &Shared, request: BeginUpload) -> Result<UploadStatus, Error> {
-    let _serial = shared.lock_begin()?;
+    let _lifecycle = shared.lock_lifecycle()?;
     if request.size == 0 {
         return Err(blobs_fs_err!(
             InvalidRequest,
@@ -182,25 +209,34 @@ pub(crate) fn begin(shared: &Shared, request: BeginUpload) -> Result<UploadStatu
     {
         return Err(blobs_fs_err!(Busy, "too many staged uploads"));
     }
+    let mut quota = shared.lock_quota()?;
     let blob_bytes = store::ops::list(shared)?
         .iter()
         .fold(0_u64, |sum, entry| sum.saturating_add(entry.info().size()));
+    let reserved_staged = quota.uploads.values().copied().sum::<u64>();
+    let unreserved_staged = staged_bytes.saturating_sub(reserved_staged);
     if blob_bytes
-        .saturating_add(staged_bytes)
+        .saturating_add(quota.reserved)
+        .saturating_add(unreserved_staged)
         .saturating_add(request.size)
         > shared.limits.max_session_bytes()
     {
         return Err(blobs_fs_err!(QuotaExceeded, "session blob quota exceeded"));
     }
+    quota.reserved = quota.reserved.saturating_add(request.size);
     let uploads = shared.layout.uploads_dir();
     ensure_private_dir(&uploads)?;
     let dir = shared.layout.upload_dir(request.upload_id);
     match fs::DirBuilder::new().create(&dir) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            quota.reserved = quota.reserved.saturating_sub(request.size);
             return Err(blobs_fs_err!(Conflict, "upload id is already in use"));
         }
-        Err(error) => return Err(io_error(error)),
+        Err(error) => {
+            quota.reserved = quota.reserved.saturating_sub(request.size);
+            return Err(io_error(error));
+        }
     }
     let meta = Meta {
         owner: request.owner,
@@ -222,8 +258,10 @@ pub(crate) fn begin(shared: &Shared, request: BeginUpload) -> Result<UploadStatu
     })();
     if let Err(error) = created {
         drop(remove_staging(shared, request.upload_id));
+        quota.reserved = quota.reserved.saturating_sub(request.size);
         return Err(error);
     }
+    quota.uploads.insert(request.upload_id, request.size);
     snapshot(shared, request.upload_id, &meta)
 }
 
@@ -272,6 +310,9 @@ pub(crate) fn chunk(
             "chunk exceeds declared upload size"
         ));
     }
+    if crate::fsops::regular_file_len(&path)?.is_none() {
+        return Err(blobs_fs_err!(Corrupt, "upload data is missing"));
+    }
     OpenOptions::new()
         .append(true)
         .open(&path)
@@ -305,6 +346,7 @@ pub(crate) fn finish(
     id: UploadId,
     now: Timestamp,
 ) -> Result<BlobInfo, Error> {
+    let _lifecycle = shared.lock_lifecycle()?;
     let _guard = shared.lock_upload(id)?;
     let mut meta = owned_meta(shared, owner, id)?;
     if meta.state == UploadState::Complete {
@@ -319,6 +361,7 @@ pub(crate) fn finish(
         Ok(have) => have,
         Err(error) if error.kind() == ErrorKind::Corrupt => {
             remove_staging(shared, id)?;
+            release_upload_reservation(shared, id)?;
             return Err(blobs_fs_err!(
                 SizeMismatch,
                 "upload data does not match its declared size",
@@ -330,13 +373,22 @@ pub(crate) fn finish(
     if have < meta.size {
         return Err(blobs_fs_err!(Incomplete, "upload is incomplete"));
     }
+    if crate::fsops::regular_file_len(&data)?.is_none() {
+        return Err(blobs_fs_err!(Corrupt, "upload data is missing"));
+    }
     File::open(&data)
         .and_then(|file| file.sync_all())
         .map_err(io_error)?;
     let expect = PutExpect::up_to(meta.size)
         .with_digest(meta.digest)
         .with_size(meta.size);
-    let info = match store::ops::put_file(shared, &data, expect) {
+    let reserved = shared
+        .lock_quota()?
+        .uploads
+        .get(&id)
+        .copied()
+        .unwrap_or_default();
+    let info = match store::ops::put_file_with_reserved(shared, &data, expect, reserved) {
         Ok(info) => info,
         Err(error) => {
             if matches!(
@@ -344,6 +396,7 @@ pub(crate) fn finish(
                 ErrorKind::DigestMismatch | ErrorKind::SizeMismatch
             ) {
                 remove_staging(shared, id)?;
+                release_upload_reservation(shared, id)?;
             }
             return Err(error);
         }
@@ -354,15 +407,24 @@ pub(crate) fn finish(
     // The blob now holds the bytes; free the staging copy.
     remove_file_if_present(&data)?;
     sync_dir(&dir)?;
+    release_upload_reservation(shared, id)?;
     Ok(info)
 }
 
 pub(crate) fn abort(shared: &Shared, owner: DeviceId, id: UploadId) -> Result<(), Error> {
+    let _lifecycle = shared.lock_lifecycle()?;
     let _guard = shared.lock_upload(id)?;
     match read_meta(shared, id) {
         Ok(meta) if meta.owner != owner => Err(blobs_fs_err!(NotFound, "upload not found")),
-        Ok(_) => remove_staging(shared, id),
-        Err(_) => remove_staging(shared, id),
+        Ok(_) => {
+            remove_staging(shared, id)?;
+            release_upload_reservation(shared, id)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            remove_staging(shared, id)?;
+            release_upload_reservation(shared, id)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -383,6 +445,7 @@ pub(crate) fn expire(
     now: Timestamp,
     ttl: Duration,
 ) -> Result<Vec<UploadId>, Error> {
+    let _lifecycle = shared.lock_lifecycle()?;
     let mut removed = Vec::new();
     for (id, meta) in scan(shared)? {
         if shared.is_upload_active(id)? {
@@ -397,8 +460,17 @@ pub(crate) fn expire(
         };
         if stale {
             remove_staging(shared, id)?;
+            release_upload_reservation(shared, id)?;
             removed.push(id);
         }
     }
     Ok(removed)
+}
+
+fn release_upload_reservation(shared: &Shared, id: UploadId) -> Result<(), Error> {
+    let mut quota = shared.lock_quota()?;
+    if let Some(size) = quota.uploads.remove(&id) {
+        quota.reserved = quota.reserved.saturating_sub(size);
+    }
+    Ok(())
 }
