@@ -13,7 +13,9 @@ use codec_json::JsonCodec;
 use codec_postcard::PostcardCodec;
 use crypto::StaticPublicKey;
 use id_base::MasterId;
-use protocol::{Body, ClientBody, Codec, DecodeContext, Direction, MAX_BODY, WireCodec};
+use protocol::{
+    Body, ClientBody, Codec, DecodeContext, Direction, MAX_BODY, UNPAIRED_MAX_BODY, WireCodec,
+};
 use tokio::sync::mpsc;
 
 use super::{Live, Owner};
@@ -210,11 +212,63 @@ fn encode(codec: Option<(WireCodec, usize)>, frame: OutboundFrame) -> Option<Vec
 fn decode(codec: Option<(WireCodec, usize)>, bytes: &[u8]) -> Option<protocol::Decoded> {
     let context = DecodeContext {
         direction: Direction::ServerToClient,
-        max_body: MAX_BODY,
+        max_body: codec.map_or(UNPAIRED_MAX_BODY, |(_, max_body)| max_body),
     };
     match codec.map(|(codec, _)| codec) {
         Some(WireCodec::Postcard) => PostcardCodec.decode(bytes, context),
         Some(WireCodec::Json) | None => JsonCodec.decode(bytes, context),
     }
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_uses_unpaired_and_negotiated_body_limits() {
+        let negotiated_frame = protocol::encode_frame(
+            protocol::FrameHeaderParts::default(),
+            protocol::Kind::PONG,
+            &vec![0; 513],
+            MAX_BODY,
+        )
+        .expect("test frame fits the protocol maximum");
+        let unpaired = decode(None, negotiated_frame.as_slice()).expect("header is readable");
+        assert!(!matches!(
+            unpaired,
+            protocol::Decoded::BodyError {
+                reason: protocol::BodyFault::Frame(protocol::InvalidFrameReason::OVERSIZE),
+                ..
+            }
+        ));
+        let negotiated = decode(
+            Some((WireCodec::Postcard, 512)),
+            negotiated_frame.as_slice(),
+        )
+        .expect("header is readable");
+        assert!(matches!(
+            negotiated,
+            protocol::Decoded::BodyError {
+                reason: protocol::BodyFault::Frame(protocol::InvalidFrameReason::OVERSIZE),
+                ..
+            }
+        ));
+
+        let unpaired_frame = protocol::encode_frame(
+            protocol::FrameHeaderParts::default(),
+            protocol::Kind::PONG,
+            &vec![0; UNPAIRED_MAX_BODY + 1],
+            MAX_BODY,
+        )
+        .expect("test frame fits the protocol maximum");
+        let unpaired = decode(None, unpaired_frame.as_slice()).expect("header is readable");
+        assert!(matches!(
+            unpaired,
+            protocol::Decoded::BodyError {
+                reason: protocol::BodyFault::Frame(protocol::InvalidFrameReason::OVERSIZE),
+                ..
+            }
+        ));
+    }
 }

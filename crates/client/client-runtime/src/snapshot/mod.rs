@@ -69,7 +69,11 @@ impl ClientSnapshot {
             .collect();
         let sessions = sessions
             .iter()
-            .filter_map(|session| Some((*session, Arc::new(state.session(*session)?))))
+            .filter_map(|session| {
+                state
+                    .session(*session)
+                    .map(|view| (*session, Arc::new(view)))
+            })
             .collect();
         Self {
             version,

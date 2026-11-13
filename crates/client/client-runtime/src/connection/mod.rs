@@ -78,6 +78,42 @@ impl Reporter {
             .await
             .is_ok()
     }
+
+    /// Reports a failure while unwinding or being aborted, when the owner has room.
+    fn try_report_failure(&self) {
+        let _ignored = self.inputs.try_send(Internal::Conn {
+            master: self.master,
+            conn: self.conn,
+            event: ConnEvent::Transport(TransportEvent::Failed),
+        });
+    }
+}
+
+/// Ensures an abnormal task exit reaches the state owner with its connection id.
+struct FailureGuard<'a> {
+    reporter: &'a Reporter,
+    armed: bool,
+}
+
+impl<'a> FailureGuard<'a> {
+    fn new(reporter: &'a Reporter) -> Self {
+        Self {
+            reporter,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for FailureGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.reporter.try_report_failure();
+        }
+    }
 }
 
 /// Runs one connection until it ends, the owner drops `frames`, or `token` fires.
@@ -95,6 +131,7 @@ pub(crate) async fn run(
         conn: plan.conn,
         inputs,
     };
+    let mut failure_guard = FailureGuard::new(&reporter);
     let end = tokio::select! {
         () = token.cancelled() => End::Closed,
         end = drive(plan, frames, &reporter) => end,
@@ -103,7 +140,9 @@ pub(crate) async fn run(
         End::Closed => TransportEvent::Closed,
         End::Failed => TransportEvent::Failed,
     };
-    // The owner may be gone during shutdown; then nobody needs the event.
+    // The owner may be gone during shutdown; then nobody needs the event. Disarm
+    // before waiting so aborting this final report cannot produce a duplicate.
+    failure_guard.disarm();
     reporter.report(ConnEvent::Transport(event)).await;
     Ok(())
 }
