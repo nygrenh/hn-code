@@ -48,7 +48,9 @@ impl ServerTransport {
     ///
     /// # Errors
     ///
-    /// Returns `Bind` if the address cannot be bound; no listener is created.
+    /// Returns `Accept` when `max_connections` is zero or exceeds Tokio's
+    /// semaphore capacity and `Bind` if the address cannot be bound; no listener
+    /// is created for either error.
     ///
     /// # Deadline and cancellation
     ///
@@ -59,6 +61,18 @@ impl ServerTransport {
         config: TransportConfig,
         max_connections: usize,
     ) -> Result<Self, Error> {
+        if max_connections == 0 {
+            return Err(transport_server_err!(
+                Accept,
+                "connection limit must be positive",
+            ));
+        }
+        if max_connections > Semaphore::MAX_PERMITS {
+            return Err(transport_server_err!(
+                Accept,
+                "connection limit exceeds transport capacity",
+            ));
+        }
         let listener = TcpListener::bind(address).await.map_err(|error| {
             transport_server_err!(Bind, "failed to bind WebSocket server", error,)
         })?;

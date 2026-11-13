@@ -18,7 +18,7 @@ use std::{
 };
 use time_base::Timestamp;
 use tokio::{
-    io::AsyncReadExt,
+    io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, Command},
     sync::Semaphore,
 };
@@ -380,8 +380,12 @@ pub struct LocalExecutionService<E, W, B> {
     inline_limit: usize,
     blob_limit: usize,
     scratch_dir: PathBuf,
+    scratch_instance: u64,
     scratch_counter: Arc<AtomicU64>,
 }
+
+static NEXT_SCRATCH_INSTANCE: AtomicU64 = AtomicU64::new(0);
+
 impl<E, W, B> LocalExecutionService<E, W, B> {
     /// Creates a service with inline and persisted artifact bounds.
     ///
@@ -413,6 +417,7 @@ impl<E, W, B> LocalExecutionService<E, W, B> {
             inline_limit,
             blob_limit,
             scratch_dir: scratch_dir.into(),
+            scratch_instance: NEXT_SCRATCH_INSTANCE.fetch_add(1, Ordering::Relaxed),
             scratch_counter: Arc::new(AtomicU64::new(0)),
         })
     }
@@ -472,14 +477,33 @@ where
         if bytes.len() <= self.inline_limit {
             return Ok(None);
         }
-        let path = self.scratch_dir.join(format!(
-            "output-{}-{}.tmp",
-            std::process::id(),
-            self.scratch_counter.fetch_add(1, Ordering::Relaxed)
-        ));
-        tokio::fs::write(&path, bytes)
-            .await
-            .map_err(|error| exec_local_err!(Io, "failed to stage command output", error,))?;
+        let (path, mut staged) = loop {
+            let path = self.scratch_dir.join(format!(
+                "output-{}-{}-{}.tmp",
+                std::process::id(),
+                self.scratch_instance,
+                self.scratch_counter.fetch_add(1, Ordering::Relaxed)
+            ));
+            match tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .await
+            {
+                Ok(staged) => break (path, staged),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(exec_local_err!(Io, "failed to stage command output", error,));
+                }
+            }
+        };
+        if let Err(error) = staged.write_all(bytes).await {
+            drop(staged);
+            drop(remove_staged_file(&path).await);
+            return Err(exec_local_err!(Io, "failed to stage command output", error,));
+        }
+        drop(staged);
+
         let limit = u64::try_from(self.blob_limit).unwrap_or(u64::MAX);
         let stored = self
             .blobs
@@ -487,11 +511,24 @@ where
             .await
             .map(|info| Some(info.digest()))
             .map_err(|error| exec_local_err!(Blob, "failed to store command output", error,));
-        let removed = tokio::fs::remove_file(&path).await;
-        let digest = stored?;
-        removed
-            .map_err(|error| exec_local_err!(Cleanup, "failed to remove staged output", error,))?;
-        Ok(digest)
+        let removed = remove_staged_file(&path).await;
+        match (stored, removed) {
+            (Ok(digest), Ok(())) => Ok(digest),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
+    }
+}
+
+async fn remove_staged_file(path: &Path) -> Result<(), Error> {
+    match tokio::fs::remove_file(path).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(exec_local_err!(
+            Cleanup,
+            "failed to remove staged output",
+            error,
+        )),
     }
 }
 
@@ -735,6 +772,36 @@ mod tests {
         let digest = artifacts.stdout_blob().expect("large output is stored");
         let range = blobs.open_range(digest, 8, 0, 8).await.expect("blob read");
         assert_eq!(range.bytes(), b"artifact");
+        let second_service = LocalExecutionService::new(
+            LocalExecutor::new(1).expect("executor"),
+            worktrees.clone(),
+            blobs.clone(),
+            3,
+            16,
+            fixture.0.join("scratch"),
+        )
+        .expect("second service");
+        let (first, second) = tokio::join!(
+            service.store_if_large(b"first output"),
+            second_service.store_if_large(b"second output"),
+        );
+        assert!(first.is_ok() && second.is_ok());
+
+        let failing_service = LocalExecutionService::new(
+            LocalExecutor::new(1).expect("executor"),
+            worktrees.clone(),
+            blobs.clone(),
+            3,
+            4,
+            fixture.0.join("scratch"),
+        )
+        .expect("failing service");
+        let error = failing_service
+            .store_if_large(b"output exceeds blob limit")
+            .await
+            .expect_err("blob limit must be enforced");
+        assert!(std::error::Error::source(&error).is_some());
+
         let mut scratch = tokio::fs::read_dir(fixture.0.join("scratch"))
             .await
             .expect("scratch listing");

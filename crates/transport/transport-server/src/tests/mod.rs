@@ -33,6 +33,20 @@ async fn bind() -> ServerTransport {
 }
 
 #[tokio::test]
+async fn zero_connection_limit_is_rejected_before_binding() {
+    for max_connections in [0, usize::MAX] {
+        let error = ServerTransport::bind_with_limits(
+            "127.0.0.1:0",
+            TransportConfig::default(),
+            max_connections,
+        )
+        .await
+        .expect_err("invalid connection limit must be rejected");
+        assert!(matches!(error.kind(), ErrorKind::Accept));
+    }
+}
+
+#[tokio::test]
 async fn message_of_65_540_bytes_closes_the_connection_with_a_typed_error() {
     let server = bind().await;
     let (mut client, mut connection) = pair(&server).await;
