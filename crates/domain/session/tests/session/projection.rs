@@ -560,6 +560,65 @@ fn restore_rejects_rows_that_contradict_each_other() {
 }
 
 #[test]
+fn restore_rejects_duplicate_turn_item_ownership() {
+    let mut harness = Harness::new();
+    harness.start_turn();
+    let mut snapshot = harness.rows.snapshot(&harness.session);
+    let mut duplicate = snapshot.turns[0].clone();
+    duplicate.turn_id = TurnId::from_bytes([98; 16]);
+    snapshot.turns.push(duplicate);
+
+    let error = SessionState::restore(&snapshot).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        ErrorKind::Corrupt { detail: "item", .. }
+    ));
+}
+
+#[test]
+fn restore_rejects_cyclic_turn_tree() {
+    let mut harness = Harness::new();
+    harness.start_turn();
+    let mut snapshot = harness.rows.snapshot(&harness.session);
+    let root_id = snapshot.turns[0].turn_id;
+    let child_id = TurnId::from_bytes([98; 16]);
+    let mut child = snapshot.turns[0].clone();
+    child.turn_id = child_id;
+    child.item_id = ItemId::from_bytes([97; 16]);
+    child.parent_turn_id = Some(root_id);
+    child.depth = 1;
+    snapshot.turns[0].parent_turn_id = Some(child_id);
+    snapshot.turns[0].depth = 1;
+    snapshot.turns.push(child);
+
+    let error = SessionState::restore(&snapshot).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        ErrorKind::Corrupt {
+            detail: "cycle",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn restore_rejects_saturated_turn_depth() {
+    let mut harness = Harness::new();
+    harness.start_turn();
+    let mut snapshot = harness.rows.snapshot(&harness.session);
+    snapshot.turns[0].depth = u32::MAX;
+
+    let error = SessionState::restore(&snapshot).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        ErrorKind::Corrupt {
+            detail: "depth",
+            ..
+        }
+    ));
+}
+
+#[test]
 fn a_restored_session_keeps_planning() {
     let mut harness = Harness::new();
     let (item, turn) = harness.start_turn();

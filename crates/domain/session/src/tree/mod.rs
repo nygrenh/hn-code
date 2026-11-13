@@ -1,7 +1,7 @@
 //! The turn tree carried in event payloads, and the active path (S3-3 §5.1).
 use crate::prelude::*;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use id_base::{ItemId, TurnId};
 
@@ -115,7 +115,25 @@ impl TurnTree {
                 "stored turn tree is inconsistent"
             )
         };
+        let mut items = BTreeSet::new();
         for turn in self.turns.values() {
+            if !items.insert(turn.item_id) {
+                return Err(corrupt("item"));
+            }
+
+            let mut path = BTreeSet::new();
+            let mut next = Some(turn.turn_id);
+            while let Some(turn_id) = next {
+                if !path.insert(turn_id) {
+                    return Err(corrupt("cycle"));
+                }
+                next = self
+                    .turns
+                    .get(&turn_id)
+                    .ok_or_else(|| corrupt("parent"))?
+                    .parent_turn_id;
+            }
+
             let depth = match turn.parent_turn_id {
                 None => 0,
                 Some(parent) => self
@@ -123,7 +141,8 @@ impl TurnTree {
                     .get(&parent)
                     .ok_or_else(|| corrupt("parent"))?
                     .depth
-                    .saturating_add(1),
+                    .checked_add(1)
+                    .ok_or_else(|| corrupt("depth"))?,
             };
             if depth != turn.depth {
                 return Err(corrupt("depth"));
