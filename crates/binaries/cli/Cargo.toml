@@ -46,7 +46,7 @@ tokio = { workspace = true, features = [
 
 [target.'cfg(unix)'.dependencies]
 # Ctrl-Z: stop the process after the terminal is restored.
-signal-hook = { version = "0.3.18", default-features = false }
+signal-hook = { workspace = true }
 
 [dev-dependencies]
 protocol = { workspace = true }

@@ -1,0 +1,11 @@
+//! The real `tau-master` binary, alone and with the `tau` CLI, as subprocesses.
+#![expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
+
+mod common;
+mod e2e;
+mod invite;

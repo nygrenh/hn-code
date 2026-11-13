@@ -5,3 +5,53 @@ edition.workspace = true
 publish = false
 [lints]
 workspace = true
+
+[[bin]]
+name = "tau-master"
+path = "src/main.rs"
+
+[dependencies]
+agent = { workspace = true }
+agent-openai = { workspace = true }
+blobs-fs = { workspace = true }
+catalog = { workspace = true }
+error-base = { workspace = true }
+key-store = { workspace = true }
+master-endpoint = { workspace = true }
+master-runtime = { workspace = true }
+master-sqlite = { workspace = true }
+observe-base = { workspace = true }
+process-base = { workspace = true }
+runtime-base = { workspace = true }
+session-sqlite = { workspace = true }
+clap = { workspace = true, features = [
+  "derive",
+  "std",
+  "env",
+  "help",
+  "usage",
+  "error-context",
+] }
+# The optional `master.toml` in the data directory.
+serde = { workspace = true }
+toml = { workspace = true }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+
+[dev-dependencies]
+httpmock = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { version = "3.27.0", default-features = false }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "process",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }

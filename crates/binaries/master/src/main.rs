@@ -1,10 +1,62 @@
-//! Stub entry point while the master binary is rebuilt for v10.
-
+//! `tau-master`: composes and runs one Tau master.
+//!
+//! `tau-master` (or `tau-master serve`) opens the data directory, starts the master
+//! runtime, the protocol endpoint and the local admin socket, and drains them on SIGINT
+//! or SIGTERM. `tau-master invite` prints one `tau://pair?…` link on stdout, asking a
+//! running master over `admin.sock` or creating it offline. Configuration comes from
+//! flags, then `TAU_*` variables, then `master.toml` in the data directory.
+//!
+//! Exit codes: 0 success, 1 internal failure, 2 usage or configuration error, 3 data
+//! directory locked by another master, 4 data directory or store failure.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    master_err {
+        Usage,
+        Config,
+        DataDirLocked,
+        DataDir,
+        Store,
+        Runtime,
+        Endpoint,
+        Invite,
+        Timeout,
+    }
+);
+
+mod args;
+mod compose;
+mod config;
+mod error;
+mod invite;
+mod prelude;
+mod providers;
+mod serve;
+
+#[cfg(test)]
+mod tests;
+
 fn main() -> ExitCode {
-    eprintln!("tau is being rebuilt (v10); see docs/architecture.md");
-    ExitCode::FAILURE
+    let cli = match args::parse(std::env::args_os()) {
+        Ok(cli) => cli,
+        Err(parsed) => return parsed.report(),
+    };
+    process_base::init_tracing(cli.verbose);
+    let settings = match cli.settings() {
+        Ok(settings) => settings,
+        Err(error) => return error::report(&error),
+    };
+    match process_base::block_on(args::run(cli.command, settings)) {
+        Ok(Ok(())) => ExitCode::SUCCESS,
+        Ok(Err(error)) => error::report(&error),
+        Err(error) => error::report(&master_err!(
+            Runtime,
+            "async runtime could not start",
+            error
+        )),
+    }
 }

@@ -324,10 +324,11 @@ hk pre-commit/fix paths and must be kept separate from read-only audits.
 ### Local dev session (`scripts/tau-dev-zellij.sh`)
 
 - The script starts a Zellij session with a master pane and a client pane,
-  each auto-rebuilding via `watchexec` on source changes. It still uses the
-  pre-v10 configuration until it is updated in P3.
-- `TAU_DATA_DIR` is the master data directory and replaces
-  `TAU_SESSION_DATABASE`, `TAU_EXEC_*`, and `TAU_MODEL_*`. Logs live under it.
+  each auto-rebuilding via `watchexec` on source changes. State lives in
+  `.tau/`; the client pane pairs through `tau-master invite | tau masters add`
+  and creates a project, profile and session on first run.
+- `TAU_DATA_DIR` is the master data directory; `TAU_CONFIG_DIR` is the CLI's.
+  Logs live under `$TAU_DATA_DIR/logs`.
 - Processes call `process_base::init_tracing`, which writes structured
   logs to stderr and, when `TAU_LOG_FILE` is set, also appends them to a file.
   Read those files (e.g. `tail -f` on the log under the data dir) instead of

@@ -1,0 +1,136 @@
+//! Command-line arguments and subcommand dispatch.
+use crate::prelude::*;
+
+use std::{ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
+
+use clap::{ArgAction, Args, Parser, Subcommand};
+
+use crate::config::{Overrides, Settings};
+
+/// The Tau master.
+#[derive(Debug, Parser)]
+#[command(name = "tau-master", version, about, propagate_version = true)]
+pub(crate) struct Cli {
+    #[command(subcommand)]
+    pub(crate) command: Option<Command>,
+    /// Data directory; created with mode 0700 when missing.
+    #[arg(long, global = true, env = "TAU_DATA_DIR")]
+    pub(crate) data_dir: Option<PathBuf>,
+    /// Address the WebSocket listener binds, `host:port`.
+    #[arg(long, global = true, env = "TAU_LISTEN")]
+    pub(crate) listen: Option<String>,
+    /// Endpoint advertised in invites (`ws://host:port`); repeat or comma-separate.
+    #[arg(
+        long = "endpoint",
+        global = true,
+        env = "TAU_ENDPOINTS",
+        value_delimiter = ','
+    )]
+    pub(crate) endpoints: Vec<String>,
+    /// Display name, written at first start.
+    #[arg(long, global = true, env = "TAU_MASTER_NAME")]
+    pub(crate) name: Option<String>,
+    /// More log output on stderr (`TAU_LOG` overrides it).
+    #[arg(short, long, global = true, action = ArgAction::Count)]
+    pub(crate) verbose: u8,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// Run the master (the default).
+    Serve,
+    /// Print a single-use pairing link for `tau masters add`.
+    Invite(InviteArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct InviteArgs {
+    /// Label stored with the invite.
+    #[arg(long, default_value = "")]
+    pub(crate) label: String,
+    /// Lifetime in seconds, 60 to 900.
+    #[arg(long, default_value = "600", value_parser = seconds)]
+    pub(crate) ttl: Duration,
+}
+
+impl Cli {
+    /// The values given as flags or `TAU_*` variables.
+    pub(crate) fn overrides(&self) -> Overrides {
+        Overrides {
+            data_dir: self.data_dir.clone(),
+            listen: self.listen.clone(),
+            endpoints: self.endpoints.clone(),
+            name: self.name.clone(),
+        }
+    }
+
+    /// Resolves the settings from these flags, the environment and `master.toml`.
+    /// Blocking: reads the config file.
+    ///
+    /// # Errors
+    ///
+    /// `Config` for an invalid value or config file.
+    pub(crate) fn settings(&self) -> Result<Settings, Error> {
+        Settings::load(self.overrides(), &|name| std::env::var_os(name))
+    }
+}
+
+/// A parse that ended the process: help, version or a usage error.
+#[derive(Debug)]
+pub(crate) struct ParseExit(clap::Error);
+
+impl ParseExit {
+    /// Prints clap's message; 0 for help and version, else the usage exit code.
+    pub(crate) fn report(&self) -> ExitCode {
+        // Printing fails only when the stream is gone; the exit code still tells.
+        match self.0.print() {
+            Ok(()) | Err(_) => {}
+        }
+        if self.0.use_stderr() {
+            ExitCode::from(crate::error::exit_code(&ErrorKind::Usage))
+        } else {
+            ExitCode::SUCCESS
+        }
+    }
+
+    /// clap's error kind.
+    #[cfg(test)]
+    pub(crate) fn kind(&self) -> clap::error::ErrorKind {
+        self.0.kind()
+    }
+}
+
+/// Parses `args`, the first being the program name.
+///
+/// # Errors
+///
+/// [`ParseExit`] for `--help`, `--version` and invalid arguments.
+pub(crate) fn parse<I, T>(args: I) -> Result<Cli, ParseExit>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    Cli::try_parse_from(args).map_err(ParseExit)
+}
+
+/// Runs the chosen subcommand.
+///
+/// # Errors
+///
+/// The subcommand's errors.
+pub(crate) async fn run(command: Option<Command>, settings: Settings) -> Result<(), Error> {
+    match command {
+        None | Some(Command::Serve) => crate::serve::serve(settings).await,
+        Some(Command::Invite(args)) => {
+            let link = crate::invite::invite(&settings, &args.label, args.ttl).await?;
+            println!("{link}");
+            Ok(())
+        }
+    }
+}
+
+fn seconds(text: &str) -> Result<Duration, String> {
+    text.parse::<u64>()
+        .map(Duration::from_secs)
+        .map_err(|error| error.to_string())
+}

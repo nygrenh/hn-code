@@ -1,0 +1,65 @@
+//! Error reporting and translations from the composed crates.
+use crate::prelude::*;
+
+use std::process::ExitCode;
+
+use observe_base::tracing::debug;
+
+/// Machine-readable name of an error kind, printed after the message.
+pub(crate) const fn kind_name(kind: &ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::Usage => "usage",
+        ErrorKind::Config => "config",
+        ErrorKind::DataDirLocked => "data_dir_locked",
+        ErrorKind::DataDir => "data_dir",
+        ErrorKind::Store => "store",
+        ErrorKind::Runtime => "runtime",
+        ErrorKind::Endpoint => "endpoint",
+        ErrorKind::Invite => "invite",
+        ErrorKind::Timeout => "timeout",
+    }
+}
+
+/// The process exit code of a failure.
+pub(crate) const fn exit_code(kind: &ErrorKind) -> u8 {
+    match kind {
+        ErrorKind::Usage | ErrorKind::Config => 2,
+        ErrorKind::DataDirLocked => 3,
+        ErrorKind::DataDir | ErrorKind::Store => 4,
+        ErrorKind::Runtime | ErrorKind::Endpoint | ErrorKind::Invite | ErrorKind::Timeout => 1,
+    }
+}
+
+/// Prints the safe message and kind to stderr; sources go to the debug log only.
+pub(crate) fn report(error: &Error) -> ExitCode {
+    debug!(?error, "command failed");
+    let kind = error.kind();
+    eprintln!("tau-master: {} ({})", error.message(), kind_name(&kind));
+    ExitCode::from(exit_code(&kind))
+}
+
+impl Error {
+    /// Translates a runtime failure, keeping the lock and data-directory kinds apart.
+    pub(crate) fn runtime(error: master_runtime::Error, message: &'static str) -> Self {
+        match error.kind() {
+            master_runtime::ErrorKind::DataDirLocked => master_err!(
+                DataDirLocked,
+                "another master holds the data directory",
+                error
+            ),
+            master_runtime::ErrorKind::InsecurePermissions
+            | master_runtime::ErrorKind::Invalid { field: "data_dir" }
+            | master_runtime::ErrorKind::Io => master_err!(DataDir, message, error),
+            master_runtime::ErrorKind::Timeout => master_err!(Timeout, message, error),
+            _ => master_err!(Runtime, message, error),
+        }
+    }
+
+    /// Translates an endpoint failure.
+    pub(crate) fn endpoint(error: master_endpoint::Error, message: &'static str) -> Self {
+        match error.kind() {
+            master_endpoint::ErrorKind::Timeout => master_err!(Timeout, message, error),
+            _ => master_err!(Endpoint, message, error),
+        }
+    }
+}

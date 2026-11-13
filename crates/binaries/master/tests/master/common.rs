@@ -1,0 +1,210 @@
+//! Subprocess fixtures with private directories and bounded waits.
+
+use std::{
+    path::{Path, PathBuf},
+    process::{ExitStatus, Stdio},
+    time::{Duration, Instant},
+};
+
+use tempfile::TempDir;
+use tokio::{io::AsyncWriteExt, process::Child};
+
+/// Upper bound of one short command.
+pub(crate) const RUN_BOUND: Duration = Duration::from_secs(60);
+/// Upper bound of a master start or stop.
+const MASTER_BOUND: Duration = Duration::from_secs(90);
+
+pub(crate) const MASTER_EXE: &str = env!("CARGO_BIN_EXE_tau-master");
+
+/// What one run printed and how it exited.
+#[derive(Debug)]
+pub(crate) struct Run {
+    pub(crate) code: i32,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+impl Run {
+    pub(crate) fn json(&self) -> serde_json::Value {
+        assert_eq!(self.code, 0, "{self:?}");
+        serde_json::from_str(self.stdout.trim()).unwrap_or_else(|error| panic!("{error}: {self:?}"))
+    }
+}
+
+/// A private root with a data directory, a CLI config directory and log files.
+pub(crate) struct Dirs {
+    root: TempDir,
+}
+
+impl Dirs {
+    pub(crate) fn new() -> Self {
+        Self {
+            root: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        self.root.path()
+    }
+
+    pub(crate) fn data(&self) -> PathBuf {
+        self.root.path().join("data")
+    }
+
+    pub(crate) fn config(&self) -> PathBuf {
+        self.root.path().join("config")
+    }
+
+    pub(crate) fn master_log(&self) -> PathBuf {
+        self.root.path().join("master.log")
+    }
+
+    /// Every log and stderr capture written so far, concatenated.
+    pub(crate) fn logs(&self) -> String {
+        let mut text = String::new();
+        for entry in std::fs::read_dir(self.root.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                text.push_str(&std::fs::read_to_string(&path).unwrap());
+            }
+        }
+        text
+    }
+
+    /// `tau-master args…` with this data directory, killed at the bound.
+    pub(crate) async fn master(&self, args: &[&str]) -> Run {
+        let mut command = tokio::process::Command::new(MASTER_EXE);
+        self.master_env(&mut command);
+        command.args(args);
+        run(command, "").await
+    }
+
+    pub(crate) fn master_env(&self, command: &mut tokio::process::Command) {
+        command
+            .env("TAU_DATA_DIR", self.data())
+            .env("TAU_LOG", "debug")
+            .env("TAU_LOG_FILE", self.master_log())
+            .env_remove("TAU_LISTEN")
+            .env_remove("TAU_ENDPOINTS")
+            .env_remove("TAU_MASTER_NAME");
+    }
+
+    pub(crate) fn cli_env(&self, command: &mut tokio::process::Command) {
+        command
+            .env("TAU_CONFIG_DIR", self.config())
+            .env("TAU_TIMEOUT", "20")
+            .env("TAU_LOG", "debug")
+            .env("TAU_LOG_FILE", self.root.path().join("cli.log"))
+            .env_remove("TAU_MASTER")
+            .env_remove("TAU_SESSION");
+    }
+
+    /// `tau args…` with this config directory and `stdin`.
+    pub(crate) async fn cli(&self, args: &[&str], stdin: &str) -> Run {
+        let mut command = tokio::process::Command::new(cli_exe());
+        self.cli_env(&mut command);
+        command.args(args);
+        run(command, stdin).await
+    }
+
+    /// Starts `tau-master` on a free loopback port and waits until its admin socket is up.
+    pub(crate) async fn start_master(&self, name: &str) -> MasterProcess {
+        self.start_master_on(name, "127.0.0.1:0").await
+    }
+
+    /// Starts `tau-master` listening on `listen`.
+    pub(crate) async fn start_master_on(&self, name: &str, listen: &str) -> MasterProcess {
+        let mut command = tokio::process::Command::new(MASTER_EXE);
+        self.master_env(&mut command);
+        let stderr =
+            std::fs::File::create(self.root.path().join(format!("{name}.stderr.log"))).unwrap();
+        command
+            .env("TAU_LISTEN", listen)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(stderr))
+            .kill_on_drop(true);
+        let mut child = command.spawn().unwrap();
+        let socket = self.data().join("admin.sock");
+        let deadline = Instant::now() + MASTER_BOUND;
+        while !socket.exists() {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("master exited at startup: {status}; {}", self.logs());
+            }
+            assert!(Instant::now() < deadline, "master did not start in time");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        MasterProcess { child }
+    }
+}
+
+/// A running master.
+pub(crate) struct MasterProcess {
+    child: Child,
+}
+
+impl MasterProcess {
+    /// Sends SIGTERM and waits for the exit.
+    pub(crate) async fn terminate(mut self) -> ExitStatus {
+        let pid = self.child.id().unwrap().to_string();
+        let sent = tokio::process::Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .await
+            .unwrap();
+        assert!(sent.success(), "SIGTERM not sent");
+        tokio::time::timeout(MASTER_BOUND, self.child.wait())
+            .await
+            .expect("master stopped in time")
+            .unwrap()
+    }
+}
+
+async fn run(mut command: tokio::process::Command, stdin: &str) -> Run {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = command.spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(stdin.as_bytes()).await.unwrap();
+    drop(input);
+    let output = tokio::time::timeout(RUN_BOUND, child.wait_with_output())
+        .await
+        .unwrap_or_else(|_| panic!("{command:?} finished in time"))
+        .unwrap();
+    Run {
+        code: output.status.code().unwrap_or(-1),
+        stdout: String::from_utf8(output.stdout).unwrap(),
+        stderr: String::from_utf8(output.stderr).unwrap(),
+    }
+}
+
+/// The `tau` binary of the same build, built on first use when this test runs alone.
+pub(crate) fn cli_exe() -> PathBuf {
+    let exe = Path::new(MASTER_EXE).with_file_name(format!("tau{}", std::env::consts::EXE_SUFFIX));
+    if !exe.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "tau-cli", "--bin", "tau"])
+            .status()
+            .unwrap();
+        assert!(status.success(), "tau was not built");
+    }
+    assert!(exe.exists(), "tau binary missing at {}", exe.display());
+    exe
+}
+
+/// A git-shaped repository the master accepts as a project.
+pub(crate) fn repo(dirs: &Dirs) -> PathBuf {
+    let repo = dirs.path().join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::write(repo.join(".git").join("HEAD"), "ref: refs/heads/trunk\n").unwrap();
+    repo
+}
+
+/// A loopback address whose port was free a moment ago.
+pub(crate) fn free_address() -> String {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    probe.local_addr().unwrap().to_string()
+}

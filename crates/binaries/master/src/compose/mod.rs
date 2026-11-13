@@ -1,0 +1,149 @@
+//! Composition: the data directory, the adapters and the master runtime.
+use crate::prelude::*;
+
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use agent::StaticToolRegistry;
+use blobs_fs::{FileBlobStore, FsLimits};
+use catalog::{KeyStoreBackend, MasterStore};
+use key_store::FileKeyStore;
+use master_runtime::{
+    DataDir, MasterPorts, MasterRuntime, RuntimeConfig, RuntimeConfigParts, StoreBlobsFactory,
+};
+use master_sqlite::{SqliteMasterStore, re_exports::OpenMode};
+use observe_base::tracing::warn;
+use runtime_base::{BlockingPool, BlockingPoolLimits};
+use session_sqlite::SqliteSessionStore;
+
+use crate::{config::Settings, providers::OpenAiFactory};
+
+/// Opening the data directory, the key store and `master.db`, each.
+const OPEN_DEADLINE: Duration = Duration::from_secs(30);
+/// Runtime startup, including the catalog reconcile.
+const START_DEADLINE: Duration = Duration::from_secs(120);
+/// Margin over the runtime's own shutdown deadlines.
+const STOP_MARGIN: Duration = Duration::from_secs(10);
+
+/// The blocking pool every adapter shares. [`Self::close`] drains it.
+#[derive(Clone)]
+pub(crate) struct Pool(BlockingPool);
+
+impl Pool {
+    pub(crate) fn new() -> Self {
+        Self(BlockingPool::new(BlockingPoolLimits::DEFAULT))
+    }
+
+    /// Runs blocking filesystem work, bounded by [`OPEN_DEADLINE`].
+    async fn run<T, F>(&self, task: &'static str, work: F) -> Result<T, Error>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        tokio::time::timeout(OPEN_DEADLINE, self.0.run(task, work))
+            .await
+            .map_err(|_elapsed| master_err!(Timeout, "filesystem did not answer in time"))?
+            .map_err(|error| master_err!(Runtime, "blocking work did not run", error))
+    }
+
+    /// Closes the pool and waits for running jobs until a short deadline.
+    pub(crate) async fn close(&self) {
+        if let Err(error) = self.0.shutdown(Instant::now() + OPEN_DEADLINE).await {
+            warn!(error = %error, "blocking pool did not drain");
+        }
+    }
+}
+
+/// Validates, creates and locks the data directory off the executor.
+///
+/// # Errors
+///
+/// `DataDirLocked` when another master holds it, `DataDir` for permissions or I/O,
+/// `Timeout` when the filesystem does not answer in time.
+pub(crate) async fn open_data_dir(pool: &Pool, path: &Path) -> Result<DataDir, Error> {
+    let path = path.to_path_buf();
+    pool.run("open-data-dir", move || DataDir::open(path))
+        .await?
+        .map_err(|error| Error::runtime(error, "data directory not opened"))
+}
+
+/// Opens the adapters at the paths `dir` names and starts the runtime; the first
+/// start creates the master identity in the key store.
+///
+/// # Errors
+///
+/// `DataDir` for the key store, `Store` for `master.db`, then runtime start errors;
+/// `Timeout` past a deadline. Nothing keeps running on error.
+pub(crate) async fn start(
+    pool: &Pool,
+    dir: DataDir,
+    settings: &Settings,
+) -> Result<MasterRuntime, Error> {
+    let keys_dir = dir.keys_dir();
+    let keys = pool
+        .run("open-key-store", move || FileKeyStore::open(keys_dir))
+        .await?
+        .map_err(|error| master_err!(DataDir, "key store not opened", error))?;
+    let master_store = tokio::time::timeout(
+        OPEN_DEADLINE,
+        SqliteMasterStore::open(&dir.master_db_path(), OpenMode::Create),
+    )
+    .await
+    .map_err(|_elapsed| master_err!(Timeout, "master database did not open in time"))?
+    .map_err(|error| master_err!(Store, "master database not opened", error))?;
+    let config = runtime_config(settings)?;
+    let ports = MasterPorts {
+        master_store: Arc::new(master_store) as Arc<dyn MasterStore>,
+        session_store: Arc::new(SqliteSessionStore::new()),
+        blobs: Arc::new(StoreBlobsFactory::new(
+            blob_store(pool),
+            pool.0.clone(),
+            config.parts().blob_max_bytes,
+        )),
+        keys: Arc::new(keys),
+        providers: Arc::new(OpenAiFactory),
+        tools: Arc::new(StaticToolRegistry::empty()),
+        pool: pool.0.clone(),
+    };
+    tokio::time::timeout(START_DEADLINE, MasterRuntime::start(dir, ports, config))
+        .await
+        .map_err(|_elapsed| master_err!(Timeout, "master runtime did not start in time"))?
+        .map_err(|error| Error::runtime(error, "master runtime not started"))
+}
+
+/// The blob store of one session directory, for the endpoint's `ReadBlob`.
+pub(crate) fn blob_store(
+    pool: &Pool,
+) -> impl Fn(&Path) -> Result<FileBlobStore, blobs_fs::Error> + Send + Sync + 'static {
+    let pool = pool.0.clone();
+    move |session_dir: &Path| {
+        FileBlobStore::new(session_dir.to_path_buf(), pool.clone(), FsLimits::DEFAULT)
+    }
+}
+
+/// Stops the runtime: actors drain, then the catalog, and the data-directory lock is
+/// released.
+///
+/// # Errors
+///
+/// `Runtime` when a task had to be aborted, `Timeout` past the runtime's own deadlines
+/// plus a margin; no runtime task outlives the call either way.
+pub(crate) async fn stop(runtime: MasterRuntime, settings: &Settings) -> Result<(), Error> {
+    let parts = runtime_config(settings)?.parts().clone();
+    let bound = parts.actor_shutdown_deadline + parts.store_op_deadline * 2 + STOP_MARGIN;
+    tokio::time::timeout(bound, runtime.shutdown())
+        .await
+        .map_err(|_elapsed| master_err!(Timeout, "master runtime did not stop in time"))?
+        .map_err(|error| Error::runtime(error, "master runtime did not stop cleanly"))
+}
+
+fn runtime_config(settings: &Settings) -> Result<RuntimeConfig, Error> {
+    RuntimeConfig::try_new(RuntimeConfigParts::new(
+        settings.name().clone(),
+        KeyStoreBackend::File,
+    ))
+    .map_err(|error| master_err!(Config, "runtime configuration is invalid", error))
+}
