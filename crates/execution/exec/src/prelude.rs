@@ -1,4 +1,5 @@
 pub use crate::{
-    Cancellation, CaptureStatus, CapturedOutput, CommandExecutor, CommandRequest, CommandResult,
-    CommandStatus, Error, ErrorKind, RelativeDirectory,
+    BlobDigest, CancellationToken, CommandExecutor, CommandLine, CommandOutput, CommandRequest,
+    CommandResult, CommandStatus, Environment, Error, ErrorKind, ExecutionIo, NoProgress,
+    OutputProgress, OutputSpool, OutputStream, RelativeDirectory, SpooledOutput, Termination,
 };

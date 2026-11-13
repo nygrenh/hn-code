@@ -12,12 +12,7 @@ path = "src/lib.rs"
 [dependencies]
 base = { workspace = true }
 error-base = { workspace = true }
-observe-base = { workspace = true }
-runtime-base = { workspace = true }
 exec = { workspace = true }
-blobs = { workspace = true }
-worktree = { workspace = true }
-time-base = { workspace = true }
 tokio = { workspace = true, features = [
   "fs",
   "io-util",
@@ -28,6 +23,9 @@ tokio = { workspace = true, features = [
   "time",
 ] }
 
+[target.'cfg(unix)'.dependencies]
+# Process-group signals without unsafe code.
+rustix = { workspace = true, features = ["std", "process"] }
+
 [dev-dependencies]
-blobs-fs = { workspace = true }
-worktree-git = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
