@@ -121,8 +121,8 @@ impl CredentialRef {
 
     /// Returns whether this alias belongs to `profile`.
     #[must_use]
-    pub fn belongs_to(self: &Self, profile: ProfileId) -> bool {
-        let prefix = format!("{CREDENTIAL_PREFIX}");
+    pub fn belongs_to(&self, profile: ProfileId) -> bool {
+        let prefix = CREDENTIAL_PREFIX.to_string();
         let expected = profile
             .as_bytes()
             .iter()
