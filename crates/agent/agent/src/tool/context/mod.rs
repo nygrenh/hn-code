@@ -65,7 +65,31 @@ fn valid_media_type(value: &str) -> bool {
     (MIN_MEDIA_TYPE_BYTES..=MAX_MEDIA_TYPE_BYTES).contains(&value.len())
         && value
             .split_once('/')
-            .is_some_and(|(kind, subtype)| !kind.is_empty() && !subtype.is_empty())
+            .is_some_and(|(kind, subtype)| valid_media_token(kind) && valid_media_token(subtype))
+}
+
+fn valid_media_token(value: &str) -> bool {
+    !value.is_empty()
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
 }
 
 /// The result of a bounded file read.

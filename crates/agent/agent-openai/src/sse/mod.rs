@@ -24,13 +24,14 @@ impl SseDecoder {
         self.buffer.drain(..self.line_start);
         self.scanned -= self.line_start;
         self.line_start = 0;
-        self.buffer.extend_from_slice(chunk);
-        if self.buffer.len().saturating_add(self.data.len()) > MAX_EVENT_BYTES {
+        let buffered = self.buffer.len().saturating_add(self.data.len());
+        if chunk.len() > MAX_EVENT_BYTES.saturating_sub(buffered) {
             return Err(agent_openai_err!(
                 InvalidResponse,
                 "provider stream event is too large"
             ));
         }
+        self.buffer.extend_from_slice(chunk);
         Ok(())
     }
 

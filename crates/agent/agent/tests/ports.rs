@@ -380,6 +380,7 @@ fn outcome_cuts_oversized_text_at_a_char_boundary_and_flags_it() {
         panic!("status changed");
     };
     assert!(message.len() <= MAX_TOOL_ERROR_MESSAGE_BYTES);
+    assert!(outcome.truncated());
     let previewed = ToolOutcome::new(ToolStatus::Ok, "fine").with_preview(text);
     assert!(previewed.truncated());
     assert!(previewed.output_preview().len() <= MAX_TOOL_PREVIEW_BYTES);
@@ -459,7 +460,16 @@ fn blob_ref_rejects_broken_bounds() {
             .kind(),
         ErrorKind::Blobs
     );
-    for bad in ["", "plain", "/x", "x/"] {
+    for bad in [
+        "",
+        "plain",
+        "/x",
+        "x/",
+        "text/plain; charset=utf-8",
+        "text /plain",
+        "text/plain/extra",
+        "text/pla\u{00ef}n",
+    ] {
         assert!(BlobRef::try_new(digest, 1, bad).is_err(), "{bad}");
     }
     assert!(BlobRef::try_new(digest, 1, format!("x/{}", "y".repeat(126))).is_err());

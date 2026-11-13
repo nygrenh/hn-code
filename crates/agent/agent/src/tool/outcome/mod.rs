@@ -62,11 +62,14 @@ pub struct ToolOutcome {
 impl ToolOutcome {
     /// Creates an outcome with `status` and the `summary` the model reads.
     pub fn new(mut status: ToolStatus, summary: impl Into<String>) -> Self {
-        if let ToolStatus::Error { message } = &mut status {
-            truncate_utf8(message, MAX_TOOL_ERROR_MESSAGE_BYTES);
-        }
+        let status_truncated = if let ToolStatus::Error { message } = &mut status {
+            truncate_utf8(message, MAX_TOOL_ERROR_MESSAGE_BYTES)
+        } else {
+            false
+        };
         let mut summary = summary.into();
-        let truncated = truncate_utf8(&mut summary, MAX_TOOL_SUMMARY_BYTES);
+        let summary_truncated = truncate_utf8(&mut summary, MAX_TOOL_SUMMARY_BYTES);
+        let truncated = status_truncated || summary_truncated;
         Self {
             status,
             summary,

@@ -445,6 +445,34 @@ fn content_after_finishing_is_an_invalid_response() {
 }
 
 #[test]
+fn repeated_finish_metadata_is_an_invalid_response() {
+    let stream = [
+        data_line(r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#),
+        data_line(r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#),
+    ]
+    .concat();
+    assert_eq!(parse_str(&stream).1, Some(ErrorKind::InvalidResponse));
+}
+
+#[test]
+fn repeated_usage_metadata_is_an_invalid_response() {
+    let usage = r#"{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2}}"#;
+    let stream = [data_line(usage), data_line(usage)].concat();
+    assert_eq!(parse_str(&stream).1, Some(ErrorKind::InvalidResponse));
+}
+
+#[test]
+fn oversized_chunk_is_rejected_without_poisoning_the_decoder() {
+    let oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
+    let mut decoder = SseDecoder::default();
+    assert_eq!(
+        decoder.push(&oversized).unwrap_err().kind(),
+        ErrorKind::InvalidResponse
+    );
+    assert!(decoder.push(b"data: ok\n\n").is_ok());
+}
+
+#[test]
 fn unbounded_event_is_rejected_before_buffering_more() {
     let chunk = vec![b'x'; 1024 * 1024];
     let chunks: Vec<&[u8]> = std::iter::repeat_n(chunk.as_slice(), 9).collect();

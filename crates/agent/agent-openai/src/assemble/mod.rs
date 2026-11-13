@@ -49,7 +49,19 @@ impl EventAssembler {
         out: &mut VecDeque<ModelEvent>,
     ) -> Result<(), Error> {
         if data.trim() == DONE {
+            if self.ended {
+                return Err(agent_openai_err!(
+                    InvalidResponse,
+                    "provider sent data after finishing"
+                ));
+            }
             return self.finish_round(out);
+        }
+        if self.ended {
+            return Err(agent_openai_err!(
+                InvalidResponse,
+                "provider sent data after finishing"
+            ));
         }
         let chunk: StreamChunk = serde_json::from_str(data).map_err(|error| {
             agent_openai_err!(InvalidResponse, "provider stream event is malformed", error)
@@ -58,6 +70,12 @@ impl EventAssembler {
             return Err(status::in_stream_error(&error));
         }
         if let Some(usage) = chunk.usage {
+            if self.usage.is_some() {
+                return Err(agent_openai_err!(
+                    InvalidResponse,
+                    "provider sent usage metadata more than once"
+                ));
+            }
             self.usage = Some(usage.into());
         }
         let mut choices = chunk.choices.unwrap_or_default().into_iter();
@@ -80,6 +98,12 @@ impl EventAssembler {
             }
         }
         if let Some(reason) = choice.finish_reason {
+            if self.finish.is_some() {
+                return Err(agent_openai_err!(
+                    InvalidResponse,
+                    "provider sent finish metadata more than once"
+                ));
+            }
             self.finish = Some(finish_reason(&reason));
             self.end_open_calls(out)?;
         }
