@@ -2705,24 +2705,18 @@ version = "0.1.0"
 dependencies = [
  "tau-base",
  "tau-error-base",
- "tau-id-base",
- "tau-time-base",
+ "tau-integrity-base",
+ "tau-runtime-base",
 ]
 
 [[package]]
 name = "tau-exec-local"
 version = "0.1.0"
 dependencies = [
+ "rustix 1.1.4",
  "tau-base",
- "tau-blobs",
- "tau-blobs-fs",
  "tau-error-base",
  "tau-exec",
- "tau-observe-base",
- "tau-runtime-base",
- "tau-time-base",
- "tau-worktree",
- "tau-worktree-git",
  "tokio",
 ]
 

@@ -1,0 +1,241 @@
+//! One supervised execution on Unix.
+use crate::prelude::*;
+
+use std::{
+    os::unix::process::ExitStatusExt,
+    path::{Path, PathBuf},
+    process::{ExitStatus, Stdio},
+};
+
+use exec::{CommandOutput, CommandRequest, CommandResult, CommandStatus, ExecutionIo, Termination};
+use tokio::{
+    process::Command,
+    time::{Instant, sleep_until},
+};
+
+use crate::{executor::into_port, group::ProcessGroup, pump::pump};
+
+/// Why the run loop stopped the group itself.
+#[derive(Clone, Copy)]
+enum Stop {
+    TimedOut,
+    Cancelled,
+    OutputFailed,
+}
+
+/// Runs `request` under `executor`'s limits; see [`exec::CommandExecutor::execute`].
+pub(crate) async fn run(
+    executor: &LocalExecutor,
+    root: &Path,
+    request: CommandRequest,
+    io: ExecutionIo<'_>,
+) -> Result<CommandResult, exec::Error> {
+    let started = Instant::now();
+    let config = executor.config();
+    let deadline = started + request.timeout().min(config.max_timeout());
+    let cancellation = io.cancellation().clone();
+    let directory = resolve_directory(root, &request).await.map_err(into_port)?;
+
+    let _permit = tokio::select! {
+        biased;
+        () = cancellation.cancelled() => {
+            return not_started(CommandStatus::Cancelled { termination: Termination::NotStarted }, started);
+        }
+        () = sleep_until(deadline) => {
+            return not_started(CommandStatus::TimedOut { termination: Termination::NotStarted }, started);
+        }
+        permit = executor.process_slots().acquire() => permit.map_err(into_port)?,
+    };
+
+    let mut child = command(executor, &request, &directory)
+        .spawn()
+        .map_err(|error| into_port(exec_local_err!(Spawn, "failed to start command", error)))?;
+    let mut group = ProcessGroup::of(&child).map_err(into_port)?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (Some(stdout), Some(stderr)) = (stdout, stderr) else {
+        return Err(into_port(exec_local_err!(
+            Internal,
+            "command pipes are unavailable"
+        )));
+    };
+    let output = pump(
+        stdout,
+        stderr,
+        io.spool(),
+        io.progress(),
+        request.preview_limit(),
+    );
+    tokio::pin!(output);
+
+    let mut exit: Option<ExitStatus> = None;
+    let mut pumped = None;
+    let stop = loop {
+        tokio::select! {
+            status = child.wait(), if exit.is_none() => {
+                exit = Some(status.map_err(|error| {
+                    into_port(exec_local_err!(Io, "failed to wait for command", error))
+                })?);
+                break None;
+            }
+            result = &mut output, if pumped.is_none() => {
+                let failed = result.is_err();
+                pumped = Some(result);
+                if failed {
+                    break Some(Stop::OutputFailed);
+                }
+            }
+            () = sleep_until(deadline) => break Some(Stop::TimedOut),
+            () = cancellation.cancelled() => break Some(Stop::Cancelled),
+        }
+    };
+
+    // The leader is done or must stop; descendants never outlive the call.
+    let termination = if stop.is_some() || group.alive() {
+        Some(
+            group
+                .stop(
+                    &mut child,
+                    &mut exit,
+                    config.kill_grace(),
+                    config.drain_deadline(),
+                )
+                .await
+                .map_err(into_port)?,
+        )
+    } else {
+        group.disarm();
+        None
+    };
+    let tail = match pumped {
+        Some(result) => result?,
+        None => tokio::time::timeout(config.drain_deadline(), &mut output)
+            .await
+            .map_err(|error| {
+                into_port(exec_local_err!(
+                    Cleanup,
+                    "command output pipes stayed open",
+                    error
+                ))
+            })??,
+    };
+
+    let status = match (stop, termination) {
+        (Some(Stop::TimedOut), Some(termination)) => CommandStatus::TimedOut { termination },
+        (Some(Stop::Cancelled), Some(termination)) => CommandStatus::Cancelled { termination },
+        (None, _) => exit_status(exit).map_err(into_port)?,
+        (Some(Stop::OutputFailed), _) | (Some(_), None) => {
+            return Err(into_port(exec_local_err!(
+                Internal,
+                "command stop was not recorded"
+            )));
+        }
+    };
+
+    let blob = if tail.truncated() {
+        let published = tokio::time::timeout(config.spool_deadline(), io.spool().publish())
+            .await
+            .map_err(|error| {
+                error_base::translate(
+                    exec_local_err!(Io, "publishing command output timed out", error),
+                    exec::ErrorKind::Spool,
+                    "publishing command output timed out",
+                )
+            })?
+            .map_err(|error| {
+                error_base::translate(
+                    error,
+                    exec::ErrorKind::Spool,
+                    "failed to publish command output",
+                )
+            })?;
+        Some(published)
+    } else {
+        None
+    };
+    let (preview, total) = tail.into_parts();
+    let output = CommandOutput::new(preview, total, blob)?;
+    Ok(CommandResult::new(status, output, started.elapsed()))
+}
+
+fn command(executor: &LocalExecutor, request: &CommandRequest, directory: &Path) -> Command {
+    let line = request.command();
+    let mut command = match (line.as_argv(), line.as_shell()) {
+        (Some((program, arguments)), _) => {
+            let mut command = Command::new(program);
+            command.args(arguments);
+            command
+        }
+        (None, script) => {
+            let mut command = Command::new("/bin/sh");
+            command.arg("-c").args(script);
+            command
+        }
+    };
+    command.env_clear();
+    for key in request.environment().inherited() {
+        if let Some(value) = executor.parent_variable(key) {
+            command.env(key, value);
+        }
+    }
+    command.envs(request.environment().explicit());
+    command
+        .current_dir(directory)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true);
+    command
+}
+
+/// Resolves the working directory and confines it to the canonical root.
+async fn resolve_directory(root: &Path, request: &CommandRequest) -> Result<PathBuf, Error> {
+    if !root.is_absolute() {
+        return Err(exec_local_err!(
+            InvalidDirectory,
+            "execution root must be absolute"
+        ));
+    }
+    let root = tokio::fs::canonicalize(root).await.map_err(|error| {
+        exec_local_err!(InvalidDirectory, "execution root is unavailable", error)
+    })?;
+    let target = request
+        .directory()
+        .map_or_else(|| root.clone(), |relative| root.join(relative));
+    let target = tokio::fs::canonicalize(&target).await.map_err(|error| {
+        exec_local_err!(InvalidDirectory, "working directory is unavailable", error)
+    })?;
+    if !target.starts_with(&root) {
+        return Err(exec_local_err!(
+            InvalidDirectory,
+            "working directory escapes the execution root"
+        ));
+    }
+    let metadata = tokio::fs::metadata(&target).await.map_err(|error| {
+        exec_local_err!(InvalidDirectory, "working directory is unavailable", error)
+    })?;
+    if !metadata.is_dir() {
+        return Err(exec_local_err!(
+            InvalidDirectory,
+            "working directory is not a directory"
+        ));
+    }
+    Ok(target)
+}
+
+fn exit_status(exit: Option<ExitStatus>) -> Result<CommandStatus, Error> {
+    let status = exit.ok_or_else(|| exec_local_err!(Internal, "command exit was not observed"))?;
+    if let Some(code) = status.code() {
+        return Ok(CommandStatus::Exited { code });
+    }
+    status
+        .signal()
+        .map(|signal| CommandStatus::Signaled { signal })
+        .ok_or_else(|| exec_local_err!(Internal, "command exit status is unknown"))
+}
+
+fn not_started(status: CommandStatus, started: Instant) -> Result<CommandResult, exec::Error> {
+    let output = CommandOutput::new(Vec::new(), 0, None)?;
+    Ok(CommandResult::new(status, output, started.elapsed()))
+}

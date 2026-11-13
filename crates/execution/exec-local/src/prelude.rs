@@ -1,1 +1,3 @@
-pub use crate::{Error, ErrorKind, ExecutionArtifacts, LocalExecutionService, LocalExecutor};
+pub use crate::{
+    Error, ErrorKind, LocalExecutor, LocalExecutorConfig, ProcessPermit, ProcessSlots,
+};
