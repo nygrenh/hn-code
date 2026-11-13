@@ -74,7 +74,7 @@
           cargoVendor = pkgs.rustPlatform.fetchCargoVendor {
             name = "tau-cargo-vendor";
             src = ./.;
-            hash = "sha256-lDj2XBPER2XzeOcQzJQZRH1KEx4omA00aUumJ/cIJCo=";
+            hash = "sha256-bldwr9Kiwm7n0iZ2Zs+fC86i0eWh9Ruk55S9eVkPLlU=";
           };
 
           cargoHome = pkgs.runCommand "tau-cargo-home" { } ''
