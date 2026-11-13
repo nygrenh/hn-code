@@ -109,6 +109,23 @@ fn wire_error_message_uses_safe_lowercase_grammar() {
 }
 
 #[test]
+fn wire_error_new_rejects_malformed_nested_detail() {
+    let detail = ErrorDetail::PreconditionFailed {
+        current: OpenEnum {
+            tag: 1,
+            body: WireBytes::new(vec![0xff]),
+        },
+    };
+    assert_eq!(
+        WireError::new(&detail, "safe message", None).map_err(|error| error.kind()),
+        Err(ErrorKind::Bound {
+            field: "detail.current",
+            reason: BoundReason::Malformed
+        })
+    );
+}
+
+#[test]
 fn known_wire_error_detail_payload_is_validated_recursively() {
     let mut error = WireError::new(
         &ErrorDetail::InvalidRequest {

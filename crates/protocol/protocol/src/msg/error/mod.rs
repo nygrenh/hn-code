@@ -43,13 +43,14 @@ impl WireError {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Bound`] for an unsafe message or
-    /// [`ErrorKind::Encode`] when the detail cannot be encoded.
+    /// Returns [`ErrorKind::Bound`] for an unsafe message or malformed detail,
+    /// or [`ErrorKind::Encode`] when the detail cannot be encoded.
     pub fn new(
         detail: &ErrorDetail,
         message: impl Into<String>,
         retry_after_ms: Option<u32>,
     ) -> Result<Self, Error> {
+        detail.validate()?;
         let detail = detail.to_open()?;
         let message = message.into();
         validate_message(&message)?;
