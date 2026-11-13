@@ -107,14 +107,16 @@ pub(crate) async fn set_profile_secret(
         )
         .await?;
     if let Err(error) = store_secret(shared, &candidate, secret).await {
-        let _ = shared
-            .call(
-                shared.store().abort_profile_credential_replacement(
-                    catalog::AbortProfileCredentialReplacement { profile_id, at },
-                ),
-                "profile secret replacement not aborted",
-            )
-            .await;
+        drop(
+            shared
+                .call(
+                    shared.store().abort_profile_credential_replacement(
+                        catalog::AbortProfileCredentialReplacement { profile_id, at },
+                    ),
+                    "profile secret replacement not aborted",
+                )
+                .await,
+        );
         return Err(error);
     }
     let outcome = IdempotencyOutcome::try_from(profile_id.as_bytes().to_vec())

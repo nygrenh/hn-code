@@ -370,7 +370,8 @@ impl SqliteMasterStore {
         .fetch_one(&mut *tx)
         .await
         .sql(ENTITY)?;
-        let version = u64::try_from(versioned).map_err(|_| corrupt(ENTITY, "high_water_mark"))?;
+        let version =
+            u64::try_from(versioned).map_err(|_source| corrupt(ENTITY, "high_water_mark"))?;
         let candidate = CredentialRef::for_profile_version(command.profile_id, version);
         let candidate_arg = candidate.as_str();
         let actor_key = command.reference.actor_key.as_bytes().as_slice();
