@@ -131,12 +131,15 @@ impl SessionActor {
             ended.partial
         };
         for block in partial {
-            if let Some(content) = self.place_block(block.text).await {
-                open_blocks.push(OpenBlockEnd {
-                    block: block.block,
-                    content,
-                });
-            }
+            // Partial output is best effort: a blob write failure must not prevent the
+            // terminal completion from recording the turn's intentional partial state.
+            let Ok(content) = self.place_block(block.text).await else {
+                continue;
+            };
+            open_blocks.push(OpenBlockEnd {
+                block: block.block,
+                content,
+            });
         }
         let completion = Completion {
             item: child.item,

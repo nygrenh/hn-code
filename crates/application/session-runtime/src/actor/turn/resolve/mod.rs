@@ -7,6 +7,8 @@ use session::{
     ContentPlacement, ResolvedMessage, place_text,
     re_exports::{BlobDigest, BlobRef, Content},
 };
+
+use crate::SessionBlobs;
 use work_queue::{MessageContent, TurnMessage};
 
 use super::SessionActor;
@@ -36,14 +38,18 @@ impl SessionActor {
     }
 
     /// Inline when it fits an event, else a blob written before the referencing commit.
-    /// `None` when the blob could not be written; the block is then aborted.
-    pub(in crate::actor) async fn place_block(&self, text: String) -> Option<Content> {
-        match place_text(&text) {
-            ContentPlacement::Inline(content) => Some(content),
-            ContentPlacement::NeedsBlob { preview } => {
-                let blob = self.ports.blobs.put_text(text).await.ok()?;
-                Some(Content::Blob { blob, preview })
-            }
+    /// Blob-write errors are returned so the referencing commit cannot hide storage failure.
+    pub(in crate::actor) async fn place_block(&self, text: String) -> Result<Content, Error> {
+        place_block_with(&*self.ports.blobs, text).await
+    }
+}
+
+async fn place_block_with(blobs: &dyn SessionBlobs, text: String) -> Result<Content, Error> {
+    match place_text(&text) {
+        ContentPlacement::Inline(content) => Ok(content),
+        ContentPlacement::NeedsBlob { preview } => {
+            let blob = blobs.put_text(text).await?;
+            Ok(Content::Blob { blob, preview })
         }
     }
 }
@@ -61,4 +67,41 @@ pub(in crate::actor) fn message_digests(message: &TurnMessage) -> Vec<BlobDigest
             .map(|attachment| attachment.digest),
     );
     digests
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use base::BoxFuture;
+    use session::re_exports::BlobRef;
+
+    #[derive(Debug)]
+    struct FailingBlobs;
+
+    impl SessionBlobs for FailingBlobs {
+        fn put_text(&self, _text: String) -> BoxFuture<'_, Result<BlobRef, Error>> {
+            Box::pin(async {
+                Err(session_runtime_err!(
+                    Blob,
+                    "blob write failed",
+                    std::io::Error::other("disk full")
+                ))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn place_block_returns_blob_write_error_with_source() {
+        let error = place_block_with(&FailingBlobs, "x".repeat(30 * 1024))
+            .await
+            .expect_err("blob write must fail");
+
+        assert_eq!(error.kind(), ErrorKind::Blob);
+        assert_eq!(error.to_string(), "blob write failed");
+        assert_eq!(
+            std::error::Error::source(&error).map(ToString::to_string),
+            Some("disk full".to_owned())
+        );
+    }
 }

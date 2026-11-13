@@ -127,10 +127,7 @@ impl SessionActor {
                 opened = Some((block, kind));
             }
             TurnFact::BlockCompleted { block, text } => {
-                let content = self
-                    .place_block(text)
-                    .await
-                    .ok_or_else(|| session_runtime_err!(Blob, "block text could not be stored"))?;
+                let content = self.place_block(text).await?;
                 let event = BlockCompleted {
                     turn_id: turn,
                     block_id: block,
