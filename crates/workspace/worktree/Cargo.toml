@@ -13,3 +13,4 @@ path = "src/lib.rs"
 base = { workspace = true }
 error-base = { workspace = true }
 id-base = { workspace = true }
+runtime-base = { workspace = true }
