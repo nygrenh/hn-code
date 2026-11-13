@@ -469,7 +469,7 @@ fn oversized_chunk_is_rejected_without_poisoning_the_decoder() {
         decoder.push(&oversized).unwrap_err().kind(),
         ErrorKind::InvalidResponse
     );
-    assert!(decoder.push(b"data: ok\n\n").is_ok());
+    decoder.push(b"data: ok\n\n").unwrap();
 }
 
 #[test]
