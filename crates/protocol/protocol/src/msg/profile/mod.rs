@@ -62,7 +62,7 @@ impl Validate for ProfileInfo {
         name("name", &self.name)?;
         text("provider_kind", &self.provider_kind, 1, MAX_PROVIDER_KIND)?;
         text("model", &self.model, 1, MAX_MODEL)?;
-        opt_text("base_url", self.base_url.as_ref(), 1, MAX_BASE_URL)?;
+        opt_text("base_url", self.base_url.as_deref(), 1, MAX_BASE_URL)?;
         ext_list(&self.ext)
     }
 }
@@ -113,7 +113,7 @@ impl Validate for AddProfile {
         name("name", &self.name)?;
         text("provider_kind", &self.provider_kind, 1, MAX_PROVIDER_KIND)?;
         text("model", &self.model, 1, MAX_MODEL)?;
-        opt_text("base_url", self.base_url.as_ref(), 1, MAX_BASE_URL)?;
+        opt_text("base_url", self.base_url.as_deref(), 1, MAX_BASE_URL)?;
         self.secret.validate()
     }
 }
@@ -167,8 +167,8 @@ pub struct UpdateProfile {
 
 impl Validate for UpdateProfile {
     fn validate(&self) -> Result<(), Error> {
-        opt_text("name", self.name.as_ref(), 1, MAX_NAME)?;
-        opt_text("model", self.model.as_ref(), 1, MAX_MODEL)?;
+        opt_text("name", self.name.as_deref(), 1, MAX_NAME)?;
+        opt_text("model", self.model.as_deref(), 1, MAX_MODEL)?;
         match &self.base_url {
             BaseUrlChoice::Set(url) => text("base_url", url, 1, MAX_BASE_URL),
             BaseUrlChoice::Keep | BaseUrlChoice::Clear => Ok(()),

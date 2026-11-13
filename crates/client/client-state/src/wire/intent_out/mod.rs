@@ -144,7 +144,7 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
         } => ClientBody::ListSessions(ListSessions {
             project_id: project,
             include_archived: wire_archived(include_archived),
-            after: after.map(|cursor| PageToken(WireBytes::new(cursor.0))),
+            after: after.map(|cursor| PageToken::new(WireBytes::new(cursor.0))),
             limit,
         }),
         ReadRequest::GetSession(session) => ClientBody::GetSession(GetSession {

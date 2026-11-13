@@ -142,7 +142,7 @@ fn welcome_with_an_unoffered_codec_reconnects_after_a_backoff() {
     let ServerBody::Welcome(mut body) = welcome(Some(paired_device())) else {
         panic!("welcome");
     };
-    body.codec = CodecName(String::from("cbor"));
+    body.codec = CodecName::new("cbor");
     let effects = harness.notice(ServerBody::Welcome(body));
     assert!(disconnected(&effects));
     assert!(matches!(phase(&harness), MasterPhase::Backoff { .. }));

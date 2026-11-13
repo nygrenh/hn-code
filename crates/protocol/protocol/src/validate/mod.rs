@@ -53,7 +53,7 @@ pub(crate) fn text(field: &'static str, value: &str, min: usize, max: usize) -> 
 /// Optional text: `None` passes, `Some` is checked like [`text`].
 pub(crate) fn opt_text(
     field: &'static str,
-    value: Option<&String>,
+    value: Option<&str>,
     min: usize,
     max: usize,
 ) -> Result<(), Error> {

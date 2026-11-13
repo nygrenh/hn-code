@@ -87,7 +87,7 @@ impl Validate for PutBlobBegin {
     fn validate(&self) -> Result<(), Error> {
         range("size", self.size, 1, MAX_UPLOAD)?;
         text("media_type", &self.media_type, 0, MAX_MEDIA_TYPE)?;
-        opt_text("name", self.name.as_ref(), 1, MAX_FILE_NAME)
+        opt_text("name", self.name.as_deref(), 1, MAX_FILE_NAME)
     }
 }
 

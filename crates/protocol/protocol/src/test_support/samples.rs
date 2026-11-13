@@ -246,13 +246,13 @@ pub fn valid_limits() -> LimitsW {
 }
 
 fn capabilities() -> Vec<Capability> {
-    vec![Capability(s(32)); 32]
+    vec![Capability::new(s(32)); 32]
 }
 
 pub fn hello() -> Hello {
     Hello {
         protocol: ProtocolRange::V10,
-        codecs: vec![CodecName(s(16)); 4],
+        codecs: vec![CodecName::new(s(16)); 4],
         master_id: MasterId::from_bytes([0xFF; 32]),
         client: ClientInfo {
             kind: s(16),
@@ -286,11 +286,11 @@ pub fn welcome() -> Welcome {
 
 pub fn reject() -> Reject {
     Reject {
-        code: RejectCode(s(32)),
+        code: RejectCode::new(s(32)),
         message: s(256),
         retry_after_ms: Some(u32::MAX),
         supported: Some(ProtocolRange::V10),
-        codecs: Some(vec![CodecName(s(16)); 4]),
+        codecs: Some(vec![CodecName::new(s(16)); 4]),
         master_id: Some(MasterId::from_bytes([0xFF; 32])),
     }
 }

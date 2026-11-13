@@ -55,7 +55,7 @@ async fn version_and_codec_mismatches_are_rejected_with_what_is_supported() {
         assert_eq!(reject.code.reason(), Some(RejectReason::UnsupportedVersion));
         assert_eq!(reject.supported, Some(protocol::ProtocolRange::V10));
         let mut odd = hello(master.runtime.master_id(), WireCodec::Postcard);
-        odd.codecs = vec![protocol::CodecName(String::from("cbor"))];
+        odd.codecs = vec![protocol::CodecName::new("cbor")];
         let reject = Client::boot(&master, device_key(), odd).await.reject();
         assert_eq!(reject.code.reason(), Some(RejectReason::UnsupportedCodec));
         assert_eq!(reject.codecs.map(|codecs| codecs.len()), Some(2));

@@ -81,7 +81,7 @@ fn oversize_hello_is_rejected_on_encode_and_decode() {
     let mut big = hello();
     big.client.name = "\u{1}".repeat(64);
     big.client.build = "\u{1}".repeat(64);
-    big.capabilities = vec![Capability("\u{1}".repeat(32)); 32];
+    big.capabilities = vec![Capability::new("\u{1}".repeat(32)); 32];
     big.validate().expect("within decoded bounds");
     let error = encode_hello(&big).expect_err("escaped json exceeds 4 KiB");
     assert!(matches!(

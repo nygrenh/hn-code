@@ -122,7 +122,19 @@ impl<'de> Deserialize<'de> for PairingCode {
 
 /// A `tau://pair?…` URI. It embeds the pairing code, so `Debug` is redacted.
 #[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct InviteUri(pub String);
+pub struct InviteUri(String);
+
+impl InviteUri {
+    /// Wraps a pairing URI.
+    pub fn new(uri: impl Into<String>) -> Self {
+        Self(uri.into())
+    }
+
+    /// Borrows the URI.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 impl fmt::Debug for InviteUri {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

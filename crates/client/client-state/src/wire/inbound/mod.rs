@@ -217,7 +217,9 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
                 .into_iter()
                 .map(|session| session_row(master, session))
                 .collect::<Result<_, _>>()?,
-            next: body.next.map(|token| PageCursor(token.0.into_vec())),
+            next: body
+                .next
+                .map(|token| PageCursor(token.as_bytes().to_owned())),
         },
         ServerBody::SessionDetail(body) => {
             IntentReply::SessionDetail(Box::new(session_detail(master, body)?))

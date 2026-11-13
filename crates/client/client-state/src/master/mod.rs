@@ -122,7 +122,7 @@ impl MasterState {
                     negotiated
                         .capabilities
                         .iter()
-                        .map(|capability| capability.0.clone())
+                        .map(|capability| capability.as_str().to_owned())
                         .collect()
                 }),
         }

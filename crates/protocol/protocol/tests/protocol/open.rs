@@ -90,6 +90,46 @@ fn unknown_error_code_is_kept_without_a_typed_detail() {
 }
 
 #[test]
+fn wire_error_message_uses_safe_lowercase_grammar() {
+    for message in ["Unsafe Message", "unsafe message.", " unsafe message"] {
+        assert_eq!(
+            WireError::new(&ErrorDetail::Cancelled, message, None)
+                .expect_err("unsafe message must be rejected")
+                .kind(),
+            ErrorKind::Bound {
+                field: "message",
+                reason: BoundReason::Malformed
+            }
+        );
+    }
+    WireError::new(&ErrorDetail::Cancelled, "safe message", None)
+        .expect("encode")
+        .validate()
+        .expect("safe message");
+}
+
+#[test]
+fn known_wire_error_detail_payload_is_validated_recursively() {
+    let mut error = WireError::new(
+        &ErrorDetail::InvalidRequest {
+            field: "field".to_owned(),
+            reason: InvalidRequestReason::MALFORMED,
+        },
+        "safe message",
+        None,
+    )
+    .expect("encode");
+    error.detail.body = WireBytes::new(vec![0xff]);
+    assert_eq!(
+        error.validate().map_err(|error| error.kind()),
+        Err(ErrorKind::Bound {
+            field: "detail",
+            reason: BoundReason::Malformed
+        })
+    );
+}
+
+#[test]
 fn error_detail_tag_must_match_the_code() {
     let mut error = WireError::new(&ErrorDetail::Cancelled, "", None).expect("encode");
     error.code = ErrorCode::TIMEOUT;

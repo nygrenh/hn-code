@@ -183,7 +183,19 @@ pub enum WireActor {
 
 /// An opaque continuation token for paged reads.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PageToken(pub WireBytes);
+pub struct PageToken(WireBytes);
+
+impl PageToken {
+    /// Wraps token bytes.
+    pub const fn new(bytes: WireBytes) -> Self {
+        Self(bytes)
+    }
+
+    /// Borrows token bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
 
 impl Validate for PageToken {
     fn validate(&self) -> Result<(), Error> {

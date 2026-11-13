@@ -36,7 +36,7 @@ fn hello_bounds_are_checked() {
             reason: BoundReason::TooShort
         })
     );
-    hello.codecs = vec![CodecName("postcard".to_owned())];
+    hello.codecs = vec![CodecName::new("postcard")];
     hello.protocol = ProtocolRange { min: 11, max: 10 };
     assert_eq!(
         hello.validate().map_err(|e| e.kind()),
@@ -74,7 +74,7 @@ fn reject_reads_absent_optional_fields_and_unknown_codes() {
         serde_json::from_str(r#"{"code":"maintenance","message":""}"#).expect("parse");
     assert_eq!(future.code.reason(), None);
     assert_eq!(
-        RejectCode::from(RejectReason::UnsupportedVersion).0,
+        RejectCode::from(RejectReason::UnsupportedVersion).as_str(),
         "unsupported_version"
     );
 }

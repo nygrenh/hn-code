@@ -93,7 +93,7 @@ fn pairing_code_and_invite_uri_are_redacted() {
         master_static_pub: StaticPub::from_bytes([5; 32]),
         endpoints: vec!["ws://127.0.0.1:1".to_owned()],
         expires_at_ms: UnixMillis(0),
-        uri: InviteUri("tau://pair?code=SECRET".to_owned()),
+        uri: InviteUri::new("tau://pair?code=SECRET"),
     };
     assert_redacted(&format!("{created:?}"));
     assert_redacted(&format!("{:?}", ServerBody::from(created)));

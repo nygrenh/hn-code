@@ -132,7 +132,7 @@ impl Validate for RegisterProject {
         text("repo_path", &self.repo_path, 1, MAX_PATH)?;
         opt_text(
             "default_branch",
-            self.default_branch.as_ref(),
+            self.default_branch.as_deref(),
             1,
             MAX_BRANCH,
         )
@@ -173,10 +173,10 @@ pub struct UpdateProject {
 
 impl Validate for UpdateProject {
     fn validate(&self) -> Result<(), Error> {
-        opt_text("name", self.name.as_ref(), 1, MAX_PROJECT_NAME)?;
+        opt_text("name", self.name.as_deref(), 1, MAX_PROJECT_NAME)?;
         opt_text(
             "default_branch",
-            self.default_branch.as_ref(),
+            self.default_branch.as_deref(),
             1,
             MAX_BRANCH,
         )
@@ -219,7 +219,7 @@ pub struct CreateSession {
 
 impl Validate for CreateSession {
     fn validate(&self) -> Result<(), Error> {
-        opt_text("title", self.title.as_ref(), 1, MAX_TITLE)
+        opt_text("title", self.title.as_deref(), 1, MAX_TITLE)
     }
 }
 

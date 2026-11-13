@@ -52,7 +52,7 @@ impl ProtocolRange {
 
 /// A capability name, at most 32 bytes.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Capability(pub String);
+pub struct Capability(String);
 
 impl Capability {
     /// Unpaired connection may pair.
@@ -75,8 +75,13 @@ impl Capability {
     pub const FEDERATION: &str = "federation";
 
     /// Wraps a name.
-    pub fn new(name: &str) -> Self {
-        Self(name.to_owned())
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    /// Borrows the capability name.
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 
     /// Whether this is `name`.
@@ -93,9 +98,19 @@ impl Validate for Capability {
 
 /// A codec name as offered by a client; unknown names are kept.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CodecName(pub String);
+pub struct CodecName(String);
 
 impl CodecName {
+    /// Wraps a codec name.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    /// Borrows the codec name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// The codec this name selects, if known.
     pub fn codec(&self) -> Option<WireCodec> {
         match self.0.as_str() {
@@ -108,7 +123,7 @@ impl CodecName {
 
 impl From<WireCodec> for CodecName {
     fn from(codec: WireCodec) -> Self {
-        Self(codec.as_str().to_owned())
+        Self::new(codec.as_str())
     }
 }
 

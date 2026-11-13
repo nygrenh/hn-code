@@ -160,7 +160,7 @@ pub fn client_bodies() -> Vec<ClientBody> {
         ListSessions {
             project_id: Some(pid()),
             include_archived: Archived::Yes,
-            after: Some(PageToken(WireBytes::new(vec![0xFF; MAX_PAGE_TOKEN]))),
+            after: Some(PageToken::new(WireBytes::new(vec![0xFF; MAX_PAGE_TOKEN]))),
             limit: 200,
         }
         .into(),

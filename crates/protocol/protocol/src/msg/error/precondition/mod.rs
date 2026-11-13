@@ -45,6 +45,28 @@ pub enum PreconditionCurrent {
     ProjectArchived,
 }
 
+impl Validate for PreconditionCurrent {
+    fn validate(&self) -> Result<(), Error> {
+        match self {
+            Self::ItemState(state) => state.validate(),
+            Self::Revision(_)
+            | Self::ApprovalResolved { .. }
+            | Self::SessionBusy(_)
+            | Self::Archived
+            | Self::InUse(_)
+            | Self::LastDevice
+            | Self::UploadOffset(_)
+            | Self::AlreadyRegistered(_)
+            | Self::LaneMismatch
+            | Self::NameTaken
+            | Self::InviteConsumed
+            | Self::ActiveSessions(_)
+            | Self::Incomplete
+            | Self::ProjectArchived => Ok(()),
+        }
+    }
+}
+
 impl PreconditionCurrent {
     /// Encodes as an `OpenEnum`.
     ///

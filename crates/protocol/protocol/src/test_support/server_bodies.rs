@@ -82,7 +82,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
             master_id: master,
             device_id,
             device_name: s(MAX_NAME),
-            capabilities: vec![Capability(s(32)); 32],
+            capabilities: vec![Capability::new(s(32)); 32],
             limits: valid_limits(),
         }
         .into(),
@@ -93,7 +93,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
             master_static_pub: StaticPub::from_bytes([0xFF; 32]),
             endpoints: vec![s(256); 8],
             expires_at_ms: ms(),
-            uri: InviteUri(s(MAX_INVITE_URI)),
+            uri: InviteUri::new(s(MAX_INVITE_URI)),
         }
         .into(),
         InviteList {
@@ -146,7 +146,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
         .into(),
         SessionPage {
             sessions: vec![summary()],
-            next: Some(PageToken(WireBytes::new(vec![0xFF; MAX_PAGE_TOKEN]))),
+            next: Some(PageToken::new(WireBytes::new(vec![0xFF; MAX_PAGE_TOKEN]))),
         }
         .into(),
         SessionDetail {
@@ -204,7 +204,10 @@ pub fn server_bodies() -> Vec<ServerBody> {
         }
         .into(),
         WorkItemDetail {
-            item: work_item(),
+            item: WorkItemSummary {
+                kind: ItemKind::EXECUTE,
+                ..work_item()
+            },
             payload: WorkItemPayload::Execute(ExecuteItem {
                 argv: vec![s(MAX_PATH)],
                 cwd: s(MAX_PATH),

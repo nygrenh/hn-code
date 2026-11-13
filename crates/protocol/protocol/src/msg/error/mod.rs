@@ -43,16 +43,19 @@ impl WireError {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Encode`] when the detail cannot be encoded.
+    /// Returns [`ErrorKind::Bound`] for an unsafe message or
+    /// [`ErrorKind::Encode`] when the detail cannot be encoded.
     pub fn new(
         detail: &ErrorDetail,
         message: impl Into<String>,
         retry_after_ms: Option<u32>,
     ) -> Result<Self, Error> {
         let detail = detail.to_open()?;
+        let message = message.into();
+        validate_message(&message)?;
         Ok(Self {
             code: ErrorCode::new(detail.tag),
-            message: message.into(),
+            message,
             retry_after_ms,
             detail,
         })
@@ -70,12 +73,33 @@ impl WireError {
 
 impl Validate for WireError {
     fn validate(&self) -> Result<(), Error> {
-        text("message", &self.message, 0, MAX_ERROR_MESSAGE)?;
+        validate_message(&self.message)?;
         if self.detail.tag != self.code.get() {
             return Err(bound("detail", BoundReason::Malformed));
         }
-        self.detail.validate()
+        self.detail.validate()?;
+        match ErrorDetail::from_open(&self.detail) {
+            Ok(Some(detail)) => detail.validate(),
+            Ok(None) => Ok(()),
+            Err(_error) => Err(bound("detail", BoundReason::Malformed)),
+        }
     }
+}
+
+fn validate_message(message: &str) -> Result<(), Error> {
+    text("message", message, 0, MAX_ERROR_MESSAGE)?;
+    if message
+        .chars()
+        .any(|character| character.is_uppercase() || character.is_control())
+        || message.chars().next().is_some_and(char::is_whitespace)
+        || message
+            .chars()
+            .last()
+            .is_some_and(|character| character.is_whitespace() || character.is_ascii_punctuation())
+    {
+        return Err(bound("message", BoundReason::Malformed));
+    }
+    Ok(())
 }
 
 /// Typed `Error.detail`, one variant per [`ErrorCode`].
@@ -157,6 +181,18 @@ pub enum ErrorDetail {
 }
 
 impl ErrorDetail {
+    fn validate(&self) -> Result<(), Error> {
+        match self {
+            Self::InvalidRequest { field, .. } => text("detail.field", field, 0, MAX_ERROR_FIELD),
+            Self::PreconditionFailed { current } => match PreconditionCurrent::from_open(current) {
+                Ok(Some(current)) => current.validate(),
+                Ok(None) => Ok(()),
+                Err(_error) => Err(bound("detail.current", BoundReason::Malformed)),
+            },
+            _ => Ok(()),
+        }
+    }
+
     /// The error code of this detail.
     pub const fn code(&self) -> ErrorCode {
         match self {

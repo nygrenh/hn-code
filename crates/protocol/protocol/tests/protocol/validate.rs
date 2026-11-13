@@ -87,7 +87,7 @@ fn shared_types_reject_values_past_their_bounds() {
     }
     rejects(&state, "outcome.message", TooLong);
     rejects(
-        &PageToken(WireBytes::new(vec![0; MAX_PAGE_TOKEN + 1])),
+        &PageToken::new(WireBytes::new(vec![0; MAX_PAGE_TOKEN + 1])),
         "page_token",
         TooLong,
     );
@@ -166,7 +166,7 @@ fn event() -> WireEvent {
 fn bootstrap_kinds_reject_values_past_their_bounds() {
     rejects(
         &Hello {
-            codecs: vec![CodecName("json".to_owned()); 5],
+            codecs: vec![CodecName::new("json"); 5],
             ..hello()
         },
         "codecs",
@@ -174,7 +174,7 @@ fn bootstrap_kinds_reject_values_past_their_bounds() {
     );
     rejects(
         &Hello {
-            codecs: vec![CodecName(s(17))],
+            codecs: vec![CodecName::new(s(17))],
             ..hello()
         },
         "codecs",
@@ -193,7 +193,7 @@ fn bootstrap_kinds_reject_values_past_their_bounds() {
     );
     rejects(
         &Hello {
-            capabilities: vec![Capability(s(33))],
+            capabilities: vec![Capability::new(s(33))],
             ..hello()
         },
         "capability",
@@ -221,7 +221,7 @@ fn bootstrap_kinds_reject_values_past_their_bounds() {
     );
     rejects(
         &Reject {
-            code: RejectCode(String::new()),
+            code: RejectCode::new(""),
             ..reject()
         },
         "code",
@@ -309,7 +309,7 @@ fn connection_and_pairing_kinds_reject_values_past_their_bounds() {
         master_static_pub: StaticPub::from_bytes([0; 32]),
         endpoints: vec![s(1); 9],
         expires_at_ms: UnixMillis(0),
-        uri: InviteUri(s(1)),
+        uri: InviteUri::new(s(1)),
     };
     rejects(&created, "endpoints", TooMany);
     rejects(
@@ -323,7 +323,7 @@ fn connection_and_pairing_kinds_reject_values_past_their_bounds() {
     rejects(
         &InviteCreated {
             endpoints: Vec::new(),
-            uri: InviteUri(s(MAX_INVITE_URI + 1)),
+            uri: InviteUri::new(s(MAX_INVITE_URI + 1)),
             ..created
         },
         "uri",
@@ -420,7 +420,7 @@ fn catalog_kinds_reject_values_past_their_bounds() {
     );
     rejects(
         &ListSessions {
-            after: Some(PageToken(WireBytes::new(vec![0; 65]))),
+            after: Some(PageToken::new(WireBytes::new(vec![0; 65]))),
             limit: 1,
             ..list
         },
@@ -705,7 +705,10 @@ fn queue_and_approval_kinds_reject_values_past_their_bounds() {
         TooMany,
     );
     let detail = WorkItemDetail {
-        item: work_item(),
+        item: WorkItemSummary {
+            kind: ItemKind::GENERATE_TITLE,
+            ..work_item()
+        },
         payload: WorkItemPayload::GenerateTitle.to_open().expect("encode"),
         attempts: Vec::new(),
         linked: vec![ItemId::from_bytes(K); 33],
@@ -742,6 +745,34 @@ fn queue_and_approval_kinds_reject_values_past_their_bounds() {
             OutOfRange,
         );
     }
+}
+
+#[test]
+fn work_item_detail_requires_a_known_valid_matching_payload() {
+    let mut detail = WorkItemDetail {
+        item: WorkItemSummary {
+            kind: ItemKind::GENERATE_TITLE,
+            ..work_item()
+        },
+        payload: WorkItemPayload::GenerateTitle.to_open().expect("encode"),
+        attempts: Vec::new(),
+        linked: Vec::new(),
+    };
+    detail.payload = WorkItemPayload::Execute(ExecuteItem {
+        argv: vec!["echo".to_owned()],
+        cwd: String::new(),
+        timeout_s: 1,
+    })
+    .to_open()
+    .expect("encode");
+    rejects(&detail, "payload", Malformed);
+
+    detail.item.kind = ItemKind::EXECUTE;
+    detail.payload = OpenEnum {
+        tag: ItemKind::EXECUTE.get(),
+        body: WireBytes::new(vec![0xff]),
+    };
+    rejects(&detail, "payload", Malformed);
 }
 
 #[test]

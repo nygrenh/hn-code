@@ -12,7 +12,7 @@ use crate::types::{
     Delivery, Ext, ItemKind, ItemStateW, LaneKind, MAX_NAME, OpenEnum, TurnOverrides, UnixMillis,
     WireActor, ext_list,
 };
-use crate::validate::{opt_text, text};
+use crate::validate::{BoundReason, bound, opt_text, text};
 
 const MAX_ITEM_PREVIEW: usize = 512;
 
@@ -28,7 +28,7 @@ pub struct LaneW {
 
 impl Validate for LaneW {
     fn validate(&self) -> Result<(), Error> {
-        opt_text("lane.key", self.key.as_ref(), 1, MAX_NAME)
+        opt_text("lane.key", self.key.as_deref(), 1, MAX_NAME)
     }
 }
 
@@ -106,6 +106,24 @@ pub enum WorkItemPayload {
     Stop(StopItem),
     /// `set_title`.
     SetTitle(SetTitleItem),
+}
+
+impl Validate for WorkItemPayload {
+    fn validate(&self) -> Result<(), Error> {
+        match self {
+            Self::Turn(item) => item.validate(),
+            Self::Regenerate(item) => item.validate(),
+            Self::EditAndResend(item) => item.validate(),
+            Self::SetPolicy(item) => item.validate(),
+            Self::SetActiveBranch(item) => item.validate(),
+            Self::Execute(item) => item.validate(),
+            Self::Commit(item) => item.validate(),
+            Self::Apply(item) => item.validate(),
+            Self::GenerateTitle => Ok(()),
+            Self::Stop(item) => item.validate(),
+            Self::SetTitle(item) => item.validate(),
+        }
+    }
 }
 
 impl WorkItemPayload {

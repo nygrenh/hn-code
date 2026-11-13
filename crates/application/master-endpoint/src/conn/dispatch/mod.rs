@@ -112,7 +112,7 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
                 master_static_pub: StaticPub::from_bytes(created.master_static_pub),
                 endpoints,
                 expires_at_ms: outbound::millis(created.invite.parts().expires_at),
-                uri: InviteUri(link.as_uri().to_owned()),
+                uri: InviteUri::new(link.as_uri()),
             }))
         }
         ClientBody::ListDevices(_) => {
@@ -439,11 +439,11 @@ fn page_token(last_activity_ms: i64, session: id_base::SessionId) -> PageToken {
     let mut bytes = Vec::with_capacity(PAGE_TOKEN_LEN);
     bytes.extend_from_slice(&last_activity_ms.to_be_bytes());
     bytes.extend_from_slice(session.as_bytes());
-    PageToken(WireBytes::new(bytes))
+    PageToken::new(WireBytes::new(bytes))
 }
 
 fn page_cursor(token: &PageToken) -> Result<SessionPageCursor, WireError> {
-    let bytes = token.0.as_slice();
+    let bytes = token.as_bytes();
     let (millis, id) = bytes.split_at_checked(8).ok_or_else(|| invalid("after"))?;
     let millis: [u8; 8] = millis.try_into().map_err(|_short| invalid("after"))?;
     let id: [u8; 16] = id.try_into().map_err(|_short| invalid("after"))?;

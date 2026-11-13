@@ -4,12 +4,12 @@ use crate::prelude::*;
 use id_base::{IdempotencyKey, ItemId, SessionId};
 use serde::{Deserialize, Serialize};
 
-use crate::msg::work::{StopScope, WorkItemSummary};
+use crate::msg::work::{StopScope, WorkItemPayload, WorkItemSummary};
 use crate::types::{
     AttachmentRefW, AttemptState, Delivery, ItemStateW, MAX_ATTACHMENTS, MessageContent, OpenEnum,
     Page, Replayed, TurnOverrides, UnixMillis,
 };
-use crate::validate::{count, list, range};
+use crate::validate::{BoundReason, bound, count, list, range};
 
 /// Most terminal items a queue read may include.
 pub const MAX_INCLUDE_TERMINAL: u16 = 64;
@@ -248,7 +248,14 @@ pub struct WorkItemDetail {
 impl Validate for WorkItemDetail {
     fn validate(&self) -> Result<(), Error> {
         self.item.validate()?;
-        self.payload.validate()?;
+        let payload = match WorkItemPayload::from_open(&self.payload) {
+            Ok(Some(payload)) => payload,
+            Ok(None) | Err(_) => return Err(bound("payload", BoundReason::Malformed)),
+        };
+        payload.validate()?;
+        if payload.kind() != self.item.kind {
+            return Err(bound("payload", BoundReason::Malformed));
+        }
         count("attempts", self.attempts.len(), 0, MAX_ATTEMPTS)?;
         count("linked", self.linked.len(), 0, MAX_LINKED)
     }

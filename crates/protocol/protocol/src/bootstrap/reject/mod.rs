@@ -59,9 +59,19 @@ impl RejectReason {
 
 /// A `Reject` code; unknown codes are kept.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RejectCode(pub String);
+pub struct RejectCode(String);
 
 impl RejectCode {
+    /// Wraps a reject code.
+    pub fn new(code: impl Into<String>) -> Self {
+        Self(code.into())
+    }
+
+    /// Borrows the reject code.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// The known reason, if any.
     pub fn reason(&self) -> Option<RejectReason> {
         RejectReason::ALL
@@ -72,7 +82,7 @@ impl RejectCode {
 
 impl From<RejectReason> for RejectCode {
     fn from(reason: RejectReason) -> Self {
-        Self(reason.as_str().to_owned())
+        Self::new(reason.as_str())
     }
 }
 

@@ -262,7 +262,7 @@ fn list_sessions_reply_converts_rows_and_keeps_the_page_cursor_opaque() {
         corr,
         ServerBody::SessionPage(SessionPage {
             sessions: vec![summary(SESSION, "a", 5)],
-            next: Some(protocol::PageToken(protocol::WireBytes::new(vec![1]))),
+            next: Some(protocol::PageToken::new(protocol::WireBytes::new(vec![1]))),
         }),
     );
     let found = statuses(&effects, id);
