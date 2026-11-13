@@ -5,6 +5,7 @@
 )]
 use crate::prelude::*;
 
+pub(crate) mod attention;
 pub(crate) mod events;
 pub(crate) mod inbound;
 pub(crate) mod intent_out;

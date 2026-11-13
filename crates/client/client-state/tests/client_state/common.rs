@@ -382,6 +382,33 @@ impl Chain {
         wire(&self.record(body))
     }
 
+    /// An event attributed to `actor` instead of the master.
+    pub(crate) fn event_by(&mut self, body: EventBody, actor: Actor) -> WireEvent {
+        let meta = RecordMeta {
+            actor,
+            ..self.meta()
+        };
+        let record = EventRecord::new(self.link, meta, &body).expect("valid body");
+        let encoded = EncodedRecord::encode(record).expect("record fits");
+        self.advance(&encoded);
+        wire(&encoded)
+    }
+
+    /// Chains already encoded record bytes, which tests may have patched.
+    pub(crate) fn raw(&mut self, bytes: Vec<u8>) -> WireEvent {
+        let encoded = EncodedRecord::decode_strict(bytes).expect("patched record decodes");
+        self.advance(&encoded);
+        wire(&encoded)
+    }
+
+    /// Encodes `body` at the next position without advancing, for patching.
+    pub(crate) fn peek_bytes(&mut self, body: EventBody) -> Vec<u8> {
+        let record = EventRecord::new(self.link, self.meta(), &body).expect("valid body");
+        EncodedRecord::encode(record)
+            .expect("record fits")
+            .into_bytes()
+    }
+
     pub(crate) fn test_kind(&mut self, kind: u16, flags: EventFlags) -> EncodedRecord {
         let record = EventRecord::new_test_kind(
             self.link,

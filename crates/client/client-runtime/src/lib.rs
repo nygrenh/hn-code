@@ -26,7 +26,7 @@ error_base::define_error!(
     }
 );
 
-pub use config::RuntimeConfig;
+pub use config::{AttentionFeed, RuntimeConfig};
 pub use credentials::KeyStoreCredentials;
 pub use events::{EventStream, LocalStoreOperation, RuntimeEvent};
 pub use handle::ClientHandle;

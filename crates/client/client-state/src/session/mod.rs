@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use event_log::{Admission, EncodedRecord, ProjectionGate, UnknownKinds, Verifier};
-use id_base::{BlockId, MasterId, SessionId, TurnId};
+use id_base::{ApprovalId, BlockId, ItemId, MasterId, SessionId, ToolCallId, TurnId};
 use protocol::{
     Archived, Availability, BlockDelta, BlockSnapshot, EventCursor, SessionFlags,
     SessionStatusPush, TurnProgress, WireEvent, WireEventHash,
@@ -18,6 +18,9 @@ use crate::view::{
 };
 use crate::wire::events::{fault_of, verified_record};
 
+pub(crate) use output::UnknownCall;
+
+mod output;
 mod project;
 
 /// Most record bytes kept unprojected in memory; a cache holds them all (P6).
@@ -37,6 +40,9 @@ pub(crate) struct SessionModel {
     gate: ProjectionGate,
     turn_index: HashMap<TurnId, usize>,
     block_index: HashMap<BlockId, (usize, usize)>,
+    tool_index: HashMap<ToolCallId, (usize, usize)>,
+    approval_index: HashMap<ApprovalId, ToolCallId>,
+    action_index: HashMap<ItemId, usize>,
     kept: VecDeque<EncodedRecord>,
     kept_bytes: usize,
 }
@@ -63,11 +69,16 @@ impl SessionModel {
                 active_path: Vec::new(),
                 turns: Vec::new(),
                 kept_records: Vec::new(),
+                workspace: None,
+                workspace_actions: Vec::new(),
             },
             verifier: Verifier::new(session, UnknownKinds::Keep),
             gate: ProjectionGate::new(),
             turn_index: HashMap::new(),
             block_index: HashMap::new(),
+            tool_index: HashMap::new(),
+            approval_index: HashMap::new(),
+            action_index: HashMap::new(),
             kept: VecDeque::new(),
             kept_bytes: 0,
         }
@@ -305,6 +316,7 @@ impl SessionModel {
 
     /// The live stream ended: every overlay stays as shown until a new snapshot.
     pub(crate) fn freeze_streams(&mut self) {
+        self.freeze_outputs();
         for (turn_index, entry_index) in self.block_index.values() {
             let Some(turn) = self.view.turns.get_mut(*turn_index) else {
                 continue;

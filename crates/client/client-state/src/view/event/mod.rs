@@ -1,9 +1,13 @@
 //! Events the core emits for UIs.
 use crate::prelude::*;
 
-use id_base::{BlockId, DeviceId, MasterId, SessionId, TurnId};
+use id_base::{ApprovalId, BlockId, DeviceId, ItemId, MasterId, SessionId, ToolCallId, TurnId};
 
-use super::codes::{BlockKind, SessionStatus, TurnOutcome, TurnPhase};
+use super::attention::{AttentionEntry, Notification};
+use super::codes::{
+    ApprovalOutcome, BlockKind, OutputStream, SessionStatus, ToolStatus, TurnOutcome, TurnPhase,
+    WorkspaceOutcome,
+};
 use super::connection::MasterPhase;
 use super::intent::{IntentId, IntentStatus, RpcFailure};
 
@@ -99,6 +103,11 @@ pub enum ProtocolViolation {
         /// The block.
         block: BlockId,
     },
+    /// Live output named a tool call or action the chain never started.
+    UnknownToolCall {
+        /// The call id.
+        call: ToolCallId,
+    },
 }
 
 /// What changed in an opened session.
@@ -183,6 +192,102 @@ pub enum SessionChange {
         /// The block.
         block: BlockId,
     },
+    /// The model requested a tool call.
+    ToolRequested {
+        /// Its turn.
+        turn: TurnId,
+        /// The call.
+        call: ToolCallId,
+    },
+    /// A tool call started running.
+    ToolStarted {
+        /// Its turn.
+        turn: TurnId,
+        /// The call.
+        call: ToolCallId,
+    },
+    /// Live output of a running tool call or workspace action.
+    Output {
+        /// Whose output.
+        source: OutputSource,
+        /// Which stream.
+        stream: OutputStream,
+        /// The tail restarted at this delta because earlier bytes were lost:
+        /// redraw instead of appending.
+        restarted: bool,
+        /// Bytes appended to the tail.
+        data: Vec<u8>,
+    },
+    /// Output deltas were lost; the next delta resynchronises the tail.
+    OutputGap {
+        /// Whose output.
+        source: OutputSource,
+    },
+    /// A tool call completed; its durable result supersedes the live output.
+    ToolCompleted {
+        /// Its turn.
+        turn: TurnId,
+        /// The call.
+        call: ToolCallId,
+        /// Status.
+        status: ToolStatus,
+    },
+    /// A tool call waits for approval.
+    ApprovalRequested {
+        /// Its turn.
+        turn: TurnId,
+        /// The call.
+        call: ToolCallId,
+        /// The approval.
+        approval: ApprovalId,
+    },
+    /// An approval was resolved, here or by another client, a stop, a timeout
+    /// or a restart.
+    ApprovalResolved {
+        /// Its turn.
+        turn: TurnId,
+        /// The call.
+        call: ToolCallId,
+        /// The approval.
+        approval: ApprovalId,
+        /// How.
+        outcome: ApprovalOutcome,
+    },
+    /// The session worktree was prepared.
+    WorkspacePrepared,
+    /// A workspace action started.
+    WorkspaceActionStarted(ItemId),
+    /// A workspace action finished.
+    WorkspaceActionFinished {
+        /// The item.
+        item: ItemId,
+        /// Outcome.
+        outcome: WorkspaceOutcome,
+    },
+}
+
+/// Whose live output a change is about.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum OutputSource {
+    /// A tool call of a turn.
+    Tool {
+        /// The turn.
+        turn: TurnId,
+        /// The call.
+        call: ToolCallId,
+    },
+    /// A workspace-lane action.
+    WorkspaceAction(ItemId),
+}
+
+/// How a master's attention feed changed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum AttentionChange {
+    /// A snapshot replaced the feed: redraw it.
+    Replaced,
+    /// One session transitioned; `resolved` names an approval it settled.
+    Entry(AttentionEntry),
 }
 
 /// Something a UI may want to react to. Current state is always available from
@@ -277,4 +382,13 @@ pub enum ClientEvent {
         /// What happened.
         violation: ProtocolViolation,
     },
+    /// The master's attention feed changed.
+    Attention {
+        /// The master.
+        master: MasterId,
+        /// What changed.
+        change: AttentionChange,
+    },
+    /// Something needs the user; fired once per item, never again on replay.
+    Notify(Notification),
 }

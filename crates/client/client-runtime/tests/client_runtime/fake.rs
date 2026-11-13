@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 
 use codec_postcard::PostcardCodec;
 use crypto::NoiseKeyPair;
-use id_base::{DeviceId, InviteId, MasterId};
+use id_base::{ApprovalId, DeviceId, InviteId, MasterId, ProjectId, SessionId};
 use protocol::{
-    Body, Capability, ClientBody, Codec, CodecName, Corr, DecodeContext, Decoded, Direction,
-    FeedCursor, FrameFlags, FrameHeaderParts, LimitsW, MAX_BODY, PROTOCOL_VERSION, Page, Paired,
-    PairingCode, Pong, ServerBody, SessionListSnapshotPage, SubHead, SubId, Subscribed, UnixMillis,
-    Welcome, WelcomeDevice, WelcomeMaster, WireCodec,
+    ApprovalOutcome, ApprovalResponded, ApprovalState, AttentionChanges, AttentionCursor,
+    AttentionEntryW, AttentionSnapshotPage, AttentionState, Body, Capability, ClientBody, Codec,
+    CodecName, Corr, DecodeContext, Decoded, Direction, ErrorDetail, FeedCursor, FrameFlags,
+    FrameHeaderParts, LimitsW, Live, MAX_BODY, PROTOCOL_VERSION, Page, Paired, PairingCode, Pong,
+    PreconditionCurrent, ServerBody, SessionListSnapshotPage, SubHead, SubId, Subscribed,
+    UnixMillis, Welcome, WelcomeDevice, WelcomeMaster, WireActor, WireCodec, WireError,
 };
 use secure_channel::{RecvHalf, SendHalf, ServerConfig, ServerHandshake};
 use tau_client_runtime::MasterKey;
@@ -59,7 +61,15 @@ struct Shared {
     key: NoiseKeyPair,
     options: Options,
     paired: Mutex<HashSet<[u8; 32]>>,
+    /// The device whose answer resolved `APPROVAL`; first writer wins.
+    resolved_by: Mutex<Option<DeviceId>>,
 }
+
+/// The approval the fake's attention feed reports as pending.
+pub(crate) const APPROVAL: ApprovalId = ApprovalId::from_bytes([41; 16]);
+pub(crate) const SESSION: SessionId = SessionId::from_bytes([1; 16]);
+/// The attention cursor after the fake's one entry.
+pub(crate) const ATTENTION_CURSOR: u64 = 3;
 
 /// Aborts the listener and every connection when dropped.
 pub(crate) struct FakeMaster {
@@ -85,6 +95,7 @@ impl FakeMaster {
             key,
             options,
             paired: Mutex::new(HashSet::new()),
+            resolved_by: Mutex::new(None),
         });
         let (seen_sender, seen) = mpsc::unbounded_channel();
         let (close, close_receiver) = watch::channel(0);
@@ -358,6 +369,87 @@ fn respond(
                     }),
                 ),
             ]
+        }
+        ClientBody::SubscribeAttention(subscribe) => {
+            let pending = AttentionEntryW {
+                seq: ATTENTION_CURSOR,
+                session_id: SESSION,
+                project_id: ProjectId::from_bytes([3; 16]),
+                at_ms: UnixMillis(1),
+                state: AttentionState::AwaitingApproval {
+                    approval_id: APPROVAL,
+                    tool: String::from("run_command"),
+                    args_preview: String::from("cargo test"),
+                }
+                .to_open()
+                .unwrap(),
+                resolved: None,
+            };
+            // A resume replays the entry at the cursor again, as a lagging master may.
+            let replay = match subscribe.from {
+                None => ServerBody::AttentionSnapshotPage(AttentionSnapshotPage {
+                    page: Page::Last,
+                    entries: vec![pending],
+                    cursor: AttentionCursor {
+                        seq: ATTENTION_CURSOR,
+                    },
+                }),
+                Some(_) => ServerBody::AttentionChanges(AttentionChanges {
+                    entries: vec![pending],
+                }),
+            };
+            vec![
+                (
+                    corr,
+                    SubId(0),
+                    ServerBody::Subscribed(Subscribed {
+                        head: SubHead::Attention {
+                            head_seq: ATTENTION_CURSOR,
+                        },
+                    }),
+                ),
+                (Corr(0), sub, replay),
+                (
+                    Corr(0),
+                    sub,
+                    ServerBody::Live(Live {
+                        next: ATTENTION_CURSOR + 1,
+                    }),
+                ),
+            ]
+        }
+        ClientBody::RespondApproval(respond) => {
+            let device = DeviceId::from_static_pub(&peer);
+            let mut resolved = shared.resolved_by.lock().unwrap();
+            let reply = match *resolved {
+                Some(winner) if winner != device => {
+                    let current = PreconditionCurrent::ApprovalResolved {
+                        outcome: ApprovalState::APPROVED,
+                        by: Some(WireActor::Device(winner)),
+                    }
+                    .to_open()
+                    .unwrap();
+                    ServerBody::WireError(
+                        WireError::new(
+                            &ErrorDetail::PreconditionFailed { current },
+                            "approval already resolved",
+                            None,
+                        )
+                        .unwrap(),
+                    )
+                }
+                _ => {
+                    *resolved = Some(device);
+                    ServerBody::ApprovalResponded(ApprovalResponded {
+                        approval_id: respond.approval_id,
+                        outcome: ApprovalOutcome::APPROVED,
+                        by: WireActor::Device(device),
+                        resolved_seq: 9,
+                        replayed: protocol::Replayed::No,
+                    })
+                }
+            };
+            vec![(corr, SubId(0), reply)]
         }
         _ => Vec::new(),
     }

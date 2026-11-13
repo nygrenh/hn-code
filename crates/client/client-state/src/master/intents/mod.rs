@@ -13,7 +13,8 @@ use crate::machine::ConnectionId;
 use crate::session::SessionModel;
 use crate::subscriptions::{Target, Wanted};
 use crate::view::{
-    Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MasterPhase, Mutation, ReadRequest,
+    DeltaPreference, FollowMode, Intent, IntentFailure, IntentId, IntentReply, IntentStatus,
+    MasterPhase, Mutation, ReadRequest,
 };
 use crate::wire::intent_out::{mutation_body, read_body};
 
@@ -90,6 +91,22 @@ impl MasterState {
                 self.sessions.remove(&session);
                 ctx.intent(id, IntentStatus::Completed(IntentReply::Done));
             }
+            Intent::SubscribeAttention(_) => {
+                // Wanting it again keeps the running subscription and its cursor.
+                if !self.subs.is_wanted(Target::Attention) {
+                    self.subs.want(
+                        Target::Attention,
+                        Wanted::new(DeltaPreference::Off, FollowMode::Live),
+                    );
+                }
+                ctx.intent(id, IntentStatus::Completed(IntentReply::Done));
+                self.pump(ctx);
+            }
+            Intent::UnsubscribeAttention(_) => {
+                self.subs.unwant(Target::Attention);
+                self.send_unsubscribe(ctx, Target::Attention);
+                ctx.intent(id, IntentStatus::Completed(IntentReply::Done));
+            }
         }
     }
 
@@ -106,7 +123,7 @@ impl MasterState {
             ctx.intent(id, IntentStatus::Failed(IntentFailure::EntropyUnavailable));
             return;
         };
-        if let Err(failure) = check_bounds(&mutation_body(&mutation, key)) {
+        if let Err(failure) = mutation_body(&mutation, key).and_then(|body| check_bounds(&body)) {
             ctx.intent(id, IntentStatus::Failed(failure));
             return;
         }

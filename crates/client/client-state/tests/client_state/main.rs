@@ -6,6 +6,8 @@
     reason = "test fixtures assert their setup invariants by panicking"
 )]
 
+mod approvals;
+mod attention;
 mod catalog;
 mod chain;
 mod common;
@@ -15,5 +17,8 @@ mod handshake;
 mod outbox;
 mod properties;
 mod secrets;
+mod tool_events;
+mod tools;
 mod transcript;
 mod unknown_kinds;
+mod workspace;

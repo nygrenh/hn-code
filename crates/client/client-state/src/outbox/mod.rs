@@ -204,11 +204,7 @@ impl Outbox {
                 intent: entry.intent,
                 idempotency_key: entry.key,
                 session: entry.mutation.session(),
-                item_kind: match entry.mutation {
-                    Mutation::SendTurn { .. } => Some(ItemKind::Turn),
-                    Mutation::Stop { .. } => Some(ItemKind::Stop),
-                    _ => None,
-                },
+                item_kind: entry.mutation.item_kind(),
                 state: entry.state,
                 attempts: entry.attempts,
             })

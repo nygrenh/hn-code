@@ -4,7 +4,9 @@ use crate::prelude::*;
 use std::sync::Arc;
 
 use event_records::re_exports::BlobDigest;
-use id_base::{BlockId, DeviceId, ItemId, MessageId, ProfileId, ProjectId, SessionId, TurnId};
+use id_base::{
+    BlockId, DeviceId, ItemId, MessageId, ProfileId, ProjectId, SessionId, ToolCallId, TurnId,
+};
 use time_base::Timestamp;
 
 use super::codes::{
@@ -12,6 +14,7 @@ use super::codes::{
     TitleSource, TurnOrigin, TurnOutcome, TurnPhase,
 };
 use super::event::IntegrityFailure;
+use super::tool::{ApprovalView, ToolCallView, WorkspaceActionView, WorkspaceView};
 
 /// Who did something.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -87,10 +90,11 @@ pub struct UserMessageView {
     pub at: Timestamp,
 }
 
-/// Whether live deltas are still extending an open block.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Whether live deltas are still extending an open block or output.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum StreamState {
     /// Deltas apply in order.
+    #[default]
     Live,
     /// Deltas were lost; the text stays as shown until a snapshot or completion.
     Frozen,
@@ -144,7 +148,7 @@ pub struct BlockView {
     pub state: BlockState,
 }
 
-/// One row of a turn, in commit order. Tool rows and approvals join in P4.
+/// One row of a turn, in commit order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum TranscriptEntry {
@@ -152,6 +156,8 @@ pub enum TranscriptEntry {
     User(UserMessageView),
     /// A model block.
     Block(BlockView),
+    /// A tool call with its approval card, at the position it was requested.
+    Tool(Box<ToolCallView>),
 }
 
 /// Token counters.
@@ -252,6 +258,19 @@ impl TurnView {
             _ => None,
         })
     }
+
+    /// The tool call with `id`, if it belongs to this turn.
+    pub fn tool_call(&self, id: ToolCallId) -> Option<&ToolCallView> {
+        self.tool_calls().find(|call| call.id == id)
+    }
+
+    /// The tool calls in request order.
+    pub fn tool_calls(&self) -> impl Iterator<Item = &ToolCallView> {
+        self.entries.iter().filter_map(|entry| match entry {
+            TranscriptEntry::Tool(call) => Some(call.as_ref()),
+            _ => None,
+        })
+    }
 }
 
 /// Whether the projection follows the chain.
@@ -329,9 +348,42 @@ pub struct SessionView {
     pub turns: Vec<Arc<TurnView>>,
     /// Records kept but not projected.
     pub kept_records: Vec<KeptRecordView>,
+    /// The session worktree, once prepared.
+    pub workspace: Option<WorkspaceView>,
+    /// Execute, Commit and Apply items, in start order.
+    pub workspace_actions: Vec<Arc<WorkspaceActionView>>,
 }
 
 impl SessionView {
+    /// The tool call with `id` and its turn.
+    pub fn tool_call(&self, id: ToolCallId) -> Option<(&TurnView, &ToolCallView)> {
+        self.turns
+            .iter()
+            .find_map(|turn| turn.tool_call(id).map(|call| (turn.as_ref(), call)))
+    }
+
+    /// Approval cards still waiting for an answer, oldest first.
+    pub fn pending_approvals(
+        &self,
+    ) -> impl Iterator<Item = (&TurnView, &ToolCallView, &ApprovalView)> {
+        self.turns.iter().flat_map(|turn| {
+            turn.tool_calls().filter_map(move |call| {
+                call.approval
+                    .as_ref()
+                    .filter(|approval| approval.is_pending())
+                    .map(|approval| (turn.as_ref(), call, approval))
+            })
+        })
+    }
+
+    /// The workspace action of `item`.
+    pub fn workspace_action(&self, item: ItemId) -> Option<&WorkspaceActionView> {
+        self.workspace_actions
+            .iter()
+            .find(|action| action.item == item)
+            .map(Arc::as_ref)
+    }
+
     /// The turn with `id`.
     pub fn turn(&self, id: TurnId) -> Option<&TurnView> {
         self.turns

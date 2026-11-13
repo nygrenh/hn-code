@@ -6,11 +6,14 @@
 use crate::prelude::*;
 
 use event_log::{EncodedRecord, EventHash, EventSeq, verify_claimed};
-use event_records::{Actor as RecordActor, AttachmentRef, BlobRef, Content, Usage};
+use event_records::{
+    Actor as RecordActor, ArgsContent, AttachmentRef, BlobRef, Content, DiffSummary, Usage,
+};
 use protocol::WireEvent;
 
 use crate::view::{
-    Actor, AttachmentView, BlobRefView, ContentView, IntegrityFailure, IntegrityFault, UsageView,
+    Actor, AttachmentView, BlobRefView, ContentView, DiffFileView, DiffSummaryView, FileChange,
+    IntegrityFailure, IntegrityFault, UsageView,
 };
 
 /// Decodes the record strictly and checks the redundant `seq` and `hash` copies.
@@ -48,7 +51,37 @@ pub(crate) const fn actor_view(actor: RecordActor) -> Actor {
     }
 }
 
-fn blob_view(blob: BlobRef) -> BlobRefView {
+pub(crate) fn args_view(args: ArgsContent) -> ContentView {
+    match args {
+        ArgsContent::Inline(text) => ContentView::Inline(text.into_string()),
+        ArgsContent::Blob { blob, preview } => ContentView::Blob {
+            blob: blob_view(blob),
+            preview: preview.into_string(),
+        },
+    }
+}
+
+pub(crate) fn diff_view(diff: DiffSummary) -> DiffSummaryView {
+    DiffSummaryView {
+        blob: blob_view(diff.blob),
+        files: diff
+            .files
+            .into_vec()
+            .into_iter()
+            .map(|file| DiffFileView {
+                path: file.path.into_string(),
+                change: FileChange::from_code(file.change.code()),
+                insertions: file.insertions,
+                deletions: file.deletions,
+            })
+            .collect(),
+        files_total: diff.files_total,
+        insertions: diff.insertions,
+        deletions: diff.deletions,
+    }
+}
+
+pub(crate) fn blob_view(blob: BlobRef) -> BlobRefView {
     BlobRefView {
         digest: blob.digest,
         size: blob.size,

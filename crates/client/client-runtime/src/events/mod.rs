@@ -25,7 +25,8 @@ pub enum LocalStoreOperation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum RuntimeEvent {
-    /// An event of the client core.
+    /// An event of the client core. Notifications for the embedder arrive as
+    /// [`ClientEvent::Notify`], once per item across reconnects and replay.
     Client(ClientEvent),
     /// This stream fell behind and `missed` events were dropped for it: re-read
     /// the snapshot instead of relying on the events in between.
