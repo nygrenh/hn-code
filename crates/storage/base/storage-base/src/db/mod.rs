@@ -25,6 +25,7 @@ pub struct PragmaReport {
     /// Raw `synchronous` level: 1 = NORMAL, 2 = FULL.
     pub synchronous: i64,
     pub busy_timeout_ms: i64,
+    pub journal_size_limit: i64,
     pub trusted_schema: bool,
     pub application_id: i64,
 }
@@ -111,6 +112,10 @@ pub(crate) async fn read_pragmas(pool: &SqlitePool, path: &Path) -> Result<Pragm
         .fetch_one(&mut *conn)
         .await
         .map_err(read)?;
+    let journal_size_limit = sqlx::query_scalar!("PRAGMA journal_size_limit")
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(read)?;
     let trusted_schema = sqlx::query_scalar!("PRAGMA trusted_schema")
         .fetch_one(&mut *conn)
         .await
@@ -124,6 +129,7 @@ pub(crate) async fn read_pragmas(pool: &SqlitePool, path: &Path) -> Result<Pragm
         foreign_keys: present(foreign_keys)? == 1,
         synchronous: present(synchronous)?,
         busy_timeout_ms: present(busy_timeout_ms)?,
+        journal_size_limit: present(journal_size_limit)?,
         trusted_schema: present(trusted_schema)? == 1,
         application_id: present(application_id)?,
     })

@@ -52,10 +52,11 @@ pub async fn open_sqlite(
     pragmas: &Pragmas,
     migrator: &Migrator,
 ) -> Result<SqliteDb, Error> {
-    if mode != OpenMode::Create && !path.is_file() {
+    let metadata = file_metadata(path).await?;
+    if mode != OpenMode::Create && !metadata.as_ref().is_some_and(std::fs::Metadata::is_file) {
         return Err(storage_err!(NotFound, "database file does not exist"));
     }
-    if mode == OpenMode::Create && is_unborn(path) {
+    if mode == OpenMode::Create && metadata.as_ref().is_none_or(|metadata| metadata.len() == 0) {
         stamp_application_id(path, pragmas).await?;
     }
 
@@ -80,8 +81,16 @@ pub async fn open_sqlite(
     }
 }
 
-fn is_unborn(path: &Path) -> bool {
-    std::fs::metadata(path).map_or(true, |meta| meta.len() == 0)
+async fn file_metadata(path: &Path) -> Result<Option<std::fs::Metadata>, Error> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || match std::fs::metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    })
+    .await
+    .map_err(|error| storage_err!(Io, "filesystem metadata task failed", error))?
+    .map_err(|error| storage_err!(Io, "cannot inspect sqlite database path", error))
 }
 
 fn base_options(path: &Path) -> SqliteConnectOptions {
@@ -149,10 +158,18 @@ fn verify_pragmas(report: &PragmaReport, pragmas: &Pragmas) -> Result<(), Error>
         Synchronous::Full => 2,
     };
     let busy_ms = i64::try_from(pragmas.busy_timeout().as_millis()).unwrap_or(i64::MAX);
+    let journal_size_limit = i64::try_from(pragmas.journal_size_limit()).map_err(|error| {
+        storage_err!(
+            Misconfigured,
+            "journal_size_limit does not fit sqlite",
+            error
+        )
+    })?;
     let ok = report.wal
         && report.foreign_keys
         && report.synchronous == synchronous
         && report.busy_timeout_ms == busy_ms
+        && report.journal_size_limit == journal_size_limit
         && !report.trusted_schema;
     if ok {
         Ok(())

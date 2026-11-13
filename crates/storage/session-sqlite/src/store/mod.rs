@@ -1,7 +1,7 @@
 //! The store handle: connections, transactions and construction.
 use crate::prelude::*;
 
-use std::{ffi::OsString, path::Path};
+use std::{ffi::OsString, fs::OpenOptions, io, path::Path};
 
 use session::{ConflictCurrent, OpenMode as SessionOpenMode, SessionCommit, SessionMeta};
 use sqlx::{Sqlite, Transaction, migrate::Migrator};
@@ -47,21 +47,21 @@ impl SqliteSessionStore {
     /// Does not panic.
     ///
     /// The caller owns the deadline. Dropping the future before `COMMIT` rolls back and
-    /// may leave an empty database file, which a later create reuses.
+    /// may leave an empty reservation file; a later create reports `Conflict` for that
+    /// path rather than adopting another creator's reservation.
     pub async fn create(
         path: &Path,
         meta: SessionMeta,
         genesis: SessionCommit,
     ) -> StoreResult<SqliteSessionDb> {
-        if holds_database(path).await? {
-            return Err(conflict(
-                SessionEntity::Session,
-                "path",
-                ConflictCurrent::Unspecified,
-                "the path already holds a database",
-            ));
-        }
-        let db = SqliteSessionDb::connect(path, OpenMode::Create).await?;
+        reserve_database(path).await?;
+        let db = match SqliteSessionDb::connect(path, OpenMode::Create).await {
+            Ok(db) => db,
+            Err(error) => {
+                remove_database(path).await;
+                return Err(error);
+            }
+        };
         match db.write_new(meta, genesis).await {
             Ok(()) => Ok(db),
             Err(error) => {
@@ -182,11 +182,30 @@ impl std::fmt::Debug for SqliteSessionDb {
     }
 }
 
-/// A non-empty file is a database; `open_sqlite` adopts an empty one.
-async fn holds_database(path: &Path) -> StoreResult<bool> {
-    match tokio::fs::metadata(path).await {
-        Ok(metadata) => Ok(metadata.len() > 0),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+/// Reserves the database path atomically so only its owner may clean up a failed create.
+async fn reserve_database(path: &Path) -> StoreResult<()> {
+    let path = path.to_path_buf();
+    let result = tokio::task::spawn_blocking(move || {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map(|_| ())
+    })
+    .await
+    .map_err(|error| {
+        from_io(io::Error::other(format!(
+            "database reservation task failed: {error}"
+        )))
+    })?;
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(conflict(
+            SessionEntity::Session,
+            "path",
+            ConflictCurrent::Unspecified,
+            "the path already holds a database",
+        )),
         Err(error) => Err(from_io(error)),
     }
 }

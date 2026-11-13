@@ -19,6 +19,7 @@ fn assert_master_pragmas(report: &PragmaReport) {
     assert!(report.foreign_keys);
     assert_eq!(report.synchronous, 2);
     assert_eq!(report.busy_timeout_ms, 5000);
+    assert_eq!(report.journal_size_limit, 64 * 1024 * 1024);
     assert!(!report.trusted_schema);
     assert_eq!(report.application_id, 0x5441_554D);
 }

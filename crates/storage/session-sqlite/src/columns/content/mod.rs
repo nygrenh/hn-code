@@ -173,6 +173,9 @@ pub(crate) fn diff_from(
     entity: SessionEntity,
 ) -> StoreResult<Option<DiffSummary>> {
     let Some(stored) = joined.into_ref(entity, "diff_blob")? else {
+        if files.is_some() || insertions.is_some() || deletions.is_some() {
+            return Err(corrupt(entity, "diff"));
+        }
         return Ok(None);
     };
     let (Some(files), Some(insertions), Some(deletions)) = (files, insertions, deletions) else {
@@ -185,4 +188,25 @@ pub(crate) fn diff_from(
         insertions: int_from(insertions, entity, "diff_insertions")?,
         deletions: int_from(deletions, entity, "diff_deletions")?,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absent_diff_rejects_any_stored_counts() {
+        let result = diff_from(
+            JoinedBlob {
+                digest: None,
+                size: None,
+                media_type: None,
+            },
+            Some(1),
+            None,
+            None,
+            SessionEntity::ToolCall,
+        );
+        result.expect_err("counts without a diff blob must be corrupt");
+    }
 }

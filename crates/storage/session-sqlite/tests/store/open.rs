@@ -21,6 +21,7 @@ fn assert_session_pragmas(report: &PragmaReport) {
     assert!(report.foreign_keys);
     assert_eq!(report.synchronous, 2);
     assert_eq!(report.busy_timeout_ms, 5000);
+    assert_eq!(report.journal_size_limit, 64 * 1024 * 1024);
     assert!(!report.trusted_schema);
     assert_eq!(report.application_id, 0x5441_5553);
 }
@@ -58,6 +59,35 @@ async fn store_is_usable_as_a_port_trait_object() {
     drop(db);
     let db = store.open(&path, OpenMode::ReadOnly).await.expect("open");
     assert_eq!(db.meta().await.expect("meta"), seed().meta());
+}
+
+#[tokio::test]
+async fn concurrent_creates_have_one_owner_and_keep_the_winner() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("session.db");
+    let (genesis, _) = Session::create(&seed(), &mut Ids::default())
+        .unwrap()
+        .into_parts();
+    let store = SqliteSessionStore::new();
+    let (first, second) = tokio::join!(
+        store.create(&path, seed().meta(), genesis.clone()),
+        store.create(&path, seed().meta(), genesis),
+    );
+    assert_eq!(
+        (if first.is_ok() { 1 } else { 0 }) + (if second.is_ok() { 1 } else { 0 }),
+        1
+    );
+    let loser = if first.is_err() {
+        first.err().expect("first error")
+    } else {
+        second.err().expect("second error")
+    };
+    assert!(matches!(loser.kind(), ErrorKind::Conflict { .. }));
+    let db = SqliteSessionStore::open(&path, OpenMode::ReadOnly)
+        .await
+        .expect("winner remains openable");
+    assert_eq!(db.meta().await.expect("meta"), seed().meta());
+    db.close().await;
 }
 
 #[tokio::test]
