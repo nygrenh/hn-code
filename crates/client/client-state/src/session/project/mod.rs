@@ -23,6 +23,9 @@ use crate::view::{
 };
 use crate::wire::events::{actor_view, attachment_view, content_view, usage_view};
 
+mod tools;
+mod workspace;
+
 impl SessionModel {
     pub(super) fn project(
         &mut self,
@@ -71,7 +74,23 @@ impl SessionModel {
             EventBody::BlockStarted(body) => self.block_started(seq, &body, changes)?,
             EventBody::BlockCompleted(body) => self.block_completed(seq, *body, changes)?,
             EventBody::BlockAborted(body) => self.block_aborted(seq, &body, changes)?,
-            // Tools, approvals, workspace and stop audit records have no P3 view.
+            EventBody::ToolCallRequested(body) => self.tool_requested(record, *body, changes)?,
+            EventBody::ToolCallStarted(body) => self.tool_started(record, &body, changes)?,
+            EventBody::ToolCallCompleted(body) => self.tool_completed(record, *body, changes)?,
+            EventBody::ApprovalRequested(body) => {
+                self.approval_requested(record, *body, changes)?;
+            }
+            EventBody::ApprovalResolved(body) => self.approval_resolved(record, *body, changes)?,
+            EventBody::WorkspacePrepared(body) => {
+                self.workspace_prepared(record, *body, changes)?;
+            }
+            EventBody::WorkspaceActionStarted(body) => {
+                self.workspace_action_started(record, *body, changes)?;
+            }
+            EventBody::WorkspaceActionFinished(body) => {
+                self.workspace_action_finished(record, *body, changes)?;
+            }
+            // Allow-rule, model-call start, stop and recovery records are audit only.
             _ => {}
         }
         Ok(())

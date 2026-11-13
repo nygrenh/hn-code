@@ -10,7 +10,8 @@ use crate::correlation::{Pending, Purpose};
 use crate::master::{Ctx, MasterState};
 use crate::subscriptions::{SubLookup, Target};
 use crate::view::{
-    ClientEvent, IntentFailure, IntentStatus, ProtocolViolation, RpcCode, SessionChange,
+    ClientEvent, IntentFailure, IntentStatus, PreconditionView, ProtocolViolation, RpcCode,
+    RpcFailureDetail, SessionChange,
 };
 use crate::wire::inbound::{project_view, reply, rpc_failure, session_row};
 
@@ -182,10 +183,15 @@ impl MasterState {
             }
             RpcCode::IdempotencyConflict | RpcCode::PreconditionFailed => {
                 self.outbox.remove(intent);
-                ctx.intent(
-                    intent,
-                    IntentStatus::Failed(IntentFailure::Conflict(failure)),
-                );
+                // A lost approval race is an outcome of its own, not a rebase.
+                let failure = match failure.detail {
+                    RpcFailureDetail::Precondition(PreconditionView::ApprovalResolved {
+                        state,
+                        by,
+                    }) => IntentFailure::ApprovalResolved { state, by },
+                    _ => IntentFailure::Conflict(failure),
+                };
+                ctx.intent(intent, IntentStatus::Failed(failure));
             }
             _ => {
                 self.outbox.remove(intent);
@@ -225,7 +231,7 @@ impl MasterState {
         };
         let session = match target {
             Target::Session(session) => Some(session),
-            Target::SessionList => None,
+            Target::SessionList | Target::Attention => None,
         };
         if let Some(session) = session {
             self.detach_session(ctx, session);
@@ -236,15 +242,18 @@ impl MasterState {
             && *reason == SubscriptionErrorReason::CURSOR_MISMATCH
         {
             // The server's log disagrees with ours: drop the projection, replay from 1.
-            match session {
-                Some(session) => {
+            match target {
+                Target::Session(session) => {
                     self.sessions.remove(&session);
                     ctx.emit(ClientEvent::Session {
                         session: Q::new(self.id, session),
                         change: SessionChange::ProjectionReset,
                     });
                 }
-                None => self.catalog = crate::catalog::CatalogProjection::default(),
+                Target::SessionList => {
+                    self.catalog = crate::catalog::CatalogProjection::default();
+                }
+                Target::Attention => self.attention.reset(),
             }
             return;
         }

@@ -2,15 +2,15 @@
 use crate::prelude::*;
 
 use event_records::re_exports::BlobDigest;
-use id_base::{ItemId, MasterId, ProfileId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, ItemId, MasterId, ProfileId, ProjectId, SessionId, ToolCallId, TurnId};
 use time_base::Timestamp;
 
 use super::codes::{
-    Effects, FailureClass, ItemKind, ItemState, LaneKind, Mode, ReasoningLevel, SessionStatus,
-    TitleSource, ToolEffect,
+    ApprovalOutcome, ApprovalState, Effects, FailureClass, ItemKind, ItemState, LaneKind, Mode,
+    ReasoningLevel, SessionStatus, TitleSource, ToolEffect,
 };
 use super::intent::{Delivery, TurnOverrides};
-use super::session::Actor;
+use super::session::{Actor, BlobRefView};
 
 /// A registered project.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -216,6 +216,46 @@ pub struct MasterInfoView {
     pub modes: Vec<Mode>,
     /// Offered tools.
     pub tools: Vec<ToolView>,
+}
+
+/// The master accepted this client's approval answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ApprovalRespondedView {
+    /// The approval.
+    pub approval: ApprovalId,
+    /// Approved or denied.
+    pub outcome: ApprovalOutcome,
+    /// The responder: this device.
+    pub by: Actor,
+    /// Sequence of the `ApprovalResolved` event.
+    pub resolved_seq: u64,
+}
+
+/// One approval of a listing.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ApprovalSummaryView {
+    /// The session.
+    pub session: Q<SessionId>,
+    /// The approval.
+    pub approval: ApprovalId,
+    /// The turn.
+    pub turn: TurnId,
+    /// The tool call.
+    pub call: ToolCallId,
+    /// Tool name.
+    pub tool: String,
+    /// Declared effects.
+    pub effects: Vec<ToolEffect>,
+    /// Argument preview.
+    pub args_preview: String,
+    /// Full arguments when they did not fit inline.
+    pub args: Option<BlobRefView>,
+    /// When it was requested.
+    pub requested_at: Timestamp,
+    /// State.
+    pub state: ApprovalState,
+    /// Who resolved it.
+    pub by: Option<Actor>,
 }
 
 /// One chunk of a blob. The caller verifies the digest over the whole blob.

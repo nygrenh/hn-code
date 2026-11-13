@@ -19,6 +19,7 @@ use crate::view::{DeltaPreference, FollowMode};
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Target {
     SessionList,
+    Attention,
     Session(SessionId),
 }
 
@@ -75,6 +76,10 @@ impl SubTable {
 
     pub(crate) fn unwant(&mut self, target: Target) {
         self.wanted.remove(&target);
+    }
+
+    pub(crate) fn is_wanted(&self, target: Target) -> bool {
+        self.wanted.contains_key(&target)
     }
 
     /// Scopes to subscribe now, up to `room` of them.

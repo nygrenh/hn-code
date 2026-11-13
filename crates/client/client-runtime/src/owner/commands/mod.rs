@@ -68,6 +68,7 @@ impl Owner {
         };
         self.slots.insert(id, Slot { entry, device });
         self.apply(Input::AddMaster(spec));
+        self.follow_attention(id);
         Ok(id)
     }
 

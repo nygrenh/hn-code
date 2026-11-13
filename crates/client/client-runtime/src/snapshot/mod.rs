@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use client_state::ClientState;
-use client_state::view::{ConnectionView, OutboxRow, Q, SessionListView, SessionView};
+use client_state::view::{
+    AttentionView, ConnectionView, OutboxRow, Q, SessionListView, SessionView,
+};
 use id_base::{MasterId, SessionId};
 
 /// One master's state at one point in time.
@@ -17,10 +19,17 @@ use id_base::{MasterId, SessionId};
 pub struct MasterSnapshot {
     connection: ConnectionView,
     session_list: Arc<SessionListView>,
+    attention: Arc<AttentionView>,
     outbox: Arc<[OutboxRow]>,
 }
 
 impl MasterSnapshot {
+    /// The attention feed: pending approvals and finished, failed or
+    /// interrupted work across the master's sessions.
+    pub fn attention(&self) -> &Arc<AttentionView> {
+        &self.attention
+    }
+
     /// Connection phase, device and capabilities.
     pub fn connection(&self) -> &ConnectionView {
         &self.connection
@@ -57,11 +66,13 @@ impl ClientSnapshot {
             .filter_map(|master| {
                 let connection = state.connection(master)?;
                 let session_list = state.session_list(master)?;
+                let attention = state.attention(master)?;
                 Some((
                     master,
                     MasterSnapshot {
                         connection,
                         session_list: Arc::new(session_list),
+                        attention: Arc::new(attention),
                         outbox: state.outbox(master).into(),
                     },
                 ))

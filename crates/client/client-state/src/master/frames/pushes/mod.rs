@@ -8,10 +8,11 @@ use protocol::{
 
 use super::kind_name;
 use crate::master::{Ctx, MasterState};
-use crate::session::UnknownBlock;
+use crate::session::{UnknownBlock, UnknownCall};
 use crate::subscriptions::{SubLookup, Target};
 use crate::view::{
-    ClientEvent, IntegrityFailure, IntegrityFault, ProtocolViolation, SessionChange, SyncState,
+    AttentionChange, ClientEvent, IntegrityFailure, IntegrityFault, ProtocolViolation,
+    SessionChange, SyncState,
 };
 
 impl MasterState {
@@ -36,8 +37,70 @@ impl MasterState {
             }
             body => match target {
                 Target::SessionList => self.on_catalog_push(ctx, header, body),
+                Target::Attention => self.on_attention_push(ctx, header, body),
                 Target::Session(session) => self.on_session_push(ctx, header, session, body),
             },
+        }
+    }
+
+    pub(super) fn on_attention_push(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        header: FrameHeader,
+        body: ServerBody,
+    ) {
+        let mut applied = Vec::new();
+        let mut notifications = Vec::new();
+        let result = match body {
+            ServerBody::AttentionSnapshotPage(page) => {
+                match self.attention.apply_snapshot(self.id, page) {
+                    Ok(Some(fired)) => {
+                        ctx.emit(ClientEvent::Attention {
+                            master: self.id,
+                            change: AttentionChange::Replaced,
+                        });
+                        notifications = fired;
+                        Ok(())
+                    }
+                    Ok(None) => Ok(()),
+                    Err(error) => Err(error),
+                }
+            }
+            ServerBody::AttentionChanges(changes) => {
+                self.attention
+                    .apply_changes(self.id, changes, &mut applied, &mut notifications)
+            }
+            ServerBody::Live(_) => {
+                self.attention.live();
+                Ok(())
+            }
+            _ => {
+                return self.violation(
+                    ctx,
+                    ProtocolViolation::UnexpectedFrame {
+                        kind: kind_name(header.kind),
+                    },
+                );
+            }
+        };
+        for entry in applied {
+            ctx.emit(ClientEvent::Attention {
+                master: self.id,
+                change: AttentionChange::Entry(entry),
+            });
+        }
+        for notification in notifications {
+            ctx.emit(ClientEvent::Notify(notification));
+        }
+        if result.is_err() {
+            // The feed cannot resume past an entry we refuse; resync on reconnect.
+            self.violation(
+                ctx,
+                ProtocolViolation::MalformedBody {
+                    kind: kind_name(header.kind),
+                },
+            );
+            self.fail_connection(ctx, None);
         }
     }
 
@@ -54,10 +117,14 @@ impl MasterState {
         if let Target::Session(session) = target {
             self.detach_session(ctx, session);
         }
-        if reset.reason == ResetReason::RESYNC_REQUIRED
-            && let Target::SessionList = target
-        {
-            self.catalog = crate::catalog::CatalogProjection::default();
+        if reset.reason == ResetReason::RESYNC_REQUIRED {
+            match target {
+                Target::SessionList => {
+                    self.catalog = crate::catalog::CatalogProjection::default();
+                }
+                Target::Attention => self.attention.reset(),
+                Target::Session(_) => {}
+            }
         }
     }
 
@@ -74,7 +141,7 @@ impl MasterState {
                 self.detach_session(ctx, session);
                 Some(session)
             }
-            Target::SessionList => None,
+            Target::SessionList | Target::Attention => None,
         };
         if reason == EndReason::REPLAY_COMPLETE {
             self.subs.unwant(target);
@@ -138,6 +205,7 @@ impl MasterState {
         let mut changes = Vec::new();
         let mut failure = None;
         let mut unknown_block = None;
+        let mut unknown_call = None;
         let was_upgrade = matches!(
             model.view().projection,
             crate::view::ProjectionState::UpgradeRequired { .. }
@@ -178,10 +246,18 @@ impl MasterState {
                 Err(UnknownBlock(block)) => unknown_block = Some(block),
             },
             ServerBody::TurnProgress(progress) => changes.extend(model.apply_progress(&progress)),
-            // Tool rows arrive in P4; these frames are lossy and safe to skip.
-            ServerBody::ToolArgsDelta(_)
-            | ServerBody::ToolOutputDelta(_)
-            | ServerBody::DeltaGap(_) => {}
+            ServerBody::ToolOutputDelta(delta) => match model.apply_tool_output(&delta) {
+                Ok(change) => changes.extend(change),
+                Err(UnknownCall(call)) => unknown_call = Some(call),
+            },
+            ServerBody::DeltaGap(DeltaGap {
+                target: GapTarget::ToolOutput(call),
+            }) => match model.apply_output_gap(call) {
+                Ok(change) => changes.extend(change),
+                Err(UnknownCall(call)) => unknown_call = Some(call),
+            },
+            // Argument deltas are not requested; both frames are lossy and safe to skip.
+            ServerBody::ToolArgsDelta(_) | ServerBody::DeltaGap(_) => {}
             _ => {
                 return self.violation(
                     ctx,
@@ -212,6 +288,9 @@ impl MasterState {
         }
         if let Some(block) = unknown_block {
             self.violation(ctx, ProtocolViolation::UnknownBlock { block });
+        }
+        if let Some(call) = unknown_call {
+            self.violation(ctx, ProtocolViolation::UnknownToolCall { call });
         }
         if let Some(failure) = failure {
             ctx.emit(ClientEvent::IntegrityFailed {

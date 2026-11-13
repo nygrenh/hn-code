@@ -12,37 +12,53 @@ use crate::prelude::*;
 
 use id_base::MasterId;
 
+pub use attention::{
+    AttentionEntry, AttentionState, AttentionView, Notification, NotifyKind, ResolvedApprovalView,
+};
 pub use catalog::{
-    BlobChunkView, MasterInfoView, ProfileParams, ProfileView, ProjectView, SessionDetailView,
-    SessionListView, SessionRow, StopAcceptedView, StopTargetView, ToolView, WorkItemView,
+    ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileParams,
+    ProfileView, ProjectView, SessionDetailView, SessionListView, SessionRow, StopAcceptedView,
+    StopTargetView, ToolView, WorkItemView,
 };
 pub use codes::{
-    BlockAbortReason, BlockKind, DeviceKind, Effects, FailureClass, InterruptReason, ItemKind,
-    ItemState, LaneKind, Mode, NotFoundEntity, ReasoningLevel, RpcCode, SessionStatus, TitleSource,
-    ToolEffect, TurnOrigin, TurnOutcome, TurnPhase,
+    ApprovalOutcome, ApprovalState, BlockAbortReason, BlockKind, DeviceKind, Effects, FailureClass,
+    FileChange, InterruptReason, ItemKind, ItemState, LaneKind, Mode, NotFoundEntity, OutputStream,
+    PolicyDecision, ReasoningLevel, RpcCode, SessionStatus, TitleSource, ToolEffect, ToolStatus,
+    TurnOrigin, TurnOutcome, TurnPhase, WorkspaceAction, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket,
 };
-pub use event::{ClientEvent, IntegrityFailure, IntegrityFault, ProtocolViolation, SessionChange};
+pub use event::{
+    AttentionChange, ClientEvent, IntegrityFailure, IntegrityFault, OutputSource,
+    ProtocolViolation, SessionChange,
+};
 pub use intent::{
-    Delivery, DeltaPreference, FollowMode, IncludeArchived, Intent, IntentFailure, IntentId,
-    IntentReply, IntentStatus, Mutation, OutboxRow, OutboxState, PageCursor, PreconditionView,
-    ReadRequest, Replayed, RpcFailure, RpcFailureDetail, SecretBytes, SessionPolicyChoice,
-    StopRequest, TurnOverrides,
+    AllowRule, ApplyTarget, ApprovalDecision, ApprovalFilter, Delivery, DeltaPreference,
+    FollowMode, IncludeArchived, Intent, IntentFailure, IntentId, IntentReply, IntentStatus,
+    Mutation, OutboxRow, OutboxState, PageCursor, PreconditionView, ReadRequest, Replayed,
+    RpcFailure, RpcFailureDetail, RuleMatcher, SecretBytes, SessionPolicyChoice, StopRequest,
+    TurnOverrides,
 };
 pub use session::{
     Actor, AttachmentView, BlobRefView, BlockState, BlockView, ContentView, KeptRecordView,
     MessageOrigin, OpenBlock, ProjectionState, SessionView, StreamState, SyncState,
     TranscriptEntry, TurnFinish, TurnState, TurnView, UsageView, UserMessageView,
 };
+pub use tool::{
+    ApprovalCardState, ApprovalResolution, ApprovalView, DiffFileView, DiffSummaryView, LiveOutput,
+    OutputTail, ToolCallState, ToolCallView, ToolResultView, WorkspaceActionResult,
+    WorkspaceActionState, WorkspaceActionView, WorkspaceView,
+};
 
+mod attention;
 mod catalog;
 mod codes;
 mod connection;
 mod event;
 mod intent;
 mod session;
+mod tool;
 
 /// A master-qualified id: ids are unique per master only (D7.1).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

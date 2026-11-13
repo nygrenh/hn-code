@@ -7,14 +7,16 @@ use crate::prelude::*;
 
 use id_base::IdempotencyKey;
 use protocol::{
-    AddProfile, Archived, ClientBody, CreateSession, EnqueueTurn, GetMasterInfo, GetSession,
-    ListProfiles, ListProjects, ListSessions, MessageContent, PageToken, ProfileParamsW, ReadBlob,
-    ReasoningLevel, RegisterProject, RenameSession, SessionPolicySpec, Stop, TurnItem, WireBytes,
-    WireDigest,
+    AddProfile, AllowRuleSpecW, ApplyItem, Archived, ClientBody, CommitItem, CreateSession,
+    Decision, EnqueueApply, EnqueueCommit, EnqueueExecute, EnqueueTurn, ExecuteItem, GetMasterInfo,
+    GetSession, ListApprovals, ListProfiles, ListProjects, ListSessions, MessageContent, PageToken,
+    ProfileParamsW, ReadBlob, ReasoningLevel, RegisterProject, RenameSession, RespondApproval,
+    SessionPolicySpec, Stop, TurnItem, WireBytes, WireDigest,
 };
 
 use crate::view::{
-    Delivery, IncludeArchived, Mode, Mutation, ReadRequest, SessionPolicyChoice, StopRequest,
+    AllowRule, ApplyTarget, ApprovalDecision, ApprovalFilter, Delivery, IncludeArchived,
+    IntentFailure, Mode, Mutation, ReadRequest, RuleMatcher, SessionPolicyChoice, StopRequest,
     TurnOverrides,
 };
 
@@ -43,9 +45,80 @@ fn wire_policy(policy: SessionPolicyChoice) -> SessionPolicySpec {
     }
 }
 
+fn wire_rule(rule: &AllowRule) -> Result<AllowRuleSpecW, IntentFailure> {
+    let matcher = match &rule.matcher {
+        RuleMatcher::Any => protocol::RuleMatcher::Any,
+        RuleMatcher::ArgvPrefix(argv) => protocol::RuleMatcher::ArgvPrefix(argv.clone()),
+        RuleMatcher::PathGlob(glob) => protocol::RuleMatcher::PathGlob(glob.clone()),
+    };
+    let matcher = matcher
+        .to_open()
+        .map_err(|_error| IntentFailure::InvalidRequest {
+            field: String::from("remember"),
+        })?;
+    Ok(AllowRuleSpecW {
+        tool: rule.tool.clone(),
+        effect: protocol::ToolEffect::new(rule.effect.code()),
+        matcher,
+    })
+}
+
 /// The request body of one send; every send of a change uses the same `key`.
-pub(crate) fn mutation_body(mutation: &Mutation, key: IdempotencyKey) -> ClientBody {
-    match mutation {
+///
+/// Fails only for a value the wire cannot carry; nothing is sent then.
+pub(crate) fn mutation_body(
+    mutation: &Mutation,
+    key: IdempotencyKey,
+) -> Result<ClientBody, IntentFailure> {
+    Ok(match mutation {
+        Mutation::RespondApproval {
+            session,
+            approval,
+            decision,
+            remember,
+        } => ClientBody::RespondApproval(RespondApproval {
+            session_id: *session.id(),
+            approval_id: *approval,
+            decision: match decision {
+                ApprovalDecision::Approve => Decision::Approve,
+                ApprovalDecision::Deny { reason } => Decision::Deny {
+                    reason: reason.clone(),
+                },
+            },
+            remember: remember.as_ref().map(wire_rule).transpose()?,
+            idempotency_key: key,
+        }),
+        Mutation::Execute {
+            session,
+            argv,
+            cwd,
+            timeout_s,
+        } => ClientBody::EnqueueExecute(EnqueueExecute {
+            session_id: *session.id(),
+            idempotency_key: key,
+            item: ExecuteItem {
+                argv: argv.clone(),
+                cwd: cwd.clone(),
+                timeout_s: *timeout_s,
+            },
+        }),
+        Mutation::Commit { session, message } => ClientBody::EnqueueCommit(EnqueueCommit {
+            session_id: *session.id(),
+            idempotency_key: key,
+            item: CommitItem {
+                message: message.clone(),
+            },
+        }),
+        Mutation::Apply { session, target } => ClientBody::EnqueueApply(EnqueueApply {
+            session_id: *session.id(),
+            idempotency_key: key,
+            item: ApplyItem {
+                target: match target {
+                    ApplyTarget::DefaultBranch => protocol::ApplyTarget::DefaultBranch,
+                    ApplyTarget::Branch(branch) => protocol::ApplyTarget::Branch(branch.clone()),
+                },
+            },
+        }),
         Mutation::RegisterProject {
             name,
             repo_path,
@@ -124,12 +197,25 @@ pub(crate) fn mutation_body(mutation: &Mutation, key: IdempotencyKey) -> ClientB
             secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
             idempotency_key: key,
         }),
-    }
+    })
 }
 
 /// The request body of a read.
 pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
     match read {
+        ReadRequest::ListApprovals {
+            session,
+            filter,
+            limit,
+            ..
+        } => ClientBody::ListApprovals(ListApprovals {
+            session_id: session,
+            state: match filter {
+                ApprovalFilter::Pending => protocol::ApprovalFilter::Pending,
+                ApprovalFilter::Recent => protocol::ApprovalFilter::Recent,
+            },
+            limit,
+        }),
         ReadRequest::ListProjects {
             include_archived, ..
         } => ClientBody::ListProjects(ListProjects {

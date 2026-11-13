@@ -5,11 +5,23 @@ use std::time::Duration;
 
 use client_state::ClientConfig;
 
+/// Whether the runtime follows each master's attention feed (S3-1 §3.3).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum AttentionFeed {
+    /// Subscribe on every master, replay then live, and emit notifications.
+    #[default]
+    Follow,
+    /// Do not subscribe; one-shot scripting clients need no notifications.
+    Off,
+}
+
 /// Bounds of the async shell. Protocol deadlines live in [`ClientConfig`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeConfig {
     /// The client core's settings.
     pub client: ClientConfig,
+    /// Whether every master's attention feed is followed.
+    pub attention: AttentionFeed,
     /// Events buffered per [`crate::EventStream`]; a slower reader gets
     /// [`crate::RuntimeEvent::Resync`] instead of the events it missed.
     pub event_capacity: usize,
@@ -31,6 +43,7 @@ impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
             client: ClientConfig::default(),
+            attention: AttentionFeed::Follow,
             event_capacity: 1024,
             command_capacity: 256,
             connection_queue: 256,

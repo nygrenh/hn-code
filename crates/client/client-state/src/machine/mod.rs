@@ -12,8 +12,8 @@ use crate::config::ClientConfig;
 use crate::master::{Ctx, MasterState};
 use crate::ports::Entropy;
 use crate::view::{
-    ClientEvent, ConnectionView, Intent, IntentFailure, IntentId, IntentStatus, MasterSpec,
-    OutboxRow, SessionListView, SessionView,
+    AttentionView, ClientEvent, ConnectionView, Intent, IntentFailure, IntentId, IntentStatus,
+    MasterSpec, OutboxRow, SessionListView, SessionView,
 };
 
 /// One transport attempt. Runtime inputs echo it, so frames of an old connection
@@ -283,6 +283,11 @@ impl ClientState {
     /// One master's projects and session rows.
     pub fn session_list(&self, master: MasterId) -> Option<SessionListView> {
         self.masters.get(&master).map(MasterState::session_list)
+    }
+
+    /// One master's attention feed.
+    pub fn attention(&self, master: MasterId) -> Option<AttentionView> {
+        self.masters.get(&master).map(MasterState::attention)
     }
 
     /// A snapshot of an opened session. Cheap: finished turns are shared.

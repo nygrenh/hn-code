@@ -10,6 +10,7 @@ use protocol::{
     Hello, LimitsW, Ping, ProtocolRange, StaticPub, SubId, WireCodec,
 };
 
+use crate::attention::AttentionProjection;
 use crate::catalog::CatalogProjection;
 use crate::config::ClientConfig;
 use crate::correlation::{CorrTable, Pending, Purpose};
@@ -19,9 +20,9 @@ use crate::ports::Entropy;
 use crate::session::SessionModel;
 use crate::subscriptions::{SubTable, Target, Wanted};
 use crate::view::{
-    ClientEvent, ConnectionView, DeltaPreference, DeviceView, FollowMode, IntentFailure, IntentId,
-    IntentStatus, MasterPhase, MasterSpec, OutboxRow, PairingTicket, ProtocolViolation,
-    SessionChange, SessionListView, SessionView, SyncState,
+    AttentionView, ClientEvent, ConnectionView, DeltaPreference, DeviceView, FollowMode,
+    IntentFailure, IntentId, IntentStatus, MasterPhase, MasterSpec, OutboxRow, PairingTicket,
+    ProtocolViolation, SessionChange, SessionListView, SessionView, SyncState,
 };
 
 mod frames;
@@ -70,6 +71,7 @@ pub(crate) struct MasterState {
     subs: SubTable,
     outbox: Outbox,
     catalog: CatalogProjection,
+    attention: AttentionProjection,
     sessions: BTreeMap<SessionId, SessionModel>,
     phase_deadline: Option<Instant>,
     next_ping: Option<Instant>,
@@ -99,6 +101,7 @@ impl MasterState {
             subs,
             outbox: Outbox::new(config.max_outbox),
             catalog: CatalogProjection::default(),
+            attention: AttentionProjection::default(),
             sessions: BTreeMap::new(),
             phase_deadline: None,
             next_ping: None,
@@ -130,6 +133,10 @@ impl MasterState {
 
     pub(crate) fn session_list(&self) -> SessionListView {
         self.catalog.view()
+    }
+
+    pub(crate) fn attention(&self) -> AttentionView {
+        self.attention.view(self.subs.is_wanted(Target::Attention))
     }
 
     pub(crate) fn session(&self, session: SessionId) -> Option<&SessionView> {

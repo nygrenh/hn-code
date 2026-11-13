@@ -1,0 +1,252 @@
+//! How an intent ends: replies, failures and outbox rows.
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module uses no prelude item"
+)]
+use crate::prelude::*;
+
+use std::fmt;
+
+use id_base::{IdempotencyKey, ProfileId, ProjectId, SessionId};
+
+use super::super::catalog::{
+    ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileView,
+    ProjectView, SessionDetailView, SessionRow, StopAcceptedView, WorkItemView,
+};
+use super::super::codes::{
+    ApprovalState, ItemKind, ItemState, NotFoundEntity, RpcCode, SessionStatus,
+};
+use super::super::session::Actor;
+use super::{IntentId, PageCursor};
+
+/// Whether a reply is an idempotent replay of an earlier success.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Replayed {
+    /// First commit.
+    No,
+    /// The stored answer; nothing happened twice.
+    Yes,
+}
+
+/// A successful answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum IntentReply {
+    /// Done, nothing to report.
+    Done,
+    /// A project was created or changed.
+    Project(ProjectView, Replayed),
+    /// A session was created or changed.
+    Session(SessionRow, Replayed),
+    /// A profile was created or changed.
+    Profile(ProfileView, Replayed),
+    /// A work item was queued.
+    Enqueued(Box<WorkItemView>, Replayed),
+    /// A stop was accepted.
+    StopAccepted(StopAcceptedView, Replayed),
+    /// Project listing.
+    Projects(Vec<ProjectView>),
+    /// One page of sessions.
+    Sessions {
+        /// The rows.
+        rows: Vec<SessionRow>,
+        /// Continuation; `None` on the last page.
+        next: Option<PageCursor>,
+    },
+    /// One session.
+    SessionDetail(Box<SessionDetailView>),
+    /// Profile listing.
+    Profiles {
+        /// The profiles.
+        profiles: Vec<ProfileView>,
+        /// Profile used for auto-titles.
+        title_profile: Option<ProfileId>,
+    },
+    /// What the master offers.
+    MasterInfo(Box<MasterInfoView>),
+    /// One blob chunk.
+    BlobChunk(BlobChunkView),
+    /// This client's answer resolved the approval.
+    ApprovalResponded(ApprovalRespondedView, Replayed),
+    /// Approval listing.
+    Approvals(Vec<ApprovalSummaryView>),
+}
+
+/// What the server state was when a precondition failed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum PreconditionView {
+    /// Current revision.
+    Revision(u32),
+    /// The session is busy.
+    SessionBusy(SessionStatus),
+    /// The session is archived.
+    Archived,
+    /// The project is archived.
+    ProjectArchived,
+    /// The repository is already registered.
+    AlreadyRegistered(ProjectId),
+    /// The name is taken.
+    NameTaken,
+    /// Used by this many sessions.
+    InUse(u32),
+    /// The approval was already resolved.
+    ApprovalResolved {
+        /// Its state.
+        state: ApprovalState,
+        /// Who resolved it.
+        by: Option<Actor>,
+    },
+    /// The item's current state.
+    ItemState(ItemState),
+    /// A state this build shows only generically.
+    Other,
+}
+
+/// Machine-readable detail of an RPC failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum RpcFailureDetail {
+    /// Nothing beyond the code.
+    None,
+    /// The field a bound check named.
+    Field(String),
+    /// What was missing.
+    NotFound(NotFoundEntity),
+    /// Why a precondition failed.
+    Precondition(PreconditionView),
+}
+
+/// An RPC error as the UI sees it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RpcFailure {
+    /// Code.
+    pub code: RpcCode,
+    /// Safe human message.
+    pub message: String,
+    /// Retry hint.
+    pub retry_after_ms: Option<u32>,
+    /// Detail.
+    pub detail: RpcFailureDetail,
+}
+
+/// Why an intent ended without success.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum IntentFailure {
+    /// No such master is registered.
+    UnknownMaster,
+    /// The master is not connected, and reads are not retried.
+    NotConnected,
+    /// Too many requests in flight; try again.
+    Busy,
+    /// The outbox is full; nothing was queued.
+    OutboxFull,
+    /// No secure randomness for an idempotency key; nothing was queued.
+    EntropyUnavailable,
+    /// The request breaks a bound; nothing was sent.
+    InvalidRequest {
+        /// The field.
+        field: String,
+    },
+    /// The encoded request does not fit a frame.
+    TooLarge,
+    /// The read got no answer in time.
+    Timeout,
+    /// The connection dropped before a read was answered.
+    ConnectionLost,
+    /// The master replied with another kind than the request's own.
+    UnexpectedResponse {
+        /// The kind the request declares.
+        expected: String,
+        /// The kind that arrived.
+        actual: String,
+    },
+    /// The reply did not decode.
+    MalformedResponse,
+    /// The master refused it for good.
+    Rejected(RpcFailure),
+    /// It lost a race; rebase on the current state or discard.
+    Conflict(RpcFailure),
+    /// Unconfirmed for too long; a resend needs the user's say-so.
+    Abandoned,
+    /// This master can no longer be used.
+    MasterUnavailable,
+    /// Another client, a stop, a timeout or a restart resolved the approval first.
+    ApprovalResolved {
+        /// How it was resolved.
+        state: ApprovalState,
+        /// Who resolved it.
+        by: Option<Actor>,
+    },
+}
+
+impl fmt::Display for IntentFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownMaster => formatter.write_str("unknown master"),
+            Self::NotConnected => formatter.write_str("master is not connected"),
+            Self::Busy => formatter.write_str("too many requests in flight"),
+            Self::OutboxFull => formatter.write_str("too many unconfirmed changes"),
+            Self::EntropyUnavailable => formatter.write_str("no secure randomness available"),
+            Self::InvalidRequest { field } => write!(formatter, "invalid {field}"),
+            Self::TooLarge => formatter.write_str("request is too large"),
+            Self::Timeout => formatter.write_str("request timed out"),
+            Self::ConnectionLost => formatter.write_str("connection lost"),
+            Self::UnexpectedResponse { expected, actual } => {
+                write!(formatter, "expected {expected}, master sent {actual}")
+            }
+            Self::MalformedResponse => formatter.write_str("malformed reply"),
+            Self::Rejected(failure) | Self::Conflict(failure) => {
+                formatter.write_str(&failure.message)
+            }
+            Self::Abandoned => formatter.write_str("change was never confirmed"),
+            Self::MasterUnavailable => formatter.write_str("master is unavailable"),
+            Self::ApprovalResolved { state, .. } => {
+                write!(formatter, "approval was already resolved: {state}")
+            }
+        }
+    }
+}
+
+/// How far an intent has come.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum IntentStatus {
+    /// In the outbox, not yet confirmed.
+    Queued,
+    /// Sent but unanswered; it will be resent with the same key.
+    Uncertain,
+    /// Finished.
+    Completed(IntentReply),
+    /// Finished without success.
+    Failed(IntentFailure),
+}
+
+/// An outbox entry's state.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum OutboxState {
+    /// Not sent yet, or waiting to be retried after `busy`.
+    Pending,
+    /// Sent on the current connection.
+    Sent,
+    /// Sent, outcome unknown; to be resent with the same key.
+    Uncertain,
+}
+
+/// One unconfirmed change; queue projections show these as provisional rows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutboxRow {
+    /// The intent.
+    pub intent: IntentId,
+    /// The key every send of this change carries.
+    pub idempotency_key: IdempotencyKey,
+    /// The session whose order it keeps.
+    pub session: Option<SessionId>,
+    /// The item kind it will create, for a turn.
+    pub item_kind: Option<ItemKind>,
+    /// State.
+    pub state: OutboxState,
+    /// Sends so far.
+    pub attempts: u32,
+}

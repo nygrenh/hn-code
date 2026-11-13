@@ -4,14 +4,15 @@ use crate::prelude::*;
 use event_records::re_exports::BlobDigest;
 use id_base::MasterId;
 use protocol::{
-    Archived, Availability, BlobChunk, End, ErrorDetail, HasSecret, MasterInfo,
-    PreconditionCurrent, ProfileInfo, ProfileParamsW, ProjectInfo, ServerBody, SessionDetail,
-    SessionSummary, StopAccepted, WireActor, WireError, WorkItemSummary,
+    ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, End, ErrorDetail, HasSecret,
+    MasterInfo, PreconditionCurrent, ProfileInfo, ProfileParamsW, ProjectInfo, ServerBody,
+    SessionDetail, SessionSummary, StopAccepted, WireActor, WireError, WorkItemSummary,
 };
 
 use crate::error::timestamp;
 use crate::view::{
-    Actor, BlobChunkView, Delivery, Effects, FailureClass, IntentReply, ItemKind, ItemState,
+    Actor, ApprovalOutcome, ApprovalRespondedView, ApprovalState, ApprovalSummaryView,
+    BlobChunkView, BlobRefView, Delivery, Effects, FailureClass, IntentReply, ItemKind, ItemState,
     LaneKind, MasterInfoView, Mode, NotFoundEntity, PageCursor, PreconditionView, ProfileParams,
     ProfileView, ProjectView, ReasoningLevel, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
     SessionDetailView, SessionRow, SessionStatus, StopAcceptedView, StopTargetView, TitleSource,
@@ -234,8 +235,54 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
         },
         ServerBody::MasterInfo(body) => IntentReply::MasterInfo(Box::new(master_info(body))),
         ServerBody::BlobChunk(body) => IntentReply::BlobChunk(blob_chunk(body)),
+        ServerBody::ApprovalResponded(body) => IntentReply::ApprovalResponded(
+            ApprovalRespondedView {
+                approval: body.approval_id,
+                outcome: ApprovalOutcome::from_code(body.outcome.get()),
+                by: actor(body.by),
+                resolved_seq: body.resolved_seq,
+            },
+            replayed(body.replayed),
+        ),
+        ServerBody::ApprovalList(body) => IntentReply::Approvals(
+            body.approvals
+                .into_iter()
+                .map(|approval| approval_summary(master, approval))
+                .collect::<Result<_, _>>()?,
+        ),
         _ => IntentReply::Done,
     })
+}
+
+fn approval_summary(
+    master: MasterId,
+    approval: ApprovalSummaryW,
+) -> Result<ApprovalSummaryView, Error> {
+    Ok(ApprovalSummaryView {
+        session: Q::new(master, approval.session_id),
+        approval: approval.approval_id,
+        turn: approval.turn_id,
+        call: approval.tool_call_id,
+        tool: approval.tool,
+        effects: approval
+            .effects
+            .into_iter()
+            .map(|effect| ToolEffect::from_code(effect.get()))
+            .collect(),
+        args_preview: approval.args_preview,
+        args: approval.args.map(blob_ref),
+        requested_at: timestamp("approval.requested_at_ms", approval.requested_at_ms)?,
+        state: ApprovalState::from_code(approval.state.get()),
+        by: approval.by.map(actor),
+    })
+}
+
+pub(crate) fn blob_ref(blob: BlobRefW) -> BlobRefView {
+    BlobRefView {
+        digest: BlobDigest::from_bytes(blob.digest.into_bytes()),
+        size: blob.size,
+        media_type: blob.media_type,
+    }
 }
 
 fn precondition(current: PreconditionCurrent) -> PreconditionView {
@@ -251,6 +298,15 @@ fn precondition(current: PreconditionCurrent) -> PreconditionView {
         }
         PreconditionCurrent::NameTaken => PreconditionView::NameTaken,
         PreconditionCurrent::InUse(count) => PreconditionView::InUse(count),
+        PreconditionCurrent::ApprovalResolved { outcome, by } => {
+            PreconditionView::ApprovalResolved {
+                state: ApprovalState::from_code(outcome.get()),
+                by: by.map(actor),
+            }
+        }
+        PreconditionCurrent::ItemState(state) => {
+            PreconditionView::ItemState(ItemState::from_code(state.state.get()))
+        }
         _ => PreconditionView::Other,
     }
 }

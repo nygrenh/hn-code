@@ -239,3 +239,98 @@ view_code!(
         Worktree = 12 => "worktree",
     }
 );
+view_code!(
+    /// How a tool call ended; the turn continues either way.
+    ToolStatus {
+        Ok = 1 => "ok",
+        Error = 2 => "error",
+        TimedOut = 3 => "timed_out",
+        Cancelled = 4 => "cancelled",
+        Interrupted = 5 => "interrupted",
+        NotPermitted = 6 => "not_permitted",
+        Denied = 7 => "denied",
+        ApprovalTimedOut = 8 => "approval_timed_out",
+        WorkspaceBusy = 9 => "workspace_busy",
+        ResourceBusy = 10 => "resource_busy",
+    }
+);
+view_code!(
+    /// The mode policy's decision for a tool call.
+    PolicyDecision {
+        AutoAllowed = 1 => "auto_allowed",
+        RuleAllowed = 2 => "rule_allowed",
+        NeedsApproval = 3 => "needs_approval",
+        NotPermitted = 4 => "not_permitted",
+    }
+);
+view_code!(
+    /// How a durable approval was resolved (event registry numbering).
+    ApprovalOutcome {
+        Approved = 1 => "approved",
+        Denied = 2 => "denied",
+        TimedOut = 3 => "timed_out",
+        CancelledByStop = 4 => "cancelled_by_stop",
+        Interrupted = 5 => "interrupted",
+    }
+);
+view_code!(
+    /// An approval's state as listings and the attention feed report it.
+    ApprovalState {
+        Pending = 1 => "pending",
+        Approved = 2 => "approved",
+        Denied = 3 => "denied",
+        TimedOut = 4 => "timed_out",
+        CancelledByStop = 5 => "cancelled_by_stop",
+        Interrupted = 6 => "interrupted",
+    }
+);
+view_code!(
+    /// A process output stream.
+    OutputStream { Stdout = 1 => "stdout", Stderr = 2 => "stderr" }
+);
+view_code!(
+    /// A file's change in a diff.
+    FileChange {
+        Added = 1 => "added",
+        Modified = 2 => "modified",
+        Deleted = 3 => "deleted",
+        Renamed = 4 => "renamed",
+    }
+);
+view_code!(
+    /// A user workspace-lane action.
+    WorkspaceAction { Execute = 1 => "execute", Commit = 2 => "commit", Apply = 3 => "apply" }
+);
+view_code!(
+    /// How a workspace action ended.
+    WorkspaceOutcome {
+        Succeeded = 1 => "succeeded",
+        Failed = 2 => "failed",
+        Stopped = 3 => "stopped",
+        Interrupted = 4 => "interrupted",
+    }
+);
+
+impl ApprovalState {
+    /// The resolution this state names; `None` while pending or unknown.
+    pub const fn outcome(self) -> Option<ApprovalOutcome> {
+        match self {
+            Self::Approved => Some(ApprovalOutcome::Approved),
+            Self::Denied => Some(ApprovalOutcome::Denied),
+            Self::TimedOut => Some(ApprovalOutcome::TimedOut),
+            Self::CancelledByStop => Some(ApprovalOutcome::CancelledByStop),
+            Self::Interrupted => Some(ApprovalOutcome::Interrupted),
+            Self::Pending | Self::Unknown(_) => None,
+        }
+    }
+}
+
+impl ToolEffect {
+    /// The effects in a stored bitset, in code order; unknown bits are kept.
+    pub(crate) fn from_bits(bits: u32) -> Vec<Self> {
+        (0_u16..32)
+            .filter(|bit| bits & (1_u32 << bit) != 0)
+            .map(|bit| Self::from_code(bit.saturating_add(1)))
+            .collect()
+    }
+}

@@ -27,6 +27,7 @@ pub use ports::{
     Entropy, OsEntropy,
 };
 
+mod attention;
 mod catalog;
 mod config;
 mod correlation;

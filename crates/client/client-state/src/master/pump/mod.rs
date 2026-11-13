@@ -6,14 +6,15 @@
 use crate::prelude::*;
 
 use protocol::{
-    Archived, Capability, ClientBody, FeedCursor, SubId, SubscribeSession, SubscribeSessionList,
+    Archived, AttentionCursor, Capability, ClientBody, FeedCursor, SubId, SubscribeAttention,
+    SubscribeSession, SubscribeSessionList,
 };
 
 use super::{Ctx, MasterState};
 use crate::correlation::Purpose;
 use crate::session::SessionModel;
 use crate::subscriptions::{Target, Wanted};
-use crate::view::{DeltaPreference, FollowMode, MasterPhase, SyncState};
+use crate::view::{DeltaPreference, FollowMode, IntentStatus, MasterPhase, SyncState};
 use crate::wire::intent_out::mutation_body;
 
 impl MasterState {
@@ -45,12 +46,19 @@ impl MasterState {
                 if self.corr.inflight() >= max_inflight {
                     return;
                 }
-                let Some(body) = self
+                let body = match self
                     .outbox
                     .get(intent)
                     .map(|entry| mutation_body(&entry.mutation, entry.key))
-                else {
-                    continue;
+                {
+                    Some(Ok(body)) => body,
+                    // Checked when queued, so a failure here is only defensive.
+                    Some(Err(failure)) => {
+                        self.outbox.remove(intent);
+                        ctx.intent(intent, IntentStatus::Failed(failure));
+                        continue;
+                    }
+                    None => continue,
                 };
                 let corr = self.send_request(
                     ctx,
@@ -72,6 +80,12 @@ impl MasterState {
                     from: self.catalog.cursor().map(|seq| FeedCursor { seq }),
                     project_id: None,
                     include_archived: Archived::Yes,
+                })
+            }
+            Target::Attention => {
+                self.attention.subscription_started();
+                ClientBody::SubscribeAttention(SubscribeAttention {
+                    from: self.attention.cursor().map(|seq| AttentionCursor { seq }),
                 })
             }
             Target::Session(session) => {

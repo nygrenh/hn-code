@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Instant;
 
-use client_state::view::{MasterSpec, Q};
+use client_state::view::{Intent, MasterSpec, Q};
 use client_state::{ClientState, ConnectionId, Input};
 use crypto::NoiseKeyPair;
 use id_base::{MasterId, SessionId};
@@ -16,7 +16,7 @@ use protocol::WireCodec;
 use runtime_base::{BlockingPool, CancellationToken, TaskOwner};
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::config::RuntimeConfig;
+use crate::config::{AttentionFeed, RuntimeConfig};
 use crate::connection::{ConnEvent, Outbound};
 use crate::credentials::KeyStoreCredentials;
 use crate::events::{LocalStoreOperation, RuntimeEvent};
@@ -143,8 +143,19 @@ impl Owner {
             auto_connect: entry.auto_connect(),
             ticket: None,
         };
-        self.slots.insert(entry.id(), Slot { entry, device });
+        let id = entry.id();
+        self.slots.insert(id, Slot { entry, device });
         self.apply(Input::AddMaster(spec));
+        self.follow_attention(id);
+    }
+
+    /// Follows the master's attention feed when configured; client-state
+    /// resubscribes it from its cursor after every reconnect.
+    fn follow_attention(&mut self, master: MasterId) {
+        if self.config.attention == AttentionFeed::Follow {
+            let id = self.intents.next();
+            self.apply(Input::Intent(id, Intent::SubscribeAttention(master)));
+        }
     }
 
     /// Runs until shutdown. Returns the drain outcome.
