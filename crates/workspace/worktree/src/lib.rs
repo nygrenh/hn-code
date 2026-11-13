@@ -64,6 +64,34 @@ impl BranchName {
         &self.0
     }
 }
+impl AsRef<str> for BranchName {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for BranchName {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl TryFrom<&str> for BranchName {
+    type Error = Error;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<BranchName> for String {
+    fn from(value: BranchName) -> Self {
+        value.0
+    }
+}
+
 impl fmt::Debug for BranchName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("BranchName").field(&self.0).finish()
@@ -272,7 +300,10 @@ mod tests {
         BranchName::new("-force").expect_err("option-like branch");
         BranchName::new("bad..branch").expect_err("revision syntax");
         BranchName::new("bad@{branch").expect_err("reflog syntax");
-        BranchName::new("tau/valid").expect("valid branch");
+        let branch = BranchName::try_from("tau/valid").expect("valid branch");
+        assert_eq!(branch.as_ref(), "tau/valid");
+        let branch_text: String = branch.into();
+        assert_eq!(branch_text, "tau/valid");
         OperationControl::new(Duration::ZERO).expect_err("zero timeout");
         Worktree::new(
             PathBuf::from("relative"),

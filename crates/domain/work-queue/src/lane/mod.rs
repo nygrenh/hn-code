@@ -53,6 +53,34 @@ impl LaneKey {
     }
 }
 
+impl AsRef<str> for LaneKey {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for LaneKey {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl TryFrom<&str> for LaneKey {
+    type Error = Error;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<LaneKey> for String {
+    fn from(value: LaneKey) -> Self {
+        value.0
+    }
+}
+
 impl fmt::Display for LaneKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
@@ -108,5 +136,18 @@ impl Lane {
             Self::Subagent(key) | Self::Background(key) => key.as_str(),
             Self::Control | Self::Turn | Self::Workspace => "",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lane_key_converts_to_and_from_string() {
+        let key = LaneKey::try_from("background").expect("valid lane key");
+        assert_eq!(key.as_ref(), "background");
+        let text: String = key.into();
+        assert_eq!(text, "background");
     }
 }

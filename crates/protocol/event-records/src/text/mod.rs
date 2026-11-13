@@ -167,6 +167,12 @@ impl<const MAX: usize> TryFrom<Vec<u8>> for BoundedBytes<MAX> {
     }
 }
 
+impl<const MAX: usize> From<BoundedBytes<MAX>> for Vec<u8> {
+    fn from(bytes: BoundedBytes<MAX>) -> Self {
+        bytes.0
+    }
+}
+
 impl<const MAX: usize> fmt::Debug for BoundedBytes<MAX> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "BoundedBytes({} bytes)", self.0.len())
@@ -206,4 +212,17 @@ pub(crate) fn check_len(actual: usize, max: usize) -> Result<(), Error> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_bytes_converts_back_to_vec() {
+        let bytes = BoundedBytes::<4>::try_from(vec![1, 2]).expect("bounded bytes");
+        assert_eq!(bytes.as_ref(), [1, 2]);
+        let owned: Vec<u8> = bytes.into();
+        assert_eq!(owned, [1, 2]);
+    }
 }

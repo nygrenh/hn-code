@@ -65,6 +65,34 @@ impl RelativeDirectory {
     }
 }
 
+impl AsRef<Path> for RelativeDirectory {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl TryFrom<PathBuf> for RelativeDirectory {
+    type Error = Error;
+
+    fn try_from(path: PathBuf) -> Result<Self, Self::Error> {
+        Self::new(path)
+    }
+}
+
+impl TryFrom<&Path> for RelativeDirectory {
+    type Error = Error;
+
+    fn try_from(path: &Path) -> Result<Self, Self::Error> {
+        Self::new(path.to_owned())
+    }
+}
+
+impl From<RelativeDirectory> for PathBuf {
+    fn from(directory: RelativeDirectory) -> Self {
+        directory.0
+    }
+}
+
 #[derive(Clone, Eq, PartialEq)]
 /// Bounded argv-based command request.
 pub struct CommandRequest {
@@ -240,6 +268,12 @@ impl CapturedOutput {
     }
 }
 
+impl AsRef<[u8]> for CapturedOutput {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 /// Bounded command output and execution timing.
 pub struct CommandResult {
@@ -319,6 +353,11 @@ impl CommandResult {
 /// Cloneable cooperative cancellation signal.
 pub struct Cancellation(Arc<AtomicBool>);
 impl Cancellation {
+    /// Creates a clear cancellation signal.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Requests cancellation. This operation is idempotent.
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
@@ -368,6 +407,11 @@ mod tests {
     #[test]
     fn validates_paths_and_redacts_arguments_and_environment() {
         RelativeDirectory::new("../escape").expect_err("traversal is invalid");
+        let directory = RelativeDirectory::try_from(PathBuf::from("src")).expect("directory");
+        assert_eq!(directory.as_ref(), Path::new("src"));
+        let directory_path: PathBuf = directory.into();
+        assert_eq!(directory_path, PathBuf::from("src"));
+
         let request = CommandRequest::new(
             "tool",
             vec![OsString::from("secret-argument")],
@@ -392,6 +436,8 @@ mod tests {
         .expect("ordered result");
         assert_eq!(result.stdout(), b"out");
         assert!(result.stdout_truncated());
+        let output = CapturedOutput::new(b"out".to_vec(), CaptureStatus::Complete);
+        assert_eq!(output.as_ref(), b"out");
         let (stdout, _) = result.into_output();
         assert_eq!(stdout.into_bytes(), b"out");
     }
@@ -402,5 +448,13 @@ mod tests {
         assert_send_sync::<Cancellation>();
         assert_send_sync::<CommandResult>();
         assert_send_sync::<CapturedOutput>();
+    }
+
+    #[test]
+    fn cancellation_new_starts_clear() {
+        let cancellation = Cancellation::new();
+        assert!(!cancellation.is_cancelled());
+        cancellation.cancel();
+        assert!(cancellation.is_cancelled());
     }
 }

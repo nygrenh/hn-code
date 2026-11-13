@@ -62,9 +62,7 @@ impl EffectSet {
 
     /// Returns the effects in the set, in bit order.
     pub fn iter(self) -> impl Iterator<Item = Effect> {
-        Effect::ALL
-            .into_iter()
-            .filter(move |effect| self.contains(*effect))
+        EffectSetIter { set: self, next: 0 }
     }
 
     /// Returns the bits, as stored in `ToolCallRequested.effects`.
@@ -82,6 +80,36 @@ impl From<Effect> for EffectSet {
 impl FromIterator<Effect> for EffectSet {
     fn from_iter<I: IntoIterator<Item = Effect>>(effects: I) -> Self {
         effects.into_iter().fold(Self::EMPTY, Self::with)
+    }
+}
+
+impl IntoIterator for EffectSet {
+    type Item = Effect;
+    type IntoIter = EffectSetIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        EffectSetIter { set: self, next: 0 }
+    }
+}
+
+/// The effects in an [`EffectSet`], in bit order.
+#[derive(Clone, Debug)]
+pub struct EffectSetIter {
+    set: EffectSet,
+    next: usize,
+}
+
+impl Iterator for EffectSetIter {
+    type Item = Effect;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(effect) = Effect::ALL.get(self.next).copied() {
+            self.next += 1;
+            if self.set.contains(effect) {
+                return Some(effect);
+            }
+        }
+        None
     }
 }
 
@@ -223,5 +251,19 @@ impl fmt::Debug for ToolDescriptor {
             .field("deadlines", &self.deadlines)
             .field("output", &self.output)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_set_into_iter_matches_iter() {
+        let effects = EffectSet::from_iter([Effect::ReadWorkspace, Effect::Network]);
+        assert_eq!(
+            effects.into_iter().collect::<Vec<_>>(),
+            [Effect::ReadWorkspace, Effect::Network,]
+        );
     }
 }

@@ -57,6 +57,18 @@ impl InviteLink {
     }
 }
 
+impl AsRef<str> for InviteLink {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<InviteLink> for String {
+    fn from(value: InviteLink) -> Self {
+        value.0
+    }
+}
+
 /// Builds the invite link of a first-run `create_invite`; `None` for a replay, which has
 /// no code.
 pub fn invite_link(created: &InviteCreated, endpoints: &[String]) -> Option<InviteLink> {
@@ -375,5 +387,18 @@ pub async fn request_invite(
                 line.strip_prefix("err ").unwrap_or("malformed answer")
             )
         )),
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+
+    #[test]
+    fn invite_link_borrows_and_converts_to_uri() {
+        let link = InviteLink(String::from("tau://pair?code=secret"));
+        assert_eq!(link.as_ref(), "tau://pair?code=secret");
+        let uri: String = link.into();
+        assert_eq!(uri, "tau://pair?code=secret");
     }
 }

@@ -67,8 +67,33 @@ impl FailureMessage {
     }
 }
 
+impl AsRef<str> for FailureMessage {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<FailureMessage> for String {
+    fn from(value: FailureMessage) -> Self {
+        value.0
+    }
+}
+
 impl fmt::Debug for FailureMessage {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "FailureMessage({} bytes)", self.0.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_message_borrows_and_converts_to_string() {
+        let message = FailureMessage::truncated("failed");
+        assert_eq!(message.as_ref(), "failed");
+        let text: String = message.into();
+        assert_eq!(text, "failed");
     }
 }

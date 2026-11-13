@@ -189,6 +189,24 @@ impl ResourceSet {
     }
 }
 
+impl<'a> IntoIterator for &'a ResourceSet {
+    type Item = &'a ResourceRequest;
+    type IntoIter = std::slice::Iter<'a, ResourceRequest>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl IntoIterator for ResourceSet {
+    type Item = ResourceRequest;
+    type IntoIter = std::vec::IntoIter<ResourceRequest>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 /// Returns what an item holds for its whole run (S3-1 §2.4 rule 2).
 ///
 /// Turns take the worktree and model slots per tool call and per round, so
@@ -216,5 +234,22 @@ pub fn admission_resources(payload: &ItemPayload, project: ProjectId) -> Resourc
         ItemPayload::Workspace(WorkspacePayload::Apply { .. }) => {
             ResourceSet::new([worktree, ResourceRequest::repo(project), session])
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_set_supports_borrowed_and_owned_iteration() {
+        let set = ResourceSet::new([
+            ResourceRequest::session_active(),
+            ResourceRequest::worktree_exclusive(),
+        ]);
+        let borrowed: Vec<_> = (&set).into_iter().collect();
+        assert_eq!(borrowed, set.iter().collect::<Vec<_>>());
+        let owned: Vec<_> = set.into_iter().collect();
+        assert_eq!(owned.len(), 2);
     }
 }

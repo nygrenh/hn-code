@@ -68,6 +68,44 @@ impl ExtList {
     }
 }
 
+impl AsRef<[Ext]> for ExtList {
+    fn as_ref(&self) -> &[Ext] {
+        &self.0
+    }
+}
+
+impl TryFrom<Vec<Ext>> for ExtList {
+    type Error = Error;
+
+    fn try_from(entries: Vec<Ext>) -> Result<Self, Self::Error> {
+        Self::new(entries)
+    }
+}
+
+impl From<ExtList> for Vec<Ext> {
+    fn from(entries: ExtList) -> Self {
+        entries.0
+    }
+}
+
+impl<'a> IntoIterator for &'a ExtList {
+    type Item = &'a Ext;
+    type IntoIter = std::slice::Iter<'a, Ext>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl IntoIterator for ExtList {
+    type Item = Ext;
+    type IntoIter = std::vec::IntoIter<Ext>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 impl Serialize for ExtList {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -113,4 +151,25 @@ fn tags_ascend(entries: &[Ext]) -> bool {
         [first, second] => first.tag < second.tag,
         _ => true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(tag: u16) -> Ext {
+        Ext {
+            tag,
+            value: BoundedBytes::new(vec![tag as u8]).expect("bounded value"),
+        }
+    }
+
+    #[test]
+    fn ext_list_supports_borrowed_and_owned_iteration() {
+        let list = ExtList::try_from(vec![entry(1), entry(2)]).expect("ascending tags");
+        assert_eq!(list.as_ref().len(), 2);
+        assert_eq!((&list).into_iter().count(), 2);
+        let entries: Vec<_> = list.into_iter().collect();
+        assert_eq!(entries.len(), 2);
+    }
 }

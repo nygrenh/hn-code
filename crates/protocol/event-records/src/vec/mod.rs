@@ -56,6 +56,12 @@ impl<T, const MAX: usize> BoundedVec<T, MAX> {
     }
 }
 
+impl<T, const MAX: usize> AsRef<[T]> for BoundedVec<T, MAX> {
+    fn as_ref(&self) -> &[T] {
+        &self.0
+    }
+}
+
 impl<T, const MAX: usize> Default for BoundedVec<T, MAX> {
     fn default() -> Self {
         Self::empty()
@@ -67,6 +73,12 @@ impl<T, const MAX: usize> TryFrom<Vec<T>> for BoundedVec<T, MAX> {
 
     fn try_from(items: Vec<T>) -> Result<Self, Error> {
         Self::new(items)
+    }
+}
+
+impl<T, const MAX: usize> From<BoundedVec<T, MAX>> for Vec<T> {
+    fn from(items: BoundedVec<T, MAX>) -> Self {
+        items.0
     }
 }
 
@@ -125,5 +137,19 @@ where
 {
     fn check(&self, mode: CheckMode) -> Result<(), Error> {
         self.0.iter().try_for_each(|item| item.check(mode))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_vec_supports_borrowed_and_owned_iteration() {
+        let items = BoundedVec::<_, 3>::try_from(vec![1, 2]).expect("bounded list");
+        assert_eq!(items.as_ref(), [1, 2]);
+        assert_eq!((&items).into_iter().copied().collect::<Vec<_>>(), [1, 2]);
+        let owned: Vec<_> = items.into();
+        assert_eq!(owned, [1, 2]);
     }
 }
