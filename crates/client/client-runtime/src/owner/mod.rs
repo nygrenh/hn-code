@@ -58,6 +58,13 @@ struct Live {
     codec: Option<(WireCodec, usize)>,
 }
 
+/// A connection task's terminal failure, delivered outside the bounded input queue.
+#[derive(Debug)]
+pub(crate) struct ConnectionFailure {
+    pub(crate) master: MasterId,
+    pub(crate) conn: ConnectionId,
+}
+
 /// Channels and stores the owner works with.
 pub(crate) struct OwnerParts {
     pub(crate) config: RuntimeConfig,
@@ -81,6 +88,8 @@ pub(crate) struct Owner {
     tasks: TaskOwner,
     input_sender: mpsc::Sender<Internal>,
     inputs: mpsc::Receiver<Internal>,
+    failure_sender: mpsc::UnboundedSender<ConnectionFailure>,
+    failures: mpsc::UnboundedReceiver<ConnectionFailure>,
     commands: mpsc::Receiver<Command>,
     events: broadcast::Sender<RuntimeEvent>,
     snapshots: watch::Sender<Arc<ClientSnapshot>>,
@@ -94,6 +103,7 @@ pub(crate) struct Owner {
 impl Owner {
     pub(crate) fn new(parts: OwnerParts, parent: &CancellationToken) -> Self {
         let (input_sender, inputs) = mpsc::channel(parts.config.input_capacity);
+        let (failure_sender, failures) = mpsc::unbounded_channel();
         // One connection plus one store job per master, with room for stragglers.
         let capacity = parts
             .config
@@ -111,6 +121,8 @@ impl Owner {
             wake: None,
             input_sender,
             inputs,
+            failure_sender,
+            failures,
             commands: parts.commands,
             events: parts.events,
             snapshots: parts.snapshots,
@@ -165,6 +177,11 @@ impl Owner {
                     None => return self.finish(Instant::now()).await,
                 },
                 Some(input) = self.inputs.recv() => self.on_internal(input),
+                Some(failure) = self.failures.recv() => self.on_connection(
+                    failure.master,
+                    failure.conn,
+                    ConnEvent::Transport(client_state::TransportEvent::Failed),
+                ),
                 () = sleep_until(wake) => {
                     self.wake = None;
                     self.apply(Input::Tick);

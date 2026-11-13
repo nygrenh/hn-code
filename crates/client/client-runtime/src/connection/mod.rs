@@ -13,7 +13,7 @@ use secure_channel::{ClientHandshake, RecvHalf, SendHalf};
 use tokio::sync::mpsc;
 use transport_client::{ClientReader, ClientTransport, ClientWriter, RawMessage};
 
-use crate::owner::Internal;
+use crate::owner::{ConnectionFailure, Internal};
 
 /// How long one idle receive waits before checking again; liveness is client-state's.
 const IDLE_RECEIVE: Duration = Duration::from_secs(3600);
@@ -64,6 +64,7 @@ struct Reporter {
     master: MasterId,
     conn: ConnectionId,
     inputs: mpsc::Sender<Internal>,
+    failures: mpsc::UnboundedSender<ConnectionFailure>,
 }
 
 impl Reporter {
@@ -79,12 +80,14 @@ impl Reporter {
             .is_ok()
     }
 
-    /// Reports a failure while unwinding or being aborted, when the owner has room.
+    /// Reports a failure while unwinding or being aborted.
+    ///
+    /// This uses a separate unbounded terminal-failure channel because the normal
+    /// input queue may be full while the owner is draining earlier events.
     fn try_report_failure(&self) {
-        let _ignored = self.inputs.try_send(Internal::Conn {
+        let _ignored = self.failures.send(ConnectionFailure {
             master: self.master,
             conn: self.conn,
-            event: ConnEvent::Transport(TransportEvent::Failed),
         });
     }
 }
@@ -124,12 +127,14 @@ pub(crate) async fn run(
     plan: ConnectionPlan,
     frames: mpsc::Receiver<Outbound>,
     inputs: mpsc::Sender<Internal>,
+    failures: mpsc::UnboundedSender<ConnectionFailure>,
     token: CancellationToken,
 ) -> Result<(), Error> {
     let reporter = Reporter {
         master: plan.master,
         conn: plan.conn,
         inputs,
+        failures,
     };
     let mut failure_guard = FailureGuard::new(&reporter);
     let end = tokio::select! {
@@ -140,11 +145,20 @@ pub(crate) async fn run(
         End::Closed => TransportEvent::Closed,
         End::Failed => TransportEvent::Failed,
     };
-    // The owner may be gone during shutdown; then nobody needs the event. Disarm
-    // before waiting so aborting this final report cannot produce a duplicate.
-    failure_guard.disarm();
-    reporter.report(ConnEvent::Transport(event)).await;
+    report_end(&reporter, &mut failure_guard, event).await;
     Ok(())
+}
+
+async fn report_end(
+    reporter: &Reporter,
+    failure_guard: &mut FailureGuard<'_>,
+    event: TransportEvent,
+) {
+    // Only disarm after delivery. If cancellation aborts this await because the
+    // bounded queue is full, the guard's terminal event still reaches the owner.
+    if reporter.report(ConnEvent::Transport(event)).await {
+        failure_guard.disarm();
+    }
 }
 
 async fn drive(plan: ConnectionPlan, frames: mpsc::Receiver<Outbound>, reporter: &Reporter) -> End {
@@ -290,4 +304,81 @@ async fn write(
         }
     }
     Written::Drained
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use client_state::view::MasterSpec;
+    use client_state::{ClientConfig, ClientState, Effect, Input, OsEntropy};
+
+    fn identity() -> (MasterId, ConnectionId) {
+        let master = MasterId::from_static_pub(&[7; 32]);
+        let mut state = ClientState::new(ClientConfig::default(), Box::new(OsEntropy));
+        let effects = state.handle(
+            Instant::now(),
+            Input::AddMaster(MasterSpec {
+                id: master,
+                label: String::from("test"),
+                endpoints: vec![String::from("ws://127.0.0.1:1")],
+                auto_connect: true,
+                ticket: None,
+            }),
+        );
+        let conn = effects
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Connect { conn, .. } => Some(conn),
+                _ => None,
+            })
+            .expect("auto-connect opens a connection");
+        (master, conn)
+    }
+
+    #[tokio::test]
+    async fn terminal_report_guard_bypasses_full_input_queue_when_dropped() {
+        let (master, conn) = identity();
+        let (inputs, mut received) = mpsc::channel(1);
+        let (failures, mut terminal_failures) = mpsc::unbounded_channel();
+        inputs
+            .send(Internal::Conn {
+                master,
+                conn,
+                event: ConnEvent::Transport(TransportEvent::Connected),
+            })
+            .await
+            .expect("the normal queue accepts its first event");
+        let reporter = Reporter {
+            master,
+            conn,
+            inputs,
+            failures,
+        };
+        let mut guard = FailureGuard::new(&reporter);
+        {
+            let report = report_end(&reporter, &mut guard, TransportEvent::Closed);
+            tokio::pin!(report);
+            let pending = std::future::poll_fn(|context| match report.as_mut().poll(context) {
+                std::task::Poll::Pending => std::task::Poll::Ready(true),
+                std::task::Poll::Ready(()) => std::task::Poll::Ready(false),
+            })
+            .await;
+            assert!(
+                pending,
+                "the full normal queue keeps the terminal report pending"
+            );
+        }
+        // Aborting the terminal report at this point drops the guard, which must
+        // not use try_send on the already-full normal queue.
+        drop(guard);
+
+        let failure = terminal_failures
+            .recv()
+            .await
+            .expect("aborting cannot drop the terminal failure");
+        assert_eq!(failure.master, master);
+        assert_eq!(failure.conn, conn);
+        assert!(received.try_recv().is_ok(), "the normal queue stayed full");
+    }
 }

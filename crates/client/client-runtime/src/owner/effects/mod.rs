@@ -89,8 +89,9 @@ impl Owner {
         };
         let (frames, receiver) = mpsc::channel(self.config.connection_queue);
         let inputs = self.input_sender.clone();
+        let failures = self.failure_sender.clone();
         let spawned = self.tasks.spawn("connection", move |token| {
-            connection::run(plan, receiver, inputs, token)
+            connection::run(plan, receiver, inputs, failures, token)
         });
         match spawned {
             Ok(()) => {
