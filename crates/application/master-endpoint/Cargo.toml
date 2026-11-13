@@ -10,10 +10,59 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-master-runtime = { workspace = true }
-protocol = { workspace = true }
+base = { workspace = true }
+# ReadBlob serves session blobs through the blob store port.
+blobs = { workspace = true }
+catalog = { workspace = true }
 codec-json = { workspace = true }
 codec-postcard = { workspace = true }
-secure-channel = { workspace = true }
-transport-base = { workspace = true }
+crypto = { workspace = true }
 error-base = { workspace = true }
+# Tracks open blocks from durable records for endpoint-side snapshots.
+event-records = { workspace = true }
+id-base = { workspace = true }
+integrity-base = { workspace = true }
+key-store = { workspace = true }
+master-runtime = { workspace = true }
+observe-base = { workspace = true }
+protocol = { workspace = true }
+runtime-base = { workspace = true }
+secure-channel = { workspace = true }
+session = { workspace = true }
+session-runtime = { workspace = true }
+time-base = { workspace = true }
+# Connection tasks, queues, deadlines and the local admin Unix socket.
+tokio = { workspace = true, features = [
+  "fs",
+  "io-util",
+  "macros",
+  "net",
+  "rt",
+  "sync",
+  "time",
+] }
+transport-base = { workspace = true }
+# The WebSocket listener adapter behind the raw transport trait.
+transport-server = { workspace = true }
+work-queue = { workspace = true }
+
+[dev-dependencies]
+agent = { workspace = true }
+blobs-fs = { workspace = true }
+client-runtime = { workspace = true }
+client-state = { workspace = true }
+futures-util = { workspace = true }
+master-sqlite = { workspace = true }
+protocol = { workspace = true, features = ["test-support"] }
+session-sqlite = { workspace = true }
+tempfile = { version = "3.27.0", default-features = false }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
+transport-client = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }

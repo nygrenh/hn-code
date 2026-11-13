@@ -1,0 +1,105 @@
+//! The local admin socket (decision E-P3-1): mode 0600, `CreateInvite` only, and an invite
+//! link a device can pair with.
+
+use std::{
+    os::unix::fs::PermissionsExt,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use id_base::InviteId;
+use protocol::{ServerBody, WireCodec};
+use tau_master_endpoint::{AdminSocket, ErrorKind, request_invite};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+use crate::{
+    client::{Client, pair_body},
+    fixture::{Master, bounded},
+};
+
+fn param<'a>(uri: &'a str, name: &str) -> Option<&'a str> {
+    uri.strip_prefix("tau://pair?")?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+}
+
+fn unhex<const N: usize>(text: &str) -> [u8; N] {
+    let mut bytes = [0_u8; N];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(index * 2..index * 2 + 2).unwrap(), 16).unwrap();
+    }
+    bytes
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_admin_socket_is_private_and_its_invite_link_pairs_a_device() {
+    bounded(async {
+        let master = Master::start().await;
+        let admin = AdminSocket::start(
+            &master.data,
+            Arc::clone(&master.runtime),
+            vec![master.url.clone()],
+        )
+        .unwrap();
+        let mode = std::fs::metadata(admin.path())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let link = request_invite(admin.path(), "my phone", Duration::from_secs(600), deadline)
+            .await
+            .unwrap();
+        assert!(
+            !format!("{link:?}").contains("tau://"),
+            "Debug redacts the link"
+        );
+        let uri = link.as_uri();
+        let hex_key: String = master
+            .key()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(param(uri, "key"), Some(hex_key.as_str()));
+        let master_hex: String = master
+            .runtime
+            .master_id()
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(param(uri, "master"), Some(master_hex.as_str()));
+        assert_eq!(param(uri, "label"), Some("my%20phone"));
+        assert!(param(uri, "endpoint").is_some_and(|endpoint| endpoint.starts_with("ws%3A%2F%2F")));
+        let invite: InviteId = param(uri, "invite").unwrap().parse().unwrap();
+        let code = unhex::<16>(param(uri, "code").unwrap());
+        let mut client = Client::unpaired(&master, WireCodec::Postcard).await;
+        assert!(matches!(
+            client.request(pair_body(invite, code)).await,
+            ServerBody::Paired(_)
+        ));
+
+        let refused = request_invite(admin.path(), "x", Duration::from_secs(5), deadline)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::Invalid { field: "ttl" });
+        let mut raw = tokio::net::UnixStream::connect(admin.path()).await.unwrap();
+        raw.write_all(b"list-devices\n").await.unwrap();
+        let mut answer = String::new();
+        BufReader::new(raw).read_line(&mut answer).await.unwrap();
+        assert!(
+            answer.starts_with("err "),
+            "only create-invite is served: {answer}"
+        );
+
+        let path = admin.path().to_path_buf();
+        admin.shutdown().await.unwrap();
+        assert!(!path.exists(), "the socket file is removed");
+        let offline = request_invite(&path, "x", Duration::from_secs(60), deadline)
+            .await
+            .unwrap_err();
+        assert_eq!(offline.kind(), ErrorKind::Io);
+        master.stop().await;
+    })
+    .await;
+}

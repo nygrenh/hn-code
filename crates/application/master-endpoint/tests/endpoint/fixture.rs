@@ -1,0 +1,386 @@
+//! A real master runtime with SQLite and file adapters, a scripted provider, and the
+//! endpoint over a loopback WebSocket listener whose writes a test can hold back.
+
+use std::{
+    collections::VecDeque,
+    future::Future,
+    net::{IpAddr, Ipv4Addr},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use agent::{
+    BlockIndex, BlockKind, ChatRequest, FinishReason, ModelEvent, ModelProvider, ProviderCaps,
+    ReasoningReplay, StaticToolRegistry, TokenUsage,
+    re_exports::{BoxStream, CancellationToken},
+};
+use blobs_fs::{FileBlobStore, FsLimits};
+use catalog::{KeyStoreBackend, MasterDisplayName, ModelProfile};
+use key_store::{FileKeyStore, ProviderSecret};
+use master_runtime::{
+    DataDir, MasterPorts, MasterRuntime, ModelProviderFactory, RuntimeConfig, RuntimeConfigParts,
+    StoreBlobsFactory,
+};
+use master_sqlite::{SqliteMasterStore, re_exports::OpenMode};
+use runtime_base::{BlockingPool, BlockingPoolLimits};
+use session_runtime::{ActorConfig, ActorConfigParts};
+use session_sqlite::SqliteSessionStore;
+use tau_master_endpoint::{
+    Accepted, BlobReader, Endpoint, EndpointConfig, EndpointConfigParts, RawListener, RawReader,
+    RawWriter, RecvOutcome, StoreBlobReader, WsListener,
+    re_exports::{BoxFuture, RawMessage, ServerTransport},
+};
+use tempfile::TempDir;
+use tokio::sync::{Semaphore, watch};
+
+/// Every wait in these tests is bounded by this.
+pub(crate) const WAIT: Duration = Duration::from_secs(20);
+/// The provider kind the fake factory builds.
+pub(crate) const FAKE_KIND: &str = "fake";
+
+/// Runs a test body with a hard deadline, so a hang fails instead of blocking.
+pub(crate) async fn bounded<F: Future<Output = ()>>(body: F) {
+    tokio::time::timeout(Duration::from_secs(90), body)
+        .await
+        .expect("the test finished in time");
+}
+
+pub(crate) fn deadline() -> Instant {
+    Instant::now() + WAIT
+}
+
+/// One scripted provider step.
+#[derive(Clone, Debug)]
+pub(crate) enum Step {
+    Event(ModelEvent),
+    /// Waits for one permit; the test releases it.
+    Gate(Arc<Semaphore>),
+    /// Never continues; a Stop cancels it.
+    Hang,
+}
+
+pub(crate) fn start_block() -> Step {
+    Step::Event(ModelEvent::BlockStart {
+        index: BlockIndex::new(0),
+        kind: BlockKind::Text,
+    })
+}
+
+pub(crate) fn text(body: &str) -> Step {
+    Step::Event(ModelEvent::TextDelta {
+        index: BlockIndex::new(0),
+        text: body.to_owned(),
+    })
+}
+
+pub(crate) fn finish() -> Vec<Step> {
+    vec![
+        Step::Event(ModelEvent::Usage(TokenUsage {
+            input: 10,
+            output: 5,
+            ..TokenUsage::default()
+        })),
+        Step::Event(ModelEvent::Finish {
+            reason: FinishReason::EndTurn,
+        }),
+    ]
+}
+
+pub(crate) fn text_round(body: &str) -> Vec<Step> {
+    let mut steps = vec![start_block(), text(body)];
+    steps.extend(finish());
+    steps
+}
+
+/// Plays one script per call; the last script repeats.
+#[derive(Debug, Default)]
+pub(crate) struct FakeProvider {
+    scripts: Mutex<VecDeque<Vec<Step>>>,
+    last: Mutex<Vec<Step>>,
+}
+
+impl FakeProvider {
+    pub(crate) fn push(&self, script: Vec<Step>) {
+        self.scripts.lock().unwrap().push_back(script);
+    }
+}
+
+impl ModelProvider for FakeProvider {
+    fn stream<'a>(
+        &'a self,
+        _request: ChatRequest,
+        _cancel: CancellationToken,
+    ) -> BoxStream<'a, Result<ModelEvent, agent::Error>> {
+        let steps = match self.scripts.lock().unwrap().pop_front() {
+            Some(steps) => {
+                self.last.lock().unwrap().clone_from(&steps);
+                steps
+            }
+            None => self.last.lock().unwrap().clone(),
+        };
+        Box::pin(futures_util::stream::unfold(
+            steps.into_iter(),
+            |mut steps| async move {
+                loop {
+                    match steps.next()? {
+                        Step::Event(event) => return Some((Ok(event), steps)),
+                        Step::Gate(gate) => gate.acquire().await.expect("gate open").forget(),
+                        Step::Hang => std::future::pending::<()>().await,
+                    }
+                }
+            },
+        ))
+    }
+
+    fn capabilities(&self) -> ProviderCaps {
+        ProviderCaps {
+            tool_calls: true,
+            thinking: true,
+            reasoning_replay: ReasoningReplay::NotRequired,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct FakeFactory {
+    pub(crate) provider: Arc<FakeProvider>,
+}
+
+impl ModelProviderFactory for FakeFactory {
+    fn build(
+        &self,
+        profile: &ModelProfile,
+        _secret: Option<&ProviderSecret>,
+    ) -> Result<Option<Arc<dyn ModelProvider>>, master_runtime::Error> {
+        if profile.parts().provider_kind.as_str() != FAKE_KIND {
+            return Ok(None);
+        }
+        Ok(Some(Arc::clone(&self.provider) as Arc<dyn ModelProvider>))
+    }
+}
+
+/// Holds back every connection's writes while closed.
+#[derive(Clone, Debug)]
+pub(crate) struct WriteGate(watch::Sender<bool>);
+
+impl WriteGate {
+    fn new() -> Self {
+        Self(watch::Sender::new(true))
+    }
+
+    pub(crate) fn close(&self) {
+        self.0.send_replace(false);
+    }
+
+    pub(crate) fn open(&self) {
+        self.0.send_replace(true);
+    }
+}
+
+struct TestListener {
+    inner: WsListener,
+    gate: WriteGate,
+}
+
+struct GatedWriter {
+    inner: Box<dyn RawWriter>,
+    gate: watch::Receiver<bool>,
+}
+
+impl RawWriter for GatedWriter {
+    fn send_until(
+        &mut self,
+        message: RawMessage,
+        deadline: Instant,
+    ) -> BoxFuture<'_, Result<(), tau_master_endpoint::Error>> {
+        Box::pin(async move {
+            // A closed gate stalls this write; the deadline still applies after it opens.
+            if self.gate.wait_for(|open| *open).await.is_err() {
+                return Err(tau_master_endpoint::Error::new(
+                    tau_master_endpoint::ErrorKind::Transport,
+                    "gate dropped",
+                ));
+            }
+            self.inner
+                .send_until(
+                    message,
+                    deadline.max(Instant::now() + Duration::from_secs(5)),
+                )
+                .await
+        })
+    }
+
+    fn close_until(
+        &mut self,
+        deadline: Instant,
+    ) -> BoxFuture<'_, Result<(), tau_master_endpoint::Error>> {
+        self.inner.close_until(deadline)
+    }
+}
+
+struct Reader(Box<dyn RawReader>);
+
+impl RawReader for Reader {
+    fn recv_until(&mut self, deadline: Instant) -> BoxFuture<'_, RecvOutcome> {
+        self.0.recv_until(deadline)
+    }
+}
+
+impl RawListener for TestListener {
+    fn accept(&self) -> BoxFuture<'_, Result<Accepted, tau_master_endpoint::Error>> {
+        Box::pin(async move {
+            let (reader, writer, _) = self.inner.accept().await?.into_parts();
+            Ok(Accepted::new(
+                Box::new(Reader(reader)),
+                Box::new(GatedWriter {
+                    inner: writer,
+                    gate: self.gate.0.subscribe(),
+                }),
+                Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            ))
+        })
+    }
+}
+
+/// A master with an endpoint on loopback.
+pub(crate) struct Master {
+    pub(crate) runtime: Arc<MasterRuntime>,
+    pub(crate) store: Arc<SqliteMasterStore>,
+    pub(crate) endpoint: Option<Endpoint>,
+    pub(crate) url: String,
+    pub(crate) factory: Arc<FakeFactory>,
+    pub(crate) gate: WriteGate,
+    pub(crate) data: PathBuf,
+    pub(crate) repo: PathBuf,
+    pub(crate) pool: BlockingPool,
+    _root: TempDir,
+}
+
+/// Fast test bounds; tests adjust them before start.
+pub(crate) fn endpoint_parts() -> EndpointConfigParts {
+    let mut parts = EndpointConfigParts::new("test master", Vec::new());
+    parts.provider_kinds = vec![FAKE_KIND.to_owned()];
+    parts.drain_deadline = Duration::from_millis(500);
+    parts
+}
+
+fn runtime_config() -> RuntimeConfig {
+    let actor = ActorConfig::try_new(ActorConfigParts {
+        stop_drain_deadline: Duration::from_millis(300),
+        store_op_deadline: Duration::from_secs(5),
+        ..ActorConfigParts::default()
+    })
+    .expect("actor config");
+    let mut parts = RuntimeConfigParts::new(
+        MasterDisplayName::try_from("test master").expect("name"),
+        KeyStoreBackend::File,
+    );
+    parts.actor = actor;
+    parts.actor_shutdown_deadline = Duration::from_secs(5);
+    parts.store_op_deadline = Duration::from_secs(5);
+    RuntimeConfig::try_new(parts).expect("runtime config")
+}
+
+impl Master {
+    pub(crate) async fn start() -> Self {
+        Self::start_with(|_| {}).await
+    }
+
+    pub(crate) async fn start_with(change: impl FnOnce(&mut EndpointConfigParts)) -> Self {
+        let root = TempDir::new().expect("temp dir");
+        let data = root.path().join("data");
+        let repo = root.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).expect("repo");
+        std::fs::write(repo.join(".git").join("HEAD"), "ref: refs/heads/trunk\n").expect("head");
+        let pool = BlockingPool::new(BlockingPoolLimits::DEFAULT);
+        let dir = DataDir::open(&data).expect("data dir");
+        let keys = FileKeyStore::open(dir.keys_dir()).expect("key store");
+        let store = Arc::new(
+            tokio::time::timeout(
+                WAIT,
+                SqliteMasterStore::open(&dir.master_db_path(), OpenMode::Create),
+            )
+            .await
+            .expect("open in time")
+            .expect("master store"),
+        );
+        let factory = Arc::new(FakeFactory::default());
+        let blob_pool = pool.clone();
+        let ports = MasterPorts {
+            master_store: Arc::clone(&store) as Arc<dyn catalog::MasterStore>,
+            session_store: Arc::new(SqliteSessionStore::new()),
+            blobs: Arc::new(StoreBlobsFactory::new(
+                move |dir: &Path| {
+                    FileBlobStore::new(dir.to_path_buf(), blob_pool.clone(), FsLimits::DEFAULT)
+                },
+                pool.clone(),
+                64 * 1024 * 1024,
+            )),
+            keys: Arc::new(keys),
+            providers: Arc::clone(&factory) as Arc<dyn ModelProviderFactory>,
+            tools: Arc::new(StaticToolRegistry::empty()),
+            pool: pool.clone(),
+        };
+        let runtime = Arc::new(
+            tokio::time::timeout(WAIT, MasterRuntime::start(dir, ports, runtime_config()))
+                .await
+                .expect("start in time")
+                .expect("start runtime"),
+        );
+        let transport = ServerTransport::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("ws://{}", transport.local_addr().expect("address"));
+        let mut parts = endpoint_parts();
+        parts.endpoints = vec![url.clone()];
+        change(&mut parts);
+        let gate = WriteGate::new();
+        let listener = TestListener {
+            inner: WsListener::new(transport),
+            gate: gate.clone(),
+        };
+        let reader_pool = pool.clone();
+        let blobs: Arc<dyn BlobReader> =
+            Arc::new(StoreBlobReader::new(&data, move |dir: &Path| {
+                FileBlobStore::new(dir.to_path_buf(), reader_pool.clone(), FsLimits::DEFAULT)
+            }));
+        let endpoint = Endpoint::start(
+            Arc::clone(&runtime),
+            Box::new(listener),
+            blobs,
+            EndpointConfig::try_new(parts).expect("endpoint config"),
+        )
+        .expect("endpoint");
+        Self {
+            runtime,
+            store,
+            endpoint: Some(endpoint),
+            url,
+            factory,
+            gate,
+            data,
+            repo,
+            pool,
+            _root: root,
+        }
+    }
+
+    pub(crate) fn key(&self) -> [u8; 32] {
+        *self.runtime.identity().public_key().as_bytes()
+    }
+
+    /// Stops the endpoint, then the runtime; every task is joined.
+    pub(crate) async fn stop(mut self) {
+        if let Some(endpoint) = self.endpoint.take() {
+            endpoint
+                .shutdown(deadline())
+                .await
+                .expect("endpoint stopped");
+        }
+        let runtime = Arc::try_unwrap(self.runtime).expect("the endpoint released the runtime");
+        tokio::time::timeout(WAIT, runtime.shutdown())
+            .await
+            .expect("shutdown in time")
+            .expect("clean shutdown");
+        drop(self.pool);
+    }
+}

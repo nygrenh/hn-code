@@ -1,15 +1,53 @@
-//! Per-connection protocol server and wire-to-domain conversion (server side).
+//! The master's per-connection protocol server (S3-2, S3-1 §5.1-§5.3, §7).
+//!
+//! [`Endpoint::start`] accepts connections from a [`RawListener`], runs the Noise XX
+//! responder with the master-bound prologue, negotiates `Hello`/`Welcome`, admits unpaired
+//! peers under their own cap, deadline and throttle, and then serves multiplexed requests and
+//! subscriptions against a [`MasterRuntime`](master_runtime::MasterRuntime). This crate is
+//! the only server-side place where protocol DTOs meet domain types (`wire`), and
+//! [`wire_error`] is the one function that maps runtime errors to wire error codes.
+//!
+//! [`AdminSocket`] serves the local `admin.sock` (decision E-P3-1): it accepts only
+//! `CreateInvite` and answers with a `tau://pair?…` link; [`request_invite`] is its client.
+//!
+//! Error kinds: `Invalid` (a rejected value), `Transport`, `Handshake`, `Protocol`,
+//! `Admin` (the admin socket refused), `Io`, `Timeout`, `ShuttingDown` and `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
     Error,
     ErrorKind,
     master_endpoint_err {
-        Invalid { field: &'static str }
+        Invalid { field: &'static str },
+        Transport,
+        Handshake,
+        Protocol,
+        Admin,
+        Io,
+        Timeout,
+        ShuttingDown,
+        Internal
     }
 );
 
+pub use admin::{
+    ADMIN_SOCKET_NAME, AdminSocket, InviteLink, admin_socket_path, invite_link, request_invite,
+};
+pub use blobs::{BlobReader, StoreBlobReader};
+pub use config::{EndpointConfig, EndpointConfigParts};
+pub use endpoint::Endpoint;
+pub use transport::{Accepted, RawListener, RawReader, RawWriter, RecvOutcome, WsListener};
+pub use wire::errors::wire_error;
+
+mod admin;
+mod admission;
+mod blobs;
+mod config;
+mod conn;
+mod endpoint;
 mod error;
+mod transport;
+mod wire;
 
 pub mod prelude;
 pub mod re_exports;

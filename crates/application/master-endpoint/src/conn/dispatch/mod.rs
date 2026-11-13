@@ -1,0 +1,498 @@
+//! Request workers: one per in-flight request, bounded by the request deadline.
+use crate::prelude::*;
+
+use std::{sync::Arc, time::Instant};
+
+use catalog::{ArchivedFilter, DeviceStaticPub, PageLimit, SessionFilter, SessionPageCursor};
+use master_runtime::{MasterRuntime, PairOutcome};
+use protocol::{
+    Archived, BlobChunk, BusyScope, ClientBody, Corr, DeviceList, End, ErrorDetail, InviteUri,
+    Kind, MasterCaps, MasterInfo, Mode, PageToken, Paired, PairingCode, PreconditionCurrent,
+    ProfileList, ProfileRemoved, ProfileUpdated, ProjectList, ProjectUpdated, ProviderKindW,
+    ServerBody, SessionPage, SessionSummary, SessionUpdated, StaticPub, StopTargetW, TimeoutOp,
+    UnauthorizedReason, UnavailableWhat, WireBytes, WireCodec, WireError,
+};
+use time_base::Timestamp;
+
+use crate::{
+    conn::{Conn, reader::Order},
+    wire::{
+        errors::{internal, local, wire_error},
+        inbound::{self, invalid},
+        outbound,
+    },
+};
+
+/// Most projects one `ProjectList` carries.
+const MAX_PROJECTS: u16 = 256;
+/// Most profiles one `ProfileList` carries.
+const MAX_PROFILES: u16 = 128;
+/// Most devices one `DeviceList` carries.
+const MAX_DEVICES: u16 = 256;
+/// Bytes of a session page token: last activity (8) and session id (16).
+const PAGE_TOKEN_LEN: usize = 24;
+
+/// Runs one request and answers it, after the previous mutation of the same session.
+pub(crate) async fn run(conn: Arc<Conn>, corr: Corr, body: ClientBody, order: Option<Order>) {
+    let done = match order {
+        Some(Order { previous, done }) => {
+            if let Some(mut previous) = previous {
+                // A dropped sender also means the previous request finished.
+                match previous.wait_for(|finished| *finished).await {
+                    Ok(_) | Err(_) => {}
+                }
+            }
+            Some(done)
+        }
+        None => None,
+    };
+    let deadline = conn.shared.config.parts().request_deadline;
+    let result = match tokio::time::timeout(deadline, handle(&conn, body)).await {
+        Ok(result) => result,
+        Err(_elapsed) => Err(local(
+            &ErrorDetail::Timeout {
+                op: TimeoutOp::REQUEST,
+            },
+            "request timed out",
+            None,
+        )),
+    };
+    conn.complete(corr, result);
+    if let Some(done) = done {
+        done.send_replace(true);
+    }
+}
+
+fn unavailable_feature() -> WireError {
+    local(
+        &ErrorDetail::Unavailable {
+            what: UnavailableWhat::FEATURE,
+        },
+        "not supported yet",
+        None,
+    )
+}
+
+fn pairing_rejected() -> WireError {
+    local(
+        &ErrorDetail::Unauthorized {
+            reason: UnauthorizedReason::PAIRING_REJECTED,
+        },
+        "pairing rejected",
+        None,
+    )
+}
+
+#[expect(clippy::too_many_lines, reason = "one arm per request kind")]
+async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> {
+    let runtime: &MasterRuntime = &conn.shared.runtime;
+    let kind = body.kind();
+    let failed = |error: master_runtime::Error| wire_error(&error, kind, None);
+    match body {
+        ClientBody::Pair(pair) => self::pair(conn, &pair).await,
+        ClientBody::GetMasterInfo(_) => Ok(ServerBody::MasterInfo(master_info(conn))),
+        ClientBody::CreateInvite(body) => {
+            let command = inbound::create_invite(&body)?;
+            let created = runtime
+                .create_invite(command, conn.catalog_actor(), Some(body.idempotency_key))
+                .await
+                .map_err(failed)?
+                .value;
+            let Some(code) = created.code.as_ref() else {
+                return Err(precondition(&PreconditionCurrent::InviteConsumed));
+            };
+            let endpoints = conn.shared.config.parts().endpoints.clone();
+            let Some(link) = crate::admin::invite_link(&created, &endpoints) else {
+                return Err(precondition(&PreconditionCurrent::InviteConsumed));
+            };
+            Ok(ServerBody::InviteCreated(protocol::InviteCreated {
+                invite_id: created.invite.parts().invite_id,
+                code: PairingCode::from_bytes(*code.as_bytes()),
+                master_id: created.master_id,
+                master_static_pub: StaticPub::from_bytes(created.master_static_pub),
+                endpoints,
+                expires_at_ms: outbound::millis(created.invite.parts().expires_at),
+                uri: InviteUri(link.as_uri().to_owned()),
+            }))
+        }
+        ClientBody::ListDevices(_) => {
+            let devices = runtime
+                .list_devices(limit(MAX_DEVICES)?)
+                .await
+                .map_err(failed)?;
+            let this = conn.device();
+            Ok(ServerBody::DeviceList(DeviceList {
+                devices: devices
+                    .iter()
+                    .map(|device| outbound::device_info(device, this))
+                    .collect(),
+            }))
+        }
+        ClientBody::ListProjects(body) => {
+            let projects = runtime
+                .list_projects(archived(body.include_archived), limit(MAX_PROJECTS)?)
+                .await
+                .map_err(failed)?;
+            let mut list = ProjectList {
+                projects: projects.iter().map(outbound::project_info).collect(),
+            };
+            while !fits(conn, ServerBody::ProjectList(list.clone())) && !list.projects.is_empty() {
+                list.projects.truncate(list.projects.len() / 2);
+            }
+            Ok(ServerBody::ProjectList(list))
+        }
+        ClientBody::RegisterProject(body) => {
+            let command = inbound::register_project(&body)?;
+            let path = command.repo_path.clone();
+            match runtime
+                .register_project(command, conn.catalog_actor(), body.idempotency_key)
+                .await
+            {
+                Ok(outcome) => Ok(ServerBody::ProjectUpdated(ProjectUpdated {
+                    project: outbound::project_info(&outcome.value),
+                    replayed: outbound::replayed(outcome.replayed),
+                })),
+                Err(error) => {
+                    let existing = registered(runtime, &path).await;
+                    Err(wire_error(&error, kind, existing))
+                }
+            }
+        }
+        ClientBody::CreateSession(body) => {
+            let command = inbound::create_session(&body)?;
+            let outcome = runtime
+                .create_session(command, conn.catalog_actor(), body.idempotency_key)
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::SessionUpdated(SessionUpdated {
+                session: outbound::session_summary(&outcome.value),
+                replayed: outbound::replayed(outcome.replayed),
+            }))
+        }
+        ClientBody::RenameSession(body) => {
+            let title = inbound::title(&body.title)?;
+            let accepted = runtime
+                .rename_session(
+                    body.session_id,
+                    title,
+                    conn.catalog_actor(),
+                    body.idempotency_key,
+                )
+                .await
+                .map_err(failed)?;
+            let entry = runtime.get_session(body.session_id).await.map_err(failed)?;
+            Ok(ServerBody::SessionUpdated(SessionUpdated {
+                session: outbound::session_summary(&entry),
+                replayed: outbound::replayed(accepted.replayed),
+            }))
+        }
+        ClientBody::ReopenSession(body) => {
+            runtime
+                .reopen_session(body.session_id)
+                .await
+                .map_err(failed)?;
+            let entry = runtime.get_session(body.session_id).await.map_err(failed)?;
+            Ok(ServerBody::SessionUpdated(SessionUpdated {
+                session: outbound::session_summary(&entry),
+                replayed: protocol::Replayed::No,
+            }))
+        }
+        ClientBody::ListSessions(body) => {
+            let filter = SessionFilter {
+                project: body.project_id,
+                archived: archived(body.include_archived),
+            };
+            let after = body.after.as_ref().map(page_cursor).transpose()?;
+            let page = runtime
+                .list_sessions(filter, after, limit(body.limit)?)
+                .await
+                .map_err(failed)?;
+            let next = page
+                .next
+                .map(|cursor| page_token(cursor.last_activity_at.unix_millis(), cursor.session_id));
+            Ok(ServerBody::SessionPage(pack_sessions(
+                conn,
+                page.items.iter().map(outbound::session_summary).collect(),
+                next,
+            )))
+        }
+        ClientBody::GetSession(body) => {
+            let entry = runtime.get_session(body.session_id).await.map_err(failed)?;
+            Ok(ServerBody::SessionDetail(outbound::session_detail(&entry)))
+        }
+        ClientBody::ListProfiles(_) => {
+            let profiles = runtime
+                .list_profiles(limit(MAX_PROFILES)?)
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::ProfileList(ProfileList {
+                profiles: profiles
+                    .iter()
+                    .map(|listing| {
+                        outbound::profile_info(&listing.profile, listing.used_by_sessions)
+                    })
+                    .collect(),
+                title_profile: None,
+            }))
+        }
+        ClientBody::AddProfile(body) => {
+            let key = body.idempotency_key;
+            let command = inbound::add_profile(body)?;
+            let outcome = runtime
+                .add_profile(command, conn.catalog_actor(), key)
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::ProfileUpdated(ProfileUpdated {
+                profile: outbound::profile_info(&outcome.value, 0),
+                replayed: outbound::replayed(outcome.replayed),
+            }))
+        }
+        ClientBody::SetProfileSecret(body) => {
+            let secret = inbound::provider_secret(&body.secret)?;
+            let outcome = runtime
+                .set_profile_secret(
+                    body.profile_id,
+                    secret,
+                    conn.catalog_actor(),
+                    body.idempotency_key,
+                )
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::ProfileUpdated(ProfileUpdated {
+                profile: outbound::profile_info(&outcome.value, 0),
+                replayed: outbound::replayed(outcome.replayed),
+            }))
+        }
+        ClientBody::RemoveProfile(body) => {
+            let outcome = runtime
+                .remove_profile(body.profile_id, conn.catalog_actor(), body.idempotency_key)
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::ProfileRemoved(ProfileRemoved {
+                profile_id: body.profile_id,
+                replayed: outbound::replayed(outcome.replayed),
+            }))
+        }
+        ClientBody::EnqueueTurn(body) => {
+            let request = inbound::enqueue_turn(&body, conn.queue_actor())?;
+            let enqueued = runtime
+                .enqueue(body.session_id, request)
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::Enqueued(protocol::Enqueued {
+                item: outbound::work_item(&enqueued.item),
+                queue_change_seq: enqueued.queue_change_seq,
+                replayed: outbound::replayed(enqueued.replayed),
+            }))
+        }
+        ClientBody::Stop(body) => {
+            let request = inbound::stop(&body, conn.queue_actor());
+            let accepted = runtime
+                .stop(body.session_id, request)
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::StopAccepted(protocol::StopAccepted {
+                stop_item_id: accepted.stop_item,
+                targets: accepted
+                    .targets
+                    .iter()
+                    .map(|target| StopTargetW {
+                        item_id: target.item,
+                        state: outbound::item_state_kind(target.state),
+                    })
+                    .collect(),
+                replayed: outbound::replayed(accepted.replayed),
+            }))
+        }
+        ClientBody::ReadBlob(body) => read_blob(conn, &body).await,
+        _ => Err(unavailable_feature()),
+    }
+}
+
+async fn pair(conn: &Conn, body: &protocol::Pair) -> Result<ServerBody, WireError> {
+    if conn.device().is_some() {
+        return Err(invalid("pair"));
+    }
+    let admission = &conn.shared.admission;
+    if let Err(wait) = admission.pairing_attempt(conn.peer_key, conn.peer_addr, Instant::now()) {
+        return Err(local(
+            &ErrorDetail::Busy {
+                scope: BusyScope::PAIRING_THROTTLE,
+            },
+            "too many pairing attempts",
+            Some(u32::try_from(wait.as_millis()).unwrap_or(u32::MAX)),
+        ));
+    }
+    let request = inbound::pair(body, DeviceStaticPub::from_bytes(conn.peer_key))?;
+    let device = match conn.shared.runtime.redeem_invite(request).await {
+        Ok(PairOutcome::Paired(device)) => device,
+        Ok(PairOutcome::Rejected(_)) => return Err(pairing_rejected()),
+        Err(error) => return Err(wire_error(&error, Kind::PAIR, None)),
+    };
+    let parts = device.parts();
+    {
+        let mut peer = conn.peer();
+        peer.device = Some((parts.device_id, parts.name.as_str().to_owned()));
+        peer.unpaired = None;
+        peer.slot = admission.device(parts.device_id);
+    }
+    Ok(ServerBody::Paired(Paired {
+        master_id: conn.shared.master_id,
+        device_id: parts.device_id,
+        device_name: parts.name.as_str().to_owned(),
+        capabilities: crate::conn::bootstrap::paired_capabilities(),
+        limits: conn.paired_limits(),
+    }))
+}
+
+fn master_info(conn: &Conn) -> MasterInfo {
+    let parts = conn.shared.config.parts();
+    MasterInfo {
+        master_id: conn.shared.master_id,
+        name: parts.master_name.clone(),
+        provider_kinds: parts
+            .provider_kinds
+            .iter()
+            .map(|kind| ProviderKindW {
+                kind: kind.clone(),
+                label: kind.clone(),
+            })
+            .collect(),
+        modes: vec![Mode::ASK, Mode::PLAN, Mode::AGENT],
+        tools: Vec::new(),
+        caps: MasterCaps {
+            max_executing_sessions: 16,
+            max_processes: 8,
+        },
+        ext: Vec::new(),
+    }
+}
+
+async fn read_blob(conn: &Conn, body: &protocol::ReadBlob) -> Result<ServerBody, WireError> {
+    let max_chunk = match conn.wire {
+        WireCodec::Postcard => protocol::MAX_BLOB_CHUNK_POSTCARD,
+        WireCodec::Json => protocol::MAX_BLOB_CHUNK_JSON,
+    };
+    let len = usize::try_from(body.len).unwrap_or(usize::MAX);
+    if len == 0 || len > max_chunk {
+        return Err(invalid("range"));
+    }
+    conn.shared
+        .runtime
+        .get_session(body.session_id)
+        .await
+        .map_err(|error| wire_error(&error, Kind::READ_BLOB, None))?;
+    let digest = blobs::BlobDigest::from_bytes(body.digest.into_bytes());
+    let range = conn
+        .shared
+        .blobs
+        .read(body.session_id, digest, body.offset, len)
+        .await
+        .map_err(|error| match error.kind() {
+            ErrorKind::Invalid { .. } => invalid("range"),
+            _ => internal("blob read failed"),
+        })?;
+    let Some(range) = range else {
+        return Err(local(
+            &ErrorDetail::NotFound {
+                entity: protocol::NotFoundEntity::BLOB,
+            },
+            "blob not found",
+            None,
+        ));
+    };
+    let total = range.total_size();
+    let data = range.into_bytes();
+    let end = body.offset.saturating_add(data.len() as u64);
+    Ok(ServerBody::BlobChunk(BlobChunk {
+        digest: body.digest,
+        offset: body.offset,
+        total_size: total,
+        data: WireBytes::new(data),
+        end: if end >= total { End::Eof } else { End::More },
+    }))
+}
+
+fn precondition(current: &PreconditionCurrent) -> WireError {
+    match current.to_open() {
+        Ok(current) => local(
+            &ErrorDetail::PreconditionFailed { current },
+            "precondition failed",
+            None,
+        ),
+        Err(_unencodable) => internal("precondition not encoded"),
+    }
+}
+
+fn limit(value: u16) -> Result<PageLimit, WireError> {
+    PageLimit::try_from(value).map_err(|_rejected| invalid("limit"))
+}
+
+const fn archived(include: Archived) -> ArchivedFilter {
+    match include {
+        Archived::Yes => ArchivedFilter::Include,
+        Archived::No => ArchivedFilter::Exclude,
+    }
+}
+
+fn page_token(last_activity_ms: i64, session: id_base::SessionId) -> PageToken {
+    let mut bytes = Vec::with_capacity(PAGE_TOKEN_LEN);
+    bytes.extend_from_slice(&last_activity_ms.to_be_bytes());
+    bytes.extend_from_slice(session.as_bytes());
+    PageToken(WireBytes::new(bytes))
+}
+
+fn page_cursor(token: &PageToken) -> Result<SessionPageCursor, WireError> {
+    let bytes = token.0.as_slice();
+    let (millis, id) = bytes.split_at_checked(8).ok_or_else(|| invalid("after"))?;
+    let millis: [u8; 8] = millis.try_into().map_err(|_short| invalid("after"))?;
+    let id: [u8; 16] = id.try_into().map_err(|_short| invalid("after"))?;
+    Ok(SessionPageCursor {
+        last_activity_at: Timestamp::from_unix_millis(i64::from_be_bytes(millis))
+            .map_err(|_invalid| invalid("after"))?,
+        session_id: id_base::SessionId::from_bytes(id),
+    })
+}
+
+fn fits(conn: &Conn, body: ServerBody) -> bool {
+    conn.frame(Corr(1), protocol::SubId(0), body).is_ok()
+}
+
+/// Trims a page to the encoded frame budget; the token then resumes after the last row kept.
+fn pack_sessions(
+    conn: &Conn,
+    mut sessions: Vec<SessionSummary>,
+    next: Option<PageToken>,
+) -> SessionPage {
+    let mut page = SessionPage {
+        sessions: sessions.clone(),
+        next,
+    };
+    while !fits(conn, ServerBody::SessionPage(page.clone())) && sessions.len() > 1 {
+        sessions.truncate(sessions.len() / 2);
+        page = SessionPage {
+            next: sessions
+                .last()
+                .map(|last| page_token(last.last_activity_ms.0, last.session_id)),
+            sessions: sessions.clone(),
+        };
+    }
+    page
+}
+
+/// The project already registered at `path`, for `precondition_failed{already_registered}`.
+async fn registered(runtime: &MasterRuntime, path: &std::path::Path) -> Option<id_base::ProjectId> {
+    let canonical = tokio::fs::canonicalize(path).await.ok()?;
+    let canonical = canonical.to_str()?;
+    let projects = runtime
+        .list_projects(
+            ArchivedFilter::Include,
+            PageLimit::try_from(PageLimit::MAX).ok()?,
+        )
+        .await
+        .ok()?;
+    projects
+        .iter()
+        .find(|project| project.repo_path.as_str() == canonical)
+        .map(|project| project.project_id)
+}
