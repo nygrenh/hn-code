@@ -2,7 +2,6 @@ use crate::prelude::*;
 
 use crate::run_git_output;
 use std::{ffi::OsString, path::Path};
-use tokio::time::Instant;
 use worktree::OperationControl;
 
 mod inspection;
@@ -51,7 +50,7 @@ impl GitWorktreeManager {
             &self.git,
             directory,
             &arguments,
-            Instant::now() + control.timeout().min(self.max_timeout),
+            self.fresh_deadline(control),
             control,
             true,
         )

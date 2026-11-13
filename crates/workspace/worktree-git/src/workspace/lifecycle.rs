@@ -3,7 +3,6 @@ use crate::prelude::*;
 use super::validate_revision;
 use crate::run_git_output;
 use std::ffi::OsString;
-use tokio::time::Instant;
 use worktree::OperationControl;
 
 impl GitWorktreeManager {
@@ -34,7 +33,7 @@ impl GitWorktreeManager {
             &self.git,
             request.repository(),
             &arguments,
-            Instant::now() + control.timeout().min(self.max_timeout),
+            self.fresh_deadline(&control),
             &control,
             true,
         )

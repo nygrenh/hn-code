@@ -3,7 +3,6 @@ use crate::prelude::*;
 use super::{WorkspaceInspection, validate_revision};
 use crate::{OutputPolicy, run_git_output_policy};
 use std::{ffi::OsString, path::Path};
-use tokio::time::Instant;
 use worktree::OperationControl;
 
 impl GitWorktreeManager {
@@ -33,7 +32,7 @@ impl GitWorktreeManager {
             &self.git,
             directory,
             &arguments,
-            Instant::now() + control.timeout().min(self.max_timeout),
+            self.fresh_deadline(&control),
             &control,
             true,
             OutputPolicy::Truncate,
