@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE profile_credential_versions SET high_water_mark = high_water_mark + 1\n             WHERE profile_id = ?1 RETURNING high_water_mark AS \"high_water_mark!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "high_water_mark!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "b6201dfb2581450a13ab0b11b7de985d06300af890c1f192be091491041e1cbb"
+}

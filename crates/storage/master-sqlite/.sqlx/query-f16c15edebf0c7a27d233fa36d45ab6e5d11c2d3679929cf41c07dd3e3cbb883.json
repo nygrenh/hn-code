@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO profile_credential_replacements\n             (profile_id, candidate_ref, actor_key, idempotency_key, created_at)\n             VALUES (?1, ?2, ?3, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f16c15edebf0c7a27d233fa36d45ab6e5d11c2d3679929cf41c07dd3e3cbb883"
+}

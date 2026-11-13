@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM retired_credentials WHERE credential_ref=?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "677f5ce2e195a0350975815deb02316e3974a637f5c2d503983ee6c0bf62994a"
+}

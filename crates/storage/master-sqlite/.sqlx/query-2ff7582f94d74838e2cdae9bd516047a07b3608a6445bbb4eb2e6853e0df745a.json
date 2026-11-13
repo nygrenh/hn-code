@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO master_idempotency (actor_key, idempotency_key, command_kind,\n             command_digest, state, pending_profile_id, created_at)\n             VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "2ff7582f94d74838e2cdae9bd516047a07b3608a6445bbb4eb2e6853e0df745a"
+}

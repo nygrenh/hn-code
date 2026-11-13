@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT profile_id, candidate_ref, actor_key, idempotency_key, created_at FROM profile_credential_replacements ORDER BY created_at LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "profile_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "candidate_ref",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "actor_key",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "idempotency_key",
+        "ordinal": 3,
+        "type_info": "Blob"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, false, false]
+  },
+  "hash": "8ee828cbf5546cf667cbceff42fd9db3b4901be0ca47c7dac612f3516bbd8cef"
+}

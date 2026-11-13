@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM master_idempotency WHERE actor_key=?1 AND idempotency_key=?2 AND state='pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "492987f6105e0a8883b6e85806e6dd6af620448ec04b6f45a1605c1e1711f973"
+}

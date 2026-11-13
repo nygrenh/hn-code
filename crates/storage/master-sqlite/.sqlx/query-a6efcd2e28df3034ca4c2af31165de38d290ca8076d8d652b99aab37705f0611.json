@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO profile_credential_versions (profile_id, high_water_mark)\n             VALUES (?1, 0) ON CONFLICT(profile_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "a6efcd2e28df3034ca4c2af31165de38d290ca8076d8d652b99aab37705f0611"
+}

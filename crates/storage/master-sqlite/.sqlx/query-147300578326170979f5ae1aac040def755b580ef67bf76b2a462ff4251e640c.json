@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT actor_key, command_digest, command_kind, completed_at, created_at,\n                idempotency_key, pending_session_id, result, state\n             FROM master_idempotency WHERE state = 'pending'\n             ORDER BY created_at, actor_key, idempotency_key LIMIT ?1",
+  "query": "SELECT actor_key, command_digest, command_kind, completed_at, created_at,\n                idempotency_key, pending_session_id, result, state\n             FROM master_idempotency WHERE state = 'pending' AND pending_session_id IS NOT NULL\n             ORDER BY created_at, actor_key, idempotency_key LIMIT ?1",
   "describe": {
     "columns": [
       {
@@ -54,5 +54,5 @@
     },
     "nullable": [false, false, false, true, false, false, true, true, false]
   },
-  "hash": "0bd262e27fb6c7f1d9e4908aed4ccded5a805fe0168ece6a3bf06405ee973984"
+  "hash": "147300578326170979f5ae1aac040def755b580ef67bf76b2a462ff4251e640c"
 }

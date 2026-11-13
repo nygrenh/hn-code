@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO profile_credential_versions (profile_id, high_water_mark)\n             VALUES (?1, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2a567c6194d35298a776e49179775b71ffc42f394f6ffa5fdc914998aa2d14c6"
+}

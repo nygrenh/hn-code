@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT credential_ref, profile_id FROM retired_credentials WHERE state='pending' ORDER BY created_at LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "credential_ref",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "profile_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false]
+  },
+  "hash": "1e580f75fd87b699b5cf9172303e86167fbfc5c70677a2816a03e363da12ccab"
+}

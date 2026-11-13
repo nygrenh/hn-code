@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO retired_credentials (credential_ref, profile_id, state, created_at)\n                 VALUES (?1, ?2, 'pending', ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "603a5dfb9908b526e9a11b3a3900c5051b40997b02ca622bb3010da71a3616d0"
+}

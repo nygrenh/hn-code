@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE master_idempotency SET state='done', result=?3, completed_at=?4,\n             pending_profile_id=NULL WHERE actor_key=?1 AND idempotency_key=?2 AND state='pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "219d83de571fea584b4f2e58a6984465d7ffed61b2de85f4c1342cddd74871bd"
+}
