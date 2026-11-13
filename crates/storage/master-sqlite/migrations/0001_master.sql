@@ -156,6 +156,27 @@ CREATE INDEX sessions_open        ON sessions(open_epoch)                       
 CREATE INDEX sessions_attention   ON sessions(attention_seq)                     WHERE attention_seq IS NOT NULL;
 CREATE INDEX sessions_by_profile  ON sessions(default_profile_id)                WHERE default_profile_id IS NOT NULL;
 
+-- Credential aliases are immutable. The high-water mark is retained separately so
+-- replacement versions are never reused, even when a candidate is aborted.
+CREATE TABLE profile_credential_versions (
+  profile_id      BLOB PRIMARY KEY REFERENCES model_profiles(profile_id) ON DELETE CASCADE,
+  high_water_mark INTEGER NOT NULL CHECK (high_water_mark >= 0)
+) STRICT;
+CREATE TABLE profile_credential_replacements (
+  profile_id       BLOB PRIMARY KEY REFERENCES model_profiles(profile_id) ON DELETE CASCADE,
+  candidate_ref    TEXT NOT NULL UNIQUE CHECK (candidate_ref GLOB 'provider-*'),
+  actor_key        BLOB NOT NULL CHECK (length(actor_key) = 32),
+  idempotency_key  BLOB NOT NULL CHECK (length(idempotency_key) = 16),
+  created_at       INTEGER NOT NULL CHECK (created_at >= 0)
+) STRICT;
+CREATE TABLE retired_credentials (
+  credential_ref TEXT PRIMARY KEY CHECK (credential_ref GLOB 'provider-*'),
+  profile_id     BLOB NOT NULL CHECK (length(profile_id) = 16),
+  state         TEXT NOT NULL CHECK (state IN ('pending','acknowledged')),
+  created_at    INTEGER NOT NULL CHECK (created_at >= 0)
+) STRICT;
+CREATE INDEX retired_credentials_pending ON retired_credentials(state, created_at);
+
 CREATE TABLE catalog_tombstones (
   change_seq         INTEGER PRIMARY KEY,
   scope              TEXT NOT NULL CHECK (scope IN ('session','profile')),
@@ -173,12 +194,13 @@ CREATE TABLE master_idempotency (
   command_digest      BLOB NOT NULL CHECK (length(command_digest) = 32),
   state               TEXT NOT NULL CHECK (state IN ('pending','done')),
   result              BLOB NULL CHECK (result IS NULL OR length(result) <= 4096),
-  -- Links a pending record to its index row, so recovery cannot create a second session.
+  -- Links a pending record to its index row or profile replacement intent.
   pending_session_id  BLOB NULL CHECK (pending_session_id IS NULL OR length(pending_session_id) = 16),
+  pending_profile_id  BLOB NULL CHECK (pending_profile_id IS NULL OR length(pending_profile_id) = 16),
   created_at          INTEGER NOT NULL CHECK (created_at >= 0),
   completed_at        INTEGER NULL CHECK (completed_at >= 0),
   CHECK ((state = 'done') = (result IS NOT NULL)),
-  CHECK ((state = 'pending') = (pending_session_id IS NOT NULL)),
+  CHECK ((state = 'pending') = (pending_session_id IS NOT NULL OR pending_profile_id IS NOT NULL)),
   PRIMARY KEY (actor_key, idempotency_key)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX master_idempotency_age ON master_idempotency(created_at);

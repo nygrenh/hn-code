@@ -84,11 +84,12 @@ pub use session::{
     TitleSource,
 };
 pub use store::{
-    AddProfile, AdoptSession, ArchiveProject, ArchiveSession, CancelInvite, CreateSessionBegin,
-    CreateSessionFinish, DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection,
-    MasterStore, RedeemInvite, RedeemOutcome, RegisterProject, RemoveProfile, RenameDevice,
-    RevokeDevice, SetProfileCredential, TitleSearch, UnarchiveSession, UpdateProfile,
-    UpdateProject,
+    AbortProfileCredentialReplacement, AddProfile, AdoptSession, ArchiveProject, ArchiveSession,
+    BeginProfileCredentialReplacement, CancelInvite, CreateSessionBegin, CreateSessionFinish,
+    DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection, MasterStore,
+    PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
+    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SetProfileCredential,
+    TitleSearch, UnarchiveSession, UpdateProfile, UpdateProject,
 };
 
 // Declared first so the generators are in textual scope for every other module.

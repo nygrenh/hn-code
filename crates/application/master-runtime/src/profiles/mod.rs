@@ -7,7 +7,6 @@ use std::sync::Arc;
 use catalog::{
     Actor, CredentialRef, IdempotencyClaim, IdempotencyOutcome, IdempotentWrite, ModelProfile,
     PageLimit, ProfileListing, ProfileParams, ReasoningEffort, RemoveProfile, SecretState,
-    SetProfileCredential,
 };
 use id_base::{IdempotencyKey, ProfileId};
 use key_store::{KeyAlias, WriteOnlySecret};
@@ -42,8 +41,9 @@ pub(crate) async fn add_profile(
     let profile_id = ids::mint(ProfileId::random)?;
     let secret = match command.secret {
         Some(secret) => {
-            store_secret(shared, profile_id, secret).await?;
-            SecretState::Set(CredentialRef::for_profile(profile_id))
+            let credential = CredentialRef::for_profile_version(profile_id, 1);
+            store_secret(shared, &credential, secret).await?;
+            SecretState::Set(credential)
         }
         None => SecretState::None,
     };
@@ -69,8 +69,8 @@ pub(crate) async fn add_profile(
             replayed: false,
         }),
         Err(error) => {
-            if secret != SecretState::None {
-                delete_secret(shared, profile_id).await;
+            if let SecretState::Set(credential) = secret {
+                delete_secret(shared, &credential).await;
             }
             Err(error)
         }
@@ -87,21 +87,50 @@ pub(crate) async fn set_profile_secret(
 ) -> Result<CommandOutcome<ModelProfile>, Error> {
     let identity = CommandIdentity::new("set_profile_secret")?.field(profile_id.as_bytes());
     let reference = reference(by, shared.master_id, key);
+    let digest = identity.peek().1;
     if let Some(profile) = replay(shared, identity.peek(), reference).await? {
         return Ok(profile);
     }
-    store_secret(shared, profile_id, secret).await?;
     let at = now()?;
-    let command = SetProfileCredential {
-        profile_id,
-        credential: CredentialRef::for_profile(profile_id),
-        by,
-        at,
-    };
-    let write = write(identity.claim(reference, at), profile_id)?;
+    let candidate = shared
+        .call(
+            shared.store().begin_profile_credential_replacement(
+                catalog::BeginProfileCredentialReplacement {
+                    profile_id,
+                    candidate: None,
+                    reference,
+                    digest,
+                    at,
+                },
+            ),
+            "profile secret replacement not started",
+        )
+        .await?;
+    if let Err(error) = store_secret(shared, &candidate, secret).await {
+        let _ = shared
+            .call(
+                shared.store().abort_profile_credential_replacement(
+                    catalog::AbortProfileCredentialReplacement { profile_id, at },
+                ),
+                "profile secret replacement not aborted",
+            )
+            .await;
+        return Err(error);
+    }
+    let outcome = IdempotencyOutcome::try_from(profile_id.as_bytes().to_vec())
+        .map_err(|source| Error::catalog(source, "invalid outcome"))?;
     let profile = shared
         .call(
-            shared.store().set_profile_credential(command, write),
+            shared.store().publish_profile_credential_replacement(
+                catalog::PublishProfileCredentialReplacement {
+                    profile_id,
+                    candidate,
+                    reference,
+                    by,
+                    at,
+                    outcome,
+                },
+            ),
             "profile secret not recorded",
         )
         .await?;
@@ -136,6 +165,17 @@ pub(crate) async fn remove_profile(
             replayed: true,
         });
     }
+    let active_credential = shared
+        .call(
+            shared.store().get_profile(profile_id),
+            "profile read failed",
+        )
+        .await
+        .ok()
+        .and_then(|profile| match profile.parts().secret.clone() {
+            SecretState::Set(credential) => Some(credential),
+            SecretState::None => None,
+        });
     let at = now()?;
     let command = RemoveProfile { profile_id, by, at };
     let write = write(identity.claim(reference, at), profile_id)?;
@@ -145,7 +185,11 @@ pub(crate) async fn remove_profile(
             "profile not removed",
         )
         .await?;
-    delete_secret(shared, profile_id).await;
+    // Removal queues the active immutable alias in the catalog transaction. Delete
+    // immediately when possible; startup drains failures without enumeration.
+    if let Some(credential) = active_credential {
+        delete_secret(shared, &credential).await;
+    }
     Ok(CommandOutcome {
         value: (),
         replayed: false,
@@ -219,35 +263,37 @@ fn params_bytes(params: &ProfileParams) -> Vec<u8> {
 
 async fn store_secret(
     shared: &Shared,
-    profile_id: ProfileId,
+    credential: &CredentialRef,
     secret: WriteOnlySecret,
 ) -> Result<(), Error> {
     let keys = Arc::clone(&shared.ports.keys);
-    let alias = KeyAlias::provider(profile_id.as_bytes());
+    let alias = KeyAlias::parse(credential.as_str())
+        .map_err(|source| Error::key_store(source, "provider credential reference is invalid"))?;
     shared
         .blocking("store-provider-secret", move || {
-            keys.put_provider_key(&alias, secret)
+            keys.put_provider_key_if_absent(&alias, secret)
                 .map_err(|source| Error::key_store(source, "provider secret not stored"))
         })
         .await
 }
 
-/// Deletes a profile's secret; a failure leaves an orphan that startup removes.
-async fn delete_secret(shared: &Shared, profile_id: ProfileId) {
+/// Deletes a candidate whose catalog publication failed.
+async fn delete_secret(shared: &Shared, credential: &CredentialRef) {
     let keys = Arc::clone(&shared.ports.keys);
-    let alias = KeyAlias::provider(profile_id.as_bytes());
+    let Ok(alias) = KeyAlias::parse(credential.as_str()) else {
+        return;
+    };
     let deleted = shared
         .blocking("delete-provider-secret", move || {
             match keys.delete(&alias) {
-                Err(error) if error.kind() != key_store::ErrorKind::NotFound => {
-                    Err(Error::key_store(error, "provider secret not deleted"))
-                }
-                _ => Ok(()),
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == key_store::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(Error::key_store(error, "provider secret not deleted")),
             }
         })
         .await;
     if let Err(error) = deleted {
-        warn!(profile = %profile_id, error = %error, "provider secret left for startup reconcile");
+        warn!(error = %error, "provider secret left for retry");
     }
 }
 

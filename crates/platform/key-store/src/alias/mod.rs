@@ -7,6 +7,7 @@ const PROVIDER_PREFIX: &str = "provider-";
 const CREDENTIAL_PREFIX: &str = "master-";
 const PROFILE_ID_LEN: usize = 16;
 const MASTER_ID_LEN: usize = 32;
+const CREDENTIAL_VERSION_HEX_LEN: usize = 16;
 
 /// The kind of secret an alias names; each alias namespace holds one kind.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -15,7 +16,7 @@ pub enum SecretKind {
     MasterIdentity,
     /// A client's per-master device credential (`master-<master_id hex>`).
     DeviceCredential,
-    /// A provider API key (`provider-<profile_id hex>`).
+    /// A provider API key (`provider-<profile_id hex>-<version hex>`).
     ProviderKey,
 }
 
@@ -32,8 +33,9 @@ impl SecretKind {
 
 /// A validated key-store alias.
 ///
-/// Only three shapes exist: `master-identity`, `provider-<32 lowercase hex>`
-/// (profile id) and `master-<64 lowercase hex>` (master id). The shape fixes
+/// Only three shapes exist: `master-identity`, `provider-<32 lowercase hex>-<16
+/// lowercase hex version>` (profile id and credential version) and
+/// `master-<64 lowercase hex>` (master id). The shape fixes
 /// the [`SecretKind`], so an alias can never escape the store directory or
 /// name a record of another kind.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -55,10 +57,7 @@ impl KeyAlias {
     /// The provider-key alias for a 16-byte model-profile id.
     #[must_use]
     pub fn provider(profile_id: &[u8; PROFILE_ID_LEN]) -> Self {
-        Self {
-            text: format!("{PROVIDER_PREFIX}{}", hex(profile_id)),
-            kind: SecretKind::ProviderKey,
-        }
+        Self::provider_version(profile_id, 1)
     }
 
     /// The client device-credential alias for a 32-byte master id.
@@ -67,6 +66,15 @@ impl KeyAlias {
         Self {
             text: format!("{CREDENTIAL_PREFIX}{}", hex(master_id)),
             kind: SecretKind::DeviceCredential,
+        }
+    }
+
+    /// The immutable provider-key alias for a profile credential version.
+    #[must_use]
+    pub fn provider_version(profile_id: &[u8; PROFILE_ID_LEN], version: u64) -> Self {
+        Self {
+            text: format!("{PROVIDER_PREFIX}{}-{version:016x}", hex(profile_id)),
+            kind: SecretKind::ProviderKey,
         }
     }
 
@@ -80,10 +88,13 @@ impl KeyAlias {
     pub fn parse(text: &str) -> Result<Self, Error> {
         let kind = if text == MASTER_IDENTITY {
             SecretKind::MasterIdentity
-        } else if text
-            .strip_prefix(PROVIDER_PREFIX)
-            .is_some_and(|rest| is_lower_hex(rest, PROFILE_ID_LEN))
-        {
+        } else if text.strip_prefix(PROVIDER_PREFIX).is_some_and(|rest| {
+            let (profile, version) = rest.split_once('-').unwrap_or_default();
+            is_lower_hex(profile, PROFILE_ID_LEN)
+                && version.len() == CREDENTIAL_VERSION_HEX_LEN
+                && is_lower_hex(version, CREDENTIAL_VERSION_HEX_LEN / 2)
+                && version != "0000000000000000"
+        }) {
             SecretKind::ProviderKey
         } else if text
             .strip_prefix(CREDENTIAL_PREFIX)

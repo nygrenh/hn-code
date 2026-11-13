@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 const CREDENTIAL_PREFIX: &str = "provider-";
 const PROFILE_ID_HEX_LEN: usize = 32;
+const CREDENTIAL_VERSION_HEX_LEN: usize = 16;
 
 text_newtype!(
     /// A profile's unique name.
@@ -40,7 +41,7 @@ text_newtype!(
     CredentialRef,
     "credential_ref",
     1,
-    41,
+    58,
     check_credential_ref
 );
 
@@ -101,16 +102,33 @@ bounded_param!(
 );
 
 impl CredentialRef {
-    /// Returns the alias of `profile`'s secret, matching the key store's
-    /// `provider-<profile_id hex>` shape.
+    /// Returns the first immutable alias for `profile`.
     #[must_use]
     pub fn for_profile(profile: ProfileId) -> Self {
+        Self::for_profile_version(profile, 1)
+    }
+
+    /// Returns the immutable, versioned alias of `profile`'s secret.
+    #[must_use]
+    pub fn for_profile_version(profile: ProfileId, version: u64) -> Self {
         let hex: String = profile
             .as_bytes()
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        Self(format!("{CREDENTIAL_PREFIX}{hex}"))
+        Self(format!("{CREDENTIAL_PREFIX}{hex}-{version:016x}"))
+    }
+
+    /// Returns whether this alias belongs to `profile`.
+    #[must_use]
+    pub fn belongs_to(self: &Self, profile: ProfileId) -> bool {
+        let prefix = format!("{CREDENTIAL_PREFIX}");
+        let expected = profile
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        self.0.starts_with(&format!("{prefix}{expected}-"))
     }
 }
 
@@ -128,11 +146,17 @@ fn check_base_url(value: &str) -> Result<(), Error> {
 }
 
 fn check_credential_ref(value: &str) -> Result<(), Error> {
-    let valid = value.strip_prefix(CREDENTIAL_PREFIX).is_some_and(|hex| {
-        hex.len() == PROFILE_ID_HEX_LEN
-            && hex
+    let valid = value.strip_prefix(CREDENTIAL_PREFIX).is_some_and(|rest| {
+        let (profile, version) = rest.split_once('-').unwrap_or_default();
+        profile.len() == PROFILE_ID_HEX_LEN
+            && version.len() == CREDENTIAL_VERSION_HEX_LEN
+            && profile
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            && version
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            && version != "0000000000000000"
     });
     if valid {
         Ok(())

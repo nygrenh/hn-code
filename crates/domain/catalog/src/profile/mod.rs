@@ -110,7 +110,7 @@ impl ModelProfile {
     /// profile's key.
     pub fn from_parts(parts: ModelProfileParts) -> Result<Self, Error> {
         if let SecretState::Set(credential) = &parts.secret
-            && *credential != CredentialRef::for_profile(parts.profile_id)
+            && !credential.belongs_to(parts.profile_id)
         {
             return Err(catalog_err!(
                 Corrupt {

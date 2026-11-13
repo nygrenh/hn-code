@@ -35,6 +35,7 @@ error_base::define_error!(
         Session { kind: session_runtime::ErrorKind },
         SessionStore { kind: session::ErrorKind },
         KeyStore { kind: key_store::ErrorKind },
+        MissingActiveSecret,
         Provider,
         Internal
     }

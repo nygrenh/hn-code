@@ -193,19 +193,23 @@ fn base_url_requires_http_scheme_and_a_host() {
 }
 
 #[test]
-fn credential_ref_accepts_only_the_key_store_alias_shape() {
+fn credential_ref_accepts_only_the_versioned_key_store_alias_shape() {
     for alias in [
         "provider-",
         "provider-xyz",
         "master-identity",
         "provider-0123456789ABCDEF0123456789ABCDEF",
         "provider-0123456789abcdef0123456789abcde",
-        "../provider-0123456789abcdef0123456789abcdef",
+        "provider-0123456789abcdef0123456789abcdef-0000000000000000",
+        "../provider-0123456789abcdef0123456789abcdef-0000000000000001",
     ] {
         assert_invalid!(CredentialRef, alias, "credential_ref");
     }
     let derived = CredentialRef::for_profile(ProfileId::from_bytes([0xab; 16]));
-    assert_eq!(derived.as_str(), format!("provider-{}", "ab".repeat(16)));
+    assert_eq!(
+        derived.as_str(),
+        format!("provider-{}-0000000000000001", "ab".repeat(16))
+    );
     CredentialRef::try_from(derived.as_str()).expect("derived alias revalidates");
 }
 

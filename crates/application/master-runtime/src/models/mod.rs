@@ -134,7 +134,7 @@ impl Resolver {
         }
         let secret = match &parts.secret {
             SecretState::None => None,
-            SecretState::Set(credential) => self.secret(credential.as_str()).await?,
+            SecretState::Set(credential) => Some(self.secret(credential.as_str()).await?),
         };
         let built = self
             .shared
@@ -148,16 +148,22 @@ impl Resolver {
         Ok(built)
     }
 
-    /// Reads a provider secret on the blocking pool; a missing one is `None`.
-    async fn secret(&self, credential: &str) -> Result<Option<ProviderSecret>, Error> {
+    /// Reads the active provider secret on the blocking pool.
+    async fn secret(&self, credential: &str) -> Result<ProviderSecret, Error> {
         let alias = KeyAlias::parse(credential)
             .map_err(|source| Error::key_store(source, "stored credential reference is invalid"))?;
         let keys = Arc::clone(&self.shared.ports.keys);
         self.shared
             .blocking("read-provider-secret", move || {
                 match keys.get_provider_key(&alias) {
-                    Ok(secret) => Ok(Some(secret)),
-                    Err(error) if error.kind() == key_store::ErrorKind::NotFound => Ok(None),
+                    Ok(secret) => Ok(secret),
+                    Err(error) if error.kind() == key_store::ErrorKind::NotFound => {
+                        Err(master_runtime_err!(
+                            MissingActiveSecret,
+                            "active profile secret is missing",
+                            error
+                        ))
+                    }
                     Err(error) => Err(Error::key_store(error, "provider secret not read")),
                 }
             })

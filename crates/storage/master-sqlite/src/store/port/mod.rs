@@ -3,16 +3,17 @@ use crate::prelude::*;
 
 use base::BoxFuture;
 use catalog::{
-    AddProfile, AdoptSession, ArchiveProject, ArchiveSession, ArchivedFilter, AttentionEntry,
-    BootEpoch, CancelInvite, CreateSessionBegin, CreateSessionFinish, CredentialRef,
-    DeleteSessionBegin, DeleteSessionFinish, Device, Error, FeedChange, FeedCursor, FeedPosition,
-    FeedRead, IdempotencyRecord, IdempotencyRef, IdempotentWrite, IndexUpdate, IndexUpdateOutcome,
-    Invite, MasterMetadata, MasterProfileSelection, MasterStore, ModelProfile, NewInvite,
-    NewMaster, Page, PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project,
-    RedeemInvite, RedeemOutcome, RegisterProject, RemoveProfile, RenameDevice, RepoPath,
-    RevokeDevice, SessionAvailability, SessionFilter, SessionIndexEntry, SessionPageCursor,
-    SetProfileCredential, TitleSearch, Tombstone, TombstoneFloor, TombstoneRetention,
-    UnarchiveSession, UpdateProfile, UpdateProject,
+    AbortProfileCredentialReplacement, AddProfile, AdoptSession, ArchiveProject, ArchiveSession,
+    ArchivedFilter, AttentionEntry, BeginProfileCredentialReplacement, BootEpoch, CancelInvite,
+    CreateSessionBegin, CreateSessionFinish, CredentialRef, DeleteSessionBegin,
+    DeleteSessionFinish, Device, Error, FeedChange, FeedCursor, FeedPosition, FeedRead,
+    IdempotencyRecord, IdempotencyRef, IdempotentWrite, IndexUpdate, IndexUpdateOutcome, Invite,
+    MasterMetadata, MasterProfileSelection, MasterStore, ModelProfile, NewInvite, NewMaster, Page,
+    PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project,
+    PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
+    RemoveProfile, RenameDevice, RepoPath, RetiredCredential, RevokeDevice, SessionAvailability,
+    SessionFilter, SessionIndexEntry, SessionPageCursor, SetProfileCredential, TitleSearch,
+    Tombstone, TombstoneFloor, TombstoneRetention, UnarchiveSession, UpdateProfile, UpdateProject,
 };
 use id_base::{DeviceId, InviteId, ProfileId, ProjectId, SessionId};
 
@@ -309,6 +310,48 @@ impl MasterStore for SqliteMasterStore {
         write: IdempotentWrite,
     ) -> BoxFuture<'_, Result<ModelProfile, Error>> {
         Box::pin(self.set_profile_credential(command, write))
+    }
+
+    fn begin_profile_credential_replacement(
+        &self,
+        command: BeginProfileCredentialReplacement,
+    ) -> BoxFuture<'_, Result<CredentialRef, Error>> {
+        Box::pin(self.begin_profile_credential_replacement(command))
+    }
+
+    fn publish_profile_credential_replacement(
+        &self,
+        command: PublishProfileCredentialReplacement,
+    ) -> BoxFuture<'_, Result<ModelProfile, Error>> {
+        Box::pin(self.publish_profile_credential_replacement(command))
+    }
+
+    fn abort_profile_credential_replacement(
+        &self,
+        command: AbortProfileCredentialReplacement,
+    ) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(self.abort_profile_credential_replacement(command))
+    }
+
+    fn list_pending_profile_replacements(
+        &self,
+        limit: PageLimit,
+    ) -> BoxFuture<'_, Result<Vec<BeginProfileCredentialReplacement>, Error>> {
+        Box::pin(self.list_pending_profile_replacements(limit))
+    }
+
+    fn list_retired_credentials(
+        &self,
+        limit: PageLimit,
+    ) -> BoxFuture<'_, Result<Vec<RetiredCredential>, Error>> {
+        Box::pin(self.list_retired_credentials(limit))
+    }
+
+    fn acknowledge_retired_credential(
+        &self,
+        credential: CredentialRef,
+    ) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(self.acknowledge_retired_credential(credential))
     }
 
     fn remove_profile(

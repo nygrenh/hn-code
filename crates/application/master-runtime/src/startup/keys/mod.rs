@@ -1,72 +1,96 @@
 //! Key-store reconcile (S3-3 §8.4 step 6): provider secrets no profile references.
 use crate::prelude::*;
 
-use std::{collections::HashSet, fs, io, sync::Arc};
+use std::sync::Arc;
 
-use catalog::KeyStoreBackend;
-use key_store::{KeyAlias, SecretKind};
+use catalog::{AbortProfileCredentialReplacement, PageLimit};
+use key_store::KeyAlias;
 use observe_base::tracing::{info, warn};
 
 use crate::shared::Shared;
 
-/// The file backend's suffix of provider secrets (S3-3 §1.1).
-const PROVIDER_FILE_SUFFIX: &str = ".secret";
-
-/// Deletes provider secrets left by a crash between the secret write and the profile
-/// insert, and returns how many were removed.
-///
-/// Only the file backend can be enumerated; with the OS backend this is a logged no-op.
+/// Aborts pending replacements and drains the durable retired-credential queue.
 ///
 /// # Errors
 ///
 /// Catalog, key-store and filesystem errors; secrets deleted before the error stay
 /// deleted, which is safe because none of them is referenced.
 pub(crate) async fn remove_orphan_secrets(shared: &Shared) -> Result<usize, Error> {
-    if shared.config.parts().key_store_backend != KeyStoreBackend::File {
-        info!("key store backend cannot be listed; orphan secrets are not reconciled");
-        return Ok(0);
+    let limit = PageLimit::try_from(1024_u16)
+        .map_err(|source| master_runtime_err!(Internal, "invalid reconcile limit", source))?;
+    loop {
+        let pending = shared
+            .call(
+                shared.store().list_pending_profile_replacements(limit),
+                "pending profile replacements not read",
+            )
+            .await?;
+        if pending.is_empty() {
+            break;
+        }
+        for item in pending {
+            shared
+                .call(
+                    shared.store().abort_profile_credential_replacement(
+                        AbortProfileCredentialReplacement {
+                            profile_id: item.profile_id,
+                            at: item.at,
+                        },
+                    ),
+                    "pending profile replacement not aborted",
+                )
+                .await?;
+        }
     }
-    let referenced: HashSet<String> = shared
-        .call(
-            shared.store().list_credential_refs(),
-            "credential references not read",
-        )
-        .await?
-        .into_iter()
-        .map(|credential| credential.as_str().to_owned())
-        .collect();
-    let keys_dir = shared.dir.keys_dir();
     let keys = Arc::clone(&shared.ports.keys);
-    shared
-        .blocking("remove-orphan-secrets", move || {
-            let entries = match fs::read_dir(&keys_dir) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
-                Err(error) => return Err(Error::io(error, "key directory unreadable")),
-            };
-            let mut removed = 0;
-            for entry in entries {
-                let entry =
-                    entry.map_err(|source| Error::io(source, "key directory unreadable"))?;
-                let name = entry.file_name();
-                let Some(alias) = name
-                    .to_str()
-                    .and_then(|name| name.strip_suffix(PROVIDER_FILE_SUFFIX))
-                    .and_then(|alias| KeyAlias::parse(alias).ok())
-                    .filter(|alias| alias.kind() == SecretKind::ProviderKey)
-                else {
-                    continue;
-                };
-                if referenced.contains(alias.as_str()) {
-                    continue;
+    let mut removed = 0;
+    loop {
+        let retired = shared
+            .call(
+                shared.store().list_retired_credentials(limit),
+                "retired credentials not read",
+            )
+            .await?;
+        if retired.is_empty() {
+            break;
+        }
+        for item in retired {
+            let alias = KeyAlias::parse(item.credential.as_str()).map_err(|source| {
+                Error::key_store(source, "retired credential reference is invalid")
+            })?;
+            let deleted = shared
+                .blocking("delete-retired-provider-secret", {
+                    let keys = Arc::clone(&keys);
+                    move || match keys.delete(&alias) {
+                        Ok(()) => Ok(()),
+                        Err(error) if error.kind() == key_store::ErrorKind::NotFound => Ok(()),
+                        Err(error) => Err(Error::key_store(
+                            error,
+                            "retired provider secret not deleted",
+                        )),
+                    }
+                })
+                .await;
+            match deleted {
+                Ok(()) => {
+                    shared
+                        .call(
+                            shared
+                                .store()
+                                .acknowledge_retired_credential(item.credential),
+                            "retired credential not acknowledged",
+                        )
+                        .await?;
+                    removed += 1;
                 }
-                match keys.delete(&alias) {
-                    Ok(()) => removed += 1,
-                    Err(error) if error.kind() == key_store::ErrorKind::NotFound => {}
-                    Err(error) => warn!(error = %error, "orphan provider secret not removed"),
+                Err(error) => {
+                    warn!(profile = %item.profile_id, error = %error, "retired provider secret not removed")
                 }
             }
-            Ok(removed)
-        })
-        .await
+        }
+    }
+    if removed > 0 {
+        info!(removed, "retired provider secrets removed");
+    }
+    Ok(removed)
 }

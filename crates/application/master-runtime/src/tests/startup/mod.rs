@@ -82,7 +82,7 @@ async fn missing_identity_refuses_start_of_an_existing_master() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn orphan_secret_is_removed_at_startup_and_referenced_one_kept() {
+async fn unqueued_secret_is_not_enumerated_at_startup() {
     let env = Env::new(Vec::new());
     let runtime = env.start().await;
     let profile = add_profile(&runtime, "kept", Some("sk-kept")).await;
@@ -95,11 +95,9 @@ async fn orphan_secret_is_removed_at_startup_and_referenced_one_kept() {
         )
         .expect("orphan written");
     shutdown(env.start().await).await;
-    let missing = env
-        .keys()
+    env.keys()
         .get_provider_key(&orphan)
-        .expect_err("orphan removed");
-    assert_eq!(missing.kind(), key_store::ErrorKind::NotFound);
+        .expect("unreferenced records are not enumerated");
     let kept = KeyAlias::provider(profile.parts().profile_id.as_bytes());
     assert_eq!(
         env.keys().get_provider_key(&kept).expect("kept").expose(),

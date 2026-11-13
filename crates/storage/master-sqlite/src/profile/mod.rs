@@ -2,10 +2,11 @@
 use crate::prelude::*;
 
 use catalog::{
-    AddProfile, BaseUrl, ContextWindowTokens, CredentialRef, IdempotentWrite, MaxOutputTokens,
-    ModelName, ModelProfile, ModelProfileParts, PageLimit, ProfileListing, ProfileName,
-    ProfileParams, ProfileUsage, ProviderKind, RemoveProfile, Revision, SecretState,
-    SetProfileCredential, TemperatureMilli, Tombstone, TombstoneTarget, UpdateProfile,
+    AbortProfileCredentialReplacement, AddProfile, BaseUrl, BeginProfileCredentialReplacement,
+    ContextWindowTokens, CredentialRef, IdempotentWrite, MaxOutputTokens, ModelName, ModelProfile,
+    ModelProfileParts, PageLimit, ProfileListing, ProfileName, ProfileParams, ProfileUsage,
+    ProviderKind, PublishProfileCredentialReplacement, RemoveProfile, RetiredCredential, Revision,
+    SecretState, SetProfileCredential, TemperatureMilli, Tombstone, TombstoneTarget, UpdateProfile,
 };
 use id_base::ProfileId;
 
@@ -13,7 +14,7 @@ use crate::{
     columns::{
         ActorColumns, actor_from, bytes_from, effort_from, effort_text, int_from, time_from,
     },
-    error::{corrupt, invalid, not_found},
+    error::{conflict, corrupt, invalid, not_found},
     feed::insert_tombstone,
     idempotency::record_write,
     master::{load as load_master, take_seq},
@@ -45,6 +46,12 @@ struct ParamColumns {
     max_output_tokens: Option<i64>,
     reasoning_effort: Option<&'static str>,
     temperature_milli: Option<i64>,
+}
+
+struct ReplacementRow {
+    candidate_ref: String,
+    actor_key: Vec<u8>,
+    idempotency_key: Vec<u8>,
 }
 
 struct ProfileRow {
@@ -219,6 +226,20 @@ impl SqliteMasterStore {
                 ("model_profiles.profile_id", "profile_id"),
             ],
         )?;
+        let initial_version = if matches!(command.secret, SecretState::Set(_)) {
+            1_i64
+        } else {
+            0_i64
+        };
+        sqlx::query!(
+            "INSERT INTO profile_credential_versions (profile_id, high_water_mark)
+             VALUES (?1, ?2)",
+            profile_id_arg,
+            initial_version,
+        )
+        .execute(&mut *tx)
+        .await
+        .sql(ENTITY)?;
         let profile = load_required(&mut tx, command.profile_id).await?;
         tx.commit().await.sql(ENTITY)?;
         Ok(profile)
@@ -263,9 +284,33 @@ impl SqliteMasterStore {
         let mut tx = self.begin_write().await?;
         record_write(&mut tx, &write).await?;
         let profile_id = command.profile_id;
-        load_required(&mut tx, profile_id).await?;
+        let current = load_required(&mut tx, profile_id).await?;
         usage(&mut tx, profile_id).await?.ensure_removable()?;
         let profile_id_arg = profile_id.as_bytes().as_slice();
+        if let Some(row) = sqlx::query_as!(
+            ReplacementRow,
+            "SELECT candidate_ref, actor_key, idempotency_key FROM profile_credential_replacements WHERE profile_id = ?1",
+            profile_id_arg,
+        ).fetch_optional(&mut *tx).await.sql(ENTITY)? {
+            let retired_at = command.at.unix_millis();
+            sqlx::query!(
+                "INSERT OR IGNORE INTO retired_credentials (credential_ref, profile_id, state, created_at)
+                 VALUES (?1, ?2, 'pending', ?3)", row.candidate_ref, profile_id_arg, retired_at,
+            ).execute(&mut *tx).await.sql(ENTITY)?;
+            sqlx::query!("DELETE FROM profile_credential_replacements WHERE profile_id = ?1", profile_id_arg)
+                .execute(&mut *tx).await.sql(ENTITY)?;
+            sqlx::query!("DELETE FROM master_idempotency WHERE actor_key = ?1 AND idempotency_key = ?2 AND state = 'pending'", row.actor_key, row.idempotency_key)
+                .execute(&mut *tx).await.sql(ENTITY)?;
+        }
+        if let SecretState::Set(credential) = current.parts().secret.clone() {
+            let credential_arg = credential.as_str();
+            let retired_at = command.at.unix_millis();
+            sqlx::query!(
+                "INSERT OR IGNORE INTO retired_credentials (credential_ref, profile_id, state, created_at)
+                 VALUES (?1, ?2, 'pending', ?3)",
+                credential_arg, profile_id_arg, retired_at,
+            ).execute(&mut *tx).await.sql(ENTITY)?;
+        }
         sqlx::query!(
             "DELETE FROM model_profiles WHERE profile_id = ?1",
             profile_id_arg,
@@ -300,6 +345,222 @@ impl SqliteMasterStore {
         store_changes(&mut tx, &profile).await?;
         tx.commit().await.sql(ENTITY)?;
         Ok(profile)
+    }
+
+    pub(crate) async fn begin_profile_credential_replacement(
+        &self,
+        command: BeginProfileCredentialReplacement,
+    ) -> StoreResult<CredentialRef> {
+        let mut tx = self.begin_write().await?;
+        load_required(&mut tx, command.profile_id).await?;
+        let profile_id_arg = command.profile_id.as_bytes().as_slice();
+        sqlx::query!(
+            "INSERT INTO profile_credential_versions (profile_id, high_water_mark)
+             VALUES (?1, 0) ON CONFLICT(profile_id) DO NOTHING",
+            profile_id_arg,
+        )
+        .execute(&mut *tx)
+        .await
+        .sql(ENTITY)?;
+        let versioned = sqlx::query_scalar!(
+            "UPDATE profile_credential_versions SET high_water_mark = high_water_mark + 1
+             WHERE profile_id = ?1 RETURNING high_water_mark AS \"high_water_mark!: i64\"",
+            profile_id_arg,
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .sql(ENTITY)?;
+        let version = u64::try_from(versioned).map_err(|_| corrupt(ENTITY, "high_water_mark"))?;
+        let candidate = CredentialRef::for_profile_version(command.profile_id, version);
+        let candidate_arg = candidate.as_str();
+        let actor_key = command.reference.actor_key.as_bytes().as_slice();
+        let key = command.reference.key.as_bytes().as_slice();
+        let created_at = command.at.unix_millis();
+        let inserted = sqlx::query!(
+            "INSERT INTO profile_credential_replacements
+             (profile_id, candidate_ref, actor_key, idempotency_key, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            profile_id_arg,
+            candidate_arg,
+            actor_key,
+            key,
+            created_at,
+        )
+        .execute(&mut *tx)
+        .await
+        .sql(ENTITY)?;
+        if inserted.rows_affected() != 1 {
+            return Err(conflict(
+                ENTITY,
+                "credential_ref",
+                "profile credential replacement already pending",
+            ));
+        }
+        let command_kind = "set_profile_secret";
+        let digest_arg = &command.digest.as_bytes()[..];
+        sqlx::query!(
+            "INSERT INTO master_idempotency (actor_key, idempotency_key, command_kind,
+             command_digest, state, pending_profile_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6)",
+            actor_key,
+            key,
+            command_kind,
+            digest_arg,
+            profile_id_arg,
+            created_at,
+        )
+        .execute(&mut *tx)
+        .await
+        .sql(ENTITY)?;
+        tx.commit().await.sql(ENTITY)?;
+        Ok(candidate)
+    }
+
+    pub(crate) async fn publish_profile_credential_replacement(
+        &self,
+        command: PublishProfileCredentialReplacement,
+    ) -> StoreResult<ModelProfile> {
+        let mut tx = self.begin_write().await?;
+        let profile_id_arg = command.profile_id.as_bytes().as_slice();
+        let candidate = command.candidate.as_str();
+        let pending = sqlx::query_as!(
+            ReplacementRow,
+            "SELECT candidate_ref, actor_key, idempotency_key FROM profile_credential_replacements WHERE profile_id = ?1",
+            profile_id_arg,
+        ).fetch_optional(&mut *tx).await.sql(ENTITY)?;
+        let Some(pending) = pending else {
+            return load_required(&mut tx, command.profile_id).await;
+        };
+        if pending.candidate_ref != candidate
+            || pending.actor_key != command.reference.actor_key.as_bytes()
+            || pending.idempotency_key != command.reference.key.as_bytes()
+        {
+            return Err(conflict(
+                ENTITY,
+                "credential_ref",
+                "profile credential replacement does not match pending intent",
+            ));
+        }
+        let mut parts = load_required(&mut tx, command.profile_id)
+            .await?
+            .into_parts();
+        let old = match &parts.secret {
+            SecretState::Set(old) => Some(old.clone()),
+            SecretState::None => None,
+        };
+        parts.secret = SecretState::Set(command.candidate.clone());
+        let profile = touched(parts, command.by, command.at, &mut tx).await?;
+        store_changes(&mut tx, &profile).await?;
+        if let Some(old) = old.filter(|old| *old != command.candidate) {
+            let old_arg = old.as_str();
+            let retired_at = command.at.unix_millis();
+            sqlx::query!(
+                "INSERT OR IGNORE INTO retired_credentials (credential_ref, profile_id, state, created_at)
+                 VALUES (?1, ?2, 'pending', ?3)", old_arg, profile_id_arg, retired_at,
+            ).execute(&mut *tx).await.sql(ENTITY)?;
+        }
+        let actor_key = command.reference.actor_key.as_bytes().as_slice();
+        let key = command.reference.key.as_bytes().as_slice();
+        let outcome = command.outcome.as_bytes();
+        let completed_at = command.at.unix_millis();
+        sqlx::query!(
+            "UPDATE master_idempotency SET state='done', result=?3, completed_at=?4,
+             pending_profile_id=NULL WHERE actor_key=?1 AND idempotency_key=?2 AND state='pending'",
+            actor_key,
+            key,
+            outcome,
+            completed_at,
+        )
+        .execute(&mut *tx)
+        .await
+        .sql(ENTITY)?;
+        sqlx::query!(
+            "DELETE FROM profile_credential_replacements WHERE profile_id = ?1",
+            profile_id_arg
+        )
+        .execute(&mut *tx)
+        .await
+        .sql(ENTITY)?;
+        tx.commit().await.sql(ENTITY)?;
+        Ok(profile)
+    }
+
+    pub(crate) async fn abort_profile_credential_replacement(
+        &self,
+        command: AbortProfileCredentialReplacement,
+    ) -> StoreResult<()> {
+        let mut tx = self.begin_write().await?;
+        let profile_id_arg = command.profile_id.as_bytes().as_slice();
+        let Some(row) = sqlx::query_as!(
+            ReplacementRow,
+            "SELECT candidate_ref, actor_key, idempotency_key FROM profile_credential_replacements WHERE profile_id = ?1",
+            profile_id_arg,
+        ).fetch_optional(&mut *tx).await.sql(ENTITY)? else {
+            tx.commit().await.sql(ENTITY)?;
+            return Ok(());
+        };
+        let candidate = row.candidate_ref;
+        let actor_key = row.actor_key;
+        let key = row.idempotency_key;
+        let retired_at = command.at.unix_millis();
+        sqlx::query!(
+            "INSERT OR IGNORE INTO retired_credentials (credential_ref, profile_id, state, created_at)
+             VALUES (?1, ?2, 'pending', ?3)", candidate, profile_id_arg, retired_at,
+        ).execute(&mut *tx).await.sql(ENTITY)?;
+        sqlx::query!(
+            "DELETE FROM profile_credential_replacements WHERE profile_id = ?1",
+            profile_id_arg
+        )
+        .execute(&mut *tx)
+        .await
+        .sql(ENTITY)?;
+        sqlx::query!("DELETE FROM master_idempotency WHERE actor_key=?1 AND idempotency_key=?2 AND state='pending'", actor_key, key)
+            .execute(&mut *tx).await.sql(ENTITY)?;
+        tx.commit().await.sql(ENTITY)
+    }
+
+    pub(crate) async fn list_pending_profile_replacements(
+        &self,
+        limit: PageLimit,
+    ) -> StoreResult<Vec<BeginProfileCredentialReplacement>> {
+        let mut tx = self.begin_read().await?;
+        let count = list_count(limit);
+        sqlx::query!("SELECT profile_id, candidate_ref, actor_key, idempotency_key, created_at FROM profile_credential_replacements ORDER BY created_at LIMIT ?1", count)
+            .fetch_all(&mut *tx).await.sql(ENTITY)?
+            .into_iter().map(|row| Ok(BeginProfileCredentialReplacement {
+                profile_id: ProfileId::from_bytes(bytes_from(row.profile_id, ENTITY, "profile_id")?),
+                candidate: Some(CredentialRef::try_from(row.candidate_ref).stored(ENTITY, "candidate_ref")?),
+                reference: catalog::IdempotencyRef { actor_key: catalog::ActorKey::from_bytes(bytes_from(row.actor_key, ENTITY, "actor_key")?), key: id_base::IdempotencyKey::from_bytes(bytes_from(row.idempotency_key, ENTITY, "idempotency_key")?) },
+                digest: catalog::CommandDigest::from_bytes([0; 32]),
+                at: time_from(row.created_at, ENTITY, "created_at")?,
+            })).collect()
+    }
+
+    pub(crate) async fn list_retired_credentials(
+        &self,
+        limit: PageLimit,
+    ) -> StoreResult<Vec<RetiredCredential>> {
+        let mut tx = self.begin_read().await?;
+        let count = list_count(limit);
+        sqlx::query!("SELECT credential_ref, profile_id FROM retired_credentials WHERE state='pending' ORDER BY created_at LIMIT ?1", count)
+            .fetch_all(&mut *tx).await.sql(ENTITY)?
+            .into_iter().map(|row| Ok(RetiredCredential { credential: CredentialRef::try_from(row.credential_ref).stored(ENTITY, "credential_ref")?, profile_id: ProfileId::from_bytes(bytes_from(row.profile_id, ENTITY, "profile_id")?) })).collect()
+    }
+
+    pub(crate) async fn acknowledge_retired_credential(
+        &self,
+        credential: CredentialRef,
+    ) -> StoreResult<()> {
+        let mut tx = self.begin_write().await?;
+        let credential_arg = credential.as_str();
+        sqlx::query!(
+            "DELETE FROM retired_credentials WHERE credential_ref=?1",
+            credential_arg
+        )
+        .execute(&mut *tx)
+        .await
+        .sql(ENTITY)?;
+        tx.commit().await.sql(ENTITY)
     }
 
     pub(crate) async fn update_profile(
@@ -349,7 +610,7 @@ pub(crate) async fn profile_exists(
 
 #[track_caller]
 fn ensure_own_credential(credential: &CredentialRef, profile: ProfileId) -> StoreResult<()> {
-    if *credential == CredentialRef::for_profile(profile) {
+    if credential.belongs_to(profile) {
         Ok(())
     } else {
         Err(invalid(

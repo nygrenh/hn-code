@@ -184,6 +184,21 @@ fn overwrite_replaces_the_record_atomically_without_leftovers() {
 }
 
 #[test]
+fn create_only_provider_write_never_overwrites() {
+    let fixture = TempDir::new();
+    let store = FileKeyStore::open(fixture.keys()).unwrap();
+    let alias = KeyAlias::provider(&[0x55; 16]);
+    store
+        .put_provider_key_if_absent(&alias, provider_secret(b"first"))
+        .unwrap();
+    let error = store
+        .put_provider_key_if_absent(&alias, provider_secret(b"second"))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    assert_eq!(store.get_provider_key(&alias).unwrap().expose(), b"first");
+}
+
+#[test]
 fn interrupted_write_leaves_the_previous_record_readable() {
     let fixture = TempDir::new();
     let store = FileKeyStore::open(fixture.keys()).unwrap();

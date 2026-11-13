@@ -124,7 +124,7 @@ impl SqliteMasterStore {
             IdempotencyRow,
             "SELECT actor_key, command_digest, command_kind, completed_at, created_at,
                 idempotency_key, pending_session_id, result, state
-             FROM master_idempotency WHERE state = 'pending'
+             FROM master_idempotency WHERE state = 'pending' AND pending_session_id IS NOT NULL
              ORDER BY created_at, actor_key, idempotency_key LIMIT ?1",
             count,
         )

@@ -126,6 +126,7 @@ fn classify(
         | RuntimeKind::Io
         | RuntimeKind::Entropy
         | RuntimeKind::KeyStore { .. }
+        | RuntimeKind::MissingActiveSecret
         | RuntimeKind::Provider
         | RuntimeKind::Internal => internal_detail(),
     }

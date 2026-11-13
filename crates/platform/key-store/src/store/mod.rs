@@ -184,6 +184,25 @@ pub trait KeyStore: sealed::Backend + Send + Sync + std::fmt::Debug {
         self.write_record(alias, &record::encode_provider(&secret), WriteMode::Replace)
     }
 
+    /// Stores a provider key only when `alias` is unused; never overwrites.
+    ///
+    /// # Errors
+    ///
+    /// As [`KeyStore::put_provider_key`], with [`ErrorKind::AlreadyExists`] when
+    /// the candidate alias has already been published.
+    fn put_provider_key_if_absent(
+        &self,
+        alias: &KeyAlias,
+        secret: WriteOnlySecret,
+    ) -> Result<(), Error> {
+        alias.expect_kind(SecretKind::ProviderKey)?;
+        self.write_record(
+            alias,
+            &record::encode_provider(&secret),
+            WriteMode::CreateNew,
+        )
+    }
+
     /// Deletes the record under `alias`, whatever its kind.
     ///
     /// # Errors

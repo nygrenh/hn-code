@@ -6,10 +6,11 @@ use crate::prelude::*;
 use id_base::InviteId;
 
 use crate::{
-    BaseUrl, BranchName, CredentialRef, Device, DeviceName, IdempotencyClaim,
-    IdempotencyCompletion, InviteCodeHash, InviteRejection, ModelName, NewDevice, PageLimit,
-    ProfileName, ProfileParams, ProjectName, ProjectSlug, ProviderKind, RepoPath, Revision,
-    RevokeOrigin, SecretState, SessionFilter, SessionSummary, TitleSearchQuery,
+    BaseUrl, BranchName, CommandDigest, CredentialRef, Device, DeviceName, IdempotencyClaim,
+    IdempotencyCompletion, IdempotencyOutcome, IdempotencyRef, InviteCodeHash, InviteRejection,
+    ModelName, NewDevice, PageLimit, ProfileName, ProfileParams, ProjectName, ProjectSlug,
+    ProviderKind, RepoPath, Revision, RevokeOrigin, SecretState, SessionFilter, SessionSummary,
+    TitleSearchQuery,
 };
 
 /// `RegisterProject`.
@@ -251,6 +252,56 @@ pub struct UpdateProfile {
     pub by: Actor,
     /// When.
     pub at: Timestamp,
+}
+
+/// Starts a profile credential replacement after reserving an immutable alias.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BeginProfileCredentialReplacement {
+    /// Target profile.
+    pub profile_id: ProfileId,
+    /// Candidate immutable alias, populated when reading pending intents.
+    pub candidate: Option<CredentialRef>,
+    /// Idempotency reference for the replacement.
+    pub reference: IdempotencyRef,
+    /// Digest of the validated replacement command.
+    pub digest: CommandDigest,
+    /// When the intent was created.
+    pub at: Timestamp,
+}
+
+/// Publishes a candidate credential and retires the prior active alias.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PublishProfileCredentialReplacement {
+    /// Target profile.
+    pub profile_id: ProfileId,
+    /// Candidate immutable alias.
+    pub candidate: CredentialRef,
+    /// Idempotency reference.
+    pub reference: IdempotencyRef,
+    /// Who changed the profile.
+    pub by: Actor,
+    /// When the profile changed.
+    pub at: Timestamp,
+    /// Encoded profile id outcome.
+    pub outcome: IdempotencyOutcome,
+}
+
+/// Aborts a pending replacement and schedules its candidate for deletion.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AbortProfileCredentialReplacement {
+    /// Target profile.
+    pub profile_id: ProfileId,
+    /// When recovery performed the abort.
+    pub at: Timestamp,
+}
+
+/// A durable credential retirement item.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RetiredCredential {
+    /// Profile identity, never secret material.
+    pub profile_id: ProfileId,
+    /// Immutable alias to delete.
+    pub credential: CredentialRef,
 }
 
 /// Records `SetProfileSecret`, after the secret was written to the key store.

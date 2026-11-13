@@ -14,10 +14,12 @@ use crate::{
 };
 
 pub use commands::{
-    AddProfile, AdoptSession, ArchiveProject, ArchiveSession, CancelInvite, CreateSessionBegin,
-    CreateSessionFinish, DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection,
-    RedeemInvite, RedeemOutcome, RegisterProject, RemoveProfile, RenameDevice, RevokeDevice,
-    SetProfileCredential, TitleSearch, UnarchiveSession, UpdateProfile, UpdateProject,
+    AbortProfileCredentialReplacement, AddProfile, AdoptSession, ArchiveProject, ArchiveSession,
+    BeginProfileCredentialReplacement, CancelInvite, CreateSessionBegin, CreateSessionFinish,
+    DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection,
+    PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
+    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SetProfileCredential,
+    TitleSearch, UnarchiveSession, UpdateProfile, UpdateProject,
 };
 
 mod commands;
@@ -519,6 +521,43 @@ pub trait MasterStore: Send + Sync {
         command: SetProfileCredential,
         write: IdempotentWrite,
     ) -> BoxFuture<'_, Result<ModelProfile, Error>>;
+
+    /// Records a durable pending replacement intent and reserves its version.
+    fn begin_profile_credential_replacement(
+        &self,
+        command: BeginProfileCredentialReplacement,
+    ) -> BoxFuture<'_, Result<CredentialRef, Error>>;
+
+    /// Publishes a pending replacement atomically with catalog metadata and idempotency.
+    fn publish_profile_credential_replacement(
+        &self,
+        command: PublishProfileCredentialReplacement,
+    ) -> BoxFuture<'_, Result<ModelProfile, Error>>;
+
+    /// Aborts one pending replacement, retaining the active credential and queueing
+    /// the candidate for deletion. Repeating an already published replacement is safe.
+    fn abort_profile_credential_replacement(
+        &self,
+        command: AbortProfileCredentialReplacement,
+    ) -> BoxFuture<'_, Result<(), Error>>;
+
+    /// Lists pending replacement intents in writer order.
+    fn list_pending_profile_replacements(
+        &self,
+        limit: PageLimit,
+    ) -> BoxFuture<'_, Result<Vec<BeginProfileCredentialReplacement>, Error>>;
+
+    /// Lists durable retired credentials awaiting deletion.
+    fn list_retired_credentials(
+        &self,
+        limit: PageLimit,
+    ) -> BoxFuture<'_, Result<Vec<RetiredCredential>, Error>>;
+
+    /// Acknowledges one retired credential after deletion.
+    fn acknowledge_retired_credential(
+        &self,
+        credential: CredentialRef,
+    ) -> BoxFuture<'_, Result<(), Error>>;
 
     /// Removes metadata after [`ProfileUsage::ensure_removable`](crate::ProfileUsage::ensure_removable)
     /// and writes a tombstone. The caller then deletes the key-store entry; startup
