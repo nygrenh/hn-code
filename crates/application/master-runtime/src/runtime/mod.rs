@@ -10,7 +10,7 @@ use runtime_base::TaskOwner;
 use session_runtime::{StatusView, Subscription, SubscriptionItem};
 
 use crate::{
-    DataDir, MasterPorts, RuntimeConfig,
+    DataDir, MasterPorts, RuntimeCapacities, RuntimeConfig,
     catalog_actor::CatalogActor,
     feeds::Feeds,
     models::Resolver,
@@ -158,6 +158,11 @@ impl MasterRuntime {
     /// The master's Noise identity, for the endpoint's handshakes.
     pub fn identity(&self) -> &NoiseKeyPair {
         &self.identity
+    }
+
+    /// The configured capacities that the protocol endpoint must advertise.
+    pub fn capacities(&self) -> RuntimeCapacities {
+        self.shared.config.capacities()
     }
 
     /// The master id derived from the identity.

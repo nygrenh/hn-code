@@ -5,9 +5,10 @@ use std::time::Duration;
 use catalog::{Actor, RevokeDevice, RevokeOrigin};
 use id_base::{DeviceId, InviteId, MasterId};
 use protocol::{
-    BusyScope, ClientBody, ErrorCode, ErrorDetail, ListProjects, RejectReason, ServerBody,
-    UnauthorizedReason, WireCodec,
+    BusyScope, ClientBody, ErrorCode, ErrorDetail, GetMasterInfo, ListProjects, RejectReason,
+    ServerBody, UnauthorizedReason, WireCodec,
 };
+use session_runtime::ActorConfig;
 use time_base::Timestamp;
 
 use crate::{
@@ -128,6 +129,35 @@ async fn paired_welcome_advertises_configured_request_capacities() {
         assert_eq!(limits.max_inflight, 3);
         assert_eq!(limits.max_subscriptions, 2);
         drop(client);
+        master.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_default_runtime_capacities_are_advertised_in_bootstrap_and_master_info() {
+    bounded(async {
+        let master = Master::start_with_runtime(|parts| {
+            parts.max_executing_sessions = 3;
+            parts.process_slots = 5;
+            let mut actor = *parts.actor.parts();
+            actor.queue_limits.max_items = 7;
+            actor.queue_limits.max_bytes = 1234;
+            parts.actor = ActorConfig::try_new(actor).expect("actor config");
+        })
+        .await;
+        let mut client = Client::paired(&master, WireCodec::Postcard).await;
+        let welcome = client.welcome.as_ref().expect("welcome");
+        assert_eq!(welcome.limits.max_queue_items, 7);
+        let info = match client
+            .request(ClientBody::GetMasterInfo(GetMasterInfo {}))
+            .await
+        {
+            ServerBody::MasterInfo(info) => info,
+            other => panic!("expected master info, got {other:?}"),
+        };
+        assert_eq!(info.caps.max_executing_sessions, 3);
+        assert_eq!(info.caps.max_processes, 5);
         master.stop().await;
     })
     .await;

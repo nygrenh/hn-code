@@ -67,6 +67,7 @@ impl Endpoint {
             master_endpoint_err!(Internal, "no tokio runtime is running", source)
         })?;
         let parts = config.parts();
+        let capacities = runtime.capacities();
         let admission = Admission::new(
             parts.max_unpaired,
             parts.pairing_attempts,
@@ -75,6 +76,7 @@ impl Endpoint {
         );
         let shared = Arc::new(Shared {
             master_id: runtime.master_id(),
+            capacities,
             runtime,
             config,
             blobs,

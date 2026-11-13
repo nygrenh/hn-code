@@ -86,7 +86,8 @@ fn pairing_rejected() -> WireError {
 async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> {
     let runtime: &MasterRuntime = &conn.shared.runtime;
     let kind = body.kind();
-    let failed = |error: master_runtime::Error| wire_error(&error, kind, None);
+    let failed =
+        |error: master_runtime::Error| wire_error(&error, kind, None, conn.shared.capacities);
     match body {
         ClientBody::Pair(pair) => self::pair(conn, &pair).await,
         ClientBody::GetMasterInfo(_) => Ok(ServerBody::MasterInfo(master_info(conn))),
@@ -153,7 +154,7 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
                 })),
                 Err(error) => {
                     let existing = registered(runtime, &path).await;
-                    Err(wire_error(&error, kind, existing))
+                    Err(wire_error(&error, kind, existing, conn.shared.capacities))
                 }
             }
         }
@@ -326,7 +327,9 @@ async fn pair(conn: &Conn, body: &protocol::Pair) -> Result<ServerBody, WireErro
     let device = match conn.shared.runtime.redeem_invite(request).await {
         Ok(PairOutcome::Paired(device)) => device,
         Ok(PairOutcome::Rejected(_)) => return Err(pairing_rejected()),
-        Err(error) => return Err(wire_error(&error, Kind::PAIR, None)),
+        Err(error) => {
+            return Err(wire_error(&error, Kind::PAIR, None, conn.shared.capacities));
+        }
     };
     let parts = device.parts();
     {
@@ -360,8 +363,9 @@ fn master_info(conn: &Conn) -> MasterInfo {
         modes: vec![Mode::ASK, Mode::PLAN, Mode::AGENT],
         tools: Vec::new(),
         caps: MasterCaps {
-            max_executing_sessions: 16,
-            max_processes: 8,
+            max_executing_sessions: u16::try_from(conn.shared.capacities.max_executing_sessions)
+                .unwrap_or(u16::MAX),
+            max_processes: u16::try_from(conn.shared.capacities.process_slots).unwrap_or(u16::MAX),
         },
         ext: Vec::new(),
     }
@@ -380,7 +384,7 @@ async fn read_blob(conn: &Conn, body: &protocol::ReadBlob) -> Result<ServerBody,
         .runtime
         .get_session(body.session_id)
         .await
-        .map_err(|error| wire_error(&error, Kind::READ_BLOB, None))?;
+        .map_err(|error| wire_error(&error, Kind::READ_BLOB, None, conn.shared.capacities))?;
     let digest = blobs::BlobDigest::from_bytes(body.digest.into_bytes());
     let range = conn
         .shared

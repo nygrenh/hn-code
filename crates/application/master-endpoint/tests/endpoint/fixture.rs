@@ -265,7 +265,7 @@ pub(crate) fn endpoint_parts() -> EndpointConfigParts {
     parts
 }
 
-fn runtime_config() -> RuntimeConfig {
+fn runtime_config(change: impl FnOnce(&mut RuntimeConfigParts)) -> RuntimeConfig {
     let actor = ActorConfig::try_new(ActorConfigParts {
         stop_drain_deadline: Duration::from_millis(300),
         store_op_deadline: Duration::from_secs(5),
@@ -279,6 +279,7 @@ fn runtime_config() -> RuntimeConfig {
     parts.actor = actor;
     parts.actor_shutdown_deadline = Duration::from_secs(5);
     parts.store_op_deadline = Duration::from_secs(5);
+    change(&mut parts);
     RuntimeConfig::try_new(parts).expect("runtime config")
 }
 
@@ -288,6 +289,17 @@ impl Master {
     }
 
     pub(crate) async fn start_with(change: impl FnOnce(&mut EndpointConfigParts)) -> Self {
+        Self::start_with_configs(|_| {}, change).await
+    }
+
+    pub(crate) async fn start_with_runtime(change: impl FnOnce(&mut RuntimeConfigParts)) -> Self {
+        Self::start_with_configs(change, |_| {}).await
+    }
+
+    async fn start_with_configs(
+        runtime_change: impl FnOnce(&mut RuntimeConfigParts),
+        endpoint_change: impl FnOnce(&mut EndpointConfigParts),
+    ) -> Self {
         let root = TempDir::new().expect("temp dir");
         let data = root.path().join("data");
         let repo = root.path().join("repo");
@@ -323,16 +335,19 @@ impl Master {
             pool: pool.clone(),
         };
         let runtime = Arc::new(
-            tokio::time::timeout(WAIT, MasterRuntime::start(dir, ports, runtime_config()))
-                .await
-                .expect("start in time")
-                .expect("start runtime"),
+            tokio::time::timeout(
+                WAIT,
+                MasterRuntime::start(dir, ports, runtime_config(runtime_change)),
+            )
+            .await
+            .expect("start in time")
+            .expect("start runtime"),
         );
         let transport = ServerTransport::bind("127.0.0.1:0").await.expect("bind");
         let url = format!("ws://{}", transport.local_addr().expect("address"));
         let mut parts = endpoint_parts();
         parts.endpoints = vec![url.clone()];
-        change(&mut parts);
+        endpoint_change(&mut parts);
         let gate = WriteGate::new();
         let listener = TestListener {
             inner: WsListener::new(transport),

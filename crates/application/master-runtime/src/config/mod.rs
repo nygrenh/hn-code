@@ -6,6 +6,31 @@ use std::time::Duration;
 use catalog::{KeyStoreBackend, MasterDisplayName};
 use session_runtime::ActorConfig;
 
+/// The capacities that the endpoint advertises for this runtime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RuntimeCapacities {
+    /// Most concurrently executing sessions.
+    pub max_executing_sessions: usize,
+    /// Most concurrent processes.
+    pub process_slots: usize,
+    /// Most queued items per session.
+    pub max_queue_items: u32,
+    /// Most stored payload bytes across queued items per session.
+    pub max_queue_bytes: u64,
+}
+
+impl RuntimeCapacities {
+    pub(crate) const fn from_parts(parts: &RuntimeConfigParts) -> Self {
+        let queue = parts.actor.parts().queue_limits;
+        Self {
+            max_executing_sessions: parts.max_executing_sessions,
+            process_slots: parts.process_slots,
+            max_queue_items: queue.max_items,
+            max_queue_bytes: queue.max_bytes,
+        }
+    }
+}
+
 /// The unvalidated values of a [`RuntimeConfig`]; [`Default`] holds the S3-1 defaults.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeConfigParts {
@@ -112,6 +137,11 @@ impl RuntimeConfig {
     /// Returns the validated values.
     pub const fn parts(&self) -> &RuntimeConfigParts {
         &self.0
+    }
+
+    /// Returns the capacities exposed to the protocol endpoint.
+    pub(crate) const fn capacities(&self) -> RuntimeCapacities {
+        RuntimeCapacities::from_parts(&self.0)
     }
 }
 

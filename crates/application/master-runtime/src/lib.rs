@@ -45,7 +45,7 @@ pub use commands::{
     AddProfile, CommandOutcome, CreateInvite, CreateSession, InviteCreated, PairOutcome,
     PairRequest, RegisterProject,
 };
-pub use config::{RuntimeConfig, RuntimeConfigParts};
+pub use config::{RuntimeCapacities, RuntimeConfig, RuntimeConfigParts};
 pub use data_dir::DataDir;
 pub use feeds::FeedWatch;
 pub use ports::{MasterPorts, ModelProviderFactory, SessionBlobsFactory, StoreBlobsFactory};

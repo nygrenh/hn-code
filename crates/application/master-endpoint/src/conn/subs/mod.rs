@@ -64,7 +64,12 @@ fn runtime_refused(
     error: &master_runtime::Error,
     kind: protocol::Kind,
 ) {
-    refused(conn, corr, sub, wire_error(error, kind, None));
+    refused(
+        conn,
+        corr,
+        sub,
+        wire_error(error, kind, None, conn.shared.capacities),
+    );
 }
 
 /// Frees the sub id once the pump ends, unless it was replaced.

@@ -3,7 +3,7 @@
 
 use catalog::{CatalogEntity, CatalogLimit, Precondition};
 use id_base::{ItemId, ProjectId};
-use master_runtime::ErrorKind as Runtime;
+use master_runtime::{ErrorKind as Runtime, RuntimeCapacities};
 use protocol::{
     BusyScope, ErrorCode, ErrorDetail, Kind, NotFoundEntity, PreconditionCurrent,
     SubscriptionErrorReason, UnauthorizedReason, UnavailableWhat,
@@ -13,13 +13,22 @@ use work_queue::{ItemRevision, QueueLimitKind, StateKind};
 
 fn map(kind: Runtime, request: Kind) -> (ErrorCode, Option<ErrorDetail>) {
     let error = master_runtime::Error::new(kind, "runtime failure with private detail");
-    let wire = tau_master_endpoint::wire_error(&error, request, None);
+    let wire = tau_master_endpoint::wire_error(&error, request, None, capacities());
     assert!(
         !wire.message.contains("private"),
         "runtime messages never reach the wire"
     );
     assert_eq!(wire.message, wire.message.to_lowercase());
     (wire.code, wire.detail().unwrap())
+}
+
+fn capacities() -> RuntimeCapacities {
+    RuntimeCapacities {
+        max_executing_sessions: 16,
+        process_slots: 8,
+        max_queue_items: 256,
+        max_queue_bytes: 8 * 1024 * 1024,
+    }
 }
 
 fn catalog(kind: catalog::ErrorKind) -> Runtime {
@@ -202,6 +211,36 @@ fn details_distinguish_not_found_conflict_and_precondition() {
 }
 
 #[test]
+fn queue_resource_limit_uses_configured_runtime_capacity() {
+    let error = master_runtime::Error::new(
+        session(Session::Queue {
+            kind: work_queue::ErrorKind::QueueLimit {
+                limit: QueueLimitKind::Items,
+            },
+        }),
+        "queue limit",
+    );
+    let wire = tau_master_endpoint::wire_error(
+        &error,
+        Kind::ENQUEUE_TURN,
+        None,
+        RuntimeCapacities {
+            max_executing_sessions: 3,
+            process_slots: 5,
+            max_queue_items: 7,
+            max_queue_bytes: 1234,
+        },
+    );
+    assert_eq!(
+        wire.detail().unwrap(),
+        Some(ErrorDetail::ResourceLimit {
+            limit: protocol::LimitKind::QUEUE_ITEMS,
+            max: 7,
+        })
+    );
+}
+
+#[test]
 fn every_pair_failure_reads_as_the_uniform_pairing_rejected() {
     for kind in [
         catalog::ErrorKind::NotFound {
@@ -233,7 +272,12 @@ fn a_repository_conflict_names_the_registered_project() {
         }),
         "conflict",
     );
-    let wire = tau_master_endpoint::wire_error(&error, Kind::REGISTER_PROJECT, Some(project));
+    let wire = tau_master_endpoint::wire_error(
+        &error,
+        Kind::REGISTER_PROJECT,
+        Some(project),
+        capacities(),
+    );
     assert_eq!(
         wire.detail().unwrap(),
         Some(ErrorDetail::PreconditionFailed {

@@ -8,7 +8,7 @@ use crate::prelude::*;
 
 use catalog::{CatalogEntity, CatalogLimit, Precondition, SessionActivity};
 use id_base::ProjectId;
-use master_runtime::ErrorKind as RuntimeKind;
+use master_runtime::{ErrorKind as RuntimeKind, RuntimeCapacities};
 use observe_base::tracing::warn;
 use protocol::{
     BusyScope, ErrorDetail, InvalidRequestReason, Kind, LimitKind, NotFoundEntity, OpenEnum,
@@ -29,15 +29,17 @@ const MAX_ACTIVE_INVITES: u64 = 16;
 /// Maps a runtime error to the wire `Error` answering a request of kind `request`.
 ///
 /// `existing` names the project a `RegisterProject` collided with, when the caller looked
-/// it up. Durable outcomes never pass through here (S3-2 §7.2). A `Pair` failure on an
-/// unknown, used or expired invite is the uniform `unauthorized{pairing_rejected}`.
-/// Messages are fixed, lowercase and safe; the runtime message is logged, never sent.
+/// it up. `capacities` supplies the configured queue bounds for resource-limit details.
+/// Durable outcomes never pass through here (S3-2 §7.2). A `Pair` failure on an unknown,
+/// used or expired invite is the uniform `unauthorized{pairing_rejected}`. Messages are
+/// fixed, lowercase and safe; the runtime message is logged, never sent.
 pub fn wire_error(
     error: &master_runtime::Error,
     request: Kind,
     existing: Option<ProjectId>,
+    capacities: RuntimeCapacities,
 ) -> WireError {
-    let (detail, message) = classify(&error.kind(), request, existing);
+    let (detail, message) = classify(&error.kind(), request, existing, capacities);
     if let ErrorDetail::Internal { incident } = detail {
         warn!(incident, kind = ?error.kind(), error = %error, "request failed internally");
     }
@@ -98,6 +100,7 @@ fn classify(
     kind: &RuntimeKind,
     request: Kind,
     existing: Option<ProjectId>,
+    capacities: RuntimeCapacities,
 ) -> (ErrorDetail, &'static str) {
     match kind {
         RuntimeKind::Invalid { field } => (invalid(field), "invalid request"),
@@ -118,8 +121,8 @@ fn classify(
             "store operation timed out",
         ),
         RuntimeKind::Catalog { kind } => catalog(kind, request, existing),
-        RuntimeKind::Session { kind } => session_runtime(kind, request),
-        RuntimeKind::SessionStore { kind } => session_store(kind, request),
+        RuntimeKind::Session { kind } => session_runtime(kind, request, capacities),
+        RuntimeKind::SessionStore { kind } => session_store(kind, request, capacities),
         RuntimeKind::InsecurePermissions
         | RuntimeKind::DataDirLocked
         | RuntimeKind::IdentityMismatch
@@ -210,7 +213,11 @@ fn catalog(
     }
 }
 
-fn session_runtime(kind: &SessionKind, request: Kind) -> (ErrorDetail, &'static str) {
+fn session_runtime(
+    kind: &SessionKind,
+    request: Kind,
+    capacities: RuntimeCapacities,
+) -> (ErrorDetail, &'static str) {
     match kind {
         SessionKind::Busy { .. } => (busy(BusyScope::SESSION_INBOX), "session is busy"),
         SessionKind::Unavailable | SessionKind::FenceLost => (
@@ -238,8 +245,8 @@ fn session_runtime(kind: &SessionKind, request: Kind) -> (ErrorDetail, &'static 
             precondition(&PreconditionCurrent::ItemState(item_state_kind(*state))),
             "item is not in a valid state",
         ),
-        SessionKind::Session { kind } => session_store(kind, request),
-        SessionKind::Queue { kind } => queue(kind),
+        SessionKind::Session { kind } => session_store(kind, request, capacities),
+        SessionKind::Queue { kind } => queue(kind, capacities),
         SessionKind::Timeout => (
             ErrorDetail::Timeout {
                 op: TimeoutOp::STORE,
@@ -252,7 +259,11 @@ fn session_runtime(kind: &SessionKind, request: Kind) -> (ErrorDetail, &'static 
     }
 }
 
-fn session_store(kind: &session::ErrorKind, request: Kind) -> (ErrorDetail, &'static str) {
+fn session_store(
+    kind: &session::ErrorKind,
+    request: Kind,
+    capacities: RuntimeCapacities,
+) -> (ErrorDetail, &'static str) {
     use session::ErrorKind as Store;
     match kind {
         Store::InvalidValue { field } => (invalid(field), "invalid request"),
@@ -268,17 +279,17 @@ fn session_store(kind: &session::ErrorKind, request: Kind) -> (ErrorDetail, &'st
         } => (
             ErrorDetail::ResourceLimit {
                 limit: LimitKind::QUEUE_ITEMS,
-                max: 256,
+                max: u64::from(capacities.max_queue_items),
             },
             "queue is full",
         ),
-        Store::Queue { kind } => queue(kind),
+        Store::Queue { kind } => queue(kind, capacities),
         Store::Busy => (busy(BusyScope::SESSION_INBOX), "session is busy"),
         _ => internal_detail(),
     }
 }
 
-fn queue(kind: &QueueKind) -> (ErrorDetail, &'static str) {
+fn queue(kind: &QueueKind, capacities: RuntimeCapacities) -> (ErrorDetail, &'static str) {
     match kind {
         QueueKind::InvalidValue { field } | QueueKind::InvalidItem { field } => {
             (invalid(field), "invalid request")
@@ -306,8 +317,8 @@ fn queue(kind: &QueueKind) -> (ErrorDetail, &'static str) {
                     QueueLimitKind::Bytes => LimitKind::QUEUE_BYTES,
                 },
                 max: match limit {
-                    QueueLimitKind::Items => 256,
-                    QueueLimitKind::Bytes => 8 * 1024 * 1024,
+                    QueueLimitKind::Items => u64::from(capacities.max_queue_items),
+                    QueueLimitKind::Bytes => capacities.max_queue_bytes,
                 },
             },
             "queue is full",

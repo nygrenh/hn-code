@@ -66,6 +66,7 @@ fn configured_limits(shared: &Shared, mut limits: LimitsW) -> LimitsW {
     let parts = shared.config.parts();
     limits.max_inflight = u16::try_from(parts.max_inflight).unwrap_or(u16::MAX);
     limits.max_subscriptions = u16::try_from(parts.max_subscriptions).unwrap_or(u16::MAX);
+    limits.max_queue_items = u16::try_from(shared.capacities.max_queue_items).unwrap_or(u16::MAX);
     limits
 }
 

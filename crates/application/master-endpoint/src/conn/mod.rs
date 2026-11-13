@@ -13,7 +13,7 @@ use std::{
 };
 
 use id_base::{DeviceId, MasterId};
-use master_runtime::MasterRuntime;
+use master_runtime::{MasterRuntime, RuntimeCapacities};
 use observe_base::tracing::debug;
 use protocol::{
     Body, Codec, Corr, FrameHeaderParts, LimitsW, MAX_BODY, ServerBody, SubId, WireCodec, WireError,
@@ -39,6 +39,7 @@ mod subs;
 /// Endpoint-wide state every connection shares.
 pub(crate) struct Shared {
     pub(crate) runtime: Arc<MasterRuntime>,
+    pub(crate) capacities: RuntimeCapacities,
     pub(crate) config: EndpointConfig,
     pub(crate) blobs: Arc<dyn BlobReader>,
     pub(crate) admission: Admission,
