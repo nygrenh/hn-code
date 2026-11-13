@@ -1,1 +1,1 @@
-pub use crate::{Error, ErrorKind, GitWorktreeManager};
+pub use crate::{Error, ErrorKind, GitWorkspace};

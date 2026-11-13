@@ -12,8 +12,6 @@ path = "src/lib.rs"
 [dependencies]
 base = { workspace = true }
 error-base = { workspace = true }
-observe-base = { workspace = true }
-runtime-base = { workspace = true }
 worktree = { workspace = true }
 tokio = { workspace = true, features = [
   "fs",

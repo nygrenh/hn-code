@@ -3092,6 +3092,7 @@ dependencies = [
  "tau-base",
  "tau-error-base",
  "tau-id-base",
+ "tau-runtime-base",
 ]
 
 [[package]]
@@ -3100,8 +3101,6 @@ version = "0.1.0"
 dependencies = [
  "tau-base",
  "tau-error-base",
- "tau-observe-base",
- "tau-runtime-base",
  "tau-worktree",
  "tokio",
 ]
