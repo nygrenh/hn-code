@@ -2,13 +2,15 @@
 
 pub use agent::{
     BlobSink, BlockKind as ModelBlockKind, ModelProvider, ProviderCallId, ProviderCaps, ToolArgs,
-    ToolDescriptor, ToolName, ToolOutcome, ToolRegistry, WorkspaceHandle,
+    ToolDescriptor, ToolName, ToolOutcome, ToolPorts, ToolRegistry,
+    re_exports::{BlockingPool, CommandExecutor, OutputSpool, OutputStream, WorkspaceHandle},
 };
 pub use runtime_base::CancellationToken;
 pub use session::{
     BranchLimits, BranchView, Policy, ToolDecision,
     re_exports::{
-        AttemptId, BlockId, BlockKind, EffectSet, FailureClass, FailureMessage, FinishReason,
-        ItemId, Mode, ModelCallStatus, SessionId, ToolCallId, ToolStatus, TurnId, Usage,
+        ApprovalId, AttemptId, BlockId, BlockKind, EffectSet, Effects, FailureClass,
+        FailureMessage, FinishReason, ItemId, Mode, ModelCallStatus, SessionId, ToolCallId,
+        ToolStatus, TurnId, Usage,
     },
 };

@@ -11,16 +11,6 @@ use tau_turn_engine::{Outcome, TurnDelta, TurnFact};
 
 use crate::{deadlines::class, fixtures::*};
 
-fn completed_statuses(port: &FakePort) -> Vec<ToolStatus> {
-    port.facts()
-        .iter()
-        .filter_map(|fact| match fact {
-            TurnFact::ToolCallCompleted { status, .. } => Some(*status),
-            _ => None,
-        })
-        .collect()
-}
-
 #[tokio::test(start_paused = true)]
 async fn text_round_completes_with_one_block_and_deltas() {
     let provider = FakeProvider::new(vec![text_round("hello")]);
@@ -113,7 +103,7 @@ async fn tool_round_then_final_text_round_sends_the_tool_result_back() {
     let output = watched
         .deltas()
         .into_iter()
-        .any(|d| matches!(d, TurnDelta::ToolOutput { chunk, .. } if chunk == "working"));
+        .any(|d| matches!(d, TurnDelta::ToolOutput { data, .. } if data == b"working"));
     assert!(output);
 }
 
@@ -190,7 +180,7 @@ async fn write_tool_is_not_offered_in_ask_mode_and_a_call_is_not_permitted() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn approval_stub_denial_completes_the_call_denied_without_running_it() {
+async fn denied_approval_completes_the_call_denied_without_running_it() {
     let tool = Arc::new(FakeTool::new(
         "write",
         write_effects(),

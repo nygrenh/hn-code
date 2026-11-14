@@ -3,7 +3,9 @@ use crate::prelude::*;
 
 use session::re_exports::BlockId;
 
-use crate::{TurnDelta, TurnFact, convert::block_kind_to_record};
+use crate::{
+    MAX_DELTA_BYTES, TurnDelta, TurnFact, chunk::text_pieces, convert::block_kind_to_record,
+};
 
 use super::super::{Halt, OpenBlock, Run};
 
@@ -82,10 +84,10 @@ impl Run<'_> {
             rest = tail;
             open.text.push_str(piece);
             let block = open.block;
-            self.ports.port.delta(TurnDelta::Block {
-                block,
-                text: piece.to_owned(),
-            });
+            for text in text_pieces(piece, MAX_DELTA_BYTES) {
+                let text = text.to_owned();
+                self.ports.port.delta(TurnDelta::Block { block, text });
+            }
         }
         Ok(())
     }

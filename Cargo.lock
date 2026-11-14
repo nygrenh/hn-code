@@ -5114,9 +5114,11 @@ dependencies = [
  "tau-agent",
  "tau-error-base",
  "tau-event-records",
+ "tau-exec",
  "tau-runtime-base",
  "tau-session",
  "tau-work-queue",
+ "tau-worktree",
  "tokio",
 ]
 

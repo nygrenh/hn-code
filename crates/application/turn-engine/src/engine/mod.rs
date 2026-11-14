@@ -4,8 +4,8 @@ use crate::prelude::*;
 use std::{fmt, future::Future, time::Duration};
 
 use agent::{
-    BlobSink, ChatRequest, ModelCallRef, ModelProvider, ReasoningReplay, ToolDescriptor,
-    ToolRegistry, WorkspaceHandle,
+    ChatRequest, ModelCallRef, ModelProvider, ReasoningReplay, ToolDescriptor, ToolName, ToolPorts,
+    ToolRegistry,
 };
 use runtime_base::CancellationToken;
 use session::{
@@ -17,8 +17,8 @@ use session::{
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::{
-    ContextBudget, ContextInput, Outcome, PartialBlock, TurnConfig, TurnFact, TurnFailure,
-    TurnPort, TurnReport, UsageSample, assemble, effect_set_to_record,
+    ContextBudget, ContextInput, OpenToolCall, Outcome, PartialBlock, TurnConfig, TurnFact,
+    TurnFailure, TurnPort, TurnReport, UsageSample, assemble, effect_set_to_record,
 };
 
 use halt::Halt;
@@ -59,16 +59,14 @@ impl fmt::Debug for TurnSpec {
 }
 
 /// The ports one turn runs against.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct TurnPorts<'a> {
     /// The model.
     pub provider: &'a dyn ModelProvider,
-    /// The only way a model call reaches an effect.
+    /// The only way a model call reaches an effect; authoritative for names and effects.
     pub tools: &'a dyn ToolRegistry,
-    /// Passed to tools.
-    pub workspace: &'a dyn WorkspaceHandle,
-    /// Passed to tools.
-    pub blobs: &'a dyn BlobSink,
+    /// The session-wide ports every tool call gets.
+    pub tool_ports: ToolPorts<'a>,
     /// The session actor.
     pub port: &'a dyn TurnPort,
 }
@@ -86,14 +84,18 @@ impl fmt::Debug for TurnPorts<'_> {
 ///
 /// Every failure is an outcome, so this cannot fail. Order per round: the steer
 /// boundary, the branch read, `RoundStarted` acked, the provider stream, then each
-/// tool call in order, with `ToolCallStarted` acked before the tool executes.
+/// tool call in order. Per call: registry and offer check, policy decision,
+/// `ToolCallRequested`, an approval wait if needed, `ToolCallStarted` acked before the
+/// tool executes, then `ToolCallCompleted`. Results reach the next round through the
+/// branch read; rounds are bounded by `max_tool_rounds`.
 ///
 /// # Deadlines
 ///
 /// Enforces `provider_first_event`, `provider_idle` and `provider_call_max` per round,
-/// each tool's deadline (capped by `tool_deadline_max`) plus `tool_kill_grace`,
-/// `turn_active_budget` excluding approval waits, and `max_tool_rounds`. Store and
-/// resource waits are the port's.
+/// each tool's deadline (its requested or default deadline, capped by
+/// `tool_deadline_max`) plus `tool_kill_grace`, `turn_active_budget` excluding
+/// approval waits, and `max_tool_rounds`. An approval wait holds no tool deadline.
+/// Store, approval and resource waits are the port's.
 ///
 /// # Cancellation
 ///
@@ -145,6 +147,8 @@ struct Run<'a> {
     delivered: Vec<ItemId>,
     drain_timed_out: bool,
     sample: Option<UsageSample>,
+    offered: Vec<ToolName>,
+    open_tool: Option<OpenToolCall>,
 }
 
 impl<'a> Run<'a> {
@@ -165,6 +169,8 @@ impl<'a> Run<'a> {
             delivered: Vec::new(),
             drain_timed_out: false,
             sample: None,
+            offered: Vec::new(),
+            open_tool: None,
         }
     }
 
@@ -204,6 +210,7 @@ impl<'a> Run<'a> {
         };
         let view = self.guard(self.ports.port.read_branch(limits)).await?;
         let tools = self.offered_tools(caps);
+        self.offered = tools.iter().map(|tool| tool.name().clone()).collect();
         let assembled = assemble(ContextInput {
             call: ModelCallRef::new(self.spec.turn_id, round),
             view: &view,
@@ -255,10 +262,13 @@ impl<'a> Run<'a> {
         self.guard(self.ports.port.commit(fact)).await
     }
 
-    /// Commits a closing fact on a path already ending. Its failure cannot change that
-    /// end, and the actor's completion closes whatever stays open.
-    async fn commit_closing(&self, fact: TurnFact) {
-        let _ignored = timeout_at(self.closing_deadline(), self.ports.port.commit(fact)).await;
+    /// Commits a closing fact on a path already ending; returns whether it acked.
+    /// Its failure cannot change that end, and the actor's completion closes the rest.
+    async fn commit_closing(&self, fact: TurnFact) -> bool {
+        matches!(
+            timeout_at(self.closing_deadline(), self.ports.port.commit(fact)).await,
+            Ok(Ok(()))
+        )
     }
 
     fn closing_deadline(&self) -> Instant {
@@ -305,6 +315,7 @@ impl<'a> Run<'a> {
             wall,
             delivered_steer: self.delivered,
             undelivered_steer,
+            open_tool: self.open_tool,
         }
     }
 }

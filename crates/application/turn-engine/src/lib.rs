@@ -1,8 +1,10 @@
 //! The turn round loop over the provider, tool registry and actor-commit ports.
 //!
-//! [`run_turn`] drives one claimed turn to an [`Outcome`]. It writes nothing
-//! itself: durable facts go through [`TurnPort::commit`], which acks only after the
-//! actor committed them, and ephemeral deltas through [`TurnPort::delta`].
+//! [`run_turn`] drives one claimed turn to an [`Outcome`]: provider rounds, then
+//! tool rounds decided by session policy and dispatched only through the registry.
+//! It writes nothing itself: durable facts go through [`TurnPort::commit`], which
+//! acks only after the actor committed them, approvals through
+//! [`TurnPort::await_approval`], and ephemeral deltas through [`TurnPort::delta`].
 //! [`assemble`] is the pure context selection over a `BranchView`.
 //!
 //! Error kinds: `InvalidConfig` (a rejected [`TurnConfigParts`] value), `Port` (the
@@ -32,9 +34,10 @@ pub use context::{
 pub use convert::{effect_from_agent, effect_set_to_record, effect_to_agent, usage_to_record};
 pub use engine::{TurnPorts, TurnSpec, run_turn};
 pub use failure::{Disposition, disposition};
-pub use outcome::{Outcome, PartialBlock, TurnFailure, TurnReport};
-pub use port::{ApprovalVerdict, ApprovalWait, TurnDelta, TurnFact, TurnPhase, TurnPort};
+pub use outcome::{OpenToolCall, Outcome, PartialBlock, TurnFailure, TurnReport};
+pub use port::{ApprovalVerdict, MAX_DELTA_BYTES, TurnDelta, TurnFact, TurnPhase, TurnPort};
 
+mod chunk;
 mod config;
 mod context;
 mod convert;
@@ -46,3 +49,6 @@ mod port;
 
 pub mod prelude;
 pub mod re_exports;
+
+#[cfg(test)]
+mod tests;
