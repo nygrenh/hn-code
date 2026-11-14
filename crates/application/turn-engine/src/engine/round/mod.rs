@@ -5,16 +5,13 @@ use std::time::Duration;
 
 use agent::{ChatRequest, MAX_TOOL_ARGS_BYTES, ModelEvent, ProviderCallId, ToolArgs, ToolName};
 use futures_util::StreamExt;
-use session::{
-    ToolDecision,
-    re_exports::{EffectSet, FailureClass, FinishReason, ModelCallStatus, ToolCallId, Usage},
-};
+use session::re_exports::{FailureClass, FinishReason, ModelCallStatus, ToolCallId, Usage};
 use tokio::time::{Instant, sleep_until};
 
 use crate::{
-    TurnDelta, TurnFact, TurnPhase, UsageSample,
+    MAX_DELTA_BYTES, TurnDelta, TurnFact, TurnPhase, UsageSample,
+    chunk::text_pieces,
     convert::{finish_to_record, usage_to_record},
-    effect_set_to_record,
 };
 
 use super::{Halt, Run};
@@ -30,19 +27,18 @@ struct PendingCall {
     ended: bool,
 }
 
-/// A durably requested tool call, ready for the tool round.
-pub(super) struct RequestedCall {
+/// A complete tool call of a finished round, not yet requested durably.
+pub(super) struct ModelCall {
     pub(super) tool_call: ToolCallId,
+    pub(super) provider_call_id: ProviderCallId,
     pub(super) tool_name: ToolName,
-    pub(super) effects: EffectSet,
     pub(super) args: ToolArgs,
-    pub(super) decision: ToolDecision,
 }
 
 /// What a finished round leaves for the loop.
 pub(super) struct RoundEnd {
     pub(super) finish: FinishReason,
-    pub(super) calls: Vec<RequestedCall>,
+    pub(super) calls: Vec<ModelCall>,
     pub(super) sample: Option<UsageSample>,
 }
 
@@ -124,7 +120,7 @@ impl Run<'_> {
         };
         drop(stream);
         let reason = finish_to_record(finish);
-        let calls = self.request_calls(&mut state, reason).await?;
+        let calls = Self::take_calls(&mut state, reason)?;
         self.commit(TurnFact::RoundCompleted {
             round,
             status: ModelCallStatus::Ok,
@@ -205,9 +201,12 @@ impl Run<'_> {
                 let call = open_call(state, &call_id)?;
                 call.args.push_str(&json);
                 let tool_call = call.tool_call;
-                self.ports
-                    .port
-                    .delta(TurnDelta::ToolArgs { tool_call, json });
+                for piece in text_pieces(&json, MAX_DELTA_BYTES) {
+                    let json = piece.to_owned();
+                    self.ports
+                        .port
+                        .delta(TurnDelta::ToolArgs { tool_call, json });
+                }
             }
             ModelEvent::ToolCallEnd { call_id } => open_call(state, &call_id)?.ended = true,
             ModelEvent::Usage(usage) => {
@@ -264,60 +263,27 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Requests calls durably before the round closes, deciding each by policy.
+    /// Validates the calls of a `tool_use` finish for the tool round.
     ///
     /// Other finish reasons drop calls unrun: their arguments may be cut short.
-    async fn request_calls(
-        &self,
-        state: &mut Stream,
-        reason: FinishReason,
-    ) -> Result<Vec<RequestedCall>, Halt> {
+    fn take_calls(state: &mut Stream, reason: FinishReason) -> Result<Vec<ModelCall>, Halt> {
         if reason != FinishReason::ToolUse {
             return Ok(Vec::new());
         }
-        let mut requested = Vec::with_capacity(state.calls.len());
-        for (ordinal, call) in (0_u32..).zip(std::mem::take(&mut state.calls)) {
-            let args = ToolArgs::try_new(call.args).map_err(|_too_large| {
-                Halt::invalid_response("tool arguments of a round are too large")
-            })?;
-            let effects = self.declared_effects(&call.tool_name);
-            let policy = self.guard(self.ports.port.read_policy()).await?;
-            let decision = policy.evaluate_call(
-                self.spec.mode,
-                call.tool_name.as_str(),
-                effects,
-                // Argv and path matchers need per-tool argument extraction (P4).
-                &session::ToolArgs::default(),
-            );
-            self.commit(TurnFact::ToolCallRequested {
-                tool_call: call.tool_call,
-                round: state.round,
-                ordinal,
-                provider_call_id: call.provider_call_id,
-                tool_name: call.tool_name.clone(),
-                effects,
-                args: args.clone(),
-                decision,
+        std::mem::take(&mut state.calls)
+            .into_iter()
+            .map(|call| {
+                let args = ToolArgs::try_new(call.args).map_err(|_too_large| {
+                    Halt::invalid_response("tool arguments of a round are too large")
+                })?;
+                Ok(ModelCall {
+                    tool_call: call.tool_call,
+                    provider_call_id: call.provider_call_id,
+                    tool_name: call.tool_name,
+                    args,
+                })
             })
-            .await?;
-            requested.push(RequestedCall {
-                tool_call: call.tool_call,
-                tool_name: call.tool_name,
-                effects,
-                args,
-                decision,
-            });
-        }
-        Ok(requested)
-    }
-
-    // A tool outside the registry counts as external, the safe default.
-    fn declared_effects(&self, name: &ToolName) -> EffectSet {
-        let effects = self.ports.tools.get(name.as_str()).map_or_else(
-            || agent::EffectSet::from(agent::Effect::External),
-            |tool| tool.descriptor().effects(),
-        );
-        effect_set_to_record(effects)
+            .collect()
     }
 }
 

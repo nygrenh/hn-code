@@ -34,11 +34,11 @@ fn run_turn_future_is_send_so_an_actor_can_spawn_it() {
     let provider = FakeProvider::new(vec![text_round("x")]);
     let port = FakePort::new("hi");
     let registry = agent::StaticToolRegistry::empty();
+    let tool_ports = crate::stubs::Ports::new();
     let ports = TurnPorts {
         provider: &provider,
         tools: &registry,
-        workspace: &NoWorkspace,
-        blobs: &NoWorkspace,
+        tool_ports: tool_ports.tool_ports(),
         port: &port,
     };
     let future = run_turn(
@@ -64,7 +64,9 @@ fn debug_output_redacts_text() {
             "{:?}",
             TurnDelta::ToolOutput {
                 tool_call: ToolCallId::from_bytes([2; 16]),
-                chunk: secret.to_owned()
+                stream: agent::re_exports::OutputStream::Stdout,
+                offset: 0,
+                data: secret.as_bytes().to_vec(),
             }
         ),
         format!(

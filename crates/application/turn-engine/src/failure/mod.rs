@@ -43,6 +43,9 @@ pub fn disposition(kind: &AgentKind) -> Disposition {
         AgentKind::InvalidResponse => failed(FailureClass::ProviderInvalidResponse),
         AgentKind::Cancelled => Disposition::Stop,
         AgentKind::Workspace => failed(FailureClass::WorkspaceError),
-        AgentKind::Blobs | AgentKind::Internal => failed(FailureClass::Internal),
+        // A process port failure (spawn, spool, cleanup) is the host's, not the model's.
+        AgentKind::Process | AgentKind::Blobs | AgentKind::Internal => {
+            failed(FailureClass::Internal)
+        }
     }
 }

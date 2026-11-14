@@ -1,104 +1,178 @@
-//! One tool round: each requested call in order, dispatched through the registry only.
+//! One tool round: each call in order, decided by policy, dispatched through the registry.
 use crate::prelude::*;
 
 use std::time::Duration;
 
-use agent::{Tool, ToolContext, ToolOutcome, ToolProgress};
+use agent::{Effect, Tool, ToolOutcome};
 use session::{
     ToolDecision,
-    re_exports::{AttemptId, ToolCallId, ToolStatus},
+    re_exports::{ApprovalId, AttemptId, Effects, ToolCallId, ToolStatus},
 };
-use tokio::time::{Instant, sleep_until, timeout_at};
+use tokio::time::Instant;
 
-use crate::{
-    ApprovalVerdict, ApprovalWait, TurnDelta, TurnFact, TurnPhase, TurnPort,
-    convert::tool_status_to_record,
-};
+use crate::{ApprovalVerdict, OpenToolCall, TurnFact, TurnPhase, effect_set_to_record};
 
-use super::{Halt, Run, round::RequestedCall};
+use super::{Halt, Run, round::ModelCall};
 
-/// Offers a tool's live output as ephemeral deltas.
-struct DeltaProgress<'a> {
-    port: &'a dyn TurnPort,
-    tool_call: ToolCallId,
+mod execute;
+mod progress;
+
+/// A call that may run, with what its execution needs.
+struct Permitted<'t> {
+    call: ModelCall,
+    tool: &'t dyn Tool,
+    deadline: Duration,
 }
 
-impl ToolProgress for DeltaProgress<'_> {
-    fn output(&self, chunk: &str) {
-        self.port.delta(TurnDelta::ToolOutput {
-            tool_call: self.tool_call,
-            chunk: chunk.to_owned(),
-        });
-    }
-}
-
-/// How waiting for a running tool ended.
-enum Wait {
-    Done(Box<Result<ToolOutcome, agent::Error>>),
-    Stop,
-    Budget,
-    HardDeadline,
-}
-
-impl Run<'_> {
+impl<'a> Run<'a> {
     pub(super) async fn run_tools(
         &mut self,
         round: u32,
-        calls: Vec<RequestedCall>,
+        calls: Vec<ModelCall>,
     ) -> Result<(), Halt> {
-        for call in calls {
-            self.run_tool(round, call).await?;
+        for (ordinal, call) in (0_u32..).zip(calls) {
+            self.run_tool(round, ordinal, call).await?;
         }
         Ok(())
     }
 
-    async fn run_tool(&mut self, round: u32, call: RequestedCall) -> Result<(), Halt> {
+    async fn run_tool(&mut self, round: u32, ordinal: u32, call: ModelCall) -> Result<(), Halt> {
         let tools = self.ports.tools;
-        let Some(tool) = tools.get(call.tool_name.as_str()) else {
+        // The registry is authoritative; a name it lacks or that was not offered never runs.
+        let tool = tools
+            .get(call.tool_name.as_str())
+            .filter(|_| self.offered.contains(&call.tool_name));
+        let effects = tool.map_or_else(
+            || agent::EffectSet::from(Effect::External),
+            |tool| tool.descriptor().effects(),
+        );
+        let decision = match tool {
+            Some(tool) => self.decide(tool, &call).await?,
+            None => ToolDecision::NotPermitted,
+        };
+        self.commit(TurnFact::ToolCallRequested {
+            tool_call: call.tool_call,
+            round,
+            ordinal,
+            provider_call_id: call.provider_call_id.clone(),
+            tool_name: call.tool_name.clone(),
+            effects: effect_set_to_record(effects),
+            args: call.args.clone(),
+            decision,
+        })
+        .await?;
+        self.open_tool = Some(OpenToolCall {
+            tool_call: call.tool_call,
+            partial_effects: Effects::None,
+        });
+        let Some(tool) = tool else {
+            let text = "tool is not available in this turn";
             return self
-                .refuse(
-                    call.tool_call,
-                    ToolStatus::NotPermitted,
-                    "tool does not exist",
-                )
+                .refuse(call.tool_call, ToolStatus::NotPermitted, text)
                 .await;
         };
-        match call.decision {
+        match decision {
             ToolDecision::NotPermitted => {
+                let text = "tool is not permitted in this mode";
                 return self
-                    .refuse(
-                        call.tool_call,
-                        ToolStatus::NotPermitted,
-                        "tool is not permitted in this mode",
-                    )
+                    .refuse(call.tool_call, ToolStatus::NotPermitted, text)
                     .await;
             }
             ToolDecision::NeedsApproval => {
-                self.phase(round, TurnPhase::AwaitingApproval);
-                match self.wait_for_approval(&call).await? {
-                    ApprovalVerdict::Approved => {}
-                    ApprovalVerdict::Denied { reason } => {
-                        let text = reason.unwrap_or_else(|| "the user denied this call".to_owned());
-                        return self.refuse(call.tool_call, ToolStatus::Denied, &text).await;
-                    }
-                    ApprovalVerdict::TimedOut => {
-                        return self
-                            .refuse(
-                                call.tool_call,
-                                ToolStatus::ApprovalTimedOut,
-                                "approval timed out",
-                            )
-                            .await;
-                    }
+                if let Some((status, text)) = self.approve(round, &call, effects).await? {
+                    return self.refuse(call.tool_call, status, &text).await;
                 }
             }
             ToolDecision::AutoAllowed | ToolDecision::RuleAllowed(_) => {}
         }
         let deadline = tool
-            .descriptor()
-            .deadlines()
-            .default_deadline()
+            .requested_deadline(&call.args)
+            .unwrap_or_else(|| tool.descriptor().deadlines().default_deadline())
             .min(self.spec.config.parts().tool_deadline_max);
+        let tool_call = call.tool_call;
+        if let Some((status, text)) = self.start(tool_call, deadline).await? {
+            return self.refuse(tool_call, status, text).await;
+        }
+        self.phase(round, TurnPhase::RunningTool);
+        self.execute(Permitted {
+            call,
+            tool,
+            deadline,
+        })
+        .await
+    }
+
+    /// Reads the policy now, so a rule remembered for an earlier call applies.
+    async fn decide(&self, tool: &dyn Tool, call: &ModelCall) -> Result<ToolDecision, Halt> {
+        let policy = self.guard(self.ports.port.read_policy()).await?;
+        let subject = tool.policy_subject(&call.args);
+        let args = session::ToolArgs {
+            argv: subject.argv(),
+            paths: subject.paths(),
+        };
+        let effects = effect_set_to_record(tool.descriptor().effects());
+        Ok(policy.evaluate_call(self.spec.mode, call.tool_name.as_str(), effects, &args))
+    }
+
+    /// Requests and awaits an approval; `Some` is the refusal the model reads instead.
+    async fn approve(
+        &mut self,
+        round: u32,
+        call: &ModelCall,
+        effects: agent::EffectSet,
+    ) -> Result<Option<(ToolStatus, String)>, Halt> {
+        let approval = ApprovalId::random().map_err(|source| {
+            Halt::from_error(
+                turn_engine_err!(Entropy, "no approval id", source),
+                &self.cancel,
+            )
+        })?;
+        self.commit(TurnFact::ApprovalRequested {
+            approval,
+            tool_call: call.tool_call,
+            tool_name: call.tool_name.clone(),
+            effects: effect_set_to_record(effects),
+            args: call.args.clone(),
+        })
+        .await?;
+        self.phase(round, TurnPhase::AwaitingApproval);
+        Ok(match self.wait_for_approval(approval).await? {
+            ApprovalVerdict::Approved => None,
+            ApprovalVerdict::Denied { reason } => Some((
+                ToolStatus::Denied,
+                reason.map_or_else(
+                    || "the user denied this call".to_owned(),
+                    |reason| format!("the user denied this call: {reason}"),
+                ),
+            )),
+            ApprovalVerdict::TimedOut => Some((
+                ToolStatus::ApprovalTimedOut,
+                "approval timed out; treat the call as denied".to_owned(),
+            )),
+            ApprovalVerdict::CancelledByStop => return Err(Halt::Stop),
+        })
+    }
+
+    /// Waits without the budget running; only the token ends the wait early.
+    async fn wait_for_approval(&mut self, approval: ApprovalId) -> Result<ApprovalVerdict, Halt> {
+        let started = Instant::now();
+        let verdict = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err(Halt::Stop),
+            verdict = self.ports.port.await_approval(approval) => verdict,
+        };
+        let waited = started.elapsed();
+        self.paused += waited;
+        self.budget_deadline += waited;
+        verdict.map_err(|error| Halt::from_error(error, &self.cancel))
+    }
+
+    /// Commits `ToolCallStarted`; `Some` is the refusal for a resource wait that expired.
+    async fn start(
+        &self,
+        tool_call: ToolCallId,
+        deadline: Duration,
+    ) -> Result<Option<(ToolStatus, &'static str)>, Halt> {
         let attempt = AttemptId::random().map_err(|source| {
             Halt::from_error(
                 turn_engine_err!(Entropy, "no attempt id", source),
@@ -107,154 +181,29 @@ impl Run<'_> {
         })?;
         let started = self
             .race(self.ports.port.commit(TurnFact::ToolCallStarted {
-                tool_call: call.tool_call,
+                tool_call,
                 attempt,
                 deadline,
             }))
             .await?;
-        match started.map_err(|error| (error.kind(), error)) {
-            Ok(()) => {}
-            Err((ErrorKind::WorkspaceBusy, _)) => {
-                let text = "the workspace stayed busy";
-                return self
-                    .refuse(call.tool_call, ToolStatus::WorkspaceBusy, text)
-                    .await;
-            }
-            Err((ErrorKind::ResourceBusy, _)) => {
-                let text = "a resource stayed busy";
-                return self
-                    .refuse(call.tool_call, ToolStatus::ResourceBusy, text)
-                    .await;
-            }
-            Err((_, error)) => return Err(Halt::from_error(error, &self.cancel)),
-        }
-        self.phase(round, TurnPhase::RunningTool);
-        self.execute(tool, call, deadline).await
-    }
-
-    /// Waits without the budget running; only the token ends the wait early.
-    async fn wait_for_approval(&mut self, call: &RequestedCall) -> Result<ApprovalVerdict, Halt> {
-        let wait = ApprovalWait {
-            tool_call: call.tool_call,
-            tool_name: call.tool_name.clone(),
-            effects: call.effects,
-            args: call.args.clone(),
-        };
-        let started = Instant::now();
-        let verdict = tokio::select! {
-            biased;
-            () = self.cancel.cancelled() => return Err(Halt::Stop),
-            verdict = self.ports.port.await_approval(wait) => verdict,
-        };
-        let waited = started.elapsed();
-        self.paused += waited;
-        self.budget_deadline += waited;
-        verdict.map_err(|error| Halt::from_error(error, &self.cancel))
-    }
-
-    async fn execute(
-        &mut self,
-        tool: &dyn Tool,
-        call: RequestedCall,
-        deadline: Duration,
-    ) -> Result<(), Halt> {
-        let parts = *self.spec.config.parts();
-        let tool_call = call.tool_call;
-        let token = self.cancel.child();
-        let progress = DeltaProgress {
-            port: self.ports.port,
-            tool_call,
-        };
-        let context = ToolContext::new(
-            self.spec.session_id,
-            self.ports.workspace,
-            self.ports.blobs,
-            &progress,
-            token.clone(),
-            std::time::Instant::now() + deadline,
-        );
-        let started = Instant::now();
-        let hard_deadline = started + deadline + parts.tool_kill_grace;
-        let mut invocation = tool.invoke(context, call.args);
-        let wait = tokio::select! {
-            biased;
-            result = &mut invocation => Wait::Done(Box::new(result)),
-            () = self.cancel.cancelled() => Wait::Stop,
-            () = sleep_until(self.budget_deadline) => Wait::Budget,
-            () = sleep_until(hard_deadline) => Wait::HardDeadline,
-        };
-        match wait {
-            Wait::Done(done) => match *done {
-                // A tool that ended because of a Stop still gets its outcome recorded.
-                Ok(outcome) if self.cancel.is_cancelled() => {
-                    let drain = Instant::now() + parts.stop_drain_deadline;
-                    self.drain_deadline.get_or_insert(drain);
-                    self.commit_closing(completed(tool_call, outcome, started.elapsed()))
-                        .await;
-                    Err(Halt::Stop)
+        match started {
+            Ok(()) => Ok(None),
+            Err(error) => match error.kind() {
+                ErrorKind::WorkspaceBusy => Ok(Some((
+                    ToolStatus::WorkspaceBusy,
+                    "the workspace stayed busy",
+                ))),
+                ErrorKind::ResourceBusy => {
+                    Ok(Some((ToolStatus::ResourceBusy, "a resource stayed busy")))
                 }
-                Ok(outcome) => {
-                    self.commit(completed(tool_call, outcome, started.elapsed()))
-                        .await
-                }
-                Err(error) => Err(self.tool_failed(tool_call, error, started).await),
+                _ => Err(Halt::from_error(error, &self.cancel)),
             },
-            // Dropping the future is the hard stop; the executor's kill-on-drop reaps.
-            Wait::HardDeadline => {
-                drop(invocation);
-                let outcome =
-                    ToolOutcome::new(agent::ToolStatus::TimedOut, "tool exceeded its deadline");
-                self.commit(completed(tool_call, outcome, started.elapsed()))
-                    .await
-            }
-            Wait::Stop | Wait::Budget => {
-                token.cancel();
-                let drain = Instant::now() + parts.stop_drain_deadline;
-                self.drain_deadline = Some(drain);
-                match timeout_at(drain, &mut invocation).await {
-                    Ok(Ok(outcome)) => {
-                        drop(invocation);
-                        let fact = completed(tool_call, outcome, started.elapsed());
-                        self.commit_closing(fact).await;
-                    }
-                    Ok(Err(_cancelled)) => {}
-                    Err(_elapsed) => self.drain_timed_out = true,
-                }
-                Err(match wait {
-                    Wait::Stop => Halt::Stop,
-                    _ => Halt::budget(),
-                })
-            }
         }
-    }
-
-    /// A tool error the model cannot act on fails the turn; the call is closed first.
-    async fn tool_failed(
-        &self,
-        tool_call: ToolCallId,
-        error: agent::Error,
-        started: Instant,
-    ) -> Halt {
-        let halt = Halt::from_error(Error::from_agent(error), &self.cancel);
-        if let Halt::Fail(failure) = &halt {
-            let text = failure.message.as_str().to_owned();
-            let status = agent::ToolStatus::Error {
-                message: text.clone(),
-            };
-            self.commit_closing(TurnFact::ToolCallCompleted {
-                tool_call,
-                status: ToolStatus::Error,
-                outcome: ToolOutcome::new(status, text),
-                duration: Some(started.elapsed()),
-            })
-            .await;
-        }
-        halt
     }
 
     /// Ends a call that never ran; the model reads the text and the turn continues.
     async fn refuse(
-        &self,
+        &mut self,
         tool_call: ToolCallId,
         status: ToolStatus,
         text: &str,
@@ -270,16 +219,27 @@ impl Run<'_> {
             status,
             outcome,
             duration: None,
+            partial_effects: Effects::None,
         })
-        .await
+        .await?;
+        self.open_tool = None;
+        Ok(())
     }
 }
 
-fn completed(tool_call: ToolCallId, outcome: ToolOutcome, duration: Duration) -> TurnFact {
-    TurnFact::ToolCallCompleted {
-        tool_call,
-        status: tool_status_to_record(outcome.status()),
-        outcome,
-        duration: Some(duration),
+/// `Possible` when a tool that can change the world ended before finishing.
+fn partial_effects(effects: agent::EffectSet, status: &agent::ToolStatus) -> Effects {
+    let early = matches!(
+        status,
+        agent::ToolStatus::TimedOut | agent::ToolStatus::Cancelled
+    );
+    if early && changes_world(effects) {
+        Effects::Possible
+    } else {
+        Effects::None
     }
+}
+
+fn changes_world(effects: agent::EffectSet) -> bool {
+    effects.iter().any(|effect| effect != Effect::ReadWorkspace)
 }

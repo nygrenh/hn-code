@@ -2,30 +2,31 @@
 
 use std::{
     collections::VecDeque,
-    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use agent::{
-    BlobRef, BlobSink, BlockIndex, BlockKind, BoundedRead, ChatRequest, EffectSet, FinishReason,
-    ModelEvent, ModelProvider, OutputKind, ProviderCallId, ProviderCaps, ReasoningReplay,
-    StaticToolRegistry, TokenUsage, Tool, ToolArgs, ToolContext, ToolDeadlines, ToolDescriptor,
-    ToolName, ToolOutcome, ToolStatus as AgentToolStatus, WorkspaceHandle,
-    re_exports::{BoxFuture, BoxStream, CancellationToken},
+    BlockIndex, BlockKind, ChatRequest, EffectSet, FinishReason, ModelEvent, ModelProvider,
+    OutputKind, PolicySubject, ProviderCallId, ProviderCaps, ReasoningReplay, StaticToolRegistry,
+    TokenUsage, Tool, ToolArgs, ToolContext, ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome,
+    ToolStatus as AgentToolStatus,
+    re_exports::{BoxFuture, BoxStream, CancellationToken, OutputSpool, OutputStream},
 };
 use session::{
     BlockRecord, BlockState, BranchLimits, BranchTurn, BranchView, MessageOrigin, MessageRecord,
     Policy, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord, TurnState,
     re_exports::{
-        ArgsContent, BoundedText, Content, EventSeq, ItemId, MessageId, Mode, SessionId, Timestamp,
-        ToolStatus, TurnId, Usage,
+        ApprovalId, ArgsContent, BoundedText, Content, EventSeq, ItemId, MessageId, Mode,
+        SessionId, Timestamp, ToolCallId, ToolStatus, TurnId, Usage,
     },
 };
 use tau_turn_engine::{
-    ApprovalVerdict, ApprovalWait, ContextBudget, Error, ErrorKind, TurnConfig, TurnConfigParts,
-    TurnDelta, TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec, run_turn,
+    ApprovalVerdict, ContextBudget, Error, ErrorKind, TurnConfig, TurnConfigParts, TurnDelta,
+    TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec, run_turn,
 };
+
+use crate::stubs::{MemorySpool, Ports};
 
 pub const TURN: TurnId = TurnId::from_bytes([7; 16]);
 pub const SESSION: SessionId = SessionId::from_bytes([1; 16]);
@@ -288,23 +289,41 @@ pub enum Behavior {
     Hang,
     HonourCancel,
     Fail(agent::ErrorKind),
+    /// Writes each chunk to the spool and the progress sink on stdout, then replies.
+    Emit(Vec<Vec<u8>>),
+    /// Waits for its context deadline and reports a timeout.
+    HonourDeadline,
 }
 
 pub struct FakeTool {
     descriptor: ToolDescriptor,
     behavior: Behavior,
     pub invoked: Mutex<Vec<usize>>,
+    /// The deadline each invocation's context carried, measured at invocation.
+    pub deadlines: Mutex<Vec<Duration>>,
     port: Option<Arc<FakePort>>,
+    subject: Option<PolicySubject>,
 }
 
 impl FakeTool {
     pub fn new(name: &str, effects: EffectSet, deadline: Duration, behavior: Behavior) -> Self {
+        Self::with_max(name, effects, deadline, deadline, behavior)
+    }
+
+    /// A tool whose calls may ask for up to `max` through `{"timeout_secs":n}`.
+    pub fn with_max(
+        name: &str,
+        effects: EffectSet,
+        deadline: Duration,
+        max: Duration,
+        behavior: Behavior,
+    ) -> Self {
         let descriptor = ToolDescriptor::try_new(
             ToolName::try_new(name).expect("valid name"),
             "a fake tool",
             "{\"type\":\"object\"}",
             effects,
-            ToolDeadlines::try_new(deadline, deadline).expect("valid deadlines"),
+            ToolDeadlines::try_new(deadline, max).expect("valid deadlines"),
             OutputKind::Text,
         )
         .expect("valid descriptor");
@@ -312,7 +331,9 @@ impl FakeTool {
             descriptor,
             behavior,
             invoked: Mutex::new(Vec::new()),
+            deadlines: Mutex::new(Vec::new()),
             port: None,
+            subject: None,
         }
     }
 
@@ -320,6 +341,16 @@ impl FakeTool {
     pub fn watching(mut self, port: Arc<FakePort>) -> Self {
         self.port = Some(port);
         self
+    }
+
+    /// Reports `subject` to policy for every call.
+    pub fn with_subject(mut self, subject: PolicySubject) -> Self {
+        self.subject = Some(subject);
+        self
+    }
+
+    pub fn invocations(&self) -> usize {
+        self.invoked.lock().expect("lock").len()
     }
 }
 
@@ -335,9 +366,14 @@ impl Tool for FakeTool {
     ) -> BoxFuture<'a, Result<ToolOutcome, agent::Error>> {
         let seen = self.port.as_ref().map_or(0, |port| port.facts().len());
         self.invoked.lock().expect("lock").push(seen);
+        let remaining = context
+            .deadline()
+            .saturating_duration_since(std::time::Instant::now());
+        self.deadlines.lock().expect("lock").push(remaining);
         let behavior = self.behavior.clone();
         Box::pin(async move {
-            context.progress().output("working");
+            let progress = context.progress();
+            progress.output(OutputStream::Stdout, b"working");
             match behavior {
                 Behavior::Reply(text) => Ok(ToolOutcome::new(AgentToolStatus::Ok, text)),
                 Behavior::Hang => std::future::pending().await,
@@ -346,52 +382,33 @@ impl Tool for FakeTool {
                     Ok(ToolOutcome::new(AgentToolStatus::Cancelled, "cancelled"))
                 }
                 Behavior::Fail(kind) => Err(agent::Error::new(kind, "tool port failed")),
+                Behavior::Emit(chunks) => {
+                    for chunk in chunks {
+                        context.spool().append(chunk.clone()).await.expect("spool");
+                        progress.output(OutputStream::Stdout, &chunk);
+                    }
+                    Ok(ToolOutcome::new(AgentToolStatus::Ok, "emitted"))
+                }
+                Behavior::HonourDeadline => {
+                    tokio::time::sleep(remaining).await;
+                    Ok(ToolOutcome::new(AgentToolStatus::TimedOut, "timed out"))
+                }
             }
         })
     }
-}
 
-pub struct NoWorkspace;
-
-impl WorkspaceHandle for NoWorkspace {
-    fn root(&self) -> &Path {
-        Path::new("/nonexistent")
+    fn policy_subject(&self, _args: &ToolArgs) -> PolicySubject {
+        self.subject.clone().unwrap_or_default()
     }
 
-    fn read_file<'a>(
-        &'a self,
-        _path: &'a Path,
-        _limit: u64,
-    ) -> BoxFuture<'a, Result<BoundedRead, agent::Error>> {
-        Box::pin(async {
-            Err(agent::Error::new(
-                agent::ErrorKind::Workspace,
-                "no workspace",
-            ))
-        })
-    }
-
-    fn write_file<'a>(
-        &'a self,
-        _path: &'a Path,
-        _contents: &'a [u8],
-    ) -> BoxFuture<'a, Result<(), agent::Error>> {
-        Box::pin(async {
-            Err(agent::Error::new(
-                agent::ErrorKind::Workspace,
-                "no workspace",
-            ))
-        })
-    }
-}
-
-impl BlobSink for NoWorkspace {
-    fn put<'a>(
-        &'a self,
-        _media_type: &'a str,
-        _bytes: Vec<u8>,
-    ) -> BoxFuture<'a, Result<BlobRef, agent::Error>> {
-        Box::pin(async { Err(agent::Error::new(agent::ErrorKind::Blobs, "no blobs")) })
+    fn requested_deadline(&self, args: &ToolArgs) -> Option<Duration> {
+        let secs = args
+            .as_str()
+            .strip_prefix("{\"timeout_secs\":")?
+            .strip_suffix('}')?
+            .parse()
+            .ok()?;
+        Some(Duration::from_secs(secs).min(self.descriptor.deadlines().max_deadline()))
     }
 }
 
@@ -411,15 +428,21 @@ pub struct PortState {
     pub steer: Vec<Steer>,
     pub boundaries: Vec<u32>,
     pub approval: Option<(Duration, ApprovalVerdict)>,
-    pub approvals: Vec<ApprovalWait>,
+    /// Approvals awaited, in order.
+    pub approvals: Vec<ApprovalId>,
+    /// Replaces the policy once an approval is answered, as `remember` would.
+    pub remember: Option<Policy>,
     pub fail_commit: Option<fn(&TurnFact) -> bool>,
     pub busy: Option<ErrorKind>,
+    /// Spools opened, by call, with what each received.
+    pub spools: Vec<(ToolCallId, MemorySpool)>,
+    pub fail_spool: bool,
 }
 
 /// Plays the actor: commits facts into an in-memory current turn.
 pub struct FakePort {
     pub state: Mutex<PortState>,
-    pub policy: Policy,
+    pub policy: Mutex<Policy>,
 }
 
 impl FakePort {
@@ -434,8 +457,14 @@ impl FakePort {
         };
         Self {
             state: Mutex::new(state),
-            policy: Policy::new(mode, None),
+            policy: Mutex::new(Policy::new(mode, None)),
         }
+    }
+
+    pub fn with_policy(user: &str, policy: Policy) -> Self {
+        let port = Self::new(user);
+        *port.policy.lock().expect("lock") = policy;
+        port
     }
 
     pub fn edit(&self, change: impl FnOnce(&mut PortState)) {
@@ -611,20 +640,41 @@ impl TurnPort for FakePort {
     }
 
     fn read_policy(&self) -> BoxFuture<'_, Result<Policy, Error>> {
-        Box::pin(async move { Ok(self.policy.clone()) })
+        Box::pin(async move { Ok(self.policy.lock().expect("lock").clone()) })
     }
 
-    fn await_approval(&self, wait: ApprovalWait) -> BoxFuture<'_, Result<ApprovalVerdict, Error>> {
+    fn await_approval(
+        &self,
+        approval: ApprovalId,
+    ) -> BoxFuture<'_, Result<ApprovalVerdict, Error>> {
         Box::pin(async move {
             let configured = {
                 let mut state = self.state.lock().expect("lock");
-                state.approvals.push(wait);
+                state.approvals.push(approval);
                 state.approval.clone()
             };
             let (delay, verdict) =
                 configured.unwrap_or((Duration::ZERO, ApprovalVerdict::Denied { reason: None }));
             tokio::time::sleep(delay).await;
+            if let Some(policy) = self.state.lock().expect("lock").remember.take() {
+                *self.policy.lock().expect("lock") = policy;
+            }
             Ok(verdict)
+        })
+    }
+
+    fn open_spool(
+        &self,
+        tool_call: ToolCallId,
+    ) -> BoxFuture<'_, Result<Box<dyn OutputSpool>, Error>> {
+        Box::pin(async move {
+            let mut state = self.state.lock().expect("lock");
+            if state.fail_spool {
+                return Err(port_error());
+            }
+            let spool = MemorySpool::default();
+            state.spools.push((tool_call, spool.clone()));
+            Ok(Box::new(spool) as Box<dyn OutputSpool>)
         })
     }
 }
@@ -655,11 +705,11 @@ pub async fn run(
     cancel: CancellationToken,
 ) -> TurnReport {
     let registry = StaticToolRegistry::try_new(tools).expect("distinct tools");
+    let tool_ports = Ports::new();
     let ports = TurnPorts {
         provider,
         tools: &registry,
-        workspace: &NoWorkspace,
-        blobs: &NoWorkspace,
+        tool_ports: tool_ports.tool_ports(),
         port,
     };
     run_turn(spec, ports, cancel).await
@@ -686,4 +736,40 @@ pub fn read_effects() -> EffectSet {
 
 pub fn write_effects() -> EffectSet {
     EffectSet::from(agent::Effect::WriteWorkspace)
+}
+
+pub fn process_effects() -> EffectSet {
+    EffectSet::from(agent::Effect::RunProcess)
+}
+
+/// The statuses of every `ToolCallCompleted`, in order.
+pub fn completed_statuses(port: &FakePort) -> Vec<ToolStatus> {
+    port.facts()
+        .iter()
+        .filter_map(|fact| match fact {
+            TurnFact::ToolCallCompleted { status, .. } => Some(*status),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The decisions of every `ToolCallRequested`, in order.
+pub fn decisions(port: &FakePort) -> Vec<session::ToolDecision> {
+    port.facts()
+        .iter()
+        .filter_map(|fact| match fact {
+            TurnFact::ToolCallRequested { decision, .. } => Some(*decision),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn started_deadlines(port: &FakePort) -> Vec<Duration> {
+    port.facts()
+        .iter()
+        .filter_map(|fact| match fact {
+            TurnFact::ToolCallStarted { deadline, .. } => Some(*deadline),
+            _ => None,
+        })
+        .collect()
 }

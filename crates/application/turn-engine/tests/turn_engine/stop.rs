@@ -163,11 +163,13 @@ async fn stop_during_a_hung_tool_returns_within_the_drain_deadline() {
             ..
         }
     ));
-    // The actor closes the dropped call; the engine records nothing for it.
+    // The actor closes the dropped call; the engine reports it open instead.
     assert!(
         !port
             .facts()
             .iter()
             .any(|f| matches!(f, TurnFact::ToolCallCompleted { .. }))
     );
+    let open = report.open_tool.expect("the dropped call is reported open");
+    assert_eq!(open.partial_effects, session::re_exports::Effects::None);
 }
