@@ -11,7 +11,25 @@ path = "src/lib.rs"
 
 [dependencies]
 agent = { workspace = true }
+base = { workspace = true }
 error-base = { workspace = true }
 exec = { workspace = true }
+json-base = { workspace = true }
+# search: linear-time matching with a compile-size bound.
+regex = { workspace = true }
 runtime-base = { workspace = true }
+serde = { workspace = true }
+# edit/write: line diffs with a time bound.
+similar = { workspace = true }
+tokio = { workspace = true, features = ["macros", "time"] }
 worktree = { workspace = true }
+
+[dev-dependencies]
+exec-local = { workspace = true }
+id-base = { workspace = true }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt",
+  "rt-multi-thread",
+  "time",
+] }
