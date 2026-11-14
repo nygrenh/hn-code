@@ -1,0 +1,144 @@
+//! The update function.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use std::time::{Duration, Instant};
+
+use client_state::re_exports::SessionId;
+use client_state::view::Q;
+use iced::widget::{operation, scrollable, text_editor};
+use iced::{Task, window};
+
+use crate::conversation;
+use crate::session_ui::follow_after;
+use crate::settings::{self, SettingsMsg};
+
+use super::{App, Message};
+
+/// Length of the transcript fade on a session switch.
+const SWITCH: Duration = Duration::from_millis(200);
+
+impl App {
+    /// Applies one message; layout and preference changes are saved.
+    pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
+        let persist = matches!(
+            message,
+            Message::DropPane(..)
+                | Message::MovePane(_)
+                | Message::TogglePane(_)
+                | Message::ResetLayout
+                | Message::ApplyLayout(_)
+                | Message::SaveLayout
+                | Message::DeleteLayout(_)
+                | Message::FocusPane(_)
+                | Message::ToggleTheme
+                | Message::ToggleSidebar
+                | Message::Settings(
+                    SettingsMsg::Theme(_)
+                        | SettingsMsg::Accent(_)
+                        | SettingsMsg::UiFont(_)
+                        | SettingsMsg::CodeFont(_)
+                        | SettingsMsg::Sidebar(_)
+                        | SettingsMsg::Reduce(_)
+                        | SettingsMsg::Reset
+                )
+        );
+        let task = self.update_inner(message);
+        if persist {
+            self.save();
+        }
+        task
+    }
+
+    fn update_inner(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Noop => {}
+            Message::Key(event) => return self.key(event),
+            Message::CloseRequested(id) => {
+                // Divider drags are only saved here.
+                self.save();
+                return window::close(id).chain(iced::exit());
+            }
+            Message::Palette(m) => return self.palette_update(m),
+            Message::Settings(m) => self.settings_update(m),
+            Message::DismissNotice => self.notice = None,
+            Message::Frame(now) => return self.frame(now),
+            Message::SelectSession(id) => self.switch_to(id),
+            Message::ToggleProject(p) => {
+                if !self.collapsed.remove(&p) {
+                    self.collapsed.insert(p);
+                }
+            }
+            Message::SearchChanged(s) => self.search = s,
+            Message::Edit(action) => self.input.perform(action),
+            Message::ChatScrolled(off, max) => {
+                if !self.restore {
+                    self.follow = follow_after(self.follow, self.scroll, off, max);
+                    self.scroll = off;
+                }
+            }
+            Message::JumpLatest => {
+                self.follow = true;
+                return operation::snap_to_end(conversation::LIST_ID);
+            }
+            Message::ToggleBlock(session, block) => {
+                if !self.toggled.remove(&(session, block)) {
+                    self.toggled.insert((session, block));
+                }
+            }
+            Message::ToggleSidebar => self.sidebar = !self.sidebar,
+            Message::ToggleTheme => self.toggle_theme(),
+            other => return self.pane_update(other),
+        }
+        Task::none()
+    }
+
+    fn frame(&mut self, now: Instant) -> Task<Message> {
+        self.step_theme_fade(now);
+        let Some(start) = self.switch_start else {
+            return Task::none();
+        };
+        let len = settings::motion(SWITCH, self.settings.reduce_motion);
+        let t = now.saturating_duration_since(start).as_secs_f32() / len.as_secs_f32().max(1e-3);
+        self.switch_t = t.min(1.0);
+        if t >= 1.0 {
+            self.switch_start = None;
+        }
+        if !std::mem::take(&mut self.restore) {
+            return Task::none();
+        }
+        if self.follow {
+            operation::snap_to_end(conversation::LIST_ID)
+        } else {
+            let to = scrollable::AbsoluteOffset {
+                x: 0.0,
+                y: self.scroll,
+            };
+            operation::scroll_to(conversation::LIST_ID, to)
+        }
+    }
+
+    /// Saves the outgoing session's draft and scroll, then shows `id` with a fade.
+    pub(crate) fn switch_to(&mut self, id: Q<SessionId>) {
+        if self.active == Some(id) {
+            return;
+        }
+        if let Some(old) = self.active {
+            let draft = self.input.text().trim_end_matches('\n').to_owned();
+            self.session_ui
+                .entry(old)
+                .or_default()
+                .save(draft, self.scroll, self.follow);
+        }
+        self.active = Some(id);
+        let ui = self.session_ui.get(&id).cloned().unwrap_or_default();
+        self.input = text_editor::Content::with_text(&ui.draft);
+        self.input
+            .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+        self.scroll = ui.scroll;
+        self.follow = ui.follow;
+        self.restore = true;
+        self.switch_start = Some(Instant::now());
+        self.switch_t = 0.0;
+    }
+}
