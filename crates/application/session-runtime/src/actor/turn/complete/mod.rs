@@ -12,7 +12,7 @@ use turn_engine::{Outcome, PartialBlock, TurnReport};
 use work_queue::{AttemptAction, AttemptState, FailureClass, FailureMessage};
 
 use super::{SessionActor, TurnChild};
-use crate::actor::now;
+use crate::actor::{millis, now};
 
 impl SessionActor {
     /// The child returned: join it and commit its outcome.
@@ -54,24 +54,39 @@ impl SessionActor {
         self.complete(&child, path).await
     }
 
-    /// Records a running turn as `interrupted{shutdown}`, as recovery would.
+    /// Records what still runs as `interrupted{shutdown}`, as recovery would, with the
+    /// running call's spool attached.
     pub(in crate::actor) async fn interrupt(&mut self) -> Result<(), Error> {
-        let Some(running) = self.session.state().running() else {
+        let mut attempts: Vec<ExecutionAttempt> = Vec::new();
+        if let Some(running) = self.session.state().running() {
+            let item = running.item_id();
+            attempts.extend(
+                running
+                    .tools()
+                    .iter()
+                    .filter(|(_, tool)| tool.phase != ToolPhase::Completed)
+                    .filter_map(|(call, tool)| tool.attempt.map(|id| started(id, item, *call))),
+            );
+        }
+        if let Some(job) = self.job.as_ref() {
+            attempts.push(job.attempt());
+        }
+        let executing = self
+            .session
+            .queue()
+            .items()
+            .any(|item| item.state().is_executing());
+        if !executing {
             return Ok(());
-        };
-        let item = running.item_id();
-        let attempts = running
-            .tools()
-            .iter()
-            .filter(|(_, tool)| tool.phase != ToolPhase::Completed)
-            .filter_map(|(call, tool)| tool.attempt.map(|id| started(id, item, *call)))
-            .collect();
+        }
+        let calls = self.open_tool_calls();
+        let spools = self.spooled_outputs(&calls).await;
         let input = RecoveryInput {
             reason: InterruptReason::Shutdown,
             recovery_reason: RecoveryReason::UncleanShutdown,
             prior_fence: self.lease.fence().get(),
             attempts,
-            spools: Vec::new(),
+            spools,
             at: now()?,
         };
         let planned = self
@@ -79,7 +94,9 @@ impl SessionActor {
             .recover(&input, &mut self.ids)
             .map_err(|source| Error::session(source, "interruption planning failed"))?;
         self.commit(planned).await?;
-        self.live.clear();
+        self.clear_approvals();
+        self.live.clear(None);
+        self.discard_spools(&[]).await;
         Ok(())
     }
 
@@ -155,7 +172,11 @@ impl SessionActor {
             .complete_turn(completion, &mut self.ids)
             .map_err(|source| Error::session(source, "completion planning failed"))?;
         self.commit(planned).await?;
-        self.live.clear();
+        self.clear_approvals();
+        let keep = self.job_key();
+        self.live.clear(keep);
+        self.discard_spools(keep.as_slice()).await;
+        self.release_idle();
         Ok(())
     }
 
@@ -210,8 +231,4 @@ fn started(id: AttemptId, item: ItemId, call: session::re_exports::ToolCallId) -
         action: AttemptAction::Tool(call),
         state: AttemptState::Started,
     }
-}
-
-fn millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }

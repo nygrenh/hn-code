@@ -1,34 +1,52 @@
 //! Child requests: one transaction per turn fact, acked after commit.
 use crate::prelude::*;
 
-use std::time::Duration;
-
 use session::{
-    ApprovalDecision, ApprovalRequested, BlockCompleted, BlockStarted, ContentPlacement,
-    ModelCallCompleted, ModelCallStarted, PlannedCommit, SessionEvent, ToolCallCompleted,
-    ToolCallRequested, ToolCallStarted, ToolDecision, place_args,
-    re_exports::{ArgsContent, BlockId, BlockKind, BoundedText, ItemId, TurnId},
+    BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted, PlannedCommit,
+    SessionEvent, ToolCallRequested, ToolCallStarted,
+    re_exports::{ApprovalId, BlockId, BlockKind, BoundedText, ItemId, ToolCallId, TurnId},
 };
-use tokio::sync::oneshot;
-use turn_engine::{ApprovalVerdict, TurnFact};
-use work_queue::{Actor, Attribution, QueueChangeKind};
+use tokio::{sync::oneshot, time::Instant};
+use turn_engine::TurnFact;
+use work_queue::{Actor, QueueChangeKind};
 
-use crate::port::{ChildMessage, ChildRequest};
+use crate::{
+    SpoolKey,
+    port::{ChildMessage, ChildRequest},
+};
 
-use super::{SessionActor, now, turn::message_digests};
+use super::{SessionActor, millis, now, turn::message_digests};
 
-/// The fixed denial of P3: approvals arrive in P4.
-const NO_APPROVALS: &str = "approvals are not available yet";
+mod tool;
+
+/// What a fact's commit changes outside the store, applied after it committed.
+#[derive(Default)]
+struct After {
+    opened: Option<(BlockId, BlockKind)>,
+    closed: Option<BlockId>,
+    approval: Option<(ApprovalId, Option<Instant>)>,
+    output_done: Option<ToolCallId>,
+}
 
 impl SessionActor {
-    /// Serves one request of the running turn; requests of a finished turn are dropped.
-    pub(super) async fn on_child(&mut self, (turn, request): ChildMessage) -> Result<(), Error> {
+    /// Serves one child message; requests of a finished turn are dropped.
+    pub(super) async fn on_child(&mut self, message: ChildMessage) -> Result<(), Error> {
+        match message {
+            ChildMessage::Turn(turn, request) => self.on_turn_request(turn, request).await,
+            ChildMessage::Prepare(step, reply) => {
+                let result = self.on_prepare(step).await;
+                super::run::respond(reply, result)
+            }
+        }
+    }
+
+    async fn on_turn_request(&mut self, turn: TurnId, request: ChildRequest) -> Result<(), Error> {
         if self.turn.as_ref().is_none_or(|child| child.turn != turn) {
             return Ok(());
         }
         match request {
             ChildRequest::Commit(fact, reply) => {
-                let result = self.commit_fact(turn, fact).await;
+                let result = self.commit_fact(turn, *fact).await;
                 engine_respond(reply, result)
             }
             ChildRequest::DeliverSteer(before_round, reply) => {
@@ -49,15 +67,15 @@ impl SessionActor {
                 let policy = self.session.state().policy().clone();
                 engine_respond(reply, Ok(policy))
             }
-            ChildRequest::AwaitApproval(_wait, reply) => {
-                let result = self.deny_pending_approval().await;
-                engine_respond(reply, result)
+            ChildRequest::AwaitApproval(approval, reply) => {
+                self.await_approval(approval, reply);
+                Ok(())
             }
         }
     }
 
     async fn commit_fact(&mut self, turn: TurnId, fact: TurnFact) -> Result<(), Error> {
-        let (events, opened, closed) = self.fact_events(turn, fact).await?;
+        let (events, after) = self.fact_events(turn, fact).await?;
         let mut builder = self.session.begin(now()?);
         for event in events {
             let id = session::IdSource::event_id(&mut self.ids)
@@ -70,17 +88,27 @@ impl SessionActor {
             .finish()
             .map_err(|source| Error::session(source, "commit rejected"))?;
         self.commit(planned).await?;
-        if let Some((block, kind)) = opened {
+        if let Some((block, kind)) = after.opened {
             self.live.open(block, turn, kind);
         }
-        if let Some(block) = closed {
+        if let Some(block) = after.closed {
             self.live.close(block);
+        }
+        if let Some((approval, deadline)) = after.approval {
+            self.approval_requested(approval, deadline);
+        }
+        if let Some(tool_call) = after.output_done {
+            self.live.close_output(SpoolKey::from(tool_call));
         }
         Ok(())
     }
 
-    /// The events of one fact, with the block it opens or closes.
-    async fn fact_events(&mut self, turn: TurnId, fact: TurnFact) -> Result<FactEvents, Error> {
+    /// The events of one fact, with what changes once they commit.
+    async fn fact_events(
+        &mut self,
+        turn: TurnId,
+        fact: TurnFact,
+    ) -> Result<(Vec<SessionEvent>, After), Error> {
         let record = self
             .session
             .state()
@@ -88,10 +116,8 @@ impl SessionActor {
             .turn(turn)
             .cloned()
             .ok_or_else(|| session_runtime_err!(Internal, "the running turn has no record"))?;
-        let mut events: Vec<SessionEvent> = Vec::new();
-        let mut opened = None;
-        let mut closed = None;
-        match fact {
+        let mut after = After::default();
+        let event: SessionEvent = match fact {
             TurnFact::RoundStarted {
                 round,
                 context_bytes,
@@ -100,15 +126,15 @@ impl SessionActor {
                 let profile_id = record.profile_id.ok_or_else(|| {
                     session_runtime_err!(Internal, "a running turn has a profile")
                 })?;
-                let event = ModelCallStarted {
+                ModelCallStarted {
                     turn_id: turn,
                     round,
                     profile_id,
                     model: record.model.clone(),
                     context_bytes,
                     context_turns,
-                };
-                events.push(event.into());
+                }
+                .into()
             }
             TurnFact::BlockStarted {
                 block,
@@ -116,26 +142,26 @@ impl SessionActor {
                 ordinal,
                 kind,
             } => {
-                let event = BlockStarted {
+                after.opened = Some((block, kind));
+                BlockStarted {
                     turn_id: turn,
                     block_id: block,
                     round,
                     ordinal,
                     kind,
-                };
-                events.push(event.into());
-                opened = Some((block, kind));
+                }
+                .into()
             }
             TurnFact::BlockCompleted { block, text } => {
                 let content = self.place_block(text).await?;
-                let event = BlockCompleted {
+                after.closed = Some(block);
+                BlockCompleted {
                     turn_id: turn,
                     block_id: block,
                     content,
                     partial: false,
-                };
-                events.push(event.into());
-                closed = Some(block);
+                }
+                .into()
             }
             TurnFact::ToolCallRequested {
                 tool_call,
@@ -147,69 +173,55 @@ impl SessionActor {
                 args,
                 decision,
             } => {
-                let tool_name = BoundedText::truncated(tool_name.as_str());
-                let (stored_args, args_blob) = self.place_args(args.as_str()).await?;
-                let event = ToolCallRequested {
+                let (stored_args, _) = self.place_args(args.as_str()).await?;
+                ToolCallRequested {
                     turn_id: turn,
                     tool_call_id: tool_call,
                     round,
                     ordinal,
                     provider_call_id: BoundedText::truncated(provider_call_id.as_str()),
-                    tool_name: tool_name.clone(),
+                    tool_name: BoundedText::truncated(tool_name.as_str()),
                     effects,
                     args: stored_args,
                     decision,
-                };
-                events.push(event.into());
-                if decision == ToolDecision::NeedsApproval {
-                    let approval_id = session::IdSource::approval_id(&mut self.ids)
-                        .map_err(|source| Error::session(source, "id minting failed"))?;
-                    let event = ApprovalRequested {
-                        approval_id,
-                        turn_id: turn,
-                        tool_call_id: tool_call,
-                        tool_name,
-                        effects,
-                        args_preview: BoundedText::truncated(args.as_str()),
-                        args: args_blob,
-                        timeout_at: None,
-                    };
-                    events.push(event.into());
                 }
+                .into()
+            }
+            TurnFact::ApprovalRequested {
+                approval,
+                tool_call,
+                tool_name,
+                effects,
+                args,
+            } => {
+                let (event, deadline) = self
+                    .approval_event(turn, approval, tool_call, &tool_name, effects, &args)
+                    .await?;
+                after.approval = Some((approval, deadline));
+                event.into()
             }
             TurnFact::ToolCallStarted {
                 tool_call,
                 attempt,
                 deadline,
-            } => {
-                let event = ToolCallStarted {
-                    turn_id: turn,
-                    tool_call_id: tool_call,
-                    attempt_id: attempt,
-                    deadline_ms: millis(deadline),
-                };
-                events.push(event.into());
+            } => ToolCallStarted {
+                turn_id: turn,
+                tool_call_id: tool_call,
+                attempt_id: attempt,
+                deadline_ms: millis(deadline),
             }
+            .into(),
             TurnFact::ToolCallCompleted {
                 tool_call,
                 status,
                 outcome,
                 duration,
+                ..
             } => {
-                // Output and diff blobs arrive with the tool registry in P4.
-                let event = ToolCallCompleted {
-                    turn_id: turn,
-                    tool_call_id: tool_call,
-                    status,
-                    exit_code: outcome.exit_code(),
-                    summary: BoundedText::truncated(outcome.summary()),
-                    output: None,
-                    output_preview: BoundedText::truncated(outcome.output_preview()),
-                    output_truncated: outcome.truncated(),
-                    diff: None,
-                    duration_ms: duration.map(millis),
-                };
-                events.push(event.into());
+                after.output_done = Some(tool_call);
+                self.completed_event(turn, tool_call, status, &outcome, duration)
+                    .await?
+                    .into()
             }
             TurnFact::RoundCompleted {
                 round,
@@ -219,21 +231,19 @@ impl SessionActor {
                 usage,
                 latency,
                 first_event,
-            } => {
-                let event = ModelCallCompleted {
-                    turn_id: turn,
-                    round,
-                    status,
-                    finish_reason,
-                    error_class,
-                    usage,
-                    latency_ms: millis(latency),
-                    first_event_ms: first_event.map(millis),
-                };
-                events.push(event.into());
+            } => ModelCallCompleted {
+                turn_id: turn,
+                round,
+                status,
+                finish_reason,
+                error_class,
+                usage,
+                latency_ms: millis(latency),
+                first_event_ms: first_event.map(millis),
             }
-        }
-        Ok((events, opened, closed))
+            .into(),
+        };
+        Ok((vec![event], after))
     }
 
     /// Commits `SteerDelivered` for every pending steer item and returns them.
@@ -268,59 +278,7 @@ impl SessionActor {
         self.commit(planned).await?;
         Ok(delivered)
     }
-
-    /// Resolves the running turn's pending approval as denied (P3 has no approvals).
-    async fn deny_pending_approval(&mut self) -> Result<ApprovalVerdict, Error> {
-        let reason = Some(NO_APPROVALS.to_owned());
-        let pending = self
-            .session
-            .state()
-            .running()
-            .and_then(|running| running.pending_approval());
-        let Some(approval) = pending else {
-            return Ok(ApprovalVerdict::Denied { reason });
-        };
-        let decision = ApprovalDecision::Deny {
-            reason: Some(BoundedText::truncated(NO_APPROVALS)),
-        };
-        let by = Attribution {
-            by: Actor::Master,
-            at: now()?,
-        };
-        let planned = self
-            .session
-            .respond_approval(approval, &decision, by, None, &mut self.ids)
-            .map_err(|source| Error::session(source, "approval planning failed"))?;
-        self.commit(planned).await?;
-        Ok(ApprovalVerdict::Denied { reason })
-    }
-
-    /// Inline arguments, or a blob plus preview; also returns the blob for the approval.
-    async fn place_args(
-        &self,
-        json: &str,
-    ) -> Result<(ArgsContent, Option<session::re_exports::BlobRef>), Error> {
-        match place_args(json) {
-            ContentPlacement::Inline(args) => Ok((args, None)),
-            ContentPlacement::NeedsBlob { preview } => {
-                let blob = self.ports.blobs.put_text(json.to_owned()).await?;
-                Ok((
-                    ArgsContent::Blob {
-                        blob: blob.clone(),
-                        preview,
-                    },
-                    Some(blob),
-                ))
-            }
-        }
-    }
 }
-
-type FactEvents = (
-    Vec<SessionEvent>,
-    Option<(BlockId, BlockKind)>,
-    Option<BlockId>,
-);
 
 fn delivered_items(planned: &PlannedCommit) -> Vec<ItemId> {
     planned
@@ -330,10 +288,6 @@ fn delivered_items(planned: &PlannedCommit) -> Vec<ItemId> {
         .filter(|write| write.mutation.change() == QueueChangeKind::Delivered)
         .map(|write| write.mutation.item().id())
         .collect()
-}
-
-fn millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Answers the engine; a fatal error also stops the actor.

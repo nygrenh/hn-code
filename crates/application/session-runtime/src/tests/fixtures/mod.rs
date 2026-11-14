@@ -39,11 +39,39 @@ use work_queue::{
     TurnMessage, TurnOverrides, TurnPayload, WorkItem,
 };
 
+use agent::{ProviderCallId, ToolName, ToolRegistry};
+use futures_util::future::{AbortHandle, Abortable};
+use worktree::{BranchName, FileLimits, RepositoryPath, WorktreePath};
+
 use crate::{
     ActorConfig, ActorConfigParts, DeltaMode, EnqueueRequest, EventCursor, MasterResources,
-    ModelResolver, ResolvedModel, ResourcePermit, SessionActor, SessionHandle, SessionPorts,
-    StoreBlobs, SubscribeRequest, Subscription, SubscriptionItem, actor::Faults, ids::OsIds,
+    ModelResolver, ProjectWorkspace, ResolvedModel, ResourcePermit, SessionActor, SessionHandle,
+    SessionPorts, StoreBlobs, SubscribeRequest, Subscription, SubscriptionItem, actor::Faults,
+    ids::OsIds,
 };
+
+pub(crate) use workspace::{Act, FakeExecutor, FakeTool, FakeWorkspace, FsSpools, HEAD, Run};
+
+mod workspace;
+
+/// A round that calls `name` once with `args`.
+pub(crate) fn tool_round(id: &str, name: &str, args: &str) -> Vec<Step> {
+    let call_id = ProviderCallId::try_new(id).expect("call id");
+    vec![
+        Step::Event(ModelEvent::ToolCallStart {
+            call_id: call_id.clone(),
+            name: ToolName::try_new(name).expect("name"),
+        }),
+        Step::Event(ModelEvent::ToolArgsDelta {
+            call_id: call_id.clone(),
+            json: args.to_owned(),
+        }),
+        Step::Event(ModelEvent::ToolCallEnd { call_id }),
+        Step::Event(ModelEvent::Finish {
+            reason: FinishReason::ToolUse,
+        }),
+    ]
+}
 
 /// Every wait in these tests is bounded by this.
 pub(crate) const WAIT: Duration = Duration::from_secs(10);
@@ -153,21 +181,25 @@ impl ModelProvider for FakeProvider {
 pub(crate) struct FakeResources {
     pub(crate) session_active: Arc<Semaphore>,
     pub(crate) model: Arc<Semaphore>,
+    pub(crate) repo: Arc<Semaphore>,
 }
 
 pub(crate) const SLOTS: usize = 4;
 
 impl FakeResources {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             session_active: Arc::new(Semaphore::new(SLOTS)),
             model: Arc::new(Semaphore::new(SLOTS)),
+            repo: Arc::new(Semaphore::new(1)),
         }
     }
 
     /// Returns `true` when every permit is back.
     pub(crate) fn all_released(&self) -> bool {
-        self.session_active.available_permits() == SLOTS && self.model.available_permits() == SLOTS
+        self.session_active.available_permits() == SLOTS
+            && self.model.available_permits() == SLOTS
+            && self.repo.available_permits() == 1
     }
 }
 
@@ -175,6 +207,7 @@ impl MasterResources for FakeResources {
     fn acquire(&self, request: ResourceRequest) -> BoxFuture<'_, Result<ResourcePermit, Error>> {
         let semaphore = match request.resource() {
             work_queue::Resource::Model(_) => Arc::clone(&self.model),
+            work_queue::Resource::Repo(_) => Arc::clone(&self.repo),
             _ => Arc::clone(&self.session_active),
         };
         Box::pin(async move {
@@ -272,6 +305,10 @@ pub(crate) struct Harness {
     pub(crate) owner: TaskOwner,
     pub(crate) config: ActorConfig,
     pool: BlockingPool,
+    pub(crate) workspace: Arc<FakeWorkspace>,
+    pub(crate) executor: Arc<FakeExecutor>,
+    pub(crate) tools: Arc<dyn ToolRegistry>,
+    aborts: Vec<AbortHandle>,
 }
 
 impl Harness {
@@ -319,23 +356,54 @@ impl Harness {
             owner: TaskOwner::new("test-actors", NonZeroUsize::new(4).expect("nonzero")),
             config,
             pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
+            workspace: Arc::new(FakeWorkspace::default()),
+            executor: Arc::new(FakeExecutor::default()),
+            tools: Arc::new(StaticToolRegistry::empty()),
+            aborts: Vec::new(),
         }
     }
 
+    /// Offers `tools` to the model in actors started from now on.
+    pub(crate) fn with_tools(&mut self, tools: Vec<Arc<dyn agent::Tool>>) {
+        self.tools = Arc::new(StaticToolRegistry::try_new(tools).expect("registry"));
+    }
+
+    /// The session's worktree directory.
+    pub(crate) fn worktree(&self) -> PathBuf {
+        self.session_dir.join("worktree")
+    }
+
+    pub(crate) fn blob_store(&self) -> FileBlobStore {
+        FileBlobStore::new(&self.session_dir, self.pool.clone(), FsLimits::DEFAULT)
+            .expect("blob store")
+    }
+
     pub(crate) fn ports(&self) -> SessionPorts {
-        let blobs = FileBlobStore::new(&self.session_dir, self.pool.clone(), FsLimits::DEFAULT)
-            .expect("blob store");
+        let project = ProjectWorkspace {
+            project_id: ProjectId::from_bytes([3; 16]),
+            repository: RepositoryPath::new(self.session_dir.parent().expect("dir").join("repo"))
+                .expect("repository"),
+            default_branch: BranchName::new("main").expect("branch"),
+            branch: BranchName::for_session("proj", key().session_id).expect("branch"),
+            worktree: WorktreePath::in_session_dir(&self.session_dir).expect("worktree"),
+            file_limits: FileLimits::default(),
+        };
         SessionPorts {
             store: Arc::new(SqliteSessionStore::new()),
             resources: Arc::clone(&self.resources) as _,
             models: Arc::clone(&self.models) as _,
             blobs: Arc::new(StoreBlobs::new(
-                blobs,
+                self.blob_store(),
                 self.session_dir.join("tmp"),
                 self.pool.clone(),
                 64 * 1024 * 1024,
             )),
-            tools: Arc::new(StaticToolRegistry::empty()),
+            tools: Arc::clone(&self.tools),
+            workspace: Arc::clone(&self.workspace) as _,
+            executor: Arc::clone(&self.executor) as _,
+            spools: Arc::new(FsSpools(self.blob_store())),
+            blocking: self.pool.clone(),
+            project,
         }
     }
 
@@ -363,9 +431,13 @@ impl Harness {
         let (actor, handle) = self.try_open().await.expect("open actor");
         let actor = actor.with_faults(faults);
         let (exit_tx, exit) = oneshot::channel();
+        let (abort, registration) = AbortHandle::new_pair();
+        self.aborts.push(abort);
         self.owner
             .spawn("actor", move |_token| async move {
-                let result = actor.run().await;
+                let Ok(result) = Box::pin(Abortable::new(actor.run(), registration)).await else {
+                    return Ok(());
+                };
                 let _gone = exit_tx.send(result.as_ref().map(drop).map_err(|e| e.kind().clone()));
                 result
             })
@@ -373,8 +445,12 @@ impl Harness {
         (handle, exit)
     }
 
-    /// Aborts and joins every actor task, as a crash would.
+    /// Drops every actor mid-step without its cancellation firing first, as a crash would,
+    /// then joins the tasks.
     pub(crate) async fn crash(&mut self) {
+        for abort in self.aborts.drain(..) {
+            abort.abort();
+        }
         let _report = self.owner.shutdown(std::time::Instant::now()).await;
         self.owner = TaskOwner::new("test-actors", NonZeroUsize::new(4).expect("nonzero"));
     }

@@ -1,34 +1,42 @@
 //! The session actor: one supervised task, the single writer of its database.
 use crate::prelude::*;
 
-use std::{fmt, future::Future, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, fmt, future::Future, sync::Arc, time::Duration};
 
-use event_records::EventBody;
+use event_records::{self as records, EventBody};
 use runtime_base::CancellationToken;
 use session::{
     CommitReceipt, Lease, PlannedCommit, Session, SessionCommit, SessionDb, SessionKey,
-    re_exports::Timestamp,
+    re_exports::{ApprovalId, Timestamp},
 };
 use tokio::{sync::mpsc, time::timeout};
+use work_queue::Actor;
 
 use crate::{
-    ActorConfig, SessionPorts, TurnEndNotice,
+    ActorConfig, ApprovalNotice, ResourcePermit, SessionPorts, TurnEndNotice,
     handle::{Control, Work},
     ids::OsIds,
     live::Live,
     port::ChildMessage,
     publish::Publisher,
+    workspace::WorkspaceCtx,
 };
 
+use approval::Waiter;
 use turn::{Admission, TurnChild};
+use workspace::WorkspaceJob;
 
+mod approval;
 mod close;
 mod control;
 mod facts;
 mod open;
+mod prepare;
 mod run;
+mod spools;
 mod turn;
 mod work;
+mod workspace;
 
 /// Fault hooks for in-crate tests; production actors never set them.
 #[cfg(test)]
@@ -36,6 +44,8 @@ mod work;
 pub(crate) struct Faults {
     /// The turn child ignores its cancellation once the engine returned.
     pub(crate) hang_after_turn: bool,
+    /// Replaces the policy's approval timeout for the wait; the row keeps the policy's.
+    pub(crate) approval_timeout: Option<Duration>,
 }
 
 /// One session's actor. Built by [`SessionActor::open`], driven by [`SessionActor::run`].
@@ -53,8 +63,13 @@ pub struct SessionActor {
     child_tx: mpsc::Sender<ChildMessage>,
     child_rx: mpsc::Receiver<ChildMessage>,
     token: CancellationToken,
+    workspace: WorkspaceCtx,
     turn: Option<TurnChild>,
+    job: Option<WorkspaceJob>,
     admission: Option<Admission>,
+    /// `session-active`, held while any item runs or is being admitted.
+    active: Option<ResourcePermit>,
+    approvals: BTreeMap<ApprovalId, Waiter>,
     accepting: bool,
     ids: OsIds,
     #[cfg(test)]
@@ -68,6 +83,7 @@ impl fmt::Debug for SessionActor {
             .field("session_id", &self.key.session_id)
             .field("fence", &self.lease.fence())
             .field("turn", &self.turn.is_some())
+            .field("job", &self.job.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -88,12 +104,13 @@ pub(crate) async fn bounded_store<T>(
 }
 
 impl SessionActor {
-    /// Commits a planned transaction, then adopts its state and publishes it.
+    /// Commits a planned transaction, then adopts its state, wakes approval waiters and
+    /// publishes it.
     ///
     /// In-memory state changes only after `COMMIT` returned (S3-1 §5.3).
     async fn commit(&mut self, planned: PlannedCommit) -> Result<CommitReceipt, Error> {
         let (commit, next) = planned.into_parts();
-        let ends = turn_ends(&commit);
+        let decoded = Decoded::of(&commit);
         let receipt = bounded_store(
             self.config.parts().store_op_deadline,
             self.db.commit(&self.lease, commit),
@@ -101,16 +118,25 @@ impl SessionActor {
         )
         .await?;
         self.session = next;
+        if self.session.state().workspace().is_some() {
+            self.workspace
+                .prepared
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         let tree = self.session.state().tree();
-        let last = ends.into_iter().rev().find_map(|(turn_id, end)| {
+        let last = decoded.ends.into_iter().rev().find_map(|(turn_id, end)| {
             tree.turn(turn_id).map(|turn| TurnEndNotice {
                 turn_id,
                 item_id: turn.item_id,
                 end,
             })
         });
+        for resolved in &decoded.resolved {
+            self.wake_approval(resolved);
+        }
+        let approval = decoded.approvals.into_iter().last();
         if let Some(summary) = self.session.summary() {
-            self.publisher.committed(summary, last);
+            self.publisher.committed(summary, last, approval);
         }
         Ok(receipt)
     }
@@ -123,21 +149,68 @@ impl SessionActor {
     ) -> Result<T, Error> {
         bounded_store(self.config.parts().store_op_deadline, read, message).await
     }
+
+    /// Drops `session-active` once nothing runs or waits for admission.
+    fn release_idle(&mut self) {
+        if self.turn.is_none() && self.job.is_none() && self.admission.is_none() {
+            self.active = None;
+        }
+    }
 }
 
-/// The ends of turns a commit writes.
-fn turn_ends(commit: &SessionCommit) -> Vec<(session::re_exports::TurnId, session::TurnEnd)> {
-    commit
-        .events()
-        .iter()
-        .filter_map(|event| match event.record.record().decode_body() {
-            Ok(EventBody::TurnFinished(body)) => session::TurnFinished::try_from(*body).ok(),
-            _ => None,
-        })
-        .map(|finished| (finished.turn_id, finished.end))
-        .collect()
+/// What the actor reacts to in a commit, read before it is handed to the store.
+#[derive(Default)]
+struct Decoded {
+    ends: Vec<(session::re_exports::TurnId, session::TurnEnd)>,
+    resolved: Vec<records::ApprovalResolved>,
+    approvals: Vec<ApprovalNotice>,
+}
+
+impl Decoded {
+    fn of(commit: &SessionCommit) -> Self {
+        let mut decoded = Self::default();
+        for event in commit.events() {
+            let record = event.record.record();
+            match record.decode_body() {
+                Ok(EventBody::TurnFinished(body)) => {
+                    if let Ok(finished) = session::TurnFinished::try_from(*body) {
+                        decoded.ends.push((finished.turn_id, finished.end));
+                    }
+                }
+                Ok(EventBody::ApprovalRequested(body)) => {
+                    decoded.approvals.push(ApprovalNotice::Requested {
+                        approval_id: body.approval_id,
+                        tool_call_id: body.tool_call_id,
+                        tool_name: body.tool_name.as_str().to_owned(),
+                        args_preview: body.args_preview.as_str().to_owned(),
+                    });
+                }
+                Ok(EventBody::ApprovalResolved(body)) => {
+                    decoded.approvals.push(ApprovalNotice::Resolved {
+                        approval_id: body.approval_id,
+                        outcome: body.outcome,
+                        by: actor_of(record.actor()),
+                    });
+                    decoded.resolved.push(*body);
+                }
+                _ => {}
+            }
+        }
+        decoded
+    }
+}
+
+pub(crate) fn actor_of(actor: records::Actor) -> Actor {
+    match actor {
+        records::Actor::Master => Actor::Master,
+        records::Actor::Device(device) => Actor::Device(device),
+    }
 }
 
 pub(crate) fn now() -> Result<Timestamp, Error> {
     Timestamp::now().map_err(|source| session_runtime_err!(Internal, "clock unavailable", source))
+}
+
+pub(crate) fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }

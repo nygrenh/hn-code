@@ -35,6 +35,14 @@ impl SessionActor {
                 let result = self.register(request).await;
                 respond(reply, result)
             }
+            Control::RespondApproval(request, reply) => {
+                let result = self.respond_approval(*request).await;
+                respond(reply, result)
+            }
+            Control::ReadApproval(approval, reply) => {
+                let result = self.approval_row(approval).await;
+                respond(reply, result)
+            }
             // The loop handles shutdown before dispatching here.
             Control::Shutdown(waiter) => {
                 let _gone = waiter.send(());
@@ -98,6 +106,11 @@ impl SessionActor {
                         .is_some_and(|child| child.item == target.item) =>
                 {
                     self.begin_drain(origin);
+                }
+                StateKind::Stopping
+                    if self.job.as_ref().is_some_and(|job| job.item == target.item) =>
+                {
+                    self.begin_job_drain(origin);
                 }
                 StateKind::Cancelled => self.cancel_admission(target.item),
                 _ => {}
@@ -194,8 +207,8 @@ impl SessionActor {
         let live = match request.deltas {
             DeltaMode::Off => None,
             DeltaMode::On => {
-                let (snapshots, receiver) = self.live.subscribe();
-                Some((Arc::clone(&self.live), snapshots, receiver))
+                let (snapshot, receiver) = self.live.subscribe();
+                Some((Arc::clone(&self.live), snapshot, receiver))
             }
         };
         let parts = self.config.parts();

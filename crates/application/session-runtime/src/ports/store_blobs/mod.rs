@@ -10,9 +10,7 @@ use session::re_exports::{BlobRef, BlockId, MediaType};
 
 use crate::SessionBlobs;
 
-const TEXT_MEDIA_TYPE: &str = "text/plain";
-
-/// Writes text to a temp file on the blocking pool, then publishes it with `put_file`.
+/// Writes bytes to a temp file on the blocking pool, then publishes them with `put_file`.
 pub struct StoreBlobs<B> {
     store: B,
     tmp_dir: PathBuf,
@@ -44,17 +42,15 @@ impl<B> fmt::Debug for StoreBlobs<B> {
 }
 
 impl<B: BlobStore> SessionBlobs for StoreBlobs<B> {
-    fn put_text(&self, text: String) -> BoxFuture<'_, Result<BlobRef, Error>> {
+    fn put(&self, media_type: MediaType, bytes: Vec<u8>) -> BoxFuture<'_, Result<BlobRef, Error>> {
         Box::pin(async move {
             let name = BlockId::random()
                 .map_err(|source| session_runtime_err!(Entropy, "no temp file name", source))?;
-            let path = self.tmp_dir.join(format!("text-{}", hex(name.as_bytes())));
+            let path = self.tmp_dir.join(format!("blob-{}", hex(name.as_bytes())));
             let dir = self.tmp_dir.clone();
             let staged = path.clone();
             self.pool
-                .run("stage-blob-text", move || {
-                    stage(&dir, &staged, text.as_bytes())
-                })
+                .run("stage-blob", move || stage(&dir, &staged, &bytes))
                 .await
                 .map_err(|source| session_runtime_err!(Blob, "blob staging failed", source))?
                 .map_err(|source| session_runtime_err!(Blob, "blob staging failed", source))?;
@@ -64,15 +60,13 @@ impl<B: BlobStore> SessionBlobs for StoreBlobs<B> {
                 .await;
             let removed = self
                 .pool
-                .run("remove-staged-text", move || remove(&path))
+                .run("remove-staged-blob", move || remove(&path))
                 .await;
             let info = published
                 .map_err(|source| session_runtime_err!(Blob, "blob write failed", source))?;
             removed
-                .map_err(|source| session_runtime_err!(Blob, "staged text not removed", source))?
-                .map_err(|source| session_runtime_err!(Blob, "staged text not removed", source))?;
-            let media_type = MediaType::new(TEXT_MEDIA_TYPE)
-                .map_err(|source| session_runtime_err!(Internal, "invalid media type", source))?;
+                .map_err(|source| session_runtime_err!(Blob, "staged blob not removed", source))?
+                .map_err(|source| session_runtime_err!(Blob, "staged blob not removed", source))?;
             Ok(BlobRef {
                 digest: info.digest(),
                 size: info.size(),

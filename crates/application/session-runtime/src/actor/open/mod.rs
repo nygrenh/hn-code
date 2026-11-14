@@ -1,17 +1,22 @@
 //! Actor open: lease, whole-chain verify, load, recovery (S3-3 §8.5).
 use crate::prelude::*;
 
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use runtime_base::CancellationToken;
 use session::{
     OpenMode, RecoveryInput, Session, SessionDb, SessionKey,
     re_exports::{InterruptReason, RecoveryReason},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{RwLock, mpsc};
 
 use crate::{
     ActorConfig, RuntimeEntity, SessionHandle, SessionPorts, ids, live::Live, publish::Publisher,
+    workspace::WorkspaceCtx,
 };
 
 use super::{SessionActor, bounded_store, now};
@@ -103,6 +108,17 @@ impl SessionActor {
             publisher.status(),
             publisher.index(),
         );
+        let prepared = session.state().workspace().is_some();
+        let workspace = WorkspaceCtx {
+            workspace: Arc::clone(&ports.workspace),
+            resources: Arc::clone(&ports.resources),
+            project: ports.project.clone(),
+            lock: Arc::new(RwLock::new(())),
+            requests: child_tx.clone(),
+            prepared: Arc::new(AtomicBool::new(prepared)),
+            resource_wait: parts.resource_wait_max,
+            op_deadline: parts.workspace_op_deadline,
+        };
         let mut actor = Self {
             key,
             config,
@@ -117,8 +133,12 @@ impl SessionActor {
             child_tx,
             child_rx,
             token: parent.child(),
+            workspace,
             turn: None,
+            job: None,
             admission: None,
+            active: None,
+            approvals: BTreeMap::new(),
             accepting: true,
             ids: ids::OsIds,
             #[cfg(test)]
@@ -130,6 +150,8 @@ impl SessionActor {
             .items()
             .any(|item| item.state().is_executing());
         if executing || !attempts.is_empty() {
+            let calls = actor.open_tool_calls();
+            let spools = actor.spooled_outputs(&calls).await;
             let input = RecoveryInput {
                 reason: InterruptReason::Crash,
                 recovery_reason: if lease.prior_clean() {
@@ -139,7 +161,7 @@ impl SessionActor {
                 },
                 prior_fence: lease.fence().get().saturating_sub(1),
                 attempts,
-                spools: Vec::new(),
+                spools,
                 at: now()?,
             };
             let planned = actor
@@ -148,6 +170,8 @@ impl SessionActor {
                 .map_err(|source| Error::session(source, "recovery planning failed"))?;
             actor.commit(planned).await?;
         }
+        // Nothing runs now: every spool belongs to a finished call or item.
+        actor.discard_spools(&[]).await;
         Ok((actor, handle))
     }
 

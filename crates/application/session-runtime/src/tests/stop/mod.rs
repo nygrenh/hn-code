@@ -127,6 +127,7 @@ async fn drain_timeout_aborts_the_child_and_records_incomplete_cleanup() {
     let mut harness = Harness::new(vec![hanging_round(&["stuck"])], config(|_| {})).await;
     let faults = Faults {
         hang_after_turn: true,
+        ..Faults::default()
     };
     let (handle, exit) = harness.start_with(faults).await;
     let item = enqueue(&handle, "go").await;

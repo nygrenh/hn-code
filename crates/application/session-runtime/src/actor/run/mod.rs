@@ -1,11 +1,11 @@
 //! The actor loop: `select! biased` over shutdown, control, children, timers, work.
 use crate::prelude::*;
 
-use tokio::time::sleep_until;
+use tokio::time::{Instant, sleep_until};
 
 use crate::handle::{Control, Work};
 
-use super::{SessionActor, turn};
+use super::{SessionActor, turn, workspace};
 
 impl SessionActor {
     /// Runs the actor until shutdown, a closed handle set, or a fatal error.
@@ -38,6 +38,8 @@ impl SessionActor {
         loop {
             self.schedule().await?;
             let drain = self.turn.as_ref().and_then(|child| child.drain_deadline);
+            let job_drain = self.job.as_ref().and_then(|job| job.drain_deadline);
+            let approval = self.approval_deadline();
             tokio::select! {
                 biased;
                 () = self.token.cancelled() => return Ok(Vec::new()),
@@ -48,11 +50,20 @@ impl SessionActor {
                 },
                 Some(request) = self.child_rx.recv() => self.on_child(request).await?,
                 report = turn::report(self.turn.as_mut()) => self.on_turn_report(report).await?,
+                report = workspace::job_report(self.job.as_mut()) => {
+                    self.on_job_report(report).await?;
+                }
                 admitted = turn::admitted(self.admission.as_mut()) => {
                     self.on_admitted(admitted).await?;
                 }
-                () = sleep_until(drain.unwrap_or_else(tokio::time::Instant::now)), if drain.is_some() => {
+                () = sleep_until(drain.unwrap_or_else(Instant::now)), if drain.is_some() => {
                     self.on_drain_timeout().await?;
+                }
+                () = sleep_until(job_drain.unwrap_or_else(Instant::now)), if job_drain.is_some() => {
+                    self.on_job_drain_timeout().await?;
+                }
+                () = sleep_until(approval.unwrap_or_else(Instant::now)), if approval.is_some() => {
+                    self.on_approval_timeout().await?;
                 }
                 Some(work) = self.work.recv(), if self.accepting => match work {
                     Work::Enqueue(request, reply) => {

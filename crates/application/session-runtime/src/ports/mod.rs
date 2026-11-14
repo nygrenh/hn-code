@@ -5,16 +5,26 @@ use std::{fmt, sync::Arc};
 
 use agent::{ModelProvider, ToolRegistry};
 use base::BoxFuture;
+use exec::CommandExecutor;
+use runtime_base::BlockingPool;
 use session::{
     ModelChoice, SessionStore,
-    re_exports::{BlobRef, ProfileId},
+    re_exports::{BlobRef, MediaType, ProfileId},
 };
 use turn_engine::ContextBudget;
 use work_queue::ResourceRequest;
+use worktree::Workspace;
 
+pub use project::ProjectWorkspace;
+pub use spool::{SessionSpool, SessionSpools, SpoolKey};
 pub use store_blobs::StoreBlobs;
 
+mod project;
+mod spool;
 mod store_blobs;
+
+/// The media type of text blobs.
+pub(crate) const TEXT_MEDIA_TYPE: &str = "text/plain";
 
 /// A held master resource; dropping it releases the resource.
 pub struct ResourcePermit {
@@ -37,9 +47,11 @@ impl fmt::Debug for ResourcePermit {
     }
 }
 
-/// Master-level resources: `session-active`, `model(profile)`, `process`, `repo(project)`.
+/// Master-level resources: `session-active`, `model(profile)`, `repo(project)`.
 ///
-/// An open, object-safe port owned by master-runtime (S3-1 §2.2, §2.4).
+/// An open, object-safe port owned by master-runtime (S3-1 §2.2, §2.4). The actor never
+/// asks for `process`: the executor's own slots bound processes (decision E-P4-1).
+/// `repo(project)` is held around a worktree prepare and an `Apply` only.
 ///
 /// # Deadlines and cancellation
 ///
@@ -99,18 +111,32 @@ pub trait ModelResolver: Send + Sync {
     ) -> BoxFuture<'_, Result<Option<ResolvedModel>, Error>>;
 }
 
-/// Writes session blobs: long block text that does not fit an event (S3-1 §2.13).
+/// Writes session blobs: long text, tool arguments, diffs (S3-1 §2.13).
 ///
 /// An open, object-safe port; [`StoreBlobs`] adapts a `BlobStore`. The blob is durable
 /// when the future resolves, before the referencing event commits.
 pub trait SessionBlobs: Send + Sync {
-    /// Stores `text` as a `text/plain` blob.
+    /// Stores `bytes` as a blob of `media_type`.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Blob`] on a storage failure or a broken bound. Dropping the future
     /// leaves at most an unreferenced blob.
-    fn put_text(&self, text: String) -> BoxFuture<'_, Result<BlobRef, Error>>;
+    fn put(&self, media_type: MediaType, bytes: Vec<u8>) -> BoxFuture<'_, Result<BlobRef, Error>>;
+
+    /// Stores `text` as a `text/plain` blob.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::put`].
+    fn put_text(&self, text: String) -> BoxFuture<'_, Result<BlobRef, Error>> {
+        match MediaType::new(TEXT_MEDIA_TYPE) {
+            Ok(media_type) => self.put(media_type, text.into_bytes()),
+            Err(source) => Box::pin(async move {
+                Err(session_runtime_err!(Internal, "invalid media type", source))
+            }),
+        }
+    }
 }
 
 /// Everything an actor runs against. Adapters are composed by the binary.
@@ -124,8 +150,18 @@ pub struct SessionPorts {
     pub models: Arc<dyn ModelResolver>,
     /// Session blobs.
     pub blobs: Arc<dyn SessionBlobs>,
-    /// The tools offered to the model; empty in P3.
+    /// The tools offered to the model.
     pub tools: Arc<dyn ToolRegistry>,
+    /// Git worktrees: prepare, commit, apply.
+    pub workspace: Arc<dyn Workspace>,
+    /// Runs `run_command` and `Execute` processes; its slots bound processes.
+    pub executor: Arc<dyn CommandExecutor>,
+    /// Output spools of running processes.
+    pub spools: Arc<dyn SessionSpools>,
+    /// Where blocking file work runs.
+    pub blocking: BlockingPool,
+    /// The project repository and the session's worktree location.
+    pub project: ProjectWorkspace,
 }
 
 impl fmt::Debug for SessionPorts {
@@ -133,6 +169,7 @@ impl fmt::Debug for SessionPorts {
         formatter
             .debug_struct("SessionPorts")
             .field("tools", &self.tools.descriptors().len())
+            .field("project", &self.project)
             .finish_non_exhaustive()
     }
 }

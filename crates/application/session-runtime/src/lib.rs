@@ -1,16 +1,23 @@
-//! The per-session actor (S3-1 §2.3-§2.8, §5): the single writer of one session database.
+//! The per-session actor (S3-1 §2.3-§2.9, §2.12, §5): the single writer of one session
+//! database.
 //!
 //! [`SessionActor::open`] takes the lease, verifies the whole chain, loads the projections
 //! and recovers interrupted items. [`SessionActor::run`] is the actor's task, owned by the
 //! caller's supervisor; [`SessionHandle`] is how everything else talks to it.
 //!
-//! P3 runs the turn lane only. Workspace, background and subagent lanes, approvals and
-//! tools are later phases; their items are refused with [`ErrorKind::Unsupported`].
+//! The turn and workspace lanes run here: tool calls with durable approvals, the
+//! session worktree (prepared lazily under `repo(project)`, guarded by a writer-preferring
+//! RW lock), `Execute`/`Commit`/`Apply` items, output spools and live deltas.
+//! Background and subagent lanes are later phases and refused with
+//! [`ErrorKind::Unsupported`].
 //!
 //! Error kinds: `Busy` (a full inbox), `Unavailable` (the actor is gone), `NotFound`,
 //! `IdempotencyConflict`, `InvalidRequest`, `Unsupported`, `CursorMismatch`, `Precondition`,
-//! `Session` (a domain or store error with its kind), `Queue` (a queue rule or bound), `FenceLost`, `Timeout`
-//! (`store_op_deadline`), `Port` (a master port failed), `Blob`, `Entropy`, `Internal`.
+//! `ApprovalResolved` (a late approval answer, with the first writer's outcome),
+//! `Session` (a domain or store error with its kind), `Queue` (a queue rule or bound),
+//! `FenceLost`, `Timeout` (`store_op_deadline`), `Port` (a master port failed),
+//! `WorkspaceBusy` (`resource_wait_max` expired), `Workspace` (a git operation failed),
+//! `Blob`, `Entropy`, `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -25,11 +32,17 @@ error_base::define_error!(
         Unsupported { feature: &'static str },
         CursorMismatch,
         Precondition { state: work_queue::StateKind },
+        ApprovalResolved {
+            outcome: event_records::ApprovalOutcome,
+            by: Option<work_queue::Actor>
+        },
         Session { kind: session::ErrorKind },
         Queue { kind: work_queue::ErrorKind },
         FenceLost,
         Timeout,
         Port,
+        WorkspaceBusy,
+        Workspace,
         Blob,
         Entropy,
         Internal
@@ -40,17 +53,20 @@ pub use actor::SessionActor;
 pub use config::{ActorConfig, ActorConfigParts};
 pub use error::{Inbox, RuntimeEntity};
 pub use handle::{
-    EnqueueRequest, Enqueued, SessionHandle, SetTitleRequest, StopAccepted, StopRequest,
-    StopTargetState, TitleAccepted,
+    ApprovalResponded, EnqueueRequest, Enqueued, RespondApprovalRequest, SessionHandle,
+    SetTitleRequest, StopAccepted, StopRequest, StopTargetState, TitleAccepted,
 };
+pub use live::OutputChunk;
 pub use ports::{
-    MasterResources, ModelResolver, ResolvedModel, ResourcePermit, SessionBlobs, SessionPorts,
-    StoreBlobs,
+    MasterResources, ModelResolver, ProjectWorkspace, ResolvedModel, ResourcePermit, SessionBlobs,
+    SessionPorts, SessionSpool, SessionSpools, SpoolKey, StoreBlobs,
 };
-pub use publish::{IndexUpdate, IndexWatch, StatusView, StatusWatch, TurnEndNotice};
+pub use publish::{
+    ApprovalNotice, IndexUpdate, IndexWatch, StatusView, StatusWatch, TurnEndNotice,
+};
 pub use subscription::{
-    BlockSnapshot, DeltaMode, EndReason, EventCursor, ResetReason, SubscribeRequest, Subscription,
-    SubscriptionItem,
+    BlockSnapshot, DeltaMode, DeltaTarget, EndReason, EventCursor, ResetReason, SubscribeRequest,
+    Subscription, SubscriptionItem,
 };
 
 mod actor;
@@ -63,6 +79,7 @@ mod port;
 mod ports;
 mod publish;
 mod subscription;
+mod workspace;
 
 pub mod prelude;
 pub mod re_exports;

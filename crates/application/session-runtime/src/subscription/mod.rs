@@ -6,7 +6,7 @@
 use crate::prelude::*;
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fmt,
     sync::Arc,
     time::Duration,
@@ -14,14 +14,14 @@ use std::{
 
 use session::{
     SessionDb,
-    re_exports::{BlockId, BlockKind, EncodedRecord, EventHash, TurnId},
+    re_exports::{BlockId, BlockKind, EncodedRecord, EventHash, ToolCallId, TurnId},
 };
 use tokio::sync::broadcast;
 use turn_engine::TurnPhase;
 
 use crate::{
-    StatusView, StatusWatch,
-    live::{Live, LiveMsg},
+    OutputChunk, StatusView, StatusWatch,
+    live::{Live, LiveMsg, LiveSnapshot},
     publish::Notice,
 };
 
@@ -83,6 +83,15 @@ impl fmt::Debug for BlockSnapshot {
     }
 }
 
+/// The stream a [`SubscriptionItem::DeltaGap`] is about.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum DeltaTarget {
+    /// Block text.
+    Block(BlockId),
+    /// Process output of a call, or of a workspace item by its id's bytes.
+    ToolOutput(ToolCallId),
+}
+
 /// Why a subscription was reset; the subscriber resubscribes from its own cursor.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ResetReason {
@@ -131,10 +140,22 @@ pub enum SubscriptionItem {
         /// The phase.
         phase: TurnPhase,
     },
-    /// Deltas of this block were lost; a snapshot follows while it stays open.
+    /// Argument text of a call not yet requested durably.
+    ToolArgs {
+        /// The call its `ToolCallRequested` will carry.
+        tool_call_id: ToolCallId,
+        /// Contiguous per call from 1.
+        delta_seq: u32,
+        /// At most 8 KiB.
+        json_text: String,
+    },
+    /// Running process output at its stream offset; also the resync after a gap.
+    ToolOutput(OutputChunk),
+    /// Deltas of this target were lost. A block snapshot, or the output tails at
+    /// their offsets, follow while it stays open.
     DeltaGap {
-        /// The block.
-        block_id: BlockId,
+        /// What lost deltas.
+        target: DeltaTarget,
     },
     /// The subscription is dead; resubscribe from the last durable cursor.
     Reset {
@@ -175,9 +196,20 @@ impl fmt::Debug for SubscriptionItem {
                 .field("round", round)
                 .field("phase", phase)
                 .finish_non_exhaustive(),
-            Self::DeltaGap { block_id } => formatter
+            Self::ToolArgs {
+                tool_call_id,
+                delta_seq,
+                json_text,
+            } => formatter
+                .debug_struct("ToolArgs")
+                .field("tool_call_id", tool_call_id)
+                .field("delta_seq", delta_seq)
+                .field("json_bytes", &json_text.len())
+                .finish(),
+            Self::ToolOutput(chunk) => fmt::Debug::fmt(chunk, formatter),
+            Self::DeltaGap { target } => formatter
                 .debug_struct("DeltaGap")
-                .field("block_id", block_id)
+                .field("target", target)
                 .finish(),
             Self::Reset {
                 reason,
@@ -212,7 +244,7 @@ pub(crate) struct Attach {
     pub(crate) after_seq: u64,
     pub(crate) notices: broadcast::Receiver<Notice>,
     pub(crate) status: StatusWatch,
-    pub(crate) live: Option<(Arc<Live>, Vec<BlockSnapshot>, broadcast::Receiver<LiveMsg>)>,
+    pub(crate) live: Option<(Arc<Live>, LiveSnapshot, broadcast::Receiver<LiveMsg>)>,
 }
 
 /// A live session subscription. Pull-paced: nothing is read before [`Self::next`].
@@ -232,8 +264,10 @@ pub struct Subscription {
     notices: broadcast::Receiver<Notice>,
     status: StatusWatch,
     live: Option<(Arc<Live>, broadcast::Receiver<LiveMsg>)>,
-    snapshots: Vec<BlockSnapshot>,
+    snapshot: LiveSnapshot,
     open: BTreeMap<BlockId, u32>,
+    /// Calls and workspace items whose start was delivered and end was not.
+    outputs: BTreeSet<ToolCallId>,
     lookahead: Option<LiveMsg>,
     pending: VecDeque<SubscriptionItem>,
 }
@@ -252,9 +286,9 @@ impl fmt::Debug for Subscription {
 
 impl Subscription {
     pub(crate) fn new(attach: Attach) -> Self {
-        let (live, snapshots) = match attach.live {
-            Some((live, snapshots, receiver)) => (Some((live, receiver)), snapshots),
-            None => (None, Vec::new()),
+        let (live, snapshot) = match attach.live {
+            Some((live, snapshot, receiver)) => (Some((live, receiver)), snapshot),
+            None => (None, LiveSnapshot::default()),
         };
         Self {
             db: attach.db,
@@ -269,8 +303,9 @@ impl Subscription {
             notices: attach.notices,
             status: attach.status,
             live,
-            snapshots,
+            snapshot,
             open: BTreeMap::new(),
+            outputs: BTreeSet::new(),
             lookahead: None,
             pending: VecDeque::new(),
         }

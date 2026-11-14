@@ -4992,11 +4992,13 @@ dependencies = [
  "tau-blobs-fs",
  "tau-error-base",
  "tau-event-records",
+ "tau-exec",
  "tau-runtime-base",
  "tau-session",
  "tau-session-sqlite",
  "tau-turn-engine",
  "tau-work-queue",
+ "tau-worktree",
  "tempfile",
  "tokio",
 ]

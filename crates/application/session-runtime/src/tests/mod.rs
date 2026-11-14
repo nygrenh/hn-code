@@ -5,10 +5,13 @@
 )]
 use crate::prelude::*;
 
+mod approval;
 mod fixtures;
 mod live;
 mod queue;
 mod recovery;
 mod stop;
 mod subscription;
+mod tools;
 mod turn;
+mod workspace;

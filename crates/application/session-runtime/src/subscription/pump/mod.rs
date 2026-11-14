@@ -6,7 +6,7 @@ use session::re_exports::{BlockId, EncodedRecord, EventSeq};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
-    EndReason, ResetReason, Subscription, SubscriptionItem,
+    DeltaTarget, EndReason, ResetReason, SpoolKey, Subscription, SubscriptionItem,
     actor::bounded_store,
     live::{LiveMsg, MAX_DELTA_BYTES},
     publish::Notice,
@@ -57,10 +57,15 @@ impl Subscription {
         });
         self.pending
             .push_back(SubscriptionItem::Status(self.status.current()));
-        for snapshot in std::mem::take(&mut self.snapshots) {
-            self.open.insert(snapshot.block_id, snapshot.upto_delta_seq);
+        let snapshot = std::mem::take(&mut self.snapshot);
+        for block in snapshot.blocks {
+            self.open.insert(block.block_id, block.upto_delta_seq);
             self.pending
-                .push_back(SubscriptionItem::BlockSnapshot(snapshot));
+                .push_back(SubscriptionItem::BlockSnapshot(block));
+        }
+        for chunk in snapshot.outputs {
+            self.outputs.insert(chunk.tool_call_id);
+            self.pending.push_back(SubscriptionItem::ToolOutput(chunk));
         }
     }
 
@@ -106,6 +111,28 @@ impl Subscription {
                     round,
                     phase,
                 });
+                Ok(())
+            }
+            Ok(LiveMsg::ToolArgs {
+                tool_call,
+                seq,
+                json,
+            }) => {
+                self.pending.push_back(SubscriptionItem::ToolArgs {
+                    tool_call_id: tool_call,
+                    delta_seq: seq,
+                    json_text: json,
+                });
+                Ok(())
+            }
+            Ok(LiveMsg::Output(chunk)) => {
+                if !self.outputs.contains(&chunk.tool_call_id) {
+                    // Its start committed before the output: read up to the store head.
+                    self.catch_up().await?;
+                }
+                if self.outputs.contains(&chunk.tool_call_id) {
+                    self.pending.push_back(SubscriptionItem::ToolOutput(chunk));
+                }
                 Ok(())
             }
             Err(RecvError::Lagged(_)) => {
@@ -168,14 +195,24 @@ impl Subscription {
             return;
         };
         let snapshots = live.snapshots_of(self.open.keys().copied());
+        let outputs = live.outputs_of(self.outputs.iter().copied());
         for block in self.open.keys() {
-            self.pending
-                .push_back(SubscriptionItem::DeltaGap { block_id: *block });
+            self.pending.push_back(SubscriptionItem::DeltaGap {
+                target: DeltaTarget::Block(*block),
+            });
+        }
+        for call in &self.outputs {
+            self.pending.push_back(SubscriptionItem::DeltaGap {
+                target: DeltaTarget::ToolOutput(*call),
+            });
         }
         for snapshot in snapshots {
             self.open.insert(snapshot.block_id, snapshot.upto_delta_seq);
             self.pending
                 .push_back(SubscriptionItem::BlockSnapshot(snapshot));
+        }
+        for chunk in outputs {
+            self.pending.push_back(SubscriptionItem::ToolOutput(chunk));
         }
     }
 
@@ -237,6 +274,20 @@ impl Subscription {
             }
             Ok(EventBody::BlockAborted(body)) => {
                 self.open.remove(&body.block_id);
+            }
+            Ok(EventBody::ToolCallStarted(body)) => {
+                self.outputs.insert(body.tool_call_id);
+            }
+            Ok(EventBody::ToolCallCompleted(body)) => {
+                self.outputs.remove(&body.tool_call_id);
+            }
+            Ok(EventBody::WorkspaceActionStarted(body)) => {
+                self.outputs
+                    .insert(SpoolKey::from(body.item_id).as_tool_call());
+            }
+            Ok(EventBody::WorkspaceActionFinished(body)) => {
+                self.outputs
+                    .remove(&SpoolKey::from(body.item_id).as_tool_call());
             }
             _ => {}
         }

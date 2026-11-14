@@ -29,6 +29,8 @@ async fn crash_after_claim_reopens_as_interrupted_without_rerunning() {
         .wait_item(item, |state| state == &ItemState::Running)
         .await;
     harness.crash().await;
+    // The crash may land before or after the first provider call.
+    let calls = harness.provider.calls();
     let (handle, _exit) = harness.start().await;
     let row = harness.item(item).await;
     assert_eq!(
@@ -55,7 +57,7 @@ async fn crash_after_claim_reopens_as_interrupted_without_rerunning() {
         .filter(|event| matches!(event, SessionEvent::TurnStarted(_)))
         .count();
     assert_eq!(started, 1, "nothing is re-run");
-    assert_eq!(harness.provider.calls(), 1);
+    assert_eq!(harness.provider.calls(), calls);
 }
 
 #[tokio::test(flavor = "multi_thread")]

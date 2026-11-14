@@ -12,6 +12,10 @@ use work_queue::{Actor, EnqueueCommand, StateKind, StopScope, Title, WorkItem};
 
 use crate::{Inbox, IndexWatch, StatusWatch, SubscribeRequest, Subscription};
 
+pub use approval::{ApprovalResponded, RespondApprovalRequest};
+
+mod approval;
+
 /// Enqueue a work item (work inbox).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EnqueueRequest {
@@ -93,6 +97,11 @@ pub(crate) enum Control {
     Stop(StopRequest, Reply<StopAccepted>),
     SetTitle(SetTitleRequest, Reply<TitleAccepted>),
     Subscribe(SubscribeRequest, Reply<Subscription>),
+    RespondApproval(Box<RespondApprovalRequest>, Reply<ApprovalResponded>),
+    ReadApproval(
+        session::re_exports::ApprovalId,
+        Reply<Option<session::ApprovalRecord>>,
+    ),
     Shutdown(oneshot::Sender<()>),
 }
 

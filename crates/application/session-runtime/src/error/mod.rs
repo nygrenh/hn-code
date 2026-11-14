@@ -11,7 +11,6 @@ pub enum Inbox {
     /// Enqueue.
     Work,
 }
-
 impl fmt::Display for Inbox {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
@@ -32,6 +31,8 @@ pub enum RuntimeEntity {
     Turn,
     /// A blob named by a payload.
     Blob,
+    /// An approval.
+    Approval,
 }
 
 impl Error {

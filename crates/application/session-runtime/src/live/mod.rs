@@ -13,11 +13,18 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use session::re_exports::{BlockId, BlockKind, TurnId};
+use exec::OutputStream;
+use session::re_exports::{BlockId, BlockKind, ToolCallId, TurnId};
 use tokio::sync::broadcast;
 use turn_engine::TurnPhase;
 
-use crate::BlockSnapshot;
+use crate::{BlockSnapshot, SpoolKey};
+
+pub use output::OutputChunk;
+
+use output::{Output, len64};
+
+mod output;
 
 /// Largest text of one published delta, the wire's `BlockDelta` bound.
 pub(crate) const MAX_DELTA_BYTES: usize = 8 * 1024;
@@ -25,6 +32,8 @@ pub(crate) const MAX_DELTA_BYTES: usize = 8 * 1024;
 const BUFFER_BYTES: usize = 64 * 1024;
 /// Largest snapshot tail.
 const SNAPSHOT_BYTES: usize = 24 * 1024;
+/// Calls whose argument deltas are numbered; older ones are forgotten.
+const MAX_ARG_CALLS: usize = 64;
 
 /// One ephemeral publication.
 #[derive(Clone, Debug)]
@@ -41,6 +50,21 @@ pub(crate) enum LiveMsg {
         round: u32,
         phase: TurnPhase,
     },
+    /// Argument text of a call not yet requested; `seq` is contiguous per call from 1.
+    ToolArgs {
+        tool_call: ToolCallId,
+        seq: u32,
+        json: String,
+    },
+    /// Process output at its stream offset.
+    Output(OutputChunk),
+}
+
+/// What a subscriber starts from: open blocks and running outputs.
+#[derive(Debug, Default)]
+pub(crate) struct LiveSnapshot {
+    pub(crate) blocks: Vec<BlockSnapshot>,
+    pub(crate) outputs: Vec<OutputChunk>,
 }
 
 /// One open block's bounded buffer.
@@ -56,10 +80,12 @@ struct Buffer {
 #[derive(Debug)]
 struct Inner {
     blocks: BTreeMap<BlockId, Buffer>,
+    outputs: BTreeMap<SpoolKey, Output>,
+    args: BTreeMap<ToolCallId, u32>,
     tx: broadcast::Sender<LiveMsg>,
 }
 
-/// The actor's open blocks, shared with its turn port.
+/// The actor's open blocks and running outputs, shared with its children.
 #[derive(Debug)]
 pub(crate) struct Live {
     inner: Mutex<Inner>,
@@ -71,8 +97,71 @@ impl Live {
         Self {
             inner: Mutex::new(Inner {
                 blocks: BTreeMap::new(),
+                outputs: BTreeMap::new(),
+                args: BTreeMap::new(),
                 tx,
             }),
+        }
+    }
+
+    /// Starts keeping the output tails of `key`, before its process runs.
+    pub(crate) fn open_output(&self, key: SpoolKey) {
+        self.lock().outputs.entry(key).or_default();
+    }
+
+    /// Stops keeping the output of `key` once its completion committed.
+    pub(crate) fn close_output(&self, key: SpoolKey) {
+        self.lock().outputs.remove(&key);
+    }
+
+    /// Publishes output at its stream `offset`, in chunks of at most [`MAX_DELTA_BYTES`].
+    /// Output of a key that is not open is dropped.
+    pub(crate) fn output_at(&self, key: SpoolKey, stream: OutputStream, offset: u64, data: &[u8]) {
+        let mut inner = self.lock();
+        let Inner { outputs, tx, .. } = &mut *inner;
+        let Some(output) = outputs.get_mut(&key) else {
+            return;
+        };
+        output.place(stream, offset, data);
+        let mut at = offset;
+        for piece in data.chunks(MAX_DELTA_BYTES) {
+            let _no_receivers = tx.send(LiveMsg::Output(OutputChunk {
+                tool_call_id: key.as_tool_call(),
+                stream,
+                offset: at,
+                data: piece.to_vec(),
+            }));
+            at = at.saturating_add(len64(piece.len()));
+        }
+    }
+
+    /// Publishes output appended to the end of its stream.
+    pub(crate) fn output_appended(&self, key: SpoolKey, stream: OutputStream, data: &[u8]) {
+        let offset = {
+            let mut inner = self.lock();
+            match inner.outputs.get_mut(&key) {
+                Some(output) => output.end(stream),
+                None => return,
+            }
+        };
+        self.output_at(key, stream, offset, data);
+    }
+
+    /// Publishes argument text of a call, numbered per call.
+    pub(crate) fn tool_args(&self, tool_call: ToolCallId, json: String) {
+        let mut inner = self.lock();
+        let Inner { args, tx, .. } = &mut *inner;
+        if !args.contains_key(&tool_call) && args.len() >= MAX_ARG_CALLS {
+            args.pop_first();
+        }
+        let seq = args.entry(tool_call).or_insert(0);
+        for piece in chunks(&json, MAX_DELTA_BYTES) {
+            *seq = seq.saturating_add(1);
+            let _no_receivers = tx.send(LiveMsg::ToolArgs {
+                tool_call,
+                seq: *seq,
+                json: piece.to_owned(),
+            });
         }
     }
 
@@ -100,9 +189,12 @@ impl Live {
         self.lock().blocks.remove(&block);
     }
 
-    /// Drops every buffer: the turn ended.
-    pub(crate) fn clear(&self) {
-        self.lock().blocks.clear();
+    /// Drops the turn's buffers: the turn ended. Outputs of other keys stay.
+    pub(crate) fn clear(&self, keep: Option<SpoolKey>) {
+        let mut inner = self.lock();
+        inner.blocks.clear();
+        inner.args.clear();
+        inner.outputs.retain(|key, _| Some(*key) == keep);
     }
 
     /// Returns the whole text of a block when nothing was dropped from its front.
@@ -117,15 +209,13 @@ impl Live {
     /// [`MAX_DELTA_BYTES`]. Text for a block that is not open is dropped.
     pub(crate) fn delta(&self, block: BlockId, text: &str) {
         let mut inner = self.lock();
-        let Inner { blocks, tx } = &mut *inner;
+        let Inner { blocks, tx, .. } = &mut *inner;
         let Some(buffer) = blocks.get_mut(&block) else {
             return;
         };
         for chunk in chunks(text, MAX_DELTA_BYTES) {
             buffer.last_seq = buffer.last_seq.saturating_add(1);
-            buffer.total = buffer
-                .total
-                .saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+            buffer.total = buffer.total.saturating_add(len64(chunk.len()));
             buffer.tail.push_str(chunk);
             trim_front(&mut buffer.tail, BUFFER_BYTES);
             // No receiver is not an error: nobody is watching.
@@ -143,15 +233,34 @@ impl Live {
         let _no_receivers = inner.tx.send(LiveMsg::Progress { turn, round, phase });
     }
 
-    /// Snapshots every open block and subscribes, atomically.
-    pub(crate) fn subscribe(&self) -> (Vec<BlockSnapshot>, broadcast::Receiver<LiveMsg>) {
+    /// Snapshots every open block and running output and subscribes, atomically.
+    pub(crate) fn subscribe(&self) -> (LiveSnapshot, broadcast::Receiver<LiveMsg>) {
         let inner = self.lock();
-        let snapshots = inner
+        let blocks = inner
             .blocks
             .iter()
             .map(|(block, buffer)| snapshot(*block, buffer))
             .collect();
-        (snapshots, inner.tx.subscribe())
+        let outputs = inner
+            .outputs
+            .iter()
+            .flat_map(|(key, output)| output.snapshot(key.as_tool_call(), MAX_DELTA_BYTES))
+            .collect();
+        (LiveSnapshot { blocks, outputs }, inner.tx.subscribe())
+    }
+
+    /// Snapshots the running outputs among `calls`, for a gap resync.
+    pub(crate) fn outputs_of(&self, calls: impl Iterator<Item = ToolCallId>) -> Vec<OutputChunk> {
+        let inner = self.lock();
+        calls
+            .filter_map(|call| {
+                inner
+                    .outputs
+                    .get(&SpoolKey::from(call))
+                    .map(|output| output.snapshot(call, MAX_DELTA_BYTES))
+            })
+            .flatten()
+            .collect()
     }
 
     /// Snapshots the open blocks among `blocks`.

@@ -186,7 +186,9 @@ async fn lagging_delta_subscriber_gets_a_gap_then_a_snapshot() {
     let mut gap = None;
     let snapshot = loop {
         match next(&mut lagging).await {
-            SubscriptionItem::DeltaGap { block_id } => gap = Some(block_id),
+            SubscriptionItem::DeltaGap {
+                target: crate::DeltaTarget::Block(block_id),
+            } => gap = Some(block_id),
             SubscriptionItem::BlockSnapshot(snapshot) if gap.is_some() => break snapshot,
             _ => {}
         }

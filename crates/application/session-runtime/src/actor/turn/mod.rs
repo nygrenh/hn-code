@@ -15,7 +15,7 @@ use work_queue::{
     ResourceCapacity, ResourceRequest, ResourceTable, TurnPayload, WorkItem,
 };
 
-use crate::{ResolvedModel, ResourcePermit};
+use crate::{ResolvedModel, ResourcePermit, workspace::WorktreeGuard};
 
 use super::{SessionActor, now};
 
@@ -25,14 +25,20 @@ mod child;
 mod complete;
 mod resolve;
 
-type Admitted = Result<(ResourcePermit, Option<ResolvedModel>), Error>;
+/// What an admission task got.
+pub(super) enum Admitted {
+    /// `session-active` when it was not held, and the turn's model.
+    Turn(Result<(Option<ResourcePermit>, Option<ResolvedModel>), Error>),
+    /// The exclusive worktree, and `session-active` when it was not held.
+    Workspace(Result<(WorktreeGuard, Option<ResourcePermit>), Error>),
+}
 
-/// A turn item waiting for `session-active` and its model, in an owned task.
-/// Dropping it aborts the wait.
+/// A head item waiting for its admission resources in an owned task.
+/// Dropping it aborts the wait. One admission runs at a time.
 pub(super) struct Admission {
-    item: ItemId,
-    _owner: TaskOwner,
-    result: oneshot::Receiver<Admitted>,
+    pub(super) item: ItemId,
+    pub(super) _owner: TaskOwner,
+    pub(super) result: oneshot::Receiver<Admitted>,
 }
 
 /// The running turn's child task and what its completion needs.
@@ -44,8 +50,6 @@ pub(super) struct TurnChild {
     started: Instant,
     pub(super) drain_deadline: Option<Instant>,
     pub(super) stop: Option<StopOrigin>,
-    // Held while the turn runs; dropping it releases `session-active`.
-    _permit: ResourcePermit,
 }
 
 /// Resolves with the child's report; `None` when it ended without one.
@@ -57,11 +61,11 @@ pub(super) async fn report(child: Option<&mut TurnChild>) -> Option<TurnReport> 
 }
 
 /// Resolves with the pending admission's result.
-pub(super) async fn admitted(admission: Option<&mut Admission>) -> Admitted {
+pub(super) async fn admitted(admission: Option<&mut Admission>) -> Result<Admitted, Error> {
     match admission {
         Some(admission) => (&mut admission.result)
             .await
-            .map_err(|_dropped| session_runtime_err!(Internal, "admission task ended"))?,
+            .map_err(|_dropped| session_runtime_err!(Internal, "admission task ended")),
         None => std::future::pending().await,
     }
 }
@@ -70,17 +74,19 @@ impl SessionActor {
     /// Starts the turn lane's head when nothing runs: instant items apply at once,
     /// turns wait for admission.
     pub(super) async fn schedule(&mut self) -> Result<(), Error> {
-        while self.accepting && self.turn.is_none() && self.admission.is_none() {
-            let Some(head) = self.runnable_turn() else {
-                return Ok(());
-            };
-            match head.payload() {
-                ItemPayload::Turn(
-                    TurnPayload::SetPolicy(_) | TurnPayload::SetActiveBranch { .. },
-                ) => {
-                    self.apply_instant(&head).await?;
+        while self.accepting && self.admission.is_none() {
+            if let Some(head) = self.turn.is_none().then(|| self.runnable_turn()).flatten() {
+                match head.payload() {
+                    ItemPayload::Turn(
+                        TurnPayload::SetPolicy(_) | TurnPayload::SetActiveBranch { .. },
+                    ) => self.apply_instant(&head).await?,
+                    _ => self.admit(&head)?,
                 }
-                _ => self.admit(&head)?,
+                continue;
+            }
+            match self.job.is_none().then(|| self.workspace_head()).flatten() {
+                Some(head) => self.admit_workspace(&head)?,
+                None => return Ok(()),
             }
         }
         Ok(())
@@ -127,9 +133,20 @@ impl SessionActor {
 
     /// Fails a queued item that cannot start, without a turn.
     async fn fail_unclaimed(&mut self, item: ItemId, message: &str) -> Result<(), Error> {
+        self.fail_queued(item, FailureClass::Internal, message)
+            .await
+    }
+
+    /// Fails a queued item with `class`, without claiming it.
+    pub(super) async fn fail_queued(
+        &mut self,
+        item: ItemId,
+        class: FailureClass,
+        message: &str,
+    ) -> Result<(), Error> {
         let at = now()?;
         let outcome = FinishOutcome::Failed {
-            class: FailureClass::Internal,
+            class,
             message: Some(FailureMessage::truncated(message)),
         };
         let by = Attribution {
@@ -158,12 +175,16 @@ impl SessionActor {
             .profile
             .or_else(|| self.session.state().policy().default_profile());
         let deadline = self.config.parts().store_op_deadline;
+        let need_active = self.active.is_none();
         let (sender, result) = oneshot::channel();
         let mut owner = TaskOwner::with_parent("session-admission", NonZeroUsize::MIN, &self.token);
         owner
             .spawn("admission", move |_cancel| async move {
                 let admitted = async {
-                    let permit = resources.acquire(ResourceRequest::session_active()).await?;
+                    let permit = match need_active {
+                        true => Some(resources.acquire(ResourceRequest::session_active()).await?),
+                        false => None,
+                    };
                     let model = tokio::time::timeout(deadline, models.resolve(profile))
                         .await
                         .map_err(|_elapsed| Error::timeout())??;
@@ -171,7 +192,7 @@ impl SessionActor {
                 }
                 .await;
                 // A dropped receiver means the actor gave up; the permit is released here.
-                let _gone = sender.send(admitted);
+                let _gone = sender.send(Admitted::Turn(admitted));
                 Ok::<(), std::convert::Infallible>(())
             })
             .map_err(|source| {
@@ -185,17 +206,36 @@ impl SessionActor {
         Ok(())
     }
 
-    /// Claims the admitted item in one transaction and starts its child.
+    /// Starts the admitted item; a port failure stops the actor, which the supervisor
+    /// restarts with backoff.
     pub(super) async fn on_admitted(
         &mut self,
-        admitted: Result<(ResourcePermit, Option<ResolvedModel>), Error>,
+        admitted: Result<Admitted, Error>,
     ) -> Result<(), Error> {
         let Some(admission) = self.admission.take() else {
             return Ok(());
         };
-        // A master port failure stops the actor; the supervisor restarts it with backoff.
+        let result = match admitted? {
+            Admitted::Turn(turn) => self.on_turn_admitted(admission.item, turn).await,
+            Admitted::Workspace(workspace) => {
+                self.on_workspace_admitted(admission.item, workspace).await
+            }
+        };
+        self.release_idle();
+        result
+    }
+
+    /// Claims the admitted turn in one transaction and starts its child.
+    async fn on_turn_admitted(
+        &mut self,
+        item: ItemId,
+        admitted: Result<(Option<ResourcePermit>, Option<ResolvedModel>), Error>,
+    ) -> Result<(), Error> {
         let (permit, model) = admitted?;
-        let Some(row) = self.session.queue().item(admission.item).cloned() else {
+        if self.active.is_none() {
+            self.active = permit;
+        }
+        let Some(row) = self.session.queue().item(item).cloned() else {
             return Ok(());
         };
         let message = match self.session.message_source(&row) {
@@ -236,9 +276,9 @@ impl SessionActor {
         self.commit(planned).await?;
         match (model, self.session.state().running().cloned()) {
             (Some(model), Some(running)) if running.item_id() == row.id() => {
-                self.spawn_turn(&running, model, permit)
+                self.spawn_turn(&running, model)
             }
-            // Failed `no_profile` inside the claim; the permit is released here.
+            // Failed `no_profile` inside the claim.
             _ => Ok(()),
         }
     }
@@ -251,6 +291,7 @@ impl SessionActor {
             .is_some_and(|admission| admission.item == item)
         {
             self.admission = None;
+            self.release_idle();
         }
     }
 

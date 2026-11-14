@@ -3,9 +3,10 @@ use crate::prelude::*;
 
 use session::{
     SessionStatus, SessionSummary, TurnEnd,
-    re_exports::{EventSeq, ItemId, SessionId, TurnId},
+    re_exports::{ApprovalId, ApprovalOutcome, EventSeq, ItemId, SessionId, ToolCallId, TurnId},
 };
 use tokio::sync::{broadcast, watch};
+use work_queue::Actor;
 
 /// A durable wake-up; subscribers read the data from the store.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,6 +39,31 @@ pub struct TurnEndNotice {
     pub end: TurnEnd,
 }
 
+/// The last approval change, the attention feed's approval source (S3-1 §2.9).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ApprovalNotice {
+    /// A call waits for an answer; the session is `awaiting_approval`.
+    Requested {
+        /// The approval.
+        approval_id: ApprovalId,
+        /// The waiting call.
+        tool_call_id: ToolCallId,
+        /// The tool.
+        tool_name: String,
+        /// The arguments, at most 2 KiB.
+        args_preview: String,
+    },
+    /// The approval was resolved; every client learns the outcome and who chose it.
+    Resolved {
+        /// The approval.
+        approval_id: ApprovalId,
+        /// How it ended.
+        outcome: ApprovalOutcome,
+        /// Who resolved it; `Master` for a timeout, a restart or a Stop by the master.
+        by: Actor,
+    },
+}
+
 /// A summary refresh for the catalog, sent after each commit that bumped
 /// `summary_version`. Only the newest is kept: updates coalesce.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -48,6 +74,8 @@ pub struct IndexUpdate {
     pub summary: SessionSummary,
     /// The most recent turn end the actor committed, if any since it opened.
     pub last_turn: Option<TurnEndNotice>,
+    /// The most recent approval change the actor committed, if any since it opened.
+    pub last_approval: Option<ApprovalNotice>,
 }
 
 /// Watches the status. Cheap to clone.
@@ -114,6 +142,7 @@ pub(crate) struct Publisher {
     status: watch::Sender<StatusView>,
     index: watch::Sender<IndexUpdate>,
     last_turn: Option<TurnEndNotice>,
+    last_approval: Option<ApprovalNotice>,
 }
 
 impl Publisher {
@@ -124,12 +153,14 @@ impl Publisher {
             session_id,
             summary: summary.clone(),
             last_turn: None,
+            last_approval: None,
         });
         Self {
             notices,
             status,
             index,
             last_turn: None,
+            last_approval: None,
         }
     }
 
@@ -146,12 +177,21 @@ impl Publisher {
     }
 
     /// Publishes one commit: wake-ups first, then status and index when they moved.
-    pub(crate) fn committed(&mut self, summary: &SessionSummary, turn: Option<TurnEndNotice>) {
+    pub(crate) fn committed(
+        &mut self,
+        summary: &SessionSummary,
+        turn: Option<TurnEndNotice>,
+        approval: Option<ApprovalNotice>,
+    ) {
         let _no_receivers = self.notices.send(Notice::Committed {
             head: summary.head.seq(),
         });
         if turn.is_some() {
             self.last_turn = turn;
+        }
+        let approval_changed = approval.is_some();
+        if approval_changed {
+            self.last_approval = approval;
         }
         self.status.send_if_modified(|current| {
             let next = status_of(summary);
@@ -160,13 +200,15 @@ impl Publisher {
             changed
         });
         let last_turn = self.last_turn.clone();
+        let last_approval = self.last_approval.clone();
         self.index.send_if_modified(|current| {
             let newer = summary.summary_version > current.summary.summary_version;
-            if newer {
+            if newer || approval_changed {
                 current.summary = summary.clone();
                 current.last_turn = last_turn;
+                current.last_approval = last_approval;
             }
-            newer
+            newer || approval_changed
         });
     }
 

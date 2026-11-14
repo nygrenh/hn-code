@@ -16,12 +16,16 @@ blobs = { workspace = true }
 error-base = { workspace = true }
 # Decodes stored bodies to track block lifecycles on subscriptions.
 event-records = { workspace = true }
+# Process execution and output spool ports.
+exec = { workspace = true }
 runtime-base = { workspace = true }
 session = { workspace = true }
 # Actor inboxes, publication channels, deadlines and the biased select loop.
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 turn-engine = { workspace = true }
 work-queue = { workspace = true }
+# The workspace port, confined file handle and worktree naming.
+worktree = { workspace = true }
 
 [dev-dependencies]
 blobs-fs = { workspace = true }

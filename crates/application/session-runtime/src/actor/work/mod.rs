@@ -26,10 +26,10 @@ impl SessionActor {
     /// Enqueues at the lane tail, or replays an earlier enqueue with the same key.
     pub(super) async fn enqueue(&mut self, request: EnqueueRequest) -> Result<Enqueued, Error> {
         let EnqueueRequest { command, by, key } = request;
-        if command.lane() != &Lane::Turn {
+        if !matches!(command.lane(), Lane::Turn | Lane::Workspace) {
             return Err(session_runtime_err!(
                 Unsupported { feature: "lane" },
-                "only the turn lane runs in this version"
+                "only the turn and workspace lanes run in this version"
             ));
         }
         let digest = WorkCommand::Enqueue(command.clone()).digest();

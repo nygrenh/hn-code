@@ -80,7 +80,11 @@ mod tests {
     struct FailingBlobs;
 
     impl SessionBlobs for FailingBlobs {
-        fn put_text(&self, _text: String) -> BoxFuture<'_, Result<BlobRef, Error>> {
+        fn put(
+            &self,
+            _media_type: session::re_exports::MediaType,
+            _bytes: Vec<u8>,
+        ) -> BoxFuture<'_, Result<BlobRef, Error>> {
             Box::pin(async {
                 Err(session_runtime_err!(
                     Blob,
