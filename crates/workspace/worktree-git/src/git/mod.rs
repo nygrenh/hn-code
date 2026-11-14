@@ -120,7 +120,7 @@ impl Git {
             if let (Some(status), Some(_)) = (status, &captured)
                 && let Some((stdout, truncated)) = captured.take()
             {
-                kill::reap_group(group).await?;
+                kill::reap_group(group)?;
                 return Ok(Output {
                     status,
                     stdout,

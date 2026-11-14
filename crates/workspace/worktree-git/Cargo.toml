@@ -21,5 +21,9 @@ tokio = { workspace = true, features = [
   "time",
 ] }
 
+[target.'cfg(unix)'.dependencies]
+# Process-group signals without unsafe code.
+rustix = { workspace = true, features = ["std", "process"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }
