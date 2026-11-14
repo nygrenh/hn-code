@@ -1,18 +1,20 @@
 use crate::prelude::*;
 
 use base::BoxFuture;
-use std::{fmt, sync::Arc};
+use std::{fmt, sync::Arc, time::Duration};
 
-pub use context::{BlobRef, BlobSink, BoundedRead, ToolContext, ToolProgress, WorkspaceHandle};
+pub use context::{BlobRef, BlobSink, ToolContext, ToolPorts};
 pub use descriptor::{Effect, EffectSet, OutputKind, ToolDeadlines, ToolDescriptor};
 pub use outcome::{
     MAX_TOOL_ERROR_MESSAGE_BYTES, MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, ToolOutcome,
     ToolStatus,
 };
+pub use subject::PolicySubject;
 
 mod context;
 mod descriptor;
 mod outcome;
+mod subject;
 
 const MAX_TOOL_NAME_BYTES: usize = 64;
 
@@ -133,6 +135,25 @@ pub trait Tool: Send + Sync {
         context: ToolContext<'a>,
         args: ToolArgs,
     ) -> BoxFuture<'a, Result<ToolOutcome, Error>>;
+
+    /// Derives what allow-rules match from `args`. Pure; never fails.
+    ///
+    /// Malformed arguments give [`PolicySubject::opaque`], so only rules that
+    /// match any arguments apply. The default is opaque.
+    fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {
+        let _unused = args;
+        PolicySubject::opaque()
+    }
+
+    /// Returns the deadline `args` ask for, already clamped to
+    /// [`ToolDeadlines::max_deadline`]. Pure; never fails.
+    ///
+    /// `None` (the default, and for malformed arguments) means
+    /// [`ToolDeadlines::default_deadline`].
+    fn requested_deadline(&self, args: &ToolArgs) -> Option<Duration> {
+        let _unused = args;
+        None
+    }
 }
 
 /// The authoritative set of tools; the engine dispatches only through it.

@@ -7,17 +7,23 @@
     clippy::assertions_on_result_states,
     reason = "test assertions and fixtures"
 )]
+use exec::NoProgress;
 use futures_util::{StreamExt, stream};
 use proptest::prelude::*;
+use runtime_base::BlockingPoolLimits;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 use tau_agent::{
-    re_exports::{BlobDigest, BoxFuture, BoxStream, CancellationToken, SessionId, TurnId},
+    re_exports::{
+        BlobDigest, BlockingPool, BoxFuture, BoxStream, CancellationToken, CommandExecutor,
+        OutputSpool, OutputStream, SessionId, TurnId,
+    },
     *,
 };
+use worktree::{FileLimits, LocalWorkspaceHandle, ReadWindow, WorkspacePath};
 
 fn call() -> ModelCallRef {
     ModelCallRef::new(TurnId::random().unwrap(), 1)
@@ -111,42 +117,32 @@ impl Tool for FakeTool {
         args: ToolArgs,
     ) -> BoxFuture<'a, Result<ToolOutcome, Error>> {
         Box::pin(async move {
-            context.progress().output(args.as_str());
-            let read = context.workspace().read_file(Path::new("a"), 8).await?;
-            let blob = context.blobs().put("text/plain", read.bytes).await?;
+            context
+                .progress()
+                .output(OutputStream::Stdout, args.as_str().as_bytes());
+            let workspace = Arc::clone(context.workspace());
+            let bytes = context
+                .blocking()
+                .run("fake_read", move || {
+                    let path = WorkspacePath::new("a").unwrap();
+                    workspace
+                        .read(&path, ReadWindow::head(8))
+                        .unwrap()
+                        .into_bytes()
+                })
+                .await
+                .unwrap();
+            let blob = context.blobs().put("text/plain", bytes).await?;
             Ok(ToolOutcome::new(ToolStatus::Ok, "done").with_output(blob))
         })
+    }
+
+    fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {
+        PolicySubject::from_paths(vec![args.as_str().to_owned()])
     }
 }
 
 struct FakePorts;
-
-impl WorkspaceHandle for FakePorts {
-    fn root(&self) -> &Path {
-        Path::new("/workspace")
-    }
-
-    fn read_file<'a>(
-        &'a self,
-        _path: &'a Path,
-        _limit: u64,
-    ) -> BoxFuture<'a, Result<BoundedRead, Error>> {
-        Box::pin(async {
-            Ok(BoundedRead {
-                bytes: b"bytes".to_vec(),
-                truncated: false,
-            })
-        })
-    }
-
-    fn write_file<'a>(
-        &'a self,
-        _path: &'a Path,
-        _contents: &'a [u8],
-    ) -> BoxFuture<'a, Result<(), Error>> {
-        Box::pin(async { Ok(()) })
-    }
-}
 
 impl BlobSink for FakePorts {
     fn put<'a>(
@@ -160,8 +156,47 @@ impl BlobSink for FakePorts {
     }
 }
 
-impl ToolProgress for FakePorts {
-    fn output(&self, _chunk: &str) {}
+impl OutputSpool for FakePorts {
+    fn append(&self, _chunk: Vec<u8>) -> BoxFuture<'_, Result<(), exec::Error>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn publish(&self) -> BoxFuture<'_, Result<exec::SpooledOutput, exec::Error>> {
+        Box::pin(async { Ok(exec::SpooledOutput::new(BlobDigest::of(b""), 0, false)) })
+    }
+}
+
+impl CommandExecutor for FakePorts {
+    fn execute<'a>(
+        &'a self,
+        _root: &'a Path,
+        _request: exec::CommandRequest,
+        _io: exec::ExecutionIo<'a>,
+    ) -> BoxFuture<'a, Result<exec::CommandResult, exec::Error>> {
+        Box::pin(async { Err(exec::Error::new(exec::ErrorKind::Unsupported, "fake")) })
+    }
+}
+
+/// A temporary workspace root holding `a`, removed on drop.
+struct TempRoot(PathBuf);
+
+impl TempRoot {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "tau-agent-ports-{}-{:?}",
+            std::process::id(),
+            SessionId::random().unwrap()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a"), b"bytes").unwrap();
+        Self(root)
+    }
+}
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _cleanup = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 #[tokio::test]
@@ -188,23 +223,57 @@ async fn registry_dispatches_a_tool_through_its_context_ports() {
     let registry: &dyn ToolRegistry = &registry;
     assert_eq!(registry.descriptors().len(), 1);
     assert!(registry.get("write_file").is_none());
-    let ports = FakePorts;
+    let root = TempRoot::new();
+    let fakes = FakePorts;
+    let pool = BlockingPool::new(
+        BlockingPoolLimits::new(std::num::NonZeroUsize::new(1).unwrap(), 1).unwrap(),
+    );
+    let ports = ToolPorts {
+        workspace: Arc::new(LocalWorkspaceHandle::open(&root.0, FileLimits::DEFAULT).unwrap()),
+        blocking: &pool,
+        executor: &fakes,
+        blobs: &fakes,
+    };
     let context = ToolContext::new(
         SessionId::random().unwrap(),
-        &ports,
-        &ports,
-        &ports,
+        ports,
+        &fakes,
+        &NoProgress,
         CancellationToken::new(),
         Instant::now() + Duration::from_secs(1),
     );
-    let outcome = registry
-        .get("read_file")
-        .unwrap()
-        .invoke(context, ToolArgs::try_new("{}").unwrap())
-        .await
-        .unwrap();
+    let tool = registry.get("read_file").unwrap();
+    let args = ToolArgs::try_new("src/a.rs").unwrap();
+    assert_eq!(tool.policy_subject(&args).paths(), ["src/a.rs"]);
+    assert_eq!(tool.requested_deadline(&args), None);
+    let outcome = tool.invoke(context, args).await.unwrap();
     assert_eq!(outcome.status(), &ToolStatus::Ok);
     assert_eq!(outcome.output().unwrap().size(), 5);
+}
+
+#[test]
+fn default_policy_subject_is_opaque_and_debug_hides_arguments() {
+    struct Plain(ToolDescriptor);
+    impl Tool for Plain {
+        fn descriptor(&self) -> &ToolDescriptor {
+            &self.0
+        }
+
+        fn invoke<'a>(
+            &'a self,
+            _context: ToolContext<'a>,
+            _args: ToolArgs,
+        ) -> BoxFuture<'a, Result<ToolOutcome, Error>> {
+            Box::pin(async { Ok(ToolOutcome::new(ToolStatus::Ok, "")) })
+        }
+    }
+    let tool = Plain(descriptor("plain"));
+    let args = ToolArgs::try_new(r#"{"secret":"x"}"#).unwrap();
+    assert_eq!(tool.policy_subject(&args), PolicySubject::opaque());
+    assert_eq!(tool.requested_deadline(&args), None);
+    let subject = PolicySubject::from_argv(vec!["curl".into(), "token-123".into()]);
+    assert_eq!(subject.argv().map(<[String]>::len), Some(2));
+    assert!(!format!("{subject:?}").contains("token-123"));
 }
 
 #[test]

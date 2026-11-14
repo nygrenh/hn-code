@@ -9,7 +9,7 @@
 //! provider; Tau's own deadlines are the caller's), `Transport` (the connection
 //! failed or closed early), `Unavailable` (server-side failure),
 //! `InvalidResponse`, `Cancelled` (the caller's token fired; not a failure),
-//! `Workspace` and `Blobs` (tool ports), `Internal`.
+//! `Workspace`, `Process` and `Blobs` (tool ports), `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -26,6 +26,7 @@ error_base::define_error!(
         InvalidResponse,
         Cancelled,
         Workspace,
+        Process,
         Blobs,
         Internal
     }
@@ -43,10 +44,10 @@ pub use request::{
     MAX_TOOLS_PER_REQUEST, ModelCallRef, ProviderCallId, ToolCallRequest,
 };
 pub use tool::{
-    BlobRef, BlobSink, BoundedRead, Effect, EffectSet, MAX_TOOL_ARGS_BYTES,
-    MAX_TOOL_ERROR_MESSAGE_BYTES, MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, OutputKind,
-    StaticToolRegistry, Tool, ToolArgs, ToolContext, ToolDeadlines, ToolDescriptor, ToolName,
-    ToolOutcome, ToolProgress, ToolRegistry, ToolStatus, WorkspaceHandle,
+    BlobRef, BlobSink, Effect, EffectSet, MAX_TOOL_ARGS_BYTES, MAX_TOOL_ERROR_MESSAGE_BYTES,
+    MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, OutputKind, PolicySubject, StaticToolRegistry,
+    Tool, ToolArgs, ToolContext, ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome, ToolPorts,
+    ToolRegistry, ToolStatus,
 };
 
 mod diff;

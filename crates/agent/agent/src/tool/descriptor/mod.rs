@@ -124,7 +124,7 @@ impl fmt::Debug for EffectSet {
 pub enum OutputKind {
     /// Text returned once.
     Text,
-    /// Process output, streamed through [`ToolProgress`].
+    /// Process output, streamed through [`ToolContext::progress`].
     Process,
     /// A diff of the workspace.
     Diff,

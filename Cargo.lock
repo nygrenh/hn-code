@@ -4290,9 +4290,11 @@ dependencies = [
  "proptest",
  "tau-base",
  "tau-error-base",
+ "tau-exec",
  "tau-id-base",
  "tau-integrity-base",
  "tau-runtime-base",
+ "tau-worktree",
  "tokio",
 ]
 
@@ -4816,11 +4818,19 @@ dependencies = [
 name = "tau-tools-workspace"
 version = "0.1.0"
 dependencies = [
+ "regex",
+ "serde",
+ "similar",
  "tau-agent",
+ "tau-base",
  "tau-error-base",
  "tau-exec",
+ "tau-exec-local",
+ "tau-id-base",
+ "tau-json-base",
  "tau-runtime-base",
  "tau-worktree",
+ "tokio",
 ]
 
 [[package]]

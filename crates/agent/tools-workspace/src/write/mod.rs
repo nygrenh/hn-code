@@ -1,0 +1,135 @@
+//! `write{path, content}`: create or replace a whole file.
+use crate::prelude::*;
+
+use agent::{
+    Effect, FileChange, OutputKind, PolicySubject, StructuredDiff, Tool, ToolArgs, ToolContext,
+    ToolDescriptor, ToolOutcome,
+};
+use base::BoxFuture;
+use serde::Deserialize;
+use std::{fmt, time::Duration};
+use worktree::{EntryKind, ReadWindow, WorkspaceHandle, WorkspacePath};
+
+use crate::{
+    args::{from_worktree, parse, slash_path, workspace_path},
+    bounded::blocking,
+    diff::file_diff,
+    edit::diff_outcome,
+    registry::{describe, path_subject},
+    report::{finish, unfinished},
+};
+
+const NAME: &str = "write";
+const DESCRIPTION: &str = "Create a workspace file, or replace its whole contents. Missing \
+    parent directories are created. Prefer `edit` for changes to part of a file.";
+const SCHEMA: &str = r#"{"type":"object","properties":{"path":{"type":"string","description":"File path relative to the workspace root"},"content":{"type":"string","description":"The complete new file contents"}},"required":["path","content"],"additionalProperties":false}"#;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Args {
+    path: String,
+    content: String,
+}
+
+/// Writes a whole file; see the crate docs.
+pub struct WriteTool {
+    descriptor: ToolDescriptor,
+}
+
+impl WriteTool {
+    /// Builds the tool.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Internal`] if the built-in descriptor is refused. No side effects.
+    pub fn try_new() -> Result<Self, Error> {
+        Ok(Self {
+            descriptor: describe(
+                NAME,
+                DESCRIPTION,
+                SCHEMA,
+                Effect::WriteWorkspace.into(),
+                (Duration::from_secs(30), Duration::from_secs(60)),
+                OutputKind::Diff,
+            )?,
+        })
+    }
+
+    async fn run(&self, context: ToolContext<'_>, args: ToolArgs) -> Result<ToolOutcome, Error> {
+        let Args { path, content } = parse(&args)?;
+        let path = workspace_path(&path)?;
+        let step = blocking(&context, NAME, move |workspace| {
+            overwrite(workspace, &path, &content)
+        })
+        .await;
+        match unfinished(step, NAME) {
+            Ok(written) => {
+                let (verb, diff) = written?;
+                Ok(diff_outcome(verb, diff))
+            }
+            Err(stopped) => Ok(stopped.into()),
+        }
+    }
+}
+
+impl Tool for WriteTool {
+    fn descriptor(&self) -> &ToolDescriptor {
+        &self.descriptor
+    }
+
+    fn invoke<'a>(
+        &'a self,
+        context: ToolContext<'a>,
+        args: ToolArgs,
+    ) -> BoxFuture<'a, Result<ToolOutcome, agent::Error>> {
+        Box::pin(async move { finish(self.run(context, args).await) })
+    }
+
+    fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {
+        parse::<Args>(args)
+            .map_or_else(|_| PolicySubject::opaque(), |args| path_subject(&args.path))
+    }
+}
+
+impl fmt::Debug for WriteTool {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WriteTool")
+            .field("descriptor", &self.descriptor)
+            .finish()
+    }
+}
+
+fn overwrite(
+    workspace: &dyn WorkspaceHandle,
+    path: &WorkspacePath,
+    content: &str,
+) -> Result<(&'static str, StructuredDiff), Error> {
+    let existing = workspace.stat(path).map_err(from_worktree)?;
+    let (verb, change, before) = match existing.map(|entry| entry.kind()) {
+        None => ("created", FileChange::Added, String::new()),
+        Some(EntryKind::File | EntryKind::Symlink) => {
+            let read = workspace
+                .read(path, ReadWindow::head(workspace.limits().max_read_bytes()))
+                .map_err(from_worktree)?;
+            if read.is_truncated() {
+                return Err(tools_workspace_err!(
+                    TooLarge,
+                    "existing file exceeds the read limit"
+                ));
+            }
+            let before = String::from_utf8_lossy(read.bytes()).into_owned();
+            ("wrote", FileChange::Modified, before)
+        }
+        Some(EntryKind::Directory | EntryKind::Other) => {
+            return Err(tools_workspace_err!(
+                InvalidArguments,
+                "path is not a regular file"
+            ));
+        }
+    };
+    workspace
+        .write(path, content.as_bytes())
+        .map_err(from_worktree)?;
+    Ok((verb, file_diff(slash_path(path), change, &before, content)))
+}

@@ -1,0 +1,210 @@
+//! A temporary worktree, in-memory spool and blob ports, and a call runner.
+use std::{
+    fs,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use agent::{
+    BlobRef, BlobSink, ToolArgs, ToolContext, ToolOutcome, ToolPorts, ToolRegistry,
+    re_exports::{BoxFuture, OutputProgress, OutputSpool, OutputStream},
+};
+use exec::{BlobDigest, SpooledOutput};
+use exec_local::{LocalExecutor, LocalExecutorConfig};
+use id_base::SessionId;
+use runtime_base::{BlockingPool, BlockingPoolLimits, CancellationToken};
+use tau_tools_workspace::WorkspaceTools;
+use worktree::{FileLimits, LocalWorkspaceHandle};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A temporary `root/` plus a sibling `outside/`, removed on drop.
+pub struct Fixture {
+    base: PathBuf,
+    pub limits: FileLimits,
+    pub pool: BlockingPool,
+    pub executor: LocalExecutor,
+    pub blobs: MemoryBlobs,
+    pub spool: MemorySpool,
+    pub progress: Recorder,
+    pub registry: WorkspaceTools,
+}
+
+impl Fixture {
+    pub fn new() -> Self {
+        Self::with_limits(FileLimits::DEFAULT)
+    }
+
+    pub fn with_limits(limits: FileLimits) -> Self {
+        let base = std::env::temp_dir().join(format!(
+            "tau-tools-workspace-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(base.join("root")).expect("root");
+        fs::create_dir_all(base.join("outside")).expect("outside");
+        fs::write(base.join("outside/secret"), "needle secret\n").expect("secret");
+        let config = LocalExecutorConfig::default()
+            .with_kill_grace(Duration::from_millis(200))
+            .with_drain_deadline(Duration::from_millis(500));
+        Self {
+            base,
+            limits,
+            pool: pool(2, 8),
+            executor: LocalExecutor::new(config).expect("executor"),
+            blobs: MemoryBlobs::default(),
+            spool: MemorySpool::default(),
+            progress: Recorder::default(),
+            registry: WorkspaceTools::try_new().expect("registry"),
+        }
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.base.join("root")
+    }
+
+    pub fn outside(&self) -> PathBuf {
+        self.base.join("outside")
+    }
+
+    pub fn write(&self, path: &str, contents: impl AsRef<[u8]>) {
+        let target = self.root().join(path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).expect("parent");
+        }
+        fs::write(target, contents).expect("write fixture file");
+    }
+
+    pub fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.root().join(path)).expect("read fixture file")
+    }
+
+    pub fn context(&self, cancellation: CancellationToken, deadline: Duration) -> ToolContext<'_> {
+        let workspace = LocalWorkspaceHandle::open(&self.root(), self.limits).expect("handle");
+        ToolContext::new(
+            SessionId::random().expect("session id"),
+            ToolPorts {
+                workspace: Arc::new(workspace),
+                blocking: &self.pool,
+                executor: &self.executor,
+                blobs: &self.blobs,
+            },
+            &self.spool,
+            &self.progress,
+            cancellation,
+            Instant::now() + deadline,
+        )
+    }
+
+    /// Dispatches `name` through the registry with a 10 s deadline.
+    pub async fn call(&self, name: &str, args: &str) -> ToolOutcome {
+        self.call_with(
+            name,
+            args,
+            CancellationToken::new(),
+            Duration::from_secs(10),
+        )
+        .await
+    }
+
+    pub async fn call_with(
+        &self,
+        name: &str,
+        args: &str,
+        cancellation: CancellationToken,
+        deadline: Duration,
+    ) -> ToolOutcome {
+        let tool = self.registry.get(name).expect("tool is registered");
+        let context = self.context(cancellation, deadline);
+        let args = ToolArgs::try_new(args).expect("args");
+        tokio::time::timeout(Duration::from_secs(20), tool.invoke(context, args))
+            .await
+            .expect("tool call is bounded")
+            .expect("tool call returns an outcome")
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _cleanup = fs::remove_dir_all(&self.base);
+    }
+}
+
+pub fn pool(workers: usize, queued: usize) -> BlockingPool {
+    let workers = NonZeroUsize::new(workers).expect("workers");
+    BlockingPool::new(BlockingPoolLimits::new(workers, queued).expect("limits"))
+}
+
+pub fn symlink(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).expect("symlink");
+}
+
+#[derive(Default)]
+pub struct MemoryBlobs {
+    pub stored: Mutex<Vec<Vec<u8>>>,
+}
+
+impl BlobSink for MemoryBlobs {
+    fn put<'a>(
+        &'a self,
+        media_type: &'a str,
+        bytes: Vec<u8>,
+    ) -> BoxFuture<'a, Result<BlobRef, agent::Error>> {
+        Box::pin(async move {
+            let blob = BlobRef::try_new(BlobDigest::of(&bytes), bytes.len() as u64, media_type);
+            self.stored.lock().expect("blobs").push(bytes);
+            blob
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct MemorySpool {
+    pub bytes: Mutex<Vec<u8>>,
+}
+
+impl OutputSpool for MemorySpool {
+    fn append(&self, chunk: Vec<u8>) -> BoxFuture<'_, Result<(), exec::Error>> {
+        Box::pin(async move {
+            self.bytes.lock().expect("spool").extend(chunk);
+            Ok(())
+        })
+    }
+
+    fn publish(&self) -> BoxFuture<'_, Result<SpooledOutput, exec::Error>> {
+        Box::pin(async move {
+            let bytes = self.bytes.lock().expect("spool");
+            Ok(SpooledOutput::new(
+                BlobDigest::of(&bytes),
+                bytes.len() as u64,
+                false,
+            ))
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Recorder {
+    pub chunks: Mutex<Vec<u8>>,
+}
+
+impl OutputProgress for Recorder {
+    fn output(&self, _stream: OutputStream, chunk: &[u8]) {
+        self.chunks
+            .lock()
+            .expect("progress")
+            .extend_from_slice(chunk);
+    }
+}
+
+pub fn error_message(outcome: &ToolOutcome) -> String {
+    match outcome.status() {
+        agent::ToolStatus::Error { message } => message.clone(),
+        other => panic!("expected an error outcome, got {other:?}"),
+    }
+}
