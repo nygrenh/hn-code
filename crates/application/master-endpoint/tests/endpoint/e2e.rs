@@ -1,5 +1,5 @@
 //! `tau-client-runtime`, unchanged, against this endpoint: pairing through an admin-socket
-//! invite, a project, a session, a streamed turn and Stop.
+//! invite, a project, a session, a streamed turn, the attention feed and Stop.
 
 use std::{
     sync::Arc,
@@ -12,10 +12,10 @@ use client_runtime::{
     re_exports::{
         ClientConfig, KeyStore,
         view::{
-            BlockState, ClientEvent, ContentView, Delivery, DeltaPreference, DeviceKind,
-            FollowMode, Intent, IntentId, IntentReply, IntentStatus, MasterPhase, Mode, Mutation,
-            PairingSecret, PairingTicket, ProfileParams, Q, SessionPolicyChoice, SessionView,
-            StopRequest, TranscriptEntry, TurnOverrides, TurnState,
+            AttentionState, BlockState, ClientEvent, ContentView, Delivery, DeltaPreference,
+            DeviceKind, FollowMode, Intent, IntentId, IntentReply, IntentStatus, MasterPhase, Mode,
+            Mutation, PairingSecret, PairingTicket, ProfileParams, Q, SessionPolicyChoice,
+            SessionView, StopRequest, TranscriptEntry, TurnOverrides, TurnState,
         },
     },
 };
@@ -276,6 +276,28 @@ async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one
                 .any(|text| text == "hello from the fake model")
         })
         .await;
+
+        // The attention feed is followed by default; the finished turn shows up in it.
+        let until = tokio::time::Instant::now() + BOUND;
+        loop {
+            let snapshot = handle.snapshot();
+            let attention = snapshot
+                .master(master_id)
+                .map(|master| Arc::clone(master.attention()));
+            if attention.is_some_and(|attention| {
+                attention.loaded
+                    && attention.entries.iter().any(|entry| {
+                        entry.session == session
+                            && matches!(entry.state, AttentionState::TurnFinished { .. })
+                    })
+            }) {
+                break;
+            }
+            tokio::time::timeout_at(until, handle.changed())
+                .await
+                .expect("attention in time")
+                .unwrap();
+        }
 
         let intent = handle.intent(send("think forever")).unwrap();
         assert!(matches!(

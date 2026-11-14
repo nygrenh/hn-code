@@ -55,6 +55,13 @@ async fn online(settings: &Settings, label: &str, ttl: Duration) -> Result<Strin
     let link = request_invite(&socket, label, ttl, Instant::now() + ADMIN_DEADLINE)
         .await
         .map_err(|error| match error.kind() {
+            master_endpoint::ErrorKind::Invalid {
+                field: "admin_socket",
+            } => master_err!(
+                Invite,
+                "the data directory path is too long for the admin socket; use a shorter one",
+                error
+            ),
             master_endpoint::ErrorKind::Io => master_err!(
                 Invite,
                 "a master holds the data directory but its admin socket is not reachable",

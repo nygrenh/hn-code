@@ -15,10 +15,15 @@ use catalog::{
 use id_base::SessionId;
 use master_runtime::{AddProfile, CreateInvite, CreateSession, PairRequest, RegisterProject};
 use protocol::{ReasoningLevel, WireError};
-use session_runtime::{EnqueueRequest, EventCursor, StopRequest, SubscribeRequest};
+use session::{ApprovalDecision, DenyReason};
+use session_runtime::{
+    EnqueueRequest, EventCursor, RespondApprovalRequest, StopRequest, SubscribeRequest,
+};
 use work_queue::{
-    Attachment, AttachmentName, ContentPreview, Delivery, EnqueueCommand, ItemPayload, Lane,
-    MessageContent, Mode, StopScope, Title, TurnMessage, TurnOverrides, TurnPayload,
+    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApplyStrategy, ApplyTarget, Argv, Attachment,
+    AttachmentName, BranchName, CommitMessage, ContentPreview, Delivery, Effect, EnqueueCommand,
+    ExecuteCommand, ExecuteTimeout, ItemPayload, Lane, MessageContent, Mode, RulePattern,
+    StopScope, Title, TurnMessage, TurnOverrides, TurnPayload, WorkingDir, WorkspacePayload,
 };
 
 use crate::wire::errors::malformed_request;
@@ -212,6 +217,136 @@ pub(crate) fn enqueue_turn(
         command,
         by,
         key: body.idempotency_key,
+    })
+}
+
+/// Queues `payload` in the workspace lane.
+fn workspace_request(
+    payload: WorkspacePayload,
+    by: work_queue::Actor,
+    key: id_base::IdempotencyKey,
+) -> Result<EnqueueRequest, WireError> {
+    let command = check(
+        "item",
+        EnqueueCommand::new(
+            Lane::Workspace,
+            ItemPayload::Workspace(payload),
+            TurnOverrides::default(),
+            Delivery::NextTurn,
+        ),
+    )?;
+    Ok(EnqueueRequest { command, by, key })
+}
+
+pub(crate) fn enqueue_execute(
+    body: &protocol::EnqueueExecute,
+    by: work_queue::Actor,
+) -> Result<EnqueueRequest, WireError> {
+    let item = &body.item;
+    let command = ExecuteCommand {
+        argv: check("argv", Argv::new(item.argv.clone()))?,
+        cwd: check("cwd", WorkingDir::new(item.cwd.as_str()))?,
+        timeout: check(
+            "timeout_s",
+            ExecuteTimeout::from_millis(item.timeout_s.saturating_mul(1_000)),
+        )?,
+    };
+    workspace_request(WorkspacePayload::Execute(command), by, body.idempotency_key)
+}
+
+pub(crate) fn enqueue_commit(
+    body: &protocol::EnqueueCommit,
+    by: work_queue::Actor,
+) -> Result<EnqueueRequest, WireError> {
+    let message = check("message", CommitMessage::new(body.item.message.as_str()))?;
+    workspace_request(
+        WorkspacePayload::Commit { message },
+        by,
+        body.idempotency_key,
+    )
+}
+
+pub(crate) fn enqueue_apply(
+    body: &protocol::EnqueueApply,
+    by: work_queue::Actor,
+) -> Result<EnqueueRequest, WireError> {
+    let target = match &body.item.target {
+        protocol::ApplyTarget::DefaultBranch => ApplyTarget::DefaultBranch,
+        protocol::ApplyTarget::Branch(branch) => {
+            ApplyTarget::Branch(check("target", BranchName::new(branch.as_str()))?)
+        }
+    };
+    workspace_request(
+        WorkspacePayload::Apply {
+            target,
+            strategy: ApplyStrategy::FastForward,
+        },
+        by,
+        body.idempotency_key,
+    )
+}
+
+/// An approval answer; the acting party comes from the connection.
+pub(crate) fn respond_approval(
+    body: &protocol::RespondApproval,
+    by: work_queue::Actor,
+) -> Result<RespondApprovalRequest, WireError> {
+    let decision = match &body.decision {
+        protocol::Decision::Approve => ApprovalDecision::Approve {
+            remember: body.remember.as_ref().map(allow_rule).transpose()?,
+        },
+        protocol::Decision::Deny { reason } => {
+            if body.remember.is_some() {
+                return Err(malformed_request("remember"));
+            }
+            ApprovalDecision::Deny {
+                // The wire allows longer reasons than the record keeps.
+                reason: (!reason.is_empty()).then(|| DenyReason::truncated(reason)),
+            }
+        }
+    };
+    Ok(RespondApprovalRequest {
+        approval: body.approval_id,
+        decision,
+        by,
+        key: body.idempotency_key,
+    })
+}
+
+fn allow_rule(spec: &protocol::AllowRuleSpecW) -> Result<AllowRuleSpec, WireError> {
+    let effect = match spec.effect {
+        protocol::ToolEffect::READ_WORKSPACE => Effect::ReadWorkspace,
+        protocol::ToolEffect::WRITE_WORKSPACE => Effect::WriteWorkspace,
+        protocol::ToolEffect::RUN_PROCESS => Effect::RunProcess,
+        protocol::ToolEffect::NETWORK => Effect::Network,
+        protocol::ToolEffect::EXTERNAL => Effect::External,
+        _ => return Err(malformed_request("remember.effect")),
+    };
+    let matcher = match protocol::RuleMatcher::from_open(&spec.matcher) {
+        Ok(Some(protocol::RuleMatcher::Any)) => AllowMatcher::Any,
+        Ok(Some(protocol::RuleMatcher::ArgvPrefix(argv))) => {
+            // The domain pattern is whitespace-separated words.
+            if argv.is_empty()
+                || argv
+                    .iter()
+                    .any(|word| word.is_empty() || word.contains(char::is_whitespace))
+            {
+                return Err(malformed_request("remember.matcher"));
+            }
+            AllowMatcher::ArgvPrefix(check(
+                "remember.matcher",
+                RulePattern::new(argv.join(" ").as_str()),
+            )?)
+        }
+        Ok(Some(protocol::RuleMatcher::PathGlob(glob))) => {
+            AllowMatcher::PathGlob(check("remember.matcher", RulePattern::new(glob.as_str()))?)
+        }
+        Ok(None) | Err(_) => return Err(malformed_request("remember.matcher")),
+    };
+    Ok(AllowRuleSpec {
+        tool: check("remember.tool", AllowRuleTool::new(spec.tool.as_str()))?,
+        effect,
+        matcher,
     })
 }
 

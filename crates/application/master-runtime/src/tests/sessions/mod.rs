@@ -97,7 +97,7 @@ async fn a_turn_runs_through_the_runtime_and_streams_to_a_subscriber() {
         panic!("a fresh feed needs no snapshot");
     };
     assert!(page.items.iter().any(|entry| entry.session_id == session_id
-        && matches!(entry.record.state, AttentionState::TurnFinished { .. })));
+        && matches!(entry.kind, crate::AttentionKind::TurnFinished { .. })));
     drop(subscription);
     shutdown(runtime).await;
 }

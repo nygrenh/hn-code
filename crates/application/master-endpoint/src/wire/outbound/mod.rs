@@ -20,6 +20,10 @@ use protocol::{
 use time_base::Timestamp;
 use work_queue::{Delivery, ItemPayload, Lane, MessageContent, StateKind, TurnPayload, WorkItem};
 
+pub(crate) use detail::{approval_summary, attention_entry, session_detail, tool_effect};
+
+mod detail;
+
 /// Longest `WorkItemSummary.preview`.
 const MAX_ITEM_PREVIEW: usize = 512;
 
@@ -46,6 +50,21 @@ pub(crate) const fn queue_actor(actor: work_queue::Actor) -> WireActor {
     match actor {
         work_queue::Actor::Master => WireActor::Master,
         work_queue::Actor::Device(device) => WireActor::Device(device),
+    }
+}
+
+/// A resolved approval's state code; the wire's `pending` is never an outcome.
+pub(crate) const fn approval_state(
+    outcome: session_runtime::re_exports::ApprovalOutcome,
+) -> protocol::ApprovalState {
+    use session_runtime::re_exports::ApprovalOutcome as Outcome;
+    match outcome {
+        Outcome::Approved => protocol::ApprovalState::APPROVED,
+        Outcome::Denied => protocol::ApprovalState::DENIED,
+        Outcome::TimedOut => protocol::ApprovalState::TIMED_OUT,
+        Outcome::CancelledByStop => protocol::ApprovalState::CANCELLED_BY_STOP,
+        Outcome::Interrupted => protocol::ApprovalState::INTERRUPTED,
+        Outcome::Unknown(code) => protocol::ApprovalState::new(code.saturating_add(1)),
     }
 }
 
@@ -129,7 +148,8 @@ pub(crate) fn session_summary(entry: &SessionIndexEntry) -> SessionSummary {
     }
 }
 
-pub(crate) fn session_detail(entry: &SessionIndexEntry) -> SessionDetail {
+/// The detail fields the index row holds; [`session_detail`] adds the database's.
+pub(crate) fn session_detail_base(entry: &SessionIndexEntry) -> SessionDetail {
     let summary = &entry.parts().summary;
     SessionDetail {
         session: session_summary(entry),
@@ -227,7 +247,7 @@ pub(crate) fn item_state(state: &work_queue::ItemState) -> ItemStateW {
     }
 }
 
-const fn failure_class(class: work_queue::FailureClass) -> FailureClass {
+pub(crate) const fn failure_class(class: work_queue::FailureClass) -> FailureClass {
     use work_queue::FailureClass as Class;
     match class {
         Class::ProviderAuth => FailureClass::PROVIDER_AUTH,

@@ -20,7 +20,10 @@ use crate::{
     supervisor::{ActivityLease, ActorContext, Supervisor},
 };
 
+pub use approvals::{ApprovalListing, ListedApproval, SessionReadout};
+
 mod api;
+mod approvals;
 mod sessions;
 
 /// The master runtime: every service of one master process, built from ports only.
@@ -118,7 +121,6 @@ impl MasterRuntime {
         let resources = Arc::new(Resources::new(
             parts.max_executing_sessions,
             parts.model_calls_per_profile,
-            parts.process_slots,
         ));
         let models = Arc::new(Resolver::new(Arc::clone(&shared)));
         let (catalog_actor, catalog) = CatalogActor::new(Arc::clone(&shared));
@@ -163,6 +165,31 @@ impl MasterRuntime {
     /// The configured capacities that the protocol endpoint must advertise.
     pub fn capacities(&self) -> RuntimeCapacities {
         self.shared.config.capacities()
+    }
+
+    /// The tools offered to models, in registry order, for `MasterInfo`.
+    pub fn offered_tools(&self) -> Vec<OfferedTool> {
+        self.shared
+            .ports
+            .tools
+            .descriptors()
+            .iter()
+            .map(|descriptor| OfferedTool {
+                name: descriptor.name().as_str().to_owned(),
+                description: descriptor.description().to_owned(),
+                effects: descriptor
+                    .effects()
+                    .iter()
+                    .map(|effect| match effect {
+                        agent::Effect::ReadWorkspace => work_queue::Effect::ReadWorkspace,
+                        agent::Effect::WriteWorkspace => work_queue::Effect::WriteWorkspace,
+                        agent::Effect::RunProcess => work_queue::Effect::RunProcess,
+                        agent::Effect::Network => work_queue::Effect::Network,
+                        agent::Effect::External => work_queue::Effect::External,
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     /// The master id derived from the identity.
@@ -212,6 +239,17 @@ impl MasterRuntime {
     pub(crate) fn set_create_fault(&mut self, fault: Option<crate::create::CreateFault>) {
         self.create_fault = fault;
     }
+}
+
+/// A tool the master offers to models.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OfferedTool {
+    /// The tool name.
+    pub name: String,
+    /// What the model reads about it.
+    pub description: String,
+    /// Its declared effects.
+    pub effects: Vec<work_queue::Effect>,
 }
 
 /// A session subscription. Holding it keeps the session's actor open.

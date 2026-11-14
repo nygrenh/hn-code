@@ -33,8 +33,10 @@ use crate::{
 };
 
 pub(crate) use provider::{FAKE_KIND, FakeFactory, Step, hanging_round, text_round};
+pub(crate) use workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory};
 
 mod provider;
+mod workspace;
 
 /// Every wait in these tests is bounded by this.
 pub(crate) const WAIT: Duration = Duration::from_secs(20);
@@ -45,6 +47,8 @@ pub(crate) struct Env {
     pub(crate) data: PathBuf,
     pub(crate) repo: PathBuf,
     pub(crate) factory: Arc<FakeFactory>,
+    pub(crate) workspace: Arc<FakeWorkspace>,
+    pub(crate) executor: Arc<FakeExecutor>,
     pub(crate) pool: BlockingPool,
 }
 
@@ -60,6 +64,8 @@ impl Env {
             data,
             repo,
             factory: Arc::new(FakeFactory::new(scripts)),
+            workspace: Arc::new(FakeWorkspace::default()),
+            executor: Arc::new(FakeExecutor::default()),
             pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
         }
     }
@@ -93,6 +99,9 @@ impl Env {
             keys: Arc::new(keys),
             providers: Arc::clone(&self.factory) as Arc<dyn ModelProviderFactory>,
             tools: Arc::new(StaticToolRegistry::empty()),
+            workspace: Arc::clone(&self.workspace) as Arc<dyn worktree::Workspace>,
+            executor: Arc::clone(&self.executor) as Arc<dyn exec::CommandExecutor>,
+            spools: Arc::new(FsSpoolsFactory(pool.clone())),
             pool,
         };
         timeout(WAIT, MasterRuntime::start(dir, ports, config))

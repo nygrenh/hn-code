@@ -1,4 +1,5 @@
-//! Subscription pumps: `SubscribeSession` and `SubscribeSessionList` (S3-2 §3.7, §5.2-§5.4).
+//! Subscription pumps: `SubscribeSession`, `SubscribeSessionList` and `SubscribeAttention`
+//! (S3-2 §3.7-§3.8, §5.2-§5.4).
 //!
 //! A pump registers with the runtime, answers `Subscribed`, then pushes into the sub's
 //! outbound queue. Replay is pull-paced; live durable overflow resets the sub.
@@ -23,9 +24,11 @@ use crate::{
     wire::errors::wire_error,
 };
 
+pub(crate) use attention::attention;
 pub(crate) use session::session;
 pub(crate) use session_list::session_list;
 
+mod attention;
 mod blocks;
 mod session;
 mod session_list;

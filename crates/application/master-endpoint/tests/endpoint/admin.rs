@@ -103,3 +103,38 @@ async fn the_admin_socket_is_private_and_its_invite_link_pairs_a_device() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_data_dir_too_long_for_a_unix_socket_is_a_clear_invalid_error() {
+    bounded(async {
+        let master = Master::start().await;
+        let long = master.data.join("d".repeat(120));
+        std::fs::create_dir_all(&long).unwrap();
+        let refused = AdminSocket::start(&long, Arc::clone(&master.runtime), Vec::new())
+            .expect_err("the bind is refused");
+        assert_eq!(
+            refused.kind(),
+            ErrorKind::Invalid {
+                field: "admin_socket"
+            }
+        );
+        assert!(refused.to_string().contains("shorter data directory"));
+        assert!(!long.join("admin.sock").exists());
+        let asked = request_invite(
+            &long.join("admin.sock"),
+            "phone",
+            Duration::from_secs(600),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            asked.kind(),
+            ErrorKind::Invalid {
+                field: "admin_socket"
+            }
+        );
+        master.stop().await;
+    })
+    .await;
+}

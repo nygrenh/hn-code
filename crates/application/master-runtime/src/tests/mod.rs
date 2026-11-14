@@ -6,10 +6,12 @@
 )]
 use crate::prelude::*;
 
+mod attention;
 mod create;
 mod fixtures;
 mod pairing;
 mod profiles;
 mod projects;
+mod resources;
 mod sessions;
 mod startup;

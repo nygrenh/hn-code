@@ -1,18 +1,21 @@
 //! One actor task: `open_epoch`, actor open, run, index pump and the final flush.
 use crate::prelude::*;
 
-use std::{convert::Infallible, sync::Arc};
+use std::{convert::Infallible, path::Path, sync::Arc};
 
 use id_base::SessionId;
 use observe_base::tracing::warn;
 use runtime_base::CancellationToken;
 use session::SessionKey;
 use session_runtime::{
-    IndexWatch, MasterResources, ModelResolver, SessionActor, SessionHandle, SessionPorts,
+    IndexWatch, MasterResources, ModelResolver, ProjectWorkspace, SessionActor, SessionHandle,
+    SessionPorts,
 };
 use tokio::sync::mpsc;
 
-use crate::{catalog_actor::CatalogHandle, data_dir::session_db};
+use worktree::{BranchName, RepositoryPath, WorktreePath};
+
+use crate::{catalog_actor::CatalogHandle, data_dir::session_db, shared::Shared};
 
 use super::ActorContext;
 
@@ -106,12 +109,25 @@ async fn run(
         Ok(blobs) => blobs,
         Err(error) => return Exit::OpenFailed(error),
     };
+    let spools = match shared.ports.spools.open(&dir) {
+        Ok(spools) => spools,
+        Err(error) => return Exit::OpenFailed(error),
+    };
+    let project = match project_workspace(shared, session_id, &dir).await {
+        Ok(project) => project,
+        Err(error) => return Exit::OpenFailed(error),
+    };
     let ports = SessionPorts {
         store: Arc::clone(&shared.ports.session_store),
         resources: Arc::clone(&context.resources) as Arc<dyn MasterResources>,
         models: Arc::clone(&context.models) as Arc<dyn ModelResolver>,
         blobs,
         tools: Arc::clone(&shared.ports.tools),
+        workspace: Arc::clone(&shared.ports.workspace),
+        executor: Arc::clone(&shared.ports.executor),
+        spools,
+        blocking: shared.ports.pool.clone(),
+        project,
     };
     let key = SessionKey {
         session_id,
@@ -152,6 +168,42 @@ async fn run(
         }
         Err(error) => Exit::Failed(Error::session(error, "session actor failed")),
     }
+}
+
+/// Resolves the session's project repository and worktree location (S3-1 §2.12).
+async fn project_workspace(
+    shared: &Shared,
+    session_id: SessionId,
+    session_dir: &Path,
+) -> Result<ProjectWorkspace, Error> {
+    let entry = shared
+        .call(
+            shared.store().get_session(session_id),
+            "session read failed",
+        )
+        .await?;
+    let project_id = entry.parts().project_id;
+    let project = shared
+        .call(
+            shared.store().get_project(project_id),
+            "project read failed",
+        )
+        .await?;
+    let invalid = |source: worktree::Error| {
+        master_runtime_err!(
+            Invalid { field: "project" },
+            "project worktree is invalid",
+            source
+        )
+    };
+    Ok(ProjectWorkspace {
+        project_id,
+        repository: RepositoryPath::new(project.repo_path.as_str()).map_err(invalid)?,
+        default_branch: BranchName::new(project.default_branch.as_str()).map_err(invalid)?,
+        branch: BranchName::for_session(project.slug.as_str(), session_id).map_err(invalid)?,
+        worktree: WorktreePath::in_session_dir(session_dir).map_err(invalid)?,
+        file_limits: shared.config.parts().file_limits,
+    })
 }
 
 /// Forwards coalesced index updates until the actor stops publishing.

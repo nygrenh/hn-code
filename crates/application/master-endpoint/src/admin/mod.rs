@@ -35,9 +35,31 @@ const EXCHANGE_DEADLINE: Duration = Duration::from_secs(10);
 /// Concurrent admin connections.
 const MAX_ADMIN_CONNECTIONS: usize = 4;
 
+/// Longest Unix socket path the platform's `sun_path` holds, without its NUL.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+const MAX_SOCKET_PATH: usize = 103;
+/// Longest Unix socket path the platform's `sun_path` holds, without its NUL.
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd")))]
+const MAX_SOCKET_PATH: usize = 107;
+
 /// `<data_dir>/admin.sock`.
 pub fn admin_socket_path(data_dir: &Path) -> PathBuf {
     data_dir.join(ADMIN_SOCKET_NAME)
+}
+
+/// Refuses a socket path the platform cannot bind or connect to.
+fn check_socket_path(path: &Path) -> Result<(), Error> {
+    if path.as_os_str().len() > MAX_SOCKET_PATH {
+        return Err(master_endpoint_err!(
+            Invalid {
+                field: "admin_socket"
+            },
+            format!(
+                "admin socket path is longer than {MAX_SOCKET_PATH} bytes; use a shorter data directory"
+            )
+        ));
+    }
+    Ok(())
 }
 
 /// A `tau://pair?…` invite link. It carries the one-time code, so `Debug` redacts it.
@@ -154,9 +176,10 @@ impl AdminSocket {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Io`] when the path holds something other than a socket, or binding or
-    /// setting the mode fails; [`ErrorKind::Internal`] without a Tokio runtime. A socket
-    /// bound before a failure is removed.
+    /// [`ErrorKind::Invalid`] on `admin_socket` when the socket path is too long for the
+    /// platform; [`ErrorKind::Io`] when the path holds something other than a socket, or
+    /// binding or setting the mode fails; [`ErrorKind::Internal`] without a Tokio runtime.
+    /// A socket bound before a failure is removed.
     ///
     /// # Panics
     ///
@@ -170,6 +193,7 @@ impl AdminSocket {
             master_endpoint_err!(Internal, "no tokio runtime is running", source)
         })?;
         let path = admin_socket_path(data_dir);
+        check_socket_path(&path)?;
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_socket() => {
                 std::fs::remove_file(&path)
@@ -331,8 +355,8 @@ fn invite_command(ttl: &str, label: &str) -> Option<CreateInvite> {
 ///
 /// [`ErrorKind::Io`] when the socket cannot be reached (no master is running),
 /// [`ErrorKind::Timeout`] at `deadline`, [`ErrorKind::Admin`] when the master refused,
-/// [`ErrorKind::Invalid`] for a label over 64 bytes or a ttl outside 60..=900 s. Nothing is
-/// created on error.
+/// [`ErrorKind::Invalid`] for a label over 64 bytes, a ttl outside 60..=900 s, or an
+/// `admin_socket` path too long for the platform. Nothing is created on error.
 ///
 /// # Cancellation
 ///
@@ -355,6 +379,7 @@ pub async fn request_invite(
     if !(protocol::MIN_INVITE_TTL_S..=protocol::MAX_INVITE_TTL_S).contains(&seconds) {
         return Err(Error::invalid_field("ttl"));
     }
+    check_socket_path(socket)?;
     let request = format!("create-invite {seconds} {}\n", percent_encode(label));
     let exchange = async {
         let stream = UnixStream::connect(socket)

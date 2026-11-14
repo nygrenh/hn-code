@@ -17,6 +17,8 @@ catalog = { workspace = true }
 # The master identity keypair handed to the endpoint.
 crypto = { workspace = true }
 error-base = { workspace = true }
+# The process executor port handed to each session actor.
+exec = { workspace = true }
 # Invite codes and salts.
 getrandom = { workspace = true }
 id-base = { workspace = true }
@@ -30,6 +32,8 @@ time-base = { workspace = true }
 # Supervisor and catalog inboxes, semaphores, deadlines and the select loops.
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 work-queue = { workspace = true }
+# The workspace port and worktree naming for each session.
+worktree = { workspace = true }
 
 [dev-dependencies]
 blobs-fs = { workspace = true }

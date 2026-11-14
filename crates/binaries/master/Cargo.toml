@@ -13,9 +13,15 @@ path = "src/main.rs"
 [dependencies]
 agent = { workspace = true }
 agent-openai = { workspace = true }
+base = { workspace = true }
 blobs-fs = { workspace = true }
 catalog = { workspace = true }
 error-base = { workspace = true }
+# The process executor port and its spool type.
+exec = { workspace = true }
+# The local process executor adapter.
+exec-local = { workspace = true }
+id-base = { workspace = true }
 key-store = { workspace = true }
 master-endpoint = { workspace = true }
 master-runtime = { workspace = true }
@@ -23,7 +29,12 @@ master-sqlite = { workspace = true }
 observe-base = { workspace = true }
 process-base = { workspace = true }
 runtime-base = { workspace = true }
+session-runtime = { workspace = true }
 session-sqlite = { workspace = true }
+# The built-in workspace tools offered to models.
+tools-workspace = { workspace = true }
+# The git worktree adapter.
+worktree-git = { workspace = true }
 clap = { workspace = true, features = [
   "derive",
   "std",

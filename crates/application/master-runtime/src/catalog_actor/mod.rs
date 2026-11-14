@@ -4,18 +4,18 @@ use crate::prelude::*;
 
 use std::{collections::HashMap, sync::Arc};
 
-use catalog::{
-    AttentionChange, AttentionState, IndexUpdate, IndexUpdateOutcome, SessionIndexEntry,
-    SessionStatus,
-};
-use id_base::{SessionId, TurnId};
+use catalog::{IndexUpdate, IndexUpdateOutcome};
+use id_base::SessionId;
 use observe_base::tracing::{debug, warn};
 use runtime_base::CancellationToken;
-use session::TurnEnd;
 use time_base::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{convert, shared::Shared};
+use crate::{
+    attention::{self, Seen},
+    convert,
+    shared::Shared,
+};
 
 /// Bound of the catalog inbox; pumps wait for room, which coalesces their updates.
 const INBOX: usize = 256;
@@ -36,13 +36,6 @@ impl CatalogHandle {
             let _gone = applied.await;
         }
     }
-}
-
-/// What the actor last mirrored of a session, to detect attention transitions.
-#[derive(Clone, Copy, Debug)]
-struct Seen {
-    status: SessionStatus,
-    last_turn: Option<TurnId>,
 }
 
 /// The actor task's state.
@@ -104,13 +97,19 @@ impl CatalogActor {
                         "index row read failed",
                     )
                     .await?;
-                seen_of(&entry)
+                Seen::of(&entry)
             }
         };
-        let last_turn = update.last_turn.as_ref().map(|notice| notice.turn_id);
-        let attention = attention(seen, summary.status, update.last_turn.as_ref())?;
-        let status = summary.status;
-        let update = IndexUpdate::new(session_id, summary, attention, None)
+        let at = Timestamp::now()
+            .map_err(|source| master_runtime_err!(Internal, "clock unavailable", source))?;
+        let transition = attention::transition(
+            seen,
+            summary.status,
+            update.last_turn.as_ref(),
+            update.last_approval.as_ref(),
+            at,
+        )?;
+        let update = IndexUpdate::new(session_id, summary, transition.change, transition.resolved)
             .map_err(|source| Error::catalog(source, "invalid index update"))?;
         let shared = Arc::clone(&self.shared);
         let outcome = shared
@@ -119,76 +118,15 @@ impl CatalogActor {
                 "index update failed",
             )
             .await?;
-        self.seen.insert(
-            session_id,
-            Seen {
-                status,
-                last_turn: last_turn.or(seen.last_turn),
-            },
-        );
         match outcome {
-            IndexUpdateOutcome::Applied(_) => self.shared.feeds.bump(),
+            IndexUpdateOutcome::Applied(_) => {
+                self.seen.insert(session_id, transition.seen);
+                self.shared.feeds.bump();
+            }
             IndexUpdateOutcome::Dropped(reason) => {
                 debug!(session = %session_id, ?reason, "index update dropped");
             }
         }
         Ok(())
     }
-}
-
-fn seen_of(entry: &SessionIndexEntry) -> Seen {
-    let parts = entry.parts();
-    let last_turn = parts
-        .attention
-        .as_ref()
-        .and_then(|record| match record.state {
-            AttentionState::TurnFinished { turn_id } | AttentionState::TurnFailed { turn_id } => {
-                Some(turn_id)
-            }
-            AttentionState::Interrupted { turn_id } => turn_id,
-            AttentionState::None | AttentionState::AwaitingApproval { .. } => None,
-        });
-    Seen {
-        status: parts.summary.status,
-        last_turn,
-    }
-}
-
-/// An approval that starts pending, or a turn end not seen before, is a transition.
-/// Stops are the user's own doing and draw no attention.
-fn attention(
-    seen: Seen,
-    status: SessionStatus,
-    last_turn: Option<&session_runtime::TurnEndNotice>,
-) -> Result<AttentionChange, Error> {
-    let state = match (status, last_turn) {
-        (SessionStatus::AwaitingApproval(approval_id), _) if seen.status != status => {
-            Some(AttentionState::AwaitingApproval {
-                approval_id,
-                turn_id: None,
-            })
-        }
-        (_, Some(notice)) if seen.last_turn != Some(notice.turn_id) => match notice.end {
-            TurnEnd::Completed => Some(AttentionState::TurnFinished {
-                turn_id: notice.turn_id,
-            }),
-            TurnEnd::Failed { .. } => Some(AttentionState::TurnFailed {
-                turn_id: notice.turn_id,
-            }),
-            TurnEnd::Interrupted { .. } => Some(AttentionState::Interrupted {
-                turn_id: Some(notice.turn_id),
-            }),
-            TurnEnd::Stopped { .. } => None,
-        },
-        _ => None,
-    };
-    Ok(match state {
-        Some(state) => AttentionChange::Set {
-            state,
-            at: Timestamp::now()
-                .map_err(|source| master_runtime_err!(Internal, "clock unavailable", source))?,
-            detail: None,
-        },
-        None => AttentionChange::Keep,
-    })
 }

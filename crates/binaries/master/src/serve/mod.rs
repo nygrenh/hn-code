@@ -72,7 +72,8 @@ async fn run(pool: &Pool, settings: &Settings) -> Result<(), Error> {
 /// The endpoint and the admin socket.
 struct Services {
     endpoint: Endpoint,
-    admin: AdminSocket,
+    /// Absent when the data directory path is too long for a Unix socket.
+    admin: Option<AdminSocket>,
 }
 
 impl Services {
@@ -103,13 +104,22 @@ impl Services {
         )
         .map_err(|error| Error::endpoint(error, "endpoint not started"))?;
         let admin = match AdminSocket::start(root, Arc::clone(runtime), endpoints) {
-            Ok(admin) => admin,
+            Ok(admin) => Some(admin),
+            Err(error)
+                if error.kind()
+                    == (master_endpoint::ErrorKind::Invalid {
+                        field: "admin_socket",
+                    }) =>
+            {
+                warn!(error = %error, "admin socket disabled; `tau-master invite` needs a shorter data directory");
+                None
+            }
             Err(error) => {
                 stop_endpoint(endpoint).await;
                 return Err(Error::endpoint(error, "admin socket not started"));
             }
         };
-        info!(address = %bound, admin = %admin.path().display(), "master listening");
+        info!(address = %bound, admin = ?admin.as_ref().map(|admin| admin.path().display().to_string()), "master listening");
         Ok(Self { endpoint, admin })
     }
 
@@ -120,7 +130,10 @@ impl Services {
             .shutdown(Instant::now() + ENDPOINT_STOP_DEADLINE)
             .await
             .map_err(|error| Error::endpoint(error, "endpoint did not stop cleanly"));
-        let admin = tokio::time::timeout(ADMIN_STOP_DEADLINE, self.admin.shutdown())
+        let Some(admin) = self.admin else {
+            return endpoint;
+        };
+        let admin = tokio::time::timeout(ADMIN_STOP_DEADLINE, admin.shutdown())
             .await
             .map_err(|_elapsed| master_err!(Timeout, "admin socket did not stop in time"))
             .and_then(|stopped| {

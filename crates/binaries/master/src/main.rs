@@ -36,6 +36,7 @@ mod invite;
 mod prelude;
 mod providers;
 mod serve;
+mod spools;
 
 #[cfg(test)]
 mod tests;

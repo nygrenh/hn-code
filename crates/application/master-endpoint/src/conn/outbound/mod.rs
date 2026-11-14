@@ -386,6 +386,28 @@ impl Outbound {
         })
     }
 
+    /// Queues a lossy delta frame (tool arguments or output); dropped like a block delta
+    /// over the budget threshold.
+    pub(crate) fn push_lossy(&self, key: SubKey, frame: Vec<u8>) -> Pushed {
+        self.with_open(key, Pushed::Closed, |state, _limits| {
+            if self.usage(state) > DROP_ABOVE {
+                state.gapped = true;
+                return Pushed::Dropped;
+            }
+            let bytes = frame.len();
+            Self::append(
+                state,
+                key,
+                Item {
+                    payload: Payload::Frame(frame),
+                    bytes,
+                    class: Class::Delta,
+                },
+            );
+            Pushed::Queued
+        })
+    }
+
     /// The last event seq the writer sent on this sub.
     pub(crate) fn sent_through(&self, key: SubKey) -> u64 {
         self.lock().subs.get(&key).map_or(0, |queue| queue.sent)

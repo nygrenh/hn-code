@@ -19,7 +19,7 @@ use session::{SessionEntity, SessionLimit};
 use session_runtime::{ErrorKind as SessionKind, RuntimeEntity};
 use work_queue::{ErrorKind as QueueKind, QueueLimitKind};
 
-use crate::wire::outbound::item_state_kind;
+use crate::wire::outbound::{approval_state, item_state_kind, queue_actor};
 
 /// Retry hint for `busy` answers.
 const BUSY_RETRY_MS: u32 = 1_000;
@@ -245,6 +245,14 @@ fn session_runtime(
             precondition(&PreconditionCurrent::ItemState(item_state_kind(*state))),
             "item is not in a valid state",
         ),
+        SessionKind::ApprovalResolved { outcome, by } => (
+            precondition(&PreconditionCurrent::ApprovalResolved {
+                outcome: approval_state(*outcome),
+                by: by.map(queue_actor),
+            }),
+            "approval is already resolved",
+        ),
+        SessionKind::WorkspaceBusy => (busy(BusyScope::MASTER), "workspace is busy"),
         SessionKind::Session { kind } => session_store(kind, request, capacities),
         SessionKind::Queue { kind } => queue(kind, capacities),
         SessionKind::Timeout => (
@@ -253,9 +261,11 @@ fn session_runtime(
             },
             "store operation timed out",
         ),
-        SessionKind::Port | SessionKind::Blob | SessionKind::Entropy | SessionKind::Internal => {
-            internal_detail()
-        }
+        SessionKind::Port
+        | SessionKind::Workspace
+        | SessionKind::Blob
+        | SessionKind::Entropy
+        | SessionKind::Internal => internal_detail(),
     }
 }
 
@@ -383,6 +393,7 @@ fn runtime_entity(entity: RuntimeEntity) -> NotFoundEntity {
         RuntimeEntity::Item => NotFoundEntity::ITEM,
         RuntimeEntity::Turn => NotFoundEntity::TURN,
         RuntimeEntity::Blob => NotFoundEntity::BLOB,
+        RuntimeEntity::Approval => NotFoundEntity::APPROVAL,
     }
 }
 

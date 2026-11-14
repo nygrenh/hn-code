@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use catalog::{KeyStoreBackend, MasterDisplayName};
 use session_runtime::ActorConfig;
+use worktree::FileLimits;
 
 /// The capacities that the endpoint advertises for this runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,6 +61,8 @@ pub struct RuntimeConfigParts {
     pub provider_cache: usize,
     /// Largest blob a session writes.
     pub blob_max_bytes: u64,
+    /// Read and write bounds of the tools' worktree file access.
+    pub file_limits: FileLimits,
     /// Display name written at first start.
     pub display_name: MasterDisplayName,
     /// Which key-store backend the binary composed, recorded at first start.
@@ -87,6 +90,7 @@ impl RuntimeConfigParts {
             actor: ActorConfig::default(),
             provider_cache: 32,
             blob_max_bytes: 64 * 1024 * 1024,
+            file_limits: FileLimits::DEFAULT,
             display_name,
             key_store_backend,
         }

@@ -34,6 +34,8 @@ use tau_master_endpoint::{
 use tempfile::TempDir;
 use tokio::sync::{Semaphore, watch};
 
+use crate::workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory, ProcessTool};
+
 /// Every wait in these tests is bounded by this.
 pub(crate) const WAIT: Duration = Duration::from_secs(20);
 /// The provider kind the fake factory builds.
@@ -178,6 +180,28 @@ impl WriteGate {
     }
 }
 
+/// Holds back every `ReadBlob` read while closed.
+struct GatedBlobs {
+    inner: Arc<dyn BlobReader>,
+    gate: watch::Receiver<bool>,
+}
+
+impl BlobReader for GatedBlobs {
+    fn read(
+        &self,
+        session: id_base::SessionId,
+        digest: blobs::BlobDigest,
+        offset: u64,
+        len: usize,
+    ) -> BoxFuture<'_, Result<Option<blobs::BlobRange>, tau_master_endpoint::Error>> {
+        let mut gate = self.gate.clone();
+        Box::pin(async move {
+            let _open = gate.wait_for(|open| *open).await.is_ok();
+            self.inner.read(session, digest, offset, len).await
+        })
+    }
+}
+
 struct TestListener {
     inner: WsListener,
     gate: WriteGate,
@@ -250,11 +274,15 @@ pub(crate) struct Master {
     pub(crate) endpoint: Option<Endpoint>,
     pub(crate) url: String,
     pub(crate) factory: Arc<FakeFactory>,
+    pub(crate) workspace: Arc<FakeWorkspace>,
+    pub(crate) tool: Arc<ProcessTool>,
     pub(crate) gate: WriteGate,
+    /// Holds back blob reads while closed.
+    pub(crate) blob_gate: WriteGate,
     pub(crate) data: PathBuf,
     pub(crate) repo: PathBuf,
     pub(crate) pool: BlockingPool,
-    _root: TempDir,
+    root: TempDir,
 }
 
 /// Fast test bounds; tests adjust them before start.
@@ -301,10 +329,25 @@ impl Master {
         endpoint_change: impl FnOnce(&mut EndpointConfigParts),
     ) -> Self {
         let root = TempDir::new().expect("temp dir");
-        let data = root.path().join("data");
         let repo = root.path().join("repo");
         std::fs::create_dir_all(repo.join(".git")).expect("repo");
         std::fs::write(repo.join(".git").join("HEAD"), "ref: refs/heads/trunk\n").expect("head");
+        Self::start_in(root, runtime_change, endpoint_change).await
+    }
+
+    /// Stops this master and starts a new one on the same data directory.
+    pub(crate) async fn restart(self) -> Self {
+        let root = self.stop_keeping().await;
+        Self::start_in(root, |_| {}, |_| {}).await
+    }
+
+    async fn start_in(
+        root: TempDir,
+        runtime_change: impl FnOnce(&mut RuntimeConfigParts),
+        endpoint_change: impl FnOnce(&mut EndpointConfigParts),
+    ) -> Self {
+        let data = root.path().join("data");
+        let repo = root.path().join("repo");
         let pool = BlockingPool::new(BlockingPoolLimits::DEFAULT);
         let dir = DataDir::open(&data).expect("data dir");
         let keys = FileKeyStore::open(dir.keys_dir()).expect("key store");
@@ -318,6 +361,11 @@ impl Master {
             .expect("master store"),
         );
         let factory = Arc::new(FakeFactory::default());
+        let workspace = Arc::new(FakeWorkspace::default());
+        let executor = Arc::new(FakeExecutor);
+        let tool = Arc::new(ProcessTool::new());
+        let tools = StaticToolRegistry::try_new(vec![Arc::clone(&tool) as Arc<dyn agent::Tool>])
+            .expect("tools");
         let blob_pool = pool.clone();
         let ports = MasterPorts {
             master_store: Arc::clone(&store) as Arc<dyn catalog::MasterStore>,
@@ -331,7 +379,10 @@ impl Master {
             )),
             keys: Arc::new(keys),
             providers: Arc::clone(&factory) as Arc<dyn ModelProviderFactory>,
-            tools: Arc::new(StaticToolRegistry::empty()),
+            tools: Arc::new(tools),
+            workspace: Arc::clone(&workspace) as Arc<dyn worktree::Workspace>,
+            executor: Arc::clone(&executor) as Arc<dyn exec::CommandExecutor>,
+            spools: Arc::new(FsSpoolsFactory(pool.clone())),
             pool: pool.clone(),
         };
         let runtime = Arc::new(
@@ -354,10 +405,13 @@ impl Master {
             gate: gate.clone(),
         };
         let reader_pool = pool.clone();
-        let blobs: Arc<dyn BlobReader> =
-            Arc::new(StoreBlobReader::new(&data, move |dir: &Path| {
+        let blob_gate = WriteGate::new();
+        let blobs: Arc<dyn BlobReader> = Arc::new(GatedBlobs {
+            inner: Arc::new(StoreBlobReader::new(&data, move |dir: &Path| {
                 FileBlobStore::new(dir.to_path_buf(), reader_pool.clone(), FsLimits::DEFAULT)
-            }));
+            })),
+            gate: blob_gate.0.subscribe(),
+        });
         let endpoint = Endpoint::start(
             Arc::clone(&runtime),
             Box::new(listener),
@@ -371,11 +425,14 @@ impl Master {
             endpoint: Some(endpoint),
             url,
             factory,
+            workspace,
+            tool,
             gate,
+            blob_gate,
             data,
             repo,
             pool,
-            _root: root,
+            root,
         }
     }
 
@@ -384,7 +441,11 @@ impl Master {
     }
 
     /// Stops the endpoint, then the runtime; every task is joined.
-    pub(crate) async fn stop(mut self) {
+    pub(crate) async fn stop(self) {
+        drop(self.stop_keeping().await);
+    }
+
+    async fn stop_keeping(mut self) -> TempDir {
         if let Some(endpoint) = self.endpoint.take() {
             endpoint
                 .shutdown(deadline())
@@ -397,5 +458,6 @@ impl Master {
             .expect("shutdown in time")
             .expect("clean shutdown");
         drop(self.pool);
+        self.root
     }
 }

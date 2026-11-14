@@ -4,6 +4,7 @@
     clippy::unwrap_used,
     clippy::large_futures,
     clippy::large_enum_variant,
+    clippy::indexing_slicing,
     reason = "test fixtures assert their setup invariants by panicking"
 )]
 
@@ -19,6 +20,8 @@ use crate::{
 };
 
 mod admin;
+mod approvals;
+mod carry;
 mod client;
 mod conformance;
 mod decode;
@@ -31,6 +34,8 @@ mod requests;
 mod secrets;
 mod streaming;
 mod subscriptions;
+mod workspace;
+mod workspace_items;
 
 pub(crate) fn key() -> IdempotencyKey {
     IdempotencyKey::random().unwrap()
@@ -38,6 +43,15 @@ pub(crate) fn key() -> IdempotencyKey {
 
 /// Registers the fixture repository, adds a fake profile and creates a session using it.
 pub(crate) async fn session(master: &Master, client: &mut Client) -> SessionId {
+    session_in(master, client, protocol::Mode::ASK).await
+}
+
+/// As [`session`], in `mode`.
+pub(crate) async fn session_in(
+    master: &Master,
+    client: &mut Client,
+    mode: protocol::Mode,
+) -> SessionId {
     let project = match client
         .request(ClientBody::RegisterProject(RegisterProject {
             name: String::from("repo"),
@@ -79,7 +93,7 @@ pub(crate) async fn session(master: &Master, client: &mut Client) -> SessionId {
             project_id: project,
             title: Some(String::from("test")),
             policy: Some(SessionPolicySpec {
-                mode: protocol::Mode::ASK,
+                mode,
                 default_profile: Some(profile),
             }),
             idempotency_key: key(),

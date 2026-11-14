@@ -1,5 +1,6 @@
 //! The master runtime (S3-1 §2.1-§2.2, §2.11-§2.14, §5): startup reconcile, the session
-//! supervisor, the catalog writer, projects, profiles, pairing and master resources.
+//! supervisor, the catalog writer and its attention feed, approvals, projects, profiles,
+//! pairing and master resources (`repo(project)` locks).
 //!
 //! [`DataDir::open`] validates and locks the data directory. The binary then opens its
 //! adapters at the paths it names and passes them as [`MasterPorts`] to
@@ -41,6 +42,7 @@ error_base::define_error!(
     }
 );
 
+pub use attention::{AttentionItem, AttentionKind};
 pub use commands::{
     AddProfile, CommandOutcome, CreateInvite, CreateSession, InviteCreated, PairOutcome,
     PairRequest, RegisterProject,
@@ -48,9 +50,15 @@ pub use commands::{
 pub use config::{RuntimeCapacities, RuntimeConfig, RuntimeConfigParts};
 pub use data_dir::DataDir;
 pub use feeds::FeedWatch;
-pub use ports::{MasterPorts, ModelProviderFactory, SessionBlobsFactory, StoreBlobsFactory};
-pub use runtime::{MasterRuntime, SessionSubscription};
+pub use ports::{
+    MasterPorts, ModelProviderFactory, SessionBlobsFactory, SessionSpoolsFactory, StoreBlobsFactory,
+};
+pub use runtime::{
+    ApprovalListing, ListedApproval, MasterRuntime, OfferedTool, SessionReadout,
+    SessionSubscription,
+};
 
+mod attention;
 mod catalog_actor;
 mod commands;
 mod config;

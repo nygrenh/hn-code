@@ -306,7 +306,9 @@ impl Reader {
         }
         let subscribe = matches!(
             body,
-            ClientBody::SubscribeSession(_) | ClientBody::SubscribeSessionList(_)
+            ClientBody::SubscribeSession(_)
+                | ClientBody::SubscribeSessionList(_)
+                | ClientBody::SubscribeAttention(_)
         );
         if subscribe && !self.reserve_sub(corr, header.sub) {
             return None;
@@ -327,6 +329,9 @@ impl Reader {
             ClientBody::SubscribeSessionList(subscribe) => self
                 .workers
                 .spawn(subs::session_list(conn, corr, header.sub, subscribe)),
+            ClientBody::SubscribeAttention(subscribe) => self
+                .workers
+                .spawn(subs::attention(conn, corr, header.sub, subscribe)),
             body => {
                 let order = session_of(&body).map(|session| self.order(session));
                 self.workers.spawn(dispatch::run(conn, corr, body, order))
@@ -460,6 +465,7 @@ fn is_read(body: &ClientBody) -> bool {
             | ClientBody::ReadBlob(_)
             | ClientBody::SubscribeSession(_)
             | ClientBody::SubscribeSessionList(_)
+            | ClientBody::SubscribeAttention(_)
     )
 }
 
@@ -469,6 +475,10 @@ fn session_of(body: &ClientBody) -> Option<SessionId> {
         ClientBody::EnqueueTurn(body) => Some(body.session_id),
         ClientBody::Stop(body) => Some(body.session_id),
         ClientBody::RenameSession(body) => Some(body.session_id),
+        ClientBody::EnqueueExecute(body) => Some(body.session_id),
+        ClientBody::EnqueueCommit(body) => Some(body.session_id),
+        ClientBody::EnqueueApply(body) => Some(body.session_id),
+        ClientBody::RespondApproval(body) => Some(body.session_id),
         _ => None,
     }
 }

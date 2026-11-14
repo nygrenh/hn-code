@@ -7,10 +7,12 @@ use agent::{ModelProvider, ToolRegistry};
 use base::BoxError;
 use blobs::BlobStore;
 use catalog::{MasterStore, ModelProfile};
+use exec::CommandExecutor;
 use key_store::{KeyStore, ProviderSecret};
 use runtime_base::BlockingPool;
 use session::SessionStore;
-use session_runtime::{SessionBlobs, StoreBlobs};
+use session_runtime::{SessionBlobs, SessionSpools, StoreBlobs};
+use worktree::Workspace;
 
 /// Builds a provider from profile metadata and its secret (S3-1 §2.11).
 ///
@@ -52,6 +54,22 @@ pub trait SessionBlobsFactory: Send + Sync {
     ///
     /// Never panics.
     fn open(&self, session_dir: &Path) -> Result<Arc<dyn SessionBlobs>, Error>;
+}
+
+/// Opens the output spool directory of one session (S3-3 §6.3).
+///
+/// An open, object-safe port; the binary adapts its blob store's spools to it.
+pub trait SessionSpoolsFactory: Send + Sync {
+    /// Returns the spool port for the absolute `session_dir`.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Io`] when the spools cannot be opened; the actor is not opened.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    fn open(&self, session_dir: &Path) -> Result<Arc<dyn SessionSpools>, Error>;
 }
 
 /// A [`SessionBlobsFactory`] over a `BlobStore` constructor, staging text in
@@ -114,8 +132,14 @@ pub struct MasterPorts {
     pub keys: Arc<dyn KeyStore>,
     /// Builds providers from profiles.
     pub providers: Arc<dyn ModelProviderFactory>,
-    /// The tools offered to models; empty in P3.
+    /// The tools offered to models.
     pub tools: Arc<dyn ToolRegistry>,
+    /// Git worktrees of every project's sessions.
+    pub workspace: Arc<dyn Workspace>,
+    /// Runs processes; its slots are the master's only process bound (E-P4-1).
+    pub executor: Arc<dyn CommandExecutor>,
+    /// Opens each session's output spools.
+    pub spools: Arc<dyn SessionSpoolsFactory>,
     /// Runs key-store, filesystem and reconcile work off the executor.
     pub pool: BlockingPool,
 }

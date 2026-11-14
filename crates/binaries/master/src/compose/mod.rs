@@ -7,9 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use agent::StaticToolRegistry;
 use blobs_fs::{FileBlobStore, FsLimits};
 use catalog::{KeyStoreBackend, MasterStore};
+use exec_local::{LocalExecutor, LocalExecutorConfig};
 use key_store::FileKeyStore;
 use master_runtime::{
     DataDir, MasterPorts, MasterRuntime, RuntimeConfig, RuntimeConfigParts, StoreBlobsFactory,
@@ -18,8 +18,10 @@ use master_sqlite::{SqliteMasterStore, re_exports::OpenMode};
 use observe_base::tracing::warn;
 use runtime_base::{BlockingPool, BlockingPoolLimits};
 use session_sqlite::SqliteSessionStore;
+use tools_workspace::WorkspaceTools;
+use worktree_git::GitWorkspace;
 
-use crate::{config::Settings, providers::OpenAiFactory};
+use crate::{config::Settings, providers::OpenAiFactory, spools::FsSpoolsFactory};
 
 /// Opening the data directory, the key store and `master.db`, each.
 const OPEN_DEADLINE: Duration = Duration::from_secs(30);
@@ -95,6 +97,13 @@ pub(crate) async fn start(
     .map_err(|_elapsed| master_err!(Timeout, "master database did not open in time"))?
     .map_err(|error| master_err!(Store, "master database not opened", error))?;
     let config = runtime_config(settings)?;
+    let tools = WorkspaceTools::try_new()
+        .map_err(|error| master_err!(Runtime, "workspace tools not built", error))?;
+    // The executor's slots are the only process bound (E-P4-1).
+    let executor = LocalExecutor::new(
+        LocalExecutorConfig::default().with_max_processes(config.parts().process_slots),
+    )
+    .map_err(|error| master_err!(Config, "process executor is invalid", error))?;
     let ports = MasterPorts {
         master_store: Arc::new(master_store) as Arc<dyn MasterStore>,
         session_store: Arc::new(SqliteSessionStore::new()),
@@ -105,7 +114,10 @@ pub(crate) async fn start(
         )),
         keys: Arc::new(keys),
         providers: Arc::new(OpenAiFactory),
-        tools: Arc::new(StaticToolRegistry::empty()),
+        tools: Arc::new(tools),
+        workspace: Arc::new(GitWorkspace::default()),
+        executor: Arc::new(executor),
+        spools: Arc::new(FsSpoolsFactory::new(blob_store(pool))),
         pool: pool.0.clone(),
     };
     tokio::time::timeout(START_DEADLINE, MasterRuntime::start(dir, ports, config))

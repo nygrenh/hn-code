@@ -10,10 +10,10 @@ use std::sync::Arc;
 use observe_base::tracing::debug;
 use protocol::{
     Corr, DeltaGap, EndReason, Follow, GapTarget, Kind, MAX_BODY, ResetReason, ServerBody,
-    SessionEvents, SessionStatusPush, SubHead, SubId, SubscribeSession, TurnPhase, TurnProgress,
-    WireCodec, WireEvent,
+    SessionEvents, SessionStatusPush, SubHead, SubId, SubscribeSession, ToolArgsDelta,
+    ToolOutputDelta, TurnPhase, TurnProgress, WireBytes, WireCodec, WireEvent,
 };
-use session_runtime::{SubscriptionItem, re_exports::EncodedRecord};
+use session_runtime::{DeltaTarget, SubscriptionItem, re_exports::EncodedRecord};
 
 use super::{blocks::Blocks, durable, end, live, opened, release, reset, runtime_refused};
 use crate::{
@@ -73,6 +73,8 @@ pub(crate) async fn session(conn: Arc<Conn>, corr: Corr, sub: SubId, body: Subsc
         flags,
         blocks: Blocks::default(),
         replay: true,
+        gapped: Vec::new(),
+        tool_args: body.deltas == protocol::DeltaMode::OnWithToolArgs,
     };
     let mut low = conn.out.low_watch();
     loop {
@@ -139,6 +141,10 @@ struct Pump {
     flags: protocol::SessionFlags,
     blocks: Blocks,
     replay: bool,
+    /// Tool delta streams announced as gapped.
+    gapped: Vec<GapTarget>,
+    /// Whether argument deltas were asked for.
+    tool_args: bool,
 }
 
 impl Pump {
@@ -210,12 +216,51 @@ impl Pump {
                     ServerBody::TurnProgress(progress),
                 )
             }
-            SubscriptionItem::DeltaGap { block_id } => {
+            SubscriptionItem::DeltaGap {
+                target: DeltaTarget::Block(block_id),
+            } => {
                 self.blocks.runtime_gap(block_id);
                 self.exempt(ServerBody::DeltaGap(DeltaGap {
                     target: GapTarget::Block(block_id),
                 }))
             }
+            SubscriptionItem::DeltaGap {
+                target: DeltaTarget::ToolOutput(call),
+            } => {
+                mark_gap(&mut self.gapped, GapTarget::ToolOutput(call));
+                self.exempt(ServerBody::DeltaGap(DeltaGap {
+                    target: GapTarget::ToolOutput(call),
+                }))
+            }
+            SubscriptionItem::ToolArgs {
+                tool_call_id,
+                delta_seq,
+                json_text,
+            } if self.tool_args => self.lossy(
+                GapTarget::ToolArgs(tool_call_id),
+                ServerBody::ToolArgsDelta(ToolArgsDelta {
+                    tool_call_id,
+                    delta_seq,
+                    json_text,
+                }),
+            ),
+            SubscriptionItem::ToolArgs { .. } => true,
+            SubscriptionItem::ToolOutput(chunk) => self.lossy(
+                GapTarget::ToolOutput(chunk.tool_call_id),
+                ServerBody::ToolOutputDelta(ToolOutputDelta {
+                    tool_call_id: chunk.tool_call_id,
+                    stream: match chunk.stream {
+                        session_runtime::re_exports::OutputStream::Stdout => {
+                            protocol::OutputStream::STDOUT
+                        }
+                        session_runtime::re_exports::OutputStream::Stderr => {
+                            protocol::OutputStream::STDERR
+                        }
+                    },
+                    offset: chunk.offset,
+                    data: WireBytes::new(chunk.data),
+                }),
+            ),
             SubscriptionItem::Reset {
                 reason,
                 resume_from,
@@ -275,6 +320,31 @@ impl Pump {
         }
     }
 
+    /// Queues a lossy tool delta; a drop announces one `DeltaGap` until a delta of the
+    /// same target is queued again.
+    fn lossy(&mut self, target: GapTarget, body: ServerBody) -> bool {
+        let frame = match self.conn.frame(Corr(0), self.key.sub, body) {
+            Ok(frame) => frame,
+            Err(error) => {
+                debug!(error = %error, "delta not encoded");
+                return true;
+            }
+        };
+        match self.conn.out.push_lossy(self.key, frame) {
+            Pushed::Queued | Pushed::Overflow => {
+                self.gapped.retain(|gapped| *gapped != target);
+                true
+            }
+            Pushed::Closed => false,
+            Pushed::Dropped => {
+                if mark_gap(&mut self.gapped, target) {
+                    return self.exempt(ServerBody::DeltaGap(DeltaGap { target }));
+                }
+                true
+            }
+        }
+    }
+
     fn exempt(&self, body: ServerBody) -> bool {
         match self.conn.frame(Corr(0), self.key.sub, body) {
             Ok(frame) => self.conn.out.push_exempt(self.key, frame) != Pushed::Closed,
@@ -295,6 +365,21 @@ impl Pump {
             .into_iter()
             .all(|snapshot| self.exempt(ServerBody::BlockSnapshot(snapshot)))
     }
+}
+
+/// Most tool delta streams remembered as gapped; the oldest is forgotten first.
+const MAX_GAPPED: usize = 64;
+
+/// Records `target` as gapped; `false` when it already was.
+fn mark_gap(gapped: &mut Vec<GapTarget>, target: GapTarget) -> bool {
+    if gapped.contains(&target) {
+        return false;
+    }
+    if gapped.len() >= MAX_GAPPED {
+        gapped.remove(0);
+    }
+    gapped.push(target);
+    true
 }
 
 /// The encoded size of one event; JSON carries the record in base64url.

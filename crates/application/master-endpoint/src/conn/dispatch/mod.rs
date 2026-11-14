@@ -22,6 +22,12 @@ use crate::{
     },
 };
 
+mod work;
+
+/// Most tools `MasterInfo` carries.
+const MAX_TOOLS: usize = 128;
+/// Longest tool description `MasterInfo` carries.
+const MAX_TOOL_DESCRIPTION: usize = 512;
 /// Most projects one `ProjectList` carries.
 const MAX_PROJECTS: u16 = 256;
 /// Most profiles one `ProfileList` carries.
@@ -216,10 +222,7 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
                 next,
             )))
         }
-        ClientBody::GetSession(body) => {
-            let entry = runtime.get_session(body.session_id).await.map_err(failed)?;
-            Ok(ServerBody::SessionDetail(outbound::session_detail(&entry)))
-        }
+        ClientBody::GetSession(body) => work::session_detail(conn, body.session_id).await,
         ClientBody::ListProfiles(_) => {
             let profiles = runtime
                 .list_profiles(limit(MAX_PROFILES)?)
@@ -304,6 +307,20 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
                 replayed: outbound::replayed(accepted.replayed),
             }))
         }
+        ClientBody::EnqueueExecute(body) => {
+            let request = inbound::enqueue_execute(&body, conn.queue_actor())?;
+            work::enqueue(conn, kind, body.session_id, request).await
+        }
+        ClientBody::EnqueueCommit(body) => {
+            let request = inbound::enqueue_commit(&body, conn.queue_actor())?;
+            work::enqueue(conn, kind, body.session_id, request).await
+        }
+        ClientBody::EnqueueApply(body) => {
+            let request = inbound::enqueue_apply(&body, conn.queue_actor())?;
+            work::enqueue(conn, kind, body.session_id, request).await
+        }
+        ClientBody::RespondApproval(body) => work::respond_approval(conn, &body).await,
+        ClientBody::ListApprovals(body) => work::list_approvals(conn, &body).await,
         ClientBody::ReadBlob(body) => read_blob(conn, &body).await,
         _ => Err(unavailable_feature()),
     }
@@ -361,7 +378,22 @@ fn master_info(conn: &Conn) -> MasterInfo {
             })
             .collect(),
         modes: vec![Mode::ASK, Mode::PLAN, Mode::AGENT],
-        tools: Vec::new(),
+        tools: conn
+            .shared
+            .runtime
+            .offered_tools()
+            .into_iter()
+            .take(MAX_TOOLS)
+            .map(|tool| protocol::ToolInfoW {
+                effects: tool
+                    .effects
+                    .into_iter()
+                    .map(outbound::tool_effect)
+                    .collect(),
+                description: outbound::truncate(&tool.description, MAX_TOOL_DESCRIPTION),
+                name: tool.name,
+            })
+            .collect(),
         caps: MasterCaps {
             max_executing_sessions: u16::try_from(conn.shared.capacities.max_executing_sessions)
                 .unwrap_or(u16::MAX),
@@ -380,12 +412,20 @@ async fn read_blob(conn: &Conn, body: &protocol::ReadBlob) -> Result<ServerBody,
     if len == 0 || len > max_chunk {
         return Err(malformed_request("range"));
     }
-    conn.shared
+    let digest = blobs::BlobDigest::from_bytes(body.digest.into_bytes());
+    // Only blobs the session's own records reference are served (S3-2 §3.9).
+    let referenced = conn
+        .shared
         .runtime
-        .get_session(body.session_id)
+        .blob_referenced(
+            body.session_id,
+            integrity_base::BlobDigest::from_bytes(body.digest.into_bytes()),
+        )
         .await
         .map_err(|error| wire_error(&error, Kind::READ_BLOB, None, conn.shared.capacities))?;
-    let digest = blobs::BlobDigest::from_bytes(body.digest.into_bytes());
+    if !referenced {
+        return Err(blob_not_found());
+    }
     let range = conn
         .shared
         .blobs
@@ -396,13 +436,7 @@ async fn read_blob(conn: &Conn, body: &protocol::ReadBlob) -> Result<ServerBody,
             _ => internal("blob read failed"),
         })?;
     let Some(range) = range else {
-        return Err(local(
-            &ErrorDetail::NotFound {
-                entity: protocol::NotFoundEntity::BLOB,
-            },
-            "blob not found",
-            None,
-        ));
+        return Err(blob_not_found());
     };
     let total = range.total_size();
     let data = range.into_bytes();
@@ -414,6 +448,16 @@ async fn read_blob(conn: &Conn, body: &protocol::ReadBlob) -> Result<ServerBody,
         data: WireBytes::new(data),
         end: if end >= total { End::Eof } else { End::More },
     }))
+}
+
+fn blob_not_found() -> WireError {
+    local(
+        &ErrorDetail::NotFound {
+            entity: protocol::NotFoundEntity::BLOB,
+        },
+        "blob not found",
+        None,
+    )
 }
 
 fn precondition(current: &PreconditionCurrent) -> WireError {

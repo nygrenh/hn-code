@@ -3,16 +3,18 @@ use crate::prelude::*;
 
 use catalog::{
     Actor, ArchivedFilter, AttentionEntry, ChangeSeq, Device, DeviceStaticPub, FeedChange,
-    FeedCursor, FeedPosition, FeedRead, MasterProfileSelection, ModelProfile, Page, PageLimit,
-    ProfileListing, Project,
+    FeedCursor, FeedPage, FeedPosition, FeedRead, MasterProfileSelection, ModelProfile, Page,
+    PageLimit, ProfileListing, Project,
 };
 use id_base::{IdempotencyKey, ProfileId};
 use key_store::WriteOnlySecret;
 
 use super::MasterRuntime;
+use observe_base::tracing::warn;
+
 use crate::{
-    AddProfile, CommandOutcome, CreateInvite, FeedWatch, InviteCreated, PairOutcome, PairRequest,
-    RegisterProject, pairing, profiles, projects,
+    AddProfile, AttentionItem, CommandOutcome, CreateInvite, FeedWatch, InviteCreated, PairOutcome,
+    PairRequest, RegisterProject, pairing, profiles, projects,
 };
 
 impl MasterRuntime {
@@ -288,13 +290,22 @@ impl MasterRuntime {
         &self,
         cursor: FeedCursor,
         limit: PageLimit,
-    ) -> Result<FeedRead<AttentionEntry>, Error> {
-        self.shared
+    ) -> Result<FeedRead<AttentionItem>, Error> {
+        let read = self
+            .shared
             .call(
                 self.shared.store().attention_feed_since(cursor, limit),
                 "attention feed not read",
             )
-            .await
+            .await?;
+        Ok(match read {
+            FeedRead::Changes(page) => FeedRead::Changes(FeedPage {
+                items: decode_attention(page.items),
+                next: page.next,
+                more: page.more,
+            }),
+            FeedRead::SnapshotRequired => FeedRead::SnapshotRequired,
+        })
     }
 
     /// Pages sessions that need attention, for an attention snapshot.
@@ -310,12 +321,32 @@ impl MasterRuntime {
         &self,
         after: Option<ChangeSeq>,
         limit: PageLimit,
-    ) -> Result<Page<AttentionEntry, ChangeSeq>, Error> {
-        self.shared
+    ) -> Result<Page<AttentionItem, ChangeSeq>, Error> {
+        let page = self
+            .shared
             .call(
                 self.shared.store().list_attention(after, limit),
                 "attention not listed",
             )
-            .await
+            .await?;
+        Ok(Page {
+            items: decode_attention(page.items),
+            next: page.next,
+        })
     }
+}
+
+/// Decodes stored entries; one this runtime cannot read is logged and left out.
+fn decode_attention(entries: Vec<AttentionEntry>) -> Vec<AttentionItem> {
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let session = entry.session_id;
+            let item = AttentionItem::from_entry(entry);
+            if item.is_none() {
+                warn!(session = %session, "attention detail not readable");
+            }
+            item
+        })
+        .collect()
 }
