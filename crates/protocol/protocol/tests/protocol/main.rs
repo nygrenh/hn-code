@@ -17,6 +17,7 @@ mod json_size;
 mod kinds;
 mod lint;
 mod open;
+mod rules;
 mod secrets;
 mod sizes;
 mod unknown_fields;

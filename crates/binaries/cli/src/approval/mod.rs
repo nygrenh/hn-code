@@ -88,7 +88,8 @@ pub(crate) fn format_rule(rule: &AllowRule) -> String {
 }
 
 /// The rule approve-and-remember offers for `call`: its tool, its most
-/// consequential effect, and the program or path when the arguments name one.
+/// consequential effect, and the program (`run_command{command}`) or file
+/// (`read_file`/`edit`/`write{path}`) when the arguments name one plainly.
 pub(crate) fn suggest_rule(call: &ToolCallView) -> Option<AllowRule> {
     let effect = PREFERENCE
         .into_iter()
@@ -97,21 +98,17 @@ pub(crate) fn suggest_rule(call: &ToolCallView) -> Option<AllowRule> {
         ContentView::Inline(text) => serde_json::from_str::<serde_json::Value>(text).ok(),
         ContentView::Blob { .. } => None,
     };
-    let program = args
-        .as_ref()
-        .and_then(|args| args.get("argv"))
-        .and_then(|argv| argv.get(0))
-        .and_then(serde_json::Value::as_str)
-        .filter(|program| !program.is_empty() && !program.contains(char::is_whitespace));
-    let path = args
-        .as_ref()
-        .and_then(|args| args.get("path"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|path| !path.is_empty());
+    let field = |name: &str| {
+        args.as_ref()
+            .and_then(|args| args.get(name))
+            .and_then(serde_json::Value::as_str)
+    };
+    let program = field("command")
+        .and_then(simple_argv)
+        .and_then(|argv| argv.into_iter().next());
+    let path = field("path").filter(|path| plain_path(path));
     let matcher = match (effect, program, path) {
-        (ToolEffect::RunProcess, Some(program), _) => {
-            RuleMatcher::ArgvPrefix(vec![program.to_owned()])
-        }
+        (ToolEffect::RunProcess, Some(program), _) => RuleMatcher::ArgvPrefix(vec![program]),
         (ToolEffect::WriteWorkspace | ToolEffect::ReadWorkspace, _, Some(path)) => {
             RuleMatcher::PathGlob(path.to_owned())
         }
@@ -122,6 +119,36 @@ pub(crate) fn suggest_rule(call: &ToolCallView) -> Option<AllowRule> {
         effect,
         matcher,
     })
+}
+
+/// Splits `command` into argv only when no shell syntax could change what runs.
+///
+/// Mirrors `run_command`'s policy subject in tau-tools-workspace (an adapter
+/// the CLI may not depend on); `tests::approval` pins the shared cases.
+pub(crate) fn simple_argv(command: &str) -> Option<Vec<String>> {
+    let plain = command.chars().all(|character| {
+        character.is_ascii_alphanumeric()
+            || character == ' '
+            || character == '\t'
+            || matches!(
+                character,
+                '_' | '-' | '.' | '/' | '=' | ':' | ',' | '+' | '@' | '%'
+            )
+    });
+    let words: Vec<String> = command.split_whitespace().map(str::to_owned).collect();
+    // A leading `NAME=value` is an assignment, not the program.
+    let assigns = words.first().is_some_and(|word| word.contains('='));
+    (plain && !words.is_empty() && !assigns).then_some(words)
+}
+
+/// A relative `/`-separated path with no `.`/`..` parts or glob syntax, so it
+/// matches as a glob exactly the normalized path the tool reports.
+fn plain_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['*', '?', '[', ']', '{', '}', '\\'])
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 /// Who resolved an approval, from this device's point of view.

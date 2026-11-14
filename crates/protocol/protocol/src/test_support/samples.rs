@@ -170,7 +170,7 @@ pub fn policy() -> SessionPolicyW {
         mode: Mode::new(u16::MAX),
         default_profile: Some(ProfileId::from_bytes(id16())),
         allow_rules: vec![AllowRuleW {
-            rule_id: WireRuleId(u32::MAX),
+            rule_id: RuleId::from_bytes(id16()),
             tool: s(MAX_NAME),
             effect: ToolEffect::new(u16::MAX),
             matcher: matcher(),

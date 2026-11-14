@@ -127,7 +127,7 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
 pub(crate) const CALL: ToolCallId = ToolCallId::from_bytes([6; 16]);
 pub(crate) const APPROVAL: ApprovalId = ApprovalId::from_bytes([7; 16]);
 /// Arguments of the scripted tool call.
-pub(crate) const ARGS: &str = r#"{"argv": ["cargo", "test"]}"#;
+pub(crate) const ARGS: &str = r#"{"command": "cargo test"}"#;
 
 /// A `run_command` call that waits for approval, or completed with `ok`.
 pub(crate) fn tool_call(completed: bool) -> ToolCallView {

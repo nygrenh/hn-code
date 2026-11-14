@@ -193,7 +193,7 @@ pub(crate) fn respond(
                 tool_call_id: ToolCallId::from_bytes([43; 16]),
                 tool: String::from("run_command"),
                 effects: vec![ToolEffect::RUN_PROCESS],
-                args_preview: String::from("{\"argv\":[\"cargo\",\"test\"]}"),
+                args_preview: String::from("{\"command\":\"cargo test\"}"),
                 args: None,
                 requested_at_ms: UnixMillis(4_000),
                 state: ApprovalState::PENDING,

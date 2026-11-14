@@ -558,7 +558,7 @@ fn work_item_payloads_reject_values_past_their_bounds() {
     rejects(
         &SetPolicyItem {
             add_rules: Vec::new(),
-            remove_rules: vec![WireRuleId(1); 17],
+            remove_rules: vec![RuleId::from_bytes([1; 16]); 17],
             ..policy.clone()
         },
         "remove_rules",

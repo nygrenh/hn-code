@@ -23,7 +23,7 @@ pub use content::{
 pub use open::{Ext, MAX_EXT_BYTES, MAX_EXT_ENTRIES, OpenCode, OpenEnum};
 pub use value::{
     MAX_PAGE_TOKEN, PageToken, StaticPub, UnixMillis, WireActor, WireBytes, WireDigest,
-    WireEventHash, WireRuleId,
+    WireEventHash,
 };
 
 pub(crate) use open::ext_list;

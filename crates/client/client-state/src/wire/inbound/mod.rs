@@ -4,9 +4,9 @@ use crate::prelude::*;
 use event_records::re_exports::BlobDigest;
 use id_base::MasterId;
 use protocol::{
-    ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, End, ErrorDetail, HasSecret,
-    MasterInfo, PreconditionCurrent, ProfileInfo, ProfileParamsW, ProjectInfo, ServerBody,
-    SessionDetail, SessionSummary, StopAccepted, WireActor, WireError, WorkItemSummary,
+    AllowRuleW, ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, End, ErrorDetail,
+    HasSecret, MasterInfo, PreconditionCurrent, ProfileInfo, ProfileParamsW, ProjectInfo,
+    ServerBody, SessionDetail, SessionSummary, StopAccepted, WireActor, WireError, WorkItemSummary,
 };
 
 use crate::error::timestamp;
@@ -15,8 +15,8 @@ use crate::view::{
     BlobChunkView, BlobRefView, Delivery, Effects, FailureClass, IntentReply, ItemKind, ItemState,
     LaneKind, MasterInfoView, Mode, NotFoundEntity, PageCursor, PreconditionView, ProfileParams,
     ProfileView, ProjectView, ReasoningLevel, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
-    SessionDetailView, SessionRow, SessionStatus, StopAcceptedView, StopTargetView, TitleSource,
-    ToolEffect, ToolView, TurnOverrides, WorkItemView,
+    RuleMatcher, SessionDetailView, SessionRow, SessionRuleView, SessionStatus, StopAcceptedView,
+    StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides, WorkItemView,
 };
 
 pub(crate) const fn actor(actor: WireActor) -> Actor {
@@ -173,7 +173,24 @@ fn session_detail(master: MasterId, detail: SessionDetail) -> Result<SessionDeta
         mode: Mode::from_code(detail.policy.mode.get()),
         default_profile: detail.policy.default_profile,
         active_leaf: detail.active_leaf,
+        allow_rules: detail.policy.allow_rules.iter().map(session_rule).collect(),
     })
+}
+
+/// A known matcher that fails to decode is shown like an unknown one.
+fn session_rule(rule: &AllowRuleW) -> SessionRuleView {
+    let matcher = match protocol::RuleMatcher::from_open(&rule.matcher) {
+        Ok(Some(protocol::RuleMatcher::Any)) => Some(RuleMatcher::Any),
+        Ok(Some(protocol::RuleMatcher::ArgvPrefix(argv))) => Some(RuleMatcher::ArgvPrefix(argv)),
+        Ok(Some(protocol::RuleMatcher::PathGlob(glob))) => Some(RuleMatcher::PathGlob(glob)),
+        Ok(None) | Err(_) => None,
+    };
+    SessionRuleView {
+        id: rule.rule_id,
+        tool: rule.tool.clone(),
+        effect: ToolEffect::from_code(rule.effect.get()),
+        matcher,
+    }
 }
 
 fn blob_chunk(chunk: BlobChunk) -> BlobChunkView {

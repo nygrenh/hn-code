@@ -7,7 +7,7 @@ use client_state::view::{
 };
 
 use super::transcript::tool_call;
-use crate::approval::{format_rule, parse_rule, resolved_message, suggest_rule};
+use crate::approval::{format_rule, parse_rule, resolved_message, simple_argv, suggest_rule};
 use crate::commands::workspace::check_cwd;
 
 #[test]
@@ -90,6 +90,139 @@ fn the_suggested_rule_names_the_program_of_a_command() {
     let mut effectless = call;
     effectless.effects.clear();
     assert!(suggest_rule(&effectless).is_none(), "no effect, no rule");
+}
+
+fn suggested(tool: &str, effect: ToolEffect, args: &str) -> RuleMatcher {
+    let mut call = tool_call(false);
+    call.tool = tool.to_owned();
+    call.effects = vec![effect];
+    call.args = ContentView::Inline(args.to_owned());
+    suggest_rule(&call).unwrap().matcher
+}
+
+#[test]
+fn a_plain_command_line_suggests_its_program_as_argv_prefix() {
+    for command in ["cargo test", "  cargo   test --all ", "cargo build -p a=b"] {
+        assert_eq!(
+            suggested(
+                "run_command",
+                ToolEffect::RunProcess,
+                &serde_json::json!({ "command": command, "timeout": 30 }).to_string()
+            ),
+            RuleMatcher::ArgvPrefix(vec![String::from("cargo")]),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn shell_syntax_or_a_leading_assignment_suggests_any() {
+    for command in [
+        "cargo test && rm -rf x",
+        "A=1 cargo test",
+        "ls *",
+        "echo \"x\"",
+        "cat <in",
+        "ls\nrm x",
+        "   ",
+    ] {
+        assert_eq!(
+            suggested(
+                "run_command",
+                ToolEffect::RunProcess,
+                &serde_json::json!({ "command": command }).to_string()
+            ),
+            RuleMatcher::Any,
+            "{command:?}"
+        );
+    }
+    assert_eq!(
+        suggested(
+            "run_command",
+            ToolEffect::RunProcess,
+            r#"{"argv":["cargo"]}"#
+        ),
+        RuleMatcher::Any,
+        "an argv field is not how run_command takes its command"
+    );
+}
+
+#[test]
+fn path_tools_suggest_their_path_as_glob() {
+    for (tool, effect, args) in [
+        (
+            "read_file",
+            ToolEffect::ReadWorkspace,
+            r#"{"path":"src/lib.rs","range":{"start":1}}"#,
+        ),
+        (
+            "edit",
+            ToolEffect::WriteWorkspace,
+            r#"{"path":"src/lib.rs","old":"a","new":"b"}"#,
+        ),
+        (
+            "write",
+            ToolEffect::WriteWorkspace,
+            r#"{"path":"src/lib.rs","content":"x"}"#,
+        ),
+    ] {
+        assert_eq!(
+            suggested(tool, effect, args),
+            RuleMatcher::PathGlob(String::from("src/lib.rs")),
+            "{tool}"
+        );
+    }
+    for path in [
+        "",
+        "/etc/passwd",
+        "../x",
+        "./src/lib.rs",
+        "src/*.rs",
+        "a//b",
+    ] {
+        assert_eq!(
+            suggested(
+                "write",
+                ToolEffect::WriteWorkspace,
+                &serde_json::json!({ "path": path, "content": "x" }).to_string()
+            ),
+            RuleMatcher::Any,
+            "{path:?}"
+        );
+    }
+    assert_eq!(
+        suggested(
+            "search",
+            ToolEffect::ReadWorkspace,
+            r#"{"pattern":"fn main","path_glob":"src/**"}"#
+        ),
+        RuleMatcher::Any,
+        "search names no single path"
+    );
+}
+
+/// The same cases as tools-workspace's `simple_argv_splits_only_plain_lines`.
+#[test]
+fn simple_argv_matches_the_run_command_policy_subject_rule() {
+    assert_eq!(
+        simple_argv("  git   status --short "),
+        Some(vec!["git".into(), "status".into(), "--short".into()])
+    );
+    assert_eq!(
+        simple_argv("echo a=b"),
+        Some(vec!["echo".into(), "a=b".into()])
+    );
+    for line in [
+        "A=1 ls",
+        "ls\nrm x",
+        "echo \"x\"",
+        "ls *",
+        "echo \\x",
+        "(ls)",
+        "   ",
+    ] {
+        assert_eq!(simple_argv(line), None, "{line:?}");
+    }
 }
 
 #[test]
