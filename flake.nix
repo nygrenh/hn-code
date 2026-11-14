@@ -77,6 +77,25 @@
             hash = "sha256-eYN3GoVqghD9pduXt7GityYevB2Y33mRgae4rPt6NUk=";
           };
 
+          # libsqlite3-sys's build script copies bindings with std::fs::copy, which
+          # keeps the store's read-only mode, so a rerun can't overwrite its own
+          # output. Patch it to replace the file with a writable one.
+          cargoVendorDir = pkgs.runCommand "tau-cargo-vendor-patched" { } ''
+            mkdir -p "$out"
+            for crate in ${cargoVendor}/source-registry-0/*; do
+              ln -s "$crate" "$out/''${crate##*/}"
+            done
+            for crate in ${cargoVendor}/source-registry-0/libsqlite3-sys-*; do
+              name="''${crate##*/}"
+              rm "$out/$name"
+              cp -R "$crate" "$out/$name"
+              chmod -R u+w "$out/$name"
+              substituteInPlace "$out/$name/build.rs" --replace-fail \
+                'std::fs::copy(from, out_path).expect("Could not copy bindings to output directory");' \
+                'let out_path = out_path.as_ref(); let _ = std::fs::remove_file(out_path); std::fs::write(out_path, std::fs::read(from).expect("Could not read bindings")).expect("Could not copy bindings to output directory");'
+            done
+          '';
+
           cargoHome = pkgs.runCommand "tau-cargo-home" { } ''
             mkdir -p "$out"
             cat >"$out/config.toml" <<EOF
@@ -84,7 +103,7 @@
             replace-with = "vendored-sources"
 
             [source.vendored-sources]
-            directory = "${cargoVendor}/source-registry-0"
+            directory = "${cargoVendorDir}"
             EOF
           '';
 
@@ -198,7 +217,6 @@
             "cargo-clippy".env.CARGO_HOME = "${cargoHome}";
             "cargo-clippy".env.CARGO_NET_OFFLINE = "true";
             # Keep Nix-vendored build outputs out of Cargo's ordinary target.
-            # libsqlite3-sys copies bindings from the read-only Nix store.
             "cargo-clippy".env.CARGO_TARGET_DIR = "target/hk-clippy";
             "cargo-clippy".env.SQLX_OFFLINE = "1";
 
@@ -298,6 +316,18 @@
               pkgs.lldb
             ];
 
+          # Runtime-only: kept off PATH and out of checks and build inputs.
+          guiRuntimeLibraries = lib.optionals pkgs.stdenv.isLinux [
+            pkgs.wayland
+            pkgs.libxkbcommon
+            pkgs.libx11
+            pkgs.libxcursor
+            pkgs.libxi
+            pkgs.libxrandr
+            pkgs.vulkan-loader
+            pkgs.libGL
+          ];
+
           mkDevShell =
             packages:
             pkgs.mkShell {
@@ -309,6 +339,9 @@
 
               # SQLx compile-time query macros use checked-in metadata.
               SQLX_OFFLINE = "1";
+
+              # tau-gui loads windowing and graphics libraries at runtime (dlopen).
+              LD_LIBRARY_PATH = lib.optionalString pkgs.stdenv.isLinux (lib.makeLibraryPath guiRuntimeLibraries);
 
               # Regenerate hk config, then repair/install the local Git hooks if
               # missing or stale. hk 1.51 emits a bypass guard, so the tracked
