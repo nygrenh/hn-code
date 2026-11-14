@@ -12,8 +12,9 @@ use client_state::re_exports::SessionId;
 use client_state::view::{Mode, ReasoningLevel};
 
 pub(crate) use commands::{
-    Command, FollowArgs, MastersAdd, MastersCommand, ProfilesAdd, ProfilesCommand, ProjectsAdd,
-    ProjectsCommand, ProjectsLs, SendArgs, SessionsCommand, SessionsLs, SessionsNew, StopArgs,
+    ApplyArgs, ApprovalsArgs, ApproveArgs, Command, CommitArgs, DenyArgs, ExecArgs, FollowArgs,
+    MastersAdd, MastersCommand, ProfilesAdd, ProfilesCommand, ProjectsAdd, ProjectsCommand,
+    ProjectsLs, SendArgs, SessionsCommand, SessionsLs, SessionsNew, StopArgs,
 };
 
 mod commands;
@@ -48,6 +49,9 @@ pub(crate) struct Cli {
     /// Reprint the transcript at the new width on resize.
     #[arg(long, env = "TAU_REFLOW_ON_RESIZE")]
     pub(crate) reflow: bool,
+    /// Do not ring the terminal bell for approvals and finished turns.
+    #[arg(long, env = "TAU_NO_BELL")]
+    pub(crate) no_bell: bool,
 }
 
 /// A session mode.

@@ -7,7 +7,10 @@ use crate::prelude::*;
 use std::io::Write;
 
 use client_runtime::MasterEntry;
-use client_state::view::{ProfileView, ProjectView, Replayed, SessionRow, WorkItemView};
+use client_state::view::{
+    Actor, ApprovalSummaryView, DiffSummaryView, ProfileView, ProjectView, Replayed, SessionRow,
+    WorkItemView, WorkspaceActionResult,
+};
 use serde_json::{Value, json};
 
 /// Writes one line to stdout. A closed pipe is not an error: the reader left.
@@ -100,6 +103,65 @@ pub(crate) fn item(item: &WorkItemView) -> Value {
         "position": item.position,
         "preview": item.preview,
         "revision": item.revision,
+    })
+}
+
+/// `{"device": id}` or `"master"`.
+pub(crate) fn actor(actor: Actor) -> Value {
+    match actor {
+        Actor::Device(device) => json!({ "device": device.to_string() }),
+        Actor::Master => json!("master"),
+    }
+}
+
+pub(crate) fn approval(approval: &ApprovalSummaryView) -> Value {
+    json!({
+        "session": approval.session.id().to_string(),
+        "approval": approval.approval.to_string(),
+        "turn": approval.turn.to_string(),
+        "tool_call": approval.call.to_string(),
+        "tool": approval.tool,
+        "effects": approval.effects.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "args_preview": approval.args_preview,
+        "args_blob": approval.args.as_ref().map(|blob| blob.digest.to_string()),
+        "requested_at": approval.requested_at.to_string(),
+        "state": approval.state.to_string(),
+        "by": approval.by.map(actor),
+    })
+}
+
+pub(crate) fn diff(diff: &DiffSummaryView) -> Value {
+    let files: Vec<Value> = diff
+        .files
+        .iter()
+        .map(|file| {
+            json!({
+                "path": file.path,
+                "change": file.change.to_string(),
+                "insertions": file.insertions,
+                "deletions": file.deletions,
+            })
+        })
+        .collect();
+    json!({
+        "files_total": diff.files_total,
+        "insertions": diff.insertions,
+        "deletions": diff.deletions,
+        "files": files,
+    })
+}
+
+pub(crate) fn action_result(result: &WorkspaceActionResult) -> Value {
+    json!({
+        "outcome": result.outcome.to_string(),
+        "failure_class": result.failure_class.map(|class| class.to_string()),
+        "exit_code": result.exit_code,
+        "revision_before": result.revision_before,
+        "revision_after": result.revision_after,
+        "output_preview": result.output_preview,
+        "diff": result.diff.as_ref().map(diff),
+        "duration_ms": result.duration_ms,
+        "effects": result.effects.map(|effects| effects.to_string()),
     })
 }
 

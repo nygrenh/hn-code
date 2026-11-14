@@ -2,13 +2,17 @@
 use std::sync::Arc;
 
 use client_state::re_exports::{
-    BlockId, ItemId, MasterId, MessageId, SessionId, Timestamp, TurnId,
+    ApprovalId, AttemptId, BlobDigest, BlockId, ItemId, MasterId, MessageId, SessionId, Timestamp,
+    ToolCallId, TurnId,
 };
 use client_state::view::{
-    Actor, BlockKind, BlockState, BlockView, ContentView, MessageOrigin, Mode, OpenBlock,
-    ProjectionState, Q, SessionStatus, SessionView, StreamState, SyncState, TitleSource,
-    TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView, UsageView,
-    UserMessageView,
+    Actor, ApprovalCardState, ApprovalView, BlobRefView, BlockKind, BlockState, BlockView,
+    ContentView, DiffFileView, DiffSummaryView, FileChange, LiveOutput, MessageOrigin, Mode,
+    OpenBlock, OutputTail, PolicyDecision, ProjectionState, Q, SessionStatus, SessionView,
+    StreamState, SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect, ToolResultView,
+    ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView,
+    UsageView, UserMessageView, WorkspaceAction, WorkspaceActionResult, WorkspaceActionState,
+    WorkspaceActionView, WorkspaceOutcome,
 };
 use tau_tui_inline::{InlineOptions, InlineTerminal};
 
@@ -150,7 +154,146 @@ pub fn view(session: u8, turns: Vec<TurnView>) -> SessionView {
         active_path,
         turns: turns.into_iter().map(Arc::new).collect(),
         kept_records: Vec::new(),
+        workspace: None,
+        workspace_actions: Vec::new(),
     }
+}
+
+pub fn approval_id(n: u8) -> ApprovalId {
+    ApprovalId::from_bytes([n; 16])
+}
+
+/// A pending approval card for `run_command`.
+pub fn approval(n: u8) -> ApprovalView {
+    ApprovalView {
+        id: approval_id(n),
+        tool: "run_command".to_owned(),
+        effects: vec![ToolEffect::RunProcess],
+        args_preview: r#"{"argv": ["cargo", "test"]}"#.to_owned(),
+        args: None,
+        timeout_at: None,
+        requested_at: at(),
+        state: ApprovalCardState::Pending,
+    }
+}
+
+/// Output bytes as a live tail.
+pub fn live(stdout: &str, stderr: &str) -> LiveOutput {
+    let tail = |text: &str| OutputTail {
+        data: text.as_bytes().to_vec(),
+        start: 0,
+        end: text.len() as u64,
+    };
+    LiveOutput {
+        stdout: tail(stdout),
+        stderr: tail(stderr),
+        lossy: false,
+        stream: StreamState::Live,
+    }
+}
+
+pub fn running_tool(output: LiveOutput) -> ToolCallState {
+    ToolCallState::Running {
+        attempt: AttemptId::from_bytes([9; 16]),
+        deadline_ms: 60_000,
+        started_at: at(),
+        output,
+    }
+}
+
+fn blob() -> BlobRefView {
+    BlobRefView {
+        digest: BlobDigest::from_bytes([5; 32]),
+        size: 100,
+        media_type: "application/json".to_owned(),
+    }
+}
+
+pub fn diff() -> DiffSummaryView {
+    DiffSummaryView {
+        blob: blob(),
+        files: vec![DiffFileView {
+            path: "src/lib.rs".to_owned(),
+            change: FileChange::Modified,
+            insertions: 3,
+            deletions: 1,
+        }],
+        files_total: 1,
+        insertions: 3,
+        deletions: 1,
+    }
+}
+
+pub fn completed_tool(output: &str, exit: i32) -> ToolCallState {
+    ToolCallState::Completed(ToolResultView {
+        status: if exit == 0 {
+            ToolStatus::Ok
+        } else {
+            ToolStatus::Error
+        },
+        exit_code: Some(exit),
+        summary: String::new(),
+        output: None,
+        output_preview: output.to_owned(),
+        truncated: false,
+        diff: Some(diff()),
+        duration_ms: Some(1_500),
+        at: at(),
+    })
+}
+
+/// A `run_command` call, with an approval card when `approval` is set.
+pub fn tool(n: u8, state: ToolCallState, approval: Option<ApprovalView>) -> TranscriptEntry {
+    TranscriptEntry::Tool(Box::new(ToolCallView {
+        id: ToolCallId::from_bytes([n; 16]),
+        round: 1,
+        ordinal: u32::from(n),
+        tool: "run_command".to_owned(),
+        effects: vec![ToolEffect::RunProcess],
+        args: ContentView::Inline(r#"{"argv": ["cargo",   "test"]}"#.to_owned()),
+        decision: if approval.is_some() {
+            PolicyDecision::NeedsApproval
+        } else {
+            PolicyDecision::AutoAllowed
+        },
+        matched_rule: None,
+        requested_at: at(),
+        approval,
+        state,
+    }))
+}
+
+/// An Execute action of item `n`; finished with `exit` when given.
+pub fn action(n: u8, output: &str, exit: Option<i32>) -> Arc<WorkspaceActionView> {
+    let state = match exit {
+        None => WorkspaceActionState::Running(live(output, "")),
+        Some(code) => WorkspaceActionState::Finished(WorkspaceActionResult {
+            outcome: if code == 0 {
+                WorkspaceOutcome::Succeeded
+            } else {
+                WorkspaceOutcome::Failed
+            },
+            failure_class: None,
+            exit_code: Some(code),
+            revision_before: None,
+            revision_after: None,
+            output: None,
+            output_preview: output.to_owned(),
+            diff: None,
+            duration_ms: 250,
+            effects: None,
+            at: at(),
+        }),
+    };
+    Arc::new(WorkspaceActionView {
+        item: ItemId::from_bytes([n; 16]),
+        action: WorkspaceAction::Execute,
+        attempt: AttemptId::from_bytes([n; 16]),
+        summary: "make lint".to_owned(),
+        started_by: Actor::Master,
+        started_at: at(),
+        state,
+    })
 }
 
 /// Lines `prefix 0` .. `prefix n-1`, each newline-terminated.

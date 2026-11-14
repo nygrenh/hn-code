@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use client_runtime::re_exports::view::{Intent, IntentReply, IntentStatus, MasterPhase};
 use client_runtime::re_exports::{KeyStore, MasterId};
 use client_runtime::{ClientHandle, ClientRuntime, EventStream, MasterEntry, RuntimeEvent};
-use client_state::re_exports::SessionId;
+use client_state::re_exports::{DeviceId, SessionId};
 use client_state::view::{ClientEvent, Q, SessionView};
 use key_store::FileKeyStore;
 use observe_base::tracing::{debug, warn};
@@ -169,6 +169,7 @@ impl Client {
     pub(crate) async fn request(&mut self, intent: Intent) -> Result<IntentReply, Error> {
         let deadline = self.deadline();
         debug!(?intent, "sending");
+        let master = intent.master();
         let id = self.handle.intent(intent).map_err(Error::runtime)?;
         loop {
             let event = tokio::time::timeout_at(deadline, self.events.next())
@@ -185,7 +186,9 @@ impl Client {
                 {
                     match status {
                         IntentStatus::Completed(reply) => return Ok(reply),
-                        IntentStatus::Failed(failure) => return Err(Error::intent(&failure)),
+                        IntentStatus::Failed(failure) => {
+                            return Err(Error::intent(&failure, self.own_device(master)));
+                        }
                         _ => {}
                     }
                 }
@@ -199,6 +202,15 @@ impl Client {
                 Some(_) => {}
             }
         }
+    }
+
+    /// This device's id on `master`, once connected.
+    pub(crate) fn own_device(&self, master: MasterId) -> Option<DeviceId> {
+        self.handle
+            .snapshot()
+            .connection(master)
+            .and_then(|view| view.device.as_ref())
+            .map(|device| device.id)
     }
 
     /// Calls `on_view` with `session`'s latest view after every change until
@@ -221,8 +233,10 @@ impl Client {
             {
                 return Ok(done);
             }
-            if let Update::Event(RuntimeEvent::Client(event)) = self.next_update().await? {
-                session_failure(session, &event)?;
+            if let Update::Event(event) = self.next_update().await?
+                && let RuntimeEvent::Client(event) = event.as_ref()
+            {
+                session_failure(session, event)?;
             }
         }
     }
@@ -243,7 +257,7 @@ impl Client {
                 Ok(Update::Snapshot)
             }
             event = self.events.next() => event
-                .map(Update::Event)
+                .map(|event| Update::Event(Box::new(event)))
                 .ok_or_else(|| cli_err!(Runtime, "the client runtime stopped")),
         }
     }
@@ -259,8 +273,8 @@ impl Client {
 /// What woke [`Client::next_update`].
 #[derive(Debug)]
 pub(crate) enum Update {
-    /// A runtime event.
-    Event(RuntimeEvent),
+    /// A runtime event, boxed to keep the enum small.
+    Event(Box<RuntimeEvent>),
     /// A newer snapshot was published.
     Snapshot,
 }

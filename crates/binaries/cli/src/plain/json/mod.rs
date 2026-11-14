@@ -1,0 +1,198 @@
+//! NDJSON records of final transcript units, each exactly once.
+use crate::prelude::*;
+
+use std::collections::HashSet;
+
+use client_state::re_exports::{ApprovalId, BlockId, ItemId, MessageId, ToolCallId, TurnId};
+use client_state::view::{
+    ApprovalCardState, ApprovalView, BlockState, BlockView, SessionView, ToolCallState,
+    ToolCallView, TranscriptEntry, TurnState, TurnView, WorkspaceActionState,
+};
+use serde_json::{Value, json};
+
+use super::content_text;
+use crate::output;
+
+/// A unit already emitted as NDJSON.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Emitted {
+    TurnStarted(TurnId),
+    Message(MessageId),
+    Block(BlockId),
+    Approval(ApprovalId),
+    Tool(ToolCallId),
+    Action(ItemId),
+    TurnFinished(TurnId),
+}
+
+/// Final transcript units as NDJSON records, each exactly once.
+#[derive(Debug, Default)]
+pub(crate) struct JsonSink {
+    emitted: HashSet<Emitted>,
+}
+
+impl JsonSink {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records that became final in `view`. Stops at the first unit still
+    /// streaming, so records keep transcript order.
+    pub(crate) fn records(&mut self, view: &SessionView) -> Vec<Value> {
+        let mut records = Vec::new();
+        for action in &view.workspace_actions {
+            if let WorkspaceActionState::Finished(result) = &action.state
+                && self.emitted.insert(Emitted::Action(action.item))
+            {
+                records.push(json!({
+                    "type": "workspace_action",
+                    "item": action.item.to_string(),
+                    "action": action.action.to_string(),
+                    "summary": action.summary,
+                    "result": output::action_result(result),
+                }));
+            }
+        }
+        for turn in view.active_turns() {
+            if self.emitted.insert(Emitted::TurnStarted(turn.id)) {
+                records.push(turn_started(turn));
+            }
+            for entry in &turn.entries {
+                match entry {
+                    TranscriptEntry::User(message) => {
+                        if self.emitted.insert(Emitted::Message(message.message_id)) {
+                            records.push(json!({
+                                "type": "user_message",
+                                "turn": turn.id.to_string(),
+                                "message": message.message_id.to_string(),
+                                "text": content_text(&message.content),
+                            }));
+                        }
+                    }
+                    TranscriptEntry::Block(block) => {
+                        if matches!(block.state, BlockState::Open(_)) {
+                            return records;
+                        }
+                        if self.emitted.insert(Emitted::Block(block.id)) {
+                            records.push(block_record(turn.id, block));
+                        }
+                    }
+                    TranscriptEntry::Tool(call) => {
+                        if let Some(approval) = &call.approval
+                            && self.emitted.insert(Emitted::Approval(approval.id))
+                        {
+                            records.push(approval_record(turn.id, call, approval));
+                        }
+                        let ToolCallState::Completed(_) = &call.state else {
+                            return records;
+                        };
+                        if self.emitted.insert(Emitted::Tool(call.id)) {
+                            records.push(tool_record(turn.id, call));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let TurnState::Finished(finish) = &turn.state else {
+                return records;
+            };
+            if self.emitted.insert(Emitted::TurnFinished(turn.id)) {
+                records.push(json!({
+                    "type": "turn_finished",
+                    "turn": turn.id.to_string(),
+                    "outcome": finish.outcome.to_string(),
+                    "failure_class": finish.failure_class.map(|class| class.to_string()),
+                    "message": finish.message,
+                    "rounds": finish.rounds,
+                    "input_tokens": turn.usage.input,
+                    "output_tokens": turn.usage.output,
+                }));
+            }
+        }
+        records
+    }
+}
+
+fn approval_record(turn: TurnId, call: &ToolCallView, approval: &ApprovalView) -> Value {
+    json!({
+        "type": "approval_requested",
+        "turn": turn.to_string(),
+        "tool_call": call.id.to_string(),
+        "approval": approval.id.to_string(),
+        "tool": approval.tool,
+        "effects": approval.effects.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "args_preview": approval.args_preview,
+        "pending": matches!(approval.state, ApprovalCardState::Pending),
+    })
+}
+
+fn tool_record(turn: TurnId, call: &ToolCallView) -> Value {
+    let result = match &call.state {
+        ToolCallState::Completed(result) => Some(result),
+        _ => None,
+    };
+    let approval = call
+        .approval
+        .as_ref()
+        .and_then(|approval| match &approval.state {
+            ApprovalCardState::Resolved(resolution) => Some(json!({
+                "approval": approval.id.to_string(),
+                "outcome": resolution.outcome.to_string(),
+                "by": output::actor(resolution.by),
+                "reason": resolution.reason,
+            })),
+            _ => None,
+        });
+    json!({
+        "type": "tool_call",
+        "turn": turn.to_string(),
+        "tool_call": call.id.to_string(),
+        "tool": call.tool,
+        "args": content_text(&call.args),
+        "decision": call.decision.to_string(),
+        "approval": approval,
+        "status": result.map(|result| result.status.to_string()),
+        "exit_code": result.and_then(|result| result.exit_code),
+        "duration_ms": result.and_then(|result| result.duration_ms),
+        "summary": result.map(|result| result.summary.clone()),
+        "output_preview": result.map(|result| result.output_preview.clone()),
+        "truncated": result.is_some_and(|result| result.truncated),
+        "diff": result.and_then(|result| result.diff.as_ref()).map(output::diff),
+    })
+}
+
+fn turn_started(turn: &TurnView) -> Value {
+    json!({
+        "type": "turn_started",
+        "turn": turn.id.to_string(),
+        "item": turn.item_id.to_string(),
+        "provider_kind": turn.provider_kind,
+        "model": turn.model,
+        "mode": turn.mode.to_string(),
+    })
+}
+
+fn block_record(turn: TurnId, block: &BlockView) -> Value {
+    match &block.state {
+        BlockState::Completed { content, partial } => json!({
+            "type": "block",
+            "turn": turn.to_string(),
+            "block": block.id.to_string(),
+            "kind": block.kind.to_string(),
+            "text": content_text(content),
+            "partial": partial,
+        }),
+        BlockState::Aborted { reason } => json!({
+            "type": "block_aborted",
+            "turn": turn.to_string(),
+            "block": block.id.to_string(),
+            "kind": block.kind.to_string(),
+            "reason": reason.to_string(),
+        }),
+        _ => json!({
+            "type": "block_ended",
+            "turn": turn.to_string(),
+            "block": block.id.to_string(),
+        }),
+    }
+}

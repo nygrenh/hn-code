@@ -18,6 +18,7 @@ error_base::define_error!(
         Unreachable,
         Pairing,
         Rejected,
+        ApprovalResolved,
         Timeout,
         Interrupted,
         Terminal,
@@ -25,6 +26,7 @@ error_base::define_error!(
     }
 );
 
+mod approval;
 mod args;
 mod client;
 mod commands;

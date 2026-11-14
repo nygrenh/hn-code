@@ -8,20 +8,23 @@ use crate::prelude::*;
 
 use std::collections::HashSet;
 
-use client_state::re_exports::{BlockId, ItemId, MessageId, TurnId};
-use client_state::view::{
-    BlockState, ContentView, SessionView, TranscriptEntry, TurnState, TurnView,
-};
-use serde_json::{Value, json};
+use client_state::re_exports::{ApprovalId, ItemId, TurnId};
+use client_state::view::{ApprovalView, ContentView, SessionView, ToolCallView, TurnState};
 use tui_inline::{Committer, WrapWidth};
+
+pub(crate) use json::JsonSink;
+
+mod json;
 
 /// Marks a replay after a branch switch or projection reset in plain text.
 const REPLAY_MARKER: &str = "── transcript replayed ──";
 
 /// Final transcript rows as plain text lines, no terminal control sequences.
+/// A pending approval prints once as a prompt naming the answering commands.
 #[derive(Debug, Default)]
 pub(crate) struct PlainSink {
     committer: Committer,
+    prompted: HashSet<ApprovalId>,
 }
 
 impl PlainSink {
@@ -40,118 +43,40 @@ impl PlainSink {
             lines.push(String::from(REPLAY_MARKER));
         }
         lines.extend(advance.history().iter().map(|row| row.text().to_owned()));
+        if let Some(view) = view {
+            let pending = view.active_turns().flat_map(|turn| {
+                turn.tool_calls().filter_map(|call| {
+                    call.approval
+                        .as_ref()
+                        .filter(|approval| approval.is_pending())
+                        .map(|approval| (call, approval))
+                })
+            });
+            for (call, approval) in pending {
+                if self.prompted.insert(approval.id) {
+                    lines.push(prompt_line(view, call, approval));
+                }
+            }
+        }
         lines
     }
 }
 
-/// A unit already emitted as NDJSON.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum Emitted {
-    TurnStarted(TurnId),
-    Message(MessageId),
-    Block(BlockId),
-    TurnFinished(TurnId),
+fn prompt_line(view: &SessionView, call: &ToolCallView, approval: &ApprovalView) -> String {
+    let session = view.session.id();
+    let args = approval
+        .args_preview
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "? approval {id}: {tool} {args} — answer with `tau approve {session} {id}` or `tau deny {session} {id}`",
+        id = approval.id,
+        tool = call.tool,
+    )
 }
 
-/// Final transcript units as NDJSON records, each exactly once.
-#[derive(Debug, Default)]
-pub(crate) struct JsonSink {
-    emitted: HashSet<Emitted>,
-}
-
-impl JsonSink {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    /// Records that became final in `view`. Stops at the first unit still
-    /// streaming, so records keep transcript order.
-    pub(crate) fn records(&mut self, view: &SessionView) -> Vec<Value> {
-        let mut records = Vec::new();
-        for turn in view.active_turns() {
-            if self.emitted.insert(Emitted::TurnStarted(turn.id)) {
-                records.push(turn_started(turn));
-            }
-            for entry in &turn.entries {
-                match entry {
-                    TranscriptEntry::User(message) => {
-                        if self.emitted.insert(Emitted::Message(message.message_id)) {
-                            records.push(json!({
-                                "type": "user_message",
-                                "turn": turn.id.to_string(),
-                                "message": message.message_id.to_string(),
-                                "text": content_text(&message.content),
-                            }));
-                        }
-                    }
-                    TranscriptEntry::Block(block) => {
-                        if matches!(block.state, BlockState::Open(_)) {
-                            return records;
-                        }
-                        if self.emitted.insert(Emitted::Block(block.id)) {
-                            records.push(block_record(turn.id, block));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            let TurnState::Finished(finish) = &turn.state else {
-                return records;
-            };
-            if self.emitted.insert(Emitted::TurnFinished(turn.id)) {
-                records.push(json!({
-                    "type": "turn_finished",
-                    "turn": turn.id.to_string(),
-                    "outcome": finish.outcome.to_string(),
-                    "failure_class": finish.failure_class.map(|class| class.to_string()),
-                    "message": finish.message,
-                    "rounds": finish.rounds,
-                    "input_tokens": turn.usage.input,
-                    "output_tokens": turn.usage.output,
-                }));
-            }
-        }
-        records
-    }
-}
-
-fn turn_started(turn: &TurnView) -> Value {
-    json!({
-        "type": "turn_started",
-        "turn": turn.id.to_string(),
-        "item": turn.item_id.to_string(),
-        "provider_kind": turn.provider_kind,
-        "model": turn.model,
-        "mode": turn.mode.to_string(),
-    })
-}
-
-fn block_record(turn: TurnId, block: &client_state::view::BlockView) -> Value {
-    match &block.state {
-        BlockState::Completed { content, partial } => json!({
-            "type": "block",
-            "turn": turn.to_string(),
-            "block": block.id.to_string(),
-            "kind": block.kind.to_string(),
-            "text": content_text(content),
-            "partial": partial,
-        }),
-        BlockState::Aborted { reason } => json!({
-            "type": "block_aborted",
-            "turn": turn.to_string(),
-            "block": block.id.to_string(),
-            "kind": block.kind.to_string(),
-            "reason": reason.to_string(),
-        }),
-        _ => json!({
-            "type": "block_ended",
-            "turn": turn.to_string(),
-            "block": block.id.to_string(),
-        }),
-    }
-}
-
-fn content_text(content: &ContentView) -> String {
+pub(crate) fn content_text(content: &ContentView) -> String {
     match content {
         ContentView::Inline(text) => text.clone(),
         ContentView::Blob { preview, .. } => preview.clone(),

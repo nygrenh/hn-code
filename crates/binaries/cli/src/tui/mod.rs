@@ -1,6 +1,7 @@
 //! The inline terminal UI: history in native scrollback, a redrawn live region
-//! with the composer. One async loop selects over terminal events, runtime
-//! updates and a frame timer; a dedicated thread owns the terminal.
+//! with the composer or an approval prompt. One async loop selects over
+//! terminal events, runtime updates and a frame timer; a dedicated thread owns
+//! the terminal. Notifications ring the bell unless `--no-bell`.
 use crate::prelude::*;
 
 use std::collections::HashSet;
@@ -8,20 +9,21 @@ use std::time::Duration;
 
 use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
-use client_state::re_exports::SessionId;
+use client_state::re_exports::{ApprovalId, SessionId};
 use client_state::view::{
-    ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentId, IntentStatus, Mutation,
-    Q, StopRequest, TurnOverrides,
+    AllowRule, ApprovalDecision, ClientEvent, Delivery, DeltaPreference, FollowMode, Intent,
+    IntentFailure, IntentId, IntentStatus, Mutation, Notification, Q, StopRequest, TurnOverrides,
 };
 use crossterm::event::{Event, EventStream};
 use futures_util::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::MissedTickBehavior;
 use tui_inline::{
-    CrosstermModes, InlineOptions, InlineTerminal, ResizePolicy, StdoutBackend, TermSize,
-    TerminalGuard,
+    BellPolicy, CrosstermModes, InlineOptions, InlineTerminal, ResizePolicy, StdoutBackend,
+    TermSize, TerminalGuard,
 };
 
+use crate::approval::resolved_message;
 use crate::args::Cli;
 use crate::client::{Client, Update, session_failure};
 use crate::commands::{connect, resolve_session};
@@ -29,6 +31,7 @@ use crate::config::Settings;
 use keys::{KeyAction, map_key};
 use render::{RenderMsg, UiEvent, render_loop};
 
+pub(crate) mod attention;
 pub(crate) mod hook;
 pub(crate) mod keys;
 pub(crate) mod render;
@@ -54,13 +57,18 @@ pub(crate) async fn run(settings: &Settings, cli: &Cli) -> Result<Exit, Error> {
     } else {
         ResizePolicy::Repaint
     };
+    let bell = if cli.no_bell {
+        BellPolicy::Off
+    } else {
+        BellPolicy::Ring
+    };
     let result = match resolve_session(&mut client, master, cli.session).await {
         Ok(session) => {
             interactive(
                 &mut client,
                 master,
                 session,
-                InlineOptions::new().with_resize(resize),
+                InlineOptions::new().with_resize(resize).with_bell(bell),
             )
             .await
         }
@@ -100,6 +108,7 @@ async fn interactive(
         session,
         render,
         pending: HashSet::new(),
+        answers: HashSet::new(),
         guard: Some(guard),
     };
     let looped = ui.event_loop(&mut ui_events).await;
@@ -146,6 +155,8 @@ struct Ui<'a> {
     render: mpsc::Sender<RenderMsg>,
     /// Sends and stops whose failure is still worth a notice.
     pending: HashSet<IntentId>,
+    /// Approval answers among `pending`; a failed one asks again.
+    answers: HashSet<IntentId>,
     guard: Option<TerminalGuard<CrosstermModes>>,
 }
 
@@ -163,6 +174,10 @@ impl Ui<'_> {
                             return Ok(());
                         }
                     }
+                    Some(UiEvent::Respond { approval, decision, remember }) => {
+                        self.respond(approval, decision, remember).await?;
+                    }
+                    Some(UiEvent::Stop) => self.stop().await?,
                     Some(UiEvent::Quit) | None => return Ok(()),
                 },
                 event = terminal_events.next() => match event {
@@ -172,7 +187,9 @@ impl Ui<'_> {
                 },
                 update = self.client.next_update() => {
                     dirty = true;
-                    if let Update::Event(RuntimeEvent::Client(event)) = update? {
+                    if let Update::Event(event) = update?
+                        && let RuntimeEvent::Client(event) = *event
+                    {
                         self.on_client(&event).await?;
                     }
                 }
@@ -196,7 +213,7 @@ impl Ui<'_> {
             Event::Key(key) => match map_key(&key) {
                 KeyAction::Edit(key) => self.send(RenderMsg::Key(key)).await,
                 KeyAction::Submit(delivery) => self.send(RenderMsg::Submit(delivery)).await,
-                KeyAction::Stop => self.stop().await,
+                KeyAction::Stop => self.send(RenderMsg::Escape).await,
                 KeyAction::Interrupt => self.send(RenderMsg::Interrupt).await,
                 KeyAction::Eof => self.send(RenderMsg::Eof).await,
                 KeyAction::Suspend => self.suspend().await,
@@ -246,6 +263,37 @@ impl Ui<'_> {
         self.intent(Intent::Mutate(stop)).await
     }
 
+    async fn respond(
+        &mut self,
+        approval: ApprovalId,
+        decision: ApprovalDecision,
+        remember: Option<AllowRule>,
+    ) -> Result<(), Error> {
+        let respond = Mutation::RespondApproval {
+            session: self.session,
+            approval,
+            decision,
+            remember,
+        };
+        match self.client.handle().intent(Intent::Mutate(respond)) {
+            Ok(id) => {
+                self.pending.insert(id);
+                self.answers.insert(id);
+                Ok(())
+            }
+            Err(error) => {
+                self.send(RenderMsg::Notice(format!("not sent: {}", error.message())))
+                    .await?;
+                self.reprompt().await
+            }
+        }
+    }
+
+    /// Drops the answered prompt so the next paint asks again if still pending.
+    async fn reprompt(&mut self) -> Result<(), Error> {
+        self.send(RenderMsg::Approval(None)).await
+    }
+
     async fn intent(&mut self, intent: Intent) -> Result<(), Error> {
         match self.client.handle().intent(intent) {
             Ok(id) => {
@@ -264,16 +312,30 @@ impl Ui<'_> {
             && self.pending.contains(id)
         {
             match status {
+                IntentStatus::Failed(IntentFailure::ApprovalResolved { state, by }) => {
+                    self.pending.remove(id);
+                    self.answers.remove(id);
+                    let own = self.client.own_device(self.master);
+                    self.send(RenderMsg::Notice(resolved_message(*state, *by, own)))
+                        .await?;
+                }
                 IntentStatus::Failed(failure) => {
                     self.pending.remove(id);
                     self.send(RenderMsg::Notice(format!("failed: {failure}")))
                         .await?;
+                    if self.answers.remove(id) {
+                        self.reprompt().await?;
+                    }
                 }
                 IntentStatus::Completed(_) => {
                     self.pending.remove(id);
+                    self.answers.remove(id);
                 }
                 _ => {}
             }
+        }
+        if let ClientEvent::Notify(notification) = event {
+            self.notify(notification).await?;
         }
         if let Err(error) = session_failure(self.session, event) {
             self.send(RenderMsg::Notice(error.message().to_owned()))
@@ -282,11 +344,24 @@ impl Ui<'_> {
         Ok(())
     }
 
+    async fn notify(&mut self, notification: &Notification) -> Result<(), Error> {
+        let alert = attention::alert(notification, self.session);
+        if alert.bell {
+            self.send(RenderMsg::Bell).await?;
+        }
+        match alert.notice {
+            Some(text) => self.send(RenderMsg::Notice(text)).await,
+            None => Ok(()),
+        }
+    }
+
     async fn paint(&mut self) -> Result<(), Error> {
         let snapshot = self.client.handle().snapshot();
         let line = status::status_line(&snapshot, self.master, self.session);
-        self.send(RenderMsg::View(snapshot.session(self.session).cloned()))
-            .await?;
+        let view = snapshot.session(self.session).cloned();
+        let approval = view.as_deref().and_then(attention::pending_approval);
+        self.send(RenderMsg::View(view)).await?;
+        self.send(RenderMsg::Approval(approval)).await?;
         self.send(RenderMsg::Status(Some(line))).await
     }
 

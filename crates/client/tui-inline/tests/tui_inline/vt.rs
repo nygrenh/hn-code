@@ -19,6 +19,8 @@ pub struct Vt {
     scrolled: Rc<RefCell<Vec<String>>>,
     writes: Rc<RefCell<usize>>,
     fail: Rc<RefCell<bool>>,
+    /// Bells rung by parsers replaced on a scrollback clear.
+    bells: Rc<RefCell<usize>>,
 }
 
 impl Vt {
@@ -28,7 +30,13 @@ impl Vt {
             scrolled: Rc::new(RefCell::new(Vec::new())),
             writes: Rc::new(RefCell::new(0)),
             fail: Rc::new(RefCell::new(false)),
+            bells: Rc::new(RefCell::new(0)),
         }
+    }
+
+    /// Audible bells the terminal received.
+    pub fn bells(&self) -> usize {
+        *self.bells.borrow() + self.parser.borrow().screen().audible_bell_count()
     }
 
     /// Output that was on the terminal before the UI started.
@@ -113,6 +121,7 @@ impl Vt {
             let mut parser = self.parser.borrow_mut();
             let (rows, cols) = parser.screen().size();
             let (row, col) = parser.screen().cursor_position();
+            *self.bells.borrow_mut() += parser.screen().audible_bell_count();
             *parser = vt100::Parser::new(rows, cols, SCROLLBACK);
             parser.process(format!("\x1b[{};{}H", row + 1, col + 1).as_bytes());
             rest = &tail[CLEAR_SCROLLBACK.len()..];

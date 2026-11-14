@@ -4,8 +4,8 @@ use crate::prelude::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use client_runtime::RuntimeConfig;
 use client_runtime::re_exports::ClientConfig;
+use client_runtime::{AttentionFeed, RuntimeConfig};
 
 /// Name of the registry file inside the config directory.
 const REGISTRY_FILE: &str = "masters.json";
@@ -17,6 +17,7 @@ const KEYS_DIR: &str = "keys";
 pub(crate) struct Settings {
     dir: PathBuf,
     timeout: Duration,
+    attention: AttentionFeed,
 }
 
 impl Settings {
@@ -36,7 +37,19 @@ impl Settings {
                 )
             })?,
         };
-        Ok(Self { dir, timeout })
+        Ok(Self {
+            dir,
+            timeout,
+            attention: AttentionFeed::Off,
+        })
+    }
+
+    /// Follows the attention feed, for the interactive UI's notifications.
+    /// One-shot commands keep the default, [`AttentionFeed::Off`].
+    #[must_use]
+    pub(crate) const fn with_attention(mut self, attention: AttentionFeed) -> Self {
+        self.attention = attention;
+        self
     }
 
     /// The config directory.
@@ -70,6 +83,7 @@ impl Settings {
                 connect_deadline: self.timeout,
                 ..ClientConfig::default()
             },
+            attention: self.attention,
             ..RuntimeConfig::default()
         }
     }

@@ -11,4 +11,5 @@ mod contracts;
 mod guard;
 mod properties;
 mod scenarios;
+mod tools;
 mod vt;
