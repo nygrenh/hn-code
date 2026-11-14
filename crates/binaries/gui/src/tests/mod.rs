@@ -1,4 +1,14 @@
+//! Unit tests of the GUI's pure modules and shell state.
+#![expect(
+    clippy::indexing_slicing,
+    clippy::float_cmp,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
 use crate::prelude::*;
+
+mod dock;
+mod prefs;
+mod shell;
 
 #[test]
 fn window_title_is_tau() {

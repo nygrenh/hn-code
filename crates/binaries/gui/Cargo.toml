@@ -16,10 +16,20 @@ client-state = { workspace = true }
 error-base = { workspace = true }
 process-base = { workspace = true }
 # wgpu with tiny-skia fallback, X11 and Wayland windowing, tokio executor shared with client-runtime.
+# `advanced`: custom widgets (dock, animations). `svg`: the stroke icon set.
 iced = { workspace = true, features = [
   "wgpu",
   "tiny-skia",
   "x11",
   "wayland",
   "tokio",
+  "advanced",
+  "svg",
 ] }
+# Local UI state file only (layout, settings); never wire or domain data.
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { version = "3.27.0", default-features = false }

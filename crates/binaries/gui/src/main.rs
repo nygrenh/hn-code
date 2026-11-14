@@ -1,19 +1,59 @@
 //! `tau-gui`: the Tau desktop client.
+//!
+//! The shell renders `tau-client-state` view types: a session sidebar, a tiling
+//! dock with the conversation pane, a command palette and settings. It is not
+//! connected to a master yet; `--demo` shows built-in sample content.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 
-error_base::define_error!(Error, ErrorKind, gui_err { Window });
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    gui_err {
+        Usage,
+        Window,
+        LocalState
+    }
+);
 
+mod anim;
 mod app;
+mod args;
+mod config;
+mod conversation;
+mod demo;
+mod diff;
+mod dock;
+mod icons;
+mod layouts;
+mod model;
+mod palette;
+mod persist;
 mod prelude;
+mod session_ui;
+mod settings;
+mod sidebar;
+mod theme;
+mod ui;
 
 #[cfg(test)]
 mod tests;
 
 fn main() -> ExitCode {
+    let options = match args::parse(std::env::args().skip(1)) {
+        Ok(args::Parsed::Run(options)) => options,
+        Ok(args::Parsed::Help) => {
+            println!("{}", args::USAGE);
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            eprintln!("{error}\n\n{}", args::USAGE);
+            return ExitCode::from(2);
+        }
+    };
     process_base::init_tracing(0);
-    match app::run() {
+    match app::run(options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             process_base::report_error(&error);
