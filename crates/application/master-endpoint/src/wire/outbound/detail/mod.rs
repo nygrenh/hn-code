@@ -10,8 +10,7 @@ use id_base::SessionId;
 use master_runtime::{AttentionItem, AttentionKind, SessionReadout};
 use protocol::{
     AllowRuleW, ApprovalState, ApprovalSummaryW, AttentionEntryW, BlobRefW, OpenEnum,
-    ResolvedApprovalW, RuleMatcher, ToolEffect, WireDigest, WireEventHash, WireRuleId,
-    WorktreeInfoW,
+    ResolvedApprovalW, RuleMatcher, ToolEffect, WireDigest, WireEventHash, WorktreeInfoW,
 };
 use session::{AllowRule, ApprovalRecord, ApprovalResolution};
 use work_queue::{AllowMatcher, Effect};
@@ -29,8 +28,7 @@ pub(crate) fn session_detail(
     detail.policy.allow_rules = readout
         .allow_rules
         .iter()
-        .zip(1_u32..)
-        .filter_map(|(record, number)| allow_rule(&record.rule, number))
+        .filter_map(|record| allow_rule(&record.rule))
         .collect();
     detail.policy.approval_timeout_s = readout
         .approval_timeout
@@ -42,8 +40,8 @@ pub(crate) fn session_detail(
     detail
 }
 
-/// One live rule, numbered by its position in the policy; an unencodable one is left out.
-fn allow_rule(rule: &AllowRule, number: u32) -> Option<AllowRuleW> {
+/// One live rule under its session-policy id; an unencodable one is left out.
+fn allow_rule(rule: &AllowRule) -> Option<AllowRuleW> {
     let matcher = match &rule.matcher {
         AllowMatcher::Any => RuleMatcher::Any,
         AllowMatcher::ArgvPrefix(pattern) => RuleMatcher::ArgvPrefix(
@@ -56,7 +54,7 @@ fn allow_rule(rule: &AllowRule, number: u32) -> Option<AllowRuleW> {
         AllowMatcher::PathGlob(pattern) => RuleMatcher::PathGlob(pattern.as_str().to_owned()),
     };
     Some(AllowRuleW {
-        rule_id: WireRuleId(number),
+        rule_id: rule.id,
         tool: rule.tool.as_str().to_owned(),
         effect: tool_effect(rule.effect),
         matcher: matcher.to_open().ok()?,

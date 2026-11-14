@@ -163,12 +163,6 @@ digest!(
 )]
 pub struct UnixMillis(pub i64);
 
-/// An allow-rule number within one session policy.
-#[derive(
-    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
-)]
-pub struct WireRuleId(pub u32);
-
 /// Who did something. Derived from the authenticated connection, never
 /// accepted from a request body (S3-2 §8.3).
 ///
@@ -209,7 +203,7 @@ impl Validate for PageToken {
     }
 }
 
-no_bounds!(UnixMillis, WireRuleId, WireActor, WireBytes);
+no_bounds!(UnixMillis, WireActor, WireBytes);
 
 /// Checks a short text field used in several places.
 pub(crate) fn name(field: &'static str, value: &str) -> Result<(), Error> {

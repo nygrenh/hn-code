@@ -258,7 +258,7 @@ pub fn client_bodies() -> Vec<ClientBody> {
                 mode: Some(Mode::new(u16::MAX)),
                 default_profile: ProfileChoice::Set(prof()),
                 add_rules: vec![rule_spec(); 16],
-                remove_rules: vec![WireRuleId(u32::MAX); 16],
+                remove_rules: vec![RuleId::from_bytes([0xFF; 16]); 16],
                 approval_timeout: TimeoutChoice::Set(MAX_APPROVAL_TIMEOUT_S),
             },
         }

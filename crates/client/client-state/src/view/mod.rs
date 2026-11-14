@@ -17,8 +17,8 @@ pub use attention::{
 };
 pub use catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileParams,
-    ProfileView, ProjectView, SessionDetailView, SessionListView, SessionRow, StopAcceptedView,
-    StopTargetView, ToolView, WorkItemView,
+    ProfileView, ProjectView, SessionDetailView, SessionListView, SessionRow, SessionRuleView,
+    StopAcceptedView, StopTargetView, ToolView, WorkItemView,
 };
 pub use codes::{
     ApprovalOutcome, ApprovalState, BlockAbortReason, BlockKind, DeviceKind, Effects, FailureClass,

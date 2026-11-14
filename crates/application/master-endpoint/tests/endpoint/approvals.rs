@@ -411,6 +411,13 @@ async fn a_remembered_rule_is_listed_in_the_session_detail() {
             detail.policy.allow_rules[0].effect,
             protocol::ToolEffect::RUN_PROCESS
         );
+        let readout = master.runtime.session_readout(session).await.unwrap();
+        let ids: Vec<_> = readout.allow_rules.iter().map(|r| r.rule.id).collect();
+        assert_eq!(
+            vec![detail.policy.allow_rules[0].rule_id],
+            ids,
+            "the wire rule id is the session policy's rule id"
+        );
         master.stop().await;
     })
     .await;

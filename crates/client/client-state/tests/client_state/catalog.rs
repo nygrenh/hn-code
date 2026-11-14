@@ -276,3 +276,60 @@ fn list_sessions_reply_converts_rows_and_keeps_the_page_cursor_opaque() {
         "a read does not patch the feed"
     );
 }
+
+#[test]
+fn session_detail_reply_keeps_policy_rule_ids_and_unknown_matchers() {
+    use protocol::{AllowRuleW, OpenEnum, RuleMatcher, SessionDetail, SessionPolicyW, ToolEffect};
+    use tau_client_state::re_exports::RuleId;
+    use tau_client_state::view::RuleMatcher as ViewMatcher;
+
+    let known = RuleId::from_bytes([7; 16]);
+    let unknown = RuleId::from_bytes([8; 16]);
+    let mut harness = Harness::ready();
+    let (id, effects) = harness.intent(Intent::Read(ReadRequest::GetSession(
+        crate::common::qsession(),
+    )));
+    let corr = sends(&effects)[0].parts.corr;
+    let rule = |rule_id, matcher| AllowRuleW {
+        rule_id,
+        tool: String::from("run_command"),
+        effect: ToolEffect::RUN_PROCESS,
+        matcher,
+    };
+    let argv = RuleMatcher::ArgvPrefix(vec![String::from("cargo")]);
+    let effects = harness.reply(
+        corr,
+        ServerBody::SessionDetail(SessionDetail {
+            session: summary(SESSION, "a", 5),
+            head_hash: None,
+            active_leaf: None,
+            policy: SessionPolicyW {
+                mode: protocol::Mode::new(0),
+                default_profile: None,
+                allow_rules: vec![
+                    rule(known, argv.to_open().unwrap()),
+                    rule(unknown, OpenEnum::pack(999, &()).unwrap()),
+                ],
+                approval_timeout_s: None,
+                as_of_seq: 3,
+            },
+            worktree: None,
+        }),
+    );
+    let found = statuses(&effects, id);
+    let [IntentStatus::Completed(IntentReply::SessionDetail(detail))] = found.as_slice() else {
+        panic!("detail, got {found:?}");
+    };
+    let rules = &detail.allow_rules;
+    assert_eq!(rules.len(), 2);
+    assert_eq!(rules[0].id, known);
+    assert_eq!(
+        rules[0].matcher,
+        Some(ViewMatcher::ArgvPrefix(vec![String::from("cargo")]))
+    );
+    assert_eq!(rules[1].id, unknown);
+    assert_eq!(
+        rules[1].matcher, None,
+        "an unknown matcher is kept, not dropped"
+    );
+}

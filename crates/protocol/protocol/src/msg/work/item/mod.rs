@@ -2,12 +2,12 @@
 //! `session_id, idempotency_key`, and `WorkItemDetail.payload` by item kind.
 use crate::prelude::*;
 
-use id_base::{ProfileId, TurnId};
+use id_base::{ProfileId, RuleId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
     AllowRuleSpecW, AttachmentRefW, Delivery, MAX_ATTACHMENTS, MAX_BRANCH, MAX_PATH, MAX_TITLE,
-    MessageContent, Mode, TurnOverrides, WireRuleId,
+    MessageContent, Mode, TurnOverrides,
 };
 use crate::validate::{BoundReason, bound, count, list, range, text, text_list};
 
@@ -113,7 +113,7 @@ pub struct SetPolicyItem {
     /// Rules to add, at most 16.
     pub add_rules: Vec<AllowRuleSpecW>,
     /// Rules to remove, at most 16.
-    pub remove_rules: Vec<WireRuleId>,
+    pub remove_rules: Vec<RuleId>,
     /// Approval timeout change.
     pub approval_timeout: TimeoutChoice,
 }

@@ -247,8 +247,8 @@ impl Validate for AllowRuleSpecW {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AllowRuleW {
-    /// Rule number within the policy.
-    pub rule_id: crate::WireRuleId,
+    /// The rule's identity in the session policy.
+    pub rule_id: crate::re_exports::RuleId,
     /// Tool name, at most 64 bytes.
     pub tool: String,
     /// Effect the rule allows.

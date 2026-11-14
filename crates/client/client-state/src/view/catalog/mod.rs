@@ -2,14 +2,16 @@
 use crate::prelude::*;
 
 use event_records::re_exports::BlobDigest;
-use id_base::{ApprovalId, ItemId, MasterId, ProfileId, ProjectId, SessionId, ToolCallId, TurnId};
+use id_base::{
+    ApprovalId, ItemId, MasterId, ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
+};
 use time_base::Timestamp;
 
 use super::codes::{
     ApprovalOutcome, ApprovalState, Effects, FailureClass, ItemKind, ItemState, LaneKind, Mode,
     ReasoningLevel, SessionStatus, TitleSource, ToolEffect,
 };
-use super::intent::{Delivery, TurnOverrides};
+use super::intent::{Delivery, RuleMatcher, TurnOverrides};
 use super::session::{Actor, BlobRefView};
 
 /// A registered project.
@@ -95,6 +97,21 @@ pub struct SessionDetailView {
     pub default_profile: Option<ProfileId>,
     /// Active branch leaf.
     pub active_leaf: Option<TurnId>,
+    /// Live allow-rules of the session policy.
+    pub allow_rules: Vec<SessionRuleView>,
+}
+
+/// A live allow-rule of a session policy.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionRuleView {
+    /// The rule's identity in the session policy.
+    pub id: RuleId,
+    /// Tool name, or `*` for any tool.
+    pub tool: String,
+    /// Effect the rule allows.
+    pub effect: ToolEffect,
+    /// How it matches arguments; `None` for a matcher this client does not know.
+    pub matcher: Option<RuleMatcher>,
 }
 
 /// Model parameters; `None` means the provider default.
