@@ -45,6 +45,18 @@ pub(crate) struct Shared {
     pub(crate) paired: Mutex<HashSet<[u8; 32]>>,
     /// Every provider secret received, for the secret-path tests.
     pub(crate) secrets: Mutex<Vec<Vec<u8>>>,
+    /// Every approval answer received.
+    pub(crate) responses: Mutex<Vec<protocol::RespondApproval>>,
+    /// Every workspace-lane request received.
+    pub(crate) workspace: Mutex<Vec<WorkspaceRequest>>,
+}
+
+/// A workspace-lane request as the fake received it.
+#[derive(Clone, Debug)]
+pub(crate) enum WorkspaceRequest {
+    Execute(protocol::ExecuteItem),
+    Commit(protocol::CommitItem),
+    Apply(protocol::ApplyItem),
 }
 
 impl Shared {
@@ -76,6 +88,8 @@ impl FakeMaster {
             options,
             paired: Mutex::new(HashSet::new()),
             secrets: Mutex::new(Vec::new()),
+            responses: Mutex::new(Vec::new()),
+            workspace: Mutex::new(Vec::new()),
         });
         let task = tokio::spawn(serve(listener, Arc::clone(&shared)));
         Self { shared, url, task }
@@ -98,6 +112,14 @@ impl FakeMaster {
 
     pub(crate) fn secrets(&self) -> Vec<Vec<u8>> {
         self.shared.secrets.lock().unwrap().clone()
+    }
+
+    pub(crate) fn responses(&self) -> Vec<protocol::RespondApproval> {
+        self.shared.responses.lock().unwrap().clone()
+    }
+
+    pub(crate) fn workspace(&self) -> Vec<WorkspaceRequest> {
+        self.shared.workspace.lock().unwrap().clone()
     }
 }
 

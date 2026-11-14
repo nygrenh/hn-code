@@ -4,12 +4,15 @@ use crate::prelude::*;
 use std::sync::Arc;
 
 use client_runtime::re_exports::MasterId;
-use client_state::re_exports::{BlockId, ItemId, MessageId, SessionId, Timestamp, TurnId};
+use client_state::re_exports::{
+    ApprovalId, BlockId, ItemId, MessageId, SessionId, Timestamp, ToolCallId, TurnId,
+};
 use client_state::view::{
-    Actor, BlockKind, BlockState, BlockView, ContentView, MessageOrigin, Mode, OpenBlock,
-    ProjectionState, Q, SessionStatus, SessionView, StreamState, SyncState, TitleSource,
-    TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView, UsageView,
-    UserMessageView,
+    Actor, ApprovalCardState, ApprovalView, BlockKind, BlockState, BlockView, ContentView,
+    MessageOrigin, Mode, OpenBlock, PolicyDecision, ProjectionState, Q, SessionStatus, SessionView,
+    StreamState, SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect, ToolResultView,
+    ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView,
+    UsageView, UserMessageView,
 };
 
 pub(crate) const TURN: TurnId = TurnId::from_bytes([1; 16]);
@@ -116,7 +119,63 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
         active_path: vec![TURN],
         turns: vec![Arc::new(turn)],
         kept_records: Vec::new(),
+        workspace: None,
+        workspace_actions: Vec::new(),
     }
+}
+
+pub(crate) const CALL: ToolCallId = ToolCallId::from_bytes([6; 16]);
+pub(crate) const APPROVAL: ApprovalId = ApprovalId::from_bytes([7; 16]);
+/// Arguments of the scripted tool call.
+pub(crate) const ARGS: &str = r#"{"argv": ["cargo", "test"]}"#;
+
+/// A `run_command` call that waits for approval, or completed with `ok`.
+pub(crate) fn tool_call(completed: bool) -> ToolCallView {
+    let state = if completed {
+        ToolCallState::Completed(ToolResultView {
+            status: ToolStatus::Ok,
+            exit_code: Some(0),
+            summary: String::from("tests passed"),
+            output: None,
+            output_preview: String::from("test result: ok. 3 passed"),
+            truncated: false,
+            diff: None,
+            duration_ms: Some(1_200),
+            at: epoch(),
+        })
+    } else {
+        ToolCallState::Requested
+    };
+    ToolCallView {
+        id: CALL,
+        round: 1,
+        ordinal: 1,
+        tool: String::from("run_command"),
+        effects: vec![ToolEffect::RunProcess],
+        args: ContentView::Inline(String::from(ARGS)),
+        decision: PolicyDecision::NeedsApproval,
+        matched_rule: None,
+        requested_at: epoch(),
+        approval: Some(ApprovalView {
+            id: APPROVAL,
+            tool: String::from("run_command"),
+            effects: vec![ToolEffect::RunProcess],
+            args_preview: String::from(ARGS),
+            args: None,
+            timeout_at: None,
+            requested_at: epoch(),
+            state: ApprovalCardState::Pending,
+        }),
+        state,
+    }
+}
+
+/// `view` with `call` appended to its turn.
+pub(crate) fn with_tool(mut view: SessionView, call: ToolCallView) -> SessionView {
+    let mut turn = view.turns[0].as_ref().clone();
+    turn.entries.push(TranscriptEntry::Tool(Box::new(call)));
+    view.turns[0] = Arc::new(turn);
+    view
 }
 
 /// The views a streaming turn passes through, ending finished.

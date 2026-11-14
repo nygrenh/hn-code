@@ -1,14 +1,17 @@
 //! Moves final transcript rows into scrollback exactly once.
 use crate::prelude::*;
 
-use client_state::re_exports::{BlockId, MessageId, SessionId, TurnId};
+use std::collections::HashSet;
+
+use client_state::re_exports::{BlockId, ItemId, MessageId, SessionId, ToolCallId, TurnId};
 use client_state::view::{
-    BlockKind, BlockState, BlockView, ContentView, OpenBlock, Q, SessionView, TranscriptEntry,
-    TurnFinish, TurnState, UserMessageView,
+    BlockKind, BlockState, BlockView, ContentView, OpenBlock, Q, SessionView, ToolCallState,
+    ToolCallView, TranscriptEntry, TurnFinish, TurnState, UserMessageView, WorkspaceActionState,
 };
 
 use crate::spill::stable_cut;
 use crate::text::{prefixed_rows, wrap_rows};
+use crate::tool::{action_rows, tool_rows};
 
 /// Prefixes of a user message's first and later rows.
 const USER_PREFIX: (&str, &str) = ("› ", "  ");
@@ -18,6 +21,7 @@ const USER_PREFIX: (&str, &str) = ("› ", "  ");
 enum CommitKey {
     Message(MessageId),
     Block(BlockId),
+    Tool(ToolCallId),
     TurnEnd(TurnId),
 }
 
@@ -26,6 +30,7 @@ enum CommitKey {
 enum Item<'a> {
     User(&'a UserMessageView),
     Block(&'a BlockView),
+    Tool(&'a ToolCallView),
     TurnEnd(TurnId, &'a TurnFinish),
 }
 
@@ -34,6 +39,7 @@ impl Item<'_> {
         match self {
             Self::User(message) => CommitKey::Message(message.message_id),
             Self::Block(block) => CommitKey::Block(block.id),
+            Self::Tool(call) => CommitKey::Tool(call.id),
             Self::TurnEnd(turn, _) => CommitKey::TurnEnd(*turn),
         }
     }
@@ -42,6 +48,7 @@ impl Item<'_> {
         match self {
             Self::User(_) | Self::TurnEnd(..) => true,
             Self::Block(block) => !matches!(block.state, BlockState::Open(_)),
+            Self::Tool(call) => matches!(call.state, ToolCallState::Completed(_)),
         }
     }
 }
@@ -87,7 +94,9 @@ impl Advance {
 /// Tracks which transcript units of the shown session are already printed.
 ///
 /// Units commit in active-branch order: user messages at once, blocks when they
-/// complete or abort, and a footer when the turn finishes. A unit after a
+/// complete or abort, tool calls when they complete, and a footer when the turn
+/// finishes. Workspace actions are a separate stream: each commits when it
+/// finishes, and running ones show below the transcript tail. A unit after a
 /// non-final one waits. When the live tail does not fit, an open block's oldest
 /// stable lines spill to scrollback and its completion prints only the rest.
 /// A session switch, a branch switch or [`Committer::reset`] replays everything.
@@ -95,6 +104,8 @@ impl Advance {
 pub struct Committer {
     session: Option<Q<SessionId>>,
     committed: Vec<CommitKey>,
+    /// Workspace actions already printed.
+    actions: HashSet<ItemId>,
     spill: Option<Spill>,
     force_replay: bool,
 }
@@ -132,8 +143,9 @@ impl Committer {
         let replay = self.force_replay || session != self.session || !self.follows(&items);
         let mut clear = false;
         if replay {
-            clear = !self.committed.is_empty() || self.spill.is_some();
+            clear = !self.committed.is_empty() || !self.actions.is_empty() || self.spill.is_some();
             self.committed.clear();
+            self.actions.clear();
             self.spill = None;
             self.session = session;
             self.force_replay = false;
@@ -145,8 +157,10 @@ impl Committer {
             self.committed.push(item.key());
             index += 1;
         }
+        let running = self.advance_actions(view, width, &mut history);
         let pending = items.get(index..).unwrap_or_default();
         let mut live = self.live_rows(pending, width);
+        live.extend(running.iter().cloned());
         if live.len() > live_budget
             && let Some(first) = pending.first()
         {
@@ -154,6 +168,7 @@ impl Committer {
             if !spilled.is_empty() {
                 history.extend(spilled);
                 live = self.live_rows(pending, width);
+                live.extend(running);
             }
         }
         Advance {
@@ -161,6 +176,29 @@ impl Committer {
             history,
             live,
         }
+    }
+
+    /// Commits finished workspace actions to `history`; returns running ones' rows.
+    fn advance_actions(
+        &mut self,
+        view: Option<&SessionView>,
+        width: WrapWidth,
+        history: &mut Vec<Row>,
+    ) -> Vec<Row> {
+        let mut running = Vec::new();
+        for action in view.iter().flat_map(|view| view.workspace_actions.iter()) {
+            let rows = action_rows(action, width);
+            if matches!(action.state, WorkspaceActionState::Finished(_)) {
+                if self.actions.insert(action.item) {
+                    history.extend(rows);
+                    history.push(Row::blank());
+                }
+            } else {
+                running.extend(rows);
+                running.push(Row::blank());
+            }
+        }
+        running
     }
 
     /// Whether `items` continues what was printed: same committed prefix, and a
@@ -181,6 +219,7 @@ impl Committer {
         let mut rows = match item {
             Item::User(message) => user_rows(message, width),
             Item::Block(block) => self.block_rows(block, width),
+            Item::Tool(call) => tool_rows(call, width),
             Item::TurnEnd(_, finish) => footer_rows(finish, width),
         };
         rows.push(Row::blank());
@@ -243,6 +282,10 @@ impl Committer {
                         rows.push(Row::blank());
                     }
                 },
+                Item::Tool(call) => {
+                    rows.extend(tool_rows(call, width));
+                    rows.push(Row::blank());
+                }
                 Item::TurnEnd(_, finish) => rows.extend(footer_rows(finish, width)),
             }
         }
@@ -302,6 +345,7 @@ fn items(view: &SessionView) -> Vec<Item<'_>> {
             match entry {
                 TranscriptEntry::User(message) => items.push(Item::User(message)),
                 TranscriptEntry::Block(block) => items.push(Item::Block(block)),
+                TranscriptEntry::Tool(call) => items.push(Item::Tool(call)),
                 _ => {}
             }
         }

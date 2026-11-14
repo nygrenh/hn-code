@@ -3,7 +3,7 @@
 //!
 //! [`Committer`] decides which transcript rows are final and prints each exactly
 //! once above the live region; [`LiveRegion`] lays out the streaming tail, the
-//! status line and the [`Composer`]. [`InlineTerminal`] paints both through a
+//! status line and the [`Composer`], or an [`ApprovalPrompt`] in its place. [`InlineTerminal`] paints both through a
 //! [`TerminalBackend`], so tests can drive a terminal emulator instead of a TTY.
 //! The renderer never uses the alternate screen and only appends to scrollback,
 //! except for an explicit clear-and-replay (session or branch switch, reflow).
@@ -11,14 +11,16 @@
 
 error_base::define_error!(Error, ErrorKind, tui_inline_err { Io, Mode });
 
+pub use approval::{ApprovalPrompt, ApprovalRequest, PromptAction, PromptKey};
 pub use backend::{StdoutBackend, TermSize, TerminalBackend};
 pub use committer::{Advance, Committer};
 pub use composer::{Composer, ComposerAction, ComposerKey};
 pub use guard::{CrosstermModes, TerminalGuard, TerminalModes, restore_terminal};
-pub use live::{LiveFrame, LiveRegion};
-pub use terminal::{InlineOptions, InlineTerminal, ResizePolicy};
+pub use live::{Focus, LiveFrame, LiveRegion};
+pub use terminal::{BellPolicy, InlineOptions, InlineTerminal, ResizePolicy};
 pub use text::{Row, RowStyle, WrapWidth, sanitize, wrap};
 
+mod approval;
 mod backend;
 mod committer;
 mod composer;
@@ -29,6 +31,7 @@ mod screen;
 mod spill;
 mod terminal;
 mod text;
+mod tool;
 
 pub mod prelude;
 pub mod re_exports;

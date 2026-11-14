@@ -3,7 +3,9 @@
 //! Enter queues the input as the next turn, Alt-Enter steers it into the
 //! running turn, Shift-Enter or Ctrl-J inserts a line break, Esc stops the
 //! running turn, Ctrl-C clears the input or quits when it is empty, Ctrl-D
-//! quits on empty input, Ctrl-Z suspends.
+//! quits on empty input, Ctrl-Z suspends. While an approval prompt shows, `a`
+//! approves, `r` approves and remembers the shown rule, `d` opens the deny
+//! reason editor, and Esc leaves that editor before it stops the turn.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"

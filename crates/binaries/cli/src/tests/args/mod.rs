@@ -277,6 +277,96 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
                 |cli| matches!(&cli.command, Some(Command::Follow(follow)) if follow.replay_only),
             ),
         ),
+        (
+            vec!["approvals", "--session", UUID, "--recent", "--limit", "5"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Approvals(list)) if list.recent && list.limit == 5 && list.session.is_some()),
+            ),
+        ),
+        (vec!["approvals", "--recent"], FailsAny),
+        (vec!["approvals", "--limit", "65"], FailsAny),
+        (
+            vec![
+                "approve",
+                UUID,
+                UUID,
+                "--remember",
+                "run_command:run_process",
+            ],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Approve(approve)) if approve.remember.as_deref() == Some("run_command:run_process")),
+            ),
+        ),
+        (
+            vec!["approve", UUID],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec!["approve", UUID, "nope"],
+            Fails(ClapKind::ValueValidation),
+        ),
+        (
+            vec!["deny", UUID, UUID, "--reason", "no"],
+            Parses(|cli| matches!(&cli.command, Some(Command::Deny(deny)) if deny.reason == "no")),
+        ),
+        (
+            vec!["deny", UUID, UUID],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Deny(deny)) if deny.reason.is_empty()),
+            ),
+        ),
+        (
+            vec![
+                "exec",
+                UUID,
+                "--cwd",
+                "src",
+                "--timeout-s",
+                "9",
+                "--wait",
+                "--",
+                "ls",
+                "-la",
+            ],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Exec(exec)) if exec.argv == ["ls", "-la"] && exec.cwd == "src" && exec.timeout_s == 9 && exec.wait),
+            ),
+        ),
+        (
+            vec!["exec", UUID, "--", "ls"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Exec(exec)) if exec.cwd.is_empty() && exec.timeout_s == 600 && !exec.wait),
+            ),
+        ),
+        (vec!["exec", UUID], Fails(ClapKind::MissingRequiredArgument)),
+        (vec!["exec", UUID, "--timeout-s", "0", "--", "ls"], FailsAny),
+        (
+            vec!["exec", UUID, "--timeout-s", "1801", "--", "ls"],
+            FailsAny,
+        ),
+        (
+            vec!["commit", UUID, "-m", "msg"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Commit(commit)) if commit.message == "msg"),
+            ),
+        ),
+        (
+            vec!["commit", UUID],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec!["apply", UUID],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Apply(apply)) if apply.target.is_none()),
+            ),
+        ),
+        (
+            vec!["--no-bell", "apply", UUID, "--target", "main", "--wait"],
+            Parses(|cli| {
+                cli.no_bell
+                    && matches!(&cli.command, Some(Command::Apply(apply)) if apply.target.as_deref() == Some("main") && apply.wait)
+            }),
+        ),
         (vec!["bogus"], Fails(ClapKind::InvalidSubcommand)),
         (vec!["--help"], Fails(ClapKind::DisplayHelp)),
         (vec!["--version"], Fails(ClapKind::DisplayVersion)),

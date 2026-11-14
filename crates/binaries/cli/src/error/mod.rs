@@ -1,6 +1,7 @@
 //! Error reporting and translations from the crates the CLI drives.
 use crate::prelude::*;
 
+use client_state::re_exports::DeviceId;
 use client_state::view::IntentFailure;
 use observe_base::tracing::debug;
 
@@ -13,6 +14,7 @@ pub(crate) const fn kind_name(kind: &ErrorKind) -> &'static str {
         ErrorKind::Unreachable => "unreachable",
         ErrorKind::Pairing => "pairing",
         ErrorKind::Rejected => "rejected",
+        ErrorKind::ApprovalResolved => "approval_resolved",
         ErrorKind::Timeout => "timeout",
         ErrorKind::Interrupted => "interrupted",
         ErrorKind::Terminal => "terminal",
@@ -54,10 +56,15 @@ impl Error {
         }
     }
 
-    /// An intent that ended without success.
-    pub(crate) fn intent(failure: &IntentFailure) -> Self {
+    /// An intent that ended without success; `own` is this device on the
+    /// intent's master, for saying who won an approval race.
+    pub(crate) fn intent(failure: &IntentFailure, own: Option<DeviceId>) -> Self {
         let message = failure.to_string();
         match failure {
+            IntentFailure::ApprovalResolved { state, by } => cli_err!(
+                ApprovalResolved,
+                crate::approval::resolved_message(*state, *by, own)
+            ),
             IntentFailure::UnknownMaster
             | IntentFailure::NotConnected
             | IntentFailure::ConnectionLost

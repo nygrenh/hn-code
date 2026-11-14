@@ -9,6 +9,7 @@
 )]
 use crate::prelude::*;
 
+mod approval;
 mod args;
 mod exit;
 mod invite;
@@ -16,5 +17,6 @@ mod plain;
 mod registry;
 mod secrets;
 mod terminal;
+mod tools;
 mod transcript;
 mod turns;

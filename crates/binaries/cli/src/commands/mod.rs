@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use std::io::IsTerminal;
 
+use client_runtime::AttentionFeed;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::SessionId;
 use client_state::view::{IncludeArchived, Intent, IntentReply, Mutation, Q, ReadRequest};
@@ -14,9 +15,11 @@ use crate::args::{
 use crate::client::Client;
 use crate::config::Settings;
 
+mod approvals;
 mod catalog;
 mod masters;
 pub(crate) mod turns;
+pub(crate) mod workspace;
 
 /// Runs the command `cli` names. Ctrl-C ends a subcommand with
 /// [`ErrorKind::Interrupted`]; the inline UI handles it as a key instead.
@@ -28,6 +31,7 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
     let settings = Settings::resolve(cli.config_dir.clone(), cli.timeout)?;
     debug!(?cli, config = %settings.dir().display(), "running");
     if cli.command.is_none() && interactive(cli.plain) {
+        let settings = settings.with_attention(AttentionFeed::Follow);
         return crate::tui::run(&settings, &cli).await;
     }
     tokio::select! {
@@ -66,6 +70,12 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Send(args)) => turns::send(settings, wanted, args, json).await,
         Some(Command::Stop(args)) => turns::stop(settings, wanted, args, json).await,
         Some(Command::Follow(args)) => turns::follow(settings, wanted, args, json).await,
+        Some(Command::Approvals(args)) => approvals::list(settings, wanted, args, json).await,
+        Some(Command::Approve(args)) => approvals::approve(settings, wanted, args, json).await,
+        Some(Command::Deny(args)) => approvals::deny(settings, wanted, args, json).await,
+        Some(Command::Exec(args)) => workspace::exec(settings, wanted, args, json).await,
+        Some(Command::Commit(args)) => workspace::commit(settings, wanted, args, json).await,
+        Some(Command::Apply(args)) => workspace::apply(settings, wanted, args, json).await,
     }
 }
 

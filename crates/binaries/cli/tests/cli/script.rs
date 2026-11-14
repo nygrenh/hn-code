@@ -1,7 +1,8 @@
 //! The fake master's answers: fixed catalog rows and one scripted session.
 
 use client_state::re_exports::{
-    BlockId, DeviceId, ItemId, MasterId, MessageId, ProfileId, ProjectId, SessionId, TurnId,
+    ApprovalId, BlockId, DeviceId, ItemId, MasterId, MessageId, ProfileId, ProjectId, SessionId,
+    ToolCallId, TurnId,
 };
 use event_records::{
     Actor, BlockCompleted, BlockKind, BlockStarted, ChainLink, Content, EncodedRecord, EventBody,
@@ -10,22 +11,30 @@ use event_records::{
     re_exports::{EventId, Timestamp},
 };
 use protocol::{
-    Archived, Availability, ClientBody, Corr, EndReason, Enqueued, ErrorDetail, FeedCursor,
-    HasSecret, ItemKind, ItemState, ItemStateW, LaneKind, LaneW, Live, Page, Paired, PairingCode,
-    Pong, ProfileInfo, ProfileList, ProfileParamsW, ProfileUpdated, ProjectInfo, ProjectList,
-    ProjectUpdated, Replayed, ServerBody, SessionEvents, SessionFlags, SessionListSnapshotPage,
-    SessionPage, SessionStatus, SessionSummary, SessionUpdated, StopAccepted, StopTargetW, SubHead,
-    SubId, Subscribed, SubscriptionEnded, TitleSource, UnauthorizedReason, UnixMillis, WireActor,
-    WireBytes, WireError, WireEvent, WireEventHash, WorkItemSummary,
+    ApprovalList, ApprovalOutcome, ApprovalResponded, ApprovalState, ApprovalSummaryW, Archived,
+    Availability, ClientBody, Corr, EndReason, Enqueued, ErrorDetail, FeedCursor, HasSecret,
+    ItemKind, ItemState, ItemStateW, LaneKind, LaneW, Live, Page, Paired, PairingCode, Pong,
+    PreconditionCurrent, ProfileInfo, ProfileList, ProfileParamsW, ProfileUpdated, ProjectInfo,
+    ProjectList, ProjectUpdated, Replayed, ServerBody, SessionEvents, SessionFlags,
+    SessionListSnapshotPage, SessionPage, SessionStatus, SessionSummary, SessionUpdated,
+    StopAccepted, StopTargetW, SubHead, SubId, Subscribed, SubscriptionEnded, TitleSource,
+    ToolEffect, UnauthorizedReason, UnixMillis, WireActor, WireBytes, WireError, WireEvent,
+    WireEventHash, WorkItemSummary,
 };
 
-use crate::fake::{Reply, Shared, granted};
+use crate::fake::{Reply, Shared, WorkspaceRequest, granted};
 
 pub(crate) const PROJECT: ProjectId = ProjectId::from_bytes([3; 16]);
 pub(crate) const SESSION: SessionId = SessionId::from_bytes([1; 16]);
 pub(crate) const ITEM: ItemId = ItemId::from_bytes([21; 16]);
 pub(crate) const PROFILE: ProfileId = ProfileId::from_bytes([5; 16]);
 pub(crate) const STOP_ITEM: ItemId = ItemId::from_bytes([22; 16]);
+/// A pending approval this client may answer.
+pub(crate) const APPROVAL: ApprovalId = ApprovalId::from_bytes([40; 16]);
+/// An approval another device already denied.
+pub(crate) const LATE_APPROVAL: ApprovalId = ApprovalId::from_bytes([41; 16]);
+/// The device that won the race for `LATE_APPROVAL`.
+pub(crate) const WINNER: DeviceId = DeviceId::from_bytes([42; 32]);
 const TURN: TurnId = TurnId::from_bytes([20; 16]);
 const BLOCK: BlockId = BlockId::from_bytes([30; 16]);
 /// The scripted assistant reply.
@@ -122,6 +131,74 @@ pub(crate) fn respond(
             item: item(),
             queue_change_seq: 1,
             replayed: Replayed::No,
+        })),
+        ClientBody::EnqueueExecute(_)
+        | ClientBody::EnqueueCommit(_)
+        | ClientBody::EnqueueApply(_) => {
+            let (kind, request) = match body {
+                ClientBody::EnqueueExecute(execute) => (
+                    ItemKind::EXECUTE,
+                    WorkspaceRequest::Execute(execute.item.clone()),
+                ),
+                ClientBody::EnqueueCommit(commit) => (
+                    ItemKind::COMMIT,
+                    WorkspaceRequest::Commit(commit.item.clone()),
+                ),
+                ClientBody::EnqueueApply(apply) => {
+                    (ItemKind::APPLY, WorkspaceRequest::Apply(apply.item.clone()))
+                }
+                _ => return Vec::new(),
+            };
+            shared.workspace.lock().unwrap().push(request);
+            let mut item = item();
+            item.kind = kind;
+            item.lane.kind = LaneKind::WORKSPACE;
+            reply(ServerBody::Enqueued(Enqueued {
+                item,
+                queue_change_seq: 1,
+                replayed: Replayed::No,
+            }))
+        }
+        ClientBody::RespondApproval(respond) => {
+            shared.responses.lock().unwrap().push(respond.clone());
+            if respond.approval_id == LATE_APPROVAL {
+                let current = PreconditionCurrent::ApprovalResolved {
+                    outcome: ApprovalState::DENIED,
+                    by: Some(WireActor::Device(WINNER)),
+                }
+                .to_open()
+                .unwrap();
+                let detail = ErrorDetail::PreconditionFailed { current };
+                return reply(ServerBody::WireError(
+                    WireError::new(&detail, "approval already resolved", None).unwrap(),
+                ));
+            }
+            let outcome = match respond.decision {
+                protocol::Decision::Approve => ApprovalOutcome::APPROVED,
+                _ => ApprovalOutcome::DENIED,
+            };
+            reply(ServerBody::ApprovalResponded(ApprovalResponded {
+                approval_id: respond.approval_id,
+                outcome,
+                by: WireActor::Device(DeviceId::from_static_pub(&peer)),
+                resolved_seq: 7,
+                replayed: Replayed::No,
+            }))
+        }
+        ClientBody::ListApprovals(list) => reply(ServerBody::ApprovalList(ApprovalList {
+            approvals: vec![ApprovalSummaryW {
+                session_id: list.session_id.unwrap_or(SESSION),
+                approval_id: APPROVAL,
+                turn_id: TURN,
+                tool_call_id: ToolCallId::from_bytes([43; 16]),
+                tool: String::from("run_command"),
+                effects: vec![ToolEffect::RUN_PROCESS],
+                args_preview: String::from("{\"argv\":[\"cargo\",\"test\"]}"),
+                args: None,
+                requested_at_ms: UnixMillis(4_000),
+                state: ApprovalState::PENDING,
+                by: None,
+            }],
         })),
         ClientBody::Stop(_) => reply(ServerBody::StopAccepted(StopAccepted {
             stop_item_id: STOP_ITEM,

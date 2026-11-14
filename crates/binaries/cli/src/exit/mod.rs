@@ -2,7 +2,7 @@
 //!
 //! | code | meaning |
 //! |---|---|
-//! | 0 | success; for `send --wait`, the turn completed |
+//! | 0 | success; with `--wait`, the turn or workspace action succeeded |
 //! | 1 | internal failure (runtime, terminal, protocol) |
 //! | 2 | usage error: bad arguments or no master/session to act on |
 //! | 3 | local configuration or store failure (registry, key store) |
@@ -10,13 +10,14 @@
 //! | 5 | the master rejected the request |
 //! | 6 | pairing failed |
 //! | 7 | the deadline passed; a change may or may not have been applied |
-//! | 8 | `send --wait`: the turn failed |
-//! | 9 | `send --wait`: the turn was stopped |
-//! | 10 | `send --wait`: the turn was interrupted |
+//! | 8 | `--wait`: the turn or workspace action failed |
+//! | 9 | `--wait`: the turn or workspace action was stopped |
+//! | 10 | `--wait`: the turn or workspace action was interrupted |
+//! | 11 | `approve`/`deny`: the approval was already resolved (the message says how and by whom) |
 //! | 130 | interrupted by Ctrl-C |
 use crate::prelude::*;
 
-use client_state::view::TurnOutcome;
+use client_state::view::{TurnOutcome, WorkspaceOutcome};
 
 /// How the process ends.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -29,6 +30,7 @@ pub(crate) enum Exit {
     Rejected,
     Pairing,
     Timeout,
+    ApprovalResolved,
     TurnFailed,
     TurnStopped,
     TurnInterrupted,
@@ -38,7 +40,7 @@ pub(crate) enum Exit {
 impl Exit {
     /// Every exit, for the distinctness test.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Success,
         Self::Internal,
         Self::Usage,
@@ -47,6 +49,7 @@ impl Exit {
         Self::Rejected,
         Self::Pairing,
         Self::Timeout,
+        Self::ApprovalResolved,
         Self::TurnFailed,
         Self::TurnStopped,
         Self::TurnInterrupted,
@@ -67,6 +70,7 @@ impl Exit {
             Self::TurnFailed => 8,
             Self::TurnStopped => 9,
             Self::TurnInterrupted => 10,
+            Self::ApprovalResolved => 11,
             Self::Interrupted => 130,
         }
     }
@@ -79,6 +83,7 @@ impl Exit {
             ErrorKind::Unreachable => Self::Unreachable,
             ErrorKind::Pairing => Self::Pairing,
             ErrorKind::Rejected => Self::Rejected,
+            ErrorKind::ApprovalResolved => Self::ApprovalResolved,
             ErrorKind::Timeout => Self::Timeout,
             ErrorKind::Interrupted => Self::Interrupted,
             ErrorKind::Terminal | ErrorKind::Runtime => Self::Internal,
@@ -91,6 +96,16 @@ impl Exit {
             TurnOutcome::Completed => Self::Success,
             TurnOutcome::Stopped => Self::TurnStopped,
             TurnOutcome::Interrupted => Self::TurnInterrupted,
+            _ => Self::TurnFailed,
+        }
+    }
+
+    /// The exit of a workspace action `--wait` watched to its end.
+    pub(crate) const fn of_action(outcome: WorkspaceOutcome) -> Self {
+        match outcome {
+            WorkspaceOutcome::Succeeded => Self::Success,
+            WorkspaceOutcome::Stopped => Self::TurnStopped,
+            WorkspaceOutcome::Interrupted => Self::TurnInterrupted,
             _ => Self::TurnFailed,
         }
     }

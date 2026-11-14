@@ -3,11 +3,12 @@ use crate::prelude::*;
 
 use client_state::view::SessionView;
 
+use crate::approval::{ApprovalPrompt, ApprovalRequest, PromptAction, PromptKey};
 use crate::backend::TerminalBackend;
 use crate::committer::Committer;
 use crate::composer::Composer;
 use crate::guard::RESTORE_SEQUENCE;
-use crate::live::LiveRegion;
+use crate::live::{Focus, LiveRegion};
 use crate::screen::Screen;
 use crate::text::wrap_rows;
 
@@ -21,16 +22,39 @@ pub enum ResizePolicy {
     Reflow,
 }
 
+/// Whether [`InlineTerminal::bell`] rings the terminal bell.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum BellPolicy {
+    /// Write BEL.
+    #[default]
+    Ring,
+    /// Stay silent.
+    Off,
+}
+
 /// Inline UI options.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct InlineOptions {
     resize: ResizePolicy,
+    bell: BellPolicy,
 }
 
 impl InlineOptions {
-    /// Defaults: repaint on resize.
+    /// Defaults: repaint on resize, ring the bell.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets the bell policy.
+    #[must_use]
+    pub const fn with_bell(mut self, bell: BellPolicy) -> Self {
+        self.bell = bell;
+        self
+    }
+
+    /// The bell policy.
+    pub const fn bell(&self) -> BellPolicy {
+        self.bell
     }
 
     /// Sets the resize policy.
@@ -60,6 +84,7 @@ pub struct InlineTerminal<B: TerminalBackend> {
     committer: Committer,
     live: LiveRegion,
     composer: Composer,
+    prompt: Option<ApprovalPrompt>,
     notices: Vec<Row>,
     finished: bool,
 }
@@ -79,6 +104,7 @@ impl<B: TerminalBackend> InlineTerminal<B> {
             committer: Committer::new(),
             live: LiveRegion::new(),
             composer: Composer::new(),
+            prompt: None,
             notices: Vec::new(),
             finished: false,
         })
@@ -92,6 +118,45 @@ impl<B: TerminalBackend> InlineTerminal<B> {
     /// The input composer, for applying keys.
     pub const fn composer_mut(&mut self) -> &mut Composer {
         &mut self.composer
+    }
+
+    /// Shows `request` in place of the composer, or the composer again for
+    /// `None`. The same approval keeps its prompt state.
+    pub fn set_approval(&mut self, request: Option<ApprovalRequest>) {
+        match (request, &mut self.prompt) {
+            (Some(request), Some(prompt)) if prompt.request().approval() == request.approval() => {
+                if prompt.request() != &request && !prompt.sent() && !prompt.editing_reason() {
+                    *prompt = ApprovalPrompt::new(request);
+                }
+            }
+            (request, slot) => *slot = request.map(ApprovalPrompt::new),
+        }
+    }
+
+    /// The approval prompt, while one is shown.
+    pub const fn prompt(&self) -> Option<&ApprovalPrompt> {
+        self.prompt.as_ref()
+    }
+
+    /// Applies `key` to the approval prompt; [`PromptAction::Unhandled`] when
+    /// none is shown or the prompt does not use the key.
+    pub fn prompt_key(&mut self, key: PromptKey) -> PromptAction {
+        self.prompt
+            .as_mut()
+            .map_or(PromptAction::Unhandled, |prompt| prompt.apply(key))
+    }
+
+    /// Rings the terminal bell unless [`BellPolicy::Off`]. BEL moves nothing,
+    /// so the live region stays intact.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Io`] when the write fails.
+    pub fn bell(&mut self) -> Result<(), Error> {
+        match self.options.bell {
+            BellPolicy::Ring => self.backend.write_frame(b"\x07"),
+            BellPolicy::Off => Ok(()),
+        }
     }
 
     /// The live region, for the status line.
@@ -139,13 +204,17 @@ impl<B: TerminalBackend> InlineTerminal<B> {
     /// printed and are never repeated; the next draw repaints the live region.
     pub fn draw(&mut self, view: Option<&SessionView>) -> Result<(), Error> {
         let size = self.size();
-        let budget = self.live.tail_budget(size, &self.composer);
+        let focus = match &self.prompt {
+            Some(prompt) => Focus::Prompt(prompt),
+            None => Focus::Composer(&self.composer),
+        };
+        let budget = self.live.focus_budget(size, focus);
         let advance = self
             .committer
             .advance(view, WrapWidth::Columns(size.cols()), budget);
         let (clear, mut history, tail) = advance.into_parts();
         history.splice(0..0, std::mem::take(&mut self.notices));
-        let frame = self.live.layout(size, &tail, &self.composer);
+        let frame = self.live.layout_focus(size, &tail, focus);
         let Some(bytes) = self.screen.paint(clear, &history, &frame) else {
             return Ok(());
         };
@@ -202,6 +271,7 @@ impl<B: TerminalBackend> std::fmt::Debug for InlineTerminal<B> {
             .field("size", &self.size())
             .field("committer", &self.committer)
             .field("composer", &self.composer)
+            .field("prompt", &self.prompt.as_ref().map(ApprovalPrompt::request))
             .finish_non_exhaustive()
     }
 }

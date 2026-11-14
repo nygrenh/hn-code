@@ -10,6 +10,10 @@ use client_state::re_exports::{InviteId, ProfileId, ProjectId, SessionId};
 
 use super::{ModeArg, ReasoningArg};
 
+pub(crate) use work::{ApplyArgs, ApprovalsArgs, ApproveArgs, CommitArgs, DenyArgs, ExecArgs};
+
+mod work;
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     /// Registered masters.
@@ -30,6 +34,18 @@ pub(crate) enum Command {
     Stop(StopArgs),
     /// Print a session's transcript as it commits.
     Follow(FollowArgs),
+    /// List approvals waiting for an answer.
+    Approvals(ApprovalsArgs),
+    /// Approve a tool call; the first answer wins.
+    Approve(ApproveArgs),
+    /// Deny a tool call; the first answer wins.
+    Deny(DenyArgs),
+    /// Run a command in a session's worktree (not mode-gated).
+    Exec(ExecArgs),
+    /// Commit a session's worktree.
+    Commit(CommitArgs),
+    /// Merge a session's branch into the repository.
+    Apply(ApplyArgs),
 }
 
 #[derive(Debug, Subcommand)]

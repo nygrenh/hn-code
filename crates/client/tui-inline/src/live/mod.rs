@@ -1,7 +1,36 @@
 //! Layout of the redrawn bottom region: streaming tail, status, composer.
 use crate::prelude::*;
 
+use crate::approval::ApprovalPrompt;
 use crate::composer::Composer;
+
+/// What owns the input rows: the composer, or an approval prompt in its place.
+#[derive(Clone, Copy, Debug)]
+pub enum Focus<'a> {
+    /// The message composer.
+    Composer(&'a Composer),
+    /// An approval prompt, which takes the composer's focus.
+    Prompt(&'a ApprovalPrompt),
+}
+
+impl Focus<'_> {
+    fn wanted_rows(self, width: u16) -> usize {
+        match self {
+            Self::Composer(composer) => composer.wanted_rows(width),
+            Self::Prompt(prompt) => prompt.wanted_rows(width),
+        }
+    }
+
+    fn layout(self, width: u16, rows: usize) -> (Vec<Row>, Option<(usize, usize)>) {
+        match self {
+            Self::Composer(composer) => {
+                let (rows, cursor) = composer.layout(width, rows);
+                (rows, Some(cursor))
+            }
+            Self::Prompt(prompt) => prompt.layout(width, rows),
+        }
+    }
+}
 
 /// One laid-out live region.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -23,10 +52,10 @@ impl LiveFrame {
 }
 
 /// Lays out the live region: the transcript's non-final tail (clipped to its
-/// newest rows), an optional status line, and the composer.
+/// newest rows), an optional status line, and the composer or approval prompt.
 ///
 /// The region is at most `rows - 1` tall (one row on a one-row terminal), so it
-/// never scrolls its own rows into scrollback. The composer keeps at least one
+/// never scrolls its own rows into scrollback. The input keeps at least one
 /// row, the status line comes next, and the tail gets what is left.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LiveRegion {
@@ -51,16 +80,26 @@ impl LiveRegion {
 
     /// Rows left for the transcript tail at `size`.
     pub fn tail_budget(&self, size: TermSize, composer: &Composer) -> usize {
-        let (composer_rows, status_rows) = self.fixed_rows(size, composer);
+        self.focus_budget(size, Focus::Composer(composer))
+    }
+
+    /// Rows left for the transcript tail at `size` with `focus` below it.
+    pub fn focus_budget(&self, size: TermSize, focus: Focus<'_>) -> usize {
+        let (input_rows, status_rows) = self.fixed_rows(size, focus);
         size.max_live_rows()
-            .saturating_sub(composer_rows)
+            .saturating_sub(input_rows)
             .saturating_sub(status_rows)
     }
 
     /// Lays out `tail`, the status line and `composer` at `size`.
     pub fn layout(&self, size: TermSize, tail: &[Row], composer: &Composer) -> LiveFrame {
-        let (composer_rows, status_rows) = self.fixed_rows(size, composer);
-        let budget = self.tail_budget(size, composer);
+        self.layout_focus(size, tail, Focus::Composer(composer))
+    }
+
+    /// Lays out `tail`, the status line and `focus` at `size`.
+    pub fn layout_focus(&self, size: TermSize, tail: &[Row], focus: Focus<'_>) -> LiveFrame {
+        let (input_rows, status_rows) = self.fixed_rows(size, focus);
+        let budget = self.focus_budget(size, focus);
         let mut rows = Vec::new();
         if tail.len() > budget && budget > 0 {
             rows.push(Row::from_sanitized("…".to_owned(), RowStyle::Dim));
@@ -77,19 +116,19 @@ impl LiveRegion {
                 WrapWidth::Columns(size.cols()),
             ));
         }
-        let (input, (row, column)) = composer.layout(size.cols(), composer_rows);
+        let (input, cursor) = focus.layout(size.cols(), input_rows);
         let top = rows.len();
         rows.extend(input);
         LiveFrame {
             rows,
-            cursor: Some((top + row, column)),
+            cursor: cursor.map(|(row, column)| (top + row, column)),
         }
     }
 
-    fn fixed_rows(&self, size: TermSize, composer: &Composer) -> (usize, usize) {
+    fn fixed_rows(&self, size: TermSize, focus: Focus<'_>) -> (usize, usize) {
         let max = size.max_live_rows();
-        let composer_rows = composer.wanted_rows(size.cols()).clamp(1, max);
-        let status_rows = usize::from(self.status.is_some() && composer_rows < max);
-        (composer_rows, status_rows)
+        let input_rows = focus.wanted_rows(size.cols()).clamp(1, max);
+        let status_rows = usize::from(self.status.is_some() && input_rows < max);
+        (input_rows, status_rows)
     }
 }
