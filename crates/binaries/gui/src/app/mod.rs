@@ -1,20 +1,24 @@
 //! The iced application: state, startup and subscriptions.
 use crate::prelude::*;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
-use client_state::re_exports::{BlockId, ProjectId, SessionId};
-use client_state::view::Q;
+use client_state::re_exports::{ApprovalId, ProjectId, SessionId};
+use client_state::view::{IntentId, Q};
 use iced::widget::text_editor;
-use iced::{Size, Subscription, Theme, keyboard, window};
+use iced::{Size, Subscription, Task, Theme, keyboard, window};
 
 use crate::anim::ease_in_out;
 use crate::args::{Content, Options};
+use crate::conversation::keys::RowKey;
 use crate::dock::{Node, Pane, Panes, SplitId};
 use crate::layouts::Layout;
+use crate::live::{self, IntentSink};
 use crate::model::Model;
+use crate::notify::Toasts;
 use crate::palette::{Cmd, PaletteMsg, PaletteState};
 use crate::persist::{self, UiState};
 use crate::session_ui::SessionUi;
@@ -23,8 +27,13 @@ use crate::theme::Pal;
 use crate::ui::Look;
 use crate::{config, demo};
 
+pub(crate) use intents::{Link, Pending};
+#[cfg(test)]
+pub(crate) use intents::{MAX_OPEN, MAX_PENDING};
 pub(crate) use message::Message;
 
+mod composer;
+mod intents;
 mod keys;
 mod message;
 mod panes;
@@ -39,7 +48,20 @@ const MAX_RECENT_CMDS: usize = 8;
 
 /// The whole GUI state.
 pub(crate) struct App {
-    pub(crate) model: Model,
+    /// The latest merged snapshot, swapped whole.
+    pub(crate) model: Arc<Model>,
+    /// Whether a runtime backs the window.
+    pub(crate) link: Link,
+    /// Where intents go; `None` without a running runtime.
+    pub(crate) sink: Option<Arc<dyn IntentSink>>,
+    /// Followed sessions, least recently shown first.
+    pub(crate) opened: VecDeque<Q<SessionId>>,
+    /// Tracked intents by id.
+    pub(crate) pending: BTreeMap<IntentId, Pending>,
+    /// Approvals answered here and not yet resolved.
+    pub(crate) responding: HashSet<(Q<SessionId>, ApprovalId)>,
+    /// Notification toasts.
+    pub(crate) toasts: Toasts,
     pub(crate) active: Option<Q<SessionId>>,
     pub(crate) session_ui: HashMap<Q<SessionId>, SessionUi>,
     pub(crate) input: text_editor::Content,
@@ -48,7 +70,8 @@ pub(crate) struct App {
     pub(crate) restore: bool,
     pub(crate) collapsed: HashSet<Q<ProjectId>>,
     pub(crate) search: String,
-    pub(crate) toggled: HashSet<(Q<SessionId>, BlockId)>,
+    /// Expanded transcript rows, by stable key.
+    pub(crate) toggled: HashSet<RowKey>,
     pub(crate) sidebar: bool,
     pub(crate) layout: Node,
     pub(crate) shown: Panes<bool>,
@@ -79,6 +102,7 @@ impl std::fmt::Debug for App {
         formatter
             .debug_struct("App")
             .field("active", &self.active)
+            .field("link", &self.link)
             .field("active_pane", &self.active_pane)
             .field("shown", &self.shown)
             .finish_non_exhaustive()
@@ -86,7 +110,7 @@ impl std::fmt::Debug for App {
 }
 
 impl App {
-    /// A shell over `model` restored from `state`.
+    /// A shell over `model` restored from `state`, without a runtime.
     pub(crate) fn new(
         model: Model,
         state: UiState,
@@ -98,7 +122,13 @@ impl App {
         let next_split = state.layout.max_id().next();
         let active = model.newest();
         Self {
-            model,
+            model: Arc::new(model),
+            link: Link::Demo,
+            sink: None,
+            opened: VecDeque::new(),
+            pending: BTreeMap::new(),
+            responding: HashSet::new(),
+            toasts: Toasts::default(),
             active,
             session_ui: HashMap::new(),
             input: text_editor::Content::new(),
@@ -232,6 +262,9 @@ impl App {
         {
             subs.push(window::frames().map(|i| Message::Palette(PaletteMsg::Frame(i))));
         }
+        if let Link::Live(live) = &self.link {
+            subs.push(Subscription::run_with(live.clone(), live::feed));
+        }
         Subscription::batch(subs)
     }
 }
@@ -239,13 +272,15 @@ impl App {
 /// Opens the main window and blocks until it closes.
 ///
 /// Loads UI state from the client config directory first (lenient: problems become a notice).
+/// Without `--demo` the client runtime starts in the background over the same
+/// directory's master registry and key store; a failure is shown, not fatal.
 ///
 /// # Errors
 /// [`ErrorKind::Window`] when the executor, window or graphics context cannot be created;
 /// [`ErrorKind::LocalState`] when `--demo` content cannot be built.
 pub(crate) fn run(options: Options) -> Result<(), Error> {
-    let state_path =
-        config::config_dir(options.config_dir.as_deref()).map(|dir| config::state_path(&dir));
+    let dir = config::config_dir(options.config_dir.as_deref());
+    let state_path = dir.as_deref().map(config::state_path);
     let loaded = state_path.as_deref().map(persist::load).unwrap_or_default();
     for warning in &loaded.warnings {
         tracing::warn!(%warning, "ui state");
@@ -257,6 +292,7 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
     let system_dark = settings::system_dark();
     let notice = loaded.warnings.first().cloned();
     let state = loaded.state;
+    let content = options.content;
     let boot = move || {
         let mut app = App::new(
             model.clone(),
@@ -265,7 +301,25 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
             state_path.clone(),
         );
         app.notice.clone_from(&notice);
-        app
+        let start = match (content, dir.clone()) {
+            (Content::Demo, _) => Task::none(),
+            (Content::Live, Some(dir)) => {
+                app.link = Link::Starting;
+                Task::perform(live::start(dir), |started| {
+                    Message::Started(started.map_err(|error| {
+                        tracing::error!(%error, "client runtime did not start");
+                        error.to_string()
+                    }))
+                })
+            }
+            (Content::Live, None) => {
+                let reason = "no config directory: set TAU_CONFIG_DIR or --config-dir";
+                app.link = Link::Down(reason.into());
+                app.notice = Some(reason.into());
+                Task::none()
+            }
+        };
+        (app, start)
     };
     iced::application(boot, App::update, App::view)
         .title(TITLE)

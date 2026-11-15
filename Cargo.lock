@@ -4748,8 +4748,11 @@ dependencies = [
  "tau-client-runtime",
  "tau-client-state",
  "tau-error-base",
+ "tau-key-store",
  "tau-process-base",
+ "tau-serde-base",
  "tempfile",
+ "tokio",
  "tracing",
 ]
 

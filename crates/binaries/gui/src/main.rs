@@ -1,8 +1,9 @@
 //! `tau-gui`: the Tau desktop client.
 //!
 //! The shell renders `tau-client-state` view types: a session sidebar, a tiling
-//! dock with the conversation pane, a command palette and settings. It is not
-//! connected to a master yet; `--demo` shows built-in sample content.
+//! dock with the conversation pane, a command palette and settings. It runs the
+//! client runtime for every master paired with `tau masters add`, sharing the
+//! CLI's config directory; `--demo` shows built-in sample content instead.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
@@ -13,7 +14,9 @@ error_base::define_error!(
     gui_err {
         Usage,
         Window,
-        LocalState
+        LocalState,
+        LocalStore,
+        Runtime
     }
 );
 
@@ -27,7 +30,9 @@ mod diff;
 mod dock;
 mod icons;
 mod layouts;
+mod live;
 mod model;
+mod notify;
 mod palette;
 mod persist;
 mod prelude;

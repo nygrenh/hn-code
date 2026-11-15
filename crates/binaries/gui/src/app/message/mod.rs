@@ -2,19 +2,24 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use std::sync::Arc;
 use std::time::Instant;
 
-use client_state::re_exports::{BlockId, ProjectId, SessionId};
-use client_state::view::Q;
+use client_state::re_exports::{ApprovalId, ProjectId, SessionId};
+use client_state::view::{ClientEvent, Q};
 use iced::widget::text_editor;
 use iced::{keyboard, window};
 
+use crate::conversation::keys::RowKey;
 use crate::dock::{Dir, Pane, SplitId, Target};
 use crate::layouts::Which;
+use crate::live::Live;
+use crate::model::Model;
+use crate::notify::ToastId;
 use crate::palette::PaletteMsg;
 use crate::settings::SettingsMsg;
 
-/// A UI event. Live client events join in P7.
+/// A UI event or a message from the client runtime.
 #[derive(Clone, Debug)]
 pub(crate) enum Message {
     Noop,
@@ -43,5 +48,24 @@ pub(crate) enum Message {
     Edit(text_editor::Action),
     ChatScrolled(f32, f32),
     JumpLatest,
-    ToggleBlock(Q<SessionId>, BlockId),
+    ToggleRow(RowKey),
+    /// The runtime started, or why it did not.
+    Started(Result<Live, String>),
+    /// A newer merged snapshot; replaces the model.
+    Snapshot(Arc<Model>),
+    /// An event of the client core.
+    Client(ClientEvent),
+    /// A runtime problem worth showing.
+    RuntimeNotice(String),
+    /// The runtime stopped; nothing more arrives.
+    RuntimeStopped,
+    /// Sends the composer text to the active session.
+    Send,
+    /// Stops the active session's running turn.
+    Stop,
+    Approve(Q<SessionId>, ApprovalId),
+    Deny(Q<SessionId>, ApprovalId),
+    DismissToast(ToastId),
+    /// Opens a toast's session and dismisses it.
+    OpenToast(ToastId),
 }

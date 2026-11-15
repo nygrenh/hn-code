@@ -8,14 +8,16 @@ use client_state::re_exports::{
     BlockId, ItemId, MasterId, MessageId, ProjectId, SessionId, Timestamp, ToolCallId, TurnId,
 };
 use client_state::view::{
-    Actor, BlockKind, BlockState, BlockView, ContentView, MessageOrigin, Mode, OpenBlock,
-    PolicyDecision, ProjectView, ProjectionState, Q, SessionListView, SessionRow, SessionStatus,
-    SessionView, StreamState, SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect,
-    ToolResultView, ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState,
-    TurnView, UsageView, UserMessageView, WorkspaceView,
+    Actor, BlockKind, BlockState, BlockView, ContentView, MasterPhase, MessageOrigin, Mode,
+    OpenBlock, PolicyDecision, ProjectView, ProjectionState, Q, SessionListView, SessionRow,
+    SessionStatus, SessionView, StreamState, SyncState, TitleSource, ToolCallState, ToolCallView,
+    ToolEffect, ToolResultView, ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome,
+    TurnState, TurnView, UsageView, UserMessageView, WorkspaceView,
 };
 
-use crate::model::Model;
+use crate::model::{MasterRow, Model};
+
+mod tools;
 
 /// Base of the sample clock: 2026-11-01T12:00:00Z.
 const T0: i64 = 1_793_534_400_000;
@@ -94,6 +96,12 @@ pub(crate) fn model() -> Result<Model, Error> {
             loaded: true,
         },
         transcripts,
+        masters: vec![MasterRow {
+            id: master,
+            label: "demo".into(),
+            phase: MasterPhase::Ready,
+        }],
+        awaiting: Vec::new(),
     })
 }
 
@@ -226,15 +234,10 @@ fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         last_delta_seq: 3,
         stream: StreamState::Live,
     });
-    let second = turn(
-        2,
-        Some(1),
-        running,
-        vec![
-            user(2, "Port it to Tau with tests.", -1)?,
-            block(3, BlockKind::Text, 0, live),
-        ],
-    )?;
+    let mut entries = vec![user(2, "Port it to Tau with tests.", -1)?];
+    entries.extend(tools::live_tools()?);
+    entries.push(block(3, BlockKind::Text, 2, live));
+    let second = turn(2, Some(1), running, entries)?;
     let path = vec![first.id, second.id];
     Ok(SessionView {
         session,

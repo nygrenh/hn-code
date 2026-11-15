@@ -7,6 +7,7 @@
 use crate::prelude::*;
 
 mod dock;
+mod live;
 mod prefs;
 mod shell;
 

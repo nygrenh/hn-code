@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 client-runtime = { workspace = true }
 client-state = { workspace = true }
+key-store = { workspace = true }
 error-base = { workspace = true }
 process-base = { workspace = true }
 # wgpu with tiny-skia fallback, X11 and Wayland windowing, tokio executor shared with client-runtime.
@@ -29,6 +30,9 @@ iced = { workspace = true, features = [
 # Local UI state file only (layout, settings); never wire or domain data.
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde-base = { workspace = true }
+# select! over runtime events and snapshots; blocking file I/O off the executor.
+tokio = { workspace = true, features = ["macros", "rt"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
