@@ -13,12 +13,12 @@ use observe_base::tracing::{info, warn};
 use runtime_base::{CancellationToken, TaskOwner};
 use session_runtime::SessionHandle;
 use tokio::{
-    sync::mpsc,
+    sync::{mpsc, oneshot},
     time::{Instant, MissedTickBehavior, interval, sleep_until},
 };
 
 use super::{
-    Activated, ActivityLease, ActorContext, Command, Reply,
+    Activated, ActivityLease, ActorContext, CloseMode, Command, Reply,
     task::{Event, actor_task},
 };
 
@@ -44,7 +44,11 @@ enum Slot {
     Closing {
         generation: u64,
         waiters: Waiters,
+        closed: Vec<oneshot::Sender<()>>,
+        mode: CloseMode,
     },
+    /// Being deleted: activation is refused.
+    Retired,
     Backoff {
         until: Instant,
     },
@@ -171,6 +175,10 @@ impl Registry {
                 for waiter in waiters.drain(..) {
                     let _gone = waiter.send(Err(Error::shutting_down()));
                 }
+            }
+            // Dropped close waiters read the shutdown as `ShuttingDown`.
+            if let Slot::Closing { closed, .. } = slot {
+                closed.clear();
             }
         }
         let deadline =

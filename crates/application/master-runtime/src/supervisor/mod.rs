@@ -41,11 +41,23 @@ pub(crate) struct Activated {
 
 type Reply<T> = oneshot::Sender<Result<T, Error>>;
 
+/// Whether a closed actor may be opened again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CloseMode {
+    /// Archive eviction: a later activation opens it again.
+    Evict,
+    /// Delete: activation is refused until [`Supervisor::forget`].
+    Retire,
+}
+
 #[derive(Debug)]
 enum Command {
     Activate(SessionId, Reply<Activated>),
     Reopen(SessionId, Reply<Activated>),
     OpenActors(oneshot::Sender<usize>),
+    Close(SessionId, CloseMode, oneshot::Sender<()>),
+    Forget(SessionId),
+    Peek(SessionId, oneshot::Sender<Option<SessionHandle>>),
 }
 
 /// Talks to the supervisor task. Cheap to clone.
@@ -68,6 +80,26 @@ impl Supervisor {
     /// Clears a session's failure history and unavailability, then activates it.
     pub(crate) async fn reopen(&self, session_id: SessionId) -> Result<Activated, Error> {
         self.ask(|reply| Command::Reopen(session_id, reply)).await
+    }
+
+    /// Closes the session's actor and waits until its task exited; the actor drains as
+    /// on shutdown. Unbounded here: callers bound it with their own deadline.
+    pub(crate) async fn close(&self, session_id: SessionId, mode: CloseMode) -> Result<(), Error> {
+        let (reply, answer) = oneshot::channel();
+        self.send(Command::Close(session_id, mode, reply))?;
+        answer.await.map_err(|_gone| Error::shutting_down())
+    }
+
+    /// Drops a retired session's slot after its delete finished.
+    pub(crate) fn forget(&self, session_id: SessionId) -> Result<(), Error> {
+        self.send(Command::Forget(session_id))
+    }
+
+    /// The handle of a running actor, without opening one.
+    pub(crate) async fn peek(&self, session_id: SessionId) -> Result<Option<SessionHandle>, Error> {
+        let (reply, answer) = oneshot::channel();
+        self.send(Command::Peek(session_id, reply))?;
+        answer.await.map_err(|_gone| Error::shutting_down())
     }
 
     /// Returns how many actors are open or opening.

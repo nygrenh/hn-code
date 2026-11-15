@@ -3,14 +3,16 @@ use catalog::{
     Actor, AdoptSession, Archival, ArchiveSession, ArchivedFilter, AttentionChange,
     AvailabilityReason, BootEpoch, CatalogEntity, CreateSessionBegin, CreateSessionFinish,
     DeleteRequest, DeleteSessionBegin, DeleteSessionFinish, ErrorKind, IdempotencyClaim,
-    IdempotencyState, IndexUpdate, IndexUpdateDrop, IndexUpdateOutcome, MasterStore, Precondition,
-    SessionActivity, SessionAvailability, SessionFilter, SessionIndexEntry, SessionLifecycle,
-    SessionStatus, SessionSummary, SessionTitle, TitleSearch, TitleSearchQuery, TombstoneTarget,
-    UnarchiveSession,
+    IdempotencyState, IndexUpdate, IndexUpdateDrop, IndexUpdateOutcome, MasterStore,
+    PendingResolution, Precondition, SessionActivity, SessionAvailability, SessionFilter,
+    SessionIndexEntry, SessionLifecycle, SessionStatus, SessionSummary, SessionTitle, TitleSearch,
+    TitleSearchQuery, TombstoneTarget, UnarchiveSession,
 };
 use id_base::{ApprovalId, ProjectId};
 
-use crate::support::{Fixture, at, completion, kind_of, limit, project_id, session_id, summary};
+use crate::support::{
+    Fixture, at, completion, kind_of, limit, outcome, project_id, session_id, summary,
+};
 
 const ALL: SessionFilter = SessionFilter {
     project: None,
@@ -34,12 +36,12 @@ fn delete_begin(n: u8, claim: IdempotencyClaim) -> DeleteSessionBegin {
     }
 }
 
-fn delete_finish(n: u8, claim: &IdempotencyClaim) -> DeleteSessionFinish {
+fn delete_finish(n: u8) -> DeleteSessionFinish {
     DeleteSessionFinish {
         session_id: session_id(n),
         removed_by: Actor::Master,
         removed_at: at(40),
-        completion: completion(claim),
+        outcome: outcome(b"finished"),
     }
 }
 
@@ -533,7 +535,7 @@ async fn delete_begin_then_finish_leaves_a_tombstone_and_a_done_record() {
 
     let tombstone = fixture
         .store
-        .delete_session_finish(delete_finish(5, &claim))
+        .delete_session_finish(delete_finish(5))
         .await
         .expect("finish");
     assert_eq!(tombstone.target, TombstoneTarget::Session(session_id(5)));
@@ -553,18 +555,13 @@ async fn delete_begin_then_finish_leaves_a_tombstone_and_a_done_record() {
 }
 
 #[tokio::test]
-async fn delete_finish_needs_a_deleting_row_and_a_pending_record() {
+async fn delete_finish_needs_a_deleting_row_but_no_pending_record() {
     let fixture = Fixture::new().await;
     let project = project(&fixture).await;
     fixture.session(project, 5).await;
     let claim = fixture.claim();
     assert_eq!(
-        kind_of(
-            fixture
-                .store
-                .delete_session_finish(delete_finish(5, &claim))
-                .await
-        ),
+        kind_of(fixture.store.delete_session_finish(delete_finish(5)).await),
         not_found(CatalogEntity::Session),
         "the row is still active"
     );
@@ -573,20 +570,20 @@ async fn delete_finish_needs_a_deleting_row_and_a_pending_record() {
         .delete_session_begin(delete_begin(5, claim.clone()))
         .await
         .expect("begin");
-    let unrelated = fixture.claim();
+    fixture
+        .store
+        .resolve_pending_idempotency(claim.reference, PendingResolution::Discard)
+        .await
+        .expect("discard");
+    fixture
+        .store
+        .delete_session_finish(delete_finish(5))
+        .await
+        .expect("a resumed delete finishes without its record");
     assert_eq!(
-        kind_of(
-            fixture
-                .store
-                .delete_session_finish(delete_finish(5, &unrelated))
-                .await
-        ),
-        not_found(CatalogEntity::Idempotency)
+        kind_of(fixture.store.get_session(session_id(5)).await),
+        not_found(CatalogEntity::Session)
     );
-    assert!(matches!(
-        stored(&fixture, 5).await.parts().lifecycle,
-        SessionLifecycle::Deleting(_)
-    ));
 }
 
 #[tokio::test]
@@ -613,7 +610,7 @@ async fn a_repeated_delete_keeps_the_first_request_and_shares_the_outcome() {
     );
     fixture
         .store
-        .delete_session_finish(delete_finish(5, &first_claim))
+        .delete_session_finish(delete_finish(5))
         .await
         .expect("finish");
     for claim in [first_claim, second_claim] {

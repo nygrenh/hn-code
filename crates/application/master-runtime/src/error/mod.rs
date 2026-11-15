@@ -72,6 +72,18 @@ impl Error {
         master_runtime_err!(ShuttingDown, "master runtime is shutting down")
     }
 
+    /// The session does not exist for clients: unknown, being created or being deleted.
+    pub(crate) fn session_gone() -> Self {
+        master_runtime_err!(
+            Catalog {
+                kind: catalog::ErrorKind::NotFound {
+                    entity: catalog::CatalogEntity::Session
+                }
+            },
+            "session does not exist"
+        )
+    }
+
     /// The session cannot be used now.
     pub(crate) fn unavailable(message: &'static str) -> Self {
         master_runtime_err!(SessionUnavailable, message)

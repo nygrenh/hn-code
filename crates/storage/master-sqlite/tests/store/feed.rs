@@ -8,7 +8,7 @@ use catalog::{
 use id_base::TurnId;
 use time_base::Timestamp;
 
-use crate::support::{Fixture, at, completion, kind_of, limit, project_id, session_id, summary};
+use crate::support::{Fixture, at, kind_of, limit, outcome, project_id, session_id, summary};
 
 fn changes<T>(read: FeedRead<T>) -> FeedPage<T> {
     match read {
@@ -39,7 +39,7 @@ async fn delete(fixture: &Fixture, n: u8) {
             session_id: session_id(n),
             removed_by: Actor::Master,
             removed_at: at(40),
-            completion: completion(&claim),
+            outcome: outcome(b"finished"),
         })
         .await
         .expect("finish");

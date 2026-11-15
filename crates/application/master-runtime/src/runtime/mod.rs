@@ -12,7 +12,9 @@ use session_runtime::{StatusView, Subscription, SubscriptionItem};
 use crate::{
     DataDir, MasterPorts, RuntimeCapacities, RuntimeConfig,
     catalog_actor::CatalogActor,
+    delete::Deletions,
     feeds::Feeds,
+    janitor,
     models::Resolver,
     resources::Resources,
     shared::Shared,
@@ -24,14 +26,16 @@ pub use approvals::{ApprovalListing, ListedApproval, SessionReadout};
 
 mod api;
 mod approvals;
+mod lifecycle;
 mod sessions;
 
 /// The master runtime: every service of one master process, built from ports only.
 ///
 /// # Task tree
 ///
-/// The runtime owns two task owners: the catalog actor, and the supervisor whose own
-/// owner holds every session actor. Nothing is detached. [`Self::shutdown`] stops the
+/// The runtime owns three task owners: the janitor (trash purge, tombstone pruning),
+/// the catalog actor, and the supervisor whose own owner holds every session actor.
+/// Nothing is detached. [`Self::shutdown`] stops the janitor, then the
 /// supervisor (draining actors within `actor_shutdown_deadline`), then the catalog
 /// actor after it has applied the actors' final summaries. Dropping the runtime
 /// without `shutdown` aborts the tasks; the next start recovers through the leases.
@@ -57,10 +61,14 @@ pub struct MasterRuntime {
     supervisor: Supervisor,
     resources: Arc<Resources>,
     models: Arc<Resolver>,
+    deletions: Arc<Deletions>,
     supervisor_owner: TaskOwner,
     catalog_owner: TaskOwner,
+    janitor_owner: TaskOwner,
     #[cfg(test)]
     create_fault: Option<crate::create::CreateFault>,
+    #[cfg(test)]
+    delete_fault: Option<crate::delete::DeleteFault>,
 }
 
 impl fmt::Debug for MasterRuntime {
@@ -79,9 +87,9 @@ impl MasterRuntime {
     ///
     /// Steps: load the identity from the key store and check it against `master.db`
     /// (writing the singleton at first start), take the next boot epoch, reconcile the
-    /// catalog against `sessions/*`, delete orphan provider secrets, start the catalog
-    /// actor and the supervisor, then activate sessions that were open at a crash or are
-    /// not idle.
+    /// catalog against `sessions/*` (finishing interrupted creates and deletes),
+    /// delete orphan provider secrets, start the catalog actor, the supervisor and the
+    /// janitor, then activate sessions that were open at a crash or are not idle.
     ///
     /// # Errors
     ///
@@ -113,15 +121,16 @@ impl MasterRuntime {
             epoch: identity.epoch,
             feeds: Feeds::new(),
         });
-        let reconciled = startup::reconcile(&shared).await?;
-        let removed = startup::remove_orphan_secrets(&shared).await?;
-        if removed > 0 {
-            info!(removed, "orphan provider secrets removed");
-        }
         let resources = Arc::new(Resources::new(
             parts.max_executing_sessions,
             parts.model_calls_per_profile,
         ));
+        let deletions = Arc::new(Deletions::default());
+        let reconciled = startup::reconcile(&shared, &resources, &deletions).await?;
+        let removed = startup::remove_orphan_secrets(&shared).await?;
+        if removed > 0 {
+            info!(removed, "orphan provider secrets removed");
+        }
         let models = Arc::new(Resolver::new(Arc::clone(&shared)));
         let (catalog_actor, catalog) = CatalogActor::new(Arc::clone(&shared));
         let mut catalog_owner = TaskOwner::new("catalog", NonZeroUsize::MIN);
@@ -138,6 +147,11 @@ impl MasterRuntime {
         supervisor_owner
             .spawn("session-supervisor", move |token| registry.run(token))
             .map_err(|source| Error::runtime(source, "supervisor not started"))?;
+        let mut janitor_owner = TaskOwner::new("janitor", NonZeroUsize::MIN);
+        let janitor_shared = Arc::clone(&shared);
+        janitor_owner
+            .spawn("janitor", move |token| janitor::run(janitor_shared, token))
+            .map_err(|source| Error::runtime(source, "janitor not started"))?;
         for session_id in reconciled.activate {
             if let Err(error) = supervisor.activate(session_id).await {
                 warn!(session = %session_id, error = %error, "session not activated at startup");
@@ -150,10 +164,14 @@ impl MasterRuntime {
             supervisor,
             resources,
             models,
+            deletions,
             supervisor_owner,
             catalog_owner,
+            janitor_owner,
             #[cfg(test)]
             create_fault: None,
+            #[cfg(test)]
+            delete_fault: None,
         })
     }
 
@@ -215,6 +233,8 @@ impl MasterRuntime {
     /// Never panics.
     pub async fn shutdown(mut self) -> Result<(), Error> {
         let parts = self.shared.config.parts();
+        let janitor_deadline = Instant::now() + parts.store_op_deadline;
+        let swept = self.janitor_owner.shutdown(janitor_deadline).await;
         self.resources.close();
         let supervisor_deadline =
             Instant::now() + parts.actor_shutdown_deadline + parts.store_op_deadline;
@@ -222,8 +242,9 @@ impl MasterRuntime {
         let catalog_deadline = Instant::now() + parts.store_op_deadline;
         let catalogued = self.catalog_owner.shutdown(catalog_deadline).await;
         info!("master runtime stopped");
-        supervised
+        swept
             .into_result()
+            .and(supervised.into_result())
             .and(catalogued.into_result())
             .map_err(|source| Error::runtime(source, "runtime tasks did not stop cleanly"))
     }
@@ -232,6 +253,27 @@ impl MasterRuntime {
     #[cfg(test)]
     pub(crate) fn shared(&self) -> &Shared {
         &self.shared
+    }
+
+    /// A session's actor handle, opening it; tests reach the actor past the catalog.
+    #[cfg(test)]
+    pub(crate) async fn actor_handle(
+        &self,
+        session_id: id_base::SessionId,
+    ) -> Result<session_runtime::SessionHandle, Error> {
+        Ok(self.supervisor.activate(session_id).await?.handle)
+    }
+
+    /// The model resolver, for title resolution tests.
+    #[cfg(test)]
+    pub(crate) fn models(&self) -> &Resolver {
+        &self.models
+    }
+
+    /// Makes the next delete stop at `fault`, as a crash would.
+    #[cfg(test)]
+    pub(crate) fn set_delete_fault(&mut self, fault: Option<crate::delete::DeleteFault>) {
+        self.delete_fault = fault;
     }
 
     /// Makes the next create stop at `fault`, as a crash would.

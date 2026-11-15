@@ -104,6 +104,19 @@ impl SecretBackend for MemoryBackend {
             .remove(&(service.to_owned(), account.to_owned()))
             .is_some())
     }
+
+    fn accounts(&self, service: &str) -> Result<Vec<String>, BackendError> {
+        if let Some(error) = self.take_failure() {
+            return Err(error);
+        }
+        Ok(self
+            .records
+            .lock_unpoisoned()
+            .keys()
+            .filter(|(stored, _)| stored == service)
+            .map(|(_, account)| account.clone())
+            .collect())
+    }
 }
 
 fn store() -> (OsKeyStore, Arc<MemoryBackend>) {
@@ -167,6 +180,47 @@ fn os_store_missing_alias_and_delete_are_not_found() {
     assert_eq!(
         store.get_provider_key(&alias).unwrap_err().kind(),
         ErrorKind::NotFound
+    );
+}
+
+#[test]
+fn os_store_lists_only_this_namespace_and_kind() {
+    let (store, backend) = store();
+    let first = KeyAlias::provider(&[1; 16]);
+    let second = KeyAlias::provider_version(&[2; 16], 3);
+    for alias in [&second, &first] {
+        store
+            .put_provider_key(alias, WriteOnlySecret::new(vec![1]).unwrap())
+            .unwrap();
+    }
+    store
+        .get_or_create_identity(&KeyAlias::master_identity())
+        .unwrap();
+    let foreign = KeyAlias::provider(&[3; 16]);
+    backend.insert(&format!("other/{foreign}"), vec![1]);
+    backend.insert("abcd/not-an-alias", vec![1]);
+    backend.records.lock_unpoisoned().insert(
+        ("other-service".to_owned(), format!("abcd/{foreign}")),
+        vec![1],
+    );
+    assert_eq!(
+        store.list(SecretKind::ProviderKey).unwrap(),
+        vec![first, second]
+    );
+    assert_eq!(
+        store.list(SecretKind::MasterIdentity).unwrap(),
+        vec![KeyAlias::master_identity()]
+    );
+    assert!(store.list(SecretKind::DeviceCredential).unwrap().is_empty());
+}
+
+#[test]
+fn os_store_list_failure_maps_to_a_semantic_kind() {
+    let (store, backend) = store();
+    backend.fail(Failure::Locked);
+    assert_eq!(
+        store.list(SecretKind::ProviderKey).unwrap_err().kind(),
+        ErrorKind::Locked
     );
 }
 

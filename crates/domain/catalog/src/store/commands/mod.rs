@@ -132,7 +132,8 @@ pub struct DeleteSessionBegin {
     pub claim: IdempotencyClaim,
 }
 
-/// Catalog tx2 of delete.
+/// Catalog tx2 of delete. Every `pending` record linked to the session completes with
+/// `outcome` at `removed_at`; a resumed delete may have none left.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeleteSessionFinish {
     /// Target in `deleting`.
@@ -141,8 +142,8 @@ pub struct DeleteSessionFinish {
     pub removed_by: Actor,
     /// When.
     pub removed_at: Timestamp,
-    /// Finishes the `pending` record.
-    pub completion: IdempotencyCompletion,
+    /// Outcome replayed to a retry of any linked record.
+    pub outcome: IdempotencyOutcome,
 }
 
 /// A title search; results are ordered by last activity.

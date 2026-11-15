@@ -165,6 +165,35 @@ fn delete_removes_the_record() {
 }
 
 #[test]
+fn list_returns_sorted_aliases_of_one_kind_and_skips_foreign_files() {
+    let fixture = TempDir::new();
+    let store = FileKeyStore::open(fixture.keys()).unwrap();
+    let later = KeyAlias::provider_version(&[6; 16], 2);
+    let earlier = KeyAlias::provider(&[5; 16]);
+    for alias in [&later, &earlier] {
+        store
+            .put_provider_key(alias, provider_secret(b"k"))
+            .unwrap();
+    }
+    store
+        .get_or_create_identity(&KeyAlias::master_identity())
+        .unwrap();
+    fs::write(fixture.keys().join("notes.txt"), b"x").unwrap();
+    fs::write(fixture.keys().join(format!("{earlier}.noise")), b"x").unwrap();
+    fs::write(fixture.keys().join(format!(".{earlier}.1.1.tmp")), b"x").unwrap();
+    assert_eq!(
+        store.list(SecretKind::ProviderKey).unwrap(),
+        vec![earlier.clone(), later]
+    );
+    assert_eq!(
+        store.list(SecretKind::MasterIdentity).unwrap(),
+        vec![KeyAlias::master_identity()]
+    );
+    store.delete(&earlier).unwrap();
+    assert_eq!(store.list(SecretKind::ProviderKey).unwrap().len(), 1);
+}
+
+#[test]
 fn overwrite_replaces_the_record_atomically_without_leftovers() {
     let fixture = TempDir::new();
     let store = FileKeyStore::open(fixture.keys()).unwrap();

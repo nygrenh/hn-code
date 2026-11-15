@@ -14,7 +14,8 @@
 //! `IdentityMismatch`, `NotRepository`, `SessionUnavailable`, `Busy`, `ShuttingDown`,
 //! `Timeout` (`store_op_deadline`), `Io`, `Entropy`, `Catalog` (a catalog rule or store
 //! kind), `Session` (a session actor kind), `SessionStore`, `KeyStore`, `Provider`
-//! (a provider factory failure) and `Internal`.
+//! (a provider factory failure), `Workspace` (a session delete's git removal failed)
+//! and `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -38,6 +39,7 @@ error_base::define_error!(
         KeyStore { kind: key_store::ErrorKind },
         MissingActiveSecret,
         Provider,
+        Workspace,
         Internal
     }
 );
@@ -65,10 +67,12 @@ mod config;
 mod convert;
 mod create;
 mod data_dir;
+mod delete;
 mod digest;
 mod error;
 mod feeds;
 mod ids;
+mod janitor;
 mod models;
 mod pairing;
 mod ports;

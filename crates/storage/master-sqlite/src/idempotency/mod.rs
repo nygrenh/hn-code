@@ -200,12 +200,13 @@ impl SqliteMasterStore {
 /// repeated delete requests share one deletion.
 pub(crate) async fn complete_linked(
     conn: &mut SqliteConnection,
-    completion: &IdempotencyCompletion,
+    outcome: &IdempotencyOutcome,
+    completed_at: Timestamp,
     session_id: SessionId,
 ) -> StoreResult<()> {
-    let completed_at = completion.completed_at.unix_millis();
+    let completed_at = completed_at.unix_millis();
     let session_id_arg = session_id.as_bytes().as_slice();
-    let outcome_arg = completion.outcome.as_bytes();
+    let outcome_arg = outcome.as_bytes();
     sqlx::query!(
         "UPDATE master_idempotency
          SET state = 'done', result = ?2, completed_at = ?3, pending_session_id = NULL

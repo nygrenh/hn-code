@@ -47,6 +47,8 @@ pub(crate) struct FakeWorkspace {
     max_running: AtomicUsize,
     prepare_delay: Mutex<Duration>,
     repositories: Mutex<Vec<String>>,
+    removed_branches: Mutex<Vec<String>>,
+    remove_failure: Mutex<Option<worktree::ErrorKind>>,
 }
 
 impl FakeWorkspace {
@@ -64,6 +66,22 @@ impl FakeWorkspace {
             .prepare_delay
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = delay;
+    }
+
+    /// The branches removes were asked for, in order.
+    pub(crate) fn removed_branches(&self) -> Vec<String> {
+        self.removed_branches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Makes every later remove fail with `kind`; `None` lets them succeed.
+    pub(crate) fn fail_removes(&self, kind: Option<worktree::ErrorKind>) {
+        *self
+            .remove_failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = kind;
     }
 
     /// The repositories prepares were asked for, in order.
@@ -166,10 +184,25 @@ impl Workspace for FakeWorkspace {
 
     fn remove<'a>(
         &'a self,
-        _request: &'a RemoveRequest,
+        request: &'a RemoveRequest,
         _control: &'a OperationControl,
     ) -> BoxFuture<'a, Result<RemoveOutcome, worktree::Error>> {
-        Box::pin(async { Ok(RemoveOutcome::default()) })
+        Box::pin(async move {
+            self.removed_branches
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request.branch().as_str().to_owned());
+            let failure = self
+                .remove_failure
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            match failure {
+                Some(kind) => Err(worktree::Error::new(kind, "injected remove failure")),
+                // Neither a worktree nor a branch existed: still a success.
+                None => Ok(RemoveOutcome::default()),
+            }
+        })
     }
 }
 

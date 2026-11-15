@@ -203,6 +203,35 @@ impl ModelResolver for Resolver {
             })
         })
     }
+
+    /// The master's title profile when set and usable, else the session default.
+    fn resolve_title(
+        &self,
+        session_default: Option<ProfileId>,
+    ) -> BoxFuture<'_, Result<Option<ResolvedModel>, session_runtime::Error>> {
+        Box::pin(async move {
+            let resolved = async {
+                let shared = &self.shared;
+                let title = shared
+                    .call(shared.store().load_master(), "master read failed")
+                    .await?
+                    .and_then(|master| master.parts().title_profile);
+                if let Some(title) = title
+                    && let Some(resolved) = self.resolve_profile(Some(title)).await?
+                {
+                    return Ok(Some(resolved));
+                }
+                self.resolve_profile(session_default).await
+            };
+            resolved.await.map_err(|source: Error| {
+                error_base::translate(
+                    source,
+                    session_runtime::ErrorKind::Port,
+                    "title model resolution failed",
+                )
+            })
+        })
+    }
 }
 
 fn is_not_found(error: &Error) -> bool {
