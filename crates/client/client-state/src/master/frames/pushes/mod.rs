@@ -39,6 +39,7 @@ impl MasterState {
                 Target::SessionList => self.on_catalog_push(ctx, header, body),
                 Target::Attention => self.on_attention_push(ctx, header, body),
                 Target::Session(session) => self.on_session_push(ctx, header, session, body),
+                Target::Queue(session) => self.on_queue_push(ctx, header, session, body),
             },
         }
     }
@@ -114,8 +115,10 @@ impl MasterState {
         reset: SubscriptionReset,
     ) {
         self.subs.drop_sub(sub);
-        if let Target::Session(session) = target {
-            self.detach_session(ctx, session);
+        match target {
+            Target::Session(session) => self.detach_session(ctx, session),
+            Target::Queue(session) => self.detach_queue(ctx, session),
+            Target::SessionList | Target::Attention => {}
         }
         if reset.reason == ResetReason::RESYNC_REQUIRED {
             match target {
@@ -123,6 +126,11 @@ impl MasterState {
                     self.catalog = crate::catalog::CatalogProjection::default();
                 }
                 Target::Attention => self.attention.reset(),
+                Target::Queue(session) => {
+                    if let Some(model) = self.queues.get_mut(&session) {
+                        model.reset();
+                    }
+                }
                 Target::Session(_) => {}
             }
         }
@@ -140,6 +148,10 @@ impl MasterState {
             Target::Session(session) => {
                 self.detach_session(ctx, session);
                 Some(session)
+            }
+            Target::Queue(session) => {
+                self.detach_queue(ctx, session);
+                None
             }
             Target::SessionList | Target::Attention => None,
         };

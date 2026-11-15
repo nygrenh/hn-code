@@ -7,12 +7,13 @@ use id_base::{MasterId, ProjectId, SessionId};
 use super::connection::PairingTicket;
 
 pub use mutation::{
-    AllowRule, ApplyTarget, ApprovalDecision, Delivery, Mutation, RuleMatcher, SecretBytes,
-    SessionPolicyChoice, StopRequest, TurnOverrides,
+    AllowRule, ApplyTarget, ApprovalDecision, ApprovalTimeoutChange, ConflictPolicy,
+    ConflictResolution, Delivery, MAX_AUTO_REBASES, Mutation, MutationKind, ProfileChange,
+    QueueMove, RuleMatcher, SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides,
 };
 pub use outcome::{
     IntentFailure, IntentReply, IntentStatus, OutboxRow, OutboxState, PreconditionView, Replayed,
-    RpcFailure, RpcFailureDetail,
+    RpcFailure, RpcFailureDetail, UploadProgress,
 };
 
 mod mutation;
@@ -89,6 +90,27 @@ pub enum ReadRequest {
         /// Length; at most the master's chunk limit.
         len: u32,
     },
+    /// Searches session titles.
+    SearchSessions {
+        /// The master.
+        master: MasterId,
+        /// Query, 1..200 bytes.
+        query: String,
+        /// Restrict to one project.
+        project: Option<ProjectId>,
+        /// Whether archived sessions are included.
+        include_archived: IncludeArchived,
+        /// Result count, 1..100.
+        limit: u16,
+    },
+    /// Reads a session's queue once, for scripting; follow it with
+    /// [`Intent::OpenQueue`] instead.
+    ListQueue {
+        /// The session.
+        session: Q<SessionId>,
+        /// Recent terminal items to include, 0..64.
+        include_terminal: u16,
+    },
     /// Lists approvals, for scripting and for sessions not opened.
     ListApprovals {
         /// The master.
@@ -117,9 +139,12 @@ impl ReadRequest {
         match self {
             Self::ListProjects { master, .. }
             | Self::ListSessions { master, .. }
+            | Self::SearchSessions { master, .. }
             | Self::ListApprovals { master, .. } => *master,
             Self::ListProfiles(master) | Self::GetMasterInfo(master) => *master,
-            Self::GetSession(session) | Self::ReadBlob { session, .. } => session.master(),
+            Self::GetSession(session)
+            | Self::ReadBlob { session, .. }
+            | Self::ListQueue { session, .. } => session.master(),
         }
     }
 }
@@ -179,6 +204,28 @@ pub enum Intent {
     SubscribeAttention(MasterId),
     /// Stops following the attention feed; the projection is kept.
     UnsubscribeAttention(MasterId),
+    /// Follows a session's queue: snapshot or resume from the local cursor,
+    /// then live, resubscribed after every reconnect. Read it with
+    /// [`ClientState::queue`].
+    ///
+    /// [`ClientState::queue`]: crate::ClientState::queue
+    OpenQueue {
+        /// The session.
+        session: Q<SessionId>,
+        /// Recent terminal items a snapshot includes, 0..64.
+        include_terminal: u16,
+    },
+    /// Stops following a session's queue and forgets its projection.
+    CloseQueue(Q<SessionId>),
+    /// Answers a change held in [`IntentStatus::Conflict`].
+    ResolveConflict {
+        /// The master.
+        master: MasterId,
+        /// The conflicted change's intent.
+        intent: IntentId,
+        /// Rebase or discard.
+        resolution: ConflictResolution,
+    },
 }
 
 impl Intent {
@@ -189,10 +236,13 @@ impl Intent {
             | Self::Disconnect(master)
             | Self::SubscribeAttention(master)
             | Self::UnsubscribeAttention(master) => *master,
-            Self::Pair { master, .. } => *master,
+            Self::Pair { master, .. } | Self::ResolveConflict { master, .. } => *master,
             Self::Mutate(mutation) => mutation.master(),
             Self::Read(read) => read.master(),
-            Self::OpenSession { session, .. } | Self::CloseSession(session) => session.master(),
+            Self::OpenSession { session, .. }
+            | Self::CloseSession(session)
+            | Self::OpenQueue { session, .. }
+            | Self::CloseQueue(session) => session.master(),
         }
     }
 }

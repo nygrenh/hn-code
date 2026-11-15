@@ -16,6 +16,10 @@ use super::codes::{
 use super::event::IntegrityFailure;
 use super::tool::{ApprovalView, ToolCallView, WorkspaceActionView, WorkspaceView};
 
+pub use branch::BranchPosition;
+
+mod branch;
+
 /// Who did something.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Actor {

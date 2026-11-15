@@ -84,6 +84,7 @@ pub(crate) struct Owner {
     slots: BTreeMap<MasterId, Slot>,
     live: BTreeMap<MasterId, Live>,
     sessions: BTreeSet<Q<SessionId>>,
+    queues: BTreeSet<Q<SessionId>>,
     wake: Option<Instant>,
     tasks: TaskOwner,
     input_sender: mpsc::Sender<Internal>,
@@ -118,6 +119,7 @@ impl Owner {
             slots: BTreeMap::new(),
             live: BTreeMap::new(),
             sessions: BTreeSet::new(),
+            queues: BTreeSet::new(),
             wake: None,
             input_sender,
             inputs,
@@ -238,7 +240,8 @@ impl Owner {
 
     fn publish(&mut self) {
         self.version = self.version.saturating_add(1);
-        let snapshot = ClientSnapshot::capture(self.version, &self.state, &self.sessions);
+        let snapshot =
+            ClientSnapshot::capture(self.version, &self.state, &self.sessions, &self.queues);
         self.snapshots.send_replace(Arc::new(snapshot));
     }
 

@@ -135,6 +135,17 @@ impl CatalogProjection {
             .or_insert_with(|| session.clone());
     }
 
+    /// This client's own rename, archive or unarchive committed: the reply row
+    /// is at least as new as anything the feed delivered before it.
+    pub(crate) fn replace_session(&mut self, session: SessionRow) {
+        self.sessions.insert(*session.id.id(), session);
+    }
+
+    /// This client's delete committed; the feed's removal may follow.
+    pub(crate) fn remove_session(&mut self, session: SessionId) {
+        self.sessions.remove(&session);
+    }
+
     pub(crate) fn view(&self) -> SessionListView {
         let mut projects: Vec<ProjectView> = self.projects.values().cloned().collect();
         projects.sort_by(|left, right| left.name.cmp(&right.name));

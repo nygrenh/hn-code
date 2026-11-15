@@ -36,6 +36,7 @@ mod machine;
 mod master;
 mod outbox;
 mod ports;
+mod queue;
 mod session;
 mod subscriptions;
 mod wire;

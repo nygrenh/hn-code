@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use client_state::ClientState;
 use client_state::view::{
-    AttentionView, ConnectionView, OutboxRow, Q, SessionListView, SessionView,
+    AttentionView, ConnectionView, OutboxRow, Q, QueueView, SessionListView, SessionView,
 };
 use id_base::{MasterId, SessionId};
 
@@ -52,14 +52,16 @@ pub struct ClientSnapshot {
     version: u64,
     masters: BTreeMap<MasterId, MasterSnapshot>,
     sessions: BTreeMap<Q<SessionId>, Arc<SessionView>>,
+    queues: BTreeMap<Q<SessionId>, Arc<QueueView>>,
 }
 
 impl ClientSnapshot {
-    /// Builds a snapshot of `state` with the opened `sessions`.
+    /// Builds a snapshot of `state` with the opened `sessions` and followed `queues`.
     pub(crate) fn capture(
         version: u64,
         state: &ClientState,
         sessions: &BTreeSet<Q<SessionId>>,
+        queues: &BTreeSet<Q<SessionId>>,
     ) -> Self {
         let masters = state
             .masters()
@@ -86,10 +88,15 @@ impl ClientSnapshot {
                     .map(|view| (*session, Arc::new(view)))
             })
             .collect();
+        let queues = queues
+            .iter()
+            .filter_map(|session| state.queue(*session).map(|view| (*session, Arc::new(view))))
+            .collect();
         Self {
             version,
             masters,
             sessions,
+            queues,
         }
     }
 
@@ -116,5 +123,11 @@ impl ClientSnapshot {
     /// An opened session's transcript.
     pub fn session(&self, session: Q<SessionId>) -> Option<&Arc<SessionView>> {
         self.sessions.get(&session)
+    }
+
+    /// A followed queue, with this client's unconfirmed changes laid over it.
+    /// Follow one with [`client_state::view::Intent::OpenQueue`].
+    pub fn queue(&self, session: Q<SessionId>) -> Option<&Arc<QueueView>> {
+        self.queues.get(&session)
     }
 }

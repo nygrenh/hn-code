@@ -34,15 +34,17 @@ pub use event::{
     ProtocolViolation, SessionChange,
 };
 pub use intent::{
-    AllowRule, ApplyTarget, ApprovalDecision, ApprovalFilter, Delivery, DeltaPreference,
-    FollowMode, IncludeArchived, Intent, IntentFailure, IntentId, IntentReply, IntentStatus,
-    Mutation, OutboxRow, OutboxState, PageCursor, PreconditionView, ReadRequest, Replayed,
-    RpcFailure, RpcFailureDetail, RuleMatcher, SecretBytes, SessionPolicyChoice, StopRequest,
-    TurnOverrides,
+    AllowRule, ApplyTarget, ApprovalDecision, ApprovalFilter, ApprovalTimeoutChange,
+    ConflictPolicy, ConflictResolution, Delivery, DeltaPreference, FollowMode, IncludeArchived,
+    Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MAX_AUTO_REBASES, Mutation,
+    MutationKind, OutboxRow, OutboxState, PageCursor, PreconditionView, ProfileChange, QueueMove,
+    ReadRequest, Replayed, RpcFailure, RpcFailureDetail, RuleMatcher, SecretBytes,
+    SessionPolicyChoice, StopRequest, TurnOverrides, UploadProgress,
 };
+pub use queue::{ProvisionalItem, QueueEntry, QueueItemRow, QueueLane, QueueView};
 pub use session::{
-    Actor, AttachmentView, BlobRefView, BlockState, BlockView, ContentView, KeptRecordView,
-    MessageOrigin, OpenBlock, ProjectionState, SessionView, StreamState, SyncState,
+    Actor, AttachmentView, BlobRefView, BlockState, BlockView, BranchPosition, ContentView,
+    KeptRecordView, MessageOrigin, OpenBlock, ProjectionState, SessionView, StreamState, SyncState,
     TranscriptEntry, TurnFinish, TurnState, TurnView, UsageView, UserMessageView,
 };
 pub use tool::{
@@ -57,6 +59,7 @@ mod codes;
 mod connection;
 mod event;
 mod intent;
+mod queue;
 mod session;
 mod tool;
 

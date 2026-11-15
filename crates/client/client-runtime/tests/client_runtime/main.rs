@@ -10,5 +10,7 @@ mod common;
 mod connect;
 mod contracts;
 mod fake;
+mod fake_work;
 mod lifecycle;
 mod pairing;
+mod queue;

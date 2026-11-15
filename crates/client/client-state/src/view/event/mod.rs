@@ -391,4 +391,9 @@ pub enum ClientEvent {
     },
     /// Something needs the user; fired once per item, never again on replay.
     Notify(Notification),
+    /// A followed queue changed, from the feed or from this client's outbox.
+    QueueChanged {
+        /// The session.
+        session: Q<SessionId>,
+    },
 }

@@ -63,6 +63,7 @@ struct Shared {
     paired: Mutex<HashSet<[u8; 32]>>,
     /// The device whose answer resolved `APPROVAL`; first writer wins.
     resolved_by: Mutex<Option<DeviceId>>,
+    work: crate::fake_work::Work,
 }
 
 /// The approval the fake's attention feed reports as pending.
@@ -96,6 +97,7 @@ impl FakeMaster {
             options,
             paired: Mutex::new(HashSet::new()),
             resolved_by: Mutex::new(None),
+            work: crate::fake_work::Work::default(),
         });
         let (seen_sender, seen) = mpsc::unbounded_channel();
         let (close, close_receiver) = watch::channel(0);
@@ -112,6 +114,11 @@ impl FakeMaster {
             close,
             task,
         }
+    }
+
+    /// The text of the last turn enqueued, reassembled from its upload if any.
+    pub(crate) fn last_turn(&self) -> Option<String> {
+        self.shared.work.last_turn.lock().unwrap().clone()
     }
 
     pub(crate) fn key(&self) -> MasterKey {
@@ -451,7 +458,7 @@ fn respond(
             };
             vec![(corr, SubId(0), reply)]
         }
-        _ => Vec::new(),
+        other => crate::fake_work::respond(&shared.work, (corr, sub), other).unwrap_or_default(),
     }
 }
 

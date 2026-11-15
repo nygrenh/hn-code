@@ -5,8 +5,9 @@
 )]
 use crate::prelude::*;
 
-use protocol::{ClientBody, Corr, SubId, Unsubscribe, Validate};
+use protocol::{ClientBody, Corr, SubId, Unsubscribe};
 
+use super::outbox::check_bounds;
 use super::{Ctx, MasterState};
 use crate::correlation::Purpose;
 use crate::machine::ConnectionId;
@@ -14,22 +15,9 @@ use crate::session::SessionModel;
 use crate::subscriptions::{Target, Wanted};
 use crate::view::{
     DeltaPreference, FollowMode, Intent, IntentFailure, IntentId, IntentReply, IntentStatus,
-    MasterPhase, Mutation, ReadRequest,
+    MasterPhase, ReadRequest,
 };
-use crate::wire::intent_out::{mutation_body, read_body};
-
-/// The field a failed bound names, for a body that never leaves the client.
-fn check_bounds(body: &ClientBody) -> Result<(), IntentFailure> {
-    body.validate().map_err(|error| {
-        let field = match error.kind() {
-            protocol::ErrorKind::Bound { field, .. } => field,
-            _ => "body",
-        };
-        IntentFailure::InvalidRequest {
-            field: field.to_owned(),
-        }
-    })
-}
+use crate::wire::intent_out::read_body;
 
 impl MasterState {
     pub(crate) fn on_intent(&mut self, ctx: &mut Ctx<'_>, id: IntentId, intent: Intent) {
@@ -107,29 +95,15 @@ impl MasterState {
                 self.send_unsubscribe(ctx, Target::Attention);
                 ctx.intent(id, IntentStatus::Completed(IntentReply::Done));
             }
+            Intent::OpenQueue {
+                session,
+                include_terminal,
+            } => self.open_queue(ctx, id, *session.id(), include_terminal),
+            Intent::CloseQueue(session) => self.close_queue(ctx, id, *session.id()),
+            Intent::ResolveConflict {
+                intent, resolution, ..
+            } => self.resolve_conflict(ctx, id, intent, resolution),
         }
-    }
-
-    fn on_mutation(&mut self, ctx: &mut Ctx<'_>, id: IntentId, mutation: Mutation) {
-        if self.phase.is_terminal() {
-            ctx.intent(id, IntentStatus::Failed(IntentFailure::MasterUnavailable));
-            return;
-        }
-        if self.outbox.is_full() {
-            ctx.intent(id, IntentStatus::Failed(IntentFailure::OutboxFull));
-            return;
-        }
-        let Ok(key) = ctx.entropy.idempotency_key() else {
-            ctx.intent(id, IntentStatus::Failed(IntentFailure::EntropyUnavailable));
-            return;
-        };
-        if let Err(failure) = mutation_body(&mutation, key).and_then(|body| check_bounds(&body)) {
-            ctx.intent(id, IntentStatus::Failed(failure));
-            return;
-        }
-        self.outbox.push(id, key, mutation, ctx.now);
-        ctx.intent(id, IntentStatus::Queued);
-        self.pump(ctx);
     }
 
     fn on_read(&mut self, ctx: &mut Ctx<'_>, id: IntentId, read: ReadRequest) {
@@ -184,13 +158,10 @@ impl MasterState {
             return;
         };
         match pending.purpose {
-            Purpose::Read(intent) => {
+            Purpose::Read(intent) | Purpose::Direct(intent) => {
                 ctx.intent(intent, IntentStatus::Failed(IntentFailure::TooLarge));
             }
-            Purpose::Outbox(intent) => {
-                self.outbox.remove(intent);
-                ctx.intent(intent, IntentStatus::Failed(IntentFailure::TooLarge));
-            }
+            Purpose::Outbox(intent) => self.too_large(ctx, intent),
             Purpose::Ping | Purpose::Pair | Purpose::Subscribe(_) | Purpose::Unsubscribe(_) => {
                 self.fail_connection(ctx, None);
             }

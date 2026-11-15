@@ -21,6 +21,7 @@ pub(crate) enum Target {
     SessionList,
     Attention,
     Session(SessionId),
+    Queue(SessionId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

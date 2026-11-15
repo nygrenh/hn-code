@@ -19,6 +19,8 @@ pub(crate) enum Purpose {
     Pair,
     Read(IntentId),
     Outbox(IntentId),
+    /// A change sent once, outside the outbox, because it holds a secret.
+    Direct(IntentId),
     Subscribe(SubId),
     Unsubscribe(SubId),
 }

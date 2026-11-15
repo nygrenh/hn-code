@@ -13,7 +13,7 @@ use crate::master::{Ctx, MasterState};
 use crate::ports::Entropy;
 use crate::view::{
     AttentionView, ClientEvent, ConnectionView, Intent, IntentFailure, IntentId, IntentStatus,
-    MasterSpec, OutboxRow, SessionListView, SessionView,
+    MasterSpec, OutboxRow, QueueView, SessionListView, SessionView,
 };
 
 /// One transport attempt. Runtime inputs echo it, so frames of an old connection
@@ -280,7 +280,8 @@ impl ClientState {
         self.masters.get(&master).map(MasterState::connection_view)
     }
 
-    /// One master's projects and session rows.
+    /// One master's projects and session rows, with this client's unconfirmed
+    /// archive, unarchive, rename and delete already applied.
     pub fn session_list(&self, master: MasterId) -> Option<SessionListView> {
         self.masters.get(&master).map(MasterState::session_list)
     }
@@ -296,6 +297,12 @@ impl ClientState {
             .get(&session.master())?
             .session(*session.id())
             .cloned()
+    }
+
+    /// A followed queue ([`Intent::OpenQueue`]): feed rows with this client's
+    /// unconfirmed changes laid over them.
+    pub fn queue(&self, session: Q<SessionId>) -> Option<QueueView> {
+        self.masters.get(&session.master())?.queue(*session.id())
     }
 
     /// One master's unconfirmed changes, oldest first.

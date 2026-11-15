@@ -8,17 +8,24 @@
 
 mod approvals;
 mod attention;
+mod branches;
 mod catalog;
 mod chain;
 mod common;
+mod conflict;
 mod contracts;
+mod convergence;
 mod correlation;
+mod fixtures;
 mod handshake;
+mod lifecycle;
 mod outbox;
 mod properties;
+mod queue;
 mod secrets;
 mod tool_events;
 mod tools;
 mod transcript;
 mod unknown_kinds;
+mod upload;
 mod workspace;

@@ -21,6 +21,12 @@ impl Owner {
                     Intent::CloseSession(session) => {
                         self.sessions.remove(session);
                     }
+                    Intent::OpenQueue { session, .. } => {
+                        self.queues.insert(*session);
+                    }
+                    Intent::CloseQueue(session) => {
+                        self.queues.remove(session);
+                    }
                     _ => {}
                 }
                 self.apply(Input::Intent(id, intent));
@@ -80,6 +86,7 @@ impl Owner {
             ));
         }
         self.sessions.retain(|session| session.master() != master);
+        self.queues.retain(|session| session.master() != master);
         self.apply(Input::RemoveMaster(master));
         self.live.remove(&master);
         self.forget(master);

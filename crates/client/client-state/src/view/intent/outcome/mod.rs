@@ -1,13 +1,9 @@
 //! How an intent ends: replies, failures and outbox rows.
-#![expect(
-    unused_imports,
-    reason = "convention prelude import; this module uses no prelude item"
-)]
 use crate::prelude::*;
 
 use std::fmt;
 
-use id_base::{IdempotencyKey, ProfileId, ProjectId, SessionId};
+use id_base::{IdempotencyKey, ItemId, ProfileId, ProjectId, SessionId};
 
 use super::super::catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileView,
@@ -17,6 +13,7 @@ use super::super::codes::{
     ApprovalState, ItemKind, ItemState, NotFoundEntity, RpcCode, SessionStatus,
 };
 use super::super::session::Actor;
+use super::mutation::MutationKind;
 use super::{IntentId, PageCursor};
 
 /// Whether a reply is an idempotent replay of an earlier success.
@@ -68,6 +65,19 @@ pub enum IntentReply {
     BlobChunk(BlobChunkView),
     /// This client's answer resolved the approval.
     ApprovalResponded(ApprovalRespondedView, Replayed),
+    /// A queued item was edited.
+    QueueItemEdited(Box<WorkItemView>, Replayed),
+    /// A session was deleted.
+    SessionDeleted(Q<SessionId>, Replayed),
+    /// A one-shot queue read.
+    Queue {
+        /// Items, non-terminal first.
+        items: Vec<WorkItemView>,
+        /// Queue feed position of this read.
+        change_seq: u64,
+        /// Whether every item fit; otherwise follow the queue instead.
+        complete: bool,
+    },
     /// Approval listing.
     Approvals(Vec<ApprovalSummaryView>),
 }
@@ -99,6 +109,14 @@ pub enum PreconditionView {
     },
     /// The item's current state.
     ItemState(ItemState),
+    /// Bytes of a staged upload the master has received.
+    UploadOffset(u64),
+    /// The upload has not received every byte.
+    UploadIncomplete,
+    /// A move target is in another lane.
+    LaneMismatch,
+    /// Sessions of the project are not archived.
+    ActiveSessions(u32),
     /// A state this build shows only generically.
     Other,
 }
@@ -170,6 +188,11 @@ pub enum IntentFailure {
     Conflict(RpcFailure),
     /// Unconfirmed for too long; a resend needs the user's say-so.
     Abandoned,
+    /// The embedder discarded a conflicted change.
+    Discarded,
+    /// A long message could not be uploaded: the master stored other bytes,
+    /// or kept losing the staged upload.
+    UploadFailed,
     /// This master can no longer be used.
     MasterUnavailable,
     /// Another client, a stop, a timeout or a restart resolved the approval first.
@@ -201,6 +224,8 @@ impl fmt::Display for IntentFailure {
                 formatter.write_str(&failure.message)
             }
             Self::Abandoned => formatter.write_str("change was never confirmed"),
+            Self::Discarded => formatter.write_str("change was discarded"),
+            Self::UploadFailed => formatter.write_str("message upload failed"),
             Self::MasterUnavailable => formatter.write_str("master is unavailable"),
             Self::ApprovalResolved { state, .. } => {
                 write!(formatter, "approval was already resolved: {state}")
@@ -219,6 +244,11 @@ pub enum IntentStatus {
     Uncertain,
     /// Finished.
     Completed(IntentReply),
+    /// A revision precondition lost a race and nothing was recorded. The change
+    /// waits for [`Intent::ResolveConflict`]: rebase or discard.
+    ///
+    /// [`Intent::ResolveConflict`]: super::Intent::ResolveConflict
+    Conflict(RpcFailure),
     /// Finished without success.
     Failed(IntentFailure),
 }
@@ -232,6 +262,17 @@ pub enum OutboxState {
     Sent,
     /// Sent, outcome unknown; to be resent with the same key.
     Uncertain,
+    /// Refused for a stale revision; waits for rebase or discard.
+    Conflict,
+}
+
+/// How far a long message's upload has come.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct UploadProgress {
+    /// Bytes the master acknowledged.
+    pub received: u64,
+    /// Total bytes.
+    pub total: u64,
 }
 
 /// One unconfirmed change; queue projections show these as provisional rows.
@@ -249,4 +290,12 @@ pub struct OutboxRow {
     pub state: OutboxState,
     /// Sends so far.
     pub attempts: u32,
+    /// Which change it is.
+    pub kind: MutationKind,
+    /// The existing item it edits or retries.
+    pub item: Option<ItemId>,
+    /// Upload progress of a long message.
+    pub upload: Option<UploadProgress>,
+    /// Why it is held, in [`OutboxState::Conflict`].
+    pub conflict: Option<RpcFailure>,
 }

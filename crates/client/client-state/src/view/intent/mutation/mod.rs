@@ -1,122 +1,27 @@
-//! Durable changes and their parameters.
+//! Durable changes.
 use crate::prelude::*;
 
-use std::fmt;
-
-use id_base::{ApprovalId, ItemId, MasterId, ProfileId, ProjectId, SessionId};
-use protocol::WriteOnlySecret;
+use id_base::{ApprovalId, ItemId, MasterId, ProjectId, RuleId, SessionId, TurnId};
 
 use super::super::catalog::ProfileParams;
-use super::super::codes::{ItemKind, Mode, ToolEffect};
+use super::super::codes::{ItemKind, Mode};
 #[cfg(doc)]
 use super::IntentFailure;
 
-/// An API key on its way to a master: put-only. Zeroized on drop, redacted in
-/// `Debug`, and with no accessor.
-#[derive(Eq, PartialEq)]
-pub struct SecretBytes(WriteOnlySecret);
+pub use params::{
+    AllowRule, ApplyTarget, ApprovalDecision, ApprovalTimeoutChange, ConflictPolicy,
+    ConflictResolution, Delivery, MAX_AUTO_REBASES, ProfileChange, QueueMove, RuleMatcher,
+    SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides,
+};
 
-impl SecretBytes {
-    /// Takes ownership of key bytes.
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self(WriteOnlySecret::new(bytes))
-    }
-
-    /// A fresh wire copy; each send owns its own zeroizing buffer.
-    pub(crate) fn to_wire(&self) -> WriteOnlySecret {
-        WriteOnlySecret::new(self.0.expose().to_vec())
-    }
-}
-
-impl fmt::Debug for SecretBytes {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("SecretBytes(<redacted>)")
-    }
-}
-
-/// When a follow-up turn is delivered (D2.3).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Delivery {
-    /// Queued as the next turn.
-    NextTurn,
-    /// Delivered into the running turn at the next tool-round boundary.
-    Steer,
-}
-
-/// Per-turn overrides; `None` means the session default.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct TurnOverrides {
-    /// Model profile override.
-    pub profile: Option<ProfileId>,
-    /// Mode override.
-    pub mode: Option<Mode>,
-}
-
-/// Initial policy of a new session.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SessionPolicyChoice {
-    /// Mode.
-    pub mode: Mode,
-    /// Default model profile.
-    pub default_profile: Option<ProfileId>,
-}
-
-/// What a stop reaches.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StopRequest {
-    /// The running turn, if any.
-    RunningTurn,
-    /// One item.
-    Item(ItemId),
-    /// Everything queued or running.
-    Everything,
-}
-
-/// The answer to an approval.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ApprovalDecision {
-    /// Run the call.
-    Approve,
-    /// Refuse it.
-    Deny {
-        /// Reason shown to the model, at most 1024 bytes; may be empty.
-        reason: String,
-    },
-}
-
-/// How an allow-rule matches a call's arguments.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RuleMatcher {
-    /// Any arguments.
-    Any,
-    /// A command whose argv starts with these entries.
-    ArgvPrefix(Vec<String>),
-    /// Paths matching a glob.
-    PathGlob(String),
-}
-
-/// A session allow-rule to add with an approval (`remember`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AllowRule {
-    /// Tool name, or `*` for any tool.
-    pub tool: String,
-    /// Effect the rule allows.
-    pub effect: ToolEffect,
-    /// How it matches arguments.
-    pub matcher: RuleMatcher,
-}
-
-/// Where an Apply merges the session branch.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ApplyTarget {
-    /// The project's default branch.
-    DefaultBranch,
-    /// A named branch.
-    Branch(String),
-}
+mod params;
 
 /// A durable change. Goes through the outbox: keyed, retried with the same key,
-/// and sent in intent order per session.
+/// and sent in intent order per session. A change carrying a secret skips the
+/// outbox: it is sent once, never stored and never resent.
+///
+/// Long `markdown` is uploaded as a session blob first when it would not fit
+/// inline in the negotiated codec (S4 R-14).
 #[derive(Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Mutation {
@@ -147,16 +52,131 @@ pub enum Mutation {
         /// New title.
         title: String,
     },
+    /// Archives an idle session.
+    ArchiveSession {
+        /// The session.
+        session: Q<SessionId>,
+    },
+    /// Unarchives a session.
+    UnarchiveSession {
+        /// The session.
+        session: Q<SessionId>,
+    },
+    /// Deletes a session with its worktree, branch, log and blobs.
+    DeleteSession {
+        /// The session.
+        session: Q<SessionId>,
+    },
     /// Sends a user turn.
     SendTurn {
         /// The session.
         session: Q<SessionId>,
-        /// Markdown text.
+        /// Markdown text, at most 64 MiB.
         markdown: String,
         /// Per-turn overrides.
         overrides: TurnOverrides,
         /// Next turn or steer.
         delivery: Delivery,
+    },
+    /// Runs a turn again as a sibling branch, with the same user message.
+    Regenerate {
+        /// The session.
+        session: Q<SessionId>,
+        /// The turn to supersede.
+        turn: TurnId,
+        /// Per-turn overrides.
+        overrides: TurnOverrides,
+    },
+    /// Edits a turn's message and resends it as a sibling branch.
+    EditAndResend {
+        /// The session.
+        session: Q<SessionId>,
+        /// The turn to supersede.
+        turn: TurnId,
+        /// New markdown text, at most 64 MiB.
+        markdown: String,
+        /// Per-turn overrides.
+        overrides: TurnOverrides,
+    },
+    /// Retries a failed, interrupted or stopped item as a new linked item.
+    Retry {
+        /// The session.
+        session: Q<SessionId>,
+        /// The item to retry.
+        item: ItemId,
+        /// New overrides for a turn; `None` keeps the original's.
+        overrides: Option<TurnOverrides>,
+    },
+    /// Switches the shared active branch (turn lane, so later sends follow it).
+    SetActiveBranch {
+        /// The session.
+        session: Q<SessionId>,
+        /// The new leaf.
+        leaf: TurnId,
+    },
+    /// Edits the session policy (turn lane).
+    SetPolicy {
+        /// The session.
+        session: Q<SessionId>,
+        /// New mode; `None` keeps it.
+        mode: Option<Mode>,
+        /// Default profile change.
+        default_profile: ProfileChange,
+        /// Rules to add, at most 16.
+        add_rules: Vec<AllowRule>,
+        /// Rules to remove, at most 16.
+        remove_rules: Vec<RuleId>,
+        /// Approval timeout change.
+        approval_timeout: ApprovalTimeoutChange,
+    },
+    /// Queues title generation in the background lane.
+    GenerateTitle {
+        /// The session.
+        session: Q<SessionId>,
+    },
+    /// Moves a queued item within its lane.
+    MoveQueueItem {
+        /// The session.
+        session: Q<SessionId>,
+        /// The item.
+        item: ItemId,
+        /// The item revision this edit was made against.
+        expected_revision: u32,
+        /// Destination.
+        to: QueueMove,
+    },
+    /// Replaces a queued turn's message.
+    ReplaceQueueItem {
+        /// The session.
+        session: Q<SessionId>,
+        /// The item.
+        item: ItemId,
+        /// The item revision this edit was made against.
+        expected_revision: u32,
+        /// New markdown text, at most 64 MiB.
+        markdown: String,
+    },
+    /// Changes a queued turn's delivery (steer toggle) or overrides.
+    SetQueueItemOptions {
+        /// The session.
+        session: Q<SessionId>,
+        /// The item.
+        item: ItemId,
+        /// The item revision this edit was made against.
+        expected_revision: u32,
+        /// New delivery; `None` keeps it.
+        delivery: Option<Delivery>,
+        /// New overrides; `None` keeps them.
+        overrides: Option<TurnOverrides>,
+    },
+    /// Cancels a queued item; a running one needs [`Mutation::Stop`].
+    CancelQueueItem {
+        /// The session.
+        session: Q<SessionId>,
+        /// The item.
+        item: ItemId,
+        /// The item revision this edit was made against; `None` cancels unconditionally.
+        expected_revision: Option<u32>,
     },
     /// Stops work.
     Stop {
@@ -221,42 +241,152 @@ pub enum Mutation {
     },
 }
 
+/// What a change is scoped to.
+#[derive(Clone, Copy)]
+enum Scope {
+    Master(MasterId),
+    Project(Q<ProjectId>),
+    Session(Q<SessionId>),
+}
+
+/// Which change an outbox row holds.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum MutationKind {
+    /// [`Mutation::RegisterProject`].
+    RegisterProject,
+    /// [`Mutation::CreateSession`].
+    CreateSession,
+    /// [`Mutation::RenameSession`].
+    RenameSession,
+    /// [`Mutation::ArchiveSession`].
+    ArchiveSession,
+    /// [`Mutation::UnarchiveSession`].
+    UnarchiveSession,
+    /// [`Mutation::DeleteSession`].
+    DeleteSession,
+    /// [`Mutation::SendTurn`].
+    SendTurn,
+    /// [`Mutation::Regenerate`].
+    Regenerate,
+    /// [`Mutation::EditAndResend`].
+    EditAndResend,
+    /// [`Mutation::Retry`].
+    Retry,
+    /// [`Mutation::SetActiveBranch`].
+    SetActiveBranch,
+    /// [`Mutation::SetPolicy`].
+    SetPolicy,
+    /// [`Mutation::GenerateTitle`].
+    GenerateTitle,
+    /// [`Mutation::MoveQueueItem`].
+    MoveQueueItem,
+    /// [`Mutation::ReplaceQueueItem`].
+    ReplaceQueueItem,
+    /// [`Mutation::SetQueueItemOptions`].
+    SetQueueItemOptions,
+    /// [`Mutation::CancelQueueItem`].
+    CancelQueueItem,
+    /// [`Mutation::Stop`].
+    Stop,
+    /// [`Mutation::AddProfile`].
+    AddProfile,
+    /// [`Mutation::RespondApproval`].
+    RespondApproval,
+    /// [`Mutation::Execute`].
+    Execute,
+    /// [`Mutation::Commit`].
+    Commit,
+    /// [`Mutation::Apply`].
+    Apply,
+}
+
 impl Mutation {
     /// The master this change goes to.
     pub fn master(&self) -> MasterId {
+        match self.scope() {
+            Scope::Master(master) => master,
+            Scope::Project(project) => project.master(),
+            Scope::Session(session) => session.master(),
+        }
+    }
+
+    fn scope(&self) -> Scope {
         match self {
-            Self::RegisterProject { master, .. } | Self::AddProfile { master, .. } => *master,
-            Self::CreateSession { project, .. } => project.master(),
+            Self::RegisterProject { master, .. } | Self::AddProfile { master, .. } => {
+                Scope::Master(*master)
+            }
+            Self::CreateSession { project, .. } => Scope::Project(*project),
             Self::RenameSession { session, .. }
+            | Self::ArchiveSession { session }
+            | Self::UnarchiveSession { session }
+            | Self::DeleteSession { session }
             | Self::SendTurn { session, .. }
+            | Self::Regenerate { session, .. }
+            | Self::EditAndResend { session, .. }
+            | Self::Retry { session, .. }
+            | Self::SetActiveBranch { session, .. }
+            | Self::SetPolicy { session, .. }
+            | Self::GenerateTitle { session }
+            | Self::MoveQueueItem { session, .. }
+            | Self::ReplaceQueueItem { session, .. }
+            | Self::SetQueueItemOptions { session, .. }
+            | Self::CancelQueueItem { session, .. }
             | Self::Stop { session, .. }
             | Self::RespondApproval { session, .. }
             | Self::Execute { session, .. }
             | Self::Commit { session, .. }
-            | Self::Apply { session, .. } => session.master(),
+            | Self::Apply { session, .. } => Scope::Session(*session),
         }
     }
 
     /// The session whose submission order this change keeps, if any.
     pub fn session(&self) -> Option<SessionId> {
-        match self {
-            Self::RenameSession { session, .. }
-            | Self::SendTurn { session, .. }
-            | Self::Stop { session, .. }
-            | Self::RespondApproval { session, .. }
-            | Self::Execute { session, .. }
-            | Self::Commit { session, .. }
-            | Self::Apply { session, .. } => Some(*session.id()),
-            Self::RegisterProject { .. } | Self::CreateSession { .. } | Self::AddProfile { .. } => {
-                None
-            }
+        match self.scope() {
+            Scope::Session(session) => Some(*session.id()),
+            Scope::Master(_) | Scope::Project(_) => None,
         }
     }
 
-    /// The work-item kind this change enqueues, if any.
+    /// Which change this is.
+    pub const fn kind(&self) -> MutationKind {
+        match self {
+            Self::RegisterProject { .. } => MutationKind::RegisterProject,
+            Self::CreateSession { .. } => MutationKind::CreateSession,
+            Self::RenameSession { .. } => MutationKind::RenameSession,
+            Self::ArchiveSession { .. } => MutationKind::ArchiveSession,
+            Self::UnarchiveSession { .. } => MutationKind::UnarchiveSession,
+            Self::DeleteSession { .. } => MutationKind::DeleteSession,
+            Self::SendTurn { .. } => MutationKind::SendTurn,
+            Self::Regenerate { .. } => MutationKind::Regenerate,
+            Self::EditAndResend { .. } => MutationKind::EditAndResend,
+            Self::Retry { .. } => MutationKind::Retry,
+            Self::SetActiveBranch { .. } => MutationKind::SetActiveBranch,
+            Self::SetPolicy { .. } => MutationKind::SetPolicy,
+            Self::GenerateTitle { .. } => MutationKind::GenerateTitle,
+            Self::MoveQueueItem { .. } => MutationKind::MoveQueueItem,
+            Self::ReplaceQueueItem { .. } => MutationKind::ReplaceQueueItem,
+            Self::SetQueueItemOptions { .. } => MutationKind::SetQueueItemOptions,
+            Self::CancelQueueItem { .. } => MutationKind::CancelQueueItem,
+            Self::Stop { .. } => MutationKind::Stop,
+            Self::AddProfile { .. } => MutationKind::AddProfile,
+            Self::RespondApproval { .. } => MutationKind::RespondApproval,
+            Self::Execute { .. } => MutationKind::Execute,
+            Self::Commit { .. } => MutationKind::Commit,
+            Self::Apply { .. } => MutationKind::Apply,
+        }
+    }
+
+    /// The work-item kind this change enqueues, if any. A retry keeps the
+    /// original's kind, which only the master knows.
     pub const fn item_kind(&self) -> Option<ItemKind> {
         match self {
             Self::SendTurn { .. } => Some(ItemKind::Turn),
+            Self::Regenerate { .. } => Some(ItemKind::Regenerate),
+            Self::EditAndResend { .. } => Some(ItemKind::EditAndResend),
+            Self::SetActiveBranch { .. } => Some(ItemKind::SetActiveBranch),
+            Self::SetPolicy { .. } => Some(ItemKind::SetPolicy),
+            Self::GenerateTitle { .. } => Some(ItemKind::GenerateTitle),
             Self::Stop { .. } => Some(ItemKind::Stop),
             Self::Execute { .. } => Some(ItemKind::Execute),
             Self::Commit { .. } => Some(ItemKind::Commit),
@@ -265,7 +395,68 @@ impl Mutation {
         }
     }
 
-    /// Whether this change holds a secret, which a cache must never store.
+    /// The existing item a queue edit or retry targets.
+    pub const fn target_item(&self) -> Option<ItemId> {
+        match self {
+            Self::MoveQueueItem { item, .. }
+            | Self::ReplaceQueueItem { item, .. }
+            | Self::SetQueueItemOptions { item, .. }
+            | Self::CancelQueueItem { item, .. }
+            | Self::Retry { item, .. } => Some(*item),
+            _ => None,
+        }
+    }
+
+    /// The item revision this change depends on; a newer one is a conflict.
+    pub const fn expected_revision(&self) -> Option<u32> {
+        match self {
+            Self::MoveQueueItem {
+                expected_revision, ..
+            }
+            | Self::ReplaceQueueItem {
+                expected_revision, ..
+            }
+            | Self::SetQueueItemOptions {
+                expected_revision, ..
+            } => Some(*expected_revision),
+            Self::CancelQueueItem {
+                expected_revision, ..
+            } => *expected_revision,
+            _ => None,
+        }
+    }
+
+    /// Re-targets a revision-checked edit at `revision`.
+    pub(crate) fn rebase(&mut self, revision: u32) {
+        match self {
+            Self::MoveQueueItem {
+                expected_revision, ..
+            }
+            | Self::ReplaceQueueItem {
+                expected_revision, ..
+            }
+            | Self::SetQueueItemOptions {
+                expected_revision, ..
+            } => *expected_revision = revision,
+            Self::CancelQueueItem {
+                expected_revision: Some(expected),
+                ..
+            } => *expected = revision,
+            _ => {}
+        }
+    }
+
+    /// User text that may need an upload.
+    pub(crate) fn text(&self) -> Option<&str> {
+        match self {
+            Self::SendTurn { markdown, .. }
+            | Self::EditAndResend { markdown, .. }
+            | Self::ReplaceQueueItem { markdown, .. } => Some(markdown),
+            _ => None,
+        }
+    }
+
+    /// Whether this change holds a secret, which never enters the outbox or a cache.
     pub const fn carries_secret(&self) -> bool {
         matches!(
             self,

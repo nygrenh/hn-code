@@ -15,7 +15,6 @@ use crate::correlation::Purpose;
 use crate::session::SessionModel;
 use crate::subscriptions::{Target, Wanted};
 use crate::view::{DeltaPreference, FollowMode, IntentStatus, MasterPhase, SyncState};
-use crate::wire::intent_out::mutation_body;
 
 impl MasterState {
     /// Sends what is due: subscriptions from their cursors, then the outbox.
@@ -46,16 +45,16 @@ impl MasterState {
                 if self.corr.inflight() >= max_inflight {
                     return;
                 }
-                let body = match self
-                    .outbox
-                    .get(intent)
-                    .map(|entry| mutation_body(&entry.mutation, entry.key))
-                {
+                let body = match self.entry_body(ctx, intent) {
                     Some(Ok(body)) => body,
                     // Checked when queued, so a failure here is only defensive.
                     Some(Err(failure)) => {
-                        self.outbox.remove(intent);
+                        let session = self
+                            .outbox
+                            .remove(intent)
+                            .and_then(|entry| entry.mutation.session());
                         ctx.intent(intent, IntentStatus::Failed(failure));
+                        self.outbox_changed(ctx, session);
                         continue;
                     }
                     None => continue,
@@ -88,6 +87,7 @@ impl MasterState {
                     from: self.attention.cursor().map(|seq| AttentionCursor { seq }),
                 })
             }
+            Target::Queue(session) => self.queue_subscribe(session),
             Target::Session(session) => {
                 let model = self
                     .sessions

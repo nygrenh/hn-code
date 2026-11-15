@@ -7,20 +7,22 @@ use crate::prelude::*;
 
 use id_base::IdempotencyKey;
 use protocol::{
-    AddProfile, AllowRuleSpecW, ApplyItem, Archived, ClientBody, CommitItem, CreateSession,
-    Decision, EnqueueApply, EnqueueCommit, EnqueueExecute, EnqueueTurn, ExecuteItem, GetMasterInfo,
-    GetSession, ListApprovals, ListProfiles, ListProjects, ListSessions, MessageContent, PageToken,
+    AddProfile, AllowRuleSpecW, ArchiveSession, Archived, BlobRefW, ClientBody, CreateSession,
+    Decision, DeleteSession, GetMasterInfo, GetSession, ListApprovals, ListProfiles, ListProjects,
+    ListQueue, ListSessions, MAX_INLINE_TEXT, MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken,
     ProfileParamsW, ReadBlob, ReasoningLevel, RegisterProject, RenameSession, RespondApproval,
-    SessionPolicySpec, Stop, TurnItem, WireBytes, WireDigest,
+    SearchSessions, SessionPolicySpec, UnarchiveSession, WireBytes, WireDigest,
 };
 
+use crate::outbox::MESSAGE_MEDIA_TYPE;
 use crate::view::{
-    AllowRule, ApplyTarget, ApprovalDecision, ApprovalFilter, Delivery, IncludeArchived,
-    IntentFailure, Mode, Mutation, ReadRequest, RuleMatcher, SessionPolicyChoice, StopRequest,
-    TurnOverrides,
+    AllowRule, ApprovalDecision, ApprovalFilter, Delivery, IncludeArchived, IntentFailure, Mode,
+    Mutation, ReadRequest, RuleMatcher, SessionPolicyChoice, TurnOverrides,
 };
 
-fn wire_mode(mode: Mode) -> protocol::Mode {
+mod work;
+
+pub(crate) fn wire_mode(mode: Mode) -> protocol::Mode {
     protocol::Mode::new(mode.code())
 }
 
@@ -38,6 +40,13 @@ fn wire_overrides(overrides: TurnOverrides) -> protocol::TurnOverrides {
     }
 }
 
+const fn wire_delivery(delivery: Delivery) -> protocol::Delivery {
+    match delivery {
+        Delivery::NextTurn => protocol::Delivery::NextTurn,
+        Delivery::Steer => protocol::Delivery::Steer,
+    }
+}
+
 fn wire_policy(policy: SessionPolicyChoice) -> SessionPolicySpec {
     SessionPolicySpec {
         mode: wire_mode(policy.mode),
@@ -45,7 +54,7 @@ fn wire_policy(policy: SessionPolicyChoice) -> SessionPolicySpec {
     }
 }
 
-fn wire_rule(rule: &AllowRule) -> Result<AllowRuleSpecW, IntentFailure> {
+fn wire_rule(rule: &AllowRule, field: &str) -> Result<AllowRuleSpecW, IntentFailure> {
     let matcher = match &rule.matcher {
         RuleMatcher::Any => protocol::RuleMatcher::Any,
         RuleMatcher::ArgvPrefix(argv) => protocol::RuleMatcher::ArgvPrefix(argv.clone()),
@@ -54,7 +63,7 @@ fn wire_rule(rule: &AllowRule) -> Result<AllowRuleSpecW, IntentFailure> {
     let matcher = matcher
         .to_open()
         .map_err(|_error| IntentFailure::InvalidRequest {
-            field: String::from("remember"),
+            field: field.to_owned(),
         })?;
     Ok(AllowRuleSpecW {
         tool: rule.tool.clone(),
@@ -63,13 +72,40 @@ fn wire_rule(rule: &AllowRule) -> Result<AllowRuleSpecW, IntentFailure> {
     })
 }
 
+/// The longest prefix of `text` of at most `max` bytes that ends on a char boundary.
+pub(crate) fn utf8_prefix(text: &str, max: usize) -> String {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    text.get(..end).unwrap_or_default().to_owned()
+}
+
+/// Message content: inline, or the uploaded blob with a UTF-8 safe preview.
+fn content(text: &str, blob: Option<&BlobRefW>) -> MessageContent {
+    match blob {
+        Some(blob) => MessageContent::Blob {
+            blob: blob.clone(),
+            preview: utf8_prefix(text, MAX_PREVIEW),
+        },
+        None => MessageContent::Inline {
+            markdown: text.to_owned(),
+        },
+    }
+}
+
 /// The request body of one send; every send of a change uses the same `key`.
+/// `blob` replaces the change's text once it was uploaded.
 ///
 /// Fails only for a value the wire cannot carry; nothing is sent then.
 pub(crate) fn mutation_body(
     mutation: &Mutation,
     key: IdempotencyKey,
+    blob: Option<&BlobRefW>,
 ) -> Result<ClientBody, IntentFailure> {
+    if let Some(body) = work::work_body(mutation, key, blob)? {
+        return Ok(body);
+    }
     Ok(match mutation {
         Mutation::RespondApproval {
             session,
@@ -85,39 +121,11 @@ pub(crate) fn mutation_body(
                     reason: reason.clone(),
                 },
             },
-            remember: remember.as_ref().map(wire_rule).transpose()?,
+            remember: remember
+                .as_ref()
+                .map(|rule| wire_rule(rule, "remember"))
+                .transpose()?,
             idempotency_key: key,
-        }),
-        Mutation::Execute {
-            session,
-            argv,
-            cwd,
-            timeout_s,
-        } => ClientBody::EnqueueExecute(EnqueueExecute {
-            session_id: *session.id(),
-            idempotency_key: key,
-            item: ExecuteItem {
-                argv: argv.clone(),
-                cwd: cwd.clone(),
-                timeout_s: *timeout_s,
-            },
-        }),
-        Mutation::Commit { session, message } => ClientBody::EnqueueCommit(EnqueueCommit {
-            session_id: *session.id(),
-            idempotency_key: key,
-            item: CommitItem {
-                message: message.clone(),
-            },
-        }),
-        Mutation::Apply { session, target } => ClientBody::EnqueueApply(EnqueueApply {
-            session_id: *session.id(),
-            idempotency_key: key,
-            item: ApplyItem {
-                target: match target {
-                    ApplyTarget::DefaultBranch => protocol::ApplyTarget::DefaultBranch,
-                    ApplyTarget::Branch(branch) => protocol::ApplyTarget::Branch(branch.clone()),
-                },
-            },
         }),
         Mutation::RegisterProject {
             name,
@@ -145,34 +153,17 @@ pub(crate) fn mutation_body(
             title: title.clone(),
             idempotency_key: key,
         }),
-        Mutation::SendTurn {
-            session,
-            markdown,
-            overrides,
-            delivery,
-        } => ClientBody::EnqueueTurn(EnqueueTurn {
+        Mutation::ArchiveSession { session } => ClientBody::ArchiveSession(ArchiveSession {
             session_id: *session.id(),
             idempotency_key: key,
-            item: TurnItem {
-                content: MessageContent::Inline {
-                    markdown: markdown.clone(),
-                },
-                attachments: Vec::new(),
-                overrides: wire_overrides(*overrides),
-                delivery: match delivery {
-                    Delivery::NextTurn => protocol::Delivery::NextTurn,
-                    Delivery::Steer => protocol::Delivery::Steer,
-                },
-            },
         }),
-        Mutation::Stop { session, request } => ClientBody::Stop(Stop {
+        Mutation::UnarchiveSession { session } => ClientBody::UnarchiveSession(UnarchiveSession {
             session_id: *session.id(),
             idempotency_key: key,
-            scope: match request {
-                StopRequest::RunningTurn => protocol::StopScope::RunningTurn,
-                StopRequest::Item(item) => protocol::StopScope::Item(*item),
-                StopRequest::Everything => protocol::StopScope::Everything,
-            },
+        }),
+        Mutation::DeleteSession { session } => ClientBody::DeleteSession(DeleteSession {
+            session_id: *session.id(),
+            idempotency_key: key,
         }),
         Mutation::AddProfile {
             name,
@@ -197,7 +188,35 @@ pub(crate) fn mutation_body(
             secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
             idempotency_key: key,
         }),
+        // Every work and queue mutation was built above.
+        _ => {
+            return Err(IntentFailure::InvalidRequest {
+                field: String::from("mutation"),
+            });
+        }
     })
+}
+
+/// The body a change is checked with when queued: long text is checked as the
+/// blob it will become, since the codec deciding the upload is not known yet.
+pub(crate) fn intent_body(
+    mutation: &Mutation,
+    key: IdempotencyKey,
+) -> Result<ClientBody, IntentFailure> {
+    let placeholder = match mutation.text() {
+        Some(text) if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_UPLOAD => {
+            return Err(IntentFailure::InvalidRequest {
+                field: String::from("markdown"),
+            });
+        }
+        Some(text) if text.len() > MAX_INLINE_TEXT => Some(BlobRefW {
+            digest: WireDigest::from_bytes([0; 32]),
+            size: u64::try_from(text.len()).unwrap_or(u64::MAX),
+            media_type: String::from(MESSAGE_MEDIA_TYPE),
+        }),
+        _ => None,
+    };
+    mutation_body(mutation, key, placeholder.as_ref())
 }
 
 /// The request body of a read.
@@ -232,6 +251,25 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
             include_archived: wire_archived(include_archived),
             after: after.map(|cursor| PageToken::new(WireBytes::new(cursor.0))),
             limit,
+        }),
+        ReadRequest::SearchSessions {
+            query,
+            project,
+            include_archived,
+            limit,
+            ..
+        } => ClientBody::SearchSessions(SearchSessions {
+            query,
+            project_id: project,
+            include_archived: wire_archived(include_archived),
+            limit,
+        }),
+        ReadRequest::ListQueue {
+            session,
+            include_terminal,
+        } => ClientBody::ListQueue(ListQueue {
+            session_id: *session.id(),
+            include_terminal,
         }),
         ReadRequest::GetSession(session) => ClientBody::GetSession(GetSession {
             session_id: *session.id(),

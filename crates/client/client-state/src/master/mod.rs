@@ -17,17 +17,20 @@ use crate::correlation::{CorrTable, Pending, Purpose};
 use crate::machine::{ConnectionId, OutboundFrame, TransportEvent};
 use crate::outbox::Outbox;
 use crate::ports::Entropy;
+use crate::queue::QueueModel;
 use crate::session::SessionModel;
 use crate::subscriptions::{SubTable, Target, Wanted};
 use crate::view::{
     AttentionView, ClientEvent, ConnectionView, DeltaPreference, DeviceView, FollowMode,
     IntentFailure, IntentId, IntentStatus, MasterPhase, MasterSpec, OutboxRow, PairingTicket,
-    ProtocolViolation, SessionChange, SessionListView, SessionView, SyncState,
+    ProtocolViolation, QueueView, SessionChange, SessionListView, SessionView, SyncState,
 };
 
 mod frames;
 mod intents;
+mod outbox;
 mod pump;
+mod queue;
 
 /// What one `handle` call works with.
 pub(crate) struct Ctx<'a> {
@@ -73,6 +76,7 @@ pub(crate) struct MasterState {
     catalog: CatalogProjection,
     attention: AttentionProjection,
     sessions: BTreeMap<SessionId, SessionModel>,
+    queues: BTreeMap<SessionId, QueueModel>,
     phase_deadline: Option<Instant>,
     next_ping: Option<Instant>,
     liveness_deadline: Option<Instant>,
@@ -103,6 +107,7 @@ impl MasterState {
             catalog: CatalogProjection::default(),
             attention: AttentionProjection::default(),
             sessions: BTreeMap::new(),
+            queues: BTreeMap::new(),
             phase_deadline: None,
             next_ping: None,
             liveness_deadline: None,
@@ -131,8 +136,37 @@ impl MasterState {
         }
     }
 
+    /// The catalog with this client's unconfirmed lifecycle changes laid over it.
     pub(crate) fn session_list(&self) -> SessionListView {
-        self.catalog.view()
+        let mut view = self.catalog.view();
+        for entry in self.outbox.entries() {
+            if entry.state() == crate::view::OutboxState::Conflict {
+                continue;
+            }
+            let Some(session) = entry.mutation.session() else {
+                continue;
+            };
+            let row = view.sessions.iter_mut().find(|row| *row.id.id() == session);
+            match (&entry.mutation, row) {
+                (crate::view::Mutation::ArchiveSession { .. }, Some(row)) => row.archived = true,
+                (crate::view::Mutation::UnarchiveSession { .. }, Some(row)) => {
+                    row.archived = false;
+                }
+                (crate::view::Mutation::RenameSession { title, .. }, Some(row)) => {
+                    row.title.clone_from(title);
+                    row.title_source = crate::view::TitleSource::User;
+                }
+                (crate::view::Mutation::DeleteSession { .. }, Some(_)) => {
+                    view.sessions.retain(|row| *row.id.id() != session);
+                }
+                _ => {}
+            }
+        }
+        view
+    }
+
+    pub(crate) fn queue(&self, session: SessionId) -> Option<QueueView> {
+        self.queue_view(session)
     }
 
     pub(crate) fn attention(&self) -> AttentionView {
@@ -316,7 +350,7 @@ impl MasterState {
         self.next_ping = None;
         self.liveness_deadline = None;
         for pending in self.corr.reset() {
-            if let Purpose::Read(intent) = pending.purpose {
+            if let Purpose::Read(intent) | Purpose::Direct(intent) = pending.purpose {
                 ctx.intent(intent, IntentStatus::Failed(IntentFailure::ConnectionLost));
             }
         }
@@ -324,8 +358,10 @@ impl MasterState {
             ctx.intent(intent, IntentStatus::Uncertain);
         }
         for target in self.subs.connection_lost() {
-            if let Target::Session(session) = target {
-                self.detach_session(ctx, session);
+            match target {
+                Target::Session(session) => self.detach_session(ctx, session),
+                Target::Queue(session) => self.detach_queue(ctx, session),
+                Target::SessionList | Target::Attention => {}
             }
         }
     }
@@ -470,7 +506,7 @@ impl MasterState {
     fn request_expired(&mut self, ctx: &mut Ctx<'_>, pending: Pending) {
         match pending.purpose {
             Purpose::Ping | Purpose::Unsubscribe(_) => {}
-            Purpose::Read(intent) => {
+            Purpose::Read(intent) | Purpose::Direct(intent) => {
                 ctx.intent(intent, IntentStatus::Failed(IntentFailure::Timeout));
             }
             Purpose::Outbox(intent) if self.outbox.get(intent).is_some() => {

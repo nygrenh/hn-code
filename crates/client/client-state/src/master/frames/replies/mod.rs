@@ -83,10 +83,16 @@ impl MasterState {
         failure: IntentFailure,
     ) {
         match pending.purpose {
-            Purpose::Read(intent) => ctx.intent(intent, IntentStatus::Failed(failure)),
-            Purpose::Outbox(intent) => {
-                self.outbox.remove(intent);
+            Purpose::Read(intent) | Purpose::Direct(intent) => {
                 ctx.intent(intent, IntentStatus::Failed(failure));
+            }
+            Purpose::Outbox(intent) => {
+                let session = self
+                    .outbox
+                    .remove(intent)
+                    .and_then(|entry| entry.mutation.session());
+                ctx.intent(intent, IntentStatus::Failed(failure));
+                self.outbox_changed(ctx, session);
             }
             Purpose::Ping | Purpose::Unsubscribe(_) => {}
             Purpose::Subscribe(_) | Purpose::Pair => self.fail_connection(ctx, None),
@@ -104,27 +110,31 @@ impl MasterState {
                 let status = self.reply_status(body);
                 ctx.intent(intent, status);
             }
-            (Purpose::Outbox(intent), body) => {
-                // Already abandoned locally: the late answer changes nothing.
-                if self.outbox.remove(intent).is_some() {
-                    self.note_reply(ctx, &body);
-                    let status = self.reply_status(body);
-                    ctx.intent(intent, status);
-                }
+            (Purpose::Direct(intent), body) => {
+                self.note_reply(ctx, None, &body);
+                let status = self.reply_status(body);
+                ctx.intent(intent, status);
             }
+            (Purpose::Outbox(intent), body) => self.on_outbox_reply(ctx, intent, body),
             (Purpose::Pair | Purpose::Subscribe(_), _) => self.fail_connection(ctx, None),
         }
     }
 
-    pub(super) fn reply_status(&self, body: ServerBody) -> IntentStatus {
+    pub(in crate::master) fn reply_status(&self, body: ServerBody) -> IntentStatus {
         match reply(self.id, body) {
             Ok(view) => IntentStatus::Completed(view),
             Err(_) => IntentStatus::Failed(IntentFailure::MalformedResponse),
         }
     }
 
-    /// A mutation's reply may precede the feed: rows appear at once.
-    pub(super) fn note_reply(&mut self, ctx: &mut Ctx<'_>, body: &ServerBody) {
+    /// A mutation's reply may precede the feed: rows appear at once. `session`
+    /// names the session of the outbox entry it answers.
+    pub(in crate::master) fn note_reply(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        session: Option<id_base::SessionId>,
+        body: &ServerBody,
+    ) {
         match body {
             ServerBody::ProjectUpdated(updated) => {
                 if let Ok(view) = project_view(self.id, updated.project.clone()) {
@@ -134,8 +144,31 @@ impl MasterState {
             }
             ServerBody::SessionUpdated(updated) => {
                 if let Ok(view) = session_row(self.id, updated.session.clone()) {
-                    self.catalog.note_session(&view);
+                    // A session-scoped change of ours is the newest row; a create only adds.
+                    if session.is_some() {
+                        self.catalog.replace_session(view);
+                    } else {
+                        self.catalog.note_session(&view);
+                    }
                     ctx.emit(ClientEvent::SessionListChanged { master: self.id });
+                }
+            }
+            ServerBody::SessionDeleted(deleted) => {
+                self.catalog.remove_session(deleted.session_id);
+                ctx.emit(ClientEvent::SessionListChanged { master: self.id });
+            }
+            ServerBody::Enqueued(protocol::Enqueued {
+                item,
+                queue_change_seq,
+                ..
+            })
+            | ServerBody::QueueItemEdited(protocol::QueueItemEdited {
+                item,
+                queue_change_seq,
+                ..
+            }) => {
+                if let Some(model) = session.and_then(|session| self.queues.get_mut(&session)) {
+                    model.note_reply(self.id, item.clone(), *queue_change_seq);
                 }
             }
             _ => {}
@@ -155,51 +188,19 @@ impl MasterState {
                 };
                 ctx.intent(intent, IntentStatus::Failed(result));
             }
+            // Sent once: a timeout leaves the outcome unknown and the caller decides.
+            Purpose::Direct(intent) => {
+                let result = match failure.code {
+                    RpcCode::Timeout => IntentFailure::Timeout,
+                    RpcCode::PreconditionFailed | RpcCode::IdempotencyConflict => {
+                        IntentFailure::Conflict(failure)
+                    }
+                    _ => IntentFailure::Rejected(failure),
+                };
+                ctx.intent(intent, IntentStatus::Failed(result));
+            }
             Purpose::Outbox(intent) => self.on_outbox_error(ctx, intent, failure),
             Purpose::Subscribe(sub) => self.on_subscribe_error(ctx, sub, error),
-        }
-    }
-
-    pub(super) fn on_outbox_error(
-        &mut self,
-        ctx: &mut Ctx<'_>,
-        intent: crate::view::IntentId,
-        failure: crate::view::RpcFailure,
-    ) {
-        if self.outbox.get(intent).is_none() {
-            return;
-        }
-        let delay = self.outbox.retry_delay(intent, ctx.config.backoff_max);
-        match failure.code {
-            // Outcome unknown: the same key resolves it (S3-2 §3.0).
-            RpcCode::Timeout => {
-                self.outbox.mark_uncertain(intent, Some(ctx.now + delay));
-                ctx.intent(intent, IntentStatus::Uncertain);
-            }
-            // Refused before anything was recorded: try again as told.
-            RpcCode::Busy => {
-                let delay = failure.retry_after_ms.map_or(delay, millis);
-                self.outbox.mark_retry(intent, ctx.now + delay);
-            }
-            RpcCode::IdempotencyConflict | RpcCode::PreconditionFailed => {
-                self.outbox.remove(intent);
-                // A lost approval race is an outcome of its own, not a rebase.
-                let failure = match failure.detail {
-                    RpcFailureDetail::Precondition(PreconditionView::ApprovalResolved {
-                        state,
-                        by,
-                    }) => IntentFailure::ApprovalResolved { state, by },
-                    _ => IntentFailure::Conflict(failure),
-                };
-                ctx.intent(intent, IntentStatus::Failed(failure));
-            }
-            _ => {
-                self.outbox.remove(intent);
-                ctx.intent(
-                    intent,
-                    IntentStatus::Failed(IntentFailure::Rejected(failure)),
-                );
-            }
         }
     }
 
@@ -231,6 +232,10 @@ impl MasterState {
         };
         let session = match target {
             Target::Session(session) => Some(session),
+            Target::Queue(queue) => {
+                self.detach_queue(ctx, queue);
+                None
+            }
             Target::SessionList | Target::Attention => None,
         };
         if let Some(session) = session {
@@ -254,6 +259,11 @@ impl MasterState {
                     self.catalog = crate::catalog::CatalogProjection::default();
                 }
                 Target::Attention => self.attention.reset(),
+                Target::Queue(queue) => {
+                    if let Some(model) = self.queues.get_mut(&queue) {
+                        model.reset();
+                    }
+                }
             }
             return;
         }

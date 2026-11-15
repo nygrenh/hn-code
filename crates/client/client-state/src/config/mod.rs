@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use protocol::{DEFAULT_IDLE_MS, WireCodec};
 
+use crate::view::ConflictPolicy;
+
 /// Bounds and deadlines of the client core (S3-2 §5.6, S3-1 §3.2).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClientConfig {
@@ -36,6 +38,8 @@ pub struct ClientConfig {
     pub max_outbox: usize,
     /// Age at which an unconfirmed change is abandoned.
     pub outbox_max_age: Duration,
+    /// What happens to a queue edit whose revision went stale.
+    pub conflict_policy: ConflictPolicy,
 }
 
 impl Default for ClientConfig {
@@ -53,6 +57,7 @@ impl Default for ClientConfig {
             backoff_max: Duration::from_secs(30),
             max_outbox: 256,
             outbox_max_age: Duration::from_secs(24 * 60 * 60),
+            conflict_policy: ConflictPolicy::Ask,
         }
     }
 }

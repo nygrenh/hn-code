@@ -86,7 +86,7 @@ fn profile_view(master: MasterId, profile: ProfileInfo) -> ProfileView {
     }
 }
 
-fn work_item(master: MasterId, item: WorkItemSummary) -> Result<WorkItemView, Error> {
+pub(crate) fn work_item(master: MasterId, item: WorkItemSummary) -> Result<WorkItemView, Error> {
     let outcome = item.state.outcome;
     Ok(WorkItemView {
         id: Q::new(master, item.item_id),
@@ -219,6 +219,22 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
             Box::new(work_item(master, body.item)?),
             replayed(body.replayed),
         ),
+        ServerBody::QueueItemEdited(body) => IntentReply::QueueItemEdited(
+            Box::new(work_item(master, body.item)?),
+            replayed(body.replayed),
+        ),
+        ServerBody::SessionDeleted(body) => {
+            IntentReply::SessionDeleted(Q::new(master, body.session_id), replayed(body.replayed))
+        }
+        ServerBody::QueuePage(body) => IntentReply::Queue {
+            items: body
+                .items
+                .into_iter()
+                .map(|item| work_item(master, item))
+                .collect::<Result<_, _>>()?,
+            change_seq: body.queue_change_seq,
+            complete: body.page == protocol::Page::Last,
+        },
         ServerBody::StopAccepted(body) => {
             let replay = replayed(body.replayed);
             IntentReply::StopAccepted(stop_view(body), replay)
@@ -324,6 +340,10 @@ fn precondition(current: PreconditionCurrent) -> PreconditionView {
         PreconditionCurrent::ItemState(state) => {
             PreconditionView::ItemState(ItemState::from_code(state.state.get()))
         }
+        PreconditionCurrent::UploadOffset(received) => PreconditionView::UploadOffset(received),
+        PreconditionCurrent::Incomplete => PreconditionView::UploadIncomplete,
+        PreconditionCurrent::LaneMismatch => PreconditionView::LaneMismatch,
+        PreconditionCurrent::ActiveSessions(count) => PreconditionView::ActiveSessions(count),
         _ => PreconditionView::Other,
     }
 }
