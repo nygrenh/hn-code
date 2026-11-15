@@ -9,8 +9,8 @@ use std::{
 };
 
 use master_endpoint::{
-    AdminSocket, Endpoint, EndpointConfig, EndpointConfigParts, StoreBlobReader, WsListener,
-    re_exports::ServerTransport,
+    AdminSocket, Endpoint, EndpointConfig, EndpointConfigParts, StoreBlobReader, StoreUploads,
+    WsListener, re_exports::ServerTransport,
 };
 use master_runtime::MasterRuntime;
 use observe_base::tracing::{info, warn};
@@ -100,6 +100,11 @@ impl Services {
             Arc::clone(runtime),
             Box::new(WsListener::new(transport)),
             Arc::new(StoreBlobReader::new(root, compose::blob_store(pool))),
+            Arc::new(StoreUploads::new(
+                root,
+                compose::upload_stage(pool),
+                compose::upload_fault,
+            )),
             config,
         )
         .map_err(|error| Error::endpoint(error, "endpoint not started"))?;

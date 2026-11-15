@@ -26,6 +26,7 @@ use crate::{
     admission::{Admission, DeviceSlot},
     conn::outbound::{Limits, Outbound, SubKey},
     transport::Accepted,
+    uploads::Uploads,
     wire::errors::internal,
 };
 
@@ -42,6 +43,7 @@ pub(crate) struct Shared {
     pub(crate) capacities: RuntimeCapacities,
     pub(crate) config: EndpointConfig,
     pub(crate) blobs: Arc<dyn BlobReader>,
+    pub(crate) uploads: Uploads,
     pub(crate) admission: Admission,
     pub(crate) master_id: MasterId,
 }

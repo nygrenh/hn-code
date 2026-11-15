@@ -28,6 +28,10 @@ use work_queue::{
 
 use crate::wire::errors::malformed_request;
 
+pub(crate) use work::{edit_and_resend, generate_title, regenerate, set_active_branch, set_policy};
+
+mod work;
+
 fn check<T, E>(field: &'static str, value: Result<T, E>) -> Result<T, WireError> {
     value.map_err(|_rejected| malformed_request(field))
 }
@@ -172,7 +176,26 @@ pub(crate) fn enqueue_turn(
     by: work_queue::Actor,
 ) -> Result<EnqueueRequest, WireError> {
     let item = &body.item;
-    let content = match &item.content {
+    let message = turn_message(&item.content, &item.attachments)?;
+    let delivery = match item.delivery {
+        protocol::Delivery::NextTurn => Delivery::NextTurn,
+        protocol::Delivery::Steer => Delivery::Steer,
+    };
+    turn_request(
+        TurnPayload::Turn(message),
+        overrides(item.overrides)?,
+        delivery,
+        by,
+        body.idempotency_key,
+    )
+}
+
+/// A message with its attachments, re-checked as domain values.
+pub(crate) fn turn_message(
+    content: &protocol::MessageContent,
+    attachments: &[protocol::AttachmentRefW],
+) -> Result<TurnMessage, WireError> {
+    let content = match content {
         protocol::MessageContent::Inline { markdown } => {
             check("content", MessageContent::inline(markdown.as_str()))?
         }
@@ -185,8 +208,7 @@ pub(crate) fn enqueue_turn(
             ),
         )?,
     };
-    let attachments = item
-        .attachments
+    let attachments = attachments
         .iter()
         .map(|attachment| {
             Ok(Attachment {
@@ -195,29 +217,29 @@ pub(crate) fn enqueue_turn(
             })
         })
         .collect::<Result<Vec<_>, WireError>>()?;
-    let message = check("content", TurnMessage::new(content, attachments))?;
-    let overrides = TurnOverrides {
-        profile: item.overrides.profile,
-        mode: item.overrides.mode.map(mode).transpose()?,
-    };
-    let delivery = match item.delivery {
-        protocol::Delivery::NextTurn => Delivery::NextTurn,
-        protocol::Delivery::Steer => Delivery::Steer,
-    };
+    check("content", TurnMessage::new(content, attachments))
+}
+
+pub(crate) fn overrides(wire: protocol::TurnOverrides) -> Result<TurnOverrides, WireError> {
+    Ok(TurnOverrides {
+        profile: wire.profile,
+        mode: wire.mode.map(mode).transpose()?,
+    })
+}
+
+/// Queues `payload` in the turn lane.
+pub(crate) fn turn_request(
+    payload: TurnPayload,
+    overrides: TurnOverrides,
+    delivery: Delivery,
+    by: work_queue::Actor,
+    key: id_base::IdempotencyKey,
+) -> Result<EnqueueRequest, WireError> {
     let command = check(
         "item",
-        EnqueueCommand::new(
-            Lane::Turn,
-            ItemPayload::Turn(TurnPayload::Turn(message)),
-            overrides,
-            delivery,
-        ),
+        EnqueueCommand::new(Lane::Turn, ItemPayload::Turn(payload), overrides, delivery),
     )?;
-    Ok(EnqueueRequest {
-        command,
-        by,
-        key: body.idempotency_key,
-    })
+    Ok(EnqueueRequest { command, by, key })
 }
 
 /// Queues `payload` in the workspace lane.
@@ -293,7 +315,11 @@ pub(crate) fn respond_approval(
 ) -> Result<RespondApprovalRequest, WireError> {
     let decision = match &body.decision {
         protocol::Decision::Approve => ApprovalDecision::Approve {
-            remember: body.remember.as_ref().map(allow_rule).transpose()?,
+            remember: body
+                .remember
+                .as_ref()
+                .map(|spec| allow_rule(spec, "remember"))
+                .transpose()?,
         },
         protocol::Decision::Deny { reason } => {
             if body.remember.is_some() {
@@ -313,14 +339,19 @@ pub(crate) fn respond_approval(
     })
 }
 
-fn allow_rule(spec: &protocol::AllowRuleSpecW) -> Result<AllowRuleSpec, WireError> {
+/// An allow-rule spec; `field` names it in errors.
+pub(crate) fn allow_rule(
+    spec: &protocol::AllowRuleSpecW,
+    field: &str,
+) -> Result<AllowRuleSpec, WireError> {
+    let invalid = |part: &str| malformed_request(&format!("{field}.{part}"));
     let effect = match spec.effect {
         protocol::ToolEffect::READ_WORKSPACE => Effect::ReadWorkspace,
         protocol::ToolEffect::WRITE_WORKSPACE => Effect::WriteWorkspace,
         protocol::ToolEffect::RUN_PROCESS => Effect::RunProcess,
         protocol::ToolEffect::NETWORK => Effect::Network,
         protocol::ToolEffect::EXTERNAL => Effect::External,
-        _ => return Err(malformed_request("remember.effect")),
+        _ => return Err(invalid("effect")),
     };
     let matcher = match protocol::RuleMatcher::from_open(&spec.matcher) {
         Ok(Some(protocol::RuleMatcher::Any)) => AllowMatcher::Any,
@@ -331,20 +362,19 @@ fn allow_rule(spec: &protocol::AllowRuleSpecW) -> Result<AllowRuleSpec, WireErro
                     .iter()
                     .any(|word| word.is_empty() || word.contains(char::is_whitespace))
             {
-                return Err(malformed_request("remember.matcher"));
+                return Err(invalid("matcher"));
             }
-            AllowMatcher::ArgvPrefix(check(
-                "remember.matcher",
-                RulePattern::new(argv.join(" ").as_str()),
-            )?)
+            AllowMatcher::ArgvPrefix(
+                RulePattern::new(argv.join(" ").as_str()).map_err(|_| invalid("matcher"))?,
+            )
         }
         Ok(Some(protocol::RuleMatcher::PathGlob(glob))) => {
-            AllowMatcher::PathGlob(check("remember.matcher", RulePattern::new(glob.as_str()))?)
+            AllowMatcher::PathGlob(RulePattern::new(glob.as_str()).map_err(|_| invalid("matcher"))?)
         }
-        Ok(None) | Err(_) => return Err(malformed_request("remember.matcher")),
+        Ok(None) | Err(_) => return Err(invalid("matcher")),
     };
     Ok(AllowRuleSpec {
-        tool: check("remember.tool", AllowRuleTool::new(spec.tool.as_str()))?,
+        tool: AllowRuleTool::new(spec.tool.as_str()).map_err(|_| invalid("tool"))?,
         effect,
         matcher,
     })

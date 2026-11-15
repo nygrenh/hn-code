@@ -50,6 +50,14 @@ pub struct EndpointConfigParts {
     pub invalid_frame_limit: usize,
     /// The window of the `invalid_frame` limit.
     pub invalid_frame_window: Duration,
+    /// Staged uploads tracked at once, across every device and session.
+    pub max_staged_uploads: usize,
+    /// Staged uploads one device may hold at once.
+    pub max_staged_per_device: usize,
+    /// A staged upload expires this long after its last chunk.
+    pub upload_ttl: Duration,
+    /// How often expired uploads are swept.
+    pub upload_sweep_period: Duration,
 }
 
 impl EndpointConfigParts {
@@ -78,6 +86,10 @@ impl EndpointConfigParts {
             pairing_window: Duration::from_secs(60),
             invalid_frame_limit: 8,
             invalid_frame_window: Duration::from_secs(60),
+            max_staged_uploads: 256,
+            max_staged_per_device: 16,
+            upload_ttl: Duration::from_secs(60 * 60),
+            upload_sweep_period: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -111,6 +123,8 @@ impl EndpointConfig {
             ("outbound_bytes", parts.outbound_bytes),
             ("sub_backlog_frames", parts.sub_backlog_frames),
             ("invalid_frame_limit", parts.invalid_frame_limit),
+            ("max_staged_uploads", parts.max_staged_uploads),
+            ("max_staged_per_device", parts.max_staged_per_device),
         ];
         if let Some((field, _)) = bounds.iter().find(|(_, value)| *value == 0) {
             return Err(Error::invalid_field(field));
@@ -124,6 +138,8 @@ impl EndpointConfig {
             ("drain_deadline", parts.drain_deadline),
             ("pairing_window", parts.pairing_window),
             ("invalid_frame_window", parts.invalid_frame_window),
+            ("upload_ttl", parts.upload_ttl),
+            ("upload_sweep_period", parts.upload_sweep_period),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(Error::invalid_field(field));

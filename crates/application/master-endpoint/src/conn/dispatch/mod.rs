@@ -22,6 +22,8 @@ use crate::{
     },
 };
 
+mod blob;
+mod lifecycle;
 mod work;
 
 /// Most tools `MasterInfo` carries.
@@ -66,6 +68,11 @@ pub(crate) async fn run(conn: Arc<Conn>, corr: Corr, body: ClientBody, order: Op
     if let Some(done) = done {
         done.send_replace(true);
     }
+}
+
+/// Maps runtime errors for requests of `kind`.
+fn failed(conn: &Conn, kind: Kind) -> impl Fn(master_runtime::Error) -> WireError + '_ {
+    move |error| wire_error(&error, kind, None, conn.shared.capacities)
 }
 
 fn unavailable_feature() -> WireError {
@@ -235,7 +242,7 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
                         outbound::profile_info(&listing.profile, listing.used_by_sessions)
                     })
                     .collect(),
-                title_profile: None,
+                title_profile: runtime.title_profile().await.map_err(failed)?,
             }))
         }
         ClientBody::AddProfile(body) => {
@@ -319,9 +326,34 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
             let request = inbound::enqueue_apply(&body, conn.queue_actor())?;
             work::enqueue(conn, kind, body.session_id, request).await
         }
+        ClientBody::EnqueueRegenerate(body) => {
+            let request = inbound::regenerate(&body, conn.queue_actor())?;
+            work::enqueue(conn, kind, body.session_id, request).await
+        }
+        ClientBody::EnqueueEditAndResend(body) => {
+            let request = inbound::edit_and_resend(&body, conn.queue_actor())?;
+            work::enqueue(conn, kind, body.session_id, request).await
+        }
+        ClientBody::EnqueueSetActiveBranch(body) => {
+            let request = inbound::set_active_branch(&body, conn.queue_actor())?;
+            work::enqueue(conn, kind, body.session_id, request).await
+        }
+        ClientBody::EnqueueSetPolicy(body) => {
+            let request = inbound::set_policy(&body, conn.queue_actor())?;
+            work::enqueue(conn, kind, body.session_id, request).await
+        }
+        ClientBody::EnqueueGenerateTitle(body) => work::generate_title(conn, &body).await,
+        ClientBody::ArchiveSession(body) => lifecycle::archive(conn, &body).await,
+        ClientBody::UnarchiveSession(body) => lifecycle::unarchive(conn, &body).await,
+        ClientBody::DeleteSession(body) => lifecycle::delete(conn, &body).await,
+        ClientBody::SearchSessions(body) => lifecycle::search(conn, &body).await,
         ClientBody::RespondApproval(body) => work::respond_approval(conn, &body).await,
         ClientBody::ListApprovals(body) => work::list_approvals(conn, &body).await,
-        ClientBody::ReadBlob(body) => read_blob(conn, &body).await,
+        ClientBody::ReadBlob(body) => blob::read(conn, &body).await,
+        ClientBody::PutBlobBegin(body) => blob::begin(conn, &body).await,
+        ClientBody::PutBlobChunk(body) => blob::chunk(conn, body).await,
+        ClientBody::PutBlobFinish(body) => blob::finish(conn, &body).await,
+        ClientBody::PutBlobAbort(body) => blob::abort(conn, &body).await,
         _ => Err(unavailable_feature()),
     }
 }
@@ -401,63 +433,6 @@ fn master_info(conn: &Conn) -> MasterInfo {
         },
         ext: Vec::new(),
     }
-}
-
-async fn read_blob(conn: &Conn, body: &protocol::ReadBlob) -> Result<ServerBody, WireError> {
-    let max_chunk = match conn.wire {
-        WireCodec::Postcard => protocol::MAX_BLOB_CHUNK_POSTCARD,
-        WireCodec::Json => protocol::MAX_BLOB_CHUNK_JSON,
-    };
-    let len = usize::try_from(body.len).unwrap_or(usize::MAX);
-    if len == 0 || len > max_chunk {
-        return Err(malformed_request("range"));
-    }
-    let digest = blobs::BlobDigest::from_bytes(body.digest.into_bytes());
-    // Only blobs the session's own records reference are served (S3-2 §3.9).
-    let referenced = conn
-        .shared
-        .runtime
-        .blob_referenced(
-            body.session_id,
-            integrity_base::BlobDigest::from_bytes(body.digest.into_bytes()),
-        )
-        .await
-        .map_err(|error| wire_error(&error, Kind::READ_BLOB, None, conn.shared.capacities))?;
-    if !referenced {
-        return Err(blob_not_found());
-    }
-    let range = conn
-        .shared
-        .blobs
-        .read(body.session_id, digest, body.offset, len)
-        .await
-        .map_err(|error| match error.kind() {
-            ErrorKind::Invalid { .. } => malformed_request("range"),
-            _ => internal("blob read failed"),
-        })?;
-    let Some(range) = range else {
-        return Err(blob_not_found());
-    };
-    let total = range.total_size();
-    let data = range.into_bytes();
-    let end = body.offset.saturating_add(data.len() as u64);
-    Ok(ServerBody::BlobChunk(BlobChunk {
-        digest: body.digest,
-        offset: body.offset,
-        total_size: total,
-        data: WireBytes::new(data),
-        end: if end >= total { End::Eof } else { End::More },
-    }))
-}
-
-fn blob_not_found() -> WireError {
-    local(
-        &ErrorDetail::NotFound {
-            entity: protocol::NotFoundEntity::BLOB,
-        },
-        "blob not found",
-        None,
-    )
 }
 
 fn precondition(current: &PreconditionCurrent) -> WireError {

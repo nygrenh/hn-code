@@ -46,6 +46,7 @@ open_code!(
         WORKSPACE_BUSY = 12 => "workspace_busy",
         RESOURCE_BUSY = 13 => "resource_busy",
         INTERNAL = 14 => "internal",
+        REJECTED = 15 => "rejected",
     }
 );
 open_code!(

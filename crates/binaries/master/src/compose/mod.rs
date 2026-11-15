@@ -7,10 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use blobs_fs::{FileBlobStore, FsLimits};
+use blobs_fs::{FileBlobStore, FileUploadStage, FsLimits};
 use catalog::{KeyStoreBackend, MasterStore};
 use exec_local::{LocalExecutor, LocalExecutorConfig};
 use key_store::FileKeyStore;
+use master_endpoint::UploadFault;
 use master_runtime::{
     DataDir, MasterPorts, MasterRuntime, RuntimeConfig, RuntimeConfigParts, StoreBlobsFactory,
 };
@@ -134,6 +135,31 @@ pub(crate) fn blob_store(
     move |session_dir: &Path| {
         FileBlobStore::new(session_dir.to_path_buf(), pool.clone(), FsLimits::DEFAULT)
     }
+}
+
+/// Opens each session's upload stage over the same files as [`blob_store`].
+pub(crate) fn upload_stage(
+    pool: &Pool,
+) -> impl Fn(&Path) -> Result<FileUploadStage, blobs_fs::Error> + Send + Sync + 'static {
+    let open = blob_store(pool);
+    move |session_dir: &Path| open(session_dir).map(|store| store.upload_stage())
+}
+
+/// Names the endpoint's [`UploadFault`] of a staging error; `None` is operational.
+pub(crate) fn upload_fault(error: &blobs_fs::Error) -> Option<UploadFault> {
+    use blobs_fs::ErrorKind as Kind;
+    Some(match error.kind() {
+        Kind::NotFound => UploadFault::NotFound,
+        Kind::OffsetMismatch { received } => UploadFault::Offset { received },
+        Kind::Incomplete => UploadFault::Incomplete,
+        Kind::DigestMismatch | Kind::SizeMismatch => UploadFault::DigestMismatch,
+        Kind::TooLarge => UploadFault::TooLarge,
+        Kind::QuotaExceeded => UploadFault::QuotaExceeded,
+        Kind::Busy => UploadFault::Busy,
+        Kind::Conflict => UploadFault::Conflict,
+        Kind::InvalidRequest => UploadFault::Invalid,
+        Kind::InvalidRoot | Kind::Corrupt | Kind::Io | Kind::Internal => return None,
+    })
 }
 
 /// Stops the runtime: actors drain, then the catalog, and the data-directory lock is

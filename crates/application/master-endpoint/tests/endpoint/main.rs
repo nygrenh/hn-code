@@ -30,10 +30,12 @@ mod errors;
 mod fixture;
 mod handshake;
 mod heartbeat;
+mod lifecycle;
 mod requests;
 mod secrets;
 mod streaming;
 mod subscriptions;
+mod uploads;
 mod workspace;
 mod workspace_items;
 

@@ -11,7 +11,8 @@
 //! `CreateInvite` and answers with a `tau://pair?…` link; [`request_invite`] is its client.
 //!
 //! Error kinds: `Invalid` (a rejected value), `Transport`, `Handshake`, `Protocol`,
-//! `Admin` (the admin socket refused), `Io`, `Timeout`, `ShuttingDown` and `Internal`.
+//! `Admin` (the admin socket refused), `Io`, `Timeout`, `ShuttingDown`, `Upload` (a staged
+//! upload refused, with its [`UploadFault`]), `Entropy` and `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -26,6 +27,8 @@ error_base::define_error!(
         Io,
         Timeout,
         ShuttingDown,
+        Upload { fault: UploadFault },
+        Entropy,
         Internal
     }
 );
@@ -37,6 +40,7 @@ pub use blobs::{BlobReader, StoreBlobReader};
 pub use config::{EndpointConfig, EndpointConfigParts};
 pub use endpoint::Endpoint;
 pub use transport::{Accepted, RawListener, RawReader, RawWriter, RecvOutcome, WsListener};
+pub use uploads::{BlobUploads, StoreUploads, UploadFault};
 pub use wire::errors::wire_error;
 
 mod admin;
@@ -47,6 +51,7 @@ mod conn;
 mod endpoint;
 mod error;
 mod transport;
+mod uploads;
 mod wire;
 
 pub mod prelude;

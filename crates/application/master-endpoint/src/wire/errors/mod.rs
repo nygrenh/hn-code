@@ -19,7 +19,7 @@ use session::{SessionEntity, SessionLimit};
 use session_runtime::{ErrorKind as SessionKind, RuntimeEntity};
 use work_queue::{ErrorKind as QueueKind, QueueLimitKind};
 
-use crate::wire::outbound::{approval_state, item_state_kind, queue_actor};
+use crate::wire::outbound::{approval_state, item_state_kind, live_status, queue_actor};
 
 /// Retry hint for `busy` answers.
 const BUSY_RETRY_MS: u32 = 1_000;
@@ -42,6 +42,57 @@ pub fn wire_error(
     let (detail, message) = classify(&error.kind(), request, existing, capacities);
     if let ErrorDetail::Internal { incident } = detail {
         warn!(incident, kind = ?error.kind(), error = %error, "request failed internally");
+    }
+    let retry = matches!(detail, ErrorDetail::Busy { .. }).then_some(BUSY_RETRY_MS);
+    local(&detail, message, retry)
+}
+
+/// Maps a catalog rule the endpoint checked itself, as [`wire_error`] would.
+pub(crate) fn catalog_error(error: &catalog::Error, request: Kind) -> WireError {
+    let (detail, message) = catalog(&error.kind(), request, None);
+    if let ErrorDetail::Internal { incident } = detail {
+        warn!(incident, kind = ?error.kind(), error = %error, "request failed internally");
+    }
+    let retry = matches!(detail, ErrorDetail::Busy { .. }).then_some(BUSY_RETRY_MS);
+    local(&detail, message, retry)
+}
+
+/// Maps a refused staged-upload request (S3-2 §3.9). `max_upload` is the size bound.
+pub(crate) fn upload_error(error: &crate::Error, max_upload: u64) -> WireError {
+    use crate::{ErrorKind as Endpoint, UploadFault as Fault};
+    let (detail, message) = match error.kind() {
+        Endpoint::Upload { fault } => match fault {
+            Fault::NotFound => (not_found(NotFoundEntity::UPLOAD), "upload not found"),
+            Fault::Offset { received } => (
+                precondition(&PreconditionCurrent::UploadOffset(received)),
+                "chunk is not at the received offset",
+            ),
+            Fault::Incomplete => (
+                precondition(&PreconditionCurrent::Incomplete),
+                "upload is incomplete",
+            ),
+            Fault::DigestMismatch => (invalid("digest"), "upload does not match its digest"),
+            Fault::TooLarge | Fault::QuotaExceeded => (
+                ErrorDetail::ResourceLimit {
+                    limit: LimitKind::UPLOAD_SIZE,
+                    max: max_upload,
+                },
+                "upload is too large",
+            ),
+            Fault::Busy => (busy(BusyScope::STAGED_UPLOADS), "too many staged uploads"),
+            Fault::Conflict => (
+                ErrorDetail::IdempotencyConflict {
+                    original_kind: Kind::PUT_BLOB_BEGIN,
+                },
+                "upload key was used for other content",
+            ),
+            Fault::Invalid => (invalid("data"), "invalid request"),
+        },
+        Endpoint::Invalid { field } => (invalid(field), "invalid request"),
+        _ => internal_detail(),
+    };
+    if let ErrorDetail::Internal { incident } = detail {
+        warn!(incident, kind = ?error.kind(), error = %error, "upload failed internally");
     }
     let retry = matches!(detail, ErrorDetail::Busy { .. }).then_some(BUSY_RETRY_MS);
     local(&detail, message, retry)
@@ -131,6 +182,7 @@ fn classify(
         | RuntimeKind::KeyStore { .. }
         | RuntimeKind::MissingActiveSecret
         | RuntimeKind::Provider
+        | RuntimeKind::Workspace
         | RuntimeKind::Internal => internal_detail(),
     }
 }
@@ -253,6 +305,14 @@ fn session_runtime(
             "approval is already resolved",
         ),
         SessionKind::WorkspaceBusy => (busy(BusyScope::MASTER), "workspace is busy"),
+        SessionKind::SessionBusy { status } => (
+            precondition(&PreconditionCurrent::SessionBusy(live_status(*status))),
+            "session is busy",
+        ),
+        SessionKind::Archived => (
+            precondition(&PreconditionCurrent::Archived),
+            "session is archived",
+        ),
         SessionKind::Session { kind } => session_store(kind, request, capacities),
         SessionKind::Queue { kind } => queue(kind, capacities),
         SessionKind::Timeout => (

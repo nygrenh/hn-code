@@ -264,6 +264,7 @@ pub(crate) const fn failure_class(class: work_queue::FailureClass) -> FailureCla
         Class::WorkspaceBusy => FailureClass::WORKSPACE_BUSY,
         Class::ResourceBusy => FailureClass::RESOURCE_BUSY,
         Class::Internal => FailureClass::INTERNAL,
+        Class::Rejected => FailureClass::REJECTED,
     }
 }
 

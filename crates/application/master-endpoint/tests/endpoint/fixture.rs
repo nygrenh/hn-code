@@ -28,7 +28,7 @@ use session_runtime::{ActorConfig, ActorConfigParts};
 use session_sqlite::SqliteSessionStore;
 use tau_master_endpoint::{
     Accepted, BlobReader, Endpoint, EndpointConfig, EndpointConfigParts, RawListener, RawReader,
-    RawWriter, RecvOutcome, StoreBlobReader, WsListener,
+    RawWriter, RecvOutcome, StoreBlobReader, StoreUploads, UploadFault, WsListener,
     re_exports::{BoxFuture, RawMessage, ServerTransport},
 };
 use tempfile::TempDir;
@@ -267,6 +267,23 @@ impl RawListener for TestListener {
     }
 }
 
+/// The binary's classification of staging errors.
+fn upload_fault(error: &blobs_fs::Error) -> Option<UploadFault> {
+    use blobs_fs::ErrorKind as Kind;
+    Some(match error.kind() {
+        Kind::NotFound => UploadFault::NotFound,
+        Kind::OffsetMismatch { received } => UploadFault::Offset { received },
+        Kind::Incomplete => UploadFault::Incomplete,
+        Kind::DigestMismatch | Kind::SizeMismatch => UploadFault::DigestMismatch,
+        Kind::TooLarge => UploadFault::TooLarge,
+        Kind::QuotaExceeded => UploadFault::QuotaExceeded,
+        Kind::Busy => UploadFault::Busy,
+        Kind::Conflict => UploadFault::Conflict,
+        Kind::InvalidRequest => UploadFault::Invalid,
+        _ => return None,
+    })
+}
+
 /// A master with an endpoint on loopback.
 pub(crate) struct Master {
     pub(crate) runtime: Arc<MasterRuntime>,
@@ -412,10 +429,20 @@ impl Master {
             })),
             gate: blob_gate.0.subscribe(),
         });
+        let stage_pool = pool.clone();
+        let uploads = Arc::new(StoreUploads::new(
+            &data,
+            move |dir: &Path| {
+                FileBlobStore::new(dir.to_path_buf(), stage_pool.clone(), FsLimits::DEFAULT)
+                    .map(|store| store.upload_stage())
+            },
+            upload_fault,
+        ));
         let endpoint = Endpoint::start(
             Arc::clone(&runtime),
             Box::new(listener),
             blobs,
+            uploads,
             EndpointConfig::try_new(parts).expect("endpoint config"),
         )
         .expect("endpoint");

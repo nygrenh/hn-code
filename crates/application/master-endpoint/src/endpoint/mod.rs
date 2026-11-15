@@ -9,17 +9,18 @@ use runtime_base::CancellationToken;
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::{
-    BlobReader, EndpointConfig, RawListener,
+    BlobReader, BlobUploads, EndpointConfig, RawListener,
     admission::Admission,
     conn::{self, Shared},
+    uploads::Uploads,
 };
 
 /// The running protocol server of one master.
 ///
 /// # Task tree
 ///
-/// One accept task owns every connection task; each connection owns its writer, request
-/// workers and subscription pumps. Nothing is detached. [`Self::shutdown`] stops accepting,
+/// One accept task owns every connection task and the staged-upload sweeps; each
+/// connection owns its writer, request workers and subscription pumps. Nothing is detached. [`Self::shutdown`] stops accepting,
 /// sends `Goodbye{shutdown}` on every connection, drains writers within the configured
 /// drain deadline and joins everything; dropping the endpoint aborts the accept task.
 pub struct Endpoint {
@@ -45,7 +46,8 @@ impl Drop for Endpoint {
 }
 
 impl Endpoint {
-    /// Starts accepting connections from `listener`.
+    /// Starts accepting connections from `listener`. `blobs` serves `ReadBlob`; `uploads`
+    /// stages `PutBlob*`, swept for idle uploads every `upload_sweep_period`.
     ///
     /// The endpoint holds clones of `runtime` until [`Self::shutdown`] returns, so the caller
     /// can unwrap its `Arc` afterwards and shut the runtime down.
@@ -61,6 +63,7 @@ impl Endpoint {
         runtime: Arc<MasterRuntime>,
         listener: Box<dyn RawListener>,
         blobs: Arc<dyn BlobReader>,
+        uploads: Arc<dyn BlobUploads>,
         config: EndpointConfig,
     ) -> Result<Self, Error> {
         let handle = tokio::runtime::Handle::try_current().map_err(|source| {
@@ -74,12 +77,19 @@ impl Endpoint {
             parts.pairing_window,
             parts.max_connections_per_device,
         );
+        let uploads = Uploads::new(
+            uploads,
+            parts.max_staged_uploads,
+            parts.max_staged_per_device,
+            parts.upload_ttl,
+        );
         let shared = Arc::new(Shared {
             master_id: runtime.master_id(),
             capacities,
             runtime,
             config,
             blobs,
+            uploads,
             admission,
         });
         let token = CancellationToken::new();
@@ -129,6 +139,12 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn RawListener>, token: Canc
     let parts = shared.config.parts().clone();
     let cap = parts.max_connections;
     let mut connections = JoinSet::new();
+    // Its own task: a select arm here would drop an accept mid-handshake.
+    let sweeper = tokio::spawn(sweep(
+        Arc::clone(&shared),
+        token.clone(),
+        parts.upload_sweep_period,
+    ));
     loop {
         let full = connections.len() >= cap;
         tokio::select! {
@@ -151,6 +167,9 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn RawListener>, token: Canc
         }
     }
     drop(listener);
+    if let Err(error) = sweeper.await {
+        warn!(error = %error, "upload sweeper failed");
+    }
     // Connections saw the cancellation; give each its drain deadline, then abort.
     let drain = parts.drain_deadline.saturating_add(parts.write_deadline);
     let joined = tokio::time::timeout(drain, async {
@@ -159,5 +178,26 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn RawListener>, token: Canc
     .await;
     if joined.is_err() {
         connections.shutdown().await;
+    }
+}
+
+/// Expires idle staged uploads every `period` until `token` is cancelled.
+async fn sweep(shared: Arc<Shared>, token: CancellationToken, period: std::time::Duration) {
+    let mut ticks = tokio::time::interval(period);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first tick is immediate; staging is also expired on each begin.
+    ticks.tick().await;
+    loop {
+        tokio::select! {
+            biased;
+            () = token.cancelled() => break,
+            _ = ticks.tick() => {
+                tokio::select! {
+                    biased;
+                    () = token.cancelled() => break,
+                    () = shared.uploads.sweep() => {}
+                }
+            }
+        }
     }
 }

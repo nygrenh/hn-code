@@ -5,17 +5,14 @@ use master_runtime::{ApprovalListing, MasterRuntime};
 use protocol::{ApprovalFilter, ApprovalList, Kind, ServerBody, WireError};
 use session_runtime::EnqueueRequest;
 
+use super::failed;
 use crate::{
     conn::Conn,
-    wire::{errors::wire_error, outbound},
+    wire::{errors::local, inbound, outbound},
 };
 
 /// Most approvals one `ApprovalList` carries.
 const MAX_APPROVALS: usize = 64;
-
-fn failed(conn: &Conn, kind: Kind) -> impl Fn(master_runtime::Error) -> WireError + '_ {
-    move |error| wire_error(&error, kind, None, conn.shared.capacities)
-}
 
 /// Enqueues a converted `Enqueue*` request and answers `Enqueued`.
 pub(super) async fn enqueue(
@@ -35,6 +32,31 @@ pub(super) async fn enqueue(
         queue_change_seq: enqueued.queue_change_seq,
         replayed: outbound::replayed(enqueued.replayed),
     }))
+}
+
+/// Titles the session from its active leaf; an empty session has nothing to title.
+pub(super) async fn generate_title(
+    conn: &Conn,
+    body: &protocol::EnqueueGenerateTitle,
+) -> Result<ServerBody, WireError> {
+    let kind = Kind::ENQUEUE_GENERATE_TITLE;
+    let readout = conn
+        .shared
+        .runtime
+        .session_readout(body.session_id)
+        .await
+        .map_err(failed(conn, kind))?;
+    let Some(leaf) = readout.active_leaf else {
+        return Err(local(
+            &protocol::ErrorDetail::NotFound {
+                entity: protocol::NotFoundEntity::TURN,
+            },
+            "the session has no turn to title",
+            None,
+        ));
+    };
+    let request = inbound::generate_title(leaf, conn.queue_actor(), body.idempotency_key)?;
+    enqueue(conn, kind, body.session_id, request).await
 }
 
 pub(super) async fn respond_approval(
