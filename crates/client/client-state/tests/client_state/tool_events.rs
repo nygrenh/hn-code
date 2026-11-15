@@ -2,8 +2,9 @@
 
 use event_records::{
     ApprovalOutcome, ApprovalRequested, ApprovalResolved, ArgsContent, BlobRef, BoundedVec,
-    DiffFile, DiffSummary, EffectSet, EventBody, ExtList, FileChange, MediaType, PolicyDecision,
-    ToolCallCompleted, ToolCallRequested, ToolCallStarted, ToolStatus, re_exports::BlobDigest,
+    DiffFile, DiffSummary, EffectSet, Effects, EventBody, ExtList, FileChange, MediaType,
+    PolicyDecision, ToolCallCompleted, ToolCallRequested, ToolCallStarted, ToolStatus,
+    re_exports::BlobDigest,
 };
 use id_base::{ApprovalId, AttemptId, DeviceId, ToolCallId};
 use protocol::{
@@ -63,6 +64,7 @@ pub(crate) fn completed(call: ToolCallId, status: ToolStatus) -> EventBody {
     ToolCallCompleted {
         turn_id: TURN,
         tool_call_id: call,
+        partial_effects: Effects::None,
         status,
         exit_code: Some(0),
         summary: "2 tests passed".try_into().unwrap(),
@@ -93,6 +95,7 @@ pub(crate) fn small_completed(call: ToolCallId, status: ToolStatus) -> EventBody
     ToolCallCompleted {
         turn_id: TURN,
         tool_call_id: call,
+        partial_effects: Effects::None,
         status,
         exit_code: None,
         summary: "s".try_into().unwrap(),

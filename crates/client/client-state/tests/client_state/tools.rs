@@ -317,7 +317,8 @@ fn unknown_ext_tail_on_a_tool_event_is_tolerated() {
     let body_len = bytes.len() + 1;
     let len_at = (0..bytes.len())
         .rev()
-        .find(|&i| usize::from(bytes[i]) == body_len - i - 1)
+        // The length sits before the ids, so trailing small fields cannot match.
+        .find(|&i| i + 32 < bytes.len() && usize::from(bytes[i]) == body_len - i - 1)
         .expect("one-byte body length");
     bytes[len_at] += 4;
     bytes.extend_from_slice(&encoded_ext);

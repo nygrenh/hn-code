@@ -114,6 +114,7 @@ view_code!(
         WorkspaceBusy = 12 => "workspace_busy",
         ResourceBusy = 13 => "resource_busy",
         Internal = 14 => "internal",
+        Rejected = 15 => "rejected",
     }
 );
 view_code!(
