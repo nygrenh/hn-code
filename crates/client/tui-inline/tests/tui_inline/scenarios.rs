@@ -282,24 +282,47 @@ fn a_session_switch_clears_and_replays_the_new_transcript() {
 }
 
 #[test]
-fn a_branch_switch_replays_the_active_path() {
-    let (vt, mut ui) = started(10, 30);
+fn a_branch_switch_prints_a_separator_then_the_new_path_below_the_old_one() {
+    let (vt, mut ui) = started(14, 60);
     let mut branched = view(
         1,
         vec![
             turn(1, vec![user(1, "root")], Some(TurnOutcome::Completed)),
-            turn(2, vec![user(2, "old branch")], None),
+            turn(2, vec![user(2, "old branch")], Some(TurnOutcome::Completed)),
             turn(3, vec![user(3, "new branch")], None),
         ],
     );
     let ids: Vec<_> = branched.turns.iter().map(|turn| turn.id).collect();
+    std::sync::Arc::make_mut(&mut branched.turns[2]).parent = Some(ids[0]);
     branched.active_path = vec![ids[0], ids[1]];
     ui.draw(Some(&branched)).unwrap();
     branched.active_path = vec![ids[0], ids[2]];
     ui.draw(Some(&branched)).unwrap();
     let all = vt.all();
-    assert_eq!(count(&all, "› old branch"), 0, "{all:#?}");
-    assert_once_in_order(&all, &["› root", "› new branch"]);
+    assert_eq!(
+        all[0], "$ tau",
+        "a branch switch keeps scrollback: {all:#?}"
+    );
+    assert_eq!(count(&all, "› root"), 2, "{all:#?}");
+    let separator = "── branch switched; the active path follows ──";
+    assert_once_in_order(
+        &all,
+        &["› ‹1/2› old branch", separator, "› ‹2/2› new branch"],
+    );
+    let reprinted = all.iter().rposition(|row| row == "› root").unwrap();
+    let marker = all.iter().position(|row| row == separator).unwrap();
+    assert!(
+        reprinted > marker,
+        "the path is reprinted after the separator: {all:#?}"
+    );
+}
+
+#[test]
+fn a_turn_without_siblings_shows_no_branch_indicator() {
+    let (vt, mut ui) = started(10, 40);
+    let single = view(1, vec![turn(1, vec![user(1, "only")], None)]);
+    ui.draw(Some(&single)).unwrap();
+    assert_eq!(count(&vt.all(), "› only"), 1, "{:#?}", vt.all());
 }
 
 #[test]

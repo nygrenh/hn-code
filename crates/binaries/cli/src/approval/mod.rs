@@ -34,10 +34,19 @@ const PREFERENCE: [ToolEffect; 5] = [
 ///
 /// [`ErrorKind::Usage`] for a missing or unknown part; nothing is sent.
 pub(crate) fn parse_rule(text: &str) -> Result<AllowRule, Error> {
+    parse_rule_of(text, "--remember")
+}
+
+/// Parses a rule given with `flag`, which the error message names.
+///
+/// # Errors
+///
+/// As [`parse_rule`].
+pub(crate) fn parse_rule_of(text: &str, flag: &str) -> Result<AllowRule, Error> {
     let malformed = |why: &str| {
         cli_err!(
             Usage,
-            format!("malformed --remember rule: {why}; expected TOOL:EFFECT[:MATCHER]")
+            format!("malformed {flag} rule: {why}; expected TOOL:EFFECT[:MATCHER]")
         )
     };
     let mut parts = text.splitn(3, ':');

@@ -6,7 +6,8 @@ use std::time::Duration;
 use clap::error::ErrorKind as ClapKind;
 
 use crate::args::{
-    Cli, Command, MastersCommand, ModeArg, ProfilesCommand, ProjectsCommand, SessionsCommand, parse,
+    BranchCommand, Cli, Command, MastersCommand, ModeArg, PolicyCommand, ProfilesCommand,
+    ProjectsCommand, QueueCommand, SessionsCommand, TitleCommand, parse,
 };
 
 const UUID: &str = "00000000-0000-4000-8000-000000000001";
@@ -366,6 +367,262 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
                 cli.no_bell
                     && matches!(&cli.command, Some(Command::Apply(apply)) if apply.target.as_deref() == Some("main") && apply.wait)
             }),
+        ),
+        // P5: lifecycle, queue, history, policy, title, masters rm.
+        (
+            vec!["masters", "rm", "lab"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Masters(MastersCommand::Rm(rm))) if rm.master == "lab"),
+            ),
+        ),
+        (
+            vec!["masters", "rm"],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec!["sessions", "rename", UUID, "new title"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Sessions(SessionsCommand::Rename(rename))) if rename.title == "new title"),
+            ),
+        ),
+        (
+            vec!["sessions", "archive", UUID],
+            Parses(|cli| {
+                matches!(
+                    &cli.command,
+                    Some(Command::Sessions(SessionsCommand::Archive(_)))
+                )
+            }),
+        ),
+        (
+            vec!["sessions", "unarchive", UUID],
+            Parses(|cli| {
+                matches!(
+                    &cli.command,
+                    Some(Command::Sessions(SessionsCommand::Unarchive(_)))
+                )
+            }),
+        ),
+        (
+            vec!["sessions", "archive"],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec!["sessions", "delete", UUID],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Sessions(SessionsCommand::Delete(delete))) if !delete.yes),
+            ),
+        ),
+        (
+            vec!["sessions", "delete", UUID, "--yes"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Sessions(SessionsCommand::Delete(delete))) if delete.yes),
+            ),
+        ),
+        (
+            vec![
+                "sessions",
+                "search",
+                "auth bug",
+                "--archived",
+                "--limit",
+                "100",
+            ],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Sessions(SessionsCommand::Search(search))) if search.query == "auth bug" && search.archived && search.limit == 100),
+            ),
+        ),
+        (
+            vec!["sessions", "search", "x", "--limit", "101"],
+            Fails(ClapKind::ValueValidation),
+        ),
+        (
+            vec!["sessions", "show", UUID],
+            Parses(|cli| {
+                matches!(
+                    &cli.command,
+                    Some(Command::Sessions(SessionsCommand::Show(_)))
+                )
+            }),
+        ),
+        (
+            vec!["queue", UUID],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Queue(queue)) if queue.command.is_none() && queue.list.session.is_some() && !queue.list.follow),
+            ),
+        ),
+        (
+            vec!["queue", UUID, "--follow", "--finished", "5"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Queue(queue)) if queue.list.follow && queue.list.finished == 5),
+            ),
+        ),
+        (vec!["queue"], Fails(ClapKind::MissingRequiredArgument)),
+        (
+            vec!["queue", "ls", UUID],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Queue(queue)) if matches!(&queue.command, Some(QueueCommand::Ls(ls)) if ls.session.is_some())),
+            ),
+        ),
+        (
+            vec![
+                "queue",
+                "move",
+                UUID,
+                UUID,
+                "--before",
+                UUID,
+                "--revision",
+                "3",
+            ],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Queue(queue)) if matches!(&queue.command, Some(QueueCommand::Move(moved)) if moved.before.is_some() && moved.revision == Some(3))),
+            ),
+        ),
+        (
+            vec!["queue", "move", UUID, UUID],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec!["queue", "move", UUID, UUID, "--head", "--tail"],
+            Fails(ClapKind::ArgumentConflict),
+        ),
+        (
+            vec!["queue", "edit", UUID, UUID, "new text"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Queue(queue)) if matches!(&queue.command, Some(QueueCommand::Edit(edit)) if edit.text.as_deref() == Some("new text"))),
+            ),
+        ),
+        (
+            vec!["queue", "cancel", UUID, UUID],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Queue(queue)) if matches!(&queue.command, Some(QueueCommand::Cancel(cancel)) if cancel.revision.is_none())),
+            ),
+        ),
+        (
+            vec!["queue", "steer", UUID, UUID, "--off"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Queue(queue)) if matches!(&queue.command, Some(QueueCommand::Steer(steer)) if steer.off)),
+            ),
+        ),
+        (
+            vec!["--rebase", "queue", "steer", UUID, UUID],
+            Parses(|cli| cli.rebase),
+        ),
+        (
+            vec!["regenerate", UUID],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Regenerate(regenerate)) if regenerate.turn.is_none() && !regenerate.wait),
+            ),
+        ),
+        (
+            vec![
+                "regenerate",
+                UUID,
+                "--turn",
+                UUID,
+                "--mode",
+                "plan",
+                "--wait",
+            ],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Regenerate(regenerate)) if regenerate.turn.is_some() && regenerate.wait && regenerate.overrides.mode == Some(ModeArg::Plan)),
+            ),
+        ),
+        (
+            vec![
+                "edit-resend",
+                UUID,
+                UUID,
+                "better question",
+                "--profile",
+                UUID,
+            ],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::EditResend(edit)) if edit.text.as_deref() == Some("better question") && edit.overrides.profile.is_some()),
+            ),
+        ),
+        (
+            vec!["edit-resend", UUID],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec!["retry", UUID, UUID, "--mode", "ask"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Retry(retry)) if retry.mode == Some(ModeArg::Ask)),
+            ),
+        ),
+        (
+            vec!["branch", "list", UUID],
+            Parses(|cli| matches!(&cli.command, Some(Command::Branch(BranchCommand::List(_))))),
+        ),
+        (
+            vec!["branch", "switch", UUID, UUID, "--exact"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Branch(BranchCommand::Switch(switch))) if switch.exact),
+            ),
+        ),
+        (
+            vec!["branch", "switch", UUID],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec![
+                "policy",
+                "set",
+                UUID,
+                "--mode",
+                "agent",
+                "--approval-timeout",
+                "600",
+                "--allow",
+                "run_command:run_process:argv=cargo test",
+                "--remove-rule",
+                UUID,
+            ],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Policy(PolicyCommand::Set(set))) if set.approval_timeout == Some(600) && set.allow.len() == 1 && set.remove_rule.len() == 1),
+            ),
+        ),
+        (
+            vec!["policy", "set", UUID, "--approval-timeout", "29"],
+            Fails(ClapKind::ValueValidation),
+        ),
+        (
+            vec!["policy", "set", UUID, "--profile", UUID, "--clear-profile"],
+            Fails(ClapKind::ArgumentConflict),
+        ),
+        (
+            vec![
+                "policy",
+                "set",
+                UUID,
+                "--approval-timeout",
+                "60",
+                "--no-approval-timeout",
+            ],
+            Fails(ClapKind::ArgumentConflict),
+        ),
+        (
+            vec!["policy", "show", UUID],
+            Parses(|cli| matches!(&cli.command, Some(Command::Policy(PolicyCommand::Show(_))))),
+        ),
+        (
+            vec!["title", "generate", UUID],
+            Parses(|cli| {
+                matches!(
+                    &cli.command,
+                    Some(Command::Title(TitleCommand::Generate(_)))
+                )
+            }),
+        ),
+        (
+            vec!["follow", "--session", UUID, "--stream"],
+            Parses(|cli| matches!(&cli.command, Some(Command::Follow(follow)) if follow.stream)),
+        ),
+        (
+            vec!["follow", "--session", UUID, "--stream", "--replay-only"],
+            Fails(ClapKind::ArgumentConflict),
         ),
         (vec!["bogus"], Fails(ClapKind::InvalidSubcommand)),
         (vec!["--help"], Fails(ClapKind::DisplayHelp)),

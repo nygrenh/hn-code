@@ -32,13 +32,7 @@ pub(crate) async fn send(
     args: SendArgs,
     json: bool,
 ) -> Result<Exit, Error> {
-    let markdown = match args.text.clone().filter(|text| text != "-") {
-        Some(text) => text,
-        None => blocking(read_stdin).await?,
-    };
-    if markdown.trim().is_empty() {
-        return Err(cli_err!(Usage, "the message is empty"));
-    }
+    let markdown = message_text(args.text.clone()).await?;
     let (mut client, master) = connect(settings, wanted).await?;
     let result = send_on(&mut client, master, args, markdown, json).await;
     client.shutdown().await;
@@ -54,7 +48,7 @@ async fn send_on(
 ) -> Result<Exit, Error> {
     let session = Q::new(master, args.session);
     if args.wait {
-        open(client, session, FollowMode::Live)?;
+        open(client, session, FollowMode::Live, DeltaPreference::Off)?;
     }
     let send = Mutation::SendTurn {
         session,
@@ -69,11 +63,29 @@ async fn send_on(
             Delivery::NextTurn
         },
     };
-    let IntentReply::Enqueued(item, replayed) = client.request(Intent::Mutate(send)).await? else {
+    enqueue_turn(client, session, send, args.wait, json).await
+}
+
+/// Queues a turn-creating change; with `wait`, prints the new turn as it
+/// commits and exits with its outcome. The session must already be open when
+/// `wait` is set.
+///
+/// # Errors
+///
+/// Request failures and the session watch's failures.
+pub(crate) async fn enqueue_turn(
+    client: &mut Client,
+    session: Q<SessionId>,
+    mutation: Mutation,
+    wait: bool,
+    json: bool,
+) -> Result<Exit, Error> {
+    let IntentReply::Enqueued(item, replayed) = client.request(Intent::Mutate(mutation)).await?
+    else {
         return Err(unexpected());
     };
     let summary = json!({ "item": output::item(&item), "replayed": output::replayed(replayed) });
-    if !args.wait {
+    if !wait {
         if json {
             output::json_line(&summary)?;
         } else {
@@ -195,7 +207,13 @@ pub(crate) async fn follow(
     } else {
         FollowMode::Live
     };
-    let result = follow_on(&mut client, Q::new(master, args.session), mode, json).await;
+    let stream = if args.stream {
+        DeltaPreference::On
+    } else {
+        DeltaPreference::Off
+    };
+    let session = Q::new(master, args.session);
+    let result = follow_on(&mut client, session, mode, stream, json || args.stream).await;
     client.shutdown().await;
     result
 }
@@ -213,7 +231,16 @@ pub(crate) async fn follow_default(
 ) -> Result<Exit, Error> {
     let (mut client, master) = connect(settings, wanted).await?;
     let result = match resolve_session(&mut client, master, session).await {
-        Ok(session) => follow_on(&mut client, session, FollowMode::Live, json).await,
+        Ok(session) => {
+            follow_on(
+                &mut client,
+                session,
+                FollowMode::Live,
+                DeltaPreference::Off,
+                json,
+            )
+            .await
+        }
         Err(error) => Err(error),
     };
     client.shutdown().await;
@@ -224,11 +251,12 @@ async fn follow_on(
     client: &mut Client,
     session: Q<SessionId>,
     mode: FollowMode,
+    deltas: DeltaPreference,
     json: bool,
 ) -> Result<Exit, Error> {
-    open(client, session, mode)?;
+    open(client, session, mode, deltas)?;
     let mut plain = PlainSink::new();
-    let mut records = JsonSink::new();
+    let mut records = JsonSink::new().with_deltas(deltas == DeltaPreference::On);
     client
         .watch_session(session, |view| {
             if json {
@@ -248,10 +276,20 @@ async fn follow_on(
         .await
 }
 
-fn open(client: &Client, session: Q<SessionId>, follow: FollowMode) -> Result<(), Error> {
+/// Starts following `session`.
+///
+/// # Errors
+///
+/// [`ErrorKind::Runtime`] when the runtime refuses the intent.
+pub(crate) fn open(
+    client: &Client,
+    session: Q<SessionId>,
+    follow: FollowMode,
+    deltas: DeltaPreference,
+) -> Result<(), Error> {
     let intent = Intent::OpenSession {
         session,
-        deltas: DeltaPreference::Off,
+        deltas,
         follow,
     };
     client
@@ -259,6 +297,22 @@ fn open(client: &Client, session: Q<SessionId>, follow: FollowMode) -> Result<()
         .intent(intent)
         .map(drop)
         .map_err(Error::runtime)
+}
+
+/// `text`, or stdin when it is `None` or `-`.
+///
+/// # Errors
+///
+/// [`ErrorKind::Usage`] for an empty, unreadable or oversized message.
+pub(crate) async fn message_text(text: Option<String>) -> Result<String, Error> {
+    let markdown = match text.filter(|text| text != "-") {
+        Some(text) => text,
+        None => blocking(read_stdin).await?,
+    };
+    if markdown.trim().is_empty() {
+        return Err(cli_err!(Usage, "the message is empty"));
+    }
+    Ok(markdown)
 }
 
 fn read_stdin() -> Result<String, Error> {
