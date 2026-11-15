@@ -1,23 +1,105 @@
-//! What the shell shows: client-state snapshots for the session list and opened transcripts.
+//! What the shell shows: client-state snapshots of every master, merged.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use client_state::re_exports::{ProjectId, SessionId};
-use client_state::view::{ProjectView, Q, SessionListView, SessionRow, SessionView};
+use client_state::re_exports::{MasterId, ProjectId, SessionId};
+use client_state::view::{
+    AttentionEntry, AttentionView, ConnectionView, MasterPhase, ProjectView, Q, SessionListView,
+    SessionRow, SessionView,
+};
 
-/// Snapshots from one master; the runtime replaces them as events arrive.
+/// One master's connection, for the per-master indicator.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MasterRow {
+    /// The master.
+    pub(crate) id: MasterId,
+    /// Registry label, or the master's own name when it has none.
+    pub(crate) label: String,
+    /// Connection phase.
+    pub(crate) phase: MasterPhase,
+}
+
+/// One master's part of a snapshot.
+#[derive(Clone, Debug)]
+pub(crate) struct MasterPart {
+    /// Connection state.
+    pub(crate) connection: ConnectionView,
+    /// Projects and sessions.
+    pub(crate) list: Arc<SessionListView>,
+    /// Attention feed.
+    pub(crate) attention: Arc<AttentionView>,
+}
+
+/// Snapshots of every master; replaced whole as the runtime publishes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Model {
-    /// Projects and sessions.
+    /// Projects and sessions of every master; sessions newest activity first.
     pub(crate) list: SessionListView,
     /// Opened transcripts.
     pub(crate) transcripts: HashMap<Q<SessionId>, Arc<SessionView>>,
+    /// Registered masters, by label.
+    pub(crate) masters: Vec<MasterRow>,
+    /// Approvals waiting on any master, oldest first.
+    pub(crate) awaiting: Vec<AttentionEntry>,
 }
 
 impl Model {
+    /// Merges masters' parts; `transcript` looks up opened sessions by row.
+    pub(crate) fn merge(
+        parts: Vec<MasterPart>,
+        transcript: impl Fn(Q<SessionId>) -> Option<Arc<SessionView>>,
+    ) -> Self {
+        let mut model = Self {
+            list: SessionListView {
+                loaded: true,
+                ..SessionListView::default()
+            },
+            ..Self::default()
+        };
+        for part in parts {
+            let connection = part.connection;
+            let label = if connection.label.is_empty() {
+                connection.master_name.clone().unwrap_or_default()
+            } else {
+                connection.label.clone()
+            };
+            model.masters.push(MasterRow {
+                id: connection.master,
+                label,
+                phase: connection.phase,
+            });
+            model.list.loaded &= part.list.loaded;
+            model
+                .list
+                .projects
+                .extend(part.list.projects.iter().cloned());
+            model
+                .list
+                .sessions
+                .extend(part.list.sessions.iter().cloned());
+            model
+                .awaiting
+                .extend(part.attention.awaiting_approval().cloned());
+        }
+        model.masters.sort_by(|a, b| a.label.cmp(&b.label));
+        model.list.projects.sort_by(|a, b| a.name.cmp(&b.name));
+        model
+            .list
+            .sessions
+            .sort_by_key(|row| std::cmp::Reverse(row.last_activity));
+        model.awaiting.sort_by_key(|entry| entry.at);
+        model.transcripts = model
+            .list
+            .sessions
+            .iter()
+            .filter_map(|row| transcript(row.id).map(|view| (row.id, view)))
+            .collect();
+        model
+    }
+
     /// The list row of `id`.
     pub(crate) fn row(&self, id: Q<SessionId>) -> Option<&SessionRow> {
         self.list.sessions.iter().find(|s| s.id == id)
@@ -46,5 +128,28 @@ impl Model {
     /// The session with the newest activity.
     pub(crate) fn newest(&self) -> Option<Q<SessionId>> {
         self.list.sessions.first().map(|s| s.id)
+    }
+
+    /// The connection of `master`.
+    pub(crate) fn master(&self, master: MasterId) -> Option<&MasterRow> {
+        self.masters.iter().find(|m| m.id == master)
+    }
+}
+
+/// A short human name of a connection phase.
+pub(crate) const fn phase_text(phase: MasterPhase) -> &'static str {
+    match phase {
+        MasterPhase::Disconnected => "disconnected",
+        MasterPhase::Connecting | MasterPhase::Handshaking | MasterPhase::Negotiating => {
+            "connecting"
+        }
+        MasterPhase::PairingRequired => "needs pairing",
+        MasterPhase::Pairing => "pairing",
+        MasterPhase::Ready => "connected",
+        MasterPhase::Backoff { .. } => "reconnecting",
+        MasterPhase::Revoked => "device revoked",
+        MasterPhase::VersionMismatch { .. } => "incompatible version",
+        MasterPhase::WrongMaster => "wrong master key",
+        _ => "unknown",
     }
 }

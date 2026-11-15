@@ -6,8 +6,8 @@ use session::{
     re_exports::{IdempotencyKey, ItemId, Timestamp},
 };
 use work_queue::{
-    Actor, Attribution, CommandDigest, CommandKind, ItemPayload, Lane, TurnPayload, WorkCommand,
-    WorkItem,
+    Actor, Attribution, BackgroundPayload, CommandDigest, CommandKind, ItemPayload, TurnPayload,
+    WorkCommand, WorkItem,
 };
 
 use crate::{EnqueueRequest, Enqueued, RuntimeEntity, ids};
@@ -25,13 +25,9 @@ pub(super) enum Seen {
 impl SessionActor {
     /// Enqueues at the lane tail, or replays an earlier enqueue with the same key.
     pub(super) async fn enqueue(&mut self, request: EnqueueRequest) -> Result<Enqueued, Error> {
+        self.ensure_open()?;
         let EnqueueRequest { command, by, key } = request;
-        if !matches!(command.lane(), Lane::Turn | Lane::Workspace) {
-            return Err(session_runtime_err!(
-                Unsupported { feature: "lane" },
-                "only the turn and workspace lanes run in this version"
-            ));
-        }
+        Self::ensure_lane_runs(command.lane())?;
         let digest = WorkCommand::Enqueue(command.clone()).digest();
         let reference = match self.check_key(by, key, digest).await? {
             Seen::Replay(item) => {
@@ -124,7 +120,7 @@ impl SessionActor {
     }
 
     /// Checks what the payload names: registered blobs and existing turns.
-    async fn validate_payload(&self, payload: &ItemPayload) -> Result<(), Error> {
+    pub(super) async fn validate_payload(&self, payload: &ItemPayload) -> Result<(), Error> {
         let tree = self.session.state().tree();
         let (message, turn) = match payload {
             ItemPayload::Turn(TurnPayload::Turn(message)) => (Some(message), None),
@@ -133,6 +129,9 @@ impl SessionActor {
             }
             ItemPayload::Turn(TurnPayload::Regenerate { turn }) => (None, Some(*turn)),
             ItemPayload::Turn(TurnPayload::SetActiveBranch { leaf }) => (None, Some(*leaf)),
+            ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn }) => {
+                (None, Some(*from_turn))
+            }
             _ => (None, None),
         };
         if turn.is_some_and(|turn| tree.turn(turn).is_none()) {

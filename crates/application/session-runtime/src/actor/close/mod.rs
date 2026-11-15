@@ -37,6 +37,11 @@ impl SessionActor {
             job.owner.cancel();
         }
         let mut interrupted = false;
+        // A title job has no outcome worth draining for: it is interrupted.
+        if let Some(mut job) = self.background.take() {
+            let _joined = job.owner.shutdown(deadline.into_std()).await;
+            interrupted = true;
+        }
         if let Some(child) = self.turn.as_ref() {
             let deadline = child.drain_deadline.unwrap_or(deadline);
             let report = self.drain_child(deadline).await?;
@@ -122,6 +127,9 @@ impl SessionActor {
             let _report = child.owner.shutdown(Instant::now().into_std()).await;
         }
         if let Some(mut job) = self.job.take() {
+            let _report = job.owner.shutdown(Instant::now().into_std()).await;
+        }
+        if let Some(mut job) = self.background.take() {
             let _report = job.owner.shutdown(Instant::now().into_std()).await;
         }
         Err(error)

@@ -1,11 +1,13 @@
-//! Spools at recovery and cleanup (S3-3 §6.3): attach to interrupted calls, then unlink.
+//! Spools at recovery and cleanup (S3-3 §6.3): attach to interrupted calls and workspace
+//! items, then unlink.
 use crate::prelude::*;
 
 use session::{
-    SpooledOutput, ToolPhase,
-    re_exports::{BlobRef, BoundedText, MediaType, ToolCallId},
+    SpoolOwner, SpooledOutput, ToolPhase,
+    re_exports::{BlobRef, BoundedText, MediaType},
 };
 use tokio::time::timeout;
+use work_queue::Lane;
 
 use crate::{SpoolKey, ports::TEXT_MEDIA_TYPE};
 
@@ -16,7 +18,7 @@ const PREVIEW_BYTES: usize = 4096;
 
 impl SessionActor {
     /// Tool calls of the running turn that started executing and did not complete.
-    pub(super) fn open_tool_calls(&self) -> Vec<ToolCallId> {
+    pub(super) fn open_tool_calls(&self) -> Vec<SpoolOwner> {
         self.session
             .state()
             .running()
@@ -25,34 +27,49 @@ impl SessionActor {
                     .tools()
                     .iter()
                     .filter(|(_, tool)| tool.phase == ToolPhase::Running)
-                    .map(|(call, _)| *call)
+                    .map(|(call, _)| SpoolOwner::ToolCall(*call))
                     .collect()
             })
             .unwrap_or_default()
     }
 
-    /// Publishes the spools of `calls` as blobs, durable before the recovery commit.
+    /// Open tool calls and executing workspace items: the spools an interruption attaches.
+    pub(super) fn open_spool_owners(&self) -> Vec<SpoolOwner> {
+        let mut owners = self.open_tool_calls();
+        owners.extend(
+            self.session
+                .queue()
+                .lane_items(&Lane::Workspace)
+                .into_iter()
+                .filter(|item| item.state().is_executing())
+                .map(|item| SpoolOwner::Item(item.id())),
+        );
+        owners
+    }
+
+    /// Publishes the spools of `owners` as blobs, durable before the recovery commit.
     ///
-    /// A spool that cannot be read is skipped: the call stays interrupted without output.
-    pub(super) async fn spooled_outputs(&self, calls: &[ToolCallId]) -> Vec<SpooledOutput> {
+    /// A spool that cannot be read is skipped: the owner stays interrupted without output.
+    pub(super) async fn spooled_outputs(&self, owners: &[SpoolOwner]) -> Vec<SpooledOutput> {
         let mut outputs = Vec::new();
-        for call in calls {
-            if let Ok(output) = self.publish_spool(*call).await {
+        for owner in owners {
+            if let Ok(output) = self.publish_spool(*owner).await {
                 outputs.push(output);
             }
         }
         outputs
     }
 
-    async fn publish_spool(&self, call: ToolCallId) -> Result<SpooledOutput, Error> {
+    async fn publish_spool(&self, owner: SpoolOwner) -> Result<SpooledOutput, Error> {
+        let key = spool_key(owner);
         let deadline = self.config.parts().store_op_deadline;
         let present = timeout(deadline, self.ports.spools.keys())
             .await
             .map_err(|_elapsed| Error::timeout())??;
-        if !present.contains(&SpoolKey::from(call)) {
+        if !present.contains(&key) {
             return Err(session_runtime_err!(Blob, "no spool for the call"));
         }
-        let spool = timeout(deadline, self.ports.spools.open(call.into()))
+        let spool = timeout(deadline, self.ports.spools.open(key))
             .await
             .map_err(|_elapsed| Error::timeout())??;
         let published = timeout(deadline, spool.publish())
@@ -65,7 +82,7 @@ impl SessionActor {
         let media_type = MediaType::new(TEXT_MEDIA_TYPE)
             .map_err(|source| session_runtime_err!(Internal, "invalid media type", source))?;
         Ok(SpooledOutput {
-            tool_call_id: call,
+            owner,
             output: BlobRef {
                 digest: published.digest(),
                 size: published.size(),
@@ -86,5 +103,13 @@ impl SessionActor {
                 let _discarded = timeout(deadline, spool.discard()).await;
             }
         }
+    }
+}
+
+/// The spool file of an owner.
+pub(super) const fn spool_key(owner: SpoolOwner) -> SpoolKey {
+    match owner {
+        SpoolOwner::ToolCall(call) => SpoolKey::from_bytes(call.into_bytes()),
+        SpoolOwner::Item(item) => SpoolKey::from_bytes(item.into_bytes()),
     }
 }

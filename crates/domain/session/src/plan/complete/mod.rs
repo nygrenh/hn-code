@@ -7,13 +7,13 @@ use event_records::{
 use id_base::{BlockId, ItemId, ToolCallId};
 use time_base::Timestamp;
 use work_queue::{
-    Actor, Attribution, EndedBy, FailureClass, FailureMessage, FinishOutcome, StateKind,
+    Actor, Attribution, Effects, EndedBy, FailureClass, FailureMessage, FinishOutcome, StateKind,
 };
 
 use crate::{
     ApprovalResolution, ApprovalResolved, BlockAborted, BlockCompleted, CommitBuilder, IdSource,
-    ModelCallCompleted, PlannedCommit, Session, SpooledOutput, StopApplied, ToolCallCompleted,
-    ToolPhase, TurnEnd, TurnFinished, convert::queue_error, failure::violated,
+    ModelCallCompleted, PlannedCommit, Session, SpoolOwner, SpooledOutput, StopApplied,
+    ToolCallCompleted, ToolPhase, TurnEnd, TurnFinished, convert::queue_error, failure::violated,
 };
 
 /// How a running turn ended. Interruption is planned by recovery alone.
@@ -137,18 +137,18 @@ pub(super) fn close_running(
             },
         )?;
     }
-    let mut open: Vec<(u32, u32, ToolCallId)> = running
+    let mut open: Vec<(u32, u32, ToolCallId, bool)> = running
         .tools()
         .iter()
         .filter(|(_, tool)| tool.phase != ToolPhase::Completed)
-        .map(|(id, tool)| (tool.round, tool.ordinal, *id))
+        .map(|(id, tool)| (tool.round, tool.ordinal, *id, tool.attempt.is_some()))
         .collect();
     open.sort_unstable();
-    for (_, _, tool_call_id) in open {
+    for (_, _, tool_call_id, started) in open {
         let spool = closing
             .spools
             .iter()
-            .find(|spool| spool.tool_call_id == tool_call_id);
+            .find(|spool| spool.owner == SpoolOwner::ToolCall(tool_call_id));
         builder.event(
             ids.event_id()?,
             Actor::Master,
@@ -164,6 +164,12 @@ pub(super) fn close_running(
                 output_truncated: spool.is_some(),
                 diff: None,
                 duration_ms: None,
+                // A started call may have had effects before it was cut off.
+                partial_effects: if started {
+                    Effects::Possible
+                } else {
+                    Effects::None
+                },
             },
         )?;
     }

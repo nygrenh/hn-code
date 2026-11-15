@@ -14,7 +14,7 @@ use crate::{
 
 pub use claim::{MessageSource, ModelChoice, TurnClaim, TurnPlacement};
 pub use complete::{Completion, CompletionPath, OpenBlockEnd, StopOrigin};
-pub use recover::{RecoveryInput, SpooledOutput};
+pub use recover::{RecoveryInput, SpoolOwner, SpooledOutput};
 pub use workspace::WorkspaceEnd;
 
 mod claim;

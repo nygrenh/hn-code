@@ -2,13 +2,15 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::re_exports::SessionId;
+use std::collections::HashSet;
+
+use client_state::re_exports::{ApprovalId, SessionId};
 use client_state::view::{
-    BlockKind, BlockState, BlockView, ContentView, Q, ToolCallState, ToolCallView, ToolStatus,
-    TranscriptEntry, TurnOutcome, TurnState, TurnView, UserMessageView,
+    BlockKind, BlockState, BlockView, ContentView, Q, TranscriptEntry, TurnOutcome, TurnState,
+    TurnView, UserMessageView,
 };
 use iced::widget::text::{LineHeight, Span};
-use iced::widget::{Space, button, column, container, rich_text, row, span};
+use iced::widget::{Space, button, column, container, keyed_column, rich_text, row, span};
 use iced::{Center, Color, Element, Fill, Font, border};
 
 use crate::anim::{chevron, reveal};
@@ -18,14 +20,20 @@ use crate::theme;
 use crate::ui::{Look, MEDIUM, MONO, SEMIBOLD};
 
 use super::inline::{Mark, runs};
+use super::keys::{RowId, RowKey, row_id};
+use super::tool;
 
 /// What the rows need besides the turn.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ctx<'a> {
     pub(super) look: Look,
     pub(super) session: Q<SessionId>,
-    pub(super) toggled:
-        &'a std::collections::HashSet<(Q<SessionId>, client_state::re_exports::BlockId)>,
+    /// Expanded rows.
+    pub(super) toggled: &'a HashSet<RowKey>,
+    /// Approvals answered and not yet resolved.
+    pub(super) responding: &'a HashSet<(Q<SessionId>, ApprovalId)>,
+    /// Whether intents reach a runtime.
+    pub(super) connected: bool,
 }
 
 fn rich<'a>(l: Look, s: &'a str, size: f32, color: Color) -> Element<'a, Message> {
@@ -84,7 +92,11 @@ fn user<'a>(l: Look, m: &'a UserMessageView) -> Element<'a, Message> {
 fn thinking<'a>(cx: Ctx<'a>, b: &'a BlockView, body: &'a str, live: bool) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
-    let open = cx.toggled.contains(&(cx.session, b.id));
+    let key = RowKey {
+        session: cx.session,
+        row: RowId::Block(b.id),
+    };
+    let open = cx.toggled.contains(&key);
     let title = if live { "Thinking…" } else { "Thought" };
     let head = button(
         row![
@@ -96,7 +108,7 @@ fn thinking<'a>(cx: Ctx<'a>, b: &'a BlockView, body: &'a str, live: bool) -> Ele
     )
     .padding([3, 6])
     .style(theme::ghost(p, false, theme::R_SM))
-    .on_press(Message::ToggleBlock(cx.session, b.id));
+    .on_press(Message::ToggleRow(key));
     let quote = row![
         container(Space::new())
             .width(2)
@@ -160,49 +172,6 @@ fn block<'a>(cx: Ctx<'a>, b: &'a BlockView) -> Element<'a, Message> {
     col.into()
 }
 
-fn tool<'a>(l: Look, t: &'a ToolCallView) -> Element<'a, Message> {
-    let p = l.pal;
-    let (color, pulse, detail) = match &t.state {
-        ToolCallState::Requested if t.approval.as_ref().is_some_and(|a| a.is_pending()) => {
-            (p.amber, true, "awaiting approval".to_owned())
-        }
-        ToolCallState::Requested => (p.faint, false, "requested".to_owned()),
-        ToolCallState::Running { .. } => (p.accent, true, "running".to_owned()),
-        ToolCallState::Completed(r) => {
-            let ok = r.status == ToolStatus::Ok;
-            let text = if r.summary.is_empty() {
-                r.status.to_string()
-            } else {
-                r.summary.clone()
-            };
-            (if ok { p.green } else { p.red }, false, text)
-        }
-        _ => (p.faint, false, "unknown state".to_owned()),
-    };
-    let (args, _) = content_text(&t.args);
-    let args: String = args.chars().take(120).collect();
-    row![
-        container(l.status_dot(color, 6.0, pulse))
-            .width(12)
-            .center_x(12),
-        icon(Icon::Terminal, 13.0, p.muted),
-        l.mono(t.tool.as_str(), 12.5, p.text),
-        container(
-            iced::widget::text(args)
-                .font(MONO)
-                .size(l.code(12.0))
-                .color(p.faint)
-                .wrapping(iced::widget::text::Wrapping::None)
-        )
-        .width(Fill)
-        .clip(true),
-        l.label(detail, 12.0, p.muted),
-    ]
-    .spacing(8)
-    .align_y(Center)
-    .into()
-}
-
 fn ending<'a>(l: Look, turn: &'a TurnView) -> Option<Element<'a, Message>> {
     let p = l.pal;
     let TurnState::Finished(f) = &turn.state else {
@@ -234,22 +203,39 @@ fn ending<'a>(l: Look, turn: &'a TurnView) -> Option<Element<'a, Message>> {
     )
 }
 
-/// One turn: its rows in commit order, then how it ended.
+/// One turn: its rows in commit order, keyed by their ids, then how it ended.
 pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> {
     let l = cx.look;
-    let mut col = column![].spacing(12).width(Fill);
+    let key = |row| RowKey {
+        session: cx.session,
+        row,
+    };
+    let mut rows: Vec<(RowKey, Element<'a, Message>)> = Vec::new();
+    let mut unsupported = 0_usize;
     for entry in &turn.entries {
-        col = col.push(match entry {
+        let element = match entry {
             TranscriptEntry::User(m) => user(l, m),
             TranscriptEntry::Block(b) => block(cx, b),
-            TranscriptEntry::Tool(t) => tool(l, t),
-            _ => l
-                .label("Unsupported transcript row", 12.0, l.pal.faint)
-                .into(),
-        });
+            TranscriptEntry::Tool(t) => tool::view(cx, t),
+            _ => {
+                unsupported = unsupported.saturating_add(1);
+                continue;
+            }
+        };
+        if let Some(id) = row_id(entry) {
+            rows.push((key(id), element));
+        }
+    }
+    if unsupported > 0 {
+        let note = l.label(
+            format!("{unsupported} rows need a newer Tau"),
+            12.0,
+            l.pal.faint,
+        );
+        rows.push((key(RowId::Unsupported(turn.id)), note.into()));
     }
     if let Some(end) = ending(l, turn) {
-        col = col.push(end);
+        rows.push((key(RowId::Ending(turn.id)), end));
     }
-    col.into()
+    keyed_column(rows).spacing(12).width(Fill).into()
 }

@@ -216,10 +216,10 @@ impl SessionActor {
                 status,
                 outcome,
                 duration,
-                ..
+                partial_effects,
             } => {
                 after.output_done = Some(tool_call);
-                self.completed_event(turn, tool_call, status, &outcome, duration)
+                self.completed_event(turn, tool_call, status, &outcome, duration, partial_effects)
                     .await?
                     .into()
             }

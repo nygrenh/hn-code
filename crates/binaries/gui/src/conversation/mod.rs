@@ -3,7 +3,11 @@
 use crate::prelude::*;
 
 use client_state::view::{SessionView, SyncState};
-use iced::widget::{Space, button, column, container, row, scrollable, stack, text_editor};
+use iced::keyboard::{Key, key::Named};
+use iced::widget::text_editor::{Binding, KeyPress, Status};
+use iced::widget::{
+    Space, button, column, container, keyed_column, row, scrollable, stack, text_editor,
+};
 use iced::{Center, Element, Fill};
 
 use crate::anim::{ease_out, reveal};
@@ -14,6 +18,8 @@ use crate::ui::{Look, SEMIBOLD, pad};
 
 mod entries;
 pub(crate) mod inline;
+pub(crate) mod keys;
+pub(crate) mod tool;
 
 /// Transcript scrollable id.
 pub(crate) const LIST_ID: &str = "transcript";
@@ -44,8 +50,17 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
         look: l,
         session: view.session,
         toggled: &app.toggled,
+        responding: &app.responding,
+        connected: app.sink.is_some(),
     };
-    let turns = column(view.active_turns().map(|t| entries::turn(cx, t))).spacing(22);
+    let turns = keyed_column(view.active_turns().map(|t| {
+        let key = keys::TurnKey {
+            session: view.session,
+            turn: t.id,
+        };
+        (key, entries::turn(cx, t))
+    }))
+    .spacing(22);
     let bar = scrollable::Scrollbar::new()
         .width(6)
         .scroller_width(6)
@@ -100,12 +115,45 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
     stack(layers).into()
 }
 
+/// Enter sends; Shift+Enter breaks the line.
+fn composer_keys(press: KeyPress) -> Option<Binding<Message>> {
+    let plain_enter = matches!(press.key, Key::Named(Named::Enter))
+        && !press.modifiers.shift()
+        && matches!(press.status, Status::Focused { .. });
+    if plain_enter {
+        return Some(Binding::Custom(Message::Send));
+    }
+    Binding::from_key_press(press)
+}
+
+fn round_btn<'a>(
+    l: Look,
+    glyph: Icon,
+    fill: iced::Color,
+    on: Option<Message>,
+) -> Element<'a, Message> {
+    let p = l.pal;
+    let color = if on.is_some() { p.on_accent } else { p.faint };
+    let bg = if on.is_some() { fill } else { p.active };
+    button(container(icon(glyph, 15.0, color)).center(30))
+        .padding(0)
+        .style(move |_, _| button::Style {
+            background: Some(bg.into()),
+            border: iced::border::rounded(100),
+            ..Default::default()
+        })
+        .on_press_maybe(on)
+        .into()
+}
+
 fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
+    use iced::widget::tooltip::Position::Top;
     let p = l.pal;
     let input = text_editor(&app.input)
         .id(INPUT_ID)
         .placeholder("Ask anything, or describe a change…")
         .on_action(Message::Edit)
+        .key_binding(composer_keys)
         .size(l.ui(14.0))
         .line_height(1.5)
         .padding([6, 4])
@@ -116,23 +164,30 @@ fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         .active
         .and_then(|id| app.model.transcript(id))
         .map_or_else(String::new, |v| v.mode.to_string());
-    let send = container(icon(Icon::ArrowUp, 15.0, p.faint))
-        .center(30)
-        .style(theme::pill(p.active, 100.0));
-    let toolbar = row![
+    let send = round_btn(
+        l,
+        Icon::ArrowUp,
+        p.accent,
+        app.can_send().then_some(Message::Send),
+    );
+    let mut toolbar = row![
         l.mono(mode, 11.5, p.muted),
         Space::new().width(Fill),
-        l.label("Not connected to a master", 11.5, p.faint),
+        l.label(app.composer_status(), 11.5, p.faint),
         Space::new().width(4),
-        l.tip(
-            send,
-            "Sending needs a connected master",
-            None,
-            iced::widget::tooltip::Position::Top
-        ),
     ]
     .spacing(6)
     .align_y(Center);
+    if app.can_stop() {
+        let stop = round_btn(l, Icon::Square, p.red, Some(Message::Stop));
+        toolbar = toolbar.push(l.tip(stop, "Stop the running turn", None, Top));
+    }
+    let hint = if app.sink.is_some() {
+        "Send (Enter); Shift Enter for a new line"
+    } else {
+        "Sending needs a running client"
+    };
+    toolbar = toolbar.push(l.tip(send, hint, None, Top));
     let body = container(column![input, toolbar].spacing(4))
         .padding(iced::Padding {
             top: 10.0,
@@ -147,10 +202,15 @@ fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
 /// The pane body for the active session.
 pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     let main = match app.active {
+        None if app.no_master() => empty(
+            l,
+            "No master paired",
+            "Pair one with `tau masters add <invite>` in a terminal, then reopen Tau.",
+        ),
         None if app.model.list.sessions.is_empty() => empty(
             l,
             "No sessions yet",
-            "Connect a master to see its projects and sessions (try --demo).",
+            "Sessions of connected masters appear here (try --demo).",
         ),
         None => empty(
             l,

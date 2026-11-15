@@ -8,7 +8,7 @@ use session::{
     ApprovalRequested, ContentPlacement, ToolCallCompleted, place_args,
     re_exports::{
         ApprovalId, ArgsContent, BlobRef, BoundedText, BoundedVec, DiffFile, DiffSummary,
-        EffectSet, MediaType, ToolCallId, ToolStatus, TurnId,
+        EffectSet, Effects, MediaType, ToolCallId, ToolStatus, TurnId,
     },
 };
 use tokio::time::Instant;
@@ -87,6 +87,7 @@ impl SessionActor {
         status: ToolStatus,
         outcome: &ToolOutcome,
         duration: Option<Duration>,
+        partial_effects: Effects,
     ) -> Result<ToolCallCompleted, Error> {
         let output = outcome.output().map(blob_from_agent).transpose()?;
         let diff = match outcome.diff() {
@@ -104,6 +105,7 @@ impl SessionActor {
             output_truncated: outcome.truncated(),
             diff,
             duration_ms: duration.map(millis),
+            partial_effects,
         })
     }
 }

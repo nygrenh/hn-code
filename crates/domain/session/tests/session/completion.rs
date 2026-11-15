@@ -325,7 +325,7 @@ fn interrupted_path_with_a_running_tool_reports_possible_effects() {
         prior_fence: 4,
         attempts,
         spools: vec![tau_session::SpooledOutput {
-            tool_call_id: call,
+            owner: tau_session::SpoolOwner::ToolCall(call),
             output: output.clone(),
             preview: BoundedText::new("spo").unwrap(),
         }],
@@ -366,6 +366,16 @@ fn interrupted_path_with_a_running_tool_reports_possible_effects() {
             .iter()
             .any(|blob| blob.digest == output.digest)
     );
+    let completed = commit
+        .events()
+        .iter()
+        .find_map(|event| match typed(&event.record) {
+            SessionEvent::ToolCallCompleted(event) => Some(*event),
+            _ => None,
+        })
+        .expect("ToolCallCompleted");
+    assert_eq!(completed.partial_effects, Effects::Possible);
+    assert_eq!(completed.output, Some(output.clone()));
     let finishes = commit
         .attempts()
         .iter()
@@ -697,7 +707,7 @@ fn workspace_stop_is_atomic_with_stop_applied() {
 }
 
 #[test]
-fn workspace_interruption_comes_only_from_recovery() {
+fn workspace_interruption_comes_only_from_recovery_with_its_spool_attached() {
     let mut harness = Harness::new();
     let item = workspace_item(&mut harness);
     let end = WorkspaceEnd {
@@ -717,12 +727,21 @@ fn workspace_interruption_comes_only_from_recovery() {
             .is_err()
     );
 
+    let output = event_records::BlobRef {
+        digest: BlobDigest::of(b"workspace spool"),
+        size: 15,
+        media_type: event_records::MediaType::new("text/plain").unwrap(),
+    };
     let input = RecoveryInput {
         reason: InterruptReason::Crash,
         recovery_reason: RecoveryReason::Crash,
         prior_fence: 0,
         attempts: harness.rows.attempts.values().copied().collect(),
-        spools: Vec::new(),
+        spools: vec![tau_session::SpooledOutput {
+            owner: tau_session::SpoolOwner::Item(item),
+            output: output.clone(),
+            preview: BoundedText::new("spool").unwrap(),
+        }],
         at: harness.now(),
     };
     let plan = harness.session.recover(&input, &mut harness.ids).unwrap();
@@ -747,6 +766,9 @@ fn workspace_interruption_comes_only_from_recovery() {
             effects: Effects::Possible
         }
     );
+    // The crashed item's spool is its output, as for a tool call.
+    assert_eq!(finished.output, Some(output));
+    assert_eq!(finished.output_preview.as_str(), "spool");
 }
 
 #[test]

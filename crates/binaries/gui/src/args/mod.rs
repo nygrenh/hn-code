@@ -7,7 +7,8 @@ use std::path::PathBuf;
 pub(crate) const USAGE: &str = "usage: tau-gui [--demo] [--config-dir <dir>]
 
   --demo               show built-in sample sessions
-  --config-dir <dir>   where UI state is kept (default: TAU_CONFIG_DIR, then the platform dir)
+  --config-dir <dir>   client config: paired masters, device keys, UI state
+                       (default: TAU_CONFIG_DIR, then the platform dir)
   -h, --help           print this help";
 
 /// What the process should do.
@@ -22,7 +23,7 @@ pub(crate) enum Parsed {
 /// Whether the window shows sample content.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Content {
-    /// Live state only; empty until a master is wired in.
+    /// Live state from the client runtime.
     #[default]
     Live,
     /// Built-in sample sessions from [`crate::demo`].

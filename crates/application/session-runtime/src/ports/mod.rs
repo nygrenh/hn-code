@@ -109,6 +109,19 @@ pub trait ModelResolver: Send + Sync {
         &self,
         profile: Option<ProfileId>,
     ) -> BoxFuture<'_, Result<Option<ResolvedModel>, Error>>;
+
+    /// Resolves the profile for a title job: the master's title profile, else
+    /// `session_default`. The default implementation resolves `session_default`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`]; the title item then fails, the session does not.
+    fn resolve_title(
+        &self,
+        session_default: Option<ProfileId>,
+    ) -> BoxFuture<'_, Result<Option<ResolvedModel>, Error>> {
+        self.resolve(session_default)
+    }
 }
 
 /// Writes session blobs: long text, tool arguments, diffs (S3-1 §2.13).

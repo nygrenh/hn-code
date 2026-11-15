@@ -23,15 +23,19 @@ use crate::{
 };
 
 use approval::Waiter;
+use background::BackgroundJob;
 use turn::{Admission, TurnChild};
 use workspace::WorkspaceJob;
 
 mod approval;
+mod archive;
+mod background;
 mod close;
 mod control;
 mod facts;
 mod open;
 mod prepare;
+mod queue;
 mod run;
 mod spools;
 mod turn;
@@ -66,11 +70,14 @@ pub struct SessionActor {
     workspace: WorkspaceCtx,
     turn: Option<TurnChild>,
     job: Option<WorkspaceJob>,
+    background: Option<BackgroundJob>,
     admission: Option<Admission>,
     /// `session-active`, held while any item runs or is being admitted.
     active: Option<ResourcePermit>,
     approvals: BTreeMap<ApprovalId, Waiter>,
     accepting: bool,
+    /// The archive gate: closed, every work command fails `Archived`.
+    archived: bool,
     ids: OsIds,
     #[cfg(test)]
     faults: Faults,
@@ -84,6 +91,8 @@ impl fmt::Debug for SessionActor {
             .field("fence", &self.lease.fence())
             .field("turn", &self.turn.is_some())
             .field("job", &self.job.is_some())
+            .field("background", &self.background.is_some())
+            .field("archived", &self.archived)
             .finish_non_exhaustive()
     }
 }
@@ -118,6 +127,9 @@ impl SessionActor {
         )
         .await?;
         self.session = next;
+        if let Some(change_seq) = receipt.change_seqs.iter().max() {
+            self.publisher.queue_changed(*change_seq);
+        }
         if self.session.state().workspace().is_some() {
             self.workspace
                 .prepared
@@ -152,7 +164,11 @@ impl SessionActor {
 
     /// Drops `session-active` once nothing runs or waits for admission.
     fn release_idle(&mut self) {
-        if self.turn.is_none() && self.job.is_none() && self.admission.is_none() {
+        if self.turn.is_none()
+            && self.job.is_none()
+            && self.background.is_none()
+            && self.admission.is_none()
+        {
             self.active = None;
         }
     }

@@ -8,6 +8,8 @@ use session::{
 use tokio::sync::{broadcast, watch};
 use work_queue::Actor;
 
+use crate::queue_feed::QueueHead;
+
 /// A durable wake-up; subscribers read the data from the store.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Notice {
@@ -139,6 +141,7 @@ impl IndexWatch {
 #[derive(Debug)]
 pub(crate) struct Publisher {
     notices: broadcast::Sender<Notice>,
+    queue: watch::Sender<QueueHead>,
     status: watch::Sender<StatusView>,
     index: watch::Sender<IndexUpdate>,
     last_turn: Option<TurnEndNotice>,
@@ -146,8 +149,17 @@ pub(crate) struct Publisher {
 }
 
 impl Publisher {
-    pub(crate) fn new(capacity: usize, session_id: SessionId, summary: &SessionSummary) -> Self {
+    pub(crate) fn new(
+        capacity: usize,
+        session_id: SessionId,
+        summary: &SessionSummary,
+        queue_head: u64,
+    ) -> Self {
         let (notices, _) = broadcast::channel(capacity);
+        let (queue, _) = watch::channel(QueueHead {
+            change_seq: queue_head,
+            closed: false,
+        });
         let (status, _) = watch::channel(status_of(summary));
         let (index, _) = watch::channel(IndexUpdate {
             session_id,
@@ -157,6 +169,7 @@ impl Publisher {
         });
         Self {
             notices,
+            queue,
             status,
             index,
             last_turn: None,
@@ -166,6 +179,19 @@ impl Publisher {
 
     pub(crate) fn notices(&self) -> broadcast::Receiver<Notice> {
         self.notices.subscribe()
+    }
+
+    pub(crate) fn queue_head(&self) -> watch::Receiver<QueueHead> {
+        self.queue.subscribe()
+    }
+
+    /// Publishes the newest queue position after a commit that wrote queue changes.
+    pub(crate) fn queue_changed(&self, change_seq: u64) {
+        self.queue.send_if_modified(|head| {
+            let newer = change_seq > head.change_seq;
+            head.change_seq = head.change_seq.max(change_seq);
+            newer
+        });
     }
 
     pub(crate) fn status(&self) -> StatusWatch {
@@ -214,6 +240,7 @@ impl Publisher {
 
     pub(crate) fn closed(&self) {
         let _no_receivers = self.notices.send(Notice::Closed);
+        self.queue.send_modify(|head| head.closed = true);
     }
 }
 

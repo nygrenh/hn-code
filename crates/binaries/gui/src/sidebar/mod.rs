@@ -13,6 +13,8 @@ use crate::settings::SettingsMsg;
 use crate::theme::{self, Pal};
 use crate::ui::{Look, MEDIUM, SEMIBOLD, pad};
 
+mod masters;
+
 /// Sessions shown under RECENT.
 const RECENT: usize = 3;
 
@@ -139,7 +141,7 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         list = list.push(container(none).center_x(Fill).padding([28, 8]));
     }
     if app.model.list.sessions.is_empty() && query.is_empty() {
-        list = list.push(container(l.label("No master connected", 12.0, p.faint)).padding([6, 10]));
+        list = list.push(container(l.label("No sessions yet", 12.0, p.faint)).padding([6, 10]));
     }
     let bar = scrollable::Scrollbar::new()
         .width(5)
@@ -205,6 +207,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         search,
         Space::new().height(6),
         list(app, l),
+        masters::view(app, l),
         container(footer).padding(pad(10.0, 2.0, 0.0, 2.0)),
     ])
     .padding(12)

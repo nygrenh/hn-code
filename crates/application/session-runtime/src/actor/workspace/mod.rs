@@ -282,7 +282,7 @@ impl SessionActor {
         let keep: Vec<SpoolKey> = self
             .open_tool_calls()
             .into_iter()
-            .map(SpoolKey::from)
+            .map(super::spools::spool_key)
             .collect();
         self.discard_spools(&keep).await;
         self.release_idle();

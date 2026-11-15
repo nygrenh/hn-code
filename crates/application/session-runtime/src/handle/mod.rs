@@ -13,8 +13,10 @@ use work_queue::{Actor, EnqueueCommand, StateKind, StopScope, Title, WorkItem};
 use crate::{Inbox, IndexWatch, StatusWatch, SubscribeRequest, Subscription};
 
 pub use approval::{ApprovalResponded, RespondApprovalRequest};
+pub use queue::{EditRequest, Edited, RetryRequest};
 
 mod approval;
+mod queue;
 
 /// Enqueue a work item (work inbox).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -102,6 +104,15 @@ pub(crate) enum Control {
         session::re_exports::ApprovalId,
         Reply<Option<session::ApprovalRecord>>,
     ),
+    Edit(Box<EditRequest>, Reply<Edited>),
+    SubscribeQueue(
+        crate::QueueSubscribeRequest,
+        Reply<crate::QueueSubscription>,
+    ),
+    ListQueue(u16, Reply<session::QueueSnapshot>),
+    ReadItem(ItemId, Reply<WorkItem>),
+    Archive(Reply<()>),
+    Unarchive(Reply<()>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -109,6 +120,7 @@ pub(crate) enum Control {
 #[derive(Debug)]
 pub(crate) enum Work {
     Enqueue(EnqueueRequest, Reply<Enqueued>),
+    Retry(RetryRequest, Reply<Enqueued>),
 }
 
 struct Inner {
@@ -170,9 +182,10 @@ impl SessionHandle {
     ///
     /// # Errors
     ///
-    /// `Busy` for a full work inbox, `Unavailable` once the actor stopped,
-    /// `IdempotencyConflict` for a key used with another command, `Unsupported` for a
-    /// lane P3 does not run, `NotFound{Blob}` for an unregistered payload blob,
+    /// `Busy` for a full work inbox, `Unavailable` once the actor stopped, `Archived`
+    /// once archived, `IdempotencyConflict` for a key used with another command,
+    /// `Unsupported` for a subagent lane or a background key other than `title`,
+    /// `NotFound{Blob}`/`NotFound{Turn}` for an unregistered blob or unknown turn,
     /// `Session` with a `Queue` kind for a queue bound, and `Session`/`Timeout`/
     /// `FenceLost` for a store failure, after which the actor stops. Nothing is queued
     /// on error.
@@ -203,7 +216,7 @@ impl SessionHandle {
     ///
     /// # Errors
     ///
-    /// `Busy`, `Unavailable`, `IdempotencyConflict`, and store failures.
+    /// `Busy`, `Unavailable`, `Archived`, `IdempotencyConflict`, and store failures.
     pub async fn set_title(&self, request: SetTitleRequest) -> Result<TitleAccepted, Error> {
         let (reply, answer) = oneshot::channel();
         send(
@@ -260,7 +273,7 @@ impl SessionHandle {
     }
 }
 
-fn send<T>(sender: &mpsc::Sender<T>, message: T, inbox: Inbox) -> Result<(), Error> {
+pub(super) fn send<T>(sender: &mpsc::Sender<T>, message: T, inbox: Inbox) -> Result<(), Error> {
     sender.try_send(message).map_err(|error| match error {
         TrySendError::Full(_) => busy(inbox),
         TrySendError::Closed(_) => Error::unavailable(),
@@ -271,7 +284,7 @@ fn busy(inbox: Inbox) -> Error {
     session_runtime_err!(Busy { inbox }, format!("session {inbox} inbox is full"))
 }
 
-async fn receive<T>(answer: oneshot::Receiver<Result<T, Error>>) -> Result<T, Error> {
+pub(super) async fn receive<T>(answer: oneshot::Receiver<Result<T, Error>>) -> Result<T, Error> {
     answer.await.map_err(|_dropped| Error::unavailable())?
 }
 

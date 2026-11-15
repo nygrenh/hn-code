@@ -79,7 +79,7 @@ impl SessionActor {
         if !executing {
             return Ok(());
         }
-        let calls = self.open_tool_calls();
+        let calls = self.open_spool_owners();
         let spools = self.spooled_outputs(&calls).await;
         let input = RecoveryInput {
             reason: InterruptReason::Shutdown,
@@ -177,6 +177,9 @@ impl SessionActor {
         self.live.clear(keep);
         self.discard_spools(keep.as_slice()).await;
         self.release_idle();
+        if self.accepting {
+            self.auto_title(child.turn).await?;
+        }
         Ok(())
     }
 

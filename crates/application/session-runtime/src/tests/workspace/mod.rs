@@ -200,7 +200,7 @@ async fn crash_during_prepare_interrupts_the_item_and_the_next_prepare_reattache
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn crash_between_workspace_attempt_start_and_finish_is_interrupted_possible() {
+async fn crash_between_workspace_attempt_start_and_finish_is_interrupted_possible_with_its_spool() {
     let mut harness = Harness::new(Vec::new(), config(|_| {})).await;
     *harness.executor.run.lock().expect("lock") = Run::Hang(b"partial".to_vec());
     let (handle, _exit) = harness.start().await;
@@ -217,12 +217,22 @@ async fn crash_between_workspace_attempt_start_and_finish_is_interrupted_possibl
             ..
         }
     ));
+    let events = events(&handle).await;
     assert!(matches!(
-        finished_ends(&events(&handle).await)[..],
+        finished_ends(&events)[..],
         [WorkspaceActionEnd::Interrupted {
             effects: Effects::Possible
         }]
     ));
+    let finished = events
+        .iter()
+        .find_map(|event| match event {
+            SessionEvent::WorkspaceActionFinished(finished) => Some(finished.clone()),
+            _ => None,
+        })
+        .expect("finished");
+    assert!(finished.output.is_some(), "the crashed spool is the output");
+    assert_eq!(finished.output_preview.as_str(), "partial");
     assert_eq!(
         harness.executor.calls.load(Ordering::SeqCst),
         1,

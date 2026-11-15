@@ -5,8 +5,8 @@ use id_base::{ApprovalId, AttemptId, RuleId, ToolCallId, TurnId};
 use time_base::Timestamp;
 
 use crate::{
-    ApprovalOutcome, ArgsContent, BlobRef, BoundedText, DiffSummary, EffectSet, PolicyDecision,
-    ToolStatus,
+    ApprovalOutcome, ArgsContent, BlobRef, BoundedText, DiffSummary, EffectSet, Effects,
+    PolicyDecision, ToolStatus,
 };
 
 event_body!(
@@ -48,6 +48,7 @@ event_body!(
         output_truncated: bool,
         diff: Option<DiffSummary>,
         duration_ms: Option<u64>,
+        partial_effects: Effects,
     }
 );
 

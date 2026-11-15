@@ -57,13 +57,16 @@ impl App {
             Message::CloseRequested(id) => {
                 // Divider drags are only saved here.
                 self.save();
-                return window::close(id).chain(iced::exit());
+                return self.shutdown().chain(window::close(id)).chain(iced::exit());
             }
             Message::Palette(m) => return self.palette_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::DismissNotice => self.notice = None,
             Message::Frame(now) => return self.frame(now),
-            Message::SelectSession(id) => self.switch_to(id),
+            Message::SelectSession(id) => {
+                self.switch_to(id);
+                self.open_active();
+            }
             Message::ToggleProject(p) => {
                 if !self.collapsed.remove(&p) {
                     self.collapsed.insert(p);
@@ -81,13 +84,24 @@ impl App {
                 self.follow = true;
                 return operation::snap_to_end(conversation::LIST_ID);
             }
-            Message::ToggleBlock(session, block) => {
-                if !self.toggled.remove(&(session, block)) {
-                    self.toggled.insert((session, block));
+            Message::ToggleRow(key) => {
+                if !self.toggled.remove(&key) {
+                    self.toggled.insert(key);
                 }
             }
             Message::ToggleSidebar => self.sidebar = !self.sidebar,
             Message::ToggleTheme => self.toggle_theme(),
+            Message::Started(..)
+            | Message::Snapshot(_)
+            | Message::Client(_)
+            | Message::RuntimeNotice(_)
+            | Message::RuntimeStopped
+            | Message::Send
+            | Message::Stop
+            | Message::Approve(..)
+            | Message::Deny(..)
+            | Message::DismissToast(_)
+            | Message::OpenToast(_) => self.live_update(message),
             other => return self.pane_update(other),
         }
         Task::none()
