@@ -1,7 +1,13 @@
 //! One actor task: `open_epoch`, actor open, run, index pump and the final flush.
 use crate::prelude::*;
 
-use std::{convert::Infallible, path::Path, sync::Arc};
+use std::{
+    convert::Infallible,
+    future::Future,
+    path::Path,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+};
 
 use id_base::SessionId;
 use observe_base::tracing::warn;
@@ -113,8 +119,8 @@ async fn run(
         Ok(spools) => spools,
         Err(error) => return Exit::OpenFailed(error),
     };
-    let project = match project_workspace(shared, session_id, &dir).await {
-        Ok(project) => project,
+    let (project, archived) = match project_workspace(shared, session_id, &dir).await {
+        Ok(found) => found,
         Err(error) => return Exit::OpenFailed(error),
     };
     let ports = SessionPorts {
@@ -146,6 +152,9 @@ async fn run(
         Err(error) => return Exit::OpenFailed(Error::session(error, "session actor not opened")),
     };
     let index = handle.index_updates();
+    if archived {
+        close_gate(&handle);
+    }
     let _gone = events.send(Event::Opened {
         session_id,
         generation,
@@ -170,12 +179,24 @@ async fn run(
     }
 }
 
-/// Resolves the session's project repository and worktree location (S3-1 §2.12).
+/// Queues the archive gate on the control inbox before anyone can route work; the actor
+/// applies control messages first (S3-2 O2). Not awaited: its loop has not started.
+fn close_gate(handle: &SessionHandle) {
+    let mut gate = std::pin::pin!(handle.archive());
+    let mut context = Context::from_waker(Waker::noop());
+    // The first poll sends the control message.
+    if let Poll::Ready(Err(error)) = gate.as_mut().poll(&mut context) {
+        warn!(error = %error, "archived session's work gate not closed");
+    }
+}
+
+/// Resolves the session's project repository and worktree location (S3-1 §2.12), and
+/// whether the session is archived.
 async fn project_workspace(
     shared: &Shared,
     session_id: SessionId,
     session_dir: &Path,
-) -> Result<ProjectWorkspace, Error> {
+) -> Result<(ProjectWorkspace, bool), Error> {
     let entry = shared
         .call(
             shared.store().get_session(session_id),
@@ -183,6 +204,10 @@ async fn project_workspace(
         )
         .await?;
     let project_id = entry.parts().project_id;
+    let archived = matches!(
+        entry.parts().lifecycle,
+        catalog::SessionLifecycle::Archived(_)
+    );
     let project = shared
         .call(
             shared.store().get_project(project_id),
@@ -196,14 +221,15 @@ async fn project_workspace(
             source
         )
     };
-    Ok(ProjectWorkspace {
+    let workspace = ProjectWorkspace {
         project_id,
         repository: RepositoryPath::new(project.repo_path.as_str()).map_err(invalid)?,
         default_branch: BranchName::new(project.default_branch.as_str()).map_err(invalid)?,
         branch: BranchName::for_session(project.slug.as_str(), session_id).map_err(invalid)?,
         worktree: WorktreePath::in_session_dir(session_dir).map_err(invalid)?,
         file_limits: shared.config.parts().file_limits,
-    })
+    };
+    Ok((workspace, archived))
 }
 
 /// Forwards coalesced index updates until the actor stops publishing.

@@ -263,7 +263,7 @@ impl MasterRuntime {
         self.activate(session_id).await
     }
 
-    async fn activate(&self, session_id: SessionId) -> Result<Activated, Error> {
+    pub(super) async fn activate(&self, session_id: SessionId) -> Result<Activated, Error> {
         self.supervisor.activate(session_id).await
     }
 }

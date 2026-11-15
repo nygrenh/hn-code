@@ -1,10 +1,10 @@
-//! Key-store reconcile (S3-3 §8.4 step 6): provider secrets no profile references.
+//! Key-store reconcile (S3-3 §8.4 step 6): retired and unreferenced provider secrets.
 use crate::prelude::*;
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use catalog::{AbortProfileCredentialReplacement, PageLimit};
-use key_store::KeyAlias;
+use key_store::{KeyAlias, SecretKind};
 use observe_base::tracing::{info, warn};
 
 use crate::shared::Shared;
@@ -91,6 +91,50 @@ pub(crate) async fn remove_orphan_secrets(shared: &Shared) -> Result<usize, Erro
     }
     if removed > 0 {
         info!(removed, "retired provider secrets removed");
+    }
+    Ok(removed + remove_unreferenced(shared).await?)
+}
+
+/// Deletes provider secrets no profile references (S3-3 §8.4 step 6), such as one
+/// written before a crash stopped its metadata insert. Runs before any command and
+/// after pending replacements were aborted, so no live write looks orphaned.
+async fn remove_unreferenced(shared: &Shared) -> Result<usize, Error> {
+    let referenced: HashSet<String> = shared
+        .call(
+            shared.store().list_credential_refs(),
+            "credential references not read",
+        )
+        .await?
+        .into_iter()
+        .map(|credential| credential.as_str().to_owned())
+        .collect();
+    let keys = Arc::clone(&shared.ports.keys);
+    let removed = shared
+        .blocking("delete-orphan-provider-secrets", move || {
+            let stored = keys
+                .list(SecretKind::ProviderKey)
+                .map_err(|error| Error::key_store(error, "provider secrets not listed"))?;
+            let mut removed = 0;
+            for alias in stored {
+                if referenced.contains(alias.as_str()) {
+                    continue;
+                }
+                match keys.delete(&alias) {
+                    Ok(()) => removed += 1,
+                    Err(error) if error.kind() == key_store::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(Error::key_store(
+                            error,
+                            "orphan provider secret not deleted",
+                        ));
+                    }
+                }
+            }
+            Ok(removed)
+        })
+        .await?;
+    if removed > 0 {
+        info!(removed, "unreferenced provider secrets removed");
     }
     Ok(removed)
 }

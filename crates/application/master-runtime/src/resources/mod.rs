@@ -54,6 +54,18 @@ impl Resources {
         }
     }
 
+    /// Takes `repo(project)` for master-side git work such as a session delete.
+    pub(crate) async fn repo(
+        &self,
+        project: ProjectId,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, Error> {
+        let semaphore = keyed(&self.repos, project, 1, || self.session_active.is_closed());
+        semaphore
+            .acquire_owned()
+            .await
+            .map_err(|_closed| Error::shutting_down())
+    }
+
     fn semaphore(&self, resource: &Resource) -> Result<Arc<Semaphore>, session_runtime::Error> {
         match resource {
             Resource::SessionActive => Ok(Arc::clone(&self.session_active)),

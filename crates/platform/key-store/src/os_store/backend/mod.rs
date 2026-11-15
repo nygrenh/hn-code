@@ -10,6 +10,8 @@ pub(super) trait SecretBackend: Send + Sync {
     fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), BackendError>;
     /// Returns `false` when nothing was stored under `account`.
     fn delete(&self, service: &str, account: &str) -> Result<bool, BackendError>;
+    /// Every account stored under `service`; no secret is loaded.
+    fn accounts(&self, service: &str) -> Result<Vec<String>, BackendError>;
 }
 
 #[derive(Debug)]
@@ -87,7 +89,31 @@ impl SecretBackend for MacOsKeychain {
             Err(error) => Err(classify_macos_error(error)),
         }
     }
+
+    fn accounts(&self, service: &str) -> Result<Vec<String>, BackendError> {
+        use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+        let found = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(service)
+            .load_attributes(true)
+            .limit(Limit::All)
+            .search();
+        let results = match found {
+            Ok(results) => results,
+            Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => return Ok(Vec::new()),
+            Err(error) => return Err(classify_macos_error(error)),
+        };
+        Ok(results
+            .iter()
+            .filter_map(security_framework::item::SearchResult::simplify_dict)
+            .filter_map(|mut attributes| attributes.remove(ACCOUNT_ATTRIBUTE))
+            .collect())
+    }
 }
+
+/// The `kSecAttrAccount` attribute key.
+#[cfg(target_os = "macos")]
+const ACCOUNT_ATTRIBUTE: &str = "acct";
 
 #[cfg(target_os = "macos")]
 fn classify_macos_error(error: security_framework::base::Error) -> BackendError {

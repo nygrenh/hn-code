@@ -17,7 +17,9 @@ use crate::{
     convert,
     create::created_outcome,
     data_dir::{list_create_dirs, list_session_dirs, remove_tree, rename_synced, session_db},
+    delete::{self, DeleteContext, Deletions},
     error::session_call,
+    resources::Resources,
     shared::Shared,
 };
 
@@ -30,19 +32,50 @@ const PAGE: u16 = 256;
 ///
 /// Catalog and filesystem errors stop startup; reconcile is idempotent, so the next
 /// start resumes it.
-pub(crate) async fn reconcile(shared: &Shared) -> Result<Reconciled, Error> {
+pub(crate) async fn reconcile(
+    shared: &Shared,
+    resources: &Resources,
+    deletions: &Deletions,
+) -> Result<Reconciled, Error> {
     let mut entries = scan(shared).await?;
     let pending = pending_by_session(shared).await?;
-    let mut creating = HashSet::new();
+    let mut linked = HashSet::new();
     for entry in entries.values() {
         let session_id = entry.parts().session_id;
-        if entry.parts().lifecycle == SessionLifecycle::Creating {
-            creating.insert(session_id);
-            finish_or_abandon(shared, session_id, entry, pending.get(&session_id)).await?;
+        match entry.parts().lifecycle {
+            SessionLifecycle::Creating => {
+                linked.insert(session_id);
+                finish_or_abandon(shared, session_id, entry, pending.get(&session_id)).await?;
+            }
+            // Delete tx2 completes every record linked to the row.
+            SessionLifecycle::Deleting(_) => {
+                linked.insert(session_id);
+            }
+            SessionLifecycle::Active | SessionLifecycle::Archived(_) => {}
+        }
+    }
+    let context = DeleteContext {
+        shared,
+        resources,
+        supervisor: None,
+        deletions,
+        #[cfg(test)]
+        fault: None,
+    };
+    for entry in entries.values() {
+        let session_id = entry.parts().session_id;
+        if matches!(entry.parts().lifecycle, SessionLifecycle::Deleting(_)) {
+            match delete::resume(&context, session_id).await {
+                Ok(()) => info!(session = %session_id, "interrupted session delete finished"),
+                // The row stays hidden and the next start retries it.
+                Err(error) => {
+                    warn!(session = %session_id, error = %error, "session delete not resumed")
+                }
+            }
         }
     }
     for (session_id, reference) in &pending {
-        if !creating.contains(session_id) {
+        if !linked.contains(session_id) {
             shared
                 .call(
                     shared

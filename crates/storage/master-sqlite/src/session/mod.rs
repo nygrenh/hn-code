@@ -182,8 +182,13 @@ impl SqliteMasterStore {
         if !matches!(current.parts().lifecycle, SessionLifecycle::Deleting(_)) {
             return Err(not_found(ENTITY));
         }
-        complete_pending(&mut tx, &command.completion, command.session_id).await?;
-        complete_linked(&mut tx, &command.completion, command.session_id).await?;
+        complete_linked(
+            &mut tx,
+            &command.outcome,
+            command.removed_at,
+            command.session_id,
+        )
+        .await?;
         let session_id_arg = command.session_id.as_bytes().as_slice();
         sqlx::query!("DELETE FROM sessions WHERE session_id = ?1", session_id_arg,)
             .execute(&mut *tx)

@@ -160,6 +160,18 @@ impl Backend for OsKeyStore {
             Err(error) => Err(platform_error(error)),
         }
     }
+
+    fn list_records(&self) -> Result<Vec<KeyAlias>, Error> {
+        let prefix = format!("{}/", self.namespace);
+        Ok(self
+            .backend
+            .accounts(&self.service)
+            .map_err(platform_error)?
+            .iter()
+            .filter_map(|account| account.strip_prefix(&prefix))
+            .filter_map(|alias| KeyAlias::parse(alias).ok())
+            .collect())
+    }
 }
 
 impl KeyStore for OsKeyStore {}

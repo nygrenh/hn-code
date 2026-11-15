@@ -57,6 +57,12 @@ pub struct RuntimeConfigParts {
     pub store_op_deadline: Duration,
     /// Session actor configuration.
     pub actor: ActorConfig,
+    /// How often the janitor purges `trash/` and prunes tombstones.
+    pub janitor_interval: Duration,
+    /// Trash entries the janitor removes per tick.
+    pub trash_purge_per_tick: usize,
+    /// One `git worktree remove` and branch delete of a session delete.
+    pub workspace_remove_deadline: Duration,
     /// Providers kept built, one per profile.
     pub provider_cache: usize,
     /// Largest blob a session writes.
@@ -88,6 +94,9 @@ impl RuntimeConfigParts {
             actor_shutdown_deadline: Duration::from_secs(15),
             store_op_deadline: Duration::from_secs(10),
             actor: ActorConfig::default(),
+            janitor_interval: Duration::from_secs(60),
+            trash_purge_per_tick: 16,
+            workspace_remove_deadline: Duration::from_secs(120),
             provider_cache: 32,
             blob_max_bytes: 64 * 1024 * 1024,
             file_limits: FileLimits::DEFAULT,
@@ -118,6 +127,7 @@ impl RuntimeConfig {
             ("model_calls_per_profile", parts.model_calls_per_profile),
             ("process_slots", parts.process_slots),
             ("provider_cache", parts.provider_cache),
+            ("trash_purge_per_tick", parts.trash_purge_per_tick),
         ];
         if let Some((field, _)) = bounds.iter().find(|(_, value)| *value == 0) {
             return Err(invalid(field));
@@ -128,6 +138,8 @@ impl RuntimeConfig {
             ("restart_window", parts.restart_window),
             ("actor_shutdown_deadline", parts.actor_shutdown_deadline),
             ("store_op_deadline", parts.store_op_deadline),
+            ("janitor_interval", parts.janitor_interval),
+            ("workspace_remove_deadline", parts.workspace_remove_deadline),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(invalid(field));

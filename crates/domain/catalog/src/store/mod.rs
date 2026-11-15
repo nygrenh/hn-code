@@ -281,12 +281,12 @@ pub trait MasterStore: Send + Sync {
         command: DeleteSessionBegin,
     ) -> BoxFuture<'_, Result<SessionIndexEntry, Error>>;
 
-    /// Delete tx2: removes the row, writes the tombstone and completes the record.
+    /// Delete tx2: removes the row, writes the tombstone and completes every `pending`
+    /// record linked to the session.
     ///
     /// # Errors
     ///
-    /// `NotFound` on `Session` when no `deleting` row exists, or on `Idempotency` when
-    /// no `pending` record exists.
+    /// `NotFound` on `Session` when no `deleting` row exists.
     fn delete_session_finish(
         &self,
         command: DeleteSessionFinish,

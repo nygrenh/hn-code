@@ -4,10 +4,10 @@ use crate::prelude::*;
 use id_base::SessionId;
 use runtime_base::TaskOwner;
 use session::SessionStatus;
-use tokio::time::Instant;
+use tokio::{sync::oneshot, time::Instant};
 
 use super::{Registry, Slot};
-use crate::supervisor::{Activated, ActivityLease, Command, Reply};
+use crate::supervisor::{Activated, ActivityLease, CloseMode, Command, Reply};
 
 impl Registry {
     pub(super) async fn on_command(&mut self, command: Command, actors: &mut TaskOwner) {
@@ -26,6 +26,92 @@ impl Registry {
             }
             Command::OpenActors(reply) => {
                 let _gone = reply.send(self.open_actors());
+            }
+            Command::Close(session_id, mode, reply) => self.close_for(session_id, mode, reply),
+            Command::Forget(session_id) => {
+                if matches!(self.slots.get(&session_id), Some(Slot::Retired)) {
+                    self.slots.remove(&session_id);
+                }
+                self.failures.remove(&session_id);
+                self.marked.remove(&session_id);
+            }
+            Command::Peek(session_id, reply) => {
+                let handle = match self.slots.get(&session_id) {
+                    Some(Slot::Running { handle, .. }) => Some(handle.clone()),
+                    _ => None,
+                };
+                let _gone = reply.send(handle);
+            }
+        }
+    }
+
+    /// Closes an actor for archive or delete; `reply` fires once its task exited.
+    fn close_for(&mut self, session_id: SessionId, mode: CloseMode, reply: oneshot::Sender<()>) {
+        match self.slots.remove(&session_id) {
+            Some(Slot::Running {
+                generation, token, ..
+            }) => {
+                token.cancel();
+                self.slots.insert(
+                    session_id,
+                    Slot::Closing {
+                        generation,
+                        waiters: Vec::new(),
+                        closed: vec![reply],
+                        mode,
+                    },
+                );
+            }
+            Some(Slot::Opening {
+                generation,
+                token,
+                waiters,
+            }) => {
+                token.cancel();
+                self.slots.insert(
+                    session_id,
+                    Slot::Closing {
+                        generation,
+                        waiters,
+                        closed: vec![reply],
+                        mode,
+                    },
+                );
+            }
+            Some(Slot::Closing {
+                generation,
+                waiters,
+                mut closed,
+                mode: current,
+            }) => {
+                closed.push(reply);
+                let mode = if mode == CloseMode::Retire {
+                    mode
+                } else {
+                    current
+                };
+                self.slots.insert(
+                    session_id,
+                    Slot::Closing {
+                        generation,
+                        waiters,
+                        closed,
+                        mode,
+                    },
+                );
+            }
+            previous @ (Some(Slot::Backoff { .. } | Slot::Unavailable | Slot::Retired) | None) => {
+                match mode {
+                    CloseMode::Retire => {
+                        self.slots.insert(session_id, Slot::Retired);
+                    }
+                    CloseMode::Evict => {
+                        if let Some(previous) = previous {
+                            self.slots.insert(session_id, previous);
+                        }
+                    }
+                }
+                let _gone = reply.send(());
             }
         }
     }
@@ -49,6 +135,9 @@ impl Registry {
             }
             Some(Slot::Backoff { .. } | Slot::Unavailable) => {
                 let _gone = reply.send(Err(Error::unavailable("session is unavailable")));
+            }
+            Some(Slot::Retired) => {
+                let _gone = reply.send(Err(Error::session_gone()));
             }
             None => {
                 if self.open_actors() >= self.context.shared.config.parts().max_open_sessions {
@@ -132,6 +221,8 @@ impl Registry {
                 Slot::Closing {
                     generation,
                     waiters: Vec::new(),
+                    closed: Vec::new(),
+                    mode: CloseMode::Evict,
                 },
             );
         }

@@ -221,6 +221,28 @@ impl Backend for FileKeyStore {
             Err(error) => Err(io_error(error)),
         }
     }
+
+    fn list_records(&self) -> Result<Vec<KeyAlias>, Error> {
+        check_directory(&self.root, &self.owner)?;
+        let mut aliases = Vec::new();
+        for entry in fs::read_dir(&self.root).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some((stem, suffix)) = name.rsplit_once('.') else {
+                continue;
+            };
+            // Temporaries start with a dot and never parse as an alias.
+            if let Ok(alias) = KeyAlias::parse(stem)
+                && alias.kind().file_suffix() == suffix
+            {
+                aliases.push(alias);
+            }
+        }
+        Ok(aliases)
+    }
 }
 
 impl KeyStore for FileKeyStore {}

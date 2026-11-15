@@ -26,6 +26,8 @@ pub(crate) mod sealed {
             mode: WriteMode,
         ) -> Result<(), Error>;
         fn delete_record(&self, alias: &KeyAlias) -> Result<(), Error>;
+        /// Every stored alias; records whose name is no alias are skipped.
+        fn list_records(&self) -> Result<Vec<KeyAlias>, Error>;
     }
 }
 
@@ -215,5 +217,29 @@ pub trait KeyStore: sealed::Backend + Send + Sync + std::fmt::Debug {
     /// Never panics.
     fn delete(&self, alias: &KeyAlias) -> Result<(), Error> {
         self.delete_record(alias)
+    }
+
+    /// Lists the stored aliases of `kind`, sorted, so a reconcile can delete orphans.
+    /// Only alias names are read, never secret material. Stored names that are not a
+    /// valid alias of this store (temporaries, foreign files or accounts) are skipped.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InsecurePermissions`] for an exposed file backend, and
+    /// [`ErrorKind::Io`], [`ErrorKind::Unavailable`], [`ErrorKind::Locked`] or
+    /// [`ErrorKind::AccessDenied`] for storage failures. Listing never mutates.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    fn list(&self, kind: SecretKind) -> Result<Vec<KeyAlias>, Error> {
+        let mut aliases: Vec<KeyAlias> = self
+            .list_records()?
+            .into_iter()
+            .filter(|alias| alias.kind() == kind)
+            .collect();
+        aliases.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        aliases.dedup();
+        Ok(aliases)
     }
 }

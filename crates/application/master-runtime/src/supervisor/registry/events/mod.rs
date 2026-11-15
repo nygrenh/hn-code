@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use super::{Registry, Slot, Waiters};
 use crate::supervisor::{
-    Activated, ActivityLease,
+    Activated, ActivityLease, CloseMode,
     task::{Event, Exit},
 };
 
@@ -82,10 +82,35 @@ impl Registry {
         if current != generation {
             return;
         }
-        let waiters = match self.slots.remove(&session_id) {
-            Some(Slot::Opening { waiters, .. } | Slot::Closing { waiters, .. }) => waiters,
-            _ => Vec::new(),
+        let (waiters, closed, mode) = match self.slots.remove(&session_id) {
+            Some(Slot::Opening { waiters, .. }) => (waiters, Vec::new(), None),
+            Some(Slot::Closing {
+                waiters,
+                closed,
+                mode,
+                ..
+            }) => (waiters, closed, Some(mode)),
+            _ => (Vec::new(), Vec::new(), None),
         };
+        if mode == Some(CloseMode::Retire) {
+            self.slots.insert(session_id, Slot::Retired);
+            for waiter in waiters {
+                let _gone = waiter.send(Err(Error::session_gone()));
+            }
+            notify(closed);
+            return;
+        }
+        self.on_exit_kind(session_id, exit, waiters, actors).await;
+        notify(closed);
+    }
+
+    async fn on_exit_kind(
+        &mut self,
+        session_id: SessionId,
+        exit: Exit,
+        waiters: Waiters,
+        actors: &mut TaskOwner,
+    ) {
         match exit {
             Exit::Closed => {
                 if !waiters.is_empty() {
@@ -215,6 +240,12 @@ impl Registry {
             Ok(_) => shared.feeds.bump(),
             Err(error) => warn!(session = %session_id, error = %error, "availability not recorded"),
         }
+    }
+}
+
+fn notify(closed: Vec<tokio::sync::oneshot::Sender<()>>) {
+    for waiter in closed {
+        let _gone = waiter.send(());
     }
 }
 
