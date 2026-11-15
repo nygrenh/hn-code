@@ -4,7 +4,7 @@ use crate::prelude::*;
 use event_records::{
     BlobRef, BlockAbortReason, BoundedText, BoundedVec, ModelCallStatus, RecoveryReason, ToolStatus,
 };
-use id_base::ToolCallId;
+use id_base::{ItemId, ToolCallId};
 use time_base::Timestamp;
 use work_queue::{Actor, Attribution, ExecutionAttempt, InterruptReason};
 
@@ -16,11 +16,21 @@ use crate::{
 
 use super::complete::{Closing, close_running, finish_event};
 
-/// A running tool's spool, attached as truncated output when it is interrupted.
+/// Whose output a spool holds.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum SpoolOwner {
+    /// A tool call of the running turn.
+    ToolCall(ToolCallId),
+    /// A running workspace item.
+    Item(ItemId),
+}
+
+/// A running call's or workspace item's spool, attached as truncated output when it
+/// is interrupted.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SpooledOutput {
-    /// The call.
-    pub tool_call_id: ToolCallId,
+    /// Whose output it is.
+    pub owner: SpoolOwner,
     /// The spool moved to a blob, durable before the recovery commit.
     pub output: BlobRef,
     /// Its preview.
@@ -38,7 +48,7 @@ pub struct RecoveryInput {
     pub prior_fence: u64,
     /// `execution_attempts` rows in state `started`.
     pub attempts: Vec<ExecutionAttempt>,
-    /// Spools of tool calls that were running.
+    /// Spools of tool calls and workspace items that were running.
     pub spools: Vec<SpooledOutput>,
     /// When.
     pub at: Timestamp,
@@ -115,6 +125,10 @@ impl Session {
                 )?;
             }
             if let Some(open) = self.state.open_action(recovered.item) {
+                let spool = input
+                    .spools
+                    .iter()
+                    .find(|spool| spool.owner == SpoolOwner::Item(recovered.item));
                 builder.event(
                     ids.event_id()?,
                     Actor::Master,
@@ -125,8 +139,9 @@ impl Session {
                         exit_code: None,
                         revision_before: None,
                         revision_after: None,
-                        output: None,
-                        output_preview: BoundedText::default(),
+                        output: spool.map(|spool| spool.output.clone()),
+                        output_preview: spool
+                            .map_or_else(BoundedText::default, |spool| spool.preview.clone()),
                         diff: None,
                         duration_ms: 0,
                     },

@@ -34,6 +34,7 @@ open_code!(
         WorkspaceBusy = 12,
         ResourceBusy = 13,
         Internal = 14,
+        Rejected = 15,
     }
 );
 open_code!(

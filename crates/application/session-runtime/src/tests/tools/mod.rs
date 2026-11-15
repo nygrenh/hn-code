@@ -78,6 +78,7 @@ async fn crash_after_tool_call_started_is_interrupted_possible_with_the_spool_at
         })
         .expect("completed");
     assert_eq!(completed.status, ToolStatus::Interrupted);
+    assert_eq!(completed.partial_effects, Effects::Possible);
     assert!(completed.output_truncated);
     let output = completed.output.expect("spool attached as output");
     assert_eq!(output.size, 10);

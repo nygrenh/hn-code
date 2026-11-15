@@ -168,6 +168,7 @@ pub fn tool_completed(turn: TurnId, call: ToolCallId, status: ToolStatus) -> Too
         output_truncated: false,
         diff: None,
         duration_ms: Some(9),
+        partial_effects: work_queue::Effects::None,
     }
 }
 

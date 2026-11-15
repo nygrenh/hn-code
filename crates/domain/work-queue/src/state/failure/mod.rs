@@ -41,6 +41,8 @@ text_enum!(
         ResourceBusy = "resource_busy",
         /// An internal failure.
         Internal = "internal",
+        /// A queued change no longer applied when its turn came.
+        Rejected = "rejected",
     }
 );
 

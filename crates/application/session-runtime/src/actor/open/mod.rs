@@ -90,6 +90,7 @@ impl SessionActor {
             snapshot = bounded_store(deadline, db.load(), "session load failed").await?;
         }
         let attempts = snapshot.attempts.clone();
+        let queue_head = snapshot.queue.next_change_seq.saturating_sub(1);
         let parts = config.parts();
         let session = Session::restore(snapshot, parts.queue_limits, parts.max_tool_rounds)
             .map_err(|source| Error::session(source, "session state is inconsistent"))?;
@@ -100,7 +101,12 @@ impl SessionActor {
         let (control_tx, control) = mpsc::channel(parts.control_inbox);
         let (work_tx, work) = mpsc::channel(parts.work_inbox);
         let (child_tx, child_rx) = mpsc::channel(CHILD_INBOX);
-        let publisher = Publisher::new(parts.notifier_capacity, key.session_id, &summary);
+        let publisher = Publisher::new(
+            parts.notifier_capacity,
+            key.session_id,
+            &summary,
+            queue_head,
+        );
         let handle = SessionHandle::new(
             key.session_id,
             control_tx,
@@ -136,10 +142,12 @@ impl SessionActor {
             workspace,
             turn: None,
             job: None,
+            background: None,
             admission: None,
             active: None,
             approvals: BTreeMap::new(),
             accepting: true,
+            archived: false,
             ids: ids::OsIds,
             #[cfg(test)]
             faults: super::Faults::default(),
@@ -150,7 +158,7 @@ impl SessionActor {
             .items()
             .any(|item| item.state().is_executing());
         if executing || !attempts.is_empty() {
-            let calls = actor.open_tool_calls();
+            let calls = actor.open_spool_owners();
             let spools = actor.spooled_outputs(&calls).await;
             let input = RecoveryInput {
                 reason: InterruptReason::Crash,

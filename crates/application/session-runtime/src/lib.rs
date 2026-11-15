@@ -8,8 +8,10 @@
 //! The turn and workspace lanes run here: tool calls with durable approvals, the
 //! session worktree (prepared lazily under `repo(project)`, guarded by a writer-preferring
 //! RW lock), `Execute`/`Commit`/`Apply` items, output spools and live deltas.
-//! Background and subagent lanes are later phases and refused with
-//! [`ErrorKind::Unsupported`].
+//! The background lane runs `GenerateTitle` (auto-enqueued after the first completed
+//! turn of an untitled session); the subagent lane is a later phase and refused with
+//! [`ErrorKind::Unsupported`]. Queue edits, retry, the queue feed and the archive gate
+//! are on [`SessionHandle`].
 //!
 //! Error kinds: `Busy` (a full inbox), `Unavailable` (the actor is gone), `NotFound`,
 //! `IdempotencyConflict`, `InvalidRequest`, `Unsupported`, `CursorMismatch`, `Precondition`,
@@ -17,6 +19,7 @@
 //! `Session` (a domain or store error with its kind), `Queue` (a queue rule or bound),
 //! `FenceLost`, `Timeout` (`store_op_deadline`), `Port` (a master port failed),
 //! `WorkspaceBusy` (`resource_wait_max` expired), `Workspace` (a git operation failed),
+//! `SessionBusy` (archive while work remains), `Archived` (work on an archived session),
 //! `Blob`, `Entropy`, `Internal`.
 #![forbid(unsafe_code)]
 
@@ -43,6 +46,8 @@ error_base::define_error!(
         Port,
         WorkspaceBusy,
         Workspace,
+        SessionBusy { status: session::SessionStatus },
+        Archived,
         Blob,
         Entropy,
         Internal
@@ -53,8 +58,9 @@ pub use actor::SessionActor;
 pub use config::{ActorConfig, ActorConfigParts};
 pub use error::{Inbox, RuntimeEntity};
 pub use handle::{
-    ApprovalResponded, EnqueueRequest, Enqueued, RespondApprovalRequest, SessionHandle,
-    SetTitleRequest, StopAccepted, StopRequest, StopTargetState, TitleAccepted,
+    ApprovalResponded, EditRequest, Edited, EnqueueRequest, Enqueued, RespondApprovalRequest,
+    RetryRequest, SessionHandle, SetTitleRequest, StopAccepted, StopRequest, StopTargetState,
+    TitleAccepted,
 };
 pub use live::OutputChunk;
 pub use ports::{
@@ -63,6 +69,9 @@ pub use ports::{
 };
 pub use publish::{
     ApprovalNotice, IndexUpdate, IndexWatch, StatusView, StatusWatch, TurnEndNotice,
+};
+pub use queue_feed::{
+    MAX_INCLUDE_TERMINAL, QueueFeedItem, QueueSubscribeRequest, QueueSubscription,
 };
 pub use subscription::{
     BlockSnapshot, DeltaMode, DeltaTarget, EndReason, EventCursor, ResetReason, SubscribeRequest,
@@ -78,6 +87,7 @@ mod live;
 mod port;
 mod ports;
 mod publish;
+mod queue_feed;
 mod subscription;
 mod workspace;
 

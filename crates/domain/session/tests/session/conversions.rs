@@ -305,6 +305,7 @@ fn every_event() -> Vec<SessionEvent> {
             output_truncated: true,
             diff: Some(diff()),
             duration_ms: Some(2),
+            partial_effects: work_queue::Effects::Possible,
         }
         .into(),
         ApprovalRequested {

@@ -77,11 +77,11 @@ async fn queued_turns_start_in_enqueue_order() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn enqueue_outside_the_turn_lane_is_unsupported() {
+async fn enqueue_on_a_background_key_other_than_title_is_unsupported() {
     let mut harness = Harness::new(vec![text_round("reply")], config(|_| {})).await;
     let (handle, _exit) = harness.start().await;
     let command = EnqueueCommand::new(
-        Lane::Background(LaneKey::new("title").expect("lane key")),
+        Lane::Background(LaneKey::new("index").expect("lane key")),
         ItemPayload::Background(BackgroundPayload::GenerateTitle {
             from_turn: session::re_exports::TurnId::from_bytes([5; 16]),
         }),

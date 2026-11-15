@@ -31,6 +31,8 @@ pub(super) enum Admitted {
     Turn(Result<(Option<ResourcePermit>, Option<ResolvedModel>), Error>),
     /// The exclusive worktree, and `session-active` when it was not held.
     Workspace(Result<(WorktreeGuard, Option<ResourcePermit>), Error>),
+    /// `session-active` when it was not held.
+    Background(Result<Option<ResourcePermit>, Error>),
 }
 
 /// A head item waiting for its admission resources in an owned task.
@@ -71,8 +73,8 @@ pub(super) async fn admitted(admission: Option<&mut Admission>) -> Result<Admitt
 }
 
 impl SessionActor {
-    /// Starts the turn lane's head when nothing runs: instant items apply at once,
-    /// turns wait for admission.
+    /// Starts lane heads: the turn lane first (instant items apply at once, turns wait
+    /// for admission), then the workspace lane, then the background lane.
     pub(super) async fn schedule(&mut self) -> Result<(), Error> {
         while self.accepting && self.admission.is_none() {
             if let Some(head) = self.turn.is_none().then(|| self.runnable_turn()).flatten() {
@@ -84,8 +86,17 @@ impl SessionActor {
                 }
                 continue;
             }
-            match self.job.is_none().then(|| self.workspace_head()).flatten() {
-                Some(head) => self.admit_workspace(&head)?,
+            if let Some(head) = self.job.is_none().then(|| self.workspace_head()).flatten() {
+                self.admit_workspace(&head)?;
+                continue;
+            }
+            match self
+                .background
+                .is_none()
+                .then(|| self.background_head())
+                .flatten()
+            {
+                Some(head) => self.admit_background(&head)?,
                 None => return Ok(()),
             }
         }
@@ -123,7 +134,7 @@ impl SessionActor {
             Err(error) if error.kind() == session::ErrorKind::Entropy => {
                 Err(Error::session(error, "id minting failed"))
             }
-            // The change no longer applies: the item fails, the lane moves on.
+            // The change no longer applies: the item fails `rejected`, the lane moves on.
             Err(_) => {
                 self.fail_unclaimed(item.id(), "the change no longer applies")
                     .await
@@ -131,9 +142,9 @@ impl SessionActor {
         }
     }
 
-    /// Fails a queued item that cannot start, without a turn.
+    /// Fails a queued item whose target is gone, without a turn: `rejected`.
     async fn fail_unclaimed(&mut self, item: ItemId, message: &str) -> Result<(), Error> {
-        self.fail_queued(item, FailureClass::Internal, message)
+        self.fail_queued(item, FailureClass::Rejected, message)
             .await
     }
 
@@ -219,6 +230,9 @@ impl SessionActor {
             Admitted::Turn(turn) => self.on_turn_admitted(admission.item, turn).await,
             Admitted::Workspace(workspace) => {
                 self.on_workspace_admitted(admission.item, workspace).await
+            }
+            Admitted::Background(permit) => {
+                self.on_background_admitted(admission.item, permit).await
             }
         };
         self.release_idle();
