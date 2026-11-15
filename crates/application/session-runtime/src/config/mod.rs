@@ -19,6 +19,8 @@ pub struct ActorConfigParts {
     pub resource_wait_max: Duration,
     /// One git operation: prepare, commit, apply.
     pub workspace_op_deadline: Duration,
+    /// One title job, resolution to answer; expiry fails the item `provider_timeout`.
+    pub title_deadline: Duration,
     /// Control inbox bound; a full inbox answers `Busy`.
     pub control_inbox: usize,
     /// Work inbox bound; a full inbox answers `Busy`.
@@ -44,6 +46,7 @@ impl Default for ActorConfigParts {
             stop_drain_deadline: Duration::from_secs(10),
             resource_wait_max: Duration::from_secs(600),
             workspace_op_deadline: Duration::from_secs(120),
+            title_deadline: Duration::from_secs(60),
             control_inbox: 64,
             work_inbox: 256,
             notifier_capacity: 256,
@@ -73,6 +76,7 @@ impl ActorConfig {
             ("stop_drain_deadline", parts.stop_drain_deadline),
             ("resource_wait_max", parts.resource_wait_max),
             ("workspace_op_deadline", parts.workspace_op_deadline),
+            ("title_deadline", parts.title_deadline),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(invalid(field));

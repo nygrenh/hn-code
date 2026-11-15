@@ -63,7 +63,8 @@ impl Session {
     ///
     /// A plain turn continues the active leaf. Regenerate, edit and retry take the parent
     /// of the turn they replace, and supersede it. A retried item is `Retry` whatever kind
-    /// it repeats, naming the turn the retried item ran.
+    /// it repeats, naming the turn the retried item ran; when the original ran no turn,
+    /// the retry is placed as its own kind.
     ///
     /// # Errors
     ///
@@ -81,16 +82,19 @@ impl Session {
             )
         };
         let replaced = |turn: TurnId| tree.turn(turn).ok_or_else(missing);
-        let (parent, lineage) = match (item.retry_of(), item.payload()) {
+        // An original that failed before its claim ran no turn: the retry starts afresh.
+        let retried = item
+            .retry_of()
+            .and_then(|retry_of| tree.turn_of_item(retry_of).map(|turn| (retry_of, turn)));
+        let (parent, lineage) = match (retried, item.payload()) {
             (
-                Some(retry_of_item),
+                Some((retry_of_item, turn)),
                 ItemPayload::Turn(
                     TurnPayload::Turn(_)
                     | TurnPayload::Regenerate { .. }
                     | TurnPayload::EditAndResend { .. },
                 ),
             ) => {
-                let turn = tree.turn_of_item(retry_of_item).ok_or_else(missing)?;
                 let lineage = TurnLineage::Retry {
                     supersedes: turn.turn_id,
                     retry_of_item,

@@ -9,7 +9,13 @@ use event_records::{
 use id_base::{ApprovalId, AttemptId, RuleId, ToolCallId, TurnId};
 use time_base::Timestamp;
 
-use crate::{ToolDecision, event::empty_ext};
+use work_queue::Effects;
+
+use crate::{
+    ToolDecision,
+    convert::{effects_from_record, effects_to_record},
+    event::empty_ext,
+};
 
 /// The model proposed a tool call.
 #[derive(Clone, Eq, PartialEq)]
@@ -90,32 +96,74 @@ mirror_event!(
 );
 debug_fields!(ToolCallStarted: turn_id, tool_call_id, attempt_id, deadline_ms);
 
-mirror_event!(
-    /// A tool call ended.
-    ToolCallCompleted {
-        /// The turn.
-        turn_id: TurnId,
-        /// The call.
-        tool_call_id: ToolCallId,
-        /// The status.
-        status: ToolStatus,
-        /// The exit code.
-        exit_code: Option<i32>,
-        /// The summary given to the model.
-        summary: BoundedText<4096>,
-        /// The output blob.
-        output: Option<BlobRef>,
-        /// The output preview.
-        output_preview: BoundedText<4096>,
-        /// Whether the output was truncated.
-        output_truncated: bool,
-        /// The diff.
-        diff: Option<DiffSummary>,
-        /// The duration.
-        duration_ms: Option<u64>,
+/// A tool call ended.
+#[derive(Clone, Eq, PartialEq)]
+pub struct ToolCallCompleted {
+    /// The turn.
+    pub turn_id: TurnId,
+    /// The call.
+    pub tool_call_id: ToolCallId,
+    /// The status.
+    pub status: ToolStatus,
+    /// The exit code.
+    pub exit_code: Option<i32>,
+    /// The summary given to the model.
+    pub summary: BoundedText<4096>,
+    /// The output blob.
+    pub output: Option<BlobRef>,
+    /// The output preview.
+    pub output_preview: BoundedText<4096>,
+    /// Whether the output was truncated.
+    pub output_truncated: bool,
+    /// The diff.
+    pub diff: Option<DiffSummary>,
+    /// The duration.
+    pub duration_ms: Option<u64>,
+    /// `Possible` when an effectful call ended early, so some effects may have landed.
+    pub partial_effects: Effects,
+}
+debug_fields!(ToolCallCompleted: turn_id, tool_call_id, status, exit_code, duration_ms, partial_effects);
+
+impl TryFrom<records::ToolCallCompleted> for ToolCallCompleted {
+    type Error = Error;
+
+    fn try_from(body: records::ToolCallCompleted) -> Result<Self, Error> {
+        Ok(Self {
+            turn_id: body.turn_id,
+            tool_call_id: body.tool_call_id,
+            status: body.status,
+            exit_code: body.exit_code,
+            summary: body.summary,
+            output: body.output,
+            output_preview: body.output_preview,
+            output_truncated: body.output_truncated,
+            diff: body.diff,
+            duration_ms: body.duration_ms,
+            partial_effects: effects_from_record(body.partial_effects)?,
+        })
     }
-);
-debug_fields!(ToolCallCompleted: turn_id, tool_call_id, status, exit_code, duration_ms);
+}
+
+impl TryFrom<ToolCallCompleted> for records::ToolCallCompleted {
+    type Error = Error;
+
+    fn try_from(event: ToolCallCompleted) -> Result<Self, Error> {
+        Ok(Self {
+            turn_id: event.turn_id,
+            tool_call_id: event.tool_call_id,
+            status: event.status,
+            exit_code: event.exit_code,
+            summary: event.summary,
+            output: event.output,
+            output_preview: event.output_preview,
+            output_truncated: event.output_truncated,
+            diff: event.diff,
+            duration_ms: event.duration_ms,
+            partial_effects: effects_to_record(event.partial_effects),
+            ext: records::ExtList::empty(),
+        })
+    }
+}
 
 mirror_event!(
     /// A tool call awaits approval.

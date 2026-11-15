@@ -269,6 +269,8 @@ pub(crate) enum Act {
     Reply,
     /// Writes to its spool and live output, then waits for cancellation.
     SpoolAndHang(Vec<u8>),
+    /// Waits for a permit, then returns.
+    Gate(Arc<Semaphore>),
 }
 
 /// A registry tool with chosen effects.
@@ -318,6 +320,10 @@ impl Tool for FakeTool {
                     context.progress().output(OutputStream::Stdout, &bytes);
                     context.cancellation().cancelled().await;
                     Ok(ToolOutcome::new(ToolStatus::Cancelled, "cancelled"))
+                }
+                Act::Gate(gate) => {
+                    let _permit = gate.acquire().await.expect("gate open");
+                    Ok(ToolOutcome::new(ToolStatus::Ok, "done"))
                 }
             }
         })

@@ -70,8 +70,8 @@ pub use idempotency::{
 pub use ids::IdSource;
 pub use plan::{
     Completion, CompletionPath, DEFAULT_MAX_TOOL_ROUNDS, MessageSource, ModelChoice, OpenBlockEnd,
-    RecoveryInput, Session, SessionKey, SessionSeed, SpooledOutput, StopOrigin, TurnClaim,
-    TurnPlacement, WorkspaceEnd,
+    RecoveryInput, Session, SessionKey, SessionSeed, SpoolOwner, SpooledOutput, StopOrigin,
+    TurnClaim, TurnPlacement, WorkspaceEnd,
 };
 pub use policy::{AllowRule, MAX_LIVE_RULES, Policy, ToolArgs, ToolDecision};
 pub use project::{ProjectionChange, ProjectionDelta, TurnEnded, project, rebuild};

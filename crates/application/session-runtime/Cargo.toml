@@ -18,6 +18,8 @@ error-base = { workspace = true }
 event-records = { workspace = true }
 # Process execution and output spool ports.
 exec = { workspace = true }
+# Reads the title job's provider stream.
+futures-util = { workspace = true }
 runtime-base = { workspace = true }
 session = { workspace = true }
 # Actor inboxes, publication channels, deadlines and the biased select loop.
@@ -29,7 +31,6 @@ worktree = { workspace = true }
 
 [dev-dependencies]
 blobs-fs = { workspace = true }
-futures-util = { workspace = true }
 session-sqlite = { workspace = true }
 tempfile = { version = "3.27.0", default-features = false }
 tokio = { workspace = true, features = [

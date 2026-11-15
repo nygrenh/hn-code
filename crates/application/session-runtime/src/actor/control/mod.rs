@@ -1,4 +1,5 @@
-//! The control inbox: Stop, rename and subscription registration, never behind work.
+//! The control inbox: Stop, rename, queue edits, the archive gate and subscription
+//! registration, never behind work.
 use crate::prelude::*;
 
 use std::sync::Arc;
@@ -42,6 +43,30 @@ impl SessionActor {
             Control::ReadApproval(approval, reply) => {
                 let result = self.approval_row(approval).await;
                 respond(reply, result)
+            }
+            Control::Edit(request, reply) => {
+                let result = self.edit(*request).await;
+                respond(reply, result)
+            }
+            Control::SubscribeQueue(request, reply) => {
+                let result = self.register_queue(request);
+                respond(reply, result)
+            }
+            Control::ListQueue(include_terminal, reply) => {
+                let result = self.list_queue(include_terminal).await;
+                respond(reply, result)
+            }
+            Control::ReadItem(item, reply) => {
+                let result = self.item_now(item).await;
+                respond(reply, result)
+            }
+            Control::Archive(reply) => {
+                let result = self.archive();
+                respond(reply, result)
+            }
+            Control::Unarchive(reply) => {
+                self.unarchive();
+                respond(reply, Ok(()))
             }
             // The loop handles shutdown before dispatching here.
             Control::Shutdown(waiter) => {
@@ -112,6 +137,14 @@ impl SessionActor {
                 {
                     self.begin_job_drain(origin);
                 }
+                StateKind::Stopping
+                    if self
+                        .background
+                        .as_ref()
+                        .is_some_and(|job| job.item == target.item) =>
+                {
+                    self.stop_background(origin);
+                }
                 StateKind::Cancelled => self.cancel_admission(target.item),
                 _ => {}
             }
@@ -145,6 +178,7 @@ impl SessionActor {
     }
 
     async fn set_title(&mut self, request: SetTitleRequest) -> Result<TitleAccepted, Error> {
+        self.ensure_open()?;
         let SetTitleRequest { title, by, key } = request;
         let digest = WorkCommand::SetTitle(title.clone()).digest();
         let reference = match self.check_key(by, key, digest).await? {

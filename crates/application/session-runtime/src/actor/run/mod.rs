@@ -5,7 +5,7 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::handle::{Control, Work};
 
-use super::{SessionActor, turn, workspace};
+use super::{SessionActor, background, turn, workspace};
 
 impl SessionActor {
     /// Runs the actor until shutdown, a closed handle set, or a fatal error.
@@ -53,6 +53,9 @@ impl SessionActor {
                 report = workspace::job_report(self.job.as_mut()) => {
                     self.on_job_report(report).await?;
                 }
+                report = background::background_report(self.background.as_mut()) => {
+                    self.on_background_report(report).await?;
+                }
                 admitted = turn::admitted(self.admission.as_mut()) => {
                     self.on_admitted(admitted).await?;
                 }
@@ -68,6 +71,10 @@ impl SessionActor {
                 Some(work) = self.work.recv(), if self.accepting => match work {
                     Work::Enqueue(request, reply) => {
                         let result = self.enqueue(request).await;
+                        respond(reply, result)?;
+                    }
+                    Work::Retry(request, reply) => {
+                        let result = self.retry(request).await;
                         respond(reply, result)?;
                     }
                 },

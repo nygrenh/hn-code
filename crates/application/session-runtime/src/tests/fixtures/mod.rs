@@ -220,19 +220,21 @@ impl MasterResources for FakeResources {
     }
 }
 
-/// Resolves every profile to the fake provider, or to nothing.
+/// Resolves every profile to the fake provider, or to nothing; titles go to their own.
 pub(crate) struct FakeModels {
     provider: Arc<FakeProvider>,
+    pub(crate) title: Arc<FakeProvider>,
     pub(crate) no_profile: bool,
 }
 
-impl ModelResolver for FakeModels {
-    fn resolve(
+impl FakeModels {
+    fn resolved(
         &self,
+        provider: &Arc<FakeProvider>,
         profile: Option<ProfileId>,
-    ) -> BoxFuture<'_, Result<Option<ResolvedModel>, Error>> {
-        let resolved = profile.filter(|_| !self.no_profile).map(|profile_id| {
-            let provider: Arc<dyn ModelProvider> = Arc::clone(&self.provider) as _;
+    ) -> Option<ResolvedModel> {
+        profile.filter(|_| !self.no_profile).map(|profile_id| {
+            let provider: Arc<dyn ModelProvider> = Arc::clone(provider) as _;
             ResolvedModel {
                 choice: ModelChoice {
                     profile_id,
@@ -243,7 +245,24 @@ impl ModelResolver for FakeModels {
                 budget: ContextBudget::new(1 << 20),
                 system: None,
             }
-        });
+        })
+    }
+}
+
+impl ModelResolver for FakeModels {
+    fn resolve(
+        &self,
+        profile: Option<ProfileId>,
+    ) -> BoxFuture<'_, Result<Option<ResolvedModel>, Error>> {
+        let resolved = self.resolved(&self.provider, profile);
+        Box::pin(async move { Ok(resolved) })
+    }
+
+    fn resolve_title(
+        &self,
+        session_default: Option<ProfileId>,
+    ) -> BoxFuture<'_, Result<Option<ResolvedModel>, Error>> {
+        let resolved = self.resolved(&self.title, session_default);
         Box::pin(async move { Ok(resolved) })
     }
 }
@@ -312,7 +331,28 @@ pub(crate) struct Harness {
 }
 
 impl Harness {
+    /// A titled session, so no title job runs.
     pub(crate) async fn new(scripts: Vec<Vec<Step>>, config: ActorConfig) -> Self {
+        let title = work_queue::Title::new("test session").expect("title");
+        Self::with_title(scripts, Vec::new(), config, Some(title)).await
+    }
+
+    /// An untitled session: the first completed turn enqueues a title job, which
+    /// plays `title_scripts` on its own provider.
+    pub(crate) async fn untitled(
+        scripts: Vec<Vec<Step>>,
+        title_scripts: Vec<Vec<Step>>,
+        config: ActorConfig,
+    ) -> Self {
+        Self::with_title(scripts, title_scripts, config, None).await
+    }
+
+    async fn with_title(
+        scripts: Vec<Vec<Step>>,
+        title_scripts: Vec<Vec<Step>>,
+        config: ActorConfig,
+        title: Option<work_queue::Title>,
+    ) -> Self {
         let dir = TempDir::new().expect("temp dir");
         let session_dir = dir.path().join("session");
         std::fs::create_dir_all(&session_dir).expect("session dir");
@@ -323,7 +363,7 @@ impl Harness {
             mode: Mode::Agent,
             default_profile_id: Some(ProfileId::from_bytes([4; 16])),
             policy: None,
-            title: None,
+            title,
             created_by: device(),
             created_at: Timestamp::now().expect("clock"),
             limits: QueueLimits::default(),
@@ -349,6 +389,7 @@ impl Harness {
             session_dir,
             models: Arc::new(FakeModels {
                 provider: Arc::clone(&provider),
+                title: Arc::new(FakeProvider::new(title_scripts)),
                 no_profile: false,
             }),
             provider,
