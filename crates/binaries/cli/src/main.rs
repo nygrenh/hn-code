@@ -19,6 +19,7 @@ error_base::define_error!(
         Pairing,
         Rejected,
         ApprovalResolved,
+        Conflict,
         Timeout,
         Interrupted,
         Terminal,

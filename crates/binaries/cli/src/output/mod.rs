@@ -8,8 +8,8 @@ use std::io::Write;
 
 use client_runtime::MasterEntry;
 use client_state::view::{
-    Actor, ApprovalSummaryView, DiffSummaryView, ProfileView, ProjectView, Replayed, SessionRow,
-    WorkItemView, WorkspaceActionResult,
+    Actor, ApprovalSummaryView, Delivery, DiffSummaryView, ProfileView, ProjectView, Replayed,
+    SessionRow, WorkItemView, WorkspaceActionResult,
 };
 use serde_json::{Value, json};
 
@@ -103,6 +103,13 @@ pub(crate) fn item(item: &WorkItemView) -> Value {
         "position": item.position,
         "preview": item.preview,
         "revision": item.revision,
+        "delivery": item.delivery.map(|delivery| match delivery {
+            Delivery::Steer => "steer",
+            Delivery::NextTurn => "next_turn",
+        }),
+        "turn": item.turn.map(|turn| turn.to_string()),
+        "retry_of": item.retry_of.map(|item| item.to_string()),
+        "failure_class": item.failure_class.map(|class| class.to_string()),
     })
 }
 

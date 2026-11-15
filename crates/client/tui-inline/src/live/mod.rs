@@ -2,6 +2,7 @@
 use crate::prelude::*;
 
 use crate::approval::ApprovalPrompt;
+use crate::choice::ChoicePrompt;
 use crate::composer::Composer;
 
 /// What owns the input rows: the composer, or an approval prompt in its place.
@@ -11,6 +12,8 @@ pub enum Focus<'a> {
     Composer(&'a Composer),
     /// An approval prompt, which takes the composer's focus.
     Prompt(&'a ApprovalPrompt),
+    /// A one-key question, such as the conflict prompt.
+    Choice(&'a ChoicePrompt),
 }
 
 impl Focus<'_> {
@@ -18,6 +21,7 @@ impl Focus<'_> {
         match self {
             Self::Composer(composer) => composer.wanted_rows(width),
             Self::Prompt(prompt) => prompt.wanted_rows(width),
+            Self::Choice(choice) => choice.wanted_rows(width),
         }
     }
 
@@ -28,6 +32,7 @@ impl Focus<'_> {
                 (rows, Some(cursor))
             }
             Self::Prompt(prompt) => prompt.layout(width, rows),
+            Self::Choice(choice) => (choice.layout(width, rows), None),
         }
     }
 }
@@ -98,8 +103,23 @@ impl LiveRegion {
 
     /// Lays out `tail`, the status line and `focus` at `size`.
     pub fn layout_focus(&self, size: TermSize, tail: &[Row], focus: Focus<'_>) -> LiveFrame {
+        self.layout_panel(size, tail, &[], focus)
+    }
+
+    /// Lays out `tail`, then `panel` (such as the queue panel), the status
+    /// line and `focus`. `panel` must fit [`Self::focus_budget`]; the tail
+    /// gets what it leaves.
+    pub fn layout_panel(
+        &self,
+        size: TermSize,
+        tail: &[Row],
+        panel: &[Row],
+        focus: Focus<'_>,
+    ) -> LiveFrame {
         let (input_rows, status_rows) = self.fixed_rows(size, focus);
-        let budget = self.focus_budget(size, focus);
+        let room = self.focus_budget(size, focus);
+        let panel = panel.get(..panel.len().min(room)).unwrap_or_default();
+        let budget = room - panel.len();
         let mut rows = Vec::new();
         if tail.len() > budget && budget > 0 {
             rows.push(Row::from_sanitized("…".to_owned(), RowStyle::Dim));
@@ -107,6 +127,7 @@ impl LiveRegion {
         } else if budget > 0 {
             rows.extend(tail.iter().cloned());
         }
+        rows.extend(panel.iter().cloned());
         if status_rows > 0
             && let Some(status) = &self.status
         {

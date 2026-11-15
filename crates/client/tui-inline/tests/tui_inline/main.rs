@@ -10,6 +10,7 @@ mod composer;
 mod contracts;
 mod guard;
 mod properties;
+mod queue;
 mod scenarios;
 mod tools;
 mod vt;

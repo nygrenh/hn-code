@@ -1,4 +1,4 @@
-//! `tau masters add|ls`.
+//! `tau masters add|ls|rm`.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
@@ -7,8 +7,8 @@ use client_state::view::{ClientEvent, DeviceView};
 use observe_base::tracing::debug;
 use serde_json::json;
 
-use crate::args::MastersAdd;
-use crate::client::{Client, blocking};
+use crate::args::{MastersAdd, MastersRm};
+use crate::client::{Client, blocking, select};
 use crate::config::{Settings, default_device_name};
 use crate::invite::InviteInput;
 use crate::output;
@@ -159,6 +159,49 @@ pub(crate) async fn list(settings: &Settings, json: bool) -> Result<Exit, Error>
         for entry in &entries {
             output::line(&output::master_text(entry))?;
         }
+    }
+    Ok(Exit::Success)
+}
+
+/// Forgets a master: disconnects it and removes its registry entry and this
+/// device's key for it. The master itself is not told; it keeps the device
+/// until revoked there.
+///
+/// # Errors
+///
+/// [`ErrorKind::Usage`] when no or several masters match, before starting the
+/// runtime; [`ErrorKind::LocalStore`] when the entry is still registered after
+/// the runtime stopped.
+pub(crate) async fn remove(
+    settings: &Settings,
+    args: MastersRm,
+    json: bool,
+) -> Result<Exit, Error> {
+    let registry = FileRegistry::new(settings.registry_path());
+    let entries = blocking(move || registry.entries()).await?;
+    let master = select(&entries, Some(&args.master))?;
+    let label = entries
+        .iter()
+        .find(|entry| entry.id() == master)
+        .map(|entry| entry.label().to_owned())
+        .unwrap_or_default();
+    let client = Client::start(settings).await?;
+    let removed = client.handle().remove_master(master).await;
+    // Shutdown joins the store task that deletes the entry and key.
+    client.shutdown().await;
+    removed.map_err(Error::runtime)?;
+    let registry = FileRegistry::new(settings.registry_path());
+    let left = blocking(move || registry.entries()).await?;
+    if left.iter().any(|entry| entry.id() == master) {
+        return Err(cli_err!(
+            LocalStore,
+            "the master is still registered; the registry could not be updated"
+        ));
+    }
+    if json {
+        output::json_line(&json!({ "removed": master.to_string(), "label": label }))?;
+    } else {
+        output::line(&format!("removed {label} ({master})"))?;
     }
     Ok(Exit::Success)
 }

@@ -225,9 +225,15 @@ async fn follow_replay_prints_each_unit_once() {
         .collect();
     assert_eq!(
         types,
-        ["turn_started", "user_message", "block", "turn_finished"]
+        [
+            "workspace_action",
+            "turn_started",
+            "user_message",
+            "block",
+            "turn_finished"
+        ]
     );
-    assert_eq!(records[2]["text"], REPLY);
+    assert_eq!(records[3]["text"], REPLY);
     let plain = env
         .run(&["follow", "--replay-only", "--session", &session], "")
         .await;

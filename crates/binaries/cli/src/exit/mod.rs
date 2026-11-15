@@ -14,6 +14,7 @@
 //! | 9 | `--wait`: the turn or workspace action was stopped |
 //! | 10 | `--wait`: the turn or workspace action was interrupted |
 //! | 11 | `approve`/`deny`: the approval was already resolved (the message says how and by whom) |
+//! | 12 | conflict: a queue edit was made against a stale item revision, or the master refused a precondition; nothing changed. `--rebase` re-issues revision-checked edits against the current revision |
 //! | 130 | interrupted by Ctrl-C |
 use crate::prelude::*;
 
@@ -31,6 +32,7 @@ pub(crate) enum Exit {
     Pairing,
     Timeout,
     ApprovalResolved,
+    Conflict,
     TurnFailed,
     TurnStopped,
     TurnInterrupted,
@@ -40,7 +42,7 @@ pub(crate) enum Exit {
 impl Exit {
     /// Every exit, for the distinctness test.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Success,
         Self::Internal,
         Self::Usage,
@@ -50,6 +52,7 @@ impl Exit {
         Self::Pairing,
         Self::Timeout,
         Self::ApprovalResolved,
+        Self::Conflict,
         Self::TurnFailed,
         Self::TurnStopped,
         Self::TurnInterrupted,
@@ -71,6 +74,7 @@ impl Exit {
             Self::TurnStopped => 9,
             Self::TurnInterrupted => 10,
             Self::ApprovalResolved => 11,
+            Self::Conflict => 12,
             Self::Interrupted => 130,
         }
     }
@@ -84,6 +88,7 @@ impl Exit {
             ErrorKind::Pairing => Self::Pairing,
             ErrorKind::Rejected => Self::Rejected,
             ErrorKind::ApprovalResolved => Self::ApprovalResolved,
+            ErrorKind::Conflict => Self::Conflict,
             ErrorKind::Timeout => Self::Timeout,
             ErrorKind::Interrupted => Self::Interrupted,
             ErrorKind::Terminal | ErrorKind::Runtime => Self::Internal,

@@ -9,7 +9,9 @@
 
 mod common;
 mod fake;
+mod history;
 mod json;
+mod queue_script;
 mod script;
 mod secrets;
 mod work;

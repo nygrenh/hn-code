@@ -134,7 +134,13 @@ pub fn turn(n: u8, entries: Vec<TranscriptEntry>, outcome: Option<TurnOutcome>) 
     }
 }
 
-pub fn view(session: u8, turns: Vec<TurnView>) -> SessionView {
+/// A session whose turns form one chain, each the parent of the next.
+pub fn view(session: u8, mut turns: Vec<TurnView>) -> SessionView {
+    let mut parent = None;
+    for turn in &mut turns {
+        turn.parent = turn.parent.or(parent);
+        parent = Some(turn.id);
+    }
     let active_path = turns.iter().map(|turn| turn.id).collect();
     SessionView {
         session: session_id(session),

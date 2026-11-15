@@ -12,9 +12,13 @@ use client_state::re_exports::SessionId;
 use client_state::view::{Mode, ReasoningLevel};
 
 pub(crate) use commands::{
-    ApplyArgs, ApprovalsArgs, ApproveArgs, Command, CommitArgs, DenyArgs, ExecArgs, FollowArgs,
-    MastersAdd, MastersCommand, ProfilesAdd, ProfilesCommand, ProjectsAdd, ProjectsCommand,
-    ProjectsLs, SendArgs, SessionsCommand, SessionsLs, SessionsNew, StopArgs,
+    ApplyArgs, ApprovalsArgs, ApproveArgs, BranchCommand, BranchList, BranchSwitch, Command,
+    CommitArgs, DenyArgs, EditResendArgs, ExecArgs, FollowArgs, MastersAdd, MastersCommand,
+    MastersRm, OverrideArgs, PolicyCommand, PolicySet, ProfilesAdd, ProfilesCommand, ProjectsAdd,
+    ProjectsCommand, ProjectsLs, QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs,
+    QueueMoveArgs, QueueSteer, RegenerateArgs, RetryArgs, SendArgs, SessionsCommand,
+    SessionsDelete, SessionsLs, SessionsNew, SessionsRename, SessionsSearch, StopArgs,
+    TitleCommand,
 };
 
 mod commands;
@@ -37,6 +41,10 @@ pub(crate) struct Cli {
     /// Seconds to wait for the master and each request.
     #[arg(long, global = true, env = "TAU_TIMEOUT", default_value = "30", value_parser = seconds)]
     pub(crate) timeout: Duration,
+    /// Re-issue a queue edit that lost a revision race against the item's
+    /// current revision (at most a few times) instead of failing with exit 12.
+    #[arg(long, global = true)]
+    pub(crate) rebase: bool,
     /// More log output on stderr (`TAU_LOG` overrides it).
     #[arg(short, long, global = true, action = ArgAction::Count)]
     pub(crate) verbose: u8,
