@@ -5,10 +5,12 @@ use client_state::view::SessionView;
 
 use crate::approval::{ApprovalPrompt, ApprovalRequest, PromptAction, PromptKey};
 use crate::backend::TerminalBackend;
+use crate::choice::ChoicePrompt;
 use crate::committer::Committer;
 use crate::composer::Composer;
 use crate::guard::RESTORE_SEQUENCE;
 use crate::live::{Focus, LiveRegion};
+use crate::queue::QueuePanel;
 use crate::screen::Screen;
 use crate::text::wrap_rows;
 
@@ -85,6 +87,8 @@ pub struct InlineTerminal<B: TerminalBackend> {
     live: LiveRegion,
     composer: Composer,
     prompt: Option<ApprovalPrompt>,
+    choice: Option<ChoicePrompt>,
+    queue: Option<QueuePanel>,
     notices: Vec<Row>,
     finished: bool,
 }
@@ -105,6 +109,8 @@ impl<B: TerminalBackend> InlineTerminal<B> {
             live: LiveRegion::new(),
             composer: Composer::new(),
             prompt: None,
+            choice: None,
+            queue: None,
             notices: Vec::new(),
             finished: false,
         })
@@ -144,6 +150,33 @@ impl<B: TerminalBackend> InlineTerminal<B> {
         self.prompt
             .as_mut()
             .map_or(PromptAction::Unhandled, |prompt| prompt.apply(key))
+    }
+
+    /// Shows `choice` in place of the composer, or removes it. An approval
+    /// prompt takes precedence while both are set.
+    pub fn set_choice(&mut self, choice: Option<ChoicePrompt>) {
+        self.choice = choice;
+    }
+
+    /// The one-key question, while one is set.
+    pub const fn choice(&self) -> Option<&ChoicePrompt> {
+        self.choice.as_ref()
+    }
+
+    /// Shows `panel` between the transcript tail and the status line, or hides
+    /// it. An empty panel takes no rows.
+    pub fn set_queue(&mut self, panel: Option<QueuePanel>) {
+        self.queue = panel;
+    }
+
+    /// The queue panel, while shown.
+    pub const fn queue(&self) -> Option<&QueuePanel> {
+        self.queue.as_ref()
+    }
+
+    /// The queue panel, for refreshing it and applying keys.
+    pub const fn queue_mut(&mut self) -> Option<&mut QueuePanel> {
+        self.queue.as_mut()
     }
 
     /// Rings the terminal bell unless [`BellPolicy::Off`]. BEL moves nothing,
@@ -204,17 +237,25 @@ impl<B: TerminalBackend> InlineTerminal<B> {
     /// printed and are never repeated; the next draw repaints the live region.
     pub fn draw(&mut self, view: Option<&SessionView>) -> Result<(), Error> {
         let size = self.size();
-        let focus = match &self.prompt {
-            Some(prompt) => Focus::Prompt(prompt),
-            None => Focus::Composer(&self.composer),
+        let focus = match (&self.prompt, &self.choice) {
+            (Some(prompt), _) => Focus::Prompt(prompt),
+            (None, Some(choice)) => Focus::Choice(choice),
+            (None, None) => Focus::Composer(&self.composer),
         };
-        let budget = self.live.focus_budget(size, focus);
+        let room = self.live.focus_budget(size, focus);
+        // The panel gets at most half of the rows the input and status leave.
+        let panel = self
+            .queue
+            .as_ref()
+            .map(|panel| panel.layout(size.cols(), room / 2))
+            .unwrap_or_default();
+        let budget = room - panel.len();
         let advance = self
             .committer
             .advance(view, WrapWidth::Columns(size.cols()), budget);
         let (clear, mut history, tail) = advance.into_parts();
         history.splice(0..0, std::mem::take(&mut self.notices));
-        let frame = self.live.layout_focus(size, &tail, focus);
+        let frame = self.live.layout_panel(size, &tail, &panel, focus);
         let Some(bytes) = self.screen.paint(clear, &history, &frame) else {
             return Ok(());
         };
@@ -272,6 +313,8 @@ impl<B: TerminalBackend> std::fmt::Debug for InlineTerminal<B> {
             .field("committer", &self.committer)
             .field("composer", &self.composer)
             .field("prompt", &self.prompt.as_ref().map(ApprovalPrompt::request))
+            .field("choice", &self.choice.as_ref().map(ChoicePrompt::question))
+            .field("queue", &self.queue)
             .finish_non_exhaustive()
     }
 }

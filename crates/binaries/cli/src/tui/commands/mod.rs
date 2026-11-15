@@ -1,0 +1,85 @@
+//! Composer slash commands: `/quit`, `/stop`, and per-turn `/mode` and `/model`.
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module uses no prelude item"
+)]
+use crate::prelude::*;
+
+use client_state::re_exports::ProfileId;
+use client_state::view::{Mode, TurnOverrides};
+
+/// Which profile `/model` picks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ModelChoice {
+    /// The session default.
+    Default,
+    /// A profile by id.
+    Id(ProfileId),
+    /// A profile by name, resolved against the master's list.
+    Name(String),
+}
+
+/// A parsed slash command.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Slash {
+    Quit,
+    Stop,
+    /// Mode of the next turn; `None` is the session default.
+    Mode(Option<Mode>),
+    Model(ModelChoice),
+    /// Not a command this UI knows; the notice to show.
+    Unknown(String),
+}
+
+/// The command `text` names, or `None` for a message to send.
+pub(crate) fn parse(text: &str) -> Option<Slash> {
+    let text = text.trim();
+    let command = text.strip_prefix('/')?;
+    let mut words = command.split_whitespace();
+    let name = words.next().unwrap_or_default();
+    let argument = words.next();
+    let extra = words.next().is_some();
+    Some(match (name, argument, extra) {
+        ("quit" | "exit", None, false) => Slash::Quit,
+        ("stop", None, false) => Slash::Stop,
+        ("mode", Some(mode), false) => match mode {
+            "ask" => Slash::Mode(Some(Mode::Ask)),
+            "plan" => Slash::Mode(Some(Mode::Plan)),
+            "agent" => Slash::Mode(Some(Mode::Agent)),
+            "default" => Slash::Mode(None),
+            other => Slash::Unknown(format!(
+                "unknown mode {other}; use ask, plan, agent or default"
+            )),
+        },
+        ("model", Some("default"), false) => Slash::Model(ModelChoice::Default),
+        ("model", Some(model), false) => Slash::Model(
+            model
+                .parse::<ProfileId>()
+                .map_or_else(|_| ModelChoice::Name(model.to_owned()), ModelChoice::Id),
+        ),
+        ("mode" | "model", _, _) => Slash::Unknown(format!(
+            "usage: /{name} {}",
+            if name == "mode" {
+                "ask|plan|agent|default"
+            } else {
+                "PROFILE|default"
+            }
+        )),
+        _ => Slash::Unknown(format!(
+            "unknown command /{name}; try /mode, /model, /stop or /quit"
+        )),
+    })
+}
+
+/// What the next turn will use, for a notice or the status line.
+pub(crate) fn next_text(next: &TurnOverrides) -> String {
+    let mode = next.mode.map_or_else(
+        || String::from("session mode"),
+        |mode| format!("mode {mode}"),
+    );
+    let profile = next.profile.map_or_else(
+        || String::from("session model"),
+        |profile| format!("profile {profile}"),
+    );
+    format!("next turn: {mode}, {profile}")
+}

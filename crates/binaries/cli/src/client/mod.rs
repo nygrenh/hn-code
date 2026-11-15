@@ -9,7 +9,7 @@ use client_runtime::re_exports::view::{Intent, IntentReply, IntentStatus, Master
 use client_runtime::re_exports::{KeyStore, MasterId};
 use client_runtime::{ClientHandle, ClientRuntime, EventStream, MasterEntry, RuntimeEvent};
 use client_state::re_exports::{DeviceId, SessionId};
-use client_state::view::{ClientEvent, Q, SessionView};
+use client_state::view::{ClientEvent, ConflictResolution, IntentFailure, Q, SessionView};
 use key_store::FileKeyStore;
 use observe_base::tracing::{debug, warn};
 
@@ -188,6 +188,21 @@ impl Client {
                         IntentStatus::Completed(reply) => return Ok(reply),
                         IntentStatus::Failed(failure) => {
                             return Err(Error::intent(&failure, self.own_device(master)));
+                        }
+                        // Rebases ran out: drop the held change so nothing lingers.
+                        IntentStatus::Conflict(failure) => {
+                            let discard = Intent::ResolveConflict {
+                                master,
+                                intent: id,
+                                resolution: ConflictResolution::Discard,
+                            };
+                            if let Err(error) = self.handle.intent(discard) {
+                                warn!(%error, "conflicted change could not be discarded");
+                            }
+                            return Err(Error::intent(
+                                &IntentFailure::Conflict(failure),
+                                self.own_device(master),
+                            ));
                         }
                         _ => {}
                     }

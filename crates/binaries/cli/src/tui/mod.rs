@@ -1,18 +1,19 @@
 //! The inline terminal UI: history in native scrollback, a redrawn live region
-//! with the composer or an approval prompt. One async loop selects over
-//! terminal events, runtime updates and a frame timer; a dedicated thread owns
-//! the terminal. Notifications ring the bell unless `--no-bell`.
+//! with the composer or an approval prompt, and the session's queue panel. One
+//! async loop selects over terminal events, runtime updates and a frame timer;
+//! a dedicated thread owns the terminal. Notifications ring the bell unless
+//! `--no-bell`. `/mode` and `/model` set overrides for the next turn only.
 use crate::prelude::*;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
-use client_state::re_exports::{ApprovalId, SessionId};
+use client_state::re_exports::SessionId;
 use client_state::view::{
-    AllowRule, ApprovalDecision, ClientEvent, Delivery, DeltaPreference, FollowMode, Intent,
-    IntentFailure, IntentId, IntentStatus, Mutation, Notification, Q, StopRequest, TurnOverrides,
+    ClientEvent, DeltaPreference, FollowMode, Intent, IntentFailure, IntentId, IntentStatus,
+    Notification, Q, TurnOverrides,
 };
 use crossterm::event::{Event, EventStream};
 use futures_util::StreamExt;
@@ -31,7 +32,10 @@ use crate::config::Settings;
 use keys::{KeyAction, map_key};
 use render::{RenderMsg, UiEvent, render_loop};
 
+mod actions;
 pub(crate) mod attention;
+pub(crate) mod commands;
+pub(crate) mod history;
 pub(crate) mod hook;
 pub(crate) mod keys;
 pub(crate) mod render;
@@ -90,6 +94,11 @@ async fn interactive(
         follow: FollowMode::Live,
     };
     client.handle().intent(open).map_err(Error::runtime)?;
+    let queue = Intent::OpenQueue {
+        session,
+        include_terminal: 0,
+    };
+    client.handle().intent(queue).map_err(Error::runtime)?;
     hook::install(hook::restore_terminal);
     let guard = enter()?;
     let (render, messages) = mpsc::channel(RENDER_QUEUE);
@@ -109,6 +118,8 @@ async fn interactive(
         render,
         pending: HashSet::new(),
         answers: HashSet::new(),
+        lookups: HashMap::new(),
+        next: TurnOverrides::default(),
         guard: Some(guard),
     };
     let looped = ui.event_loop(&mut ui_events).await;
@@ -157,6 +168,10 @@ struct Ui<'a> {
     pending: HashSet<IntentId>,
     /// Approval answers among `pending`; a failed one asks again.
     answers: HashSet<IntentId>,
+    /// Profile listings asked for by `/model NAME`, with the name.
+    lookups: HashMap<IntentId, String>,
+    /// Overrides for the next turn, set by `/mode` and `/model`.
+    next: TurnOverrides,
     guard: Option<TerminalGuard<CrosstermModes>>,
 }
 
@@ -169,16 +184,12 @@ impl Ui<'_> {
         loop {
             tokio::select! {
                 ui = ui_events.recv() => match ui {
-                    Some(UiEvent::Submitted { text, delivery }) => {
-                        if !self.submit(&text, delivery).await? {
+                    Some(UiEvent::Quit) | None => return Ok(()),
+                    Some(event) => {
+                        if !self.on_ui(event).await? {
                             return Ok(());
                         }
                     }
-                    Some(UiEvent::Respond { approval, decision, remember }) => {
-                        self.respond(approval, decision, remember).await?;
-                    }
-                    Some(UiEvent::Stop) => self.stop().await?,
-                    Some(UiEvent::Quit) | None => return Ok(()),
                 },
                 event = terminal_events.next() => match event {
                     Some(Ok(event)) => self.on_terminal(event).await?,
@@ -217,6 +228,10 @@ impl Ui<'_> {
                 KeyAction::Interrupt => self.send(RenderMsg::Interrupt).await,
                 KeyAction::Eof => self.send(RenderMsg::Eof).await,
                 KeyAction::Suspend => self.suspend().await,
+                KeyAction::ToggleQueue => self.send(RenderMsg::ToggleQueue).await,
+                KeyAction::Branch(later) => self.send(RenderMsg::Branch(later)).await,
+                KeyAction::Regenerate => self.send(RenderMsg::Regenerate).await,
+                KeyAction::EditLast => self.send(RenderMsg::EditLast).await,
                 KeyAction::Ignore => Ok(()),
             },
             Event::Paste(text) => {
@@ -231,87 +246,26 @@ impl Ui<'_> {
         }
     }
 
-    /// Sends a message or runs a slash command; `false` quits.
-    async fn submit(&mut self, text: &str, delivery: Delivery) -> Result<bool, Error> {
-        match text.trim() {
-            "/quit" | "/exit" => return Ok(false),
-            "/stop" => self.stop().await?,
-            command if command.starts_with('/') => {
-                self.send(RenderMsg::Notice(format!(
-                    "unknown command {command}; try /stop or /quit"
-                )))
-                .await?;
-            }
-            _ => {
-                let send = Mutation::SendTurn {
-                    session: self.session,
-                    markdown: text.to_owned(),
-                    overrides: TurnOverrides::default(),
-                    delivery,
-                };
-                self.intent(Intent::Mutate(send)).await?;
-            }
-        }
-        Ok(true)
-    }
-
-    async fn stop(&mut self) -> Result<(), Error> {
-        let stop = Mutation::Stop {
-            session: self.session,
-            request: StopRequest::RunningTurn,
-        };
-        self.intent(Intent::Mutate(stop)).await
-    }
-
-    async fn respond(
-        &mut self,
-        approval: ApprovalId,
-        decision: ApprovalDecision,
-        remember: Option<AllowRule>,
-    ) -> Result<(), Error> {
-        let respond = Mutation::RespondApproval {
-            session: self.session,
-            approval,
-            decision,
-            remember,
-        };
-        match self.client.handle().intent(Intent::Mutate(respond)) {
-            Ok(id) => {
-                self.pending.insert(id);
-                self.answers.insert(id);
-                Ok(())
-            }
-            Err(error) => {
-                self.send(RenderMsg::Notice(format!("not sent: {}", error.message())))
-                    .await?;
-                self.reprompt().await
-            }
-        }
-    }
-
-    /// Drops the answered prompt so the next paint asks again if still pending.
-    async fn reprompt(&mut self) -> Result<(), Error> {
-        self.send(RenderMsg::Approval(None)).await
-    }
-
-    async fn intent(&mut self, intent: Intent) -> Result<(), Error> {
-        match self.client.handle().intent(intent) {
-            Ok(id) => {
-                self.pending.insert(id);
-                Ok(())
-            }
-            Err(error) => {
-                self.send(RenderMsg::Notice(format!("not sent: {}", error.message())))
-                    .await
-            }
-        }
-    }
-
     async fn on_client(&mut self, event: &ClientEvent) -> Result<(), Error> {
+        if let ClientEvent::Intent { id, status } = event
+            && let Some(name) = self.lookups.get(id).cloned()
+        {
+            if matches!(status, IntentStatus::Completed(_) | IntentStatus::Failed(_)) {
+                self.lookups.remove(id);
+            }
+            self.on_lookup(&name, status).await?;
+        }
         if let ClientEvent::Intent { id, status } = event
             && self.pending.contains(id)
         {
+            if matches!(status, IntentStatus::Completed(_) | IntentStatus::Failed(_)) {
+                self.send(RenderMsg::ConflictSettled(*id)).await?;
+            }
             match status {
+                IntentStatus::Conflict(failure) => {
+                    let text = format!("a change conflicted: {}", failure.message);
+                    self.send(RenderMsg::Conflict(*id, text)).await?;
+                }
                 IntentStatus::Failed(IntentFailure::ApprovalResolved { state, by }) => {
                     self.pending.remove(id);
                     self.answers.remove(id);
@@ -357,10 +311,16 @@ impl Ui<'_> {
 
     async fn paint(&mut self) -> Result<(), Error> {
         let snapshot = self.client.handle().snapshot();
-        let line = status::status_line(&snapshot, self.master, self.session);
+        let mut line = status::status_line(&snapshot, self.master, self.session);
+        if self.next != TurnOverrides::default() {
+            line.push_str(" · ");
+            line.push_str(&commands::next_text(&self.next));
+        }
         let view = snapshot.session(self.session).cloned();
         let approval = view.as_deref().and_then(attention::pending_approval);
+        let queue = snapshot.queue(self.session).cloned();
         self.send(RenderMsg::View(view)).await?;
+        self.send(RenderMsg::Queue(queue)).await?;
         self.send(RenderMsg::Approval(approval)).await?;
         self.send(RenderMsg::Status(Some(line))).await
     }

@@ -1,11 +1,12 @@
-//! NDJSON records of final transcript units, each exactly once.
+//! NDJSON records of final transcript units, each exactly once; optionally
+//! interleaved with `delta` records of streaming text (`follow --stream`).
 use crate::prelude::*;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use client_state::re_exports::{ApprovalId, BlockId, ItemId, MessageId, ToolCallId, TurnId};
 use client_state::view::{
-    ApprovalCardState, ApprovalView, BlockState, BlockView, SessionView, ToolCallState,
+    ApprovalCardState, ApprovalView, BlockState, BlockView, OpenBlock, SessionView, ToolCallState,
     ToolCallView, TranscriptEntry, TurnState, TurnView, WorkspaceActionState,
 };
 use serde_json::{Value, json};
@@ -29,11 +30,41 @@ enum Emitted {
 #[derive(Debug, Default)]
 pub(crate) struct JsonSink {
     emitted: HashSet<Emitted>,
+    /// Whether open blocks emit `delta` records.
+    deltas: bool,
+    /// Byte offset each open block was streamed up to.
+    streamed: HashMap<BlockId, u64>,
 }
 
 impl JsonSink {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Also emits `delta` records: text appended to the first open block.
+    #[must_use]
+    pub(crate) fn with_deltas(mut self, deltas: bool) -> Self {
+        self.deltas = deltas;
+        self
+    }
+
+    /// The text `open` gained since the last delta of `block`, as a record.
+    fn delta(&mut self, turn: TurnId, block: &BlockView, open: &OpenBlock) -> Option<Value> {
+        let sent = self.streamed.get(&block.id).copied().unwrap_or(0);
+        let start = sent.max(open.omitted_prefix_bytes);
+        let skip = usize::try_from(start - open.omitted_prefix_bytes).ok()?;
+        let text = open.text.get(skip..).filter(|text| !text.is_empty())?;
+        let end = start + u64::try_from(text.len()).ok()?;
+        self.streamed.insert(block.id, end);
+        Some(json!({
+            "type": "delta",
+            "turn": turn.to_string(),
+            "block": block.id.to_string(),
+            "kind": block.kind.to_string(),
+            "offset": start,
+            "gap": start > sent,
+            "text": text,
+        }))
     }
 
     /// Records that became final in `view`. Stops at the first unit still
@@ -70,7 +101,12 @@ impl JsonSink {
                         }
                     }
                     TranscriptEntry::Block(block) => {
-                        if matches!(block.state, BlockState::Open(_)) {
+                        if let BlockState::Open(open) = &block.state {
+                            if self.deltas
+                                && let Some(delta) = self.delta(turn.id, block, open)
+                            {
+                                records.push(delta);
+                            }
                             return records;
                         }
                         if self.emitted.insert(Emitted::Block(block.id)) {

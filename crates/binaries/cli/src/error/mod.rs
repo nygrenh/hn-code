@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use client_state::re_exports::DeviceId;
-use client_state::view::IntentFailure;
+use client_state::view::{IntentFailure, PreconditionView, RpcFailureDetail};
 use observe_base::tracing::debug;
 
 /// Machine-readable name of an error kind, for `--json`.
@@ -15,6 +15,7 @@ pub(crate) const fn kind_name(kind: &ErrorKind) -> &'static str {
         ErrorKind::Pairing => "pairing",
         ErrorKind::Rejected => "rejected",
         ErrorKind::ApprovalResolved => "approval_resolved",
+        ErrorKind::Conflict => "conflict",
         ErrorKind::Timeout => "timeout",
         ErrorKind::Interrupted => "interrupted",
         ErrorKind::Terminal => "terminal",
@@ -70,6 +71,21 @@ impl Error {
             | IntentFailure::ConnectionLost
             | IntentFailure::MasterUnavailable => cli_err!(Unreachable, message),
             IntentFailure::Timeout | IntentFailure::Abandoned => cli_err!(Timeout, message),
+            IntentFailure::Conflict(failure) => {
+                let hint = match failure.detail {
+                    RpcFailureDetail::Precondition(PreconditionView::Revision(current)) => {
+                        format!(" (the item is at revision {current}; rerun or pass --rebase)")
+                    }
+                    _ => String::new(),
+                };
+                cli_err!(
+                    Conflict,
+                    format!("{}; nothing changed{hint}", failure.message)
+                )
+            }
+            IntentFailure::Discarded => {
+                cli_err!(Conflict, "the change conflicted and was discarded")
+            }
             IntentFailure::UnexpectedResponse { .. }
             | IntentFailure::MalformedResponse
             | IntentFailure::EntropyUnavailable => cli_err!(Runtime, message),

@@ -5,8 +5,9 @@ use std::collections::HashSet;
 
 use client_state::re_exports::{BlockId, ItemId, MessageId, SessionId, ToolCallId, TurnId};
 use client_state::view::{
-    BlockKind, BlockState, BlockView, ContentView, OpenBlock, Q, SessionView, ToolCallState,
-    ToolCallView, TranscriptEntry, TurnFinish, TurnState, UserMessageView, WorkspaceActionState,
+    BlockKind, BlockState, BlockView, BranchPosition, ContentView, MessageOrigin, OpenBlock, Q,
+    SessionView, ToolCallState, ToolCallView, TranscriptEntry, TurnFinish, TurnState,
+    UserMessageView, WorkspaceActionState,
 };
 
 use crate::spill::stable_cut;
@@ -15,6 +16,8 @@ use crate::tool::{action_rows, tool_rows};
 
 /// Prefixes of a user message's first and later rows.
 const USER_PREFIX: (&str, &str) = ("› ", "  ");
+/// Printed before the active path is reprinted after a branch switch.
+const BRANCH_SEPARATOR: &str = "── branch switched; the active path follows ──";
 
 /// One unit of the transcript that is committed as a whole.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -28,7 +31,9 @@ enum CommitKey {
 /// A transcript unit in display order.
 #[derive(Clone, Copy, Debug)]
 enum Item<'a> {
-    User(&'a UserMessageView),
+    /// A user message; the position is set on a turn's opening message when
+    /// the turn has siblings.
+    User(&'a UserMessageView, Option<BranchPosition>),
     Block(&'a BlockView),
     Tool(&'a ToolCallView),
     TurnEnd(TurnId, &'a TurnFinish),
@@ -37,7 +42,7 @@ enum Item<'a> {
 impl Item<'_> {
     const fn key(&self) -> CommitKey {
         match self {
-            Self::User(message) => CommitKey::Message(message.message_id),
+            Self::User(message, _) => CommitKey::Message(message.message_id),
             Self::Block(block) => CommitKey::Block(block.id),
             Self::Tool(call) => CommitKey::Tool(call.id),
             Self::TurnEnd(turn, _) => CommitKey::TurnEnd(*turn),
@@ -46,7 +51,7 @@ impl Item<'_> {
 
     const fn is_final(&self) -> bool {
         match self {
-            Self::User(_) | Self::TurnEnd(..) => true,
+            Self::User(..) | Self::TurnEnd(..) => true,
             Self::Block(block) => !matches!(block.state, BlockState::Open(_)),
             Self::Tool(call) => matches!(call.state, ToolCallState::Completed(_)),
         }
@@ -99,7 +104,9 @@ impl Advance {
 /// finishes, and running ones show below the transcript tail. A unit after a
 /// non-final one waits. When the live tail does not fit, an open block's oldest
 /// stable lines spill to scrollback and its completion prints only the rest.
-/// A session switch, a branch switch or [`Committer::reset`] replays everything.
+/// A session switch or [`Committer::reset`] clears the screen and replays
+/// everything; a branch switch keeps scrollback, prints a separator and then
+/// the new active path. A turn with siblings shows its place as `‹2/3›`.
 #[derive(Debug, Default)]
 pub struct Committer {
     session: Option<Q<SessionId>>,
@@ -140,17 +147,27 @@ impl Committer {
     ) -> Advance {
         let items = view.map(items).unwrap_or_default();
         let session = view.map(|view| view.session);
-        let replay = self.force_replay || session != self.session || !self.follows(&items);
+        let switched = self.force_replay || session != self.session;
+        let branched = !switched && !self.follows(&items);
+        let printed =
+            !self.committed.is_empty() || !self.actions.is_empty() || self.spill.is_some();
         let mut clear = false;
-        if replay {
-            clear = !self.committed.is_empty() || !self.actions.is_empty() || self.spill.is_some();
+        let mut history = Vec::new();
+        if switched || branched {
+            clear = switched && printed;
+            if branched {
+                history.push(Row::blank());
+                history.extend(wrap_rows(BRANCH_SEPARATOR, width, RowStyle::Dim));
+                history.push(Row::blank());
+                // Workspace actions are not part of a branch; keep them printed once.
+            } else {
+                self.actions.clear();
+            }
             self.committed.clear();
-            self.actions.clear();
             self.spill = None;
             self.session = session;
             self.force_replay = false;
         }
-        let mut history = Vec::new();
         let mut index = self.committed.len();
         while let Some(item) = items.get(index).filter(|item| item.is_final()) {
             history.extend(self.commit(item, width));
@@ -217,7 +234,7 @@ impl Committer {
 
     fn commit(&mut self, item: &Item<'_>, width: WrapWidth) -> Vec<Row> {
         let mut rows = match item {
-            Item::User(message) => user_rows(message, width),
+            Item::User(message, branch) => user_rows(message, *branch, width),
             Item::Block(block) => self.block_rows(block, width),
             Item::Tool(call) => tool_rows(call, width),
             Item::TurnEnd(_, finish) => footer_rows(finish, width),
@@ -259,8 +276,8 @@ impl Committer {
         let mut rows = Vec::new();
         for (index, item) in pending.iter().enumerate() {
             match item {
-                Item::User(message) => {
-                    rows.extend(user_rows(message, width));
+                Item::User(message, branch) => {
+                    rows.extend(user_rows(message, *branch, width));
                     rows.push(Row::blank());
                 }
                 Item::Block(block) => match &block.state {
@@ -341,9 +358,15 @@ impl Committer {
 fn items(view: &SessionView) -> Vec<Item<'_>> {
     let mut items = Vec::new();
     for turn in view.active_turns() {
+        let branch = view
+            .branch_position(turn.id)
+            .filter(|position| position.count > 1);
         for entry in &turn.entries {
             match entry {
-                TranscriptEntry::User(message) => items.push(Item::User(message)),
+                TranscriptEntry::User(message) => {
+                    let opening = matches!(message.origin, MessageOrigin::TurnStart);
+                    items.push(Item::User(message, branch.filter(|_| opening)));
+                }
                 TranscriptEntry::Block(block) => items.push(Item::Block(block)),
                 TranscriptEntry::Tool(call) => items.push(Item::Tool(call)),
                 _ => {}
@@ -356,13 +379,17 @@ fn items(view: &SessionView) -> Vec<Item<'_>> {
     items
 }
 
-fn user_rows(message: &UserMessageView, width: WrapWidth) -> Vec<Row> {
-    prefixed_rows(
-        &content_text(&message.content),
-        width,
-        RowStyle::Accent,
-        USER_PREFIX,
-    )
+fn user_rows(
+    message: &UserMessageView,
+    branch: Option<BranchPosition>,
+    width: WrapWidth,
+) -> Vec<Row> {
+    let text = content_text(&message.content);
+    let text = match branch {
+        Some(position) => format!("‹{}/{}› {text}", position.index + 1, position.count),
+        None => text,
+    };
+    prefixed_rows(&text, width, RowStyle::Accent, USER_PREFIX)
 }
 
 fn footer_rows(finish: &TurnFinish, width: WrapWidth) -> Vec<Row> {

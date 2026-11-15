@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use client_runtime::re_exports::ClientConfig;
+use client_runtime::re_exports::view::ConflictPolicy;
 use client_runtime::{AttentionFeed, RuntimeConfig};
 
 /// Name of the registry file inside the config directory.
@@ -18,6 +19,7 @@ pub(crate) struct Settings {
     dir: PathBuf,
     timeout: Duration,
     attention: AttentionFeed,
+    conflict: ConflictPolicy,
 }
 
 impl Settings {
@@ -41,6 +43,7 @@ impl Settings {
             dir,
             timeout,
             attention: AttentionFeed::Off,
+            conflict: ConflictPolicy::Discard,
         })
     }
 
@@ -49,6 +52,14 @@ impl Settings {
     #[must_use]
     pub(crate) const fn with_attention(mut self, attention: AttentionFeed) -> Self {
         self.attention = attention;
+        self
+    }
+
+    /// How a revision conflict is handled: one-shot commands discard
+    /// (exit 12) or, with `--rebase`, rebase; the inline UI asks.
+    #[must_use]
+    pub(crate) const fn with_conflict(mut self, conflict: ConflictPolicy) -> Self {
+        self.conflict = conflict;
         self
     }
 
@@ -81,6 +92,7 @@ impl Settings {
                 client_build: String::from(env!("CARGO_PKG_VERSION")),
                 request_deadline: self.timeout,
                 connect_deadline: self.timeout,
+                conflict_policy: self.conflict,
                 ..ClientConfig::default()
             },
             attention: self.attention,

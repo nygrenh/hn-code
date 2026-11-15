@@ -6,18 +6,24 @@ use std::io::IsTerminal;
 use client_runtime::AttentionFeed;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::SessionId;
-use client_state::view::{IncludeArchived, Intent, IntentReply, Mutation, Q, ReadRequest};
+use client_state::view::{
+    ConflictPolicy, IncludeArchived, Intent, IntentReply, Mutation, Q, ReadRequest,
+};
 use observe_base::tracing::debug;
 
 use crate::args::{
-    Cli, Command, MastersCommand, ProfilesCommand, ProjectsCommand, SessionsCommand,
+    BranchCommand, Cli, Command, MastersCommand, PolicyCommand, ProfilesCommand, ProjectsCommand,
+    SessionsCommand, TitleCommand,
 };
 use crate::client::Client;
 use crate::config::Settings;
 
 mod approvals;
 mod catalog;
+mod history;
 mod masters;
+mod queue;
+mod sessions;
 pub(crate) mod turns;
 pub(crate) mod workspace;
 
@@ -28,10 +34,17 @@ pub(crate) mod workspace;
 ///
 /// Whatever the command fails with; [`Exit::of`] maps it to the exit code.
 pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
-    let settings = Settings::resolve(cli.config_dir.clone(), cli.timeout)?;
+    let conflict = if cli.rebase {
+        ConflictPolicy::Rebase
+    } else {
+        ConflictPolicy::Discard
+    };
+    let settings = Settings::resolve(cli.config_dir.clone(), cli.timeout)?.with_conflict(conflict);
     debug!(?cli, config = %settings.dir().display(), "running");
     if cli.command.is_none() && interactive(cli.plain) {
-        let settings = settings.with_attention(AttentionFeed::Follow);
+        let settings = settings
+            .with_attention(AttentionFeed::Follow)
+            .with_conflict(ConflictPolicy::Ask);
         return crate::tui::run(&settings, &cli).await;
     }
     tokio::select! {
@@ -49,6 +62,48 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
             masters::add(settings, args, json).await
         }
         Some(Command::Masters(MastersCommand::Ls)) => masters::list(settings, json).await,
+        Some(Command::Masters(MastersCommand::Rm(args))) => {
+            masters::remove(settings, args, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::Show(args))) => {
+            sessions::show(settings, wanted, args.session, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::Rename(args))) => {
+            sessions::rename(settings, wanted, args, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::Archive(args))) => {
+            let change = sessions::Lifecycle::Archive;
+            sessions::lifecycle(settings, wanted, args.session, change, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::Unarchive(args))) => {
+            let change = sessions::Lifecycle::Unarchive;
+            sessions::lifecycle(settings, wanted, args.session, change, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::Delete(args))) => {
+            sessions::delete(settings, wanted, args, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::Search(args))) => {
+            sessions::search(settings, wanted, args, json).await
+        }
+        Some(Command::Queue(args)) => queue::run(settings, wanted, args, json).await,
+        Some(Command::Regenerate(args)) => history::regenerate(settings, wanted, args, json).await,
+        Some(Command::EditResend(args)) => history::edit_resend(settings, wanted, args, json).await,
+        Some(Command::Retry(args)) => history::retry(settings, wanted, args, json).await,
+        Some(Command::Branch(BranchCommand::List(args))) => {
+            history::branch_list(settings, wanted, args, json).await
+        }
+        Some(Command::Branch(BranchCommand::Switch(args))) => {
+            history::branch_switch(settings, wanted, args, json).await
+        }
+        Some(Command::Policy(PolicyCommand::Show(args))) => {
+            sessions::show(settings, wanted, args.session, json).await
+        }
+        Some(Command::Policy(PolicyCommand::Set(args))) => {
+            history::policy_set(settings, wanted, args, json).await
+        }
+        Some(Command::Title(TitleCommand::Generate(args))) => {
+            history::generate_title(settings, wanted, args.session, json).await
+        }
         Some(Command::Sessions(SessionsCommand::Ls(args))) => {
             catalog::list_sessions(settings, wanted, args, json).await
         }

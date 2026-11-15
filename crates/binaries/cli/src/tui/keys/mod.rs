@@ -6,6 +6,13 @@
 //! quits on empty input, Ctrl-Z suspends. While an approval prompt shows, `a`
 //! approves, `r` approves and remembers the shown rule, `d` opens the deny
 //! reason editor, and Esc leaves that editor before it stops the turn.
+//!
+//! Ctrl-O moves the keys to the queue panel and back (see
+//! [`tui_inline::QueuePanel::apply`]); Esc also leaves it. Alt-← and Alt-→
+//! switch the newest fork of the active branch to the previous or next
+//! sibling, Ctrl-R regenerates the last turn and Alt-E loads its message into
+//! the composer, where Enter resends it as a new branch. A conflicted change
+//! asks `r` rebase or `d` discard.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -31,6 +38,14 @@ pub(crate) enum KeyAction {
     Eof,
     /// Suspends the process (Ctrl-Z).
     Suspend,
+    /// Moves the keys to the queue panel or back (Ctrl-O).
+    ToggleQueue,
+    /// Switches the newest fork to an earlier (`false`) or later sibling.
+    Branch(bool),
+    /// Regenerates the last turn (Ctrl-R).
+    Regenerate,
+    /// Loads the last turn's message for edit-and-resend (Alt-E).
+    EditLast,
     /// Nothing.
     Ignore,
 }
@@ -52,6 +67,11 @@ pub(crate) fn map_key(event: &KeyEvent) -> KeyAction {
         KeyCode::Char('c') if control => KeyAction::Interrupt,
         KeyCode::Char('d') if control => KeyAction::Eof,
         KeyCode::Char('z') if control => KeyAction::Suspend,
+        KeyCode::Char('o') if control => KeyAction::ToggleQueue,
+        KeyCode::Char('r') if control => KeyAction::Regenerate,
+        KeyCode::Char('e') if alt => KeyAction::EditLast,
+        KeyCode::Left if alt => KeyAction::Branch(false),
+        KeyCode::Right if alt => KeyAction::Branch(true),
         KeyCode::Char('j') if control => edit(ComposerKey::Newline),
         KeyCode::Char('u') if control => edit(ComposerKey::Clear),
         KeyCode::Char('a') if control => edit(ComposerKey::Home),

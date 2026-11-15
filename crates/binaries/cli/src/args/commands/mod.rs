@@ -10,8 +10,17 @@ use client_state::re_exports::{InviteId, ProfileId, ProjectId, SessionId};
 
 use super::{ModeArg, ReasoningArg};
 
+pub(crate) use history::{
+    BranchCommand, BranchList, BranchSwitch, EditResendArgs, OverrideArgs, PolicyCommand,
+    PolicySet, RegenerateArgs, RetryArgs, SessionArg, TitleCommand,
+};
+pub(crate) use queue::{
+    QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer,
+};
 pub(crate) use work::{ApplyArgs, ApprovalsArgs, ApproveArgs, CommitArgs, DenyArgs, ExecArgs};
 
+mod history;
+mod queue;
 mod work;
 
 #[derive(Debug, Subcommand)]
@@ -46,6 +55,23 @@ pub(crate) enum Command {
     Commit(CommitArgs),
     /// Merge a session's branch into the repository.
     Apply(ApplyArgs),
+    /// A session's queue: list or follow it, or edit a queued item.
+    Queue(QueueArgs),
+    /// Run a turn again as a new branch with the same message.
+    Regenerate(RegenerateArgs),
+    /// Edit a turn's message and resend it as a new branch.
+    EditResend(EditResendArgs),
+    /// Retry a failed, interrupted or stopped item.
+    Retry(RetryArgs),
+    /// The turn tree: list branches or switch the active one.
+    #[command(subcommand)]
+    Branch(BranchCommand),
+    /// The session policy: mode, default profile, approval timeout, allow-rules.
+    #[command(subcommand)]
+    Policy(PolicyCommand),
+    /// Session titles.
+    #[command(subcommand)]
+    Title(TitleCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -55,6 +81,14 @@ pub(crate) enum MastersCommand {
     Add(MastersAdd),
     /// List registered masters.
     Ls,
+    /// Forget a master: its registry entry and this device's key for it.
+    Rm(MastersRm),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct MastersRm {
+    /// The master: a label or a prefix of its id.
+    pub(crate) master: String,
 }
 
 #[derive(Debug, Args)]
@@ -82,6 +116,50 @@ pub(crate) enum SessionsCommand {
     Ls(SessionsLs),
     /// Create a session.
     New(SessionsNew),
+    /// Show one session with its policy and allow-rules.
+    Show(SessionArg),
+    /// Rename a session.
+    Rename(SessionsRename),
+    /// Archive an idle session.
+    Archive(SessionArg),
+    /// Unarchive a session.
+    Unarchive(SessionArg),
+    /// Delete a session with its worktree, branch and history.
+    Delete(SessionsDelete),
+    /// Search session titles.
+    Search(SessionsSearch),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SessionsRename {
+    /// The session.
+    pub(crate) session: SessionId,
+    /// The new title.
+    pub(crate) title: String,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SessionsDelete {
+    /// The session.
+    pub(crate) session: SessionId,
+    /// Confirm the deletion; it cannot be undone.
+    #[arg(long)]
+    pub(crate) yes: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SessionsSearch {
+    /// Words to find in titles.
+    pub(crate) query: String,
+    /// Only sessions of this project.
+    #[arg(long)]
+    pub(crate) project: Option<ProjectId>,
+    /// Include archived sessions.
+    #[arg(long)]
+    pub(crate) archived: bool,
+    /// Results, 1 to 100.
+    #[arg(long, default_value = "20", value_parser = clap::value_parser!(u16).range(1..=100))]
+    pub(crate) limit: u16,
 }
 
 #[derive(Debug, Args)]
@@ -213,4 +291,7 @@ pub(crate) struct FollowArgs {
     /// Print the history and exit instead of following live.
     #[arg(long)]
     pub(crate) replay_only: bool,
+    /// Also print streaming text deltas; implies NDJSON output.
+    #[arg(long, conflicts_with = "replay_only")]
+    pub(crate) stream: bool,
 }

@@ -1,13 +1,14 @@
 //! The fake master's answers: fixed catalog rows and one scripted session.
 
 use client_state::re_exports::{
-    ApprovalId, BlockId, DeviceId, ItemId, MasterId, MessageId, ProfileId, ProjectId, SessionId,
-    ToolCallId, TurnId,
+    ApprovalId, AttemptId, BlockId, DeviceId, ItemId, MasterId, MessageId, ProfileId, ProjectId,
+    SessionId, ToolCallId, TurnId,
 };
 use event_records::{
     Actor, BlockCompleted, BlockKind, BlockStarted, ChainLink, Content, EncodedRecord, EventBody,
     EventRecord, ExtList, Mode as RecordMode, RecordMeta, SessionCreated, TurnFinished, TurnOrigin,
-    TurnStarted, Usage, UserMessage,
+    TurnStarted, Usage, UserMessage, WorkspaceAction, WorkspaceActionFinished,
+    WorkspaceActionStarted, WorkspaceOutcome,
     re_exports::{EventId, Timestamp},
 };
 use protocol::{
@@ -29,13 +30,18 @@ pub(crate) const SESSION: SessionId = SessionId::from_bytes([1; 16]);
 pub(crate) const ITEM: ItemId = ItemId::from_bytes([21; 16]);
 pub(crate) const PROFILE: ProfileId = ProfileId::from_bytes([5; 16]);
 pub(crate) const STOP_ITEM: ItemId = ItemId::from_bytes([22; 16]);
+/// The workspace item every Execute, Commit and Apply enqueues; the chain
+/// records it as a finished Execute.
+pub(crate) const EXEC_ITEM: ItemId = ItemId::from_bytes([25; 16]);
+/// What the scripted Execute printed.
+pub(crate) const EXEC_OUTPUT: &str = "tests passed";
 /// A pending approval this client may answer.
 pub(crate) const APPROVAL: ApprovalId = ApprovalId::from_bytes([40; 16]);
 /// An approval another device already denied.
 pub(crate) const LATE_APPROVAL: ApprovalId = ApprovalId::from_bytes([41; 16]);
 /// The device that won the race for `LATE_APPROVAL`.
 pub(crate) const WINNER: DeviceId = DeviceId::from_bytes([42; 32]);
-const TURN: TurnId = TurnId::from_bytes([20; 16]);
+pub(crate) const TURN: TurnId = TurnId::from_bytes([20; 16]);
 const BLOCK: BlockId = BlockId::from_bytes([30; 16]);
 /// The scripted assistant reply.
 pub(crate) const REPLY: &str = "Hello from the fake.\nSecond line.";
@@ -151,6 +157,7 @@ pub(crate) fn respond(
             };
             shared.workspace.lock().unwrap().push(request);
             let mut item = item();
+            item.item_id = EXEC_ITEM;
             item.kind = kind;
             item.lane.kind = LaneKind::WORKSPACE;
             reply(ServerBody::Enqueued(Enqueued {
@@ -241,11 +248,11 @@ pub(crate) fn respond(
                 (Corr(0), sub, end),
             ]
         }
-        _ => Vec::new(),
+        _ => crate::queue_script::respond(shared, corr, body).unwrap_or_default(),
     }
 }
 
-fn project() -> ProjectInfo {
+pub(crate) fn project() -> ProjectInfo {
     ProjectInfo {
         project_id: PROJECT,
         name: String::from("tau"),
@@ -259,7 +266,7 @@ fn project() -> ProjectInfo {
     }
 }
 
-fn session() -> SessionSummary {
+pub(crate) fn session() -> SessionSummary {
     SessionSummary {
         session_id: SESSION,
         project_id: PROJECT,
@@ -305,7 +312,7 @@ fn profile(has_secret: bool) -> ProfileInfo {
     }
 }
 
-fn item() -> WorkItemSummary {
+pub(crate) fn item() -> WorkItemSummary {
     WorkItemSummary {
         item_id: ITEM,
         lane: LaneW {
@@ -380,6 +387,30 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
             block_id: BLOCK,
             content: Content::Inline(REPLY.try_into().unwrap()),
             partial: false,
+            ext: ExtList::empty(),
+        }
+        .into(),
+        WorkspaceActionStarted {
+            item_id: EXEC_ITEM,
+            action: WorkspaceAction::Execute,
+            attempt_id: AttemptId::from_bytes([26; 16]),
+            summary: "cargo test".try_into().unwrap(),
+            ext: ExtList::empty(),
+        }
+        .into(),
+        WorkspaceActionFinished {
+            item_id: EXEC_ITEM,
+            action: WorkspaceAction::Execute,
+            outcome: WorkspaceOutcome::Succeeded,
+            failure_class: None,
+            exit_code: Some(0),
+            revision_before: None,
+            revision_after: None,
+            output: None,
+            output_preview: EXEC_OUTPUT.try_into().unwrap(),
+            diff: None,
+            duration_ms: 12,
+            effects: None,
             ext: ExtList::empty(),
         }
         .into(),

@@ -16,7 +16,7 @@ use crate::config::Settings;
 use crate::output;
 use crate::secret::read_secret;
 
-const fn archived(include: bool) -> IncludeArchived {
+pub(crate) const fn archived(include: bool) -> IncludeArchived {
     if include {
         IncludeArchived::Yes
     } else {
@@ -25,7 +25,11 @@ const fn archived(include: bool) -> IncludeArchived {
 }
 
 /// Connects, sends one intent, shuts down, and returns the reply.
-async fn ask(
+///
+/// # Errors
+///
+/// Connection and request failures.
+pub(crate) async fn ask(
     settings: &Settings,
     wanted: Option<&str>,
     intent: impl FnOnce(MasterId) -> Intent,

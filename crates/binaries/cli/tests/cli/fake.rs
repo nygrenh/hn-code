@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use client_state::re_exports::{DeviceId, InviteId, MasterId};
+use client_state::re_exports::{DeviceId, InviteId, ItemId, MasterId, TurnId};
 use codec_postcard::PostcardCodec;
 use crypto::NoiseKeyPair;
 use event_records::TurnOutcome;
@@ -49,6 +49,28 @@ pub(crate) struct Shared {
     pub(crate) responses: Mutex<Vec<protocol::RespondApproval>>,
     /// Every workspace-lane request received.
     pub(crate) workspace: Mutex<Vec<WorkspaceRequest>>,
+    /// Every lifecycle, queue and history request received.
+    pub(crate) seen: Mutex<Vec<Seen>>,
+}
+
+/// A lifecycle, queue or history request as the fake received it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Seen {
+    Rename(String),
+    Archive,
+    Unarchive,
+    Delete,
+    Search(String),
+    Move { expected: u32 },
+    Replace { expected: u32 },
+    Options { expected: u32, steer: bool },
+    Cancel { expected: Option<u32> },
+    Regenerate(TurnId),
+    EditResend(TurnId),
+    Retry(ItemId),
+    SetBranch(TurnId),
+    SetPolicy { add: usize, remove: usize },
+    Title,
 }
 
 /// A workspace-lane request as the fake received it.
@@ -90,6 +112,7 @@ impl FakeMaster {
             secrets: Mutex::new(Vec::new()),
             responses: Mutex::new(Vec::new()),
             workspace: Mutex::new(Vec::new()),
+            seen: Mutex::new(Vec::new()),
         });
         let task = tokio::spawn(serve(listener, Arc::clone(&shared)));
         Self { shared, url, task }
@@ -120,6 +143,10 @@ impl FakeMaster {
 
     pub(crate) fn workspace(&self) -> Vec<WorkspaceRequest> {
         self.shared.workspace.lock().unwrap().clone()
+    }
+
+    pub(crate) fn seen(&self) -> Vec<Seen> {
+        self.shared.seen.lock().unwrap().clone()
     }
 }
 

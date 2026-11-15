@@ -2,15 +2,20 @@
 //! It applies keys and views in batches and draws once per batch.
 use crate::prelude::*;
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
-use client_state::re_exports::ApprovalId;
-use client_state::view::{AllowRule, ApprovalDecision, Delivery, SessionView};
+use client_state::re_exports::{ApprovalId, TurnId};
+use client_state::view::{
+    AllowRule, ApprovalDecision, ConflictResolution, Delivery, IntentId, QueueView, SessionView,
+};
 use tokio::sync::{mpsc, oneshot};
 use tui_inline::{
-    ApprovalRequest, ComposerAction, ComposerKey, InlineTerminal, PromptAction, PromptKey,
-    TermSize, TerminalBackend,
+    ApprovalRequest, ChoicePrompt, ComposerAction, ComposerKey, InlineTerminal, PromptAction,
+    PromptKey, QueueAction, QueuePanel, TermSize, TerminalBackend,
 };
+
+use super::history::{branch_target, last_message, regenerate_target};
 
 /// The approval the prompt shows, with the rule approve-and-remember adds.
 #[derive(Clone, Debug)]
@@ -24,11 +29,13 @@ pub(crate) struct PendingApproval {
 pub(crate) enum RenderMsg {
     Key(ComposerKey),
     Submit(Delivery),
-    /// Esc: leaves the deny reason editor, else stops the running turn.
+    /// Esc: leaves the deny reason editor or the queue panel, else stops the running turn.
     Escape,
     Interrupt,
     Eof,
     View(Option<Arc<SessionView>>),
+    /// The followed queue, if loaded.
+    Queue(Option<Arc<QueueView>>),
     /// The approval to prompt for, if any.
     Approval(Option<PendingApproval>),
     Status(Option<String>),
@@ -38,6 +45,18 @@ pub(crate) enum RenderMsg {
     Resize(TermSize),
     /// Erase the live region before the process stops; answered when done.
     Suspend(oneshot::Sender<()>),
+    /// Moves the keys to the queue panel or back.
+    ToggleQueue,
+    /// Switches the newest fork to an earlier (`false`) or later sibling.
+    Branch(bool),
+    /// Regenerates the last turn.
+    Regenerate,
+    /// Loads the last turn's message for edit-and-resend.
+    EditLast,
+    /// A change of ours lost a revision race: ask rebase or discard.
+    Conflict(IntentId, String),
+    /// The change no longer waits for an answer.
+    ConflictSettled(IntentId),
 }
 
 /// What the render thread tells the event loop.
@@ -52,15 +71,33 @@ pub(crate) enum UiEvent {
         decision: ApprovalDecision,
         remember: Option<AllowRule>,
     },
+    /// A queue panel edit.
+    Queue(QueueAction),
+    /// Make `leaf` the active branch.
+    SwitchBranch(TurnId),
+    Regenerate(TurnId),
+    EditResend {
+        turn: TurnId,
+        text: String,
+    },
+    Resolve {
+        intent: IntentId,
+        resolution: ConflictResolution,
+    },
+    Notice(String),
     Stop,
     Quit,
 }
 
-/// What the next draw shows.
+/// What the next draw shows, beyond what the terminal itself holds.
 #[derive(Debug, Default)]
-struct Shown {
+pub(crate) struct Shown {
     view: Option<Arc<SessionView>>,
     approval: Option<PendingApproval>,
+    /// The turn whose message the composer holds for edit-and-resend.
+    editing: Option<TurnId>,
+    /// Conflicted changes waiting for an answer, oldest first.
+    conflicts: VecDeque<(IntentId, String)>,
     /// Set by a suspend; the resize sent on resume clears it.
     suspended: bool,
 }
@@ -134,34 +171,139 @@ fn answer(shown: &Shown, action: PromptAction) -> Option<UiEvent> {
     }
 }
 
-fn apply<B: TerminalBackend>(
+/// Shows the oldest waiting conflict, or none.
+fn show_conflict<B: TerminalBackend>(terminal: &mut InlineTerminal<B>, shown: &Shown) {
+    let prompt = shown.conflicts.front().map(|(_, text)| {
+        ChoicePrompt::new(text)
+            .with_choice('r', "rebase on the current item")
+            .with_choice('d', "discard the change")
+    });
+    terminal.set_choice(prompt);
+}
+
+/// Where keys go: the approval prompt, then a conflict, then a focused queue
+/// panel, then the composer.
+fn on_key<B: TerminalBackend>(
+    terminal: &mut InlineTerminal<B>,
+    shown: &mut Shown,
+    key: ComposerKey,
+) -> Option<UiEvent> {
+    if terminal.prompt().is_some() {
+        let action = terminal.prompt_key(PromptKey::Key(key));
+        return answer(shown, action);
+    }
+    if let Some(choice) = terminal.choice() {
+        let resolution = match choice.apply(&key)? {
+            'r' => ConflictResolution::Rebase,
+            _ => ConflictResolution::Discard,
+        };
+        let (intent, _) = shown.conflicts.pop_front()?;
+        show_conflict(terminal, shown);
+        return Some(UiEvent::Resolve { intent, resolution });
+    }
+    if let Some(panel) = terminal.queue_mut().filter(|panel| panel.focused()) {
+        return match panel.apply(&key) {
+            QueueAction::Unhandled | QueueAction::Edited => None,
+            action => Some(UiEvent::Queue(action)),
+        };
+    }
+    terminal.composer_mut().apply(key);
+    None
+}
+
+pub(crate) fn apply<B: TerminalBackend>(
     terminal: &mut InlineTerminal<B>,
     shown: &mut Shown,
     message: RenderMsg,
 ) -> Result<Option<UiEvent>, Error> {
     let empty = terminal.composer().is_empty();
     let prompting = terminal.prompt().is_some();
+    let panel_focused = terminal.queue().is_some_and(QueuePanel::focused);
     Ok(match message {
-        RenderMsg::Key(key) if prompting => {
-            let action = terminal.prompt_key(PromptKey::Key(key));
-            answer(shown, action)
-        }
-        RenderMsg::Key(key) => {
-            terminal.composer_mut().apply(key);
-            None
-        }
+        RenderMsg::Key(key) => on_key(terminal, shown, key),
         RenderMsg::Submit(_) if prompting => {
             let action = terminal.prompt_key(PromptKey::Key(ComposerKey::Submit));
             answer(shown, action)
         }
+        RenderMsg::Submit(_) if terminal.choice().is_some() || panel_focused => None,
         RenderMsg::Submit(delivery) => match terminal.composer_mut().apply(ComposerKey::Submit) {
-            ComposerAction::Submitted(text) => Some(UiEvent::Submitted { text, delivery }),
+            ComposerAction::Submitted(text) => Some(match shown.editing.take() {
+                Some(turn) => UiEvent::EditResend { turn, text },
+                None => UiEvent::Submitted { text, delivery },
+            }),
             _ => None,
         },
         RenderMsg::Escape => match terminal.prompt_key(PromptKey::Cancel) {
+            PromptAction::Unhandled if panel_focused => {
+                if let Some(panel) = terminal.queue_mut() {
+                    panel.set_focused(false);
+                }
+                None
+            }
             PromptAction::Unhandled => Some(UiEvent::Stop),
             _ => None,
         },
+        RenderMsg::ToggleQueue => match terminal.queue_mut() {
+            Some(panel) if !panel.is_empty() || panel.focused() => {
+                panel.set_focused(!panel.focused());
+                None
+            }
+            _ => Some(UiEvent::Notice(String::from("the queue is empty"))),
+        },
+        RenderMsg::Queue(view) => {
+            let focused = terminal.queue().is_some_and(QueuePanel::focused);
+            let panel = view.map(|view| {
+                let mut panel = terminal.queue().cloned().unwrap_or_default();
+                panel.update(&view);
+                panel.set_focused(focused && !panel.is_empty());
+                panel
+            });
+            terminal.set_queue(panel);
+            None
+        }
+        RenderMsg::Branch(later) => {
+            let target = shown
+                .view
+                .as_deref()
+                .and_then(|view| branch_target(view, later));
+            Some(target.map_or_else(
+                || UiEvent::Notice(String::from("no other branch in that direction")),
+                UiEvent::SwitchBranch,
+            ))
+        }
+        RenderMsg::Regenerate => {
+            let target = shown.view.as_deref().and_then(regenerate_target);
+            Some(target.map_or_else(
+                || UiEvent::Notice(String::from("no finished turn to regenerate")),
+                UiEvent::Regenerate,
+            ))
+        }
+        RenderMsg::EditLast => match shown.view.as_deref().and_then(last_message) {
+            Some((turn, text)) => {
+                terminal.composer_mut().set_text(&text);
+                shown.editing = Some(turn);
+                Some(UiEvent::Notice(String::from(
+                    "editing the last message: Enter resends it as a new branch, Ctrl-C cancels",
+                )))
+            }
+            None => Some(UiEvent::Notice(String::from("no message to edit"))),
+        },
+        RenderMsg::Conflict(intent, text) => {
+            if !shown
+                .conflicts
+                .iter()
+                .any(|(waiting, _)| *waiting == intent)
+            {
+                shown.conflicts.push_back((intent, text));
+            }
+            show_conflict(terminal, shown);
+            None
+        }
+        RenderMsg::ConflictSettled(intent) => {
+            shown.conflicts.retain(|(waiting, _)| *waiting != intent);
+            show_conflict(terminal, shown);
+            None
+        }
         RenderMsg::Approval(approval) => {
             terminal.set_approval(approval.as_ref().map(|pending| pending.request.clone()));
             shown.approval = approval;
@@ -176,6 +318,7 @@ fn apply<B: TerminalBackend>(
         RenderMsg::Interrupt | RenderMsg::Eof if empty => Some(UiEvent::Quit),
         RenderMsg::Interrupt => {
             terminal.composer_mut().apply(ComposerKey::Clear);
+            shown.editing = None;
             None
         }
         RenderMsg::Eof => None,
