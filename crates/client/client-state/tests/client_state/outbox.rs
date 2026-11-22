@@ -260,7 +260,7 @@ fn idempotency_conflict_and_rejection_end_the_entry() {
         let effects = harness.reply(corr, rpc_error(&detail, None));
         let found = statuses(&effects, id);
         match found.as_slice() {
-            [IntentStatus::Failed(IntentFailure::Conflict(_))] => assert!(conflict),
+            [IntentStatus::Failed(IntentFailure::IdempotencyConflict(_))] => assert!(conflict),
             [IntentStatus::Failed(IntentFailure::Rejected(_))] => assert!(!conflict),
             other => panic!("terminal failure, got {other:?}"),
         }

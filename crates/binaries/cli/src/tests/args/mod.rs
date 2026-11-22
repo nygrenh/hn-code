@@ -33,6 +33,37 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
             Parses(|cli| cli.session.is_some() && cli.plain && cli.reflow),
         ),
         (
+            vec!["--idempotency-key", UUID, "send", "--session", UUID, "hi"],
+            Parses(|cli| {
+                cli.idempotency_key
+                    .is_some_and(|key| key.to_string() == UUID)
+                    && cli.command.as_ref().is_some_and(Command::mutates)
+            }),
+        ),
+        (
+            vec![
+                "--idempotency-key",
+                "00000000-0000-1000-8000-000000000001",
+                "send",
+                "--session",
+                UUID,
+                "hi",
+            ],
+            Fails(ClapKind::ValueValidation),
+        ),
+        (
+            vec!["queue", UUID],
+            Parses(|cli| !cli.command.as_ref().is_some_and(Command::mutates)),
+        ),
+        (
+            vec!["queue", "cancel", UUID, UUID],
+            Parses(|cli| cli.command.as_ref().is_some_and(Command::mutates)),
+        ),
+        (
+            vec!["sessions", "ls"],
+            Parses(|cli| !cli.command.as_ref().is_some_and(Command::mutates)),
+        ),
+        (
             vec!["--json", "masters", "ls"],
             Parses(|cli| {
                 cli.json && matches!(cli.command, Some(Command::Masters(MastersCommand::Ls)))

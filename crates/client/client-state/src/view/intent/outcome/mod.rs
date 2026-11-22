@@ -186,6 +186,9 @@ pub enum IntentFailure {
     Rejected(RpcFailure),
     /// It lost a race; rebase on the current state or discard.
     Conflict(RpcFailure),
+    /// The idempotency key was already used for a different change; nothing
+    /// changed. Retry the original change, or use a new key.
+    IdempotencyConflict(RpcFailure),
     /// Unconfirmed for too long; a resend needs the user's say-so.
     Abandoned,
     /// The embedder discarded a conflicted change.
@@ -222,6 +225,9 @@ impl fmt::Display for IntentFailure {
             Self::MalformedResponse => formatter.write_str("malformed reply"),
             Self::Rejected(failure) | Self::Conflict(failure) => {
                 formatter.write_str(&failure.message)
+            }
+            Self::IdempotencyConflict(_) => {
+                formatter.write_str("idempotency key was already used for a different change")
             }
             Self::Abandoned => formatter.write_str("change was never confirmed"),
             Self::Discarded => formatter.write_str("change was discarded"),

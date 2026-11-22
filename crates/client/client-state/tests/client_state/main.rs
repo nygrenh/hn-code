@@ -9,6 +9,7 @@
 mod approvals;
 mod attention;
 mod branches;
+mod caller_key;
 mod catalog;
 mod chain;
 mod common;
@@ -23,6 +24,7 @@ mod outbox;
 mod properties;
 mod queue;
 mod secrets;
+mod tool_args;
 mod tool_events;
 mod tools;
 mod transcript;

@@ -83,6 +83,10 @@ impl Error {
                     format!("{}; nothing changed{hint}", failure.message)
                 )
             }
+            IntentFailure::IdempotencyConflict(_) => cli_err!(
+                Conflict,
+                "the idempotency key was already used for a different change; nothing changed"
+            ),
             IntentFailure::Discarded => {
                 cli_err!(Conflict, "the change conflicted and was discarded")
             }

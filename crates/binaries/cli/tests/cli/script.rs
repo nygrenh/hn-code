@@ -23,7 +23,7 @@ use protocol::{
     WireEventHash, WorkItemSummary,
 };
 
-use crate::fake::{Reply, Shared, WorkspaceRequest, granted};
+use crate::fake::{Commit, Reply, Shared, WorkspaceRequest, granted};
 
 pub(crate) const PROJECT: ProjectId = ProjectId::from_bytes([3; 16]);
 pub(crate) const SESSION: SessionId = SessionId::from_bytes([1; 16]);
@@ -133,11 +133,27 @@ pub(crate) fn respond(
             profiles: vec![profile(true)],
             title_profile: None,
         })),
-        ClientBody::EnqueueTurn(_) => reply(ServerBody::Enqueued(Enqueued {
-            item: item(),
-            queue_change_seq: 1,
-            replayed: Replayed::No,
-        })),
+        ClientBody::EnqueueTurn(turn) => {
+            let digest = format!("{:?}{:?}", turn.session_id, turn.item);
+            let commit = shared.commit(turn.idempotency_key, digest);
+            if commit == Commit::Conflict {
+                let detail = ErrorDetail::IdempotencyConflict {
+                    original_kind: protocol::Kind::ENQUEUE_TURN,
+                };
+                return reply(ServerBody::WireError(
+                    WireError::new(&detail, "idempotency key reused", None).unwrap(),
+                ));
+            }
+            reply(ServerBody::Enqueued(Enqueued {
+                item: item(),
+                queue_change_seq: 1,
+                replayed: if commit == Commit::Replay {
+                    Replayed::Yes
+                } else {
+                    Replayed::No
+                },
+            }))
+        }
         ClientBody::EnqueueExecute(_)
         | ClientBody::EnqueueCommit(_)
         | ClientBody::EnqueueApply(_) => {
@@ -218,6 +234,9 @@ pub(crate) fn respond(
             }],
             replayed: Replayed::No,
         })),
+        ClientBody::SubscribeSession(subscribe) if shared.options.live_tools => {
+            crate::live_script::subscribe(shared.master_id(), corr, sub, subscribe)
+        }
         ClientBody::SubscribeSession(subscribe) => {
             let events = chain(shared.master_id(), shared.options.outcome);
             let head = events.last().map_or(0, |event| event.seq);
@@ -435,6 +454,11 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
         }
         .into(),
     ];
+    link_chain(bodies)
+}
+
+/// Hash-links `bodies` into the scripted session's chain from genesis.
+pub(crate) fn link_chain(bodies: Vec<EventBody>) -> Vec<WireEvent> {
     let mut link = ChainLink::genesis(SESSION);
     bodies
         .into_iter()

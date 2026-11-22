@@ -1,5 +1,9 @@
 //! Process exit codes: distinct per failure class, stable for scripts.
 //!
+//! A mutating command rerun with the same `--idempotency-key` replays the
+//! original answer, so it exits and prints as the first run did, except that
+//! JSON output says `"replayed": true`.
+//!
 //! | code | meaning |
 //! |---|---|
 //! | 0 | success; with `--wait`, the turn or workspace action succeeded |
@@ -14,7 +18,7 @@
 //! | 9 | `--wait`: the turn or workspace action was stopped |
 //! | 10 | `--wait`: the turn or workspace action was interrupted |
 //! | 11 | `approve`/`deny`: the approval was already resolved (the message says how and by whom) |
-//! | 12 | conflict: a queue edit was made against a stale item revision, or the master refused a precondition; nothing changed. `--rebase` re-issues revision-checked edits against the current revision |
+//! | 12 | conflict: a queue edit was made against a stale item revision, the master refused a precondition, or `--idempotency-key` was already used for a different change; nothing changed. `--rebase` re-issues revision-checked edits against the current revision |
 //! | 130 | interrupted by Ctrl-C |
 use crate::prelude::*;
 

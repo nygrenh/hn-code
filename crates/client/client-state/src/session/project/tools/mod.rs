@@ -70,6 +70,7 @@ impl SessionModel {
             })));
         self.tool_index
             .insert(body.tool_call_id, (turn_index, entry_index));
+        self.args_seq.remove(&body.tool_call_id);
         changes.push(SessionChange::ToolRequested {
             turn: body.turn_id,
             call: body.tool_call_id,

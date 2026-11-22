@@ -192,9 +192,8 @@ impl MasterState {
             Purpose::Direct(intent) => {
                 let result = match failure.code {
                     RpcCode::Timeout => IntentFailure::Timeout,
-                    RpcCode::PreconditionFailed | RpcCode::IdempotencyConflict => {
-                        IntentFailure::Conflict(failure)
-                    }
+                    RpcCode::PreconditionFailed => IntentFailure::Conflict(failure),
+                    RpcCode::IdempotencyConflict => IntentFailure::IdempotencyConflict(failure),
                     _ => IntentFailure::Rejected(failure),
                 };
                 ctx.intent(intent, IntentStatus::Failed(result));

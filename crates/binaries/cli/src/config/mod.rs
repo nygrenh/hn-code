@@ -7,6 +7,7 @@ use std::time::Duration;
 use client_runtime::re_exports::ClientConfig;
 use client_runtime::re_exports::view::ConflictPolicy;
 use client_runtime::{AttentionFeed, RuntimeConfig};
+use client_state::re_exports::IdempotencyKey;
 
 /// Name of the registry file inside the config directory.
 const REGISTRY_FILE: &str = "masters.json";
@@ -20,6 +21,7 @@ pub(crate) struct Settings {
     timeout: Duration,
     attention: AttentionFeed,
     conflict: ConflictPolicy,
+    idempotency_key: Option<IdempotencyKey>,
 }
 
 impl Settings {
@@ -44,6 +46,7 @@ impl Settings {
             timeout,
             attention: AttentionFeed::Off,
             conflict: ConflictPolicy::Discard,
+            idempotency_key: None,
         })
     }
 
@@ -61,6 +64,18 @@ impl Settings {
     pub(crate) const fn with_conflict(mut self, conflict: ConflictPolicy) -> Self {
         self.conflict = conflict;
         self
+    }
+
+    /// The caller's key for the one change this invocation sends.
+    #[must_use]
+    pub(crate) const fn with_idempotency_key(mut self, key: Option<IdempotencyKey>) -> Self {
+        self.idempotency_key = key;
+        self
+    }
+
+    /// The caller's idempotency key, if any.
+    pub(crate) const fn idempotency_key(&self) -> Option<IdempotencyKey> {
+        self.idempotency_key
     }
 
     /// The config directory.

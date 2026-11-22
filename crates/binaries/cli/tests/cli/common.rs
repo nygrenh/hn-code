@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tempfile::TempDir;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::fake::FakeMaster;
 
@@ -95,6 +95,44 @@ impl Env {
             stdout: String::from_utf8(output.stdout).unwrap(),
             stderr: String::from_utf8(output.stderr).unwrap(),
         }
+    }
+
+    /// Runs `tau args…` and reads NDJSON lines until `done` holds for them,
+    /// then kills it; panics when the bound passes first.
+    pub(crate) async fn run_until(
+        &self,
+        args: &[&str],
+        mut done: impl FnMut(&[Value]) -> bool,
+    ) -> Vec<Value> {
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_tau"))
+            .args(args)
+            .env("TAU_CONFIG_DIR", self.config_dir())
+            .env("TAU_TIMEOUT", "10")
+            .env("TAU_LOG", "warn")
+            .env_remove("TAU_MASTER")
+            .env_remove("TAU_SESSION")
+            .env_remove("TAU_LOG_FILE")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut records = Vec::new();
+        let read = async {
+            while !done(&records) {
+                let Some(line) = lines.next_line().await.unwrap() else {
+                    panic!("tau {args:?} ended early after {records:?}");
+                };
+                records.push(serde_json::from_str(&line).unwrap());
+            }
+        };
+        tokio::time::timeout(RUN_BOUND, read)
+            .await
+            .unwrap_or_else(|_| panic!("tau {args:?} printed the records in time"));
+        child.kill().await.unwrap();
+        records
     }
 
     /// Pairs with `fake` through `masters add`, the invite on stdin.

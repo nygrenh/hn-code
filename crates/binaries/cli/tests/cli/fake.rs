@@ -1,11 +1,11 @@
 //! A small in-test master over real transport and secure channel, adapted
 //! from the client-runtime tests. Answers come from `script`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use client_state::re_exports::{DeviceId, InviteId, ItemId, MasterId, TurnId};
+use client_state::re_exports::{DeviceId, IdempotencyKey, InviteId, ItemId, MasterId, TurnId};
 use codec_postcard::PostcardCodec;
 use crypto::NoiseKeyPair;
 use event_records::TurnOutcome;
@@ -28,6 +28,9 @@ pub(crate) struct Options {
     pub(crate) invite: (InviteId, [u8; 16]),
     /// How the scripted session's turn ends.
     pub(crate) outcome: TurnOutcome,
+    /// Script a running tool call and workspace action and, for a delta
+    /// subscription, push live output and argument deltas after `Live`.
+    pub(crate) live_tools: bool,
 }
 
 impl Default for Options {
@@ -35,6 +38,7 @@ impl Default for Options {
         Self {
             invite: (InviteId::from_bytes([0xaa; 16]), [0xc0; 16]),
             outcome: TurnOutcome::Completed,
+            live_tools: false,
         }
     }
 }
@@ -51,6 +55,10 @@ pub(crate) struct Shared {
     pub(crate) workspace: Mutex<Vec<WorkspaceRequest>>,
     /// Every lifecycle, queue and history request received.
     pub(crate) seen: Mutex<Vec<Seen>>,
+    /// Committed idempotency keys and a digest of their command.
+    pub(crate) committed: Mutex<HashMap<IdempotencyKey, String>>,
+    /// The key of every keyed request received, in order.
+    pub(crate) keys: Mutex<Vec<IdempotencyKey>>,
 }
 
 /// A lifecycle, queue or history request as the fake received it.
@@ -73,6 +81,14 @@ pub(crate) enum Seen {
     Title,
 }
 
+/// How a keyed request meets the idempotency table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Commit {
+    First,
+    Replay,
+    Conflict,
+}
+
 /// A workspace-lane request as the fake received it.
 #[derive(Clone, Debug)]
 pub(crate) enum WorkspaceRequest {
@@ -84,6 +100,20 @@ pub(crate) enum WorkspaceRequest {
 impl Shared {
     pub(crate) fn master_id(&self) -> MasterId {
         MasterId::from_static_pub(self.key.public_key().as_bytes())
+    }
+
+    /// Records `key` for `digest` and says how the master treats it.
+    pub(crate) fn commit(&self, key: IdempotencyKey, digest: String) -> Commit {
+        self.keys.lock().unwrap().push(key);
+        let mut committed = self.committed.lock().unwrap();
+        match committed.get(&key) {
+            Some(known) if *known == digest => Commit::Replay,
+            Some(_) => Commit::Conflict,
+            None => {
+                committed.insert(key, digest);
+                Commit::First
+            }
+        }
     }
 }
 
@@ -113,6 +143,8 @@ impl FakeMaster {
             responses: Mutex::new(Vec::new()),
             workspace: Mutex::new(Vec::new()),
             seen: Mutex::new(Vec::new()),
+            committed: Mutex::new(HashMap::new()),
+            keys: Mutex::new(Vec::new()),
         });
         let task = tokio::spawn(serve(listener, Arc::clone(&shared)));
         Self { shared, url, task }
@@ -147,6 +179,10 @@ impl FakeMaster {
 
     pub(crate) fn seen(&self) -> Vec<Seen> {
         self.shared.seen.lock().unwrap().clone()
+    }
+
+    pub(crate) fn keys(&self) -> Vec<IdempotencyKey> {
+        self.shared.keys.lock().unwrap().clone()
     }
 }
 
@@ -258,6 +294,8 @@ pub(crate) fn granted() -> Vec<Capability> {
     vec![
         Capability::new(Capability::CONTROL),
         Capability::new(Capability::WORK),
+        Capability::new(Capability::DELTAS),
+        Capability::new(Capability::TOOL_ARGS_DELTAS),
     ]
 }
 

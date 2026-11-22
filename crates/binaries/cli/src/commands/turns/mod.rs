@@ -3,11 +3,13 @@ use crate::prelude::*;
 
 use std::io::Read;
 
+use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::SessionId;
 use client_state::view::{
-    BlockKind, BlockState, ContentView, Delivery, DeltaPreference, FollowMode, Intent, IntentReply,
-    Mutation, Q, SessionView, StopRequest, SyncState, TranscriptEntry, TurnFinish, TurnOverrides,
+    BlockKind, BlockState, ClientEvent, ContentView, Delivery, DeltaPreference, FollowMode, Intent,
+    IntentReply, Mutation, Q, SessionView, StopRequest, SyncState, TranscriptEntry, TurnFinish,
+    TurnOverrides,
 };
 use serde_json::json;
 
@@ -16,7 +18,7 @@ use crate::args::{FollowArgs, SendArgs, StopArgs};
 use crate::client::{Client, blocking};
 use crate::config::Settings;
 use crate::output;
-use crate::plain::{JsonSink, PlainSink, item_outcome, only_item};
+use crate::plain::{JsonSink, LiveSink, PlainSink, item_outcome, only_item};
 
 /// Largest message read from stdin.
 const MAX_MESSAGE_BYTES: u64 = 1024 * 1024;
@@ -208,7 +210,7 @@ pub(crate) async fn follow(
         FollowMode::Live
     };
     let stream = if args.stream {
-        DeltaPreference::On
+        DeltaPreference::OnWithToolArgs
     } else {
         DeltaPreference::Off
     };
@@ -256,9 +258,26 @@ async fn follow_on(
 ) -> Result<Exit, Error> {
     open(client, session, mode, deltas)?;
     let mut plain = PlainSink::new();
-    let mut records = JsonSink::new().with_deltas(deltas == DeltaPreference::On);
+    let streaming = deltas != DeltaPreference::Off;
+    let mut records = JsonSink::new().with_deltas(streaming);
+    let mut live = LiveSink::new();
+    let on_event = |event: &RuntimeEvent| {
+        if !streaming {
+            return Ok(());
+        }
+        let record = match event {
+            RuntimeEvent::Client(ClientEvent::Session {
+                session: changed,
+                change,
+            }) if *changed == session => live.record(change),
+            // Events were dropped for this reader: live records may be missing.
+            RuntimeEvent::Resync { missed } => Some(json!({ "type": "gap", "missed": missed })),
+            _ => None,
+        };
+        record.map_or(Ok(()), |record| output::json_line(&record))
+    };
     client
-        .watch_session(session, |view| {
+        .watch_session_with(session, on_event, |view| {
             if json {
                 for record in records.records(view) {
                     output::json_line(&record)?;

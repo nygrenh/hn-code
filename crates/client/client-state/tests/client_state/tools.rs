@@ -144,7 +144,7 @@ fn output_deltas_append_by_offset_and_skip_duplicates_and_overlaps() {
     let effects = harness.push(sub, stdout(0, b"abc"));
     assert!(matches!(
         session_changes(&effects).as_slice(),
-        [SessionChange::Output { source: OutputSource::Tool { call: CALL, .. }, stream: OutputStream::Stdout, restarted: false, data }] if data == b"abc"
+        [SessionChange::Output { source: OutputSource::Tool { call: CALL, .. }, stream: OutputStream::Stdout, restarted: false, offset: 0, data }] if data == b"abc"
     ));
     harness.push(sub, stdout(3, b"def"));
     // A repeat adds nothing; an overlap adds only its new suffix.
@@ -153,7 +153,7 @@ fn output_deltas_append_by_offset_and_skip_duplicates_and_overlaps() {
     let effects = harness.push(sub, stdout(4, b"efgh"));
     assert!(matches!(
         session_changes(&effects).as_slice(),
-        [SessionChange::Output { restarted: false, data, .. }] if data == b"gh"
+        [SessionChange::Output { restarted: false, offset: 6, data, .. }] if data == b"gh"
     ));
     let out = live(&harness);
     assert_eq!(out.stdout.data, b"abcdefgh");
@@ -169,7 +169,7 @@ fn forward_jump_restarts_the_tail_and_a_late_delta_behind_it_is_ignored() {
     let effects = harness.push(sub, stdout(10, b"xyz"));
     assert!(matches!(
         session_changes(&effects).as_slice(),
-        [SessionChange::Output { restarted: true, data, .. }] if data == b"xyz"
+        [SessionChange::Output { restarted: true, offset: 10, data, .. }] if data == b"xyz"
     ));
     // Arrives out of order, wholly behind the tail.
     let late = harness.push(sub, stdout(2, b"cde"));

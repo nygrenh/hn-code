@@ -13,8 +13,10 @@ use client_state::view::{ApprovalView, ContentView, SessionView, ToolCallView, T
 use tui_inline::{Committer, WrapWidth};
 
 pub(crate) use json::JsonSink;
+pub(crate) use live::LiveSink;
 
 mod json;
+mod live;
 
 /// Marks a replay after a branch switch or projection reset in plain text.
 const REPLAY_MARKER: &str = "── transcript replayed ──";

@@ -48,7 +48,10 @@ impl MasterState {
                 }
                 ctx.intent(id, IntentStatus::Completed(IntentReply::Done));
             }
-            Intent::Mutate(mutation) => self.on_mutation(ctx, id, mutation),
+            Intent::Mutate(mutation) => self.on_mutation(ctx, id, mutation, None),
+            Intent::MutateKeyed { mutation, key } => {
+                self.on_mutation(ctx, id, mutation, Some(key));
+            }
             Intent::Read(read) => self.on_read(ctx, id, read),
             Intent::OpenSession {
                 session,

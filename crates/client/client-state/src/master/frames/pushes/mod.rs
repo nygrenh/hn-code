@@ -268,8 +268,10 @@ impl MasterState {
                 Ok(change) => changes.extend(change),
                 Err(UnknownCall(call)) => unknown_call = Some(call),
             },
-            // Argument deltas are not requested; both frames are lossy and safe to skip.
-            ServerBody::ToolArgsDelta(_) | ServerBody::DeltaGap(_) => {}
+            ServerBody::ToolArgsDelta(delta) => changes.extend(model.apply_tool_args(delta)),
+            ServerBody::DeltaGap(DeltaGap {
+                target: GapTarget::ToolArgs(call),
+            }) => changes.extend(model.apply_args_gap(call)),
             _ => {
                 return self.violation(
                     ctx,
