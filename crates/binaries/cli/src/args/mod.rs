@@ -13,11 +13,12 @@ use client_state::view::{Mode, ReasoningLevel};
 
 pub(crate) use commands::{
     ApplyArgs, ApprovalsArgs, ApproveArgs, BranchCommand, BranchList, BranchSwitch, Command,
-    CommitArgs, DenyArgs, EditResendArgs, ExecArgs, FollowArgs, MastersAdd, MastersCommand,
-    MastersRm, OverrideArgs, PolicyCommand, PolicySet, ProfilesAdd, ProfilesCommand, ProjectsAdd,
-    ProjectsCommand, ProjectsLs, QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs,
-    QueueMoveArgs, QueueSteer, RegenerateArgs, RetryArgs, SendArgs, SessionsCommand,
-    SessionsDelete, SessionsLs, SessionsNew, SessionsRename, SessionsSearch, StopArgs,
+    CommitArgs, DenyArgs, DeviceArg, DevicesCommand, DevicesRename, EditResendArgs, ExecArgs,
+    FollowArgs, InvitesCommand, InvitesCreate, InvitesRevoke, MastersAdd, MastersCommand,
+    MastersRm, MastersSet, OverrideArgs, PolicyCommand, PolicySet, ProfilesAdd, ProfilesCommand,
+    ProjectsAdd, ProjectsCommand, ProjectsLs, QueueArgs, QueueCancel, QueueCommand, QueueEdit,
+    QueueLs, QueueMoveArgs, QueueSteer, RegenerateArgs, RetryArgs, SendArgs, SessionsCommand,
+    SessionsDelete, SessionsLs, SessionsNew, SessionsRename, SessionsSearch, StopArgs, Switch,
     TitleCommand,
 };
 
@@ -35,7 +36,7 @@ pub(crate) struct Cli {
     /// Print machine-readable JSON (NDJSON for `follow`).
     #[arg(long, global = true)]
     pub(crate) json: bool,
-    /// Directory holding the master registry and device keys.
+    /// Directory holding `client.db` (master registry, outbox, offline cache) and device keys.
     #[arg(long, global = true, env = "TAU_CONFIG_DIR")]
     pub(crate) config_dir: Option<PathBuf>,
     /// Seconds to wait for the master and each request.

@@ -7,7 +7,7 @@ use iced::widget::{Space, column, container, row, text};
 use iced::{Center, Color, Element, Fill};
 
 use crate::app::{App, Link, Message};
-use crate::model::{MasterRow, phase_text};
+use crate::model::MasterRow;
 use crate::theme::Pal;
 use crate::ui::{Look, MONO, SEMIBOLD};
 
@@ -38,7 +38,7 @@ fn master<'a>(l: Look, m: &'a MasterRow) -> Element<'a, Message> {
         )
         .width(Fill)
         .clip(true),
-        l.label(phase_text(m.phase), 11.0, p.faint),
+        l.label(m.status(), 11.0, p.faint),
     ]
     .spacing(6)
     .align_y(Center)

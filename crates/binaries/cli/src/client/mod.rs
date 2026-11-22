@@ -6,15 +6,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use client_runtime::re_exports::view::{Intent, IntentReply, IntentStatus, MasterPhase};
-use client_runtime::re_exports::{KeyStore, MasterId};
-use client_runtime::{ClientHandle, ClientRuntime, EventStream, MasterEntry, RuntimeEvent};
+use client_runtime::re_exports::{KeyStore, MasterId, RegistryRecord};
+use client_runtime::{ClientHandle, ClientRuntime, EventStream, LocalStoreOperation, RuntimeEvent};
 use client_state::re_exports::{DeviceId, IdempotencyKey, SessionId};
-use client_state::view::{ClientEvent, ConflictResolution, IntentFailure, Q, SessionView};
+use client_state::view::{
+    ClientEvent, ConflictResolution, IntentFailure, Q, SessionView, ViewSource,
+};
 use key_store::FileKeyStore;
 use observe_base::tracing::{debug, warn};
 
 use crate::config::Settings;
-use crate::registry::{FileRegistry, create_private_dir};
+use crate::store::Store;
 
 /// How long shutdown waits for goodbyes and task joins.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -27,33 +29,56 @@ pub(crate) struct Client {
     /// A handle used only to wait for snapshot changes.
     watcher: ClientHandle,
     events: EventStream,
-    entries: Vec<MasterEntry>,
+    store: Store,
+    records: Vec<RegistryRecord>,
     timeout: Duration,
     /// `--idempotency-key`, used by the first change this invocation sends.
     idempotency_key: Option<IdempotencyKey>,
+    warnings: Warnings,
+}
+
+/// Where local-store warnings go.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Warnings {
+    /// One line on stderr.
+    Text,
+    /// One JSON object on stderr.
+    Json,
+    /// The caller shows them itself.
+    Caller,
+}
+
+/// Where a master's session rows come from once [`Client::ready_or_cached`] returns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reach {
+    /// Connected and paired.
+    Online,
+    /// Unreachable, but the offline cache holds its session list.
+    Cached,
+}
+
+/// Whether [`Client::ready_or_cached`] may settle for the offline cache.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Offline {
+    /// Only a ready connection will do.
+    Refuse,
+    /// Cached session rows will do once a connection attempt failed.
+    UseCache,
 }
 
 impl Client {
-    /// Opens the key store and registry under the config directory and starts
-    /// the runtime, which connects every registered master.
+    /// Opens the key store and `client.db` under the config directory and
+    /// starts the runtime, which connects every auto-connect master.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::LocalStore`] when the config directory, key store or
-    /// registry cannot be used; [`ErrorKind::Runtime`] otherwise.
+    /// client database cannot be used; [`ErrorKind::Runtime`] otherwise.
     pub(crate) async fn start(settings: &Settings) -> Result<Self, Error> {
-        let dir = settings.dir().to_owned();
         let keys_path = settings.keys_path();
-        let registry = Arc::new(FileRegistry::new(settings.registry_path()));
-        let reader = Arc::clone(&registry);
-        let (keys, entries) = blocking(move || {
-            create_private_dir(&dir).map_err(|error| {
-                cli_err!(
-                    LocalStore,
-                    format!("config directory {} cannot be created", dir.display()),
-                    error
-                )
-            })?;
+        let opened = settings.clone();
+        let (keys, store, records) = blocking(move || {
+            let store = Store::open(&opened)?;
             let keys = FileKeyStore::open(&keys_path).map_err(|error| {
                 cli_err!(
                     LocalStore,
@@ -61,22 +86,45 @@ impl Client {
                     error
                 )
             })?;
-            Ok((keys, reader.entries()?))
+            let records = store.masters()?;
+            Ok((keys, store, records))
         })
         .await?;
         let keys: Arc<dyn KeyStore> = Arc::new(keys);
-        let (runtime, events) = ClientRuntime::start(settings.runtime(), keys, registry)
-            .await
-            .map_err(Error::runtime)?;
+        let started = ClientRuntime::start(settings.runtime(), keys, store.runtime_stores()).await;
+        let (runtime, events) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                close(store).await;
+                return Err(Error::runtime(error));
+            }
+        };
+        let warnings = if settings.json() {
+            Warnings::Json
+        } else {
+            Warnings::Text
+        };
         Ok(Self {
             handle: runtime.handle(),
             watcher: runtime.handle(),
             runtime,
             events,
-            entries,
+            store,
+            records,
             timeout: settings.timeout(),
             idempotency_key: settings.idempotency_key(),
+            warnings,
         })
+    }
+
+    /// Sends local-store warnings to `warnings` from now on.
+    pub(crate) const fn set_warnings(&mut self, warnings: Warnings) {
+        self.warnings = warnings;
+    }
+
+    /// The registry as it was at start.
+    pub(crate) fn records(&self) -> &[RegistryRecord] {
+        &self.records
     }
 
     /// The runtime handle.
@@ -84,9 +132,19 @@ impl Client {
         &self.handle
     }
 
-    /// The event stream of this invocation.
-    pub(crate) const fn events(&mut self) -> &mut EventStream {
-        &mut self.events
+    /// The next runtime event; a local-store failure is also reported as a
+    /// warning unless the caller shows it. `None` once the runtime stopped.
+    ///
+    /// # Cancellation
+    ///
+    /// Cancel-safe: no event is lost when the future is dropped.
+    pub(crate) async fn next_event(&mut self) -> Option<RuntimeEvent> {
+        next_warned(&mut self.events, self.warnings, &self.records).await
+    }
+
+    /// The registry label of `master`.
+    pub(crate) fn label(&self, master: MasterId) -> Option<String> {
+        label_of(&self.records, master)
     }
 
     /// A deadline one timeout from now.
@@ -101,7 +159,7 @@ impl Client {
     ///
     /// [`ErrorKind::Usage`] when none or several match.
     pub(crate) fn select_master(&self, wanted: Option<&str>) -> Result<MasterId, Error> {
-        select(&self.entries, wanted)
+        select(&self.records, wanted)
     }
 
     /// Waits until `master` is connected and paired.
@@ -112,15 +170,49 @@ impl Client {
     /// [`ErrorKind::Unreachable`] for a terminal phase or no connection
     /// before the deadline.
     pub(crate) async fn ready(&mut self, master: MasterId) -> Result<(), Error> {
+        match self.ready_or_cached(master, Offline::Refuse).await? {
+            Reach::Online => Ok(()),
+            Reach::Cached => Err(cli_err!(
+                Unreachable,
+                "the master could not be reached in time"
+            )),
+        }
+    }
+
+    /// As [`Client::ready`]; with [`Offline::UseCache`] an unreachable master
+    /// whose session list the offline cache holds is [`Reach::Cached`] once a
+    /// connection attempt failed or the deadline passed. A master that does
+    /// not connect on start is connected now.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::ready`].
+    pub(crate) async fn ready_or_cached(
+        &mut self,
+        master: MasterId,
+        offline: Offline,
+    ) -> Result<Reach, Error> {
         let deadline = self.deadline();
+        let mut asked = false;
         loop {
-            let phase = self
-                .handle
-                .snapshot()
-                .connection(master)
-                .map(|view| view.phase);
+            let snapshot = self.handle.snapshot();
+            let cached = offline == Offline::UseCache
+                && snapshot.master(master).is_some_and(|view| {
+                    let list = view.session_list();
+                    list.loaded && list.source == ViewSource::Cache
+                });
+            let phase = snapshot.connection(master).map(|view| view.phase);
+            if phase == Some(MasterPhase::Disconnected) && !asked {
+                asked = true;
+                self.handle
+                    .intent(Intent::Connect(master))
+                    .map_err(Error::runtime)?;
+            }
+            if cached && matches!(phase, Some(MasterPhase::Backoff { .. })) {
+                return Ok(Reach::Cached);
+            }
             match phase {
-                Some(MasterPhase::Ready) => return Ok(()),
+                Some(MasterPhase::Ready) => return Ok(Reach::Online),
                 Some(MasterPhase::PairingRequired) => {
                     return Err(cli_err!(
                         Pairing,
@@ -148,7 +240,7 @@ impl Client {
                 changed = self.watcher.changed() => {
                     changed.map_err(Error::runtime)?;
                 }
-                event = self.events.next() => {
+                event = next_warned(&mut self.events, self.warnings, &self.records) => {
                     if let Some(RuntimeEvent::WrongMasterKey { master: wrong }) = event
                         && wrong == master
                     {
@@ -156,6 +248,9 @@ impl Client {
                     }
                 }
                 () = tokio::time::sleep_until(deadline) => {
+                    if cached {
+                        return Ok(Reach::Cached);
+                    }
                     return Err(cli_err!(Unreachable, "the master could not be reached in time"));
                 }
             }
@@ -183,7 +278,7 @@ impl Client {
         let master = intent.master();
         let id = self.handle.intent(intent).map_err(Error::runtime)?;
         loop {
-            let event = tokio::time::timeout_at(deadline, self.events.next())
+            let event = tokio::time::timeout_at(deadline, self.next_event())
                 .await
                 .map_err(|_elapsed| {
                     cli_err!(
@@ -299,17 +394,19 @@ impl Client {
                 changed.map_err(Error::runtime)?;
                 Ok(Update::Snapshot)
             }
-            event = self.events.next() => event
+            event = next_warned(&mut self.events, self.warnings, &self.records) => event
                 .map(|event| Update::Event(Box::new(event)))
                 .ok_or_else(|| cli_err!(Runtime, "the client runtime stopped")),
         }
     }
 
-    /// Says goodbye to masters and joins every task; failures are only logged.
+    /// Says goodbye to masters, joins every task and closes `client.db`;
+    /// failures are only logged.
     pub(crate) async fn shutdown(self) {
         if let Err(error) = self.runtime.shutdown(Instant::now() + SHUTDOWN_GRACE).await {
             warn!(%error, "client runtime did not stop cleanly");
         }
+        close(self.store).await;
     }
 }
 
@@ -342,16 +439,18 @@ pub(crate) fn session_failure(session: Q<SessionId>, event: &ClientEvent) -> Res
 }
 
 /// Picks a master from the registry; see [`Client::select_master`].
-pub(crate) fn select(entries: &[MasterEntry], wanted: Option<&str>) -> Result<MasterId, Error> {
-    let matches: Vec<&MasterEntry> = match wanted {
-        None => entries.iter().collect(),
-        Some(wanted) => entries
+pub(crate) fn select(records: &[RegistryRecord], wanted: Option<&str>) -> Result<MasterId, Error> {
+    let matches: Vec<&RegistryRecord> = match wanted {
+        None => records.iter().collect(),
+        Some(wanted) => records
             .iter()
-            .filter(|entry| entry.label() == wanted || entry.id().to_string().starts_with(wanted))
+            .filter(|record| {
+                record.label == wanted || record.master_id().to_string().starts_with(wanted)
+            })
             .collect(),
     };
     match (matches.as_slice(), wanted) {
-        ([entry], _) => Ok(entry.id()),
+        ([record], _) => Ok(record.master_id()),
         ([], None) => Err(cli_err!(
             Usage,
             "no master is registered; pair with `tau masters add`"
@@ -368,6 +467,110 @@ pub(crate) fn select(entries: &[MasterEntry], wanted: Option<&str>) -> Result<Ma
             Usage,
             format!("several masters match {wanted}; use more of the id")
         )),
+    }
+}
+
+/// The warning a local-store failure prints, without the `tau: ` prefix.
+pub(crate) fn local_store_warning(
+    label: Option<&str>,
+    operation: LocalStoreOperation,
+    message: &str,
+) -> String {
+    let what = match operation {
+        LocalStoreOperation::SaveCredential => "saving the device key",
+        LocalStoreOperation::SaveEntry => "saving the master entry",
+        LocalStoreOperation::Forget => "forgetting the master",
+        LocalStoreOperation::Load => "loading local data",
+        LocalStoreOperation::CacheWrite => "writing the offline cache",
+        LocalStoreOperation::OutboxWrite => "writing the outbox",
+        LocalStoreOperation::RegistryWrite => "updating the master registry",
+        LocalStoreOperation::Heartbeat => "refreshing the outbox owner",
+        LocalStoreOperation::Claim => "claiming stored changes",
+        LocalStoreOperation::QueueFull => "queueing a local write",
+        _ => "a local write",
+    };
+    match label {
+        Some(label) => format!("warning: {what} failed for {label}: {message}"),
+        None => format!("warning: {what} failed: {message}"),
+    }
+}
+
+/// Stable snake-case name of a local-store operation, for `--json`.
+pub(crate) const fn operation_name(operation: LocalStoreOperation) -> &'static str {
+    match operation {
+        LocalStoreOperation::SaveCredential => "save_credential",
+        LocalStoreOperation::SaveEntry => "save_entry",
+        LocalStoreOperation::Forget => "forget",
+        LocalStoreOperation::Load => "load",
+        LocalStoreOperation::CacheWrite => "cache_write",
+        LocalStoreOperation::OutboxWrite => "outbox_write",
+        LocalStoreOperation::RegistryWrite => "registry_write",
+        LocalStoreOperation::Heartbeat => "heartbeat",
+        LocalStoreOperation::Claim => "claim",
+        LocalStoreOperation::QueueFull => "queue_full",
+        _ => "store_write",
+    }
+}
+
+fn label_of(records: &[RegistryRecord], master: MasterId) -> Option<String> {
+    records
+        .iter()
+        .find(|record| record.master_id() == master)
+        .map(|record| record.label.clone())
+}
+
+/// The next event of `events`, warning about local-store failures. Cancel-safe.
+async fn next_warned(
+    events: &mut EventStream,
+    warnings: Warnings,
+    records: &[RegistryRecord],
+) -> Option<RuntimeEvent> {
+    let event = events.next().await;
+    if let Some(RuntimeEvent::LocalStoreFailed {
+        master,
+        operation,
+        message,
+    }) = &event
+    {
+        let label = master.and_then(|master| label_of(records, master));
+        warn_local_store(warnings, label, *operation, message);
+    }
+    event
+}
+
+fn warn_local_store(
+    warnings: Warnings,
+    label: Option<String>,
+    operation: LocalStoreOperation,
+    message: &str,
+) {
+    match warnings {
+        Warnings::Text => {
+            eprintln!(
+                "tau: {}",
+                local_store_warning(label.as_deref(), operation, message)
+            );
+        }
+        Warnings::Json => {
+            let value = serde_json::json!({
+                "warning": {
+                    "kind": "local_store",
+                    "operation": operation_name(operation),
+                    "master": label,
+                    "message": message,
+                }
+            });
+            eprintln!("{value}");
+        }
+        Warnings::Caller => {}
+    }
+}
+
+/// Closes `client.db` off the async workers once nothing else uses it.
+async fn close(store: Store) {
+    let closed = tokio::task::spawn_blocking(move || store.close()).await;
+    if let Err(error) = closed {
+        warn!(%error, "client database close task failed");
     }
 }
 

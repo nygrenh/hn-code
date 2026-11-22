@@ -2,6 +2,108 @@
 
 How to drive sessions from the `tau` CLI, the inline TUI and `tau-gui`. `tau --help` and `tau <command> --help` list every flag and its limits.
 
+## Config directory and `client.db`
+
+The CLI and `tau-gui` share one config directory: `--config-dir` or `TAU_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tau`, `~/.config/tau`, or `%APPDATA%\tau` on Windows. It holds:
+
+- `client.db`: the master registry, the durable outbox of unconfirmed changes, and the offline cache of session lists and transcripts. Both clients may have it open at once.
+- `keys/`: this device's key for each master. Keys never enter `client.db`.
+
+A failed local write (cache, outbox, registry) does not stop a command: it prints `tau: warning: …` on stderr, or a `{"warning": {"kind": "local_store", "operation": …}}` line with `--json`. The inline TUI shows it as a notice.
+
+## Masters
+
+```text
+tau masters add [--label <label>] [--device-name <name>]    # invite URI on stdin
+tau masters ls
+tau masters set <master> --auto-connect on|off
+tau masters rm <master> [--revoke]
+```
+
+`<master>` is a label or a prefix of the master's id; `--master` selects one the same way for every other command and is needed when several are registered.
+
+- `masters ls` reads `client.db` without connecting: label, id, `active` or `revoked`, the last time a connection was ready, and auto-connect.
+- `masters set --auto-connect off` stops commands from connecting the master on start; a command that needs it still connects it.
+- `masters rm` forgets the master locally: its registry entry, cached data, stored outbox and this device's key. The master keeps the device until it is revoked there. `--revoke` revokes this device on the master first; when that fails nothing is forgotten.
+
+## Devices and invites
+
+```text
+tau devices ls
+tau devices rename <device> <name>
+tau devices revoke <device>
+tau invites create [--label <label>] [--ttl <seconds>]
+tau invites ls
+tau invites revoke <invite>
+```
+
+`<device>` is a device name or a prefix of its id. `devices ls` includes revoked devices and marks this one. The master refuses to revoke its last active device (exit 12, `last_device`); revoke that one on the master's machine.
+
+`invites create` prints the single-use `tau://pair?…` URI on stdout, which another device pipes into `tau masters add`. The URI holds the pairing code: it is printed once and never logged or stored. `invites ls` never shows codes. With `--idempotency-key`, a rerun prints the same invite while it is open; once it was used, expired or revoked the rerun exits 12 (`invite_consumed`).
+
+## Sessions
+
+```text
+tau sessions ls [--project <id>] [--archived] [--limit <n>]
+tau sessions new [--project <id>] [--title <title>] [--mode ask|plan|agent [--profile <id>]]
+tau sessions show <session>
+tau sessions rename <session> <title>
+tau sessions archive <session>
+tau sessions unarchive <session>
+tau sessions delete <session> --yes
+tau sessions search <words> [--project <id>] [--archived] [--limit <n>]
+tau title generate <session>
+```
+
+With several masters registered and no `--master`, `sessions ls` lists every master, grouped by master and then by project; `--json` prints `{"masters": [{"id", "label", "source", "projects": [{"id", "name", "sessions": […]}]}]}`, and a master that cannot be listed carries an `error` instead.
+
+When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master.
+
+`delete` removes the session with its worktree, branch and history and needs `--yes`. `title generate` queues an automatic title in the background lane.
+
+## Queue
+
+```text
+tau queue <session> [--follow] [--finished <n>]
+tau queue move <session> <item> --head|--tail|--before <item>|--after <item> [--revision <n>]
+tau queue edit <session> <item> [<text>|-] [--revision <n>]
+tau queue steer <session> <item> [--off] [--revision <n>]
+tau queue cancel <session> <item> [--revision <n>]
+```
+
+`queue <session>` lists the queue; `--follow` keeps printing it as it changes. Edits are made against the item's revision, read from the master unless `--revision` gives it. An edit that loses a race against another client exits 12; the global `--rebase` re-issues it against the current revision instead, a few times at most.
+
+## History, branches and policy
+
+```text
+tau regenerate <session> [--turn <turn>] [--profile <id>] [--mode <mode>] [--wait]
+tau edit-resend <session> <turn> [<text>|-] [--profile <id>] [--mode <mode>] [--wait]
+tau retry <session> <item> [--profile <id>] [--mode <mode>]
+tau branch list <session>
+tau branch switch <session> <turn> [--exact]
+tau policy show <session>
+tau policy set <session> [--mode <mode>] [--profile <id>|--clear-profile]
+               [--approval-timeout <s>|--no-approval-timeout]
+               [--allow TOOL:EFFECT[:MATCHER]]... [--remove-rule <rule id>]...
+```
+
+- `regenerate` runs a turn again (the active branch's last turn by default) as a new branch with the same message; `edit-resend` does so with a new message.
+- `retry` retries a failed, interrupted or stopped item, with the original profile and mode unless overridden.
+- `branch list` prints the turn tree with sibling positions and the active path; `branch switch` activates the branch through a turn, at its newest leaf unless `--exact`.
+- `policy set` is queued in the turn lane, so later sends see it. Rule ids for `--remove-rule` come from `policy show`.
+
+## Following a session
+
+```text
+tau follow --session <id> [--replay-only | --stream]
+```
+
+`follow` prints the transcript as it commits. `--stream` also prints live records once each, in arrival order: text deltas, tool and workspace-action output (`output`, UTF-8 text with byte offsets), tool-argument text (`tool_args_delta`) and gaps; it implies NDJSON.
+
+## Retrying a change safely
+
+`--idempotency-key <uuid-v4>` names the one change a mutating command sends. Rerunning the same command with the same key is safe: the master applies it once and replays the original result, so the rerun exits and prints like the first run, with `"replayed": true` in JSON. The same key with a different change exits 12. Queue edits need `--revision` so that a rerun sends the same change. Commands that send no change refuse the flag.
+
 ## Modes and tools
 
 A session has a mode; `tau send --mode` overrides it for one turn.
@@ -68,7 +170,7 @@ tau apply <session> [--target <branch>] [--wait]
 | 0    | success; with `--wait`, the turn or workspace action succeeded |
 | 1    | internal failure (runtime, terminal, protocol)                 |
 | 2    | usage error: bad arguments or no master/session to act on      |
-| 3    | local configuration or store failure                           |
+| 3    | local configuration or store failure (`client.db`, key store)  |
 | 4    | the master could not be reached, or refuses this device        |
 | 5    | the master rejected the request                                |
 | 6    | pairing failed                                                 |
@@ -77,7 +179,18 @@ tau apply <session> [--target <branch>] [--wait]
 | 9    | `--wait`: the turn or workspace action was stopped             |
 | 10   | `--wait`: the turn or workspace action was interrupted         |
 | 11   | `approve`/`deny`: the approval was already resolved            |
+| 12   | conflict: nothing changed (see below)                          |
 | 130  | interrupted by Ctrl-C                                          |
+
+Exit 12 covers every refused precondition and lost race:
+
+- a queue edit against a stale item revision (rerun, or pass `--rebase`);
+- `--idempotency-key` already used for a different change;
+- `devices revoke` or `masters rm --revoke` of the master's last active device (`last_device`);
+- `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`);
+- any other precondition the master refused, such as archiving a busy session.
+
+With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on stderr; exit 12 has kind `conflict`.
 
 ## Inline TUI
 
@@ -92,4 +205,4 @@ The terminal bell rings when a session awaits approval and when a turn finishes 
 
 ## GUI
 
-`tau-gui` is the desktop client. It is a shell for now: it is not yet connected to a master. `tau-gui --demo` shows built-in sample sessions; `--config-dir` sets where UI state is kept. On Linux the Nix dev shell puts the windowing and graphics libraries on `LD_LIBRARY_PATH`, so `cargo run -p tau-gui -- --demo` opens a window from it.
+`tau-gui` is the desktop client. It runs the client runtime over the same config directory and `client.db` as the CLI, so masters paired with `tau masters add` appear in its sidebar. A master that cannot be reached but has cached sessions shows `offline · cached`, and its sessions stay listed. `tau-gui --demo` shows built-in sample sessions; `--config-dir` sets the config directory. On Linux the Nix dev shell puts the windowing and graphics libraries on `LD_LIBRARY_PATH`, so `cargo run -p tau-gui -- --demo` opens a window from it.

@@ -7,20 +7,21 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use client_runtime::re_exports::ClientConfig;
-use client_runtime::re_exports::KeyStore;
+use client_cache_sqlite::SqliteClientCache;
 use client_runtime::re_exports::view::{Intent, IntentId};
-use client_runtime::{AttentionFeed, ClientHandle, ClientRuntime, EventStream, RuntimeConfig};
+use client_runtime::re_exports::{ClientConfig, ClientRegistry, KeyStore};
+use client_runtime::{
+    AttentionFeed, ClientHandle, ClientRuntime, EventStream, RuntimeConfig, RuntimeStores,
+};
 use key_store::FileKeyStore;
 
 pub(crate) use feed::feed;
 
 mod feed;
-pub(crate) mod registry;
 mod snapshot;
 
-/// Name of the registry file inside the config directory, as the CLI writes it.
-const REGISTRY_FILE: &str = "masters.json";
+/// The client database inside the config directory, shared with the CLI.
+const CLIENT_DB: &str = "client.db";
 /// Key-store directory inside the config directory, as the CLI uses it.
 const KEYS_DIR: &str = "keys";
 /// How long shutdown waits for goodbyes and task joins.
@@ -43,6 +44,8 @@ pub(crate) struct Live {
     runtime: Arc<Mutex<Option<ClientRuntime>>>,
     /// The stream opened at start, so the feed misses no event; taken once.
     first: Arc<Mutex<Option<EventStream>>>,
+    /// `client.db`, closed after the runtime stopped.
+    store: SqliteClientCache,
     /// Masters in the registry at start.
     registered: usize,
 }
@@ -94,38 +97,47 @@ impl Live {
         first.unwrap_or_else(|| self.handle.events())
     }
 
-    /// Says goodbye to masters and joins every task within a short grace;
-    /// failures are only logged. Later calls do nothing.
+    /// Says goodbye to masters, joins every task within a short grace and
+    /// closes `client.db`; failures are only logged. Later calls do nothing.
     pub(crate) async fn shutdown(self) {
         let runtime = self
             .runtime
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(runtime) = runtime
-            && let Err(error) = runtime.shutdown(Instant::now() + SHUTDOWN_GRACE).await
-        {
+        let Some(runtime) = runtime else {
+            return;
+        };
+        if let Err(error) = runtime.shutdown(Instant::now() + SHUTDOWN_GRACE).await {
             tracing::warn!(%error, "client runtime did not stop cleanly");
         }
+        close(self.store).await;
     }
 }
 
-/// Opens the key store and registry under `dir` and starts the runtime, which
-/// connects every registered master and follows its attention feed.
+/// Closes `client.db` off the async workers once the runtime released it.
+async fn close(store: SqliteClientCache) {
+    match tokio::task::spawn_blocking(move || store.close()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "client database did not close cleanly"),
+        Err(error) => tracing::warn!(%error, "client database close task failed"),
+    }
+}
+
+/// Opens the key store and `client.db` under `dir` and starts the runtime,
+/// which connects every auto-connect master and follows its attention feed.
 ///
 /// Blocking file work runs on the blocking pool. No deadline: it waits only for
 /// local files and the runtime's state owner.
 ///
 /// # Errors
-/// [`ErrorKind::LocalStore`] when the directory, key store or registry cannot be
-/// used; [`ErrorKind::Runtime`] when the runtime does not start. Nothing keeps
-/// running after an error.
+/// [`ErrorKind::LocalStore`] when the directory, key store or `client.db`
+/// cannot be used; [`ErrorKind::Runtime`] when the runtime does not start.
+/// Nothing keeps running after an error.
 pub(crate) async fn start(dir: PathBuf) -> Result<Live, Error> {
-    let registry = Arc::new(registry::FileRegistry::new(dir.join(REGISTRY_FILE)));
-    let reader = Arc::clone(&registry);
     let keys_path = dir.join(KEYS_DIR);
     let opened = tokio::task::spawn_blocking(move || {
-        registry::create_private_dir(&dir).map_err(|error| {
+        create_private_dir(&dir).map_err(|error| {
             gui_err!(
                 LocalStore,
                 format!("config directory {} cannot be created", dir.display()),
@@ -139,24 +151,61 @@ pub(crate) async fn start(dir: PathBuf) -> Result<Live, Error> {
                 error
             )
         })?;
-        Ok::<_, Error>((keys, reader.entries()?.len()))
+        let path = dir.join(CLIENT_DB);
+        let store = SqliteClientCache::open(&path).map_err(|error| {
+            gui_err!(
+                LocalStore,
+                format!("client database {} cannot be opened", path.display()),
+                error
+            )
+        })?;
+        let registered = match store.masters() {
+            Ok(records) => records.len(),
+            Err(error) => {
+                // Nothing else holds the file yet; a close failure adds nothing.
+                let _closed = store.close();
+                return Err(gui_err!(
+                    LocalStore,
+                    "master registry cannot be read",
+                    error
+                ));
+            }
+        };
+        Ok::<_, Error>((keys, store, registered))
     })
     .await
     .map_err(|error| gui_err!(Runtime, "blocking task failed", error))?;
-    let (keys, registered) = opened?;
+    let (keys, store, registered) = opened?;
     let keys: Arc<dyn KeyStore> = Arc::new(keys);
-    let (runtime, events) = ClientRuntime::start(config(), keys, registry)
-        .await
-        .map_err(|error| {
+    let stores = RuntimeStores {
+        registry: Some(Arc::new(store.clone())),
+        outbox: Some(Arc::new(store.clone())),
+        cache: Some(Box::new(store.clone())),
+    };
+    let (runtime, events) = match ClientRuntime::start(config(), keys, stores).await {
+        Ok(started) => started,
+        Err(error) => {
+            close(store).await;
             let message = error.to_string();
-            error_base::translate(error, ErrorKind::Runtime, message)
-        })?;
+            return Err(error_base::translate(error, ErrorKind::Runtime, message));
+        }
+    };
     Ok(Live {
         handle: runtime.handle(),
         runtime: Arc::new(Mutex::new(Some(runtime))),
         first: Arc::new(Mutex::new(Some(events))),
+        store,
         registered,
     })
+}
+
+/// Creates `dir` and missing parents, private to the user on Unix.
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
 }
 
 /// Runtime settings of a GUI device: default deadlines, attention followed.

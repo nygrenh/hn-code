@@ -12,15 +12,17 @@ use client_state::view::{
 use observe_base::tracing::debug;
 
 use crate::args::{
-    BranchCommand, Cli, Command, MastersCommand, PolicyCommand, ProfilesCommand, ProjectsCommand,
-    SessionsCommand, TitleCommand,
+    BranchCommand, Cli, Command, DevicesCommand, InvitesCommand, MastersCommand, PolicyCommand,
+    ProfilesCommand, ProjectsCommand, SessionsCommand, TitleCommand,
 };
 use crate::client::Client;
 use crate::config::Settings;
 
 mod approvals;
 mod catalog;
+pub(crate) mod devices;
 mod history;
+pub(crate) mod listing;
 mod masters;
 mod queue;
 mod sessions;
@@ -47,7 +49,8 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
     }
     let settings = Settings::resolve(cli.config_dir.clone(), cli.timeout)?
         .with_conflict(conflict)
-        .with_idempotency_key(cli.idempotency_key);
+        .with_idempotency_key(cli.idempotency_key)
+        .with_json(cli.json);
     debug!(?cli, config = %settings.dir().display(), "running");
     if cli.command.is_none() && interactive(cli.plain) {
         let settings = settings
@@ -70,8 +73,29 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
             masters::add(settings, args, json).await
         }
         Some(Command::Masters(MastersCommand::Ls)) => masters::list(settings, json).await,
+        Some(Command::Masters(MastersCommand::Set(args))) => {
+            masters::set(settings, args, json).await
+        }
         Some(Command::Masters(MastersCommand::Rm(args))) => {
             masters::remove(settings, args, json).await
+        }
+        Some(Command::Devices(DevicesCommand::Ls)) => {
+            devices::list_devices(settings, wanted, json).await
+        }
+        Some(Command::Devices(DevicesCommand::Rename(args))) => {
+            devices::rename_device(settings, wanted, args, json).await
+        }
+        Some(Command::Devices(DevicesCommand::Revoke(args))) => {
+            devices::revoke_device(settings, wanted, args, json).await
+        }
+        Some(Command::Invites(InvitesCommand::Create(args))) => {
+            devices::create_invite(settings, wanted, args, json).await
+        }
+        Some(Command::Invites(InvitesCommand::Ls)) => {
+            devices::list_invites(settings, wanted, json).await
+        }
+        Some(Command::Invites(InvitesCommand::Revoke(args))) => {
+            devices::revoke_invite(settings, wanted, args, json).await
         }
         Some(Command::Sessions(SessionsCommand::Show(args))) => {
             sessions::show(settings, wanted, args.session, json).await
@@ -113,7 +137,7 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
             history::generate_title(settings, wanted, args.session, json).await
         }
         Some(Command::Sessions(SessionsCommand::Ls(args))) => {
-            catalog::list_sessions(settings, wanted, args, json).await
+            listing::list_sessions(settings, wanted, args, json).await
         }
         Some(Command::Sessions(SessionsCommand::New(args))) => {
             catalog::new_session(settings, wanted, args, json).await

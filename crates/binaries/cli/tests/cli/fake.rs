@@ -59,6 +59,8 @@ pub(crate) struct Shared {
     pub(crate) committed: Mutex<HashMap<IdempotencyKey, String>>,
     /// The key of every keyed request received, in order.
     pub(crate) keys: Mutex<Vec<IdempotencyKey>>,
+    /// Devices revoked so far.
+    pub(crate) revoked: Mutex<HashSet<DeviceId>>,
 }
 
 /// A lifecycle, queue or history request as the fake received it.
@@ -79,6 +81,10 @@ pub(crate) enum Seen {
     SetBranch(TurnId),
     SetPolicy { add: usize, remove: usize },
     Title,
+    RenameDevice(String),
+    RevokeDevice(DeviceId),
+    CreateInvite { label: String, ttl_s: u32 },
+    RevokeInvite(InviteId),
 }
 
 /// How a keyed request meets the idempotency table.
@@ -145,6 +151,7 @@ impl FakeMaster {
             seen: Mutex::new(Vec::new()),
             committed: Mutex::new(HashMap::new()),
             keys: Mutex::new(Vec::new()),
+            revoked: Mutex::new(HashSet::new()),
         });
         let task = tokio::spawn(serve(listener, Arc::clone(&shared)));
         Self { shared, url, task }

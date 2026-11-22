@@ -11,6 +11,7 @@ name = "tau-gui"
 path = "src/main.rs"
 
 [dependencies]
+client-cache-sqlite = { workspace = true }
 client-runtime = { workspace = true }
 client-state = { workspace = true }
 key-store = { workspace = true }

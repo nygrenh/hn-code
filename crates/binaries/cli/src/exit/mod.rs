@@ -9,7 +9,7 @@
 //! | 0 | success; with `--wait`, the turn or workspace action succeeded |
 //! | 1 | internal failure (runtime, terminal, protocol) |
 //! | 2 | usage error: bad arguments or no master/session to act on |
-//! | 3 | local configuration or store failure (registry, key store) |
+//! | 3 | local configuration or store failure (`client.db`, key store) |
 //! | 4 | the master could not be reached, or refuses this device |
 //! | 5 | the master rejected the request |
 //! | 6 | pairing failed |
@@ -18,7 +18,7 @@
 //! | 9 | `--wait`: the turn or workspace action was stopped |
 //! | 10 | `--wait`: the turn or workspace action was interrupted |
 //! | 11 | `approve`/`deny`: the approval was already resolved (the message says how and by whom) |
-//! | 12 | conflict: a queue edit was made against a stale item revision, the master refused a precondition, or `--idempotency-key` was already used for a different change; nothing changed. `--rebase` re-issues revision-checked edits against the current revision |
+//! | 12 | conflict: a queue edit was made against a stale item revision, the master refused a precondition, or `--idempotency-key` was already used for a different change; nothing changed. `--rebase` re-issues revision-checked edits against the current revision. Also `devices revoke` (or `masters rm --revoke`) of the master's last active device (`last_device`), and `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`) |
 //! | 130 | interrupted by Ctrl-C |
 use crate::prelude::*;
 

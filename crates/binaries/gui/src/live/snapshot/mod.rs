@@ -14,6 +14,7 @@ pub(crate) fn model(snapshot: &ClientSnapshot) -> Model {
         .masters()
         .filter_map(|id| snapshot.master(id))
         .map(|master| MasterPart {
+            label: master.record().map(|record| record.label.clone()),
             connection: master.connection().clone(),
             list: Arc::clone(master.session_list()),
             attention: Arc::clone(master.attention()),

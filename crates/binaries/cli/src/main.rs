@@ -38,8 +38,8 @@ mod invite;
 mod output;
 mod plain;
 mod prelude;
-mod registry;
 mod secret;
+mod store;
 mod tui;
 
 #[cfg(test)]

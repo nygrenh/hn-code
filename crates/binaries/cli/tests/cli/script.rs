@@ -90,8 +90,8 @@ pub(crate) fn respond(
                 sub,
                 ServerBody::SessionListSnapshotPage(SessionListSnapshotPage {
                     page: Page::Last,
-                    projects: Vec::new(),
-                    sessions: Vec::new(),
+                    projects: vec![project()],
+                    sessions: vec![session()],
                     cursor: FeedCursor { seq: 1 },
                 }),
             ),
@@ -238,8 +238,10 @@ pub(crate) fn respond(
             crate::live_script::subscribe(shared.master_id(), corr, sub, subscribe)
         }
         ClientBody::SubscribeSession(subscribe) => {
-            let events = chain(shared.master_id(), shared.options.outcome);
+            let mut events = chain(shared.master_id(), shared.options.outcome);
             let head = events.last().map_or(0, |event| event.seq);
+            // A client warm-started from its cache resumes after its last event.
+            events.retain(|event| event.seq > subscribe.from.after_seq);
             let end = if subscribe.follow == protocol::Follow::ReplayOnly {
                 ServerBody::SubscriptionEnded(SubscriptionEnded {
                     reason: EndReason::REPLAY_COMPLETE,
@@ -247,27 +249,30 @@ pub(crate) fn respond(
             } else {
                 ServerBody::Live(Live { next: head + 1 })
             };
-            vec![
-                (
-                    corr,
-                    SubId(0),
-                    ServerBody::Subscribed(Subscribed {
-                        head: SubHead::Session {
-                            head_seq: head,
-                            head_hash: None,
-                            status: SessionStatus::IDLE,
-                        },
-                    }),
-                ),
-                (
+            let mut replies = vec![(
+                corr,
+                SubId(0),
+                ServerBody::Subscribed(Subscribed {
+                    head: SubHead::Session {
+                        head_seq: head,
+                        head_hash: None,
+                        status: SessionStatus::IDLE,
+                    },
+                }),
+            )];
+            if !events.is_empty() {
+                replies.push((
                     Corr(0),
                     sub,
                     ServerBody::SessionEvents(SessionEvents { events }),
-                ),
-                (Corr(0), sub, end),
-            ]
+                ));
+            }
+            replies.push((Corr(0), sub, end));
+            replies
         }
-        _ => crate::queue_script::respond(shared, corr, body).unwrap_or_default(),
+        _ => crate::pairing_script::respond(shared, peer, corr, body)
+            .or_else(|| crate::queue_script::respond(shared, corr, body))
+            .unwrap_or_default(),
     }
 }
 

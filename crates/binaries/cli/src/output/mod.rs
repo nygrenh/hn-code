@@ -6,7 +6,7 @@ use crate::prelude::*;
 
 use std::io::Write;
 
-use client_runtime::MasterEntry;
+use client_runtime::re_exports::{MasterState, RegistryRecord};
 use client_state::view::{
     Actor, ApprovalSummaryView, Delivery, DiffSummaryView, ProfileView, ProjectView, Replayed,
     SessionRow, WorkItemView, WorkspaceActionResult,
@@ -41,13 +41,24 @@ pub(crate) const fn replayed(replayed: Replayed) -> bool {
     matches!(replayed, Replayed::Yes)
 }
 
-pub(crate) fn master(entry: &MasterEntry) -> Value {
+pub(crate) fn master(record: &RegistryRecord) -> Value {
     json!({
-        "id": entry.id().to_string(),
-        "label": entry.label(),
-        "endpoints": entry.endpoints(),
-        "auto_connect": entry.auto_connect(),
+        "id": record.master_id().to_string(),
+        "label": record.label,
+        "endpoints": record.endpoints,
+        "auto_connect": record.auto_connect,
+        "state": master_state(record.state),
+        "added_at": record.added_at.to_string(),
+        "last_ready_at": record.last_ready_at.map(|at| at.to_string()),
     })
+}
+
+/// `active` or `revoked`.
+pub(crate) const fn master_state(state: MasterState) -> &'static str {
+    match state {
+        MasterState::Active => "active",
+        MasterState::Revoked => "revoked",
+    }
 }
 
 pub(crate) fn project(project: &ProjectView) -> Value {
@@ -213,11 +224,20 @@ pub(crate) fn profile_text(profile: &ProfileView) -> String {
     )
 }
 
-pub(crate) fn master_text(entry: &MasterEntry) -> String {
+/// `label  id  state  last-ready  auto-connect` text rows.
+pub(crate) fn master_text(record: &RegistryRecord) -> String {
+    let ready = record
+        .last_ready_at
+        .map_or_else(|| String::from("never ready"), |at| format!("ready {at}"));
+    let auto = if record.auto_connect {
+        "auto-connect on"
+    } else {
+        "auto-connect off"
+    };
     format!(
-        "{}  {}  {}",
-        entry.id(),
-        entry.label(),
-        entry.endpoints().join(", ")
+        "{}  {}  {}  {ready}  {auto}",
+        record.label,
+        record.master_id(),
+        master_state(record.state),
     )
 }

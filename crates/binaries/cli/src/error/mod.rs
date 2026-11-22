@@ -76,6 +76,14 @@ impl Error {
                     RpcFailureDetail::Precondition(PreconditionView::Revision(current)) => {
                         format!(" (the item is at revision {current}; rerun or pass --rebase)")
                     }
+                    RpcFailureDetail::Precondition(PreconditionView::LastDevice) => String::from(
+                        " (it is the master's last active device; revoke it on the master itself)",
+                    ),
+                    RpcFailureDetail::Precondition(PreconditionView::InviteConsumed) => {
+                        String::from(
+                            " (the invite was used, expired or revoked; create a new one without this key)",
+                        )
+                    }
                     _ => String::new(),
                 };
                 cli_err!(

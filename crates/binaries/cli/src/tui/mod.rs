@@ -26,7 +26,7 @@ use tui_inline::{
 
 use crate::approval::resolved_message;
 use crate::args::Cli;
-use crate::client::{Client, Update, session_failure};
+use crate::client::{Client, Update, Warnings, local_store_warning, session_failure};
 use crate::commands::{connect, resolve_session};
 use crate::config::Settings;
 use keys::{KeyAction, map_key};
@@ -68,6 +68,8 @@ pub(crate) async fn run(settings: &Settings, cli: &Cli) -> Result<Exit, Error> {
     };
     let result = match resolve_session(&mut client, master, cli.session).await {
         Ok(session) => {
+            // The terminal belongs to the UI now; it shows warnings as notices.
+            client.set_warnings(Warnings::Caller);
             interactive(
                 &mut client,
                 master,
@@ -198,10 +200,16 @@ impl Ui<'_> {
                 },
                 update = self.client.next_update() => {
                     dirty = true;
-                    if let Update::Event(event) = update?
-                        && let RuntimeEvent::Client(event) = *event
-                    {
-                        self.on_client(&event).await?;
+                    if let Update::Event(event) = update? {
+                        match *event {
+                            RuntimeEvent::Client(event) => self.on_client(&event).await?,
+                            RuntimeEvent::LocalStoreFailed { master, operation, message } => {
+                                let label = master.and_then(|master| self.client.label(master));
+                                let text = local_store_warning(label.as_deref(), operation, &message);
+                                self.send(RenderMsg::Notice(text)).await?;
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 _ = frame.tick(), if dirty => {

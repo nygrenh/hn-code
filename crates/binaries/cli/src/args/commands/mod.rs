@@ -6,9 +6,14 @@
 use crate::prelude::*;
 
 use clap::{Args, Subcommand};
-use client_state::re_exports::{InviteId, ProfileId, ProjectId, SessionId};
+use client_state::re_exports::{ProfileId, ProjectId, SessionId};
 
 use super::{ModeArg, ReasoningArg};
+
+pub(crate) use pairing::{
+    DeviceArg, DevicesCommand, DevicesRename, InvitesCommand, InvitesCreate, InvitesRevoke,
+    MastersAdd, MastersCommand, MastersRm, MastersSet, Switch,
+};
 
 pub(crate) use history::{
     BranchCommand, BranchList, BranchSwitch, EditResendArgs, OverrideArgs, PolicyCommand,
@@ -20,6 +25,7 @@ pub(crate) use queue::{
 pub(crate) use work::{ApplyArgs, ApprovalsArgs, ApproveArgs, CommitArgs, DenyArgs, ExecArgs};
 
 mod history;
+mod pairing;
 mod queue;
 mod work;
 
@@ -28,6 +34,12 @@ pub(crate) enum Command {
     /// Registered masters.
     #[command(subcommand)]
     Masters(MastersCommand),
+    /// Devices paired with a master.
+    #[command(subcommand)]
+    Devices(DevicesCommand),
+    /// Invites of a master, for pairing another device.
+    #[command(subcommand)]
+    Invites(InvitesCommand),
     /// Sessions of a master.
     #[command(subcommand)]
     Sessions(SessionsCommand),
@@ -80,6 +92,8 @@ impl Command {
     pub(crate) const fn mutates(&self) -> bool {
         match self {
             Self::Masters(_) | Self::Follow(_) | Self::Approvals(_) => false,
+            Self::Devices(command) => !matches!(command, DevicesCommand::Ls),
+            Self::Invites(command) => !matches!(command, InvitesCommand::Ls),
             Self::Sessions(command) => !matches!(
                 command,
                 SessionsCommand::Ls(_) | SessionsCommand::Show(_) | SessionsCommand::Search(_)
@@ -102,42 +116,6 @@ impl Command {
             | Self::Title(_) => true,
         }
     }
-}
-
-#[derive(Debug, Subcommand)]
-pub(crate) enum MastersCommand {
-    /// Pair with a master. Reads the invite URI, or with `--master-key` the
-    /// pairing code, from stdin without echo.
-    Add(MastersAdd),
-    /// List registered masters.
-    Ls,
-    /// Forget a master: its registry entry and this device's key for it.
-    Rm(MastersRm),
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct MastersRm {
-    /// The master: a label or a prefix of its id.
-    pub(crate) master: String,
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct MastersAdd {
-    /// Local label for the master.
-    #[arg(long)]
-    pub(crate) label: Option<String>,
-    /// Name this device registers under.
-    #[arg(long, env = "TAU_DEVICE_NAME")]
-    pub(crate) device_name: Option<String>,
-    /// The master's static key (64 hex digits), instead of an invite URI.
-    #[arg(long, requires_all = ["endpoint", "invite_id"])]
-    pub(crate) master_key: Option<String>,
-    /// Endpoint of the master; repeat for several.
-    #[arg(long, requires = "master_key")]
-    pub(crate) endpoint: Vec<String>,
-    /// The invite id.
-    #[arg(long, requires = "master_key")]
-    pub(crate) invite_id: Option<InviteId>,
 }
 
 #[derive(Debug, Subcommand)]

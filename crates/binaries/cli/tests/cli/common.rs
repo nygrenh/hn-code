@@ -137,12 +137,17 @@ impl Env {
 
     /// Pairs with `fake` through `masters add`, the invite on stdin.
     pub(crate) async fn pair(&self, fake: &FakeMaster) -> Run {
-        let run = self
-            .run(
-                &["--json", "masters", "add"],
-                &format!("{}\n", fake.invite_uri()),
-            )
-            .await;
+        self.pair_with(fake, &["--json", "masters", "add"]).await
+    }
+
+    /// Pairs with `fake` under the local `label`.
+    pub(crate) async fn pair_as(&self, fake: &FakeMaster, label: &str) -> Run {
+        self.pair_with(fake, &["--json", "masters", "add", "--label", label])
+            .await
+    }
+
+    async fn pair_with(&self, fake: &FakeMaster, args: &[&str]) -> Run {
+        let run = self.run(args, &format!("{}\n", fake.invite_uri())).await;
         assert_eq!(run.code, 0, "{run:?}");
         run
     }

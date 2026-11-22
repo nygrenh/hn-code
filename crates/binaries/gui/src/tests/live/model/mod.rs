@@ -1,4 +1,5 @@
-//! Merging masters' snapshots, phase names and the shared registry file.
+//! Merging masters' snapshots, labels, phase names and the cached marker.
+#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use std::collections::HashMap;
@@ -6,14 +7,14 @@ use std::sync::Arc;
 
 use client_state::re_exports::{MasterId, SessionId, Timestamp};
 use client_state::view::{
-    AttentionView, ConnectionView, MasterPhase, Q, SessionListView, SessionRow,
+    AttentionView, ConnectionView, MasterPhase, Q, SessionListView, SessionRow, ViewSource,
 };
 
-use crate::live::registry::FileRegistry;
 use crate::model::{MasterPart, Model, phase_text};
 
 fn part(master: u8, label: &str, rows: Vec<SessionRow>) -> MasterPart {
     MasterPart {
+        label: None,
         connection: ConnectionView {
             master: MasterId::from_bytes([master; 32]),
             label: label.into(),
@@ -26,6 +27,7 @@ fn part(master: u8, label: &str, rows: Vec<SessionRow>) -> MasterPart {
             projects: vec![],
             sessions: rows,
             loaded: true,
+            source: ViewSource::Master,
         }),
         attention: Arc::new(AttentionView::default()),
     }
@@ -96,31 +98,44 @@ fn phases_have_short_names() {
 }
 
 #[test]
-fn registry_reads_the_cli_format() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("masters.json");
-    let key = "ab".repeat(32);
-    let document = format!(
-        r#"{{"format":"tau-cli-registry-1","masters":[{{"key":"{key}","label":"desk","endpoints":["ws://127.0.0.1:7700"],"auto_connect":true}}]}}"#
-    );
-    std::fs::write(&path, document).unwrap();
-    let entries = FileRegistry::new(path).entries().unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].label(), "desk");
-    assert!(entries[0].auto_connect());
+fn registry_labels_win_over_connection_labels_and_master_names() {
+    let mut desk = part(1, "connection label", vec![]);
+    desk.label = Some(String::from("desk"));
+    let mut unnamed = part(2, "", vec![]);
+    unnamed.label = Some(String::new());
+    let model = Model::merge(vec![desk, unnamed], |_| None);
+    let labels: Vec<_> = model.masters.iter().map(|m| m.label.as_str()).collect();
+    assert_eq!(labels, vec!["desk", "host-2"]);
 }
 
 #[test]
-fn registry_missing_file_is_empty_and_corrupt_file_is_a_local_store_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("masters.json");
-    assert!(
-        FileRegistry::new(path.clone())
-            .entries()
-            .unwrap()
-            .is_empty()
+fn an_offline_master_with_cached_rows_says_so_until_it_is_ready() {
+    let mut offline = part(1, "desk", vec![]);
+    offline.connection.phase = MasterPhase::Disconnected;
+    offline.list = Arc::new(SessionListView {
+        loaded: true,
+        source: ViewSource::Cache,
+        ..SessionListView::default()
+    });
+    let mut catching_up = offline.clone();
+    catching_up.connection.master = MasterId::from_bytes([2; 32]);
+    catching_up.connection.label = String::from("lab");
+    catching_up.connection.phase = MasterPhase::Ready;
+    let model = Model::merge(vec![offline, catching_up, part(3, "live", vec![])], |_| {
+        None
+    });
+    let status: Vec<_> = model
+        .masters
+        .iter()
+        .map(|m| (m.label.as_str(), m.cached, m.status()))
+        .collect();
+    assert_eq!(
+        status,
+        vec![
+            ("desk", true, "offline · cached"),
+            ("lab", true, "connected"),
+            ("live", false, "connected"),
+        ]
     );
-    std::fs::write(&path, r#"{"format":"tau-cli-registry-0","masters":[]}"#).unwrap();
-    let error = FileRegistry::new(path).entries().unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::LocalStore);
+    assert!(model.list.loaded, "cached rows count as loaded");
 }

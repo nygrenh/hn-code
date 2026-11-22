@@ -10,7 +10,7 @@ use client_state::view::{
 use serde_json::json;
 
 use super::{connect, unexpected};
-use crate::args::{ProfilesAdd, ProjectsAdd, ProjectsLs, SessionsLs, SessionsNew};
+use crate::args::{ProfilesAdd, ProjectsAdd, ProjectsLs, SessionsNew};
 use crate::client::{Client, blocking};
 use crate::config::Settings;
 use crate::output;
@@ -38,39 +38,6 @@ pub(crate) async fn ask(
     let reply = client.request(intent(master)).await;
     client.shutdown().await;
     reply
-}
-
-/// # Errors
-///
-/// Connection and request failures; see [`Client::request`].
-pub(crate) async fn list_sessions(
-    settings: &Settings,
-    wanted: Option<&str>,
-    args: SessionsLs,
-    json: bool,
-) -> Result<Exit, Error> {
-    let reply = ask(settings, wanted, |master| {
-        Intent::Read(ReadRequest::ListSessions {
-            master,
-            project: args.project,
-            include_archived: archived(args.archived),
-            after: None,
-            limit: args.limit,
-        })
-    })
-    .await?;
-    let IntentReply::Sessions { rows, next } = reply else {
-        return Err(unexpected());
-    };
-    if json {
-        let sessions: Vec<_> = rows.iter().map(output::session).collect();
-        output::json_line(&json!({ "sessions": sessions, "more": next.is_some() }))?;
-    } else {
-        for row in &rows {
-            output::line(&output::session_text(row))?;
-        }
-    }
-    Ok(Exit::Success)
 }
 
 /// # Errors

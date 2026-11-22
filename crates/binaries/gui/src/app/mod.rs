@@ -273,7 +273,7 @@ impl App {
 ///
 /// Loads UI state from the client config directory first (lenient: problems become a notice).
 /// Without `--demo` the client runtime starts in the background over the same
-/// directory's master registry and key store; a failure is shown, not fatal.
+/// directory's `client.db` and key store; a failure is shown, not fatal.
 ///
 /// # Errors
 /// [`ErrorKind::Window`] when the executor, window or graphics context cannot be created;

@@ -1,19 +1,21 @@
-//! `tau masters add|ls|rm`.
+//! `tau masters add|ls|set|rm`.
 use crate::prelude::*;
 
-use client_runtime::re_exports::MasterId;
-use client_runtime::{ClientHandle, MasterEntry, RuntimeEvent};
+use client_runtime::re_exports::view::{Intent, IntentReply, Mutation};
+use client_runtime::re_exports::{MasterId, RegistryRecord};
+use client_runtime::{ClientHandle, RuntimeEvent};
 use client_state::view::{ClientEvent, DeviceView};
 use observe_base::tracing::debug;
 use serde_json::json;
 
-use crate::args::{MastersAdd, MastersRm};
+use super::unexpected;
+use crate::args::{MastersAdd, MastersRm, MastersSet, Switch};
 use crate::client::{Client, blocking, select};
 use crate::config::{Settings, default_device_name};
 use crate::invite::InviteInput;
 use crate::output;
-use crate::registry::FileRegistry;
 use crate::secret::read_secret;
+use crate::store::Store;
 
 /// Pairs with the master an invite names; the invite is read from stdin.
 ///
@@ -26,22 +28,25 @@ pub(crate) async fn add(settings: &Settings, args: MastersAdd, json: bool) -> Re
     let input = read_invite(&args).await?;
     let device_name = args.device_name.clone().unwrap_or_else(default_device_name);
     let invite = input.into_invite(args.label.clone(), device_name);
-    let entry = MasterEntry::new(
-        invite.master_key,
-        invite.label.clone(),
-        invite.endpoints.clone(),
-    );
+    let label = invite.label.clone();
     let mut client = Client::start(settings).await?;
     let result = pair(&mut client, invite).await;
+    let record = result.as_ref().ok().and_then(|(master, _)| {
+        client
+            .handle()
+            .snapshot()
+            .master(*master)
+            .and_then(|view| view.record().cloned())
+    });
     client.shutdown().await;
-    let device = result?;
+    let (_, device) = result?;
     if json {
         output::json_line(&json!({
-            "master": output::master(&entry),
+            "master": record.as_ref().map(output::master),
             "device": { "id": device.id.to_string(), "name": device.name },
         }))?;
     } else {
-        output::line(&format!("paired with {} as {}", entry.label(), device.name))?;
+        output::line(&format!("paired with {label} as {}", device.name))?;
     }
     Ok(Exit::Success)
 }
@@ -59,7 +64,10 @@ async fn read_invite(args: &MastersAdd) -> Result<InviteInput, Error> {
     }
 }
 
-async fn pair(client: &mut Client, invite: client_runtime::Invite) -> Result<DeviceView, Error> {
+async fn pair(
+    client: &mut Client,
+    invite: client_runtime::Invite,
+) -> Result<(MasterId, DeviceView), Error> {
     debug!(?invite, "pairing");
     let handle: ClientHandle = client.handle().clone();
     let master = handle.add_master(invite).await.map_err(|error| {
@@ -72,12 +80,12 @@ async fn pair(client: &mut Client, invite: client_runtime::Invite) -> Result<Dev
     let deadline = client.deadline();
     let mut device = None;
     loop {
-        let event = tokio::time::timeout_at(deadline, client.events().next())
+        let event = tokio::time::timeout_at(deadline, client.next_event())
             .await
             .map_err(|_elapsed| cli_err!(Unreachable, "pairing did not finish in time"))?
             .ok_or_else(|| cli_err!(Runtime, "the client runtime stopped"))?;
         if let Some(done) = pairing_step(master, event, &mut device)? {
-            return Ok(done);
+            return Ok((master, done));
         }
     }
 }
@@ -124,7 +132,7 @@ fn pairing_step(
             ));
         }
         RuntimeEvent::LocalStoreFailed {
-            master: failed,
+            master: Some(failed),
             message,
             ..
         } if failed == master => {
@@ -144,64 +152,126 @@ fn pairing_step(
     Ok(None)
 }
 
+/// Reads the registry without starting the runtime.
+async fn registry(settings: &Settings) -> Result<Vec<RegistryRecord>, Error> {
+    let settings = settings.clone();
+    blocking(move || {
+        let store = Store::open(&settings)?;
+        let records = store.masters();
+        store.close();
+        records
+    })
+    .await
+}
+
 /// Lists the registry without connecting.
 ///
 /// # Errors
 ///
-/// [`ErrorKind::LocalStore`] when the registry cannot be read.
+/// [`ErrorKind::LocalStore`] when `client.db` cannot be opened or read.
 pub(crate) async fn list(settings: &Settings, json: bool) -> Result<Exit, Error> {
-    let registry = FileRegistry::new(settings.registry_path());
-    let entries = blocking(move || registry.entries()).await?;
+    let records = registry(settings).await?;
     if json {
-        let masters: Vec<_> = entries.iter().map(output::master).collect();
+        let masters: Vec<_> = records.iter().map(output::master).collect();
         output::json_line(&json!({ "masters": masters }))?;
     } else {
-        for entry in &entries {
-            output::line(&output::master_text(entry))?;
+        for record in &records {
+            output::line(&output::master_text(record))?;
         }
     }
     Ok(Exit::Success)
 }
 
-/// Forgets a master: disconnects it and removes its registry entry and this
-/// device's key for it. The master itself is not told; it keeps the device
-/// until revoked there.
+/// Changes a master's local settings without connecting.
+///
+/// # Errors
+///
+/// [`ErrorKind::Usage`] when no or several masters match,
+/// [`ErrorKind::LocalStore`] when `client.db` cannot be used.
+pub(crate) async fn set(settings: &Settings, args: MastersSet, json: bool) -> Result<Exit, Error> {
+    let settings = settings.clone();
+    let record = blocking(move || {
+        let store = Store::open(&settings)?;
+        let changed = store.masters().and_then(|records| {
+            let master = select(&records, Some(&args.master))?;
+            store.set_auto_connect(master, args.auto_connect == Switch::On)
+        });
+        store.close();
+        changed
+    })
+    .await?;
+    if json {
+        output::json_line(&json!({ "master": output::master(&record) }))?;
+    } else {
+        output::line(&output::master_text(&record))?;
+    }
+    Ok(Exit::Success)
+}
+
+/// Forgets a master: disconnects it and removes its registry entry, cached
+/// data, stored outbox and this device's key for it. With `--revoke` this
+/// device is revoked on the master first.
 ///
 /// # Errors
 ///
 /// [`ErrorKind::Usage`] when no or several masters match, before starting the
-/// runtime; [`ErrorKind::LocalStore`] when the entry is still registered after
-/// the runtime stopped.
+/// runtime; with `--revoke`, the revocation's failure (nothing is forgotten
+/// then, and the master's last active device exits with
+/// [`ErrorKind::Conflict`]); [`ErrorKind::LocalStore`] when the entry is still
+/// registered after the runtime stopped.
 pub(crate) async fn remove(
     settings: &Settings,
     args: MastersRm,
     json: bool,
 ) -> Result<Exit, Error> {
-    let registry = FileRegistry::new(settings.registry_path());
-    let entries = blocking(move || registry.entries()).await?;
-    let master = select(&entries, Some(&args.master))?;
-    let label = entries
+    let records = registry(settings).await?;
+    let master = select(&records, Some(&args.master))?;
+    let label = records
         .iter()
-        .find(|entry| entry.id() == master)
-        .map(|entry| entry.label().to_owned())
+        .find(|record| record.master_id() == master)
+        .map(|record| record.label.clone())
         .unwrap_or_default();
-    let client = Client::start(settings).await?;
+    let mut client = Client::start(settings).await?;
+    if args.revoke
+        && let Err(error) = revoke_self(&mut client, master).await
+    {
+        client.shutdown().await;
+        return Err(error);
+    }
     let removed = client.handle().remove_master(master).await;
     // Shutdown joins the store task that deletes the entry and key.
     client.shutdown().await;
     removed.map_err(Error::runtime)?;
-    let registry = FileRegistry::new(settings.registry_path());
-    let left = blocking(move || registry.entries()).await?;
-    if left.iter().any(|entry| entry.id() == master) {
+    let left = registry(settings).await?;
+    if left.iter().any(|record| record.master_id() == master) {
         return Err(cli_err!(
             LocalStore,
             "the master is still registered; the registry could not be updated"
         ));
     }
     if json {
-        output::json_line(&json!({ "removed": master.to_string(), "label": label }))?;
+        output::json_line(&json!({
+            "removed": master.to_string(),
+            "label": label,
+            "revoked": args.revoke,
+        }))?;
     } else {
         output::line(&format!("removed {label} ({master})"))?;
     }
     Ok(Exit::Success)
+}
+
+/// Revokes this device on `master`.
+async fn revoke_self(client: &mut Client, master: MasterId) -> Result<(), Error> {
+    client.ready(master).await?;
+    let device = client
+        .own_device(master)
+        .ok_or_else(|| cli_err!(Runtime, "this device's id on the master is unknown"))?;
+    match client
+        .request(Intent::Mutate(Mutation::RevokeDevice { master, device }))
+        .await?
+    {
+        IntentReply::Device(..) => Ok(()),
+        _ => Err(unexpected()),
+    }
 }

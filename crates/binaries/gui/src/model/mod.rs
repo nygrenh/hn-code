@@ -8,7 +8,7 @@ use std::sync::Arc;
 use client_state::re_exports::{MasterId, ProjectId, SessionId};
 use client_state::view::{
     AttentionEntry, AttentionView, ConnectionView, MasterPhase, ProjectView, Q, SessionListView,
-    SessionRow, SessionView,
+    SessionRow, SessionView, ViewSource,
 };
 
 /// One master's connection, for the per-master indicator.
@@ -20,11 +20,26 @@ pub(crate) struct MasterRow {
     pub(crate) label: String,
     /// Connection phase.
     pub(crate) phase: MasterPhase,
+    /// Whether its session list is the offline cache's, not the master's feed.
+    pub(crate) cached: bool,
+}
+
+impl MasterRow {
+    /// What the indicator says: the phase, or that cached rows are shown.
+    pub(crate) const fn status(&self) -> &'static str {
+        if self.cached && !matches!(self.phase, MasterPhase::Ready) {
+            "offline · cached"
+        } else {
+            phase_text(self.phase)
+        }
+    }
 }
 
 /// One master's part of a snapshot.
 #[derive(Clone, Debug)]
 pub(crate) struct MasterPart {
+    /// The registry label, when the master is in the registry.
+    pub(crate) label: Option<String>,
     /// Connection state.
     pub(crate) connection: ConnectionView,
     /// Projects and sessions.
@@ -61,15 +76,17 @@ impl Model {
         };
         for part in parts {
             let connection = part.connection;
-            let label = if connection.label.is_empty() {
-                connection.master_name.clone().unwrap_or_default()
-            } else {
-                connection.label.clone()
-            };
+            let label = [part.label, Some(connection.label.clone())]
+                .into_iter()
+                .flatten()
+                .find(|label| !label.is_empty())
+                .or_else(|| connection.master_name.clone())
+                .unwrap_or_default();
             model.masters.push(MasterRow {
                 id: connection.master,
                 label,
                 phase: connection.phase,
+                cached: part.list.source == ViewSource::Cache,
             });
             model.list.loaded &= part.list.loaded;
             model

@@ -9,8 +9,8 @@ use client_runtime::re_exports::view::ConflictPolicy;
 use client_runtime::{AttentionFeed, RuntimeConfig};
 use client_state::re_exports::IdempotencyKey;
 
-/// Name of the registry file inside the config directory.
-const REGISTRY_FILE: &str = "masters.json";
+/// The client database inside the config directory, shared with the GUI.
+const CLIENT_DB: &str = "client.db";
 /// Key-store directory inside the config directory.
 const KEYS_DIR: &str = "keys";
 
@@ -22,6 +22,7 @@ pub(crate) struct Settings {
     attention: AttentionFeed,
     conflict: ConflictPolicy,
     idempotency_key: Option<IdempotencyKey>,
+    json: bool,
 }
 
 impl Settings {
@@ -47,6 +48,7 @@ impl Settings {
             attention: AttentionFeed::Off,
             conflict: ConflictPolicy::Discard,
             idempotency_key: None,
+            json: false,
         })
     }
 
@@ -73,6 +75,18 @@ impl Settings {
         self
     }
 
+    /// Prints warnings as JSON on stderr, as `--json` asks.
+    #[must_use]
+    pub(crate) const fn with_json(mut self, json: bool) -> Self {
+        self.json = json;
+        self
+    }
+
+    /// Whether `--json` was given.
+    pub(crate) const fn json(&self) -> bool {
+        self.json
+    }
+
     /// The caller's idempotency key, if any.
     pub(crate) const fn idempotency_key(&self) -> Option<IdempotencyKey> {
         self.idempotency_key
@@ -83,9 +97,9 @@ impl Settings {
         &self.dir
     }
 
-    /// The master registry file.
-    pub(crate) fn registry_path(&self) -> PathBuf {
-        self.dir.join(REGISTRY_FILE)
+    /// `client.db`: master registry, durable outbox and offline cache.
+    pub(crate) fn client_db_path(&self) -> PathBuf {
+        self.dir.join(CLIENT_DB)
     }
 
     /// The device key store.

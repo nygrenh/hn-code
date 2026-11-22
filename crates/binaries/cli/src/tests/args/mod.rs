@@ -6,8 +6,9 @@ use std::time::Duration;
 use clap::error::ErrorKind as ClapKind;
 
 use crate::args::{
-    BranchCommand, Cli, Command, MastersCommand, ModeArg, PolicyCommand, ProfilesCommand,
-    ProjectsCommand, QueueCommand, SessionsCommand, TitleCommand, parse,
+    BranchCommand, Cli, Command, DevicesCommand, InvitesCommand, MastersCommand, ModeArg,
+    PolicyCommand, ProfilesCommand, ProjectsCommand, QueueCommand, SessionsCommand, Switch,
+    TitleCommand, parse,
 };
 
 const UUID: &str = "00000000-0000-4000-8000-000000000001";
@@ -409,6 +410,92 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
         (
             vec!["masters", "rm"],
             Fails(ClapKind::MissingRequiredArgument),
+        ),
+        // P6: masters set, rm --revoke, devices, invites.
+        (
+            vec!["masters", "rm", "lab", "--revoke"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Masters(MastersCommand::Rm(rm))) if rm.revoke),
+            ),
+        ),
+        (
+            vec!["masters", "set", "lab", "--auto-connect", "off"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Masters(MastersCommand::Set(set))) if set.auto_connect == Switch::Off && set.master == "lab"),
+            ),
+        ),
+        (
+            vec!["masters", "set", "lab", "--auto-connect", "maybe"],
+            Fails(ClapKind::InvalidValue),
+        ),
+        (
+            vec!["masters", "set", "lab"],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec!["devices", "ls"],
+            Parses(|cli| {
+                matches!(cli.command, Some(Command::Devices(DevicesCommand::Ls)))
+                    && !cli.command.as_ref().is_some_and(Command::mutates)
+            }),
+        ),
+        (
+            vec!["devices", "rename", "laptop", "work laptop"],
+            Parses(|cli| {
+                matches!(&cli.command, Some(Command::Devices(DevicesCommand::Rename(rename))) if rename.name == "work laptop")
+                    && cli.command.as_ref().is_some_and(Command::mutates)
+            }),
+        ),
+        (
+            vec!["--master", "lab", "devices", "revoke", "laptop"],
+            Parses(|cli| {
+                cli.master.as_deref() == Some("lab")
+                    && matches!(&cli.command, Some(Command::Devices(DevicesCommand::Revoke(device))) if device.device == "laptop")
+            }),
+        ),
+        (
+            vec!["invites", "create"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Invites(InvitesCommand::Create(create))) if create.ttl == 600 && create.label.is_empty()),
+            ),
+        ),
+        (
+            vec![
+                "--idempotency-key",
+                UUID,
+                "invites",
+                "create",
+                "--label",
+                "phone",
+                "--ttl",
+                "900",
+            ],
+            Parses(|cli| {
+                matches!(&cli.command, Some(Command::Invites(InvitesCommand::Create(create))) if create.ttl == 900 && create.label == "phone")
+                    && cli.command.as_ref().is_some_and(Command::mutates)
+            }),
+        ),
+        (
+            vec!["invites", "create", "--ttl", "59"],
+            Fails(ClapKind::ValueValidation),
+        ),
+        (
+            vec!["invites", "create", "--ttl", "901"],
+            Fails(ClapKind::ValueValidation),
+        ),
+        (
+            vec!["invites", "ls"],
+            Parses(|cli| !cli.command.as_ref().is_some_and(Command::mutates)),
+        ),
+        (
+            vec!["invites", "revoke", UUID],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Invites(InvitesCommand::Revoke(revoke))) if revoke.invite.to_string() == UUID),
+            ),
+        ),
+        (
+            vec!["invites", "revoke", "not-an-id"],
+            Fails(ClapKind::ValueValidation),
         ),
         (
             vec!["sessions", "rename", UUID, "new title"],

@@ -131,27 +131,29 @@ pub(crate) fn subscribe(
     sub: SubId,
     subscribe: &SubscribeSession,
 ) -> Vec<Reply> {
-    let events = link_chain(bodies(master));
+    let mut events = link_chain(bodies(master));
     let head = events.last().map_or(0, |event| event.seq);
-    let mut replies = vec![
-        (
-            corr,
-            SubId(0),
-            ServerBody::Subscribed(Subscribed {
-                head: SubHead::Session {
-                    head_seq: head,
-                    head_hash: None,
-                    status: SessionStatus::RUNNING,
-                },
-            }),
-        ),
-        (
+    // A client warm-started from its cache resumes after its last event.
+    events.retain(|event| event.seq > subscribe.from.after_seq);
+    let mut replies = vec![(
+        corr,
+        SubId(0),
+        ServerBody::Subscribed(Subscribed {
+            head: SubHead::Session {
+                head_seq: head,
+                head_hash: None,
+                status: SessionStatus::RUNNING,
+            },
+        }),
+    )];
+    if !events.is_empty() {
+        replies.push((
             Corr(0),
             sub,
             ServerBody::SessionEvents(SessionEvents { events }),
-        ),
-        (Corr(0), sub, ServerBody::Live(Live { next: head + 1 })),
-    ];
+        ));
+    }
+    replies.push((Corr(0), sub, ServerBody::Live(Live { next: head + 1 })));
     if subscribe.deltas == DeltaMode::OnWithToolArgs {
         replies.extend(pushes().into_iter().map(|body| (Corr(0), sub, body)));
     }

@@ -12,7 +12,7 @@ use client_state::view::{
     OpenBlock, PolicyDecision, ProjectView, ProjectionState, Q, SessionListView, SessionRow,
     SessionStatus, SessionView, StreamState, SyncState, TitleSource, ToolCallState, ToolCallView,
     ToolEffect, ToolResultView, ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome,
-    TurnState, TurnView, UsageView, UserMessageView, WorkspaceView,
+    TurnState, TurnView, UsageView, UserMessageView, ViewSource, WorkspaceView,
 };
 
 use crate::model::{MasterRow, Model};
@@ -94,12 +94,14 @@ pub(crate) fn model() -> Result<Model, Error> {
             projects,
             sessions,
             loaded: true,
+            source: ViewSource::Master,
         },
         transcripts,
         masters: vec![MasterRow {
             id: master,
             label: "demo".into(),
             phase: MasterPhase::Ready,
+            cached: false,
         }],
         awaiting: Vec::new(),
     })

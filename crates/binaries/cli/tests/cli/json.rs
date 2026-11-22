@@ -27,9 +27,36 @@ async fn masters_add_and_ls_print_the_paired_master() {
     assert_eq!(added["master"]["auto_connect"], true);
     assert_eq!(added["master"]["endpoints"].as_array().unwrap().len(), 1);
     assert_eq!(added["device"]["id"].as_str().unwrap().len(), 64);
+    assert_eq!(added["master"]["state"], "active");
     let listed = env.run(&["--json", "masters", "ls"], "").await.json();
     assert_eq!(listed["masters"].as_array().unwrap().len(), 1);
-    assert_eq!(listed["masters"][0], added["master"]);
+    let master = &listed["masters"][0];
+    for field in [
+        "id",
+        "label",
+        "endpoints",
+        "auto_connect",
+        "state",
+        "added_at",
+    ] {
+        assert_eq!(master[field], added["master"][field], "{field}");
+    }
+    assert!(
+        master["last_ready_at"].is_string(),
+        "pairing reached Ready: {master}"
+    );
+    let text = env.run(&["masters", "ls"], "").await;
+    assert_eq!(text.code, 0, "{text:?}");
+    let line = text.stdout.trim();
+    assert!(line.starts_with("fake  "), "{line}");
+    for part in [
+        fake.id().to_string().as_str(),
+        "active",
+        "ready ",
+        "auto-connect on",
+    ] {
+        assert!(line.contains(part), "{part} in {line}");
+    }
     // A second pairing with the same master is a usage error.
     let again = env
         .run(
@@ -262,10 +289,14 @@ async fn local_failures_have_distinct_exit_codes() {
     let none = env.run(&["--json", "sessions", "ls"], "").await;
     assert_eq!(none.code, 2, "no master registered: {none:?}");
     std::fs::create_dir_all(env.config_dir()).unwrap();
-    std::fs::write(env.config_dir().join("masters.json"), "{ broken").unwrap();
+    std::fs::write(
+        env.config_dir().join("client.db"),
+        "this is not a client database",
+    )
+    .unwrap();
     let corrupt = env.run(&["sessions", "ls"], "").await;
     assert_eq!(corrupt.code, 3, "{corrupt:?}");
-    assert!(corrupt.stderr.contains("corrupt"), "{corrupt:?}");
+    assert!(corrupt.stderr.contains("client.db"), "{corrupt:?}");
     let listed = env.run(&["masters", "ls"], "").await;
     assert_eq!(listed.code, 3, "{listed:?}");
 }

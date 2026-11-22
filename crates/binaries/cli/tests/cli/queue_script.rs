@@ -24,7 +24,7 @@ pub(crate) const RULE: RuleId = RuleId::from_bytes([50; 16]);
 /// The item a successful retry creates.
 pub(crate) const RETRIED: ItemId = ItemId::from_bytes([24; 16]);
 
-fn precondition(current: &PreconditionCurrent, message: &str) -> ServerBody {
+pub(crate) fn precondition(current: &PreconditionCurrent, message: &str) -> ServerBody {
     let detail = ErrorDetail::PreconditionFailed {
         current: current.to_open().unwrap(),
     };
