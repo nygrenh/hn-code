@@ -55,6 +55,7 @@ pub(crate) fn paired_capabilities() -> Vec<Capability> {
         Capability::WORK,
         Capability::BLOBS,
         Capability::DELTAS,
+        Capability::TOOL_ARGS_DELTAS,
     ]
     .into_iter()
     .map(Capability::new)

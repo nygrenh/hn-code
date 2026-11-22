@@ -17,6 +17,36 @@ use crate::{
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paired_device_is_granted_block_and_tool_argument_deltas() {
+    bounded(async {
+        let master = Master::start().await;
+        let key = device_key();
+        drop(Client::paired_with_key(&master, WireCodec::Postcard, key.clone()).await);
+        let client = Client::boot(
+            &master,
+            key,
+            hello(master.runtime.master_id(), WireCodec::Postcard),
+        )
+        .await
+        .welcome();
+        let welcome = client.welcome.clone().unwrap();
+        for wanted in [
+            protocol::Capability::DELTAS,
+            protocol::Capability::TOOL_ARGS_DELTAS,
+        ] {
+            assert!(
+                welcome.capabilities.iter().any(|cap| cap.is(wanted)),
+                "{wanted} is granted: {:?}",
+                welcome.capabilities
+            );
+        }
+        drop(client);
+        master.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wrong_prologue_master_fails_the_handshake_without_an_app_frame() {
     bounded(async {
         let master = Master::start().await;
