@@ -123,7 +123,7 @@ fn swatch<'a>(l: Look, a: Accent, on: bool) -> Element<'a, Message> {
     l.tip(b, a.name(), None, iced::widget::tooltip::Position::Bottom)
 }
 
-fn switch<'a>(l: Look, on: bool) -> Element<'a, Message> {
+fn switch<'a>(l: Look, on: bool, to: fn(bool) -> SettingsMsg) -> Element<'a, Message> {
     let p = l.pal;
     let knob = container(Space::new())
         .width(14)
@@ -143,7 +143,7 @@ fn switch<'a>(l: Look, on: bool) -> Element<'a, Message> {
     button(track)
         .padding(0)
         .style(theme::ghost(p, false, 100.0))
-        .on_press(msg(SettingsMsg::Reduce(!on)))
+        .on_press(msg(to(!on)))
         .into()
 }
 
@@ -208,7 +208,21 @@ fn body<'a>(l: Look, s: Settings) -> Element<'a, Message> {
             l,
             "Reduce motion",
             "Make animations instant",
-            switch(l, s.reduce_motion)
+            switch(l, s.reduce_motion, SettingsMsg::Reduce)
+        ),
+        line(),
+        section("NOTIFICATIONS"),
+        field(
+            l,
+            "Toasts",
+            "Approvals, finished and failed turns",
+            switch(l, s.toasts, SettingsMsg::Toasts)
+        ),
+        field(
+            l,
+            "Desktop notifications",
+            "While the window is in the background",
+            switch(l, s.desktop_notify, SettingsMsg::DesktopNotify)
         ),
     ]
     .spacing(14)

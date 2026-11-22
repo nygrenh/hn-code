@@ -22,6 +22,7 @@ error_base::define_error!(
 
 mod anim;
 mod app;
+mod approvals;
 mod args;
 mod config;
 mod conversation;

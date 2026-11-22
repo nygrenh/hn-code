@@ -50,7 +50,7 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
         look: l,
         session: view.session,
         toggled: &app.toggled,
-        responding: &app.responding,
+        approvals: &app.approvals,
         connected: app.sink.is_some(),
     };
     let turns = keyed_column(view.active_turns().map(|t| {
