@@ -21,9 +21,11 @@ use time_base::Timestamp;
 use work_queue::{Delivery, ItemPayload, Lane, MessageContent, StateKind, TurnPayload, WorkItem};
 
 pub(crate) use detail::{approval_summary, attention_entry, session_detail, tool_effect};
+pub(crate) use pairing::{device_info, invite_info};
 pub(crate) use payload::work_item_payload;
 
 mod detail;
+mod pairing;
 mod payload;
 
 /// Longest `WorkItemSummary.preview`.
@@ -400,31 +402,6 @@ pub(crate) fn profile_info(profile: &ModelProfile, used_by_sessions: u32) -> Pro
         revision: u32::try_from(parts.revision.get()).unwrap_or(u32::MAX),
         updated_by: actor(parts.updated_by),
         updated_at_ms: millis(parts.updated_at),
-        ext: Vec::new(),
-    }
-}
-
-pub(crate) fn device_info(device: &Device, this: Option<DeviceId>) -> DeviceInfo {
-    let parts = device.parts();
-    DeviceInfo {
-        device_id: parts.device_id,
-        name: parts.name.as_str().to_owned(),
-        kind: protocol::DeviceKind::new(match parts.kind {
-            catalog::DeviceKind::Cli => 1,
-            catalog::DeviceKind::Gui => 2,
-            catalog::DeviceKind::Mobile => 3,
-            catalog::DeviceKind::Other => 4,
-        }),
-        paired_at_ms: millis(parts.paired_at),
-        paired_via: parts.paired_via_invite,
-        last_seen_ms: millis(parts.last_seen_at.unwrap_or(parts.paired_at)),
-        revoked_at_ms: parts.revocation.map(|revocation| millis(revocation.at)),
-        revoked_by: parts.revocation.map(|revocation| actor(revocation.by)),
-        this_connection: if this == Some(parts.device_id) {
-            IsSelf::Yes
-        } else {
-            IsSelf::No
-        },
         ext: Vec::new(),
     }
 }

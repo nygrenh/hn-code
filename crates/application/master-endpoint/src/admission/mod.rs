@@ -1,5 +1,6 @@
 //! Unpaired admission and per-device caps (S3-2 §8.1-§8.2): a separate unpaired cap,
-//! token buckets per peer key and per source address, and live connections per device.
+//! token buckets per peer key and per source address, and the live connections of each
+//! device, which a revocation closes (S3-1 §7.4).
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -7,13 +8,14 @@
 use crate::prelude::*;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::IpAddr,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
 use id_base::DeviceId;
+use runtime_base::CancellationToken;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Buckets kept before full ones are pruned.
@@ -36,26 +38,56 @@ struct Bucket {
 pub(crate) struct Admission {
     unpaired: Arc<Semaphore>,
     buckets: Mutex<HashMap<BucketKey, Bucket>>,
-    devices: Arc<Mutex<HashMap<DeviceId, usize>>>,
+    live: Arc<Mutex<Live>>,
     attempts: u32,
     per_token: Duration,
     max_per_device: usize,
 }
 
+/// Live connections by device, each with the token that closes it on revocation.
+#[derive(Debug, Default)]
+struct Live {
+    next: u64,
+    devices: HashMap<DeviceId, Vec<(u64, CancellationToken)>>,
+    /// Devices revoked while this endpoint ran; their slots are refused from then on.
+    revoked: HashSet<DeviceId>,
+}
+
+fn live(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
+    live.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Why a device slot was refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SlotRefused {
+    /// The device holds its maximum of live connections.
+    Full,
+    /// The device was revoked.
+    Revoked,
+}
+
 /// Holds one of a device's connection slots until dropped.
 #[derive(Debug)]
 pub(crate) struct DeviceSlot {
-    devices: Arc<Mutex<HashMap<DeviceId, usize>>>,
+    live: Arc<Mutex<Live>>,
     device: DeviceId,
+    id: u64,
+}
+
+impl DeviceSlot {
+    /// The slot's id, to exempt its own connection from a revocation.
+    pub(crate) const fn id(&self) -> u64 {
+        self.id
+    }
 }
 
 impl Drop for DeviceSlot {
     fn drop(&mut self) {
-        let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(count) = devices.get_mut(&self.device) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                devices.remove(&self.device);
+        let mut live = live(&self.live);
+        if let Some(slots) = live.devices.get_mut(&self.device) {
+            slots.retain(|(id, _)| *id != self.id);
+            if slots.is_empty() {
+                live.devices.remove(&self.device);
             }
         }
     }
@@ -72,7 +104,7 @@ impl Admission {
         Self {
             unpaired: Arc::new(Semaphore::new(max_unpaired)),
             buckets: Mutex::new(HashMap::new()),
-            devices: Arc::new(Mutex::new(HashMap::new())),
+            live: Arc::new(Mutex::new(Live::default())),
             attempts,
             per_token: per_token.max(Duration::from_millis(1)),
             max_per_device,
@@ -84,18 +116,46 @@ impl Admission {
         Arc::clone(&self.unpaired).try_acquire_owned().ok()
     }
 
-    /// A connection slot of `device`, or `None` at its cap.
-    pub(crate) fn device(&self, device: DeviceId) -> Option<DeviceSlot> {
-        let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
-        let count = devices.entry(device).or_insert(0);
-        if *count >= self.max_per_device {
-            return None;
+    /// A connection slot of `device`; `revoke` is cancelled when the device is revoked.
+    pub(crate) fn device(
+        &self,
+        device: DeviceId,
+        revoke: CancellationToken,
+    ) -> Result<DeviceSlot, SlotRefused> {
+        let mut live = live(&self.live);
+        if live.revoked.contains(&device) {
+            return Err(SlotRefused::Revoked);
         }
-        *count = count.saturating_add(1);
-        Some(DeviceSlot {
-            devices: Arc::clone(&self.devices),
+        let id = live.next;
+        live.next = live.next.wrapping_add(1);
+        let slots = live.devices.entry(device).or_default();
+        if slots.len() >= self.max_per_device {
+            return Err(SlotRefused::Full);
+        }
+        slots.push((id, revoke));
+        Ok(DeviceSlot {
+            live: Arc::clone(&self.live),
             device,
+            id,
         })
+    }
+
+    /// Refuses `device` from now on and cancels its live connections except `keep`, the
+    /// caller's own, which closes after its reply. Returns how many were cancelled.
+    pub(crate) fn revoke(&self, device: DeviceId, keep: Option<u64>) -> usize {
+        let mut live = live(&self.live);
+        live.revoked.insert(device);
+        let Some(slots) = live.devices.get(&device) else {
+            return 0;
+        };
+        let mut cancelled = 0;
+        for (id, token) in slots {
+            if Some(*id) != keep {
+                token.cancel();
+                cancelled += 1;
+            }
+        }
+        cancelled
     }
 
     /// The wait before `address` may try again, if its bucket is empty. Takes nothing.

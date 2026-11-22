@@ -16,6 +16,7 @@ use crate::{
     feeds::Feeds,
     janitor,
     models::Resolver,
+    pairing::InviteCodes,
     resources::Resources,
     shared::Shared,
     startup,
@@ -27,6 +28,7 @@ pub use queue::SessionQueueFeed;
 
 mod api;
 mod approvals;
+mod devices;
 mod lifecycle;
 mod queue;
 mod sessions;
@@ -122,6 +124,7 @@ impl MasterRuntime {
             master_id: identity.master_id,
             epoch: identity.epoch,
             feeds: Feeds::new(),
+            invite_codes: InviteCodes::default(),
         });
         let resources = Arc::new(Resources::new(
             parts.max_executing_sessions,

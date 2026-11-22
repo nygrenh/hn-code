@@ -91,6 +91,9 @@ pub(crate) async fn run(
             () = token.cancelled() => {
                 break Exit::Goodbye(GoodbyeReason::SHUTDOWN, "master is shutting down", Some(1_000));
             }
+            () = conn.revoked.cancelled() => {
+                break Exit::Goodbye(GoodbyeReason::REVOKED, "device was revoked", None);
+            }
             () = closed.cancelled() => break Exit::Quiet,
             Some(_joined) = reader.workers.join_next(), if !reader.workers.is_empty() => {}
             received = transport.recv_until(deadline) => match received {

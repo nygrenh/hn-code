@@ -19,7 +19,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use transport_base::RawMessage;
 
 use crate::{
-    admission::DeviceSlot,
+    admission::{DeviceSlot, SlotRefused},
     conn::Shared,
     transport::{RawReader, RawWriter, RecvOutcome},
     wire::outbound::millis,
@@ -80,6 +80,7 @@ fn unpaired_limits(shared: &Shared, codec: WireCodec, idle_ms: u32) -> LimitsW {
 }
 
 /// Reads `Hello` and answers it. `None` means the connection was refused and closed.
+/// `revoke` closes the connection when its device is revoked later.
 #[expect(
     clippy::too_many_arguments,
     reason = "the halves of one connection and its identity"
@@ -93,6 +94,7 @@ pub(crate) async fn negotiate(
     peer_key: [u8; 32],
     peer_addr: Option<IpAddr>,
     token: &CancellationToken,
+    revoke: &CancellationToken,
 ) -> Option<Negotiated> {
     let deadline = Instant::now() + shared.config.parts().hello_deadline;
     let message = match reader.recv_until(deadline).await {
@@ -120,7 +122,7 @@ pub(crate) async fn negotiate(
             return None;
         }
     };
-    let negotiated = match admit(shared, &hello, peer_key, peer_addr, token).await {
+    let negotiated = match admit(shared, &hello, peer_key, peer_addr, token, revoke).await {
         Ok(negotiated) => negotiated,
         Err(refused) => {
             reject(writer, send, &refused).await;
@@ -156,6 +158,7 @@ async fn admit(
     peer_key: [u8; 32],
     peer_addr: Option<IpAddr>,
     token: &CancellationToken,
+    revoke: &CancellationToken,
 ) -> Result<Negotiated, Reject> {
     if hello.protocol.min > PROTOCOL_VERSION || hello.protocol.max < PROTOCOL_VERSION {
         let mut refused = refusal(
@@ -186,11 +189,19 @@ async fn admit(
         .await;
     let admitted = match authorized {
         Ok(device) => {
-            let Some(slot) = shared.admission.device(device.parts().device_id) else {
-                return Err(busy(
-                    RejectReason::Busy,
-                    "too many connections of this device",
-                ));
+            let slot = match shared
+                .admission
+                .device(device.parts().device_id, revoke.clone())
+            {
+                Ok(slot) => slot,
+                Err(SlotRefused::Full) => {
+                    return Err(busy(
+                        RejectReason::Busy,
+                        "too many connections of this device",
+                    ));
+                }
+                // Revoked after the device read: the same answer as a revoked record.
+                Err(SlotRefused::Revoked) => return Err(revoked()),
             };
             Admitted::Paired {
                 device: Box::new(device),
@@ -200,11 +211,7 @@ async fn admit(
         Err(error) => match error.kind() {
             master_runtime::ErrorKind::Catalog {
                 kind: catalog::ErrorKind::DeviceRevoked,
-            } => {
-                let mut refused = refusal(RejectReason::Unauthorized, "device is revoked");
-                refused.message = String::from("revoked");
-                return Err(refused);
-            }
+            } => return Err(revoked()),
             master_runtime::ErrorKind::Catalog {
                 kind: catalog::ErrorKind::NotFound { .. },
             } => {
@@ -274,6 +281,11 @@ fn refusal(reason: RejectReason, message: &str) -> Reject {
         codecs: None,
         master_id: None,
     }
+}
+
+/// `Reject{unauthorized}` for a revoked device key (S3-2 §2.4, `reason: revoked`).
+fn revoked() -> Reject {
+    refusal(RejectReason::Unauthorized, "revoked")
 }
 
 fn busy(reason: RejectReason, message: &str) -> Reject {

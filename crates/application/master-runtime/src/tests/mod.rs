@@ -9,6 +9,7 @@ use crate::prelude::*;
 mod attention;
 mod create;
 mod delete;
+mod devices;
 mod fixtures;
 mod lifecycle;
 mod pairing;

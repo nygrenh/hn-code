@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod blob;
+mod devices;
 mod lifecycle;
 mod queue;
 mod work;
@@ -35,8 +36,6 @@ const MAX_TOOL_DESCRIPTION: usize = 512;
 const MAX_PROJECTS: u16 = 256;
 /// Most profiles one `ProfileList` carries.
 const MAX_PROFILES: u16 = 128;
-/// Most devices one `DeviceList` carries.
-const MAX_DEVICES: u16 = 256;
 /// Bytes of a session page token: last activity (8) and session id (16).
 const PAGE_TOKEN_LEN: usize = 24;
 
@@ -54,6 +53,7 @@ pub(crate) async fn run(conn: Arc<Conn>, corr: Corr, body: ClientBody, order: Op
         }
         None => None,
     };
+    let closes_own = devices::closes_own(&conn, &body);
     let deadline = conn.shared.config.parts().request_deadline;
     let result = match tokio::time::timeout(deadline, handle(&conn, body)).await {
         Ok(result) => result,
@@ -65,7 +65,12 @@ pub(crate) async fn run(conn: Arc<Conn>, corr: Corr, body: ClientBody, order: Op
             None,
         )),
     };
+    let close = closes_own && result.is_ok();
     conn.complete(corr, result);
+    if close {
+        // Self-revoke: the reply is queued first, so it is flushed before the Goodbye.
+        conn.revoked.cancel();
+    }
     if let Some(done) = done {
         done.send_replace(true);
     }
@@ -129,19 +134,11 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
                 uri: InviteUri::new(link.as_uri()),
             }))
         }
-        ClientBody::ListDevices(_) => {
-            let devices = runtime
-                .list_devices(limit(MAX_DEVICES)?)
-                .await
-                .map_err(failed)?;
-            let this = conn.device();
-            Ok(ServerBody::DeviceList(DeviceList {
-                devices: devices
-                    .iter()
-                    .map(|device| outbound::device_info(device, this))
-                    .collect(),
-            }))
-        }
+        ClientBody::ListDevices(_) => devices::list_devices(conn).await,
+        ClientBody::ListInvites(_) => devices::list_invites(conn).await,
+        ClientBody::RevokeInvite(body) => devices::revoke_invite(conn, &body).await,
+        ClientBody::RenameDevice(body) => devices::rename_device(conn, &body).await,
+        ClientBody::RevokeDevice(body) => devices::revoke_device(conn, &body).await,
         ClientBody::ListProjects(body) => {
             let projects = runtime
                 .list_projects(archived(body.include_archived), limit(MAX_PROJECTS)?)
@@ -399,7 +396,7 @@ async fn pair(conn: &Conn, body: &protocol::Pair) -> Result<ServerBody, WireErro
         let mut peer = conn.peer();
         peer.device = Some((parts.device_id, parts.name.as_str().to_owned()));
         peer.unpaired = None;
-        peer.slot = admission.device(parts.device_id);
+        peer.slot = admission.device(parts.device_id, conn.revoked.clone()).ok();
     }
     Ok(ServerBody::Paired(Paired {
         master_id: conn.shared.master_id,

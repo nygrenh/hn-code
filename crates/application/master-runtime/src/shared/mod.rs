@@ -6,7 +6,9 @@ use std::{fmt, future::Future, time::Duration};
 use catalog::{BootEpoch, MasterStore};
 use id_base::MasterId;
 
-use crate::{DataDir, MasterPorts, RuntimeConfig, error::catalog_call, feeds::Feeds};
+use crate::{
+    DataDir, MasterPorts, RuntimeConfig, error::catalog_call, feeds::Feeds, pairing::InviteCodes,
+};
 
 /// Shared by the services of one runtime.
 pub(crate) struct Shared {
@@ -16,6 +18,7 @@ pub(crate) struct Shared {
     pub(crate) master_id: MasterId,
     pub(crate) epoch: BootEpoch,
     pub(crate) feeds: Feeds,
+    pub(crate) invite_codes: InviteCodes,
 }
 
 impl fmt::Debug for Shared {

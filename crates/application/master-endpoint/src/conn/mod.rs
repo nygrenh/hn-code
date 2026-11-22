@@ -81,6 +81,8 @@ pub(crate) struct Conn {
     pub(crate) peer: Mutex<Peer>,
     pub(crate) inflight: Mutex<HashMap<Corr, Inflight>>,
     pub(crate) subs: Mutex<HashMap<SubId, SubEntry>>,
+    /// Cancelled when this connection's device is revoked; the reader then says Goodbye.
+    pub(crate) revoked: CancellationToken,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -98,6 +100,11 @@ impl Conn {
 
     pub(crate) fn subs(&self) -> MutexGuard<'_, HashMap<SubId, SubEntry>> {
         lock(&self.subs)
+    }
+
+    /// The id of this connection's device slot, if paired within the cap.
+    pub(crate) fn slot_id(&self) -> Option<u64> {
+        self.peer().slot.as_ref().map(DeviceSlot::id)
     }
 
     /// The paired device, if any.
@@ -202,6 +209,7 @@ pub(crate) async fn serve(shared: Arc<Shared>, accepted: Accepted, token: Cancel
     };
     let peer_key = *channel.peer_key().as_bytes();
     let (mut send, mut recv) = channel.into_halves();
+    let revoked = CancellationToken::new();
     let Some(negotiated) = bootstrap::negotiate(
         &shared,
         reader.as_mut(),
@@ -211,6 +219,7 @@ pub(crate) async fn serve(shared: Arc<Shared>, accepted: Accepted, token: Cancel
         peer_key,
         peer_addr,
         &token,
+        &revoked,
     )
     .await
     else {
@@ -252,6 +261,7 @@ pub(crate) async fn serve(shared: Arc<Shared>, accepted: Accepted, token: Cancel
         peer: Mutex::new(peer),
         inflight: Mutex::new(HashMap::new()),
         subs: Mutex::new(HashMap::new()),
+        revoked,
     });
     reader::run(conn, reader, writer, send, recv, token).await;
 }

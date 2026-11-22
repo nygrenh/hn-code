@@ -129,7 +129,7 @@ async fn an_expired_invite_is_rejected() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_invite_replays_without_the_code() {
+async fn a_device_invite_replays_its_code_while_unused_and_not_after_use() {
     let env = Env::new(Vec::new());
     let runtime = env.start().await;
     let invite = local_invite(&runtime).await;
@@ -147,13 +147,29 @@ async fn a_device_invite_replays_without_the_code() {
         .create_invite(invite_command(), device, Some(key))
         .await
         .expect("invite");
-    assert!(first.value.code.is_some());
+    let first_code = first.value.code.clone().expect("first run has a code");
     let again = runtime
         .create_invite(invite_command(), device, Some(key))
         .await
         .expect("replay");
     assert!(again.replayed);
-    assert!(again.value.code.is_none(), "the code is never stored");
     assert_eq!(again.value.invite, first.value.invite);
+    let replayed_code = again
+        .value
+        .code
+        .clone()
+        .expect("open invite replays its code");
+    assert_eq!(replayed_code.as_bytes(), first_code.as_bytes());
+    let outcome = runtime
+        .redeem_invite(pair(&first.value, first_code, 9))
+        .await
+        .expect("redeem");
+    assert!(matches!(outcome, PairOutcome::Paired(_)));
+    let used = runtime
+        .create_invite(invite_command(), device, Some(key))
+        .await
+        .expect("replay after use");
+    assert!(used.replayed);
+    assert!(used.value.code.is_none(), "a used invite replays no code");
     shutdown(runtime).await;
 }

@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use catalog::{
     Actor, Device, DeviceStaticPub, IdempotencyOutcome, IdempotentWrite, InviteCode,
-    InviteCodeSalt, NewInvite, RedeemInvite, RedeemOutcome,
+    InviteCodeSalt, InviteStatus, NewInvite, RedeemInvite, RedeemOutcome,
 };
 use id_base::{IdempotencyKey, InviteId};
 use observe_base::tracing::warn;
@@ -18,7 +18,14 @@ use crate::{
     startup::now,
 };
 
+pub(crate) use codes::InviteCodes;
+pub(crate) use registry::{rename_device, revoke_device, revoke_invite};
+
+mod codes;
+mod registry;
+
 /// Creates a single-use invite. `key` is `None` for the local `tau-master invite`.
+/// A replay returns the same code while the invite is open and this process kept it.
 pub(crate) async fn create_invite(
     shared: &Shared,
     static_pub: [u8; 32],
@@ -47,10 +54,14 @@ pub(crate) async fn create_invite(
         let invite = shared
             .call(shared.store().get_invite(invite_id), "invite read failed")
             .await?;
+        let at = now()?;
+        let code = (invite.status(at) == InviteStatus::Open)
+            .then(|| shared.invite_codes.recall(invite_id, at))
+            .flatten();
         return Ok(CommandOutcome {
             value: InviteCreated {
                 invite,
-                code: None,
+                code,
                 master_id: shared.master_id,
                 master_static_pub: static_pub,
             },
@@ -85,6 +96,11 @@ pub(crate) async fn create_invite(
             "invite not created",
         )
         .await?;
+    if key.is_some() {
+        shared
+            .invite_codes
+            .remember(invite_id, code.clone(), invite.parts().expires_at, at);
+    }
     Ok(CommandOutcome {
         value: InviteCreated {
             invite,
@@ -121,6 +137,7 @@ pub(crate) async fn redeem_invite(
         .await?;
     Ok(match outcome {
         RedeemOutcome::Paired(device) => {
+            shared.invite_codes.forget(request.invite_id);
             shared.feeds.bump();
             PairOutcome::Paired(device)
         }
