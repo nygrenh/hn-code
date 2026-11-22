@@ -100,20 +100,36 @@ pub(crate) fn text_round(body: &str) -> Vec<Step> {
 pub(crate) struct FakeProvider {
     scripts: Mutex<VecDeque<Vec<Step>>>,
     last: Mutex<Vec<Step>>,
+    requests: Mutex<Vec<ChatRequest>>,
 }
 
 impl FakeProvider {
     pub(crate) fn push(&self, script: Vec<Step>) {
         self.scripts.lock().unwrap().push_back(script);
     }
+
+    /// The user texts of every request so far, in order.
+    pub(crate) fn user_texts(&self) -> Vec<String> {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|request| request.messages().to_vec())
+            .filter_map(|message| match message {
+                agent::ChatMessage::User { text } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 impl ModelProvider for FakeProvider {
     fn stream<'a>(
         &'a self,
-        _request: ChatRequest,
+        request: ChatRequest,
         _cancel: CancellationToken,
     ) -> BoxStream<'a, Result<ModelEvent, agent::Error>> {
+        self.requests.lock().unwrap().push(request);
         let steps = match self.scripts.lock().unwrap().pop_front() {
             Some(steps) => {
                 self.last.lock().unwrap().clone_from(&steps);

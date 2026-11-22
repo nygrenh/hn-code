@@ -150,6 +150,21 @@ pub trait SessionBlobs: Send + Sync {
             }),
         }
     }
+
+    /// Reads at most `max_bytes` from the start of `blob`; `Ok(None)` when this port
+    /// cannot read blobs. The default reads nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Blob`] when the blob is missing, its size differs, or the read
+    /// failed. No side effects.
+    fn read_prefix(
+        &self,
+        _blob: &BlobRef,
+        _max_bytes: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Everything an actor runs against. Adapters are composed by the binary.

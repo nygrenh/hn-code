@@ -5,6 +5,7 @@
 )]
 use crate::prelude::*;
 
+mod adoption;
 mod approval;
 mod archive;
 mod branches;

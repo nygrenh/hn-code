@@ -100,6 +100,7 @@ async fn a_second_actor_fences_out_the_first() {
         command: turn_command("stale"),
         by: device(),
         key: idempotency_key(),
+        uploads: Vec::new(),
     };
     let stale = timeout(WAIT, first.enqueue(request))
         .await

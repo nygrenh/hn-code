@@ -10,6 +10,9 @@ use session::re_exports::{BlobRef, BlockId, MediaType};
 
 use crate::SessionBlobs;
 
+/// Bytes per `open_range` call, below the file store's chunk bound.
+const READ_CHUNK: usize = 32 * 1024;
+
 /// Writes bytes to a temp file on the blocking pool, then publishes them with `put_file`.
 pub struct StoreBlobs<B> {
     store: B,
@@ -72,6 +75,32 @@ impl<B: BlobStore> SessionBlobs for StoreBlobs<B> {
                 size: info.size(),
                 media_type,
             })
+        })
+    }
+
+    fn read_prefix(
+        &self,
+        blob: &BlobRef,
+        max_bytes: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
+        let (digest, size) = (blob.digest, blob.size);
+        Box::pin(async move {
+            let wanted = usize::try_from(size).map_or(max_bytes, |size| size.min(max_bytes));
+            let mut bytes = Vec::with_capacity(wanted);
+            while bytes.len() < wanted {
+                let len = (wanted - bytes.len()).min(READ_CHUNK);
+                let range = self
+                    .store
+                    .open_range(digest, size, bytes.len() as u64, len)
+                    .await
+                    .map_err(|source| session_runtime_err!(Blob, "blob read failed", source))?;
+                let chunk = range.into_bytes();
+                if chunk.is_empty() {
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(Some(bytes))
         })
     }
 }

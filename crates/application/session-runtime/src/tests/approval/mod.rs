@@ -236,6 +236,7 @@ async fn session_approval_timeout_denies_the_call_and_the_turn_continues() {
             command,
             by: device(),
             key: idempotency_key(),
+            uploads: Vec::new(),
         })
         .await
         .expect("policy enqueued");

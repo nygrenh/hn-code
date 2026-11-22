@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::{fmt, sync::Arc};
 
-use session::re_exports::{IdempotencyKey, ItemId, SessionId};
+use session::re_exports::{BlobRef, IdempotencyKey, ItemId, SessionId};
 use tokio::sync::{
     mpsc::{self, error::TrySendError},
     oneshot,
@@ -27,6 +27,9 @@ pub struct EnqueueRequest {
     pub by: Actor,
     /// The submitter's idempotency key.
     pub key: IdempotencyKey,
+    /// The submitter's finished uploads the payload may adopt (S3-3 §7.3): the endpoint
+    /// vouches that each was staged by `by` in this session and published by digest.
+    pub uploads: Vec<BlobRef>,
 }
 
 /// An accepted enqueue: the item is durably queued.

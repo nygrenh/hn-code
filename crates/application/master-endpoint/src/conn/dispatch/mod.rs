@@ -24,6 +24,7 @@ use crate::{
 
 mod blob;
 mod lifecycle;
+mod queue;
 mod work;
 
 /// Most tools `MasterInfo` carries.
@@ -285,15 +286,14 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
         }
         ClientBody::EnqueueTurn(body) => {
             let request = inbound::enqueue_turn(&body, conn.queue_actor())?;
-            let enqueued = runtime
-                .enqueue(body.session_id, request)
-                .await
-                .map_err(failed)?;
-            Ok(ServerBody::Enqueued(protocol::Enqueued {
-                item: outbound::work_item(&enqueued.item),
-                queue_change_seq: enqueued.queue_change_seq,
-                replayed: outbound::replayed(enqueued.replayed),
-            }))
+            let adoption = queue::Adoption::of(
+                conn,
+                body.session_id,
+                &body.item.content,
+                &body.item.attachments,
+            )
+            .await?;
+            queue::enqueue_message(conn, kind, body.session_id, request, adoption).await
         }
         ClientBody::Stop(body) => {
             let request = inbound::stop(&body, conn.queue_actor());
@@ -332,8 +332,22 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
         }
         ClientBody::EnqueueEditAndResend(body) => {
             let request = inbound::edit_and_resend(&body, conn.queue_actor())?;
-            work::enqueue(conn, kind, body.session_id, request).await
+            let adoption = queue::Adoption::of(
+                conn,
+                body.session_id,
+                &body.item.content,
+                &body.item.attachments,
+            )
+            .await?;
+            queue::enqueue_message(conn, kind, body.session_id, request, adoption).await
         }
+        ClientBody::EnqueueRetry(body) => queue::retry(conn, &body).await,
+        ClientBody::MoveQueueItem(body) => queue::move_item(conn, &body).await,
+        ClientBody::ReplaceQueueItem(body) => queue::replace(conn, &body).await,
+        ClientBody::SetQueueItemOptions(body) => queue::set_options(conn, &body).await,
+        ClientBody::CancelQueueItem(body) => queue::cancel(conn, &body).await,
+        ClientBody::ListQueue(body) => queue::list(conn, &body).await,
+        ClientBody::GetWorkItem(body) => queue::work_item(conn, &body).await,
         ClientBody::EnqueueSetActiveBranch(body) => {
             let request = inbound::set_active_branch(&body, conn.queue_actor())?;
             work::enqueue(conn, kind, body.session_id, request).await

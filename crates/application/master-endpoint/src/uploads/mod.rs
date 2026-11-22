@@ -10,7 +10,7 @@ use std::{
 };
 
 use base::{BoxError, BoxFuture};
-use blobs::{BeginUpload, BlobInfo, UploadStage, UploadStatus};
+use blobs::{BeginUpload, BlobInfo, UploadStage, UploadState, UploadStatus};
 use id_base::{DeviceId, SessionId, UploadId};
 use time_base::Timestamp;
 
@@ -105,6 +105,18 @@ pub trait BlobUploads: Send + Sync {
         owner: DeviceId,
         upload: UploadId,
     ) -> BoxFuture<'_, Result<(), Error>>;
+
+    /// The finished uploads of `owner` in `session`, from the staging itself, so a
+    /// restart loses none.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Io`]. No side effects.
+    fn finished(
+        &self,
+        session: SessionId,
+        owner: DeviceId,
+    ) -> BoxFuture<'_, Result<Vec<UploadStatus>, Error>>;
 
     /// Removes staging of `session` idle for longer than `ttl`; returns the removed ids.
     ///
@@ -246,6 +258,21 @@ where
                 .abort(owner, upload)
                 .await
                 .map_err(|error| self.fail(error))
+        })
+    }
+
+    fn finished(
+        &self,
+        session: SessionId,
+        owner: DeviceId,
+    ) -> BoxFuture<'_, Result<Vec<UploadStatus>, Error>> {
+        Box::pin(async move {
+            let stage = self.stage(session)?;
+            let listed = stage.list().await.map_err(|error| self.fail(error))?;
+            Ok(listed
+                .into_iter()
+                .filter(|status| status.owner == owner && status.state == UploadState::Complete)
+                .collect())
         })
     }
 

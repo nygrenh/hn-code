@@ -8,7 +8,11 @@ use session::BranchView;
 
 use render::{message_bytes, render_turn};
 
+pub use texts::BlobTexts;
+pub(crate) use texts::decode_prefix;
+
 mod render;
+mod texts;
 
 /// The default context byte budget.
 pub const DEFAULT_CONTEXT_BYTES: u64 = 1024 * 1024;
@@ -88,6 +92,8 @@ pub struct ContextInput<'a> {
     pub caps: ProviderCaps,
     /// The budget.
     pub budget: ContextBudget,
+    /// Loaded texts of blob user messages; others render as their preview.
+    pub blob_texts: &'a BlobTexts,
 }
 
 /// An assembled request and what selection did.
@@ -119,6 +125,7 @@ pub fn assemble(input: ContextInput<'_>) -> Result<AssembledContext, Error> {
         tools,
         caps,
         budget,
+        blob_texts,
     } = input;
     let (current, older) = view
         .turns
@@ -137,13 +144,13 @@ pub fn assemble(input: ContextInput<'_>) -> Result<AssembledContext, Error> {
         })
         .sum();
     let overhead = byte_count(system.map_or(0, str::len).saturating_add(tool_bytes));
-    let current = render_turn(current, caps)?;
+    let current = render_turn(current, caps, blob_texts)?;
     let mut used = overhead.saturating_add(rendered_bytes(&current));
     let limit = budget.effective_bytes();
     let mut selected: Vec<Vec<ChatMessage>> = vec![current];
     let mut trimmed = view.truncated;
     for turn in older.iter().rev() {
-        let messages = render_turn(turn, caps)?;
+        let messages = render_turn(turn, caps, blob_texts)?;
         let next = used.saturating_add(rendered_bytes(&messages));
         if next > limit {
             trimmed = true;

@@ -6,7 +6,7 @@ use std::fmt;
 use agent::re_exports::{BoxFuture, OutputSpool};
 use session::{
     BranchLimits, BranchView, Policy,
-    re_exports::{ApprovalId, ItemId, ToolCallId},
+    re_exports::{ApprovalId, BlobRef, ItemId, ToolCallId},
 };
 
 pub use delta::{MAX_DELTA_BYTES, TurnDelta, TurnPhase};
@@ -135,6 +135,21 @@ pub trait TurnPort: Send + Sync {
         &self,
         tool_call: ToolCallId,
     ) -> BoxFuture<'_, Result<Box<dyn OutputSpool>, Error>>;
+
+    /// Reads at most `max_bytes` from the start of `blob`, so the context can carry a
+    /// long user message whole. `Ok(None)` means the blob is not readable through this
+    /// port; its preview then stands in. The default reads nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Port`] when the read failed; the turn fails as for any port error.
+    fn read_blob(
+        &self,
+        _blob: BlobRef,
+        _max_bytes: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 const _: () = {

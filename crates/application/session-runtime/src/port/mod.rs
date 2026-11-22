@@ -12,14 +12,14 @@ use event_records::Effect;
 use runtime_base::CancellationToken;
 use session::{
     BranchLimits, BranchView, Policy, SessionDb,
-    re_exports::{ApprovalId, EffectSet, ItemId, ProfileId, ToolCallId, TurnId},
+    re_exports::{ApprovalId, BlobRef, EffectSet, ItemId, ProfileId, ToolCallId, TurnId},
 };
 use tokio::{sync::mpsc, sync::oneshot, time::timeout};
 use turn_engine::{ApprovalVerdict, TurnDelta, TurnFact, TurnPort};
 use work_queue::ResourceRequest;
 
 use crate::{
-    MasterResources, ResourcePermit, SessionSpool, SessionSpools, SpoolKey,
+    MasterResources, ResourcePermit, SessionBlobs, SessionSpool, SessionSpools, SpoolKey,
     live::Live,
     workspace::{LockMode, PrepareStep, WorkspaceCtx, WorktreeGuard},
 };
@@ -83,6 +83,7 @@ pub(crate) struct ActorTurnPort {
     pub(crate) resources: Arc<dyn MasterResources>,
     pub(crate) workspace: WorkspaceCtx,
     pub(crate) spools: Arc<dyn SessionSpools>,
+    pub(crate) blobs: Arc<dyn SessionBlobs>,
     pub(crate) cancel: CancellationToken,
     pub(crate) store_deadline: Duration,
     pub(crate) resource_wait: Duration,
@@ -102,6 +103,7 @@ pub(crate) struct TurnPortParts {
     pub(crate) resources: Arc<dyn MasterResources>,
     pub(crate) workspace: WorkspaceCtx,
     pub(crate) spools: Arc<dyn SessionSpools>,
+    pub(crate) blobs: Arc<dyn SessionBlobs>,
     pub(crate) store_deadline: Duration,
     pub(crate) resource_wait: Duration,
 }
@@ -118,6 +120,7 @@ impl ActorTurnPort {
             resources: parts.resources,
             workspace: parts.workspace,
             spools: parts.spools,
+            blobs: parts.blobs,
             cancel,
             store_deadline: parts.store_deadline,
             resource_wait: parts.resource_wait,
@@ -331,6 +334,22 @@ impl TurnPort for ActorTurnPort {
             self.live.open_output(SpoolKey::from(tool_call));
             self.slot().spool = Some((tool_call, Arc::clone(&spool)));
             Ok(Box::new(SpoolHandle(spool)) as Box<dyn OutputSpool>)
+        })
+    }
+
+    fn read_blob(
+        &self,
+        blob: BlobRef,
+        max_bytes: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, turn_engine::Error>> {
+        Box::pin(async move {
+            timeout(
+                self.store_deadline,
+                self.blobs.read_prefix(&blob, max_bytes),
+            )
+            .await
+            .map_err(|_elapsed| port_error("blob read timed out"))?
+            .map_err(|source| turn_engine::Error::port("blob read failed", source))
         })
     }
 }

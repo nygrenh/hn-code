@@ -255,7 +255,7 @@ impl MasterRuntime {
         self.supervisor.open_actors().await
     }
 
-    async fn working(&self, session_id: SessionId) -> Result<Activated, Error> {
+    pub(super) async fn working(&self, session_id: SessionId) -> Result<Activated, Error> {
         self.get_session(session_id)
             .await?
             .ensure_accepts_work()

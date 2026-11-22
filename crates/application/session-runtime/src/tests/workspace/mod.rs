@@ -48,6 +48,7 @@ pub(crate) async fn submit(handle: &SessionHandle, command: EnqueueCommand) -> I
             command,
             by: device(),
             key: idempotency_key(),
+            uploads: Vec::new(),
         }),
     )
     .await

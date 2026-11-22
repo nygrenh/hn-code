@@ -21,8 +21,10 @@ use time_base::Timestamp;
 use work_queue::{Delivery, ItemPayload, Lane, MessageContent, StateKind, TurnPayload, WorkItem};
 
 pub(crate) use detail::{approval_summary, attention_entry, session_detail, tool_effect};
+pub(crate) use payload::work_item_payload;
 
 mod detail;
+mod payload;
 
 /// Longest `WorkItemSummary.preview`.
 const MAX_ITEM_PREVIEW: usize = 512;

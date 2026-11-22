@@ -30,6 +30,7 @@ use crate::wire::errors::malformed_request;
 
 pub(crate) use work::{edit_and_resend, generate_title, regenerate, set_active_branch, set_policy};
 
+pub(crate) mod queue;
 mod work;
 
 fn check<T, E>(field: &'static str, value: Result<T, E>) -> Result<T, WireError> {
@@ -239,7 +240,12 @@ pub(crate) fn turn_request(
         "item",
         EnqueueCommand::new(Lane::Turn, ItemPayload::Turn(payload), overrides, delivery),
     )?;
-    Ok(EnqueueRequest { command, by, key })
+    Ok(EnqueueRequest {
+        command,
+        by,
+        key,
+        uploads: Vec::new(),
+    })
 }
 
 /// Queues `payload` in the workspace lane.
@@ -257,7 +263,12 @@ fn workspace_request(
             Delivery::NextTurn,
         ),
     )?;
-    Ok(EnqueueRequest { command, by, key })
+    Ok(EnqueueRequest {
+        command,
+        by,
+        key,
+        uploads: Vec::new(),
+    })
 }
 
 pub(crate) fn enqueue_execute(

@@ -1,7 +1,7 @@
 //! The round loop: steer boundary, context, provider call, tool round, repeat.
 use crate::prelude::*;
 
-use std::{fmt, future::Future, time::Duration};
+use std::{collections::BTreeMap, fmt, future::Future, time::Duration};
 
 use agent::{
     ChatRequest, ModelCallRef, ModelProvider, ReasoningReplay, ToolDescriptor, ToolName, ToolPorts,
@@ -11,7 +11,8 @@ use runtime_base::CancellationToken;
 use session::{
     BranchLimits, DEFAULT_MAX_BRANCH_TURNS, Policy,
     re_exports::{
-        BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, SessionId, TurnId,
+        BlobDigest, BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, SessionId,
+        TurnId,
     },
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
@@ -25,6 +26,7 @@ use halt::Halt;
 
 mod halt;
 mod round;
+mod texts;
 mod tools;
 
 /// What one turn runs with. A passive record the actor fills at claim.
@@ -149,6 +151,8 @@ struct Run<'a> {
     sample: Option<UsageSample>,
     offered: Vec<ToolName>,
     open_tool: Option<OpenToolCall>,
+    /// Blob user message texts read this turn.
+    blob_cache: BTreeMap<BlobDigest, texts::Cached>,
 }
 
 impl<'a> Run<'a> {
@@ -171,6 +175,7 @@ impl<'a> Run<'a> {
             sample: None,
             offered: Vec::new(),
             open_tool: None,
+            blob_cache: BTreeMap::new(),
         }
     }
 
@@ -209,6 +214,7 @@ impl<'a> Run<'a> {
             current: Some(self.spec.turn_id),
         };
         let view = self.guard(self.ports.port.read_branch(limits)).await?;
+        let blob_texts = self.blob_texts(&view, budget.effective_bytes()).await?;
         let tools = self.offered_tools(caps);
         self.offered = tools.iter().map(|tool| tool.name().clone()).collect();
         let assembled = assemble(ContextInput {
@@ -218,6 +224,7 @@ impl<'a> Run<'a> {
             tools: &tools,
             caps,
             budget,
+            blob_texts: &blob_texts,
         })
         .map_err(|error| Halt::from_error(error, &self.cancel))?;
         let fact = TurnFact::RoundStarted {

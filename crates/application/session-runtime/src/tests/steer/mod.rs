@@ -40,6 +40,7 @@ async fn steer(handle: &SessionHandle, body: &str) -> session::re_exports::ItemI
             command,
             by: device(),
             key: idempotency_key(),
+            uploads: Vec::new(),
         }),
     )
     .await

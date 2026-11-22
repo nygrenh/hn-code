@@ -3,11 +3,11 @@ use crate::prelude::*;
 
 use session::{
     ActorKey, CommandKindText, IdempotencyOutcome, IdempotencyRecord, IdempotencyRef,
-    re_exports::{IdempotencyKey, ItemId, Timestamp},
+    re_exports::{BlobRef, IdempotencyKey, ItemId, Timestamp},
 };
 use work_queue::{
-    Actor, Attribution, BackgroundPayload, CommandDigest, CommandKind, ItemPayload, TurnPayload,
-    WorkCommand, WorkItem,
+    Actor, Attribution, BackgroundPayload, CommandDigest, CommandKind, ItemPayload, MessageContent,
+    TurnPayload, WorkCommand, WorkItem,
 };
 
 use crate::{EnqueueRequest, Enqueued, RuntimeEntity, ids};
@@ -26,7 +26,12 @@ impl SessionActor {
     /// Enqueues at the lane tail, or replays an earlier enqueue with the same key.
     pub(super) async fn enqueue(&mut self, request: EnqueueRequest) -> Result<Enqueued, Error> {
         self.ensure_open()?;
-        let EnqueueRequest { command, by, key } = request;
+        let EnqueueRequest {
+            command,
+            by,
+            key,
+            uploads,
+        } = request;
         Self::ensure_lane_runs(command.lane())?;
         let digest = WorkCommand::Enqueue(command.clone()).digest();
         let reference = match self.check_key(by, key, digest).await? {
@@ -40,7 +45,7 @@ impl SessionActor {
             }
             Seen::New(reference) => reference,
         };
-        self.validate_payload(command.payload()).await?;
+        let adopted = self.validate_payload(command.payload(), &uploads).await?;
         let at = now()?;
         let id = ids::item_id()?;
         let mutation = self
@@ -49,6 +54,9 @@ impl SessionActor {
             .enqueue(id, &command, Attribution { by, at })
             .map_err(Error::queue)?;
         let mut builder = self.session.begin(at);
+        for blob in &adopted {
+            builder.register_blob(blob);
+        }
         builder.queue(mutation);
         builder.idempotency(idempotency_record(
             reference,
@@ -119,8 +127,14 @@ impl SessionActor {
         self.item_now(item).await
     }
 
-    /// Checks what the payload names: registered blobs and existing turns.
-    pub(super) async fn validate_payload(&self, payload: &ItemPayload) -> Result<(), Error> {
+    /// Checks what the payload names: blobs and existing turns. A blob without a row
+    /// must be one of `uploads` with the size the message names; those are returned for
+    /// the commit to register (adoption, S3-3 §7.3).
+    pub(super) async fn validate_payload(
+        &self,
+        payload: &ItemPayload,
+        uploads: &[BlobRef],
+    ) -> Result<Vec<BlobRef>, Error> {
         let tree = self.session.state().tree();
         let (message, turn) = match payload {
             ItemPayload::Turn(TurnPayload::Turn(message)) => (Some(message), None),
@@ -142,19 +156,36 @@ impl SessionActor {
                 "no such turn"
             ));
         }
-        if let Some(message) = message {
-            let digests = message_digests(message);
-            let found = self.lookup_blobs(&digests).await?;
-            if digests.iter().any(|digest| !found.contains_key(digest)) {
+        let Some(message) = message else {
+            return Ok(Vec::new());
+        };
+        let content_size = match message.content() {
+            MessageContent::Blob { digest, len, .. } => Some((*digest, *len)),
+            MessageContent::Inline(_) => None,
+        };
+        let digests = message_digests(message);
+        let found = self.lookup_blobs(&digests).await?;
+        let mut adopted: Vec<BlobRef> = Vec::new();
+        for digest in digests {
+            if found.contains_key(&digest) || adopted.iter().any(|blob| blob.digest == digest) {
+                continue;
+            }
+            let upload = uploads.iter().find(|upload| {
+                upload.digest == digest
+                    && content_size
+                        .is_none_or(|(content, len)| content != digest || len == upload.size)
+            });
+            let Some(upload) = upload else {
                 return Err(session_runtime_err!(
                     NotFound {
                         entity: RuntimeEntity::Blob
                     },
                     "message names an unregistered blob"
                 ));
-            }
+            };
+            adopted.push(upload.clone());
         }
-        Ok(())
+        Ok(adopted)
     }
 }
 

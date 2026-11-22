@@ -127,6 +127,8 @@ pub(crate) struct FakeProvider {
     scripts: Mutex<VecDeque<Vec<Step>>>,
     last: Mutex<Vec<Step>>,
     pub(crate) calls: AtomicUsize,
+    /// Every request, in order.
+    pub(crate) requests: Mutex<Vec<ChatRequest>>,
 }
 
 impl FakeProvider {
@@ -135,6 +137,7 @@ impl FakeProvider {
             scripts: Mutex::new(scripts.into()),
             last: Mutex::new(Vec::new()),
             calls: AtomicUsize::new(0),
+            requests: Mutex::new(Vec::new()),
         }
     }
 
@@ -146,10 +149,11 @@ impl FakeProvider {
 impl ModelProvider for FakeProvider {
     fn stream<'a>(
         &'a self,
-        _request: ChatRequest,
+        request: ChatRequest,
         _cancel: CancellationToken,
     ) -> BoxStream<'a, Result<ModelEvent, agent::Error>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.requests.lock().expect("lock").push(request);
         let steps = match self.scripts.lock().expect("lock").pop_front() {
             Some(steps) => {
                 self.last.lock().expect("lock").clone_from(&steps);
@@ -539,6 +543,7 @@ pub(crate) async fn enqueue(handle: &SessionHandle, body: &str) -> ItemId {
         command: turn_command(body),
         by: device(),
         key: idempotency_key(),
+        uploads: Vec::new(),
     };
     timeout(WAIT, handle.enqueue(request))
         .await

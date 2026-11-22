@@ -24,7 +24,7 @@ use tau_master_endpoint::{AdminSocket, request_invite};
 
 use crate::fixture::{FAKE_KIND, Master, Step, bounded, start_block, text, text_round};
 
-const BOUND: Duration = Duration::from_secs(20);
+pub(crate) const BOUND: Duration = Duration::from_secs(20);
 
 fn param<'a>(uri: &'a str, name: &str) -> Option<&'a str> {
     uri.strip_prefix("tau://pair?")?
@@ -56,7 +56,7 @@ fn decode(text: &str) -> String {
 }
 
 /// Waits until `intent` finishes and returns its reply.
-async fn completed(events: &mut EventStream, intent: IntentId) -> IntentReply {
+pub(crate) async fn completed(events: &mut EventStream, intent: IntentId) -> IntentReply {
     let until = tokio::time::Instant::now() + BOUND;
     loop {
         let event = tokio::time::timeout_at(until, events.next())
@@ -127,18 +127,19 @@ fn open_texts(view: &SessionView) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one() {
-    bounded(async {
-        let master = Master::start().await;
-        master
-            .factory
-            .provider
-            .push(text_round("hello from the fake model"));
-        master
-            .factory
-            .provider
-            .push(vec![start_block(), text("still thinking"), Step::Hang]);
+/// A real client runtime paired with `master` through an admin-socket invite.
+pub(crate) struct Connected {
+    pub(crate) runtime: ClientRuntime,
+    pub(crate) events: EventStream,
+    pub(crate) handle: ClientHandle,
+    pub(crate) master_id: id_base::MasterId,
+    pub(crate) admin: AdminSocket,
+    pub(crate) keys: Arc<dyn KeyStore>,
+    _dir: tempfile::TempDir,
+}
+
+impl Connected {
+    pub(crate) async fn start(master: &Master, client: ClientConfig) -> Self {
         let admin = AdminSocket::start(
             &master.data,
             Arc::clone(&master.runtime),
@@ -165,26 +166,19 @@ async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one
                 device_kind: DeviceKind::Cli,
             },
         };
-
         let dir = tempfile::tempdir().unwrap();
         let keys: Arc<dyn KeyStore> =
             Arc::new(FileKeyStore::open(dir.path().join("keys")).unwrap());
         let registry: Arc<dyn RegistryStore> = Arc::new(MemoryRegistry::new());
         let config = RuntimeConfig {
-            client: ClientConfig {
-                client_kind: String::from("cli"),
-                backoff_min: Duration::from_millis(50),
-                backoff_max: Duration::from_millis(200),
-                ..ClientConfig::default()
-            },
+            client,
             ..RuntimeConfig::default()
         };
-        let (runtime, mut events) = ClientRuntime::start(config, Arc::clone(&keys), registry)
+        let (runtime, events) = ClientRuntime::start(config, Arc::clone(&keys), registry)
             .await
             .unwrap();
         let mut handle = runtime.handle();
         let master_id = handle.add_master(invite).await.unwrap();
-        assert_eq!(master_id, master.runtime.master_id());
         let until = tokio::time::Instant::now() + BOUND;
         loop {
             let ready = handle
@@ -199,21 +193,23 @@ async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one
                 .expect("ready in time")
                 .unwrap();
         }
-        loop {
-            let event = tokio::time::timeout_at(until, events.next())
-                .await
-                .expect("saved in time")
-                .unwrap();
-            if matches!(event, RuntimeEvent::CredentialSaved { master } if master == master_id) {
-                break;
-            }
+        Self {
+            runtime,
+            events,
+            handle,
+            master_id,
+            admin,
+            keys,
+            _dir: dir,
         }
-        keys.get_device_credential(&KeyStoreCredentials::alias(master_id))
-            .unwrap();
+    }
 
-        let intent = handle
+    /// A fake profile, the fixture project and a session on them.
+    pub(crate) async fn session(&mut self, master: &Master) -> Q<id_base::SessionId> {
+        let intent = self
+            .handle
             .intent(Intent::Mutate(Mutation::AddProfile {
-                master: master_id,
+                master: self.master_id,
                 name: String::from("fake"),
                 provider_kind: FAKE_KIND.to_owned(),
                 model: String::from("fake-model"),
@@ -222,21 +218,23 @@ async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one
                 secret: None,
             }))
             .unwrap();
-        let IntentReply::Profile(profile, _) = completed(&mut events, intent).await else {
+        let IntentReply::Profile(profile, _) = completed(&mut self.events, intent).await else {
             panic!("expected a profile");
         };
-        let intent = handle
+        let intent = self
+            .handle
             .intent(Intent::Mutate(Mutation::RegisterProject {
-                master: master_id,
+                master: self.master_id,
                 name: String::from("repo"),
                 repo_path: master.repo.to_string_lossy().into_owned(),
                 default_branch: None,
             }))
             .unwrap();
-        let IntentReply::Project(project, _) = completed(&mut events, intent).await else {
+        let IntentReply::Project(project, _) = completed(&mut self.events, intent).await else {
             panic!("expected a project");
         };
-        let intent = handle
+        let intent = self
+            .handle
             .intent(Intent::Mutate(Mutation::CreateSession {
                 project: project.id,
                 title: Some(String::from("e2e")),
@@ -246,10 +244,62 @@ async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one
                 }),
             }))
             .unwrap();
-        let IntentReply::Session(row, _) = completed(&mut events, intent).await else {
+        let IntentReply::Session(row, _) = completed(&mut self.events, intent).await else {
             panic!("expected a session");
         };
-        let session = row.id;
+        row.id
+    }
+
+    pub(crate) async fn stop(self) {
+        self.runtime.shutdown(Instant::now() + BOUND).await.unwrap();
+        self.admin.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one() {
+    bounded(async {
+        let master = Master::start().await;
+        master
+            .factory
+            .provider
+            .push(text_round("hello from the fake model"));
+        master
+            .factory
+            .provider
+            .push(vec![start_block(), text("still thinking"), Step::Hang]);
+        let mut connected = Connected::start(
+            &master,
+            ClientConfig {
+                client_kind: String::from("cli"),
+                backoff_min: Duration::from_millis(50),
+                backoff_max: Duration::from_millis(200),
+                ..ClientConfig::default()
+            },
+        )
+        .await;
+        let master_id = connected.master_id;
+        assert_eq!(master_id, master.runtime.master_id());
+        let until = tokio::time::Instant::now() + BOUND;
+        loop {
+            let event = tokio::time::timeout_at(until, connected.events.next())
+                .await
+                .expect("saved in time")
+                .unwrap();
+            if matches!(event, RuntimeEvent::CredentialSaved { master } if master == master_id) {
+                break;
+            }
+        }
+        connected
+            .keys
+            .get_device_credential(&KeyStoreCredentials::alias(master_id))
+            .unwrap();
+        let session = connected.session(&master).await;
+        let Connected {
+            ref mut events,
+            ref mut handle,
+            ..
+        } = connected;
         handle
             .intent(Intent::OpenSession {
                 session,
@@ -267,10 +317,10 @@ async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one
         };
         let intent = handle.intent(send("say hello")).unwrap();
         assert!(matches!(
-            completed(&mut events, intent).await,
+            completed(events, intent).await,
             IntentReply::Enqueued(..)
         ));
-        session_view(&mut handle, session, |view| {
+        session_view(handle, session, |view| {
             completed_texts(view)
                 .iter()
                 .any(|text| text == "hello from the fake model")
@@ -301,10 +351,10 @@ async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one
 
         let intent = handle.intent(send("think forever")).unwrap();
         assert!(matches!(
-            completed(&mut events, intent).await,
+            completed(events, intent).await,
             IntentReply::Enqueued(..)
         ));
-        session_view(&mut handle, session, |view| {
+        session_view(handle, session, |view| {
             open_texts(view)
                 .iter()
                 .any(|text| text.contains("still thinking"))
@@ -317,10 +367,10 @@ async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one
             }))
             .unwrap();
         assert!(matches!(
-            completed(&mut events, intent).await,
+            completed(events, intent).await,
             IntentReply::StopAccepted(..)
         ));
-        session_view(&mut handle, session, |view| {
+        session_view(handle, session, |view| {
             view.turns.len() == 2
                 && view
                     .turns
@@ -329,8 +379,7 @@ async fn the_client_runtime_pairs_creates_a_session_streams_a_turn_and_stops_one
         })
         .await;
 
-        runtime.shutdown(Instant::now() + BOUND).await.unwrap();
-        admin.shutdown().await.unwrap();
+        connected.stop().await;
         master.stop().await;
     })
     .await;

@@ -43,6 +43,7 @@ impl SessionActor {
             resources: Arc::clone(&self.ports.resources),
             workspace: self.workspace.clone(),
             spools: Arc::clone(&self.ports.spools),
+            blobs: Arc::clone(&self.ports.blobs),
             store_deadline: parts.store_op_deadline,
             resource_wait: parts.resource_wait_max,
         };

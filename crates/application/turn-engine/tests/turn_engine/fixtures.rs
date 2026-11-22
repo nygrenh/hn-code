@@ -17,8 +17,8 @@ use session::{
     BlockRecord, BlockState, BranchLimits, BranchTurn, BranchView, MessageOrigin, MessageRecord,
     Policy, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord, TurnState,
     re_exports::{
-        ApprovalId, ArgsContent, BoundedText, Content, EventSeq, ItemId, MessageId, Mode,
-        SessionId, Timestamp, ToolCallId, ToolStatus, TurnId, Usage,
+        ApprovalId, ArgsContent, BlobDigest, BlobRef, BoundedText, Content, EventSeq, ItemId,
+        MessageId, Mode, SessionId, Timestamp, ToolCallId, ToolStatus, TurnId, Usage,
     },
 };
 use tau_turn_engine::{
@@ -437,6 +437,11 @@ pub struct PortState {
     /// Spools opened, by call, with what each received.
     pub spools: Vec<(ToolCallId, MemorySpool)>,
     pub fail_spool: bool,
+    /// Blob contents `read_blob` serves; a missing digest reads as `None`.
+    pub blobs: Vec<(BlobDigest, Vec<u8>)>,
+    /// Each `read_blob` call's byte limit.
+    pub blob_reads: Vec<usize>,
+    pub fail_blob: bool,
 }
 
 /// Plays the actor: commits facts into an in-memory current turn.
@@ -675,6 +680,25 @@ impl TurnPort for FakePort {
             let spool = MemorySpool::default();
             state.spools.push((tool_call, spool.clone()));
             Ok(Box::new(spool) as Box<dyn OutputSpool>)
+        })
+    }
+
+    fn read_blob(
+        &self,
+        blob: BlobRef,
+        max_bytes: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
+        Box::pin(async move {
+            let mut state = self.state.lock().expect("lock");
+            state.blob_reads.push(max_bytes);
+            if state.fail_blob {
+                return Err(port_error());
+            }
+            Ok(state
+                .blobs
+                .iter()
+                .find(|(digest, _)| *digest == blob.digest)
+                .map(|(_, bytes)| bytes[..bytes.len().min(max_bytes)].to_vec()))
         })
     }
 }

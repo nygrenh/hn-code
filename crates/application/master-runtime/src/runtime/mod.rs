@@ -23,10 +23,12 @@ use crate::{
 };
 
 pub use approvals::{ApprovalListing, ListedApproval, SessionReadout};
+pub use queue::SessionQueueFeed;
 
 mod api;
 mod approvals;
 mod lifecycle;
+mod queue;
 mod sessions;
 
 /// The master runtime: every service of one master process, built from ports only.

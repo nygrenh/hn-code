@@ -30,6 +30,7 @@ pub(super) async fn try_edit(
             command,
             by: device(),
             key,
+            uploads: Vec::new(),
         }),
     )
     .await

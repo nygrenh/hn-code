@@ -14,6 +14,7 @@ mod lifecycle;
 mod pairing;
 mod profiles;
 mod projects;
+mod queue;
 mod resources;
 mod sessions;
 mod startup;

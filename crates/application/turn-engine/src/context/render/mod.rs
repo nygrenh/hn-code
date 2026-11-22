@@ -12,12 +12,14 @@ use session::{
     re_exports::{ArgsContent, Content, ToolStatus},
 };
 
+use super::BlobTexts;
 use crate::convert::block_kind_from_record;
 
 /// Per round: its user or steer messages, the assistant message, then the results.
 pub(super) fn render_turn(
     turn: &BranchTurn,
     caps: ProviderCaps,
+    texts: &BlobTexts,
 ) -> Result<Vec<ChatMessage>, Error> {
     let rounds: BTreeSet<u32> = turn
         .messages
@@ -29,7 +31,7 @@ pub(super) fn render_turn(
     let mut messages = Vec::new();
     for round in rounds {
         let user = turn.messages.iter().filter(|m| m.before_round == round);
-        messages.extend(user.filter_map(user_message));
+        messages.extend(user.filter_map(|message| user_message(message, texts)));
         let mut blocks: Vec<&BlockRecord> = turn
             .blocks
             .iter()
@@ -90,20 +92,32 @@ pub(super) fn message_bytes(message: &ChatMessage) -> usize {
     }
 }
 
-// Blob contents are not loaded: a preview and a note stand in for them.
+// A blob without loaded text renders as its preview and a note.
 fn content_text(content: &Content) -> String {
     match content {
         Content::Inline(text) => text.as_str().to_owned(),
-        Content::Blob { blob, preview } => format!(
-            "{}\n[truncated: the full content is {} bytes]",
-            preview.as_str(),
-            blob.size
-        ),
+        Content::Blob { blob, preview } => truncated(preview.as_str(), blob.size),
     }
 }
 
-fn user_message(message: &MessageRecord) -> Option<ChatMessage> {
-    let mut text = content_text(&message.content);
+fn truncated(prefix: &str, size: u64) -> String {
+    format!("{prefix}\n[truncated: the full content is {size} bytes]")
+}
+
+/// A user message carries its loaded blob text, whole or as a noted prefix.
+fn user_text(content: &Content, texts: &BlobTexts) -> String {
+    match content {
+        Content::Blob { blob, .. } => match texts.get(blob.digest) {
+            Some((text, true)) => text.to_owned(),
+            Some((text, false)) => truncated(text, blob.size),
+            None => content_text(content),
+        },
+        Content::Inline(_) => content_text(content),
+    }
+}
+
+fn user_message(message: &MessageRecord, texts: &BlobTexts) -> Option<ChatMessage> {
+    let mut text = user_text(&message.content, texts);
     for attachment in &message.attachments {
         if !text.is_empty() {
             text.push('\n');

@@ -308,6 +308,7 @@ impl Reader {
             body,
             ClientBody::SubscribeSession(_)
                 | ClientBody::SubscribeSessionList(_)
+                | ClientBody::SubscribeQueue(_)
                 | ClientBody::SubscribeAttention(_)
         );
         if subscribe && !self.reserve_sub(corr, header.sub) {
@@ -329,6 +330,9 @@ impl Reader {
             ClientBody::SubscribeSessionList(subscribe) => self
                 .workers
                 .spawn(subs::session_list(conn, corr, header.sub, subscribe)),
+            ClientBody::SubscribeQueue(subscribe) => self
+                .workers
+                .spawn(subs::queue(conn, corr, header.sub, subscribe)),
             ClientBody::SubscribeAttention(subscribe) => self
                 .workers
                 .spawn(subs::attention(conn, corr, header.sub, subscribe)),
@@ -465,6 +469,7 @@ fn is_read(body: &ClientBody) -> bool {
             | ClientBody::ReadBlob(_)
             | ClientBody::SubscribeSession(_)
             | ClientBody::SubscribeSessionList(_)
+            | ClientBody::SubscribeQueue(_)
             | ClientBody::SubscribeAttention(_)
     )
 }

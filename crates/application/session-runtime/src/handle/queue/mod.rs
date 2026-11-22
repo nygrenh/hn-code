@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use session::{
     QueueSnapshot,
-    re_exports::{IdempotencyKey, ItemId},
+    re_exports::{BlobRef, IdempotencyKey, ItemId},
 };
 use tokio::sync::oneshot;
 use work_queue::{Actor, EditCommand, RetryCommand, WorkItem};
@@ -21,6 +21,9 @@ pub struct EditRequest {
     pub by: Actor,
     /// The idempotency key.
     pub key: IdempotencyKey,
+    /// Finished uploads a replacement may adopt, as for
+    /// [`EnqueueRequest::uploads`](crate::EnqueueRequest::uploads).
+    pub uploads: Vec<BlobRef>,
 }
 
 /// An applied edit.

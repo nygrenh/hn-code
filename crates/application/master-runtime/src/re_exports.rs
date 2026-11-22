@@ -12,15 +12,18 @@ pub use catalog::{
 };
 pub use crypto::NoiseKeyPair;
 pub use exec::CommandExecutor;
-pub use id_base::{DeviceId, IdempotencyKey, InviteId, MasterId, ProfileId, ProjectId, SessionId};
+pub use id_base::{
+    DeviceId, IdempotencyKey, InviteId, ItemId, MasterId, ProfileId, ProjectId, SessionId,
+};
 pub use key_store::{KeyStore, ProviderSecret, WriteOnlySecret};
 pub use runtime_base::BlockingPool;
-pub use session::SessionStore;
+pub use session::{QueueSnapshot, SessionStore};
 pub use session_runtime::{
-    ActorConfig, EnqueueRequest, Enqueued, SessionBlobs, SessionHandle, SessionSpools,
+    ActorConfig, EditRequest, Edited, EnqueueRequest, Enqueued, QueueFeedItem,
+    QueueSubscribeRequest, RetryRequest, SessionBlobs, SessionHandle, SessionSpools,
     SetTitleRequest, StatusView, StopAccepted, StopRequest, SubscribeRequest, SubscriptionItem,
     TitleAccepted,
 };
 pub use time_base::Timestamp;
-pub use work_queue::{Mode, Title};
+pub use work_queue::{Mode, Title, WorkItem};
 pub use worktree::{FileLimits, Workspace};

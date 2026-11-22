@@ -27,6 +27,7 @@ async fn enqueue_replays_the_same_key_and_rejects_another_command() {
         command: turn_command("same"),
         by: device(),
         key,
+        uploads: Vec::new(),
     };
     let first = timeout(WAIT, handle.enqueue(request.clone()))
         .await
@@ -44,6 +45,7 @@ async fn enqueue_replays_the_same_key_and_rejects_another_command() {
         command: turn_command("different"),
         by: device(),
         key,
+        uploads: Vec::new(),
     };
     let error = timeout(WAIT, handle.enqueue(conflict))
         .await
@@ -93,6 +95,7 @@ async fn enqueue_on_a_background_key_other_than_title_is_unsupported() {
         command,
         by: device(),
         key: idempotency_key(),
+        uploads: Vec::new(),
     };
     let error = timeout(WAIT, handle.enqueue(request))
         .await

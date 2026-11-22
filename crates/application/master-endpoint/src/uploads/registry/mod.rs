@@ -11,6 +11,7 @@ use std::{
 use blobs::{BeginUpload, BlobDigest, BlobInfo, MediaType, UploadState};
 use id_base::{DeviceId, IdempotencyKey, SessionId, UploadId};
 use observe_base::tracing::debug;
+use session::re_exports::BlobRef;
 use time_base::Timestamp;
 
 use super::{BlobUploads, UploadFault};
@@ -32,6 +33,13 @@ struct Staged {
 pub(crate) struct Begun {
     pub(crate) upload: UploadId,
     pub(crate) received: u64,
+}
+
+/// A finished upload an enqueue or edit may adopt.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Adoptable {
+    pub(crate) upload: UploadId,
+    pub(crate) blob: BlobRef,
 }
 
 /// The staged uploads of every connection; a pull through the port on each access.
@@ -232,6 +240,60 @@ impl Uploads {
                 && entry.digest == digest
                 && entry.touched.elapsed() <= self.ttl
         })
+    }
+
+    /// The finished, unexpired uploads of `owner` in `session` whose digest is one of
+    /// `digests`. Read from the staging, so uploads finished before a restart count.
+    pub(crate) async fn adoptable(
+        &self,
+        session: SessionId,
+        owner: DeviceId,
+        digests: &[BlobDigest],
+    ) -> Result<Vec<Adoptable>, Error> {
+        if digests.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = wall_now()?;
+        let ttl_ms = i64::try_from(self.ttl.as_millis()).unwrap_or(i64::MAX);
+        let finished = self.port.finished(session, owner).await?;
+        let mut adoptable: Vec<Adoptable> = Vec::new();
+        for status in finished {
+            let fresh = now
+                .unix_millis()
+                .saturating_sub(status.last_chunk_at.unix_millis())
+                <= ttl_ms;
+            if !fresh
+                || !digests.contains(&status.digest)
+                || adoptable
+                    .iter()
+                    .any(|found| found.blob.digest == status.digest)
+            {
+                continue;
+            }
+            let media_type = session::re_exports::MediaType::new(status.media_type.as_str())
+                .map_err(|source| {
+                    master_endpoint_err!(Internal, "staged media type rejected", source)
+                })?;
+            adoptable.push(Adoptable {
+                upload: status.upload_id,
+                blob: BlobRef {
+                    digest: status.digest,
+                    size: status.size,
+                    media_type,
+                },
+            });
+        }
+        Ok(adoptable)
+    }
+
+    /// Removes the staging of adopted uploads; the blobs stay, now referenced.
+    pub(crate) async fn adopted(&self, session: SessionId, owner: DeviceId, uploads: &[UploadId]) {
+        for upload in uploads {
+            self.forget(*upload);
+            if let Err(error) = self.port.abort(session, owner, *upload).await {
+                debug!(error = %error, "adopted upload staging not removed");
+            }
+        }
     }
 
     /// Expires idle uploads: forgets them and lets each session's stage remove its own.

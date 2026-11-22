@@ -125,5 +125,10 @@ pub(crate) fn generate_title(
             Delivery::NextTurn,
         ),
     )?;
-    Ok(EnqueueRequest { command, by, key })
+    Ok(EnqueueRequest {
+        command,
+        by,
+        key,
+        uploads: Vec::new(),
+    })
 }

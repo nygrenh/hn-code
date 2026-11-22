@@ -7,7 +7,7 @@ use session::{
     re_exports::{ToolStatus, TurnId},
 };
 use tau_turn_engine::{
-    AssembledContext, ContextBudget, ContextInput, ErrorKind, UsageSample, assemble,
+    AssembledContext, BlobTexts, ContextBudget, ContextInput, ErrorKind, UsageSample, assemble,
 };
 
 use crate::fixtures::*;
@@ -30,6 +30,7 @@ fn assemble_view(view: &BranchView, budget: ContextBudget, caps: ProviderCaps) -
         tools: &[],
         caps,
         budget,
+        blob_texts: &BlobTexts::new(),
     })
     .expect("assembles")
 }
@@ -168,6 +169,7 @@ fn view_not_ending_with_the_current_turn_is_corrupt() {
         tools: &[],
         caps: CAPS,
         budget: ContextBudget::default(),
+        blob_texts: &BlobTexts::new(),
     })
     .expect_err("corrupt view");
     assert_eq!(error.kind(), ErrorKind::CorruptView { field: "turns" });

@@ -43,7 +43,12 @@ impl SessionActor {
     /// Plans and commits one queue edit, or replays it.
     pub(super) async fn edit(&mut self, request: EditRequest) -> Result<Edited, Error> {
         self.ensure_open()?;
-        let EditRequest { command, by, key } = request;
+        let EditRequest {
+            command,
+            by,
+            key,
+            uploads,
+        } = request;
         let item_id = command.item();
         let digest = WorkCommand::Edit(command.clone()).digest();
         let reference = match self.check_key(by, key, digest).await? {
@@ -56,9 +61,12 @@ impl SessionActor {
             }
             Seen::New(reference) => reference,
         };
-        if let EditCommand::Replace { payload, .. } = &command {
-            self.validate_payload(payload).await?;
-        }
+        let adopted = match &command {
+            EditCommand::Replace { payload, .. } => {
+                self.validate_payload(payload, &uploads).await?
+            }
+            _ => Vec::new(),
+        };
         let at = now()?;
         let mutations = match self.session.queue().edit(&command, Attribution { by, at }) {
             Ok(mutations) => mutations,
@@ -73,6 +81,9 @@ impl SessionActor {
             Err(error) => return Err(Error::queue(error)),
         };
         let mut builder = self.session.begin(at);
+        for blob in &adopted {
+            builder.register_blob(blob);
+        }
         builder.queue_all(mutations);
         builder.idempotency(idempotency_record(
             reference,

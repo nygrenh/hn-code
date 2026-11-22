@@ -252,6 +252,7 @@ pub(crate) fn turn_request(body: &str) -> EnqueueRequest {
         command,
         by: work_queue::Actor::Master,
         key: key(),
+        uploads: Vec::new(),
     }
 }
 

@@ -29,7 +29,8 @@ error_base::define_error!(
 
 pub use config::{TurnConfig, TurnConfigParts};
 pub use context::{
-    AssembledContext, ContextBudget, ContextInput, DEFAULT_CONTEXT_BYTES, UsageSample, assemble,
+    AssembledContext, BlobTexts, ContextBudget, ContextInput, DEFAULT_CONTEXT_BYTES, UsageSample,
+    assemble,
 };
 pub use convert::{effect_from_agent, effect_set_to_record, effect_to_agent, usage_to_record};
 pub use engine::{TurnPorts, TurnSpec, run_turn};

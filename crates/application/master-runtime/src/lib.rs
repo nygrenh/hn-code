@@ -56,7 +56,7 @@ pub use ports::{
     MasterPorts, ModelProviderFactory, SessionBlobsFactory, SessionSpoolsFactory, StoreBlobsFactory,
 };
 pub use runtime::{
-    ApprovalListing, ListedApproval, MasterRuntime, OfferedTool, SessionReadout,
+    ApprovalListing, ListedApproval, MasterRuntime, OfferedTool, SessionQueueFeed, SessionReadout,
     SessionSubscription,
 };
 

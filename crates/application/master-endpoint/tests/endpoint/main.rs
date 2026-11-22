@@ -20,17 +20,20 @@ use crate::{
 };
 
 mod admin;
+mod adoption;
 mod approvals;
 mod carry;
 mod client;
 mod conformance;
 mod decode;
 mod e2e;
+mod e2e_queue;
 mod errors;
 mod fixture;
 mod handshake;
 mod heartbeat;
 mod lifecycle;
+mod queue;
 mod requests;
 mod secrets;
 mod streaming;

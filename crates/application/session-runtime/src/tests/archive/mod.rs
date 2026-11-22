@@ -51,6 +51,7 @@ async fn work_on_an_archived_session_is_refused_until_it_is_unarchived() {
             command: turn_command("after"),
             by: device(),
             key: idempotency_key(),
+            uploads: Vec::new(),
         })
         .await
         .expect_err("archived");

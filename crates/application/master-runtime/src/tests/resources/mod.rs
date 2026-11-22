@@ -87,6 +87,7 @@ fn execute() -> EnqueueRequest {
         command,
         by: work_queue::Actor::Master,
         key: key(),
+        uploads: Vec::new(),
     }
 }
 

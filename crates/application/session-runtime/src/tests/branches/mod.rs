@@ -35,6 +35,7 @@ async fn try_submit(handle: &SessionHandle, command: EnqueueCommand) -> Result<I
             command,
             by: device(),
             key: idempotency_key(),
+            uploads: Vec::new(),
         }),
     )
     .await
