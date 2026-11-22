@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT state FROM masters WHERE master_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "state",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "8eab0367abda6906eca98fb5a0082ec97dd658d8fe7fde35fd8179ea44d08a4f"
+}

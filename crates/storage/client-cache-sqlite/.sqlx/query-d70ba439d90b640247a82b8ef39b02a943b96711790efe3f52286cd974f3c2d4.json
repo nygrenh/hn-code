@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (SELECT COUNT(*) FROM events) + (SELECT COUNT(*) FROM outbox)\n                + (SELECT COUNT(*) FROM cursors) AS \"count!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "d70ba439d90b640247a82b8ef39b02a943b96711790efe3f52286cd974f3c2d4"
+}

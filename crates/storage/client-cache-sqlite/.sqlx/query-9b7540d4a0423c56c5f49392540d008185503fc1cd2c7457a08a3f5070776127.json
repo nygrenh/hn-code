@@ -1,0 +1,63 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT master_id AS \"master_id!\", master_static_pub, label, endpoints,\n            credential_alias, device_id, auto_connect, state, added_at, last_ready_at\n           FROM masters ORDER BY added_at, master_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "master_id!",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "master_static_pub",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "label",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "endpoints",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "credential_alias",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "device_id",
+        "ordinal": 5,
+        "type_info": "Blob"
+      },
+      {
+        "name": "auto_connect",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "state",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "added_at",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_ready_at",
+        "ordinal": 9,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, false, false, false, false, false, false, false, true]
+  },
+  "hash": "9b7540d4a0423c56c5f49392540d008185503fc1cd2c7457a08a3f5070776127"
+}

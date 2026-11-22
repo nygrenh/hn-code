@@ -4614,6 +4614,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tau-client-cache-sqlite"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "tau-client-state",
+ "tau-error-base",
+ "tau-event-log",
+ "tau-event-records",
+ "tau-id-base",
+ "tau-storage-base",
+ "tau-time-base",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "tau-client-runtime"
 version = "0.1.0"
 dependencies = [

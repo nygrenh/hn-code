@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT hash FROM events WHERE master_id = ?1 AND session_id = ?2 AND seq = ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "hash",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [false]
+  },
+  "hash": "829177c00757fd4f1b828e0444787dcf698c4ed664e73679260fa5fc4b8829f1"
+}

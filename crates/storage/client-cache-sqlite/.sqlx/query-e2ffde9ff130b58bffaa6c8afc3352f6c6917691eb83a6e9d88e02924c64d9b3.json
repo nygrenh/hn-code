@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE outbox SET payload = ?1, state = ?2, attempts = ?3,\n                    owner_heartbeat_at = MAX(owner_heartbeat_at, ?4)\n                 WHERE master_id = ?5 AND idempotency_key = ?6",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "e2ffde9ff130b58bffaa6c8afc3352f6c6917691eb83a6e9d88e02924c64d9b3"
+}

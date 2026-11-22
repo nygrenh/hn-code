@@ -16,15 +16,18 @@ error_base::define_error!(
     client_state_err {
         Invalid { field: &'static str },
         Entropy,
-        Port { name: &'static str }
+        Port { name: &'static str },
+        PortConflict { name: &'static str }
     }
 );
 
 pub use config::ClientConfig;
 pub use machine::{ClientState, ConnectionId, Effect, Input, OutboundFrame, TransportEvent};
 pub use ports::{
-    CacheWrite, CachedMaster, CachedRecord, ClientCache, CredentialStore, DeviceCredential,
-    Entropy, OsEntropy,
+    CacheWrite, CachedCursor, CachedMaster, CachedRecord, CatalogKey, CatalogRow, ClientCache,
+    ClientRegistry, CredentialStore, CursorScope, DeviceCredential, Entropy, MAX_CATALOG_ROW_BYTES,
+    MAX_OUTBOX_PAYLOAD_BYTES, MasterState, OUTBOX_HEARTBEAT_INTERVAL, OUTBOX_OWNER_STALE_AFTER,
+    OsEntropy, OutboxStore, OwnerInstance, RegistryRecord, StoredIntent,
 };
 
 mod attention;

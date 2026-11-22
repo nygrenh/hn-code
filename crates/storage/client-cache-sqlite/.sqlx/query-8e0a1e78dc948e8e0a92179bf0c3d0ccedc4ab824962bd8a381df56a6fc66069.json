@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT scope, session_id, cursor FROM cursors WHERE master_id = ?1\n         ORDER BY scope, session_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "scope",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "cursor",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false]
+  },
+  "hash": "8e0a1e78dc948e8e0a92179bf0c3d0ccedc4ab824962bd8a381df56a6fc66069"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT session_id AS \"session_id!\", head_seq, head_hash FROM cached_sessions\n           WHERE master_id = ?1 AND session_id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "head_seq",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "head_hash",
+        "ordinal": 2,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false, false, false]
+  },
+  "hash": "00cadd23137eec02323a9298bd14e8cbe83a3a69320e90a16172f7c4a0919be4"
+}

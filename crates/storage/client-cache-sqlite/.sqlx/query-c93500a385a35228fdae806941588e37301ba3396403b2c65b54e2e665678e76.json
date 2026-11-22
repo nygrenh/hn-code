@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE cached_sessions SET last_access_at = MAX(last_access_at, ?1)\n             WHERE master_id = ?2 AND session_id = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c93500a385a35228fdae806941588e37301ba3396403b2c65b54e2e665678e76"
+}

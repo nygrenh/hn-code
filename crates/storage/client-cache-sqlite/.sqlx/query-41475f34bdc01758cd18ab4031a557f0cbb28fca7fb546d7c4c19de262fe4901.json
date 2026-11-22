@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE outbox SET owner_heartbeat_at = MAX(owner_heartbeat_at, ?1)\n         WHERE owner_instance = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "41475f34bdc01758cd18ab4031a557f0cbb28fca7fb546d7c4c19de262fe4901"
+}

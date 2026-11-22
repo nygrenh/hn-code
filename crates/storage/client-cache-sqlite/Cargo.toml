@@ -1,0 +1,31 @@
+[package]
+name = "tau-client-cache-sqlite"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+client-state = { workspace = true }
+error-base = { workspace = true }
+event-log = { workspace = true }
+event-records = { workspace = true }
+id-base = { workspace = true }
+sqlx = { workspace = true, features = [
+  "sqlite",
+  "runtime-tokio",
+  "migrate",
+  "macros",
+] }
+storage-base = { workspace = true }
+time-base = { workspace = true }
+# The cache thread's current-thread runtime drives sqlx; time backs its timeouts.
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[dev-dependencies]
+event-records = { workspace = true, features = ["test-kinds"] }
+tempfile = { version = "3.27.0", default-features = false }

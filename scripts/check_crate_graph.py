@@ -125,6 +125,8 @@ def _violation(crate: Crate, dep_name: str, dep: Crate | None) -> str | None:
         return "client crates must not depend on application crates or core storage adapters"
     if crate.category == "storage" and dep.category == "application":
         return "storage adapters must not depend on application crates"
+    if crate.name in CLIENT_PORT_STORAGE and dep.name in CORE_STORAGE:
+        return "the client cache adapter must not depend on core storage adapters"
     if dep.category == "client" and crate.category not in {"client", "binaries"} and crate.name not in CLIENT_PORT_STORAGE:
         return "core crates must not depend on client crates"
     return None

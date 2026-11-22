@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO catalog_cache (master_id, scope, entity_id, change_seq, row)\n         VALUES (?1, ?2, ?3, ?4, ?5)\n         ON CONFLICT (master_id, scope, entity_id) DO UPDATE SET\n            change_seq = excluded.change_seq, row = excluded.row\n         WHERE excluded.change_seq > catalog_cache.change_seq",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "d2893e6258daa921fa6789e8db3a60362c3865dd60c6a0f8ee27a5d2a085a360"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT record FROM events WHERE session_id = ?1 AND seq = 2",
+  "describe": {
+    "columns": [
+      {
+        "name": "record",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "c101aa0163d99766ed97bd2753722c42b18d7f52a9bffe1e77d02223ccd76b2d"
+}

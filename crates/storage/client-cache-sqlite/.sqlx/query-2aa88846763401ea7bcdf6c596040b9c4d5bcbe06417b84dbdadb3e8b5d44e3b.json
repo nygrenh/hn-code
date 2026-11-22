@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM outbox WHERE master_id = ?1 AND idempotency_key = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2aa88846763401ea7bcdf6c596040b9c4d5bcbe06417b84dbdadb3e8b5d44e3b"
+}

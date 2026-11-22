@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM masters WHERE master_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "21205e5ea672952a0a549f688d56d6b87bc6dc638559bc1294ec6537c91c6380"
+}

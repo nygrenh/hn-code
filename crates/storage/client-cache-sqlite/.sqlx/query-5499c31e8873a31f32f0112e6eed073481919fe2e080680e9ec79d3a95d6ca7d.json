@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT seq, record, hash FROM events WHERE master_id = ?1 AND session_id = ?2\n             ORDER BY seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "seq",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "record",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "hash",
+        "ordinal": 2,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false, false, false]
+  },
+  "hash": "5499c31e8873a31f32f0112e6eed073481919fe2e080680e9ec79d3a95d6ca7d"
+}

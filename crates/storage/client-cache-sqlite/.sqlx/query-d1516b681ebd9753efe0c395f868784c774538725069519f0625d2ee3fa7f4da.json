@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO cached_sessions (master_id, session_id, head_seq, head_hash, bytes,\n            last_access_at)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6)\n         ON CONFLICT (master_id, session_id) DO UPDATE SET\n            head_seq = excluded.head_seq, head_hash = excluded.head_hash,\n            bytes = cached_sessions.bytes + excluded.bytes,\n            last_access_at = excluded.last_access_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "d1516b681ebd9753efe0c395f868784c774538725069519f0625d2ee3fa7f4da"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO outbox (master_id, idempotency_key, session_id, order_key, payload,\n                    state, attempts, created_at, owner_instance, owner_heartbeat_at)\n                 VALUES (?1, ?2, ?3,\n                    (SELECT COALESCE(MAX(order_key), 0) + 1 FROM outbox WHERE master_id = ?1),\n                    ?4, ?5, ?6, ?7, ?8, ?9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "911d3c4775810b519b45b80fe277de2b5ff777d5254d82245490621b7156f61e"
+}

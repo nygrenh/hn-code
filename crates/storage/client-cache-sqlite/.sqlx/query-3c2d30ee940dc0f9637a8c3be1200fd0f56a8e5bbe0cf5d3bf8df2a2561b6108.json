@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO masters (master_id, master_static_pub, label, endpoints, credential_alias,\n            device_id, auto_connect, state, added_at, last_ready_at)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)\n         ON CONFLICT (master_id) DO UPDATE SET\n            label = excluded.label, endpoints = excluded.endpoints,\n            credential_alias = excluded.credential_alias, device_id = excluded.device_id,\n            auto_connect = excluded.auto_connect, state = excluded.state,\n            added_at = excluded.added_at, last_ready_at = excluded.last_ready_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "3c2d30ee940dc0f9637a8c3be1200fd0f56a8e5bbe0cf5d3bf8df2a2561b6108"
+}
