@@ -33,6 +33,8 @@ pub struct RuntimeConfig {
     pub input_capacity: usize,
     /// Masters held at once; each has at most one connection task.
     pub max_masters: usize,
+    /// Store writes waiting for the store worker; more are dropped and reported.
+    pub store_queue: usize,
     /// Deadline of one WebSocket connect attempt or one frame write.
     pub io_timeout: Duration,
     /// Deadline of the three Noise handshake messages (S3-2 §1.2).
@@ -49,6 +51,7 @@ impl Default for RuntimeConfig {
             connection_queue: 256,
             input_capacity: 1024,
             max_masters: 64,
+            store_queue: 1024,
             io_timeout: Duration::from_secs(10),
             handshake_timeout: Duration::from_secs(10),
         }
@@ -64,6 +67,7 @@ impl RuntimeConfig {
             ("connection_queue", self.connection_queue),
             ("input_capacity", self.input_capacity),
             ("max_masters", self.max_masters),
+            ("store_queue", self.store_queue),
         ];
         match fields.into_iter().find(|(_, value)| *value == 0) {
             Some((field, _)) => Err(client_runtime_err!(

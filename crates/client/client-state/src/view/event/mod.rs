@@ -348,6 +348,14 @@ pub enum ClientEvent {
         /// The master.
         master: MasterId,
     },
+    /// Cached rows were loaded: the session list reads offline, and this many
+    /// cached sessions open without the master.
+    CacheLoaded {
+        /// The master.
+        master: MasterId,
+        /// Cached sessions available offline.
+        sessions: usize,
+    },
     /// An intent advanced.
     Intent {
         /// The intent.

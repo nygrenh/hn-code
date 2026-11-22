@@ -18,7 +18,7 @@ pub use attention::{
 pub use catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileParams,
     ProfileView, ProjectView, SessionDetailView, SessionListView, SessionRow, SessionRuleView,
-    StopAcceptedView, StopTargetView, ToolView, WorkItemView,
+    StopAcceptedView, StopTargetView, ToolView, ViewSource, WorkItemView,
 };
 pub use codes::{
     ApprovalOutcome, ApprovalState, BlockAbortReason, BlockKind, DeviceKind, Effects, FailureClass,
@@ -29,6 +29,7 @@ pub use codes::{
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket,
 };
+pub use devices::{CreatedInvite, DeviceInfoView, InviteInfoView, InviteLink};
 pub use event::{
     AttentionChange, ClientEvent, IntegrityFailure, IntegrityFault, OutputSource,
     ProtocolViolation, SessionChange,
@@ -57,6 +58,7 @@ mod attention;
 mod catalog;
 mod codes;
 mod connection;
+mod devices;
 mod event;
 mod intent;
 mod queue;

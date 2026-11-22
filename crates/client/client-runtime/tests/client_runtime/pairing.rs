@@ -3,8 +3,9 @@
 use id_base::InviteId;
 use key_store::KeyStore;
 use protocol::ClientBody;
+use tau_client_runtime::re_exports::ClientRegistry;
 use tau_client_runtime::re_exports::view::{ClientEvent, DeviceKind, PairingSecret, PairingTicket};
-use tau_client_runtime::{ErrorKind, Invite, KeyStoreCredentials, RegistryStore, RuntimeEvent};
+use tau_client_runtime::{ErrorKind, Invite, KeyStoreCredentials, RuntimeEvent};
 
 use crate::common::{Fixture, bounded, config, deadline, wait_event, wait_ready};
 use crate::fake::{FakeMaster, Options, Seen};
@@ -64,7 +65,7 @@ async fn invite_pairs_persists_the_credential_and_reconnects_as_paired() {
             .get_device_credential(&KeyStoreCredentials::alias(master))
             .unwrap();
         assert_eq!(stored.master_static_key(), fake.key().as_bytes());
-        assert_eq!(fixture.registry.load().unwrap().len(), 1);
+        assert_eq!(fixture.registry.masters().unwrap().len(), 1);
 
         let again = handle.add_master(invite(&fake)).await.unwrap_err();
         assert_eq!(again.kind(), ErrorKind::AlreadyRegistered);
@@ -112,7 +113,7 @@ async fn removing_an_unknown_master_fails_and_removing_a_known_one_forgets_it() 
         .await;
         runtime.shutdown(deadline()).await.unwrap();
         // The forget job ran before shutdown returned.
-        assert!(fixture.registry.load().unwrap().is_empty());
+        assert!(fixture.registry.masters().unwrap().is_empty());
         let error = fixture
             .keys
             .get_device_credential(&KeyStoreCredentials::alias(fake.id()))

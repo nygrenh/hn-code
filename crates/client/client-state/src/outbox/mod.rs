@@ -7,17 +7,39 @@
 )]
 use crate::prelude::*;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use id_base::{IdempotencyKey, SessionId};
 use protocol::Corr;
+use time_base::Timestamp;
 
 use crate::view::{IntentId, Mutation, OutboxRow, OutboxState, RpcFailure};
 
+pub(crate) use persist::{decode_payload, encode_payload};
 pub(crate) use upload::{MESSAGE_MEDIA_TYPE, Upload, UploadFault, needs_upload};
 
+mod persist;
 mod upload;
+
+/// Keys of finished entries remembered, so a stale claim does not resurrect them.
+const MAX_FINISHED: usize = 1024;
+
+/// What the device store must learn about the outbox.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Journal {
+    /// The entry was added or changed.
+    Put(IntentId),
+    /// A stored entry ended.
+    Removed(IdempotencyKey),
+}
+
+/// The stored form of an entry: when it was queued and its encoded change.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Stored {
+    pub(crate) created_at: Timestamp,
+    pub(crate) payload: Vec<u8>,
+}
 
 /// Ordering scope: a session's changes keep intent order; master-scope ones too.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -40,6 +62,8 @@ pub(crate) struct OutboxEntry {
     retry_at: Option<Instant>,
     attempts: u32,
     queued_at: Instant,
+    /// `None` keeps the entry in memory only.
+    pub(crate) stored: Option<Stored>,
 }
 
 impl OutboxEntry {
@@ -64,6 +88,10 @@ impl OutboxEntry {
     pub(crate) const fn conflict(&self) -> Option<&RpcFailure> {
         self.conflict.as_ref()
     }
+
+    pub(crate) const fn attempts(&self) -> u32 {
+        self.attempts
+    }
 }
 
 /// Bounded FIFO of unconfirmed changes; confirmed entries leave it.
@@ -71,13 +99,53 @@ impl OutboxEntry {
 pub(crate) struct Outbox {
     entries: VecDeque<OutboxEntry>,
     capacity: usize,
+    journal: Vec<Journal>,
+    finished: VecDeque<IdempotencyKey>,
+    finished_set: HashSet<IdempotencyKey>,
 }
 
 impl Outbox {
-    pub(crate) const fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self {
             entries: VecDeque::new(),
             capacity,
+            journal: Vec::new(),
+            finished: VecDeque::new(),
+            finished_set: HashSet::new(),
+        }
+    }
+
+    /// Store changes since the last call, in order.
+    pub(crate) fn take_journal(&mut self) -> Vec<Journal> {
+        std::mem::take(&mut self.journal)
+    }
+
+    pub(crate) fn holds_key(&self, key: IdempotencyKey) -> bool {
+        self.entries.iter().any(|entry| entry.key == key)
+    }
+
+    /// Whether an entry with `key` ended in this run.
+    pub(crate) fn finished_key(&self, key: IdempotencyKey) -> bool {
+        self.finished_set.contains(&key)
+    }
+
+    fn ended(&mut self, entry: &OutboxEntry) {
+        if entry.stored.is_some() {
+            self.journal.push(Journal::Removed(entry.key));
+        }
+        if self.finished_set.insert(entry.key) {
+            self.finished.push_back(entry.key);
+        }
+        while self.finished.len() > MAX_FINISHED {
+            if let Some(oldest) = self.finished.pop_front() {
+                self.finished_set.remove(&oldest);
+            }
+        }
+    }
+
+    fn changed(&mut self, intent: IntentId) {
+        if self.get(intent).is_some_and(|entry| entry.stored.is_some()) {
+            self.journal.push(Journal::Put(intent));
         }
     }
 
@@ -90,21 +158,44 @@ impl Outbox {
         intent: IntentId,
         key: IdempotencyKey,
         mutation: Mutation,
-        now: Instant,
+        queued_at: Instant,
+        stored: Option<Stored>,
+    ) {
+        self.restore(
+            intent,
+            key,
+            mutation,
+            queued_at,
+            stored,
+            (OutboxState::Pending, 0),
+        );
+    }
+
+    /// Adds an entry in `state` after `attempts` sends, as a claimed one resumes.
+    pub(crate) fn restore(
+        &mut self,
+        intent: IntentId,
+        key: IdempotencyKey,
+        mutation: Mutation,
+        queued_at: Instant,
+        stored: Option<Stored>,
+        (state, attempts): (OutboxState, u32),
     ) {
         self.entries.push_back(OutboxEntry {
             intent,
             key,
             mutation,
             upload: None,
-            state: OutboxState::Pending,
+            state,
             conflict: None,
             rebases: 0,
             corr: None,
             retry_at: None,
-            attempts: 0,
-            queued_at: now,
+            attempts,
+            queued_at,
+            stored,
         });
+        self.changed(intent);
     }
 
     /// Intents to send now: `Uncertain` first, then `Pending`, in intent order.
@@ -153,6 +244,7 @@ impl Outbox {
             entry.retry_at = None;
             entry.attempts = entry.attempts.saturating_add(1);
         }
+        self.changed(intent);
     }
 
     /// Outcome unknown: resend after `retry_at`, or at the next `Ready` without one.
@@ -193,18 +285,42 @@ impl Outbox {
     }
 
     /// Re-issues a conflicted entry against `revision` under a new key.
-    pub(crate) fn rebase(&mut self, intent: IntentId, key: IdempotencyKey, revision: u32) -> bool {
-        let Some(entry) = self
-            .get_mut(intent)
-            .filter(|entry| entry.state == OutboxState::Conflict)
+    /// The stored form follows: the old key ends, the new one is stored when
+    /// `payload` is given.
+    pub(crate) fn rebase(
+        &mut self,
+        intent: IntentId,
+        key: IdempotencyKey,
+        revision: u32,
+        payload: impl FnOnce(&Mutation, IdempotencyKey) -> Option<Vec<u8>>,
+    ) -> bool {
+        let Some(index) = self
+            .entries
+            .iter()
+            .position(|entry| entry.intent == intent && entry.state == OutboxState::Conflict)
         else {
             return false;
         };
+        let Some(entry) = self.entries.get_mut(index) else {
+            return false;
+        };
+        let old_key = entry.key;
+        let was_stored = entry.stored.is_some();
         entry.mutation.rebase(revision);
         entry.key = key;
         entry.state = OutboxState::Pending;
         entry.conflict = None;
         entry.rebases = entry.rebases.saturating_add(1);
+        entry.stored = entry.stored.take().and_then(|stored| {
+            payload(&entry.mutation, key).map(|payload| Stored {
+                created_at: stored.created_at,
+                payload,
+            })
+        });
+        if was_stored {
+            self.journal.push(Journal::Removed(old_key));
+        }
+        self.changed(intent);
         true
     }
 
@@ -218,7 +334,9 @@ impl Outbox {
             .entries
             .iter()
             .position(|entry| entry.intent == intent)?;
-        self.entries.remove(index)
+        let entry = self.entries.remove(index)?;
+        self.ended(&entry);
+        Some(entry)
     }
 
     /// The connection ended: everything sent is now of unknown outcome, and an
@@ -254,14 +372,19 @@ impl Outbox {
             .filter(|entry| now.saturating_duration_since(entry.queued_at) >= max_age)
             .map(|entry| entry.intent)
             .collect();
-        self.entries
-            .retain(|entry| !expired.contains(&entry.intent));
+        for intent in &expired {
+            self.remove(*intent);
+        }
         expired
     }
 
     /// Removes every entry, for a master that can no longer be used.
     pub(crate) fn drain(&mut self) -> Vec<IntentId> {
-        self.entries.drain(..).map(|entry| entry.intent).collect()
+        let entries: Vec<OutboxEntry> = self.entries.drain(..).collect();
+        for entry in &entries {
+            self.ended(entry);
+        }
+        entries.into_iter().map(|entry| entry.intent).collect()
     }
 
     /// The next future retry; one already due waits for room, not for time.

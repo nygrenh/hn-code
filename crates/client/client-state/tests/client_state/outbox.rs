@@ -375,6 +375,7 @@ fn entropy_failure_rejects_the_intent_and_queues_nothing() {
             endpoints: Vec::new(),
             auto_connect: false,
             ticket: None,
+            state: tau_client_state::MasterState::Active,
         }),
     );
     let id = IntentId::new(1);

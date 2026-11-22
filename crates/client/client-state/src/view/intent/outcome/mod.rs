@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::fmt;
 
-use id_base::{IdempotencyKey, ItemId, ProfileId, ProjectId, SessionId};
+use id_base::{IdempotencyKey, InviteId, ItemId, ProfileId, ProjectId, SessionId};
 
 use super::super::catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileView,
@@ -12,6 +12,7 @@ use super::super::catalog::{
 use super::super::codes::{
     ApprovalState, ItemKind, ItemState, NotFoundEntity, RpcCode, SessionStatus,
 };
+use super::super::devices::{CreatedInvite, DeviceInfoView, InviteInfoView};
 use super::super::session::Actor;
 use super::mutation::MutationKind;
 use super::{IntentId, PageCursor};
@@ -80,6 +81,16 @@ pub enum IntentReply {
     },
     /// Approval listing.
     Approvals(Vec<ApprovalSummaryView>),
+    /// Device listing, revoked devices included.
+    Devices(Vec<DeviceInfoView>),
+    /// A device was renamed or revoked.
+    Device(Box<DeviceInfoView>, Replayed),
+    /// Invite listing, without codes.
+    Invites(Vec<InviteInfoView>),
+    /// A new invite with its code; show it once, never store it.
+    InviteCreated(Box<CreatedInvite>),
+    /// An invite was revoked.
+    InviteRevoked(InviteId, Replayed),
 }
 
 /// What the server state was when a precondition failed.
@@ -117,6 +128,10 @@ pub enum PreconditionView {
     LaneMismatch,
     /// Sessions of the project are not archived.
     ActiveSessions(u32),
+    /// The device is the master's last active one and cannot be revoked remotely.
+    LastDevice,
+    /// The invite was used, expired or revoked; a replay cannot return its code.
+    InviteConsumed,
     /// A state this build shows only generically.
     Other,
 }

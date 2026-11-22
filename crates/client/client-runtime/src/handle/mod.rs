@@ -11,15 +11,16 @@ use crypto::NoiseKeyPair;
 use id_base::MasterId;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
+use crate::credentials::KeyStoreCredentials;
 use crate::events::{EventStream, RuntimeEvent};
-use crate::registry::{Invite, MasterEntry};
+use crate::registry::Invite;
 use crate::snapshot::ClientSnapshot;
 
 /// A request to the state owner.
 pub(crate) enum Command {
     Intent(IntentId, Intent),
     AddMaster {
-        entry: MasterEntry,
+        record: Box<client_state::RegistryRecord>,
         device: NoiseKeyPair,
         ticket: PairingTicket,
         reply: oneshot::Sender<Result<MasterId, Error>>,
@@ -42,9 +43,9 @@ impl fmt::Debug for Command {
                 .field(id)
                 .field(intent)
                 .finish(),
-            Self::AddMaster { entry, ticket, .. } => formatter
+            Self::AddMaster { record, ticket, .. } => formatter
                 .debug_struct("AddMaster")
-                .field("entry", entry)
+                .field("record", record)
                 .field("ticket", ticket)
                 .finish_non_exhaustive(),
             Self::RemoveMaster { master, .. } => formatter
@@ -169,6 +170,7 @@ impl ClientHandle {
     /// # Errors
     ///
     /// [`ErrorKind::Entropy`] when no keypair can be generated,
+    /// [`ErrorKind::LocalStore`] when the wall clock is unreadable,
     /// [`ErrorKind::AlreadyRegistered`] when the master is known (pair it with
     /// [`Intent::Pair`] instead), [`ErrorKind::Busy`] at the master limit and
     /// [`ErrorKind::ShuttingDown`]. Nothing is registered on error.
@@ -181,10 +183,23 @@ impl ClientHandle {
         let device = crypto::generate_noise_keypair().map_err(|error| {
             client_runtime_err!(Entropy, "device keypair could not be generated", error)
         })?;
-        let entry = MasterEntry::new(invite.master_key, invite.label, invite.endpoints);
+        let id = invite.master_key.master_id();
+        let added_at = time_base::Timestamp::now()
+            .map_err(|error| Error::local_store("wall clock is unreadable", error))?;
+        let record = client_state::RegistryRecord {
+            master_key: *invite.master_key.as_bytes(),
+            label: invite.label,
+            endpoints: invite.endpoints,
+            credential_alias: KeyStoreCredentials::alias(id).as_str().to_owned(),
+            device_id: id_base::DeviceId::from_static_pub(device.public_key().as_bytes()),
+            auto_connect: true,
+            state: client_state::MasterState::Active,
+            added_at,
+            last_ready_at: None,
+        };
         let (reply, answer) = oneshot::channel();
         self.request(Command::AddMaster {
-            entry,
+            record: Box::new(record),
             device,
             ticket: invite.ticket,
             reply,
@@ -193,7 +208,8 @@ impl ClientHandle {
         answer.await.map_err(|_dropped| Error::shutting_down())?
     }
 
-    /// Disconnects and forgets a master, its credential and registry entry.
+    /// Disconnects and forgets a master: its credential, registry entry, cached
+    /// data and stored outbox entries.
     ///
     /// # Errors
     ///

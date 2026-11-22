@@ -8,9 +8,10 @@ use std::time::Instant;
 use id_base::{MasterId, SessionId};
 use protocol::{ClientBody, Corr, Decoded, FrameHeaderParts, StaticPub, WireCodec};
 
-use crate::config::ClientConfig;
+use crate::config::{ClientConfig, OutboxDurability};
 use crate::master::{Ctx, MasterState};
-use crate::ports::Entropy;
+use crate::ports::{CachedMaster, Clock, Entropy, SystemClock};
+use crate::store::{ClaimedIntent, StoreWrite};
 use crate::view::{
     AttentionView, ClientEvent, ConnectionView, Intent, IntentFailure, IntentId, IntentStatus,
     MasterSpec, OutboxRow, QueueView, SessionListView, SessionView,
@@ -95,6 +96,21 @@ pub enum Input {
     },
     /// A UI request.
     Intent(IntentId, Intent),
+    /// What the cache holds for a master, read once before it connects. Catalog
+    /// rows and cursors seed the projections; sessions open from their records.
+    CacheLoaded {
+        /// The master.
+        master: MasterId,
+        /// The cached data.
+        cached: Box<CachedMaster>,
+    },
+    /// Outbox entries this runtime now owns: queued again and resent with their keys.
+    IntentsClaimed {
+        /// The master.
+        master: MasterId,
+        /// The entries, in intent order.
+        intents: Vec<ClaimedIntent>,
+    },
     /// The time from the latest [`Effect::Wake`] arrived.
     Tick,
 }
@@ -143,12 +159,16 @@ pub enum Effect {
     Wake(Instant),
     /// Delivers an event to UIs.
     Emit(ClientEvent),
+    /// Writes to the device store, in order and off the state owner. A failed
+    /// write loses only durability; the master stays the source of truth.
+    Persist(StoreWrite),
 }
 
 /// The client core. One owner calls [`ClientState::handle`]; reads are snapshots.
 pub struct ClientState {
     config: ClientConfig,
     entropy: Box<dyn Entropy>,
+    clock: Box<dyn Clock>,
     masters: BTreeMap<MasterId, MasterState>,
     next_conn: u64,
     last_wake: Option<Instant>,
@@ -166,15 +186,24 @@ impl fmt::Debug for ClientState {
 }
 
 impl ClientState {
-    /// A core with no masters. `entropy` provides idempotency keys and jitter.
+    /// A core with no masters. `entropy` provides idempotency keys and jitter;
+    /// stored outbox entries take their time from [`SystemClock`].
     pub fn new(config: ClientConfig, entropy: Box<dyn Entropy>) -> Self {
         Self {
             config,
             entropy,
+            clock: Box::new(SystemClock),
             masters: BTreeMap::new(),
             next_conn: 1,
             last_wake: None,
         }
+    }
+
+    /// Replaces the wall clock stored outbox entries are stamped and aged with.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Box<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Applies one input at time `now` and returns the effects to run, in order.
@@ -187,6 +216,7 @@ impl ClientState {
             now,
             config: &self.config,
             entropy: self.entropy.as_mut(),
+            clock: self.clock.as_mut(),
             next_conn: &mut self.next_conn,
             effects: &mut effects,
         };
@@ -198,7 +228,9 @@ impl ClientState {
                     .masters
                     .entry(id)
                     .or_insert_with(|| MasterState::new(spec, ctx.config));
-                ctx.emit(ClientEvent::OutboxVolatile { master: id });
+                if ctx.config.outbox == OutboxDurability::Volatile {
+                    ctx.emit(ClientEvent::OutboxVolatile { master: id });
+                }
                 if auto_connect {
                     master.connect(&mut ctx);
                 }
@@ -243,6 +275,16 @@ impl ClientState {
                     status: IntentStatus::Failed(IntentFailure::UnknownMaster),
                 }),
             },
+            Input::CacheLoaded { master, cached } => {
+                if let Some(master) = self.masters.get_mut(&master) {
+                    master.on_cache_loaded(&mut ctx, *cached);
+                }
+            }
+            Input::IntentsClaimed { master, intents } => {
+                if let Some(master) = self.masters.get_mut(&master) {
+                    master.on_intents_claimed(&mut ctx, intents);
+                }
+            }
             Input::Tick => {
                 // The armed wake just fired, so the next one must be asked for anew.
                 self.last_wake = None;
@@ -250,6 +292,16 @@ impl ClientState {
                     master.on_tick(&mut ctx);
                 }
             }
+        }
+        for master in self.masters.values_mut() {
+            master.flush_outbox(&mut Ctx {
+                now,
+                config: &self.config,
+                entropy: self.entropy.as_mut(),
+                clock: self.clock.as_mut(),
+                next_conn: &mut self.next_conn,
+                effects: &mut effects,
+            });
         }
         self.schedule_wake(now, &mut effects);
         effects

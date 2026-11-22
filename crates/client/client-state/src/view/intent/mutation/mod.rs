@@ -1,7 +1,9 @@
 //! Durable changes.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, ItemId, MasterId, ProjectId, RuleId, SessionId, TurnId};
+use id_base::{
+    ApprovalId, DeviceId, InviteId, ItemId, MasterId, ProjectId, RuleId, SessionId, TurnId,
+};
 
 use super::super::catalog::ProfileParams;
 use super::super::codes::{ItemKind, Mode};
@@ -239,6 +241,41 @@ pub enum Mutation {
         /// Target branch.
         target: ApplyTarget,
     },
+    /// Creates a single-use invite. Its reply carries the code, so it is sent
+    /// once and never stored; resend it with [`super::Intent::MutateKeyed`] and
+    /// the same key to get the same code while the invite is open.
+    CreateInvite {
+        /// The master.
+        master: MasterId,
+        /// Label, at most 64 bytes.
+        label: String,
+        /// Lifetime in seconds, 60..900.
+        ttl_s: u32,
+    },
+    /// Revokes an open invite; a used or expired one is a no-op.
+    RevokeInvite {
+        /// The master.
+        master: MasterId,
+        /// The invite.
+        invite: InviteId,
+    },
+    /// Renames a paired device.
+    RenameDevice {
+        /// The master.
+        master: MasterId,
+        /// The device.
+        device: DeviceId,
+        /// New name, 1..64 bytes.
+        name: String,
+    },
+    /// Revokes a device: its connections end with `revoked`. The master refuses
+    /// to revoke its last active device.
+    RevokeDevice {
+        /// The master.
+        master: MasterId,
+        /// The device.
+        device: DeviceId,
+    },
 }
 
 /// What a change is scoped to.
@@ -299,6 +336,14 @@ pub enum MutationKind {
     Commit,
     /// [`Mutation::Apply`].
     Apply,
+    /// [`Mutation::CreateInvite`].
+    CreateInvite,
+    /// [`Mutation::RevokeInvite`].
+    RevokeInvite,
+    /// [`Mutation::RenameDevice`].
+    RenameDevice,
+    /// [`Mutation::RevokeDevice`].
+    RevokeDevice,
 }
 
 impl Mutation {
@@ -313,9 +358,12 @@ impl Mutation {
 
     fn scope(&self) -> Scope {
         match self {
-            Self::RegisterProject { master, .. } | Self::AddProfile { master, .. } => {
-                Scope::Master(*master)
-            }
+            Self::RegisterProject { master, .. }
+            | Self::AddProfile { master, .. }
+            | Self::CreateInvite { master, .. }
+            | Self::RevokeInvite { master, .. }
+            | Self::RenameDevice { master, .. }
+            | Self::RevokeDevice { master, .. } => Scope::Master(*master),
             Self::CreateSession { project, .. } => Scope::Project(*project),
             Self::RenameSession { session, .. }
             | Self::ArchiveSession { session }
@@ -374,6 +422,10 @@ impl Mutation {
             Self::Execute { .. } => MutationKind::Execute,
             Self::Commit { .. } => MutationKind::Commit,
             Self::Apply { .. } => MutationKind::Apply,
+            Self::CreateInvite { .. } => MutationKind::CreateInvite,
+            Self::RevokeInvite { .. } => MutationKind::RevokeInvite,
+            Self::RenameDevice { .. } => MutationKind::RenameDevice,
+            Self::RevokeDevice { .. } => MutationKind::RevokeDevice,
         }
     }
 
@@ -465,5 +517,16 @@ impl Mutation {
                 ..
             }
         )
+    }
+
+    /// Whether the change or its reply carries a secret: sent once, never queued.
+    pub(crate) const fn sent_once(&self) -> bool {
+        self.carries_secret() || matches!(self, Self::CreateInvite { .. })
+    }
+
+    /// Whether the outbox may write it to the device store (S3-3 §9.3): never a
+    /// profile change, which may carry a secret, nor one that is sent once.
+    pub(crate) const fn storable(&self) -> bool {
+        !self.sent_once() && !matches!(self, Self::AddProfile { .. })
     }
 }

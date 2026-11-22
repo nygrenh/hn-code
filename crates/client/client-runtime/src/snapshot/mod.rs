@@ -8,10 +8,10 @@ use crate::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use client_state::ClientState;
 use client_state::view::{
     AttentionView, ConnectionView, OutboxRow, Q, QueueView, SessionListView, SessionView,
 };
+use client_state::{ClientState, RegistryRecord};
 use id_base::{MasterId, SessionId};
 
 /// One master's state at one point in time.
@@ -21,9 +21,16 @@ pub struct MasterSnapshot {
     session_list: Arc<SessionListView>,
     attention: Arc<AttentionView>,
     outbox: Arc<[OutboxRow]>,
+    record: Option<RegistryRecord>,
 }
 
 impl MasterSnapshot {
+    /// The registry entry: label, endpoints, auto-connect, revoked or active,
+    /// last Ready time. `None` only while a master is being removed.
+    pub fn record(&self) -> Option<&RegistryRecord> {
+        self.record.as_ref()
+    }
+
     /// The attention feed: pending approvals and finished, failed or
     /// interrupted work across the master's sessions.
     pub fn attention(&self) -> &Arc<AttentionView> {
@@ -60,8 +67,8 @@ impl ClientSnapshot {
     pub(crate) fn capture(
         version: u64,
         state: &ClientState,
-        sessions: &BTreeSet<Q<SessionId>>,
-        queues: &BTreeSet<Q<SessionId>>,
+        (sessions, queues): (&BTreeSet<Q<SessionId>>, &BTreeSet<Q<SessionId>>),
+        records: &BTreeMap<MasterId, RegistryRecord>,
     ) -> Self {
         let masters = state
             .masters()
@@ -76,6 +83,7 @@ impl ClientSnapshot {
                         session_list: Arc::new(session_list),
                         attention: Arc::new(attention),
                         outbox: state.outbox(master).into(),
+                        record: records.get(&master).cloned(),
                     },
                 ))
             })

@@ -30,9 +30,10 @@ pub use config::{AttentionFeed, RuntimeConfig};
 pub use credentials::KeyStoreCredentials;
 pub use events::{EventStream, LocalStoreOperation, RuntimeEvent};
 pub use handle::ClientHandle;
-pub use registry::{Invite, MasterEntry, MasterKey, MemoryRegistry, RegistryStore};
+pub use registry::{Invite, MasterKey};
 pub use runtime::ClientRuntime;
 pub use snapshot::{ClientSnapshot, MasterSnapshot};
+pub use stores::{MemoryRegistry, RuntimeStores};
 
 mod config;
 mod connection;
@@ -44,6 +45,8 @@ mod owner;
 mod registry;
 mod runtime;
 mod snapshot;
+mod stores;
+mod worker;
 
 pub mod prelude;
 pub mod re_exports;

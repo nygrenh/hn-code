@@ -21,14 +21,16 @@ error_base::define_error!(
     }
 );
 
-pub use config::ClientConfig;
+pub use config::{CacheMode, ClientConfig, OutboxDurability};
 pub use machine::{ClientState, ConnectionId, Effect, Input, OutboundFrame, TransportEvent};
 pub use ports::{
     CacheWrite, CachedCursor, CachedMaster, CachedRecord, CatalogKey, CatalogRow, ClientCache,
-    ClientRegistry, CredentialStore, CursorScope, DeviceCredential, Entropy, MAX_CATALOG_ROW_BYTES,
-    MAX_OUTBOX_PAYLOAD_BYTES, MasterState, OUTBOX_HEARTBEAT_INTERVAL, OUTBOX_OWNER_STALE_AFTER,
-    OsEntropy, OutboxStore, OwnerInstance, RegistryRecord, StoredIntent,
+    ClientRegistry, Clock, CredentialStore, CursorScope, DeviceCredential, Entropy,
+    MAX_CATALOG_ROW_BYTES, MAX_OUTBOX_PAYLOAD_BYTES, MasterState, OUTBOX_HEARTBEAT_INTERVAL,
+    OUTBOX_OWNER_STALE_AFTER, OsEntropy, OutboxStore, OwnerInstance, RegistryRecord, StoredIntent,
+    SystemClock,
 };
+pub use store::{ClaimedIntent, StoreWrite};
 
 mod attention;
 mod catalog;
@@ -41,6 +43,7 @@ mod outbox;
 mod ports;
 mod queue;
 mod session;
+mod store;
 mod subscriptions;
 mod wire;
 

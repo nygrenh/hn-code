@@ -249,14 +249,13 @@ impl MasterState {
             match target {
                 Target::Session(session) => {
                     self.sessions.remove(&session);
+                    self.drop_cached_session(ctx, session);
                     ctx.emit(ClientEvent::Session {
                         session: Q::new(self.id, session),
                         change: SessionChange::ProjectionReset,
                     });
                 }
-                Target::SessionList => {
-                    self.catalog = crate::catalog::CatalogProjection::default();
-                }
+                Target::SessionList => self.catalog.reset(),
                 Target::Attention => self.attention.reset(),
                 Target::Queue(queue) => {
                     if let Some(model) = self.queues.get_mut(&queue) {

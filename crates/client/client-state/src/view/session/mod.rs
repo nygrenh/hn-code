@@ -300,6 +300,9 @@ pub enum ProjectionState {
 pub enum SyncState {
     /// No live subscription.
     Detached,
+    /// Read from the local cache and re-verified; offline until the master
+    /// confirms it on the next subscription.
+    Cached,
     /// Requested or replaying.
     CatchingUp,
     /// Replay done; events arrive as they commit.

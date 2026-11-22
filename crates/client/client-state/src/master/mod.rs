@@ -16,9 +16,10 @@ use crate::config::ClientConfig;
 use crate::correlation::{CorrTable, Pending, Purpose};
 use crate::machine::{ConnectionId, OutboundFrame, TransportEvent};
 use crate::outbox::Outbox;
-use crate::ports::Entropy;
+use crate::ports::{CachedRecord, Clock, Entropy, MasterState as Standing};
 use crate::queue::QueueModel;
 use crate::session::SessionModel;
+use crate::store::StoreWrite;
 use crate::subscriptions::{SubTable, Target, Wanted};
 use crate::view::{
     AttentionView, ClientEvent, ConnectionView, DeltaPreference, DeviceView, FollowMode,
@@ -31,12 +32,14 @@ mod intents;
 mod outbox;
 mod pump;
 mod queue;
+mod store;
 
 /// What one `handle` call works with.
 pub(crate) struct Ctx<'a> {
     pub(crate) now: Instant,
     pub(crate) config: &'a ClientConfig,
     pub(crate) entropy: &'a mut dyn Entropy,
+    pub(crate) clock: &'a mut dyn Clock,
     pub(crate) next_conn: &'a mut u64,
     pub(crate) effects: &'a mut Vec<Effect>,
 }
@@ -48,6 +51,10 @@ impl Ctx<'_> {
 
     pub(crate) fn intent(&mut self, id: IntentId, status: IntentStatus) {
         self.emit(ClientEvent::Intent { id, status });
+    }
+
+    pub(crate) fn persist(&mut self, write: StoreWrite) {
+        self.effects.push(Effect::Persist(write));
     }
 }
 
@@ -77,6 +84,8 @@ pub(crate) struct MasterState {
     attention: AttentionProjection,
     sessions: BTreeMap<SessionId, SessionModel>,
     queues: BTreeMap<SessionId, QueueModel>,
+    /// Verified records from the cache, projected when the session opens.
+    cached_sessions: BTreeMap<SessionId, Vec<CachedRecord>>,
     phase_deadline: Option<Instant>,
     next_ping: Option<Instant>,
     liveness_deadline: Option<Instant>,
@@ -91,11 +100,15 @@ impl MasterState {
             Target::SessionList,
             Wanted::new(DeltaPreference::Off, FollowMode::Live),
         );
+        let phase = match spec.state {
+            Standing::Active => MasterPhase::Disconnected,
+            Standing::Revoked => MasterPhase::Revoked,
+        };
         Self {
             id: spec.id,
             label: spec.label,
             endpoints: spec.endpoints,
-            phase: MasterPhase::Disconnected,
+            phase,
             conn: None,
             ticket: spec.ticket,
             negotiated: None,
@@ -108,6 +121,7 @@ impl MasterState {
             attention: AttentionProjection::default(),
             sessions: BTreeMap::new(),
             queues: BTreeMap::new(),
+            cached_sessions: BTreeMap::new(),
             phase_deadline: None,
             next_ping: None,
             liveness_deadline: None,
@@ -405,9 +419,13 @@ impl MasterState {
 
     /// Moves to a phase only the user can leave. Unconfirmed changes fail.
     fn enter_terminal(&mut self, ctx: &mut Ctx<'_>, phase: MasterPhase) {
+        let revoked = phase == MasterPhase::Revoked && self.phase != MasterPhase::Revoked;
         self.set_phase(ctx, phase);
         self.fail_connection(ctx, None);
         self.fail_outbox(ctx);
+        if revoked {
+            self.purge(ctx);
+        }
     }
 
     fn fail_outbox(&mut self, ctx: &mut Ctx<'_>) {
@@ -455,6 +473,7 @@ impl MasterState {
         self.next_ping = Some(ctx.now + Duration::from_millis(u64::from(limits.ping_interval_ms)));
         self.liveness_deadline = Some(ctx.now + Duration::from_millis(u64::from(limits.idle_ms)));
         self.set_phase(ctx, MasterPhase::Ready);
+        ctx.persist(StoreWrite::MasterReady { master: self.id });
         self.pump(ctx);
     }
 

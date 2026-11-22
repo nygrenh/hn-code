@@ -1,12 +1,16 @@
 //! Session list and project projection from the catalog feed.
 use crate::prelude::*;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use id_base::{MasterId, ProjectId, SessionId};
-use protocol::{CatalogChange, Page, SessionListChanges, SessionListSnapshotPage};
+use protocol::{
+    CatalogChange, Page, ProjectInfo, SessionListChanges, SessionListSnapshotPage, SessionSummary,
+    Validate,
+};
 
-use crate::view::{ProjectView, SessionListView, SessionRow};
+use crate::ports::{CatalogKey, CatalogRow, MAX_CATALOG_ROW_BYTES};
+use crate::view::{ProjectView, SessionListView, SessionRow, ViewSource};
 use crate::wire::inbound::{project_view, session_row};
 
 /// Largest number of rows a buffered snapshot may hold.
@@ -16,6 +20,15 @@ const MAX_SNAPSHOT_ROWS: usize = 262_144;
 struct SnapshotBuffer {
     projects: Vec<ProjectView>,
     sessions: Vec<SessionRow>,
+    rows: Vec<CatalogRow>,
+}
+
+/// What the cache must learn from one feed frame.
+#[derive(Debug, Default)]
+pub(crate) struct CatalogDelta {
+    pub(crate) rows: Vec<CatalogRow>,
+    pub(crate) removed: Vec<CatalogKey>,
+    pub(crate) cursor: Option<u64>,
 }
 
 /// One master's catalog: replaced at the snapshot's last page, then patched.
@@ -26,9 +39,86 @@ pub(crate) struct CatalogProjection {
     sessions: BTreeMap<SessionId, SessionRow>,
     pending: Option<SnapshotBuffer>,
     loaded: bool,
+    source: ViewSource,
+    /// Rows the cache holds; kept across resets so a new snapshot removes stale ones.
+    persisted: BTreeSet<CatalogKey>,
+}
+
+/// A postcard-encoded wire row as the cache stores it; `None` past the row bound.
+fn bounded_row(
+    key: CatalogKey,
+    change_seq: u64,
+    row: Result<Vec<u8>, postcard::Error>,
+) -> Option<CatalogRow> {
+    let row = row.ok()?;
+    (row.len() <= MAX_CATALOG_ROW_BYTES).then_some(CatalogRow {
+        key,
+        change_seq,
+        row,
+    })
 }
 
 impl CatalogProjection {
+    /// Forgets the rows and the cursor; the next subscription takes a snapshot.
+    pub(crate) fn reset(&mut self) {
+        let persisted = std::mem::take(&mut self.persisted);
+        *self = Self {
+            persisted,
+            ..Self::default()
+        };
+    }
+
+    /// Seeds the projection from cached rows, shown as [`ViewSource::Cache`]
+    /// until the feed confirms them. Any unreadable row voids the whole seed.
+    pub(crate) fn load_cached(
+        &mut self,
+        master: MasterId,
+        cursor: Option<u64>,
+        rows: &[CatalogRow],
+    ) -> bool {
+        self.persisted = rows.iter().map(|row| row.key).collect();
+        let mut projects = BTreeMap::new();
+        let mut sessions = BTreeMap::new();
+        for row in rows {
+            match row.key {
+                CatalogKey::Project(_) => {
+                    let Some(view) = postcard::from_bytes::<ProjectInfo>(&row.row)
+                        .ok()
+                        .filter(|info| info.validate().is_ok())
+                        .and_then(|info| project_view(master, info).ok())
+                    else {
+                        return false;
+                    };
+                    projects.insert(*view.id.id(), view);
+                }
+                CatalogKey::Session(_) => {
+                    let Some(view) = postcard::from_bytes::<SessionSummary>(&row.row)
+                        .ok()
+                        .filter(|summary| summary.validate().is_ok())
+                        .and_then(|summary| session_row(master, summary).ok())
+                    else {
+                        return false;
+                    };
+                    sessions.insert(*view.id.id(), view);
+                }
+                CatalogKey::Profile(_) | CatalogKey::Attention(_) => {}
+            }
+        }
+        let Some(cursor) = cursor else {
+            return false;
+        };
+        self.projects = projects;
+        self.sessions = sessions;
+        self.cursor = Some(cursor);
+        self.loaded = true;
+        self.source = ViewSource::Cache;
+        true
+    }
+
+    /// The feed answered: the rows are the master's again.
+    pub(crate) fn confirmed(&mut self) {
+        self.source = ViewSource::Master;
+    }
     /// The feed cursor to resume from; `None` asks for a snapshot.
     pub(crate) const fn cursor(&self) -> Option<u64> {
         self.cursor
@@ -40,11 +130,13 @@ impl CatalogProjection {
     }
 
     /// Buffers one page and swaps the projection in at the last page.
+    /// Returns the cache delta at the last page, with rows encoded when `encode`.
     pub(crate) fn apply_snapshot(
         &mut self,
         master: MasterId,
         page: SessionListSnapshotPage,
-    ) -> Result<(), Error> {
+        encode: bool,
+    ) -> Result<Option<CatalogDelta>, Error> {
         let SessionListSnapshotPage {
             page: more,
             projects,
@@ -53,9 +145,19 @@ impl CatalogProjection {
         } = page;
         let mut buffer = self.pending.take().unwrap_or_default();
         for project in projects {
+            if encode {
+                let key = CatalogKey::Project(project.project_id);
+                let row = postcard::to_allocvec(&project);
+                buffer.rows.extend(bounded_row(key, cursor.seq, row));
+            }
             buffer.projects.push(project_view(master, project)?);
         }
         for session in sessions {
+            if encode {
+                let key = CatalogKey::Session(session.session_id);
+                let row = postcard::to_allocvec(&session);
+                buffer.rows.extend(bounded_row(key, cursor.seq, row));
+            }
             buffer.sessions.push(session_row(master, session)?);
         }
         if buffer.projects.len().saturating_add(buffer.sessions.len()) > MAX_SNAPSHOT_ROWS {
@@ -65,8 +167,30 @@ impl CatalogProjection {
             ));
         }
         match more {
-            Page::More => self.pending = Some(buffer),
+            Page::More => {
+                self.pending = Some(buffer);
+                Ok(None)
+            }
             Page::Last => {
+                let rows = std::mem::take(&mut buffer.rows);
+                let current: BTreeSet<CatalogKey> = buffer
+                    .projects
+                    .iter()
+                    .map(|project| CatalogKey::Project(*project.id.id()))
+                    .chain(
+                        buffer
+                            .sessions
+                            .iter()
+                            .map(|session| CatalogKey::Session(*session.id.id())),
+                    )
+                    .collect();
+                let removed = self
+                    .persisted
+                    .iter()
+                    .filter(|key| !current.contains(key))
+                    .copied()
+                    .collect();
+                self.persisted = rows.iter().map(|row| row.key).collect();
                 self.projects = buffer
                     .projects
                     .into_iter()
@@ -79,16 +203,24 @@ impl CatalogProjection {
                     .collect();
                 self.cursor = Some(cursor.seq);
                 self.loaded = true;
+                self.source = ViewSource::Master;
+                Ok(Some(CatalogDelta {
+                    rows,
+                    removed,
+                    cursor: Some(cursor.seq),
+                }))
             }
         }
-        Ok(())
     }
 
     /// Applies changes past the cursor. Stops at the first bad row, cursor unmoved.
+    /// On error, `delta` holds what was applied before the bad row.
     pub(crate) fn apply_changes(
         &mut self,
         master: MasterId,
         changes: SessionListChanges,
+        encode: bool,
+        delta: &mut CatalogDelta,
     ) -> Result<(), Error> {
         for entry in changes.changes {
             if self.cursor.is_some_and(|cursor| entry.seq <= cursor) {
@@ -96,24 +228,51 @@ impl CatalogProjection {
             }
             match entry.change {
                 CatalogChange::ProjectUpsert(project) => {
+                    let key = CatalogKey::Project(project.project_id);
+                    let row = encode
+                        .then(|| bounded_row(key, entry.seq, postcard::to_allocvec(&project)))
+                        .flatten();
                     let view = project_view(master, project)?;
                     self.projects.insert(*view.id.id(), view);
+                    self.note_row(row, delta);
                 }
                 CatalogChange::ProjectRemoved(project) => {
                     self.projects.remove(&project);
+                    self.note_removed(CatalogKey::Project(project), delta);
                 }
                 CatalogChange::SessionUpsert(session) => {
+                    let key = CatalogKey::Session(session.session_id);
+                    let row = encode
+                        .then(|| bounded_row(key, entry.seq, postcard::to_allocvec(&session)))
+                        .flatten();
                     let view = session_row(master, session)?;
                     self.sessions.insert(*view.id.id(), view);
+                    self.note_row(row, delta);
                 }
                 CatalogChange::SessionRemoved(session) => {
                     self.sessions.remove(&session);
+                    self.note_removed(CatalogKey::Session(session), delta);
                 }
             }
             self.cursor = Some(entry.seq);
+            delta.cursor = Some(entry.seq);
         }
         self.loaded = true;
+        self.source = ViewSource::Master;
         Ok(())
+    }
+
+    fn note_row(&mut self, row: Option<CatalogRow>, delta: &mut CatalogDelta) {
+        if let Some(row) = row {
+            self.persisted.insert(row.key);
+            delta.rows.push(row);
+        }
+    }
+
+    fn note_removed(&mut self, key: CatalogKey, delta: &mut CatalogDelta) {
+        if self.persisted.remove(&key) {
+            delta.removed.push(key);
+        }
     }
 
     /// A reply may trail the feed: a revision never moves backwards.
@@ -155,6 +314,7 @@ impl CatalogProjection {
             projects,
             sessions,
             loaded: self.loaded,
+            source: self.source,
         }
     }
 }

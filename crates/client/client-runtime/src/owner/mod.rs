@@ -9,7 +9,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use client_state::view::{Intent, MasterSpec, Q};
-use client_state::{ClientState, ConnectionId, Input};
+use client_state::{
+    CachedMaster, ClaimedIntent, ClientState, ConnectionId, Input, MasterState,
+    OUTBOX_HEARTBEAT_INTERVAL, RegistryRecord, StoredIntent,
+};
 use crypto::NoiseKeyPair;
 use id_base::{MasterId, SessionId};
 use protocol::WireCodec;
@@ -18,11 +21,10 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::config::{AttentionFeed, RuntimeConfig};
 use crate::connection::{ConnEvent, Outbound};
-use crate::credentials::KeyStoreCredentials;
 use crate::events::{LocalStoreOperation, RuntimeEvent};
 use crate::handle::{Command, IntentIds};
-use crate::registry::{MasterEntry, RegistryStore};
 use crate::snapshot::ClientSnapshot;
+use crate::worker::{StoreJob, StoreWorker};
 
 mod commands;
 mod effects;
@@ -37,17 +39,32 @@ pub(crate) enum Internal {
         conn: ConnectionId,
         event: ConnEvent,
     },
-    Stored {
+    StoreFailed {
+        master: Option<MasterId>,
+        operation: LocalStoreOperation,
+        message: String,
+    },
+    PairingSaved {
         master: MasterId,
-        failure: Option<(LocalStoreOperation, String)>,
+    },
+    Claimed {
+        master: MasterId,
+        intents: Vec<StoredIntent>,
     },
 }
 
 /// One registered master and the device key it connects with.
 #[derive(Debug)]
 struct Slot {
-    entry: MasterEntry,
+    record: RegistryRecord,
     device: NoiseKeyPair,
+}
+
+/// What [`Owner::load`] seeds a stored master with.
+#[derive(Debug, Default)]
+pub(crate) struct Loaded {
+    pub(crate) cached: Option<CachedMaster>,
+    pub(crate) claimed: Vec<StoredIntent>,
 }
 
 /// The current connection of a master.
@@ -72,10 +89,10 @@ pub(crate) struct OwnerParts {
     pub(crate) commands: mpsc::Receiver<Command>,
     pub(crate) events: broadcast::Sender<RuntimeEvent>,
     pub(crate) snapshots: watch::Sender<Arc<ClientSnapshot>>,
-    pub(crate) credentials: Arc<KeyStoreCredentials>,
-    pub(crate) registry: Arc<dyn RegistryStore>,
     pub(crate) pool: BlockingPool,
     pub(crate) intents: Arc<IntentIds>,
+    /// Whether a durable outbox store is configured; arms the heartbeat.
+    pub(crate) durable: bool,
 }
 
 pub(crate) struct Owner {
@@ -95,10 +112,10 @@ pub(crate) struct Owner {
     events: broadcast::Sender<RuntimeEvent>,
     snapshots: watch::Sender<Arc<ClientSnapshot>>,
     version: u64,
-    credentials: Arc<KeyStoreCredentials>,
-    registry: Arc<dyn RegistryStore>,
     pool: BlockingPool,
     intents: Arc<IntentIds>,
+    store: Option<mpsc::Sender<StoreJob>>,
+    heartbeat: Option<Instant>,
 }
 
 impl Owner {
@@ -129,26 +146,100 @@ impl Owner {
             events: parts.events,
             snapshots: parts.snapshots,
             version: 0,
-            credentials: parts.credentials,
-            registry: parts.registry,
             pool: parts.pool,
             intents: parts.intents,
+            store: None,
+            heartbeat: parts
+                .durable
+                .then(|| Instant::now() + OUTBOX_HEARTBEAT_INTERVAL),
         }
     }
 
-    /// Registers a stored master before the loop starts.
-    pub(crate) fn load(&mut self, entry: MasterEntry, device: NoiseKeyPair) {
-        let spec = MasterSpec {
-            id: entry.id(),
-            label: entry.label().to_owned(),
-            endpoints: entry.endpoints().to_vec(),
-            auto_connect: entry.auto_connect(),
-            ticket: None,
+    /// Starts the store worker; every store write goes through it in order.
+    pub(crate) fn start_store(&mut self, worker: StoreWorker) -> Result<(), Error> {
+        let (jobs, receiver) = mpsc::channel(self.config.store_queue);
+        self.tasks
+            .spawn("client-store", move |token| worker.run(receiver, token))
+            .map_err(|error| Error::runtime("store worker could not start", error))?;
+        self.store = Some(jobs);
+        Ok(())
+    }
+
+    /// The channel store jobs report on.
+    pub(crate) fn reports(&self) -> mpsc::Sender<Internal> {
+        self.input_sender.clone()
+    }
+
+    /// Queues store work; a full queue drops it and says so.
+    pub(super) fn enqueue(&mut self, job: StoreJob) {
+        let Some(store) = &self.store else {
+            return;
         };
-        let id = entry.id();
-        self.slots.insert(id, Slot { entry, device });
+        match store.try_send(job) {
+            Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                self.emit(RuntimeEvent::LocalStoreFailed {
+                    master: None,
+                    operation: LocalStoreOperation::QueueFull,
+                    message: String::from("store queue is full"),
+                });
+            }
+        }
+    }
+
+    /// Registers a stored master before the loop starts, with its cached data
+    /// and the outbox entries this runtime claimed.
+    pub(crate) fn load(&mut self, record: RegistryRecord, device: NoiseKeyPair, loaded: Loaded) {
+        let id = record.master_id();
+        let spec = MasterSpec {
+            id,
+            label: record.label.clone(),
+            endpoints: record.endpoints.clone(),
+            // Connects once the cache has seeded the projections.
+            auto_connect: false,
+            ticket: None,
+            state: record.state,
+        };
+        let auto_connect = record.auto_connect && record.state == MasterState::Active;
+        self.slots.insert(id, Slot { record, device });
         self.apply(Input::AddMaster(spec));
+        if let Some(cached) = loaded.cached {
+            self.apply(Input::CacheLoaded {
+                master: id,
+                cached: Box::new(cached),
+            });
+        }
+        self.claimed(id, loaded.claimed);
         self.follow_attention(id);
+        if auto_connect {
+            let intent = self.intents.next();
+            self.apply(Input::Intent(intent, Intent::Connect(id)));
+        }
+    }
+
+    fn claimed(&mut self, master: MasterId, intents: Vec<StoredIntent>) {
+        if intents.is_empty() {
+            return;
+        }
+        let intents = intents
+            .into_iter()
+            .map(|stored| ClaimedIntent {
+                intent: self.intents.next(),
+                stored,
+            })
+            .collect();
+        self.apply(Input::IntentsClaimed { master, intents });
+    }
+
+    fn on_heartbeat(&mut self) {
+        self.heartbeat = Some(Instant::now() + OUTBOX_HEARTBEAT_INTERVAL);
+        let masters = self
+            .slots
+            .iter()
+            .filter(|(_, slot)| slot.record.state == MasterState::Active)
+            .map(|(id, _)| *id)
+            .collect();
+        self.enqueue(StoreJob::Heartbeat { masters });
     }
 
     /// Follows the master's attention feed when configured; client-state
@@ -168,6 +259,7 @@ impl Owner {
     pub(crate) async fn run(mut self, token: CancellationToken) -> Result<(), Error> {
         loop {
             let wake = self.wake;
+            let heartbeat = self.heartbeat;
             tokio::select! {
                 () = token.cancelled() => {
                     // Dropped without `shutdown`: stop at once.
@@ -199,6 +291,7 @@ impl Owner {
                     self.wake = None;
                     self.apply(Input::Tick);
                 }
+                () = sleep_until(heartbeat) => self.on_heartbeat(),
                 Some(joined) = self.tasks.join_next(), if !self.tasks.is_empty() => {
                     if let Err(error) = joined {
                         self.emit(RuntimeEvent::TaskFailed { task: task_name(&error) });
@@ -215,14 +308,23 @@ impl Owner {
                 conn,
                 event,
             } => self.on_connection(master, conn, event),
-            Internal::Stored { master, failure } => match failure {
-                None => self.emit(RuntimeEvent::CredentialSaved { master }),
-                Some((operation, message)) => self.emit(RuntimeEvent::LocalStoreFailed {
-                    master,
-                    operation,
-                    message,
-                }),
-            },
+            Internal::PairingSaved { master } => {
+                self.emit(RuntimeEvent::CredentialSaved { master });
+            }
+            Internal::StoreFailed {
+                master,
+                operation,
+                message,
+            } => self.emit(RuntimeEvent::LocalStoreFailed {
+                master,
+                operation,
+                message,
+            }),
+            Internal::Claimed { master, intents } => {
+                if self.slots.contains_key(&master) {
+                    self.claimed(master, intents);
+                }
+            }
         }
     }
 
@@ -240,8 +342,17 @@ impl Owner {
 
     fn publish(&mut self) {
         self.version = self.version.saturating_add(1);
-        let snapshot =
-            ClientSnapshot::capture(self.version, &self.state, &self.sessions, &self.queues);
+        let records: BTreeMap<MasterId, RegistryRecord> = self
+            .slots
+            .iter()
+            .map(|(id, slot)| (*id, slot.record.clone()))
+            .collect();
+        let snapshot = ClientSnapshot::capture(
+            self.version,
+            &self.state,
+            (&self.sessions, &self.queues),
+            &records,
+        );
         self.snapshots.send_replace(Arc::new(snapshot));
     }
 

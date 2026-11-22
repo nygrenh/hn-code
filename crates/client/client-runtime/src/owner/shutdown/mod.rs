@@ -20,6 +20,9 @@ impl Owner {
         }
         self.live.clear();
         self.wake = None;
+        self.heartbeat = None;
+        // The worker drains what is queued, then ends.
+        self.store = None;
         let mut failed = 0_usize;
         let until = tokio::time::Instant::from_std(deadline);
         while !self.tasks.is_empty() {

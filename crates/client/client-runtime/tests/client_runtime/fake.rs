@@ -46,6 +46,8 @@ pub(crate) enum Seen {
 pub(crate) struct Options {
     pub(crate) max_body: u32,
     pub(crate) invite: Option<(InviteId, [u8; 16])>,
+    /// Answers every Hello with `Reject{unauthorized}`, as for a revoked device.
+    pub(crate) revoked: bool,
 }
 
 impl Default for Options {
@@ -53,6 +55,7 @@ impl Default for Options {
         Self {
             max_body: MAX_BODY as u32,
             invite: None,
+            revoked: false,
         }
     }
 }
@@ -233,6 +236,21 @@ async fn serve_connection(
     };
     codec_json::decode_hello(&hello).unwrap();
     note(&seen, Seen::Hello);
+    if shared.options.revoked {
+        let reject = protocol::Reject {
+            code: protocol::RejectCode::new(protocol::RejectReason::Unauthorized.as_str()),
+            message: String::from("revoked"),
+            retry_after_ms: None,
+            supported: None,
+            codecs: None,
+            master_id: None,
+        };
+        let frame = codec_json::encode_reject(&reject).unwrap().into_vec();
+        transmit(&mut connection, &mut send, frame).await;
+        let _closed = connection.close_until(Instant::now() + STEP).await.is_ok();
+        note(&seen, Seen::Closed);
+        return;
+    }
     let paired = shared.paired.lock().unwrap().contains(&peer);
     let welcome = welcome(&shared, paired, peer);
     let frame = codec_json::encode_welcome(&welcome).unwrap().into_vec();

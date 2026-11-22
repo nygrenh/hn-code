@@ -73,8 +73,20 @@ pub struct SessionListView {
     pub projects: Vec<ProjectView>,
     /// Sessions, newest activity first.
     pub sessions: Vec<SessionRow>,
-    /// Whether the first snapshot has arrived.
+    /// Whether the first snapshot has arrived, or cached rows were loaded.
     pub loaded: bool,
+    /// Whether the rows are the master's or the offline cache's.
+    pub source: ViewSource,
+}
+
+/// Where a view's rows come from.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum ViewSource {
+    /// The master's feed: current while connected.
+    #[default]
+    Master,
+    /// The local cache: offline, possibly stale until the feed confirms it.
+    Cache,
 }
 
 impl SessionListView {

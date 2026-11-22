@@ -16,6 +16,8 @@ event-log = { workspace = true }
 id-base = { workspace = true }
 time-base = { workspace = true }
 error-base = { workspace = true }
+# Encodes stored outbox entries and cached catalog rows from their wire bodies.
+postcard = { workspace = true }
 
 [dev-dependencies]
 event-records = { workspace = true, features = ["test-kinds"] }

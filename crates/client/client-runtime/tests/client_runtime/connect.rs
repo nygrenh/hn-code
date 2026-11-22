@@ -3,10 +3,11 @@
 use std::time::Duration;
 
 use protocol::{ClientBody, FeedCursor};
+use tau_client_runtime::re_exports::ClientRegistry;
 use tau_client_runtime::re_exports::view::{
     ClientEvent, Intent, IntentFailure, IntentStatus, MasterPhase, Mutation,
 };
-use tau_client_runtime::{MasterEntry, MasterKey, RegistryStore, RuntimeEvent};
+use tau_client_runtime::{MasterKey, RuntimeEvent};
 
 use crate::common::{Fixture, bounded, config, deadline, phase, wait_event, wait_for, wait_ready};
 use crate::fake::{FEED_CURSOR, FakeMaster, Options, Seen};
@@ -58,7 +59,12 @@ async fn wrong_pinned_key_stops_connecting_before_the_device_key_is_sent() {
         );
         fixture
             .registry
-            .save(&MasterEntry::new(wrong, "impostor", vec![fake.url()]))
+            .upsert_master(&crate::common::record(
+                wrong,
+                "impostor",
+                vec![fake.url()],
+                true,
+            ))
             .unwrap();
         let (runtime, mut events) = fixture.start(config()).await;
         let master = wait_event(&mut events, |event| match event {

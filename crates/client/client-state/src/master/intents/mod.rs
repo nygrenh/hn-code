@@ -67,9 +67,10 @@ impl MasterState {
                 {
                     self.sessions.remove(&session);
                 }
-                self.sessions
-                    .entry(session)
-                    .or_insert_with(|| SessionModel::new(self.id, session));
+                if !self.sessions.contains_key(&session) {
+                    let model = self.new_session_model(ctx, session);
+                    self.sessions.insert(session, model);
+                }
                 self.subs
                     .want(Target::Session(session), Wanted::new(deltas, follow));
                 ctx.intent(id, IntentStatus::Completed(IntentReply::Done));

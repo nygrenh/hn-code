@@ -102,7 +102,10 @@ async fn zero_capacities_are_rejected_before_anything_starts() {
                 ..config()
             },
             keys,
-            Arc::new(MemoryRegistry::new()),
+            tau_client_runtime::RuntimeStores {
+                registry: Some(Arc::new(MemoryRegistry::new())),
+                ..tau_client_runtime::RuntimeStores::default()
+            },
         )
         .await
         .unwrap_err();

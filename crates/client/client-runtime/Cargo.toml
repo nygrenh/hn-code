@@ -21,10 +21,12 @@ crypto = { workspace = true }
 id-base = { workspace = true }
 runtime-base = { workspace = true }
 error-base = { workspace = true }
+time-base = { workspace = true }
 # select!, channels and timers of the state owner and connection tasks.
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+client-cache-sqlite = { workspace = true }
 transport-server = { workspace = true }
 tokio = { workspace = true, features = [
   "macros",

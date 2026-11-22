@@ -190,6 +190,7 @@ impl Harness {
             endpoints: vec![String::from("ws://127.0.0.1:1")],
             auto_connect: true,
             ticket,
+            state: tau_client_state::MasterState::Active,
         }))
     }
 

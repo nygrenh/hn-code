@@ -8,6 +8,7 @@ use std::fmt;
 
 use event_records::EventHash;
 use id_base::{IdempotencyKey, MasterId, SessionId};
+use time_base::Timestamp;
 
 pub use cache::{CachedCursor, CatalogKey, CatalogRow, CursorScope, MAX_CATALOG_ROW_BYTES};
 pub use outbox::{
@@ -39,6 +40,27 @@ impl Entropy for OsEntropy {
     fn idempotency_key(&mut self) -> Result<IdempotencyKey, Error> {
         IdempotencyKey::random()
             .map_err(|error| client_state_err!(Entropy, "secure randomness is unavailable", error))
+    }
+}
+
+/// Wall-clock time for stored outbox entries; the state machine itself runs on `Instant`.
+pub trait Clock: Send {
+    /// The current time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Port`] when the clock is unreadable; the entry then
+    /// stays in memory only.
+    fn now(&mut self) -> Result<Timestamp, Error>;
+}
+
+/// [`Clock`] of the operating system.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&mut self) -> Result<Timestamp, Error> {
+        Timestamp::now().map_err(|error| Error::port("clock", error))
     }
 }
 
@@ -206,6 +228,7 @@ const _: () = {
     const fn assert_object<T: ?Sized + Send>() {}
     const fn assert_shared<T: ?Sized + Send + Sync>() {}
     assert_object::<dyn Entropy>();
+    assert_object::<dyn Clock>();
     assert_object::<dyn CredentialStore>();
     assert_object::<dyn ClientCache>();
     assert_shared::<dyn ClientRegistry>();

@@ -5,9 +5,10 @@ use std::sync::Arc;
 use id_base::InviteId;
 use key_store::{DeviceCredential, KeyStore};
 use tau_client_runtime::re_exports::view::{DeviceKind, PairingSecret, PairingTicket};
+use tau_client_runtime::re_exports::{ClientRegistry, OutboxStore};
 use tau_client_runtime::{
     ClientHandle, ClientRuntime, ClientSnapshot, EventStream, Invite, KeyStoreCredentials,
-    MasterEntry, MasterKey, RegistryStore, RuntimeConfig, RuntimeEvent,
+    MasterKey, RuntimeConfig, RuntimeEvent, RuntimeStores,
 };
 
 use crate::common::{Fixture, bounded, deadline};
@@ -22,7 +23,9 @@ const _: () = {
     send_sync::<ClientSnapshot>();
     send_sync::<RuntimeEvent>();
     send_sync::<KeyStoreCredentials>();
-    send_sync::<Arc<dyn RegistryStore>>();
+    send_sync::<Arc<dyn ClientRegistry>>();
+    send_sync::<Arc<dyn OutboxStore>>();
+    send::<RuntimeStores>();
     send::<EventStream>();
     send_sync::<RuntimeConfig>();
 };
@@ -63,10 +66,12 @@ async fn runtime_and_credential_debug_never_show_private_keys() {
             .unwrap();
         fixture
             .registry
-            .save(
-                &MasterEntry::new(master, "home", vec![String::from("ws://127.0.0.1:1")])
-                    .with_auto_connect(false),
-            )
+            .upsert_master(&crate::common::record(
+                master,
+                "home",
+                vec![String::from("ws://127.0.0.1:1")],
+                false,
+            ))
             .unwrap();
         let private = hex(credential.device_keypair().private_key());
         let keys: Arc<dyn KeyStore> = fixture.keys.clone();

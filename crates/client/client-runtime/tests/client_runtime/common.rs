@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use key_store::{DeviceCredential, FileKeyStore, KeyStore};
 use tau_client_runtime::re_exports::view::MasterPhase;
 use tau_client_runtime::re_exports::{ClientConfig, MasterId};
+use tau_client_runtime::re_exports::{ClientRegistry, MasterState, RegistryRecord};
 use tau_client_runtime::{
-    ClientHandle, ClientRuntime, ClientSnapshot, EventStream, KeyStoreCredentials, MasterEntry,
-    MemoryRegistry, RegistryStore, RuntimeConfig, RuntimeEvent,
+    ClientHandle, ClientRuntime, ClientSnapshot, EventStream, KeyStoreCredentials, MasterKey,
+    MemoryRegistry, RuntimeConfig, RuntimeEvent, RuntimeStores,
 };
 use tempfile::TempDir;
 
@@ -45,8 +46,12 @@ impl Fixture {
 
     pub(crate) async fn start(&self, config: RuntimeConfig) -> (ClientRuntime, EventStream) {
         let keys: Arc<dyn KeyStore> = self.keys.clone();
-        let registry: Arc<dyn RegistryStore> = self.registry.clone();
-        ClientRuntime::start(config, keys, registry).await.unwrap()
+        let registry: Arc<dyn ClientRegistry> = self.registry.clone();
+        let stores = RuntimeStores {
+            registry: Some(registry),
+            ..RuntimeStores::default()
+        };
+        ClientRuntime::start(config, keys, stores).await.unwrap()
     }
 
     /// Registers `fake` as an already paired master with a stored credential.
@@ -56,8 +61,30 @@ impl Fixture {
             .put_device_credential(&KeyStoreCredentials::alias(fake.id()), &credential)
             .unwrap();
         fake.pair(*credential.device_keypair().public_key().as_bytes());
-        let entry = MasterEntry::new(fake.key(), "fake", vec![fake.url()]);
-        self.registry.save(&entry).unwrap();
+        self.registry
+            .upsert_master(&record(fake.key(), "fake", vec![fake.url()], true))
+            .unwrap();
+    }
+}
+
+/// A registry entry for `key`, as a paired master has.
+pub(crate) fn record(
+    key: MasterKey,
+    label: &str,
+    endpoints: Vec<String>,
+    auto_connect: bool,
+) -> RegistryRecord {
+    let id = key.master_id();
+    RegistryRecord {
+        master_key: *key.as_bytes(),
+        label: label.to_owned(),
+        endpoints,
+        credential_alias: KeyStoreCredentials::alias(id).as_str().to_owned(),
+        device_id: id_base::DeviceId::from_bytes([3; 32]),
+        auto_connect,
+        state: MasterState::Active,
+        added_at: tau_client_runtime::re_exports::Timestamp::UNIX_EPOCH,
+        last_ready_at: None,
     }
 }
 

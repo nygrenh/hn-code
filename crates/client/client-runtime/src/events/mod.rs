@@ -19,6 +19,20 @@ pub enum LocalStoreOperation {
     SaveEntry,
     /// Forgetting a removed master.
     Forget,
+    /// Reading the registry, a credential or the cache at start.
+    Load,
+    /// Writing the cache.
+    CacheWrite,
+    /// Writing the durable outbox.
+    OutboxWrite,
+    /// Recording Ready or revocation in the registry.
+    RegistryWrite,
+    /// Refreshing the outbox owner heartbeat.
+    Heartbeat,
+    /// Claiming outbox entries.
+    Claim,
+    /// The store queue was full; the write was dropped.
+    QueueFull,
 }
 
 /// One thing a UI may react to. Current state is always in the snapshot.
@@ -44,10 +58,10 @@ pub enum RuntimeEvent {
         /// The master.
         master: MasterId,
     },
-    /// A local write failed; the master keeps working for this run.
+    /// A local read or write failed; the master keeps working for this run.
     LocalStoreFailed {
-        /// The master.
-        master: MasterId,
+        /// The master, when the operation concerned one.
+        master: Option<MasterId>,
         /// What failed.
         operation: LocalStoreOperation,
         /// The error's safe human message.

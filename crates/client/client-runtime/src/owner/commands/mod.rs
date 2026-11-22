@@ -1,14 +1,13 @@
 //! UI commands: intents and master registration.
 use crate::prelude::*;
 
-use client_state::Input;
 use client_state::view::{Intent, MasterSpec, PairingTicket};
+use client_state::{Input, RegistryRecord};
 use crypto::NoiseKeyPair;
 use id_base::MasterId;
 
 use super::{Owner, Slot};
 use crate::handle::Command;
-use crate::registry::MasterEntry;
 
 impl Owner {
     pub(super) fn on_command(&mut self, command: Command) {
@@ -32,12 +31,12 @@ impl Owner {
                 self.apply(Input::Intent(id, intent));
             }
             Command::AddMaster {
-                entry,
+                record,
                 device,
                 ticket,
                 reply,
             } => {
-                let _ignored = reply.send(self.add_master(entry, device, ticket));
+                let _ignored = reply.send(self.add_master(*record, device, ticket));
             }
             Command::RemoveMaster { master, reply } => {
                 let _ignored = reply.send(self.remove_master(master));
@@ -51,11 +50,11 @@ impl Owner {
 
     fn add_master(
         &mut self,
-        entry: MasterEntry,
+        record: RegistryRecord,
         device: NoiseKeyPair,
         ticket: PairingTicket,
     ) -> Result<MasterId, Error> {
-        let id = entry.id();
+        let id = record.master_id();
         if self.slots.contains_key(&id) {
             return Err(client_runtime_err!(
                 AlreadyRegistered,
@@ -67,12 +66,13 @@ impl Owner {
         }
         let spec = MasterSpec {
             id,
-            label: entry.label().to_owned(),
-            endpoints: entry.endpoints().to_vec(),
+            label: record.label.clone(),
+            endpoints: record.endpoints.clone(),
             auto_connect: true,
             ticket: Some(ticket),
+            state: record.state,
         };
-        self.slots.insert(id, Slot { entry, device });
+        self.slots.insert(id, Slot { record, device });
         self.apply(Input::AddMaster(spec));
         self.follow_attention(id);
         Ok(id)

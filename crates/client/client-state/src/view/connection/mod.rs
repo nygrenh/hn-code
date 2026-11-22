@@ -25,6 +25,8 @@ pub struct MasterSpec {
     pub auto_connect: bool,
     /// Invite to redeem if the master answers unpaired.
     pub ticket: Option<PairingTicket>,
+    /// The registry's standing; a revoked master starts in [`MasterPhase::Revoked`].
+    pub state: crate::ports::MasterState,
 }
 
 /// An invite the UI collected. Debug redacts the code.

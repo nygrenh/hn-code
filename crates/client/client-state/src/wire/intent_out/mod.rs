@@ -7,10 +7,11 @@ use crate::prelude::*;
 
 use id_base::IdempotencyKey;
 use protocol::{
-    AddProfile, AllowRuleSpecW, ArchiveSession, Archived, BlobRefW, ClientBody, CreateSession,
-    Decision, DeleteSession, GetMasterInfo, GetSession, ListApprovals, ListProfiles, ListProjects,
-    ListQueue, ListSessions, MAX_INLINE_TEXT, MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken,
-    ProfileParamsW, ReadBlob, ReasoningLevel, RegisterProject, RenameSession, RespondApproval,
+    AddProfile, AllowRuleSpecW, ArchiveSession, Archived, BlobRefW, ClientBody, CreateInvite,
+    CreateSession, Decision, DeleteSession, GetMasterInfo, GetSession, ListApprovals, ListDevices,
+    ListInvites, ListProfiles, ListProjects, ListQueue, ListSessions, MAX_INLINE_TEXT, MAX_PREVIEW,
+    MAX_UPLOAD, MessageContent, PageToken, ProfileParamsW, ReadBlob, ReasoningLevel,
+    RegisterProject, RenameDevice, RenameSession, RespondApproval, RevokeDevice, RevokeInvite,
     SearchSessions, SessionPolicySpec, UnarchiveSession, WireBytes, WireDigest,
 };
 
@@ -188,6 +189,24 @@ pub(crate) fn mutation_body(
             secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
             idempotency_key: key,
         }),
+        Mutation::CreateInvite { label, ttl_s, .. } => ClientBody::CreateInvite(CreateInvite {
+            label: label.clone(),
+            ttl_s: *ttl_s,
+            idempotency_key: key,
+        }),
+        Mutation::RevokeInvite { invite, .. } => ClientBody::RevokeInvite(RevokeInvite {
+            invite_id: *invite,
+            idempotency_key: key,
+        }),
+        Mutation::RenameDevice { device, name, .. } => ClientBody::RenameDevice(RenameDevice {
+            device_id: *device,
+            name: name.clone(),
+            idempotency_key: key,
+        }),
+        Mutation::RevokeDevice { device, .. } => ClientBody::RevokeDevice(RevokeDevice {
+            device_id: *device,
+            idempotency_key: key,
+        }),
         // Every work and queue mutation was built above.
         _ => {
             return Err(IntentFailure::InvalidRequest {
@@ -275,6 +294,8 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
             session_id: *session.id(),
         }),
         ReadRequest::ListProfiles(_) => ClientBody::ListProfiles(ListProfiles {}),
+        ReadRequest::ListDevices(_) => ClientBody::ListDevices(ListDevices {}),
+        ReadRequest::ListInvites(_) => ClientBody::ListInvites(ListInvites {}),
         ReadRequest::GetMasterInfo(_) => ClientBody::GetMasterInfo(GetMasterInfo {}),
         ReadRequest::ReadBlob {
             session,

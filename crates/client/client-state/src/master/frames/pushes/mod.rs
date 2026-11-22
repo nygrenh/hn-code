@@ -122,9 +122,7 @@ impl MasterState {
         }
         if reset.reason == ResetReason::RESYNC_REQUIRED {
             match target {
-                Target::SessionList => {
-                    self.catalog = crate::catalog::CatalogProjection::default();
-                }
+                Target::SessionList => self.catalog.reset(),
                 Target::Attention => self.attention.reset(),
                 Target::Queue(session) => {
                     if let Some(model) = self.queues.get_mut(&session) {
@@ -175,10 +173,31 @@ impl MasterState {
         header: FrameHeader,
         body: ServerBody,
     ) {
+        let encode = ctx.config.cache == crate::config::CacheMode::On;
         let result = match body {
-            ServerBody::SessionListSnapshotPage(page) => self.catalog.apply_snapshot(self.id, page),
-            ServerBody::SessionListChanges(changes) => self.catalog.apply_changes(self.id, changes),
-            ServerBody::Live(_) => return,
+            ServerBody::SessionListSnapshotPage(page) => {
+                match self.catalog.apply_snapshot(self.id, page, encode) {
+                    Ok(delta) => {
+                        if let Some(delta) = delta {
+                            self.cache_catalog(ctx, delta);
+                        }
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            ServerBody::SessionListChanges(changes) => {
+                let mut delta = crate::catalog::CatalogDelta::default();
+                let result = self
+                    .catalog
+                    .apply_changes(self.id, changes, encode, &mut delta);
+                self.cache_catalog(ctx, delta);
+                result
+            }
+            ServerBody::Live(_) => {
+                self.catalog.confirmed();
+                return ctx.emit(ClientEvent::SessionListChanged { master: self.id });
+            }
             _ => {
                 return self.violation(
                     ctx,
@@ -218,13 +237,19 @@ impl MasterState {
         let mut failure = None;
         let mut unknown_block = None;
         let mut unknown_call = None;
+        let mut verified = Vec::new();
         let was_upgrade = matches!(
             model.view().projection,
             crate::view::ProjectionState::UpgradeRequired { .. }
         );
         match body {
             ServerBody::SessionEvents(events) => {
+                let before = model.view().head_seq;
+                let mut records = super::super::store::cached_records(&events.events);
                 failure = model.apply_events(events.events, &mut changes).err();
+                let accepted = model.view().head_seq.saturating_sub(before);
+                records.truncate(usize::try_from(accepted).unwrap_or(usize::MAX));
+                verified = records;
             }
             ServerBody::Live(live) => {
                 let head = model.view().head_seq;
@@ -293,6 +318,7 @@ impl MasterState {
                 change,
             });
         }
+        self.cache_records(ctx, session, verified);
         if let Some((seq, kind)) = upgrade {
             ctx.emit(ClientEvent::UpgradeRequired {
                 session: qualified,
@@ -317,6 +343,7 @@ impl MasterState {
             if let Some(model) = self.sessions.get_mut(&session) {
                 model.set_sync(SyncState::Detached);
             }
+            self.drop_cached_session(ctx, session);
         }
     }
 }

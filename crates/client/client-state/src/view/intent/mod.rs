@@ -77,6 +77,10 @@ pub enum ReadRequest {
     GetSession(Q<SessionId>),
     /// Lists model profiles.
     ListProfiles(MasterId),
+    /// Lists the master's paired devices, revoked ones included.
+    ListDevices(MasterId),
+    /// Lists the master's invites, without their codes.
+    ListInvites(MasterId),
     /// Reads what the master offers.
     GetMasterInfo(MasterId),
     /// Reads one chunk of a blob.
@@ -141,7 +145,10 @@ impl ReadRequest {
             | Self::ListSessions { master, .. }
             | Self::SearchSessions { master, .. }
             | Self::ListApprovals { master, .. } => *master,
-            Self::ListProfiles(master) | Self::GetMasterInfo(master) => *master,
+            Self::ListProfiles(master)
+            | Self::GetMasterInfo(master)
+            | Self::ListDevices(master)
+            | Self::ListInvites(master) => *master,
             Self::GetSession(session)
             | Self::ReadBlob { session, .. }
             | Self::ListQueue { session, .. } => session.master(),

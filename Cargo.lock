@@ -4633,6 +4633,7 @@ dependencies = [
 name = "tau-client-runtime"
 version = "0.1.0"
 dependencies = [
+ "tau-client-cache-sqlite",
  "tau-client-state",
  "tau-codec-json",
  "tau-codec-postcard",
@@ -4643,6 +4644,7 @@ dependencies = [
  "tau-protocol",
  "tau-runtime-base",
  "tau-secure-channel",
+ "tau-time-base",
  "tau-transport-client",
  "tau-transport-server",
  "tempfile",
@@ -4653,6 +4655,7 @@ dependencies = [
 name = "tau-client-state"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "proptest",
  "tau-error-base",
  "tau-event-log",

@@ -4,19 +4,22 @@ use crate::prelude::*;
 use event_records::re_exports::BlobDigest;
 use id_base::MasterId;
 use protocol::{
-    AllowRuleW, ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, End, ErrorDetail,
-    HasSecret, MasterInfo, PreconditionCurrent, ProfileInfo, ProfileParamsW, ProjectInfo,
-    ServerBody, SessionDetail, SessionSummary, StopAccepted, WireActor, WireError, WorkItemSummary,
+    AllowRuleW, ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, DeviceInfo, End,
+    ErrorDetail, HasSecret, InviteCreated, InviteInfoW, IsSelf, MasterInfo, PreconditionCurrent,
+    ProfileInfo, ProfileParamsW, ProjectInfo, ServerBody, SessionDetail, SessionSummary,
+    StopAccepted, WireActor, WireError, WorkItemSummary,
 };
 
 use crate::error::timestamp;
 use crate::view::{
     Actor, ApprovalOutcome, ApprovalRespondedView, ApprovalState, ApprovalSummaryView,
-    BlobChunkView, BlobRefView, Delivery, Effects, FailureClass, IntentReply, ItemKind, ItemState,
-    LaneKind, MasterInfoView, Mode, NotFoundEntity, PageCursor, PreconditionView, ProfileParams,
-    ProfileView, ProjectView, ReasoningLevel, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
-    RuleMatcher, SessionDetailView, SessionRow, SessionRuleView, SessionStatus, StopAcceptedView,
-    StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides, WorkItemView,
+    BlobChunkView, BlobRefView, CreatedInvite, Delivery, DeviceInfoView, DeviceKind, Effects,
+    FailureClass, IntentReply, InviteInfoView, InviteLink, ItemKind, ItemState, LaneKind,
+    MasterInfoView, Mode, NotFoundEntity, PageCursor, PairingSecret, PreconditionView,
+    ProfileParams, ProfileView, ProjectView, ReasoningLevel, Replayed, RpcCode, RpcFailure,
+    RpcFailureDetail, RuleMatcher, SessionDetailView, SessionRow, SessionRuleView, SessionStatus,
+    StopAcceptedView, StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides,
+    WorkItemView,
 };
 
 pub(crate) const fn actor(actor: WireActor) -> Actor {
@@ -277,6 +280,27 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
             },
             replayed(body.replayed),
         ),
+        ServerBody::DeviceList(body) => IntentReply::Devices(
+            body.devices
+                .into_iter()
+                .map(device_info)
+                .collect::<Result<_, _>>()?,
+        ),
+        ServerBody::DeviceUpdated(body) => {
+            IntentReply::Device(Box::new(device_info(body.device)?), replayed(body.replayed))
+        }
+        ServerBody::InviteList(body) => IntentReply::Invites(
+            body.invites
+                .into_iter()
+                .map(invite_info)
+                .collect::<Result<_, _>>()?,
+        ),
+        ServerBody::InviteCreated(body) => {
+            IntentReply::InviteCreated(Box::new(created_invite(body)?))
+        }
+        ServerBody::InviteRevoked(body) => {
+            IntentReply::InviteRevoked(body.invite_id, replayed(body.replayed))
+        }
         ServerBody::ApprovalList(body) => IntentReply::Approvals(
             body.approvals
                 .into_iter()
@@ -284,6 +308,50 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
                 .collect::<Result<_, _>>()?,
         ),
         _ => IntentReply::Done,
+    })
+}
+
+fn device_info(device: DeviceInfo) -> Result<DeviceInfoView, Error> {
+    Ok(DeviceInfoView {
+        id: device.device_id,
+        name: device.name,
+        kind: DeviceKind::from_code(device.kind.get()),
+        paired_at: timestamp("device.paired_at_ms", device.paired_at_ms)?,
+        paired_via: device.paired_via,
+        last_seen: timestamp("device.last_seen_ms", device.last_seen_ms)?,
+        revoked_at: device
+            .revoked_at_ms
+            .map(|at| timestamp("device.revoked_at_ms", at))
+            .transpose()?,
+        revoked_by: device.revoked_by.map(actor),
+        this_device: device.this_connection == IsSelf::Yes,
+    })
+}
+
+fn invite_info(invite: InviteInfoW) -> Result<InviteInfoView, Error> {
+    Ok(InviteInfoView {
+        id: invite.invite_id,
+        label: invite.label,
+        created_by: actor(invite.created_by),
+        expires_at: timestamp("invite.expires_at_ms", invite.expires_at_ms)?,
+        used_at: invite
+            .used_at_ms
+            .map(|at| timestamp("invite.used_at_ms", at))
+            .transpose()?,
+        used_by: invite.used_by,
+        attempts_left: invite.attempts_left,
+    })
+}
+
+fn created_invite(invite: InviteCreated) -> Result<CreatedInvite, Error> {
+    Ok(CreatedInvite {
+        id: invite.invite_id,
+        code: PairingSecret::from_bytes(*invite.code.expose()),
+        master: invite.master_id,
+        master_key: *invite.master_static_pub.as_bytes(),
+        endpoints: invite.endpoints,
+        expires_at: timestamp("invite.expires_at_ms", invite.expires_at_ms)?,
+        link: InviteLink::new(invite.uri.as_str().to_owned()),
     })
 }
 
@@ -344,7 +412,8 @@ fn precondition(current: PreconditionCurrent) -> PreconditionView {
         PreconditionCurrent::Incomplete => PreconditionView::UploadIncomplete,
         PreconditionCurrent::LaneMismatch => PreconditionView::LaneMismatch,
         PreconditionCurrent::ActiveSessions(count) => PreconditionView::ActiveSessions(count),
-        _ => PreconditionView::Other,
+        PreconditionCurrent::LastDevice => PreconditionView::LastDevice,
+        PreconditionCurrent::InviteConsumed => PreconditionView::InviteConsumed,
     }
 }
 

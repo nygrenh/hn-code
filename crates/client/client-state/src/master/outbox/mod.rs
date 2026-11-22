@@ -48,7 +48,7 @@ impl MasterState {
             ctx.intent(id, IntentStatus::Failed(failure));
             return;
         }
-        if mutation.carries_secret() {
+        if mutation.sent_once() {
             return self.send_direct(ctx, id, &mutation, caller_key);
         }
         if self.outbox.is_full() {
@@ -64,7 +64,8 @@ impl MasterState {
             return;
         }
         let session = mutation.session();
-        self.outbox.push(id, key, mutation, ctx.now);
+        let stored = Self::stored_form(ctx, &mutation, key);
+        self.outbox.push(id, key, mutation, ctx.now, stored);
         ctx.intent(id, IntentStatus::Queued);
         self.outbox_changed(ctx, session);
         self.pump(ctx);
@@ -376,7 +377,9 @@ impl MasterState {
             self.fail_entry(ctx, intent, IntentFailure::EntropyUnavailable);
             return false;
         };
-        let rebased = self.outbox.rebase(intent, key, revision);
+        let rebased = self
+            .outbox
+            .rebase(intent, key, revision, crate::outbox::encode_payload);
         self.outbox_changed(ctx, session);
         rebased
     }

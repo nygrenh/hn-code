@@ -324,6 +324,7 @@ mod tests {
                 endpoints: vec![String::from("ws://127.0.0.1:1")],
                 auto_connect: true,
                 ticket: None,
+                state: client_state::MasterState::Active,
             }),
         );
         let conn = effects

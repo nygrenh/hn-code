@@ -53,12 +53,13 @@ impl Owner {
             }
             Effect::Wake(at) => self.wake = Some(at),
             Effect::Emit(event) => {
-                if let ClientEvent::Paired { master, .. } = &event {
-                    self.store_pairing(*master);
+                if let ClientEvent::Paired { master, device, .. } = &event {
+                    self.store_pairing(*master, *device);
                 }
                 self.emit(RuntimeEvent::Client(event));
             }
-            // Effects this build does not perform yet (cache writes, blob fetches).
+            Effect::Persist(write) => self.persist(write),
+            // Effects this build does not perform yet (blob fetches).
             _ => {}
         }
     }
@@ -76,7 +77,7 @@ impl Owner {
         };
         let channel = secure_channel::ClientConfig::new(
             slot.device.clone(),
-            StaticPublicKey::from_bytes(*slot.entry.key().as_bytes()),
+            StaticPublicKey::from_bytes(slot.record.master_key),
             master.into_bytes(),
         );
         let plan = ConnectionPlan {
