@@ -8,9 +8,9 @@ use std::{
 
 use client_runtime::{
     ClientHandle, ClientRuntime, EventStream, Invite, KeyStoreCredentials, MasterKey,
-    MemoryRegistry, RegistryStore, RuntimeConfig, RuntimeEvent,
+    MemoryRegistry, RuntimeConfig, RuntimeEvent, RuntimeStores,
     re_exports::{
-        ClientConfig, KeyStore,
+        ClientConfig, ClientRegistry, KeyStore,
         view::{
             AttentionState, BlockState, ClientEvent, ContentView, Delivery, DeltaPreference,
             DeviceKind, FollowMode, Intent, IntentId, IntentReply, IntentStatus, MasterPhase, Mode,
@@ -169,12 +169,16 @@ impl Connected {
         let dir = tempfile::tempdir().unwrap();
         let keys: Arc<dyn KeyStore> =
             Arc::new(FileKeyStore::open(dir.path().join("keys")).unwrap());
-        let registry: Arc<dyn RegistryStore> = Arc::new(MemoryRegistry::new());
+        let registry: Arc<dyn ClientRegistry> = Arc::new(MemoryRegistry::new());
         let config = RuntimeConfig {
             client,
             ..RuntimeConfig::default()
         };
-        let (runtime, events) = ClientRuntime::start(config, Arc::clone(&keys), registry)
+        let stores = RuntimeStores {
+            registry: Some(registry),
+            ..RuntimeStores::default()
+        };
+        let (runtime, events) = ClientRuntime::start(config, Arc::clone(&keys), stores)
             .await
             .unwrap();
         let mut handle = runtime.handle();

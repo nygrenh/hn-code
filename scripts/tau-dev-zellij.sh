@@ -41,7 +41,8 @@ ensure_client() {
 		((SECONDS < deadline)) || die "master did not start within 300 seconds"
 		sleep 1
 	done
-	if [[ ! -f "${TAU_CONFIG_DIR}/masters.json" ]]; then
+	output="$(tau --json masters ls)" || die "masters ls failed: ${output}"
+	if [[ "${output}" == *'"masters":[]'* ]]; then
 		cargo run --quiet -p tau-master -- invite --label dev | tau masters add --label dev ||
 			die "pairing failed"
 	fi

@@ -194,6 +194,15 @@ async fn pair_project_session_streamed_turn_follow_stop_and_shutdown() {
     let logs = dirs.logs();
     assert!(logs.contains("master listening"), "{logs}");
     assert!(!logs.contains(API_KEY), "the provider key was logged");
-    let registry = std::fs::read_to_string(dirs.config().join("masters.json")).unwrap();
-    assert!(!registry.contains(API_KEY));
+    let db = dirs.config().join("client.db");
+    assert!(db.exists(), "client.db missing");
+    for path in [db.clone(), dirs.config().join("client.db-wal")] {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let leaked = bytes
+            .windows(API_KEY.len())
+            .any(|window| window == API_KEY.as_bytes());
+        assert!(!leaked, "{} holds the provider key", path.display());
+    }
 }
