@@ -1,0 +1,190 @@
+//! What the queue pane shows, built from a [`QueueView`]: rows keyed by durable
+//! ids and the actions each row allows. Pure.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use std::collections::HashSet;
+
+use client_state::re_exports::ItemId;
+use client_state::view::{
+    Delivery, IntentId, ItemKind, ItemState, LaneKind, OutboxState, Q, QueueEntry, QueueView,
+};
+
+/// A row key: stable while its item, or its provisional intent, exists.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum QueueKey {
+    /// A known item.
+    Item(Q<ItemId>),
+    /// A change still creating its item.
+    Provisional(IntentId),
+}
+
+/// What a row's state badge says.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Shown {
+    /// A known item's state.
+    Item(ItemState),
+    /// A provisional row's outbox state.
+    Sending(OutboxState),
+}
+
+/// One row and what it allows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Row<'a> {
+    pub(crate) key: QueueKey,
+    /// The item; `None` while provisional.
+    pub(crate) item: Option<Q<ItemId>>,
+    /// Revision edits are made against.
+    pub(crate) revision: u32,
+    pub(crate) shown: Shown,
+    pub(crate) kind: Option<ItemKind>,
+    pub(crate) delivery: Option<Delivery>,
+    pub(crate) preview: &'a str,
+    /// Whether every shown value is confirmed.
+    pub(crate) settled: bool,
+    /// The queued neighbour an up move goes before.
+    pub(crate) up: Option<ItemId>,
+    /// The queued neighbour a down move goes after.
+    pub(crate) down: Option<ItemId>,
+    pub(crate) can_edit: bool,
+    pub(crate) can_steer: bool,
+    pub(crate) can_cancel: bool,
+    pub(crate) can_retry: bool,
+}
+
+/// One lane's rows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct LaneRows<'a> {
+    pub(crate) kind: LaneKind,
+    pub(crate) key: Option<&'a str>,
+    pub(crate) rows: Vec<Row<'a>>,
+}
+
+impl LaneRows<'_> {
+    /// The lane heading.
+    pub(crate) fn title(&self) -> String {
+        match self.key {
+            Some(key) => format!("{} lane · {key}", self.kind),
+            None => format!("{} lane", self.kind),
+        }
+    }
+}
+
+/// A held change waiting for rebase or discard.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Conflict<'a> {
+    pub(crate) intent: IntentId,
+    /// What the change is about.
+    pub(crate) preview: &'a str,
+}
+
+/// The lanes of `view` with their rows, in the view's order.
+pub(crate) fn lanes(view: &QueueView) -> Vec<LaneRows<'_>> {
+    let retried: HashSet<ItemId> = view
+        .lanes
+        .iter()
+        .flat_map(|lane| &lane.entries)
+        .filter_map(|entry| match entry {
+            QueueEntry::Item(row) => row.item.retry_of,
+            QueueEntry::Provisional(provisional) => provisional.retry_of,
+            _ => None,
+        })
+        .collect();
+    view.lanes
+        .iter()
+        .map(|lane| {
+            let queued: Vec<ItemId> = lane.queued().map(|item| *item.id.id()).collect();
+            LaneRows {
+                kind: lane.kind,
+                key: lane.key.as_deref(),
+                rows: lane
+                    .entries
+                    .iter()
+                    .filter_map(|entry| row(entry, &queued, &retried))
+                    .collect(),
+            }
+        })
+        .filter(|lane| !lane.rows.is_empty())
+        .collect()
+}
+
+fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) -> Option<Row<'a>> {
+    match entry {
+        QueueEntry::Item(found) => {
+            let item = &found.item;
+            let id = *item.id.id();
+            let at = queued.iter().position(|q| *q == id);
+            let is_queued = item.state == ItemState::Queued;
+            Some(Row {
+                key: QueueKey::Item(item.id),
+                item: Some(item.id),
+                revision: item.revision,
+                shown: Shown::Item(item.state),
+                kind: Some(item.kind),
+                delivery: item.delivery,
+                preview: &item.preview,
+                settled: found.is_settled(),
+                up: at
+                    .and_then(|at| at.checked_sub(1))
+                    .and_then(|before| queued.get(before))
+                    .copied(),
+                down: at.and_then(|at| queued.get(at + 1)).copied(),
+                can_edit: is_queued && item.kind == ItemKind::Turn,
+                can_steer: is_queued && item.delivery.is_some(),
+                can_cancel: is_queued,
+                can_retry: matches!(
+                    item.state,
+                    ItemState::Failed | ItemState::Interrupted | ItemState::Stopped
+                ) && !retried.contains(&id),
+            })
+        }
+        QueueEntry::Provisional(provisional) => Some(Row {
+            key: QueueKey::Provisional(provisional.intent),
+            item: None,
+            revision: 0,
+            shown: Shown::Sending(provisional.state),
+            kind: provisional.kind,
+            delivery: provisional.delivery,
+            preview: &provisional.preview,
+            settled: false,
+            up: None,
+            down: None,
+            can_edit: false,
+            can_steer: false,
+            can_cancel: false,
+            can_retry: false,
+        }),
+        _ => None,
+    }
+}
+
+/// Changes of `view` held for a stale revision, once each, in lane order.
+pub(crate) fn conflicts(view: &QueueView) -> Vec<Conflict<'_>> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for entry in view.lanes.iter().flat_map(|lane| &lane.entries) {
+        match entry {
+            QueueEntry::Item(row) => {
+                for intent in &row.conflicts {
+                    if seen.insert(*intent) {
+                        out.push(Conflict {
+                            intent: *intent,
+                            preview: &row.item.preview,
+                        });
+                    }
+                }
+            }
+            QueueEntry::Provisional(provisional)
+                if provisional.state == OutboxState::Conflict
+                    && seen.insert(provisional.intent) =>
+            {
+                out.push(Conflict {
+                    intent: provisional.intent,
+                    preview: &provisional.preview,
+                });
+            }
+            _ => {}
+        }
+    }
+    out
+}

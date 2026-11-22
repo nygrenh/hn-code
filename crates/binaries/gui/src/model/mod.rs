@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use client_state::re_exports::{MasterId, ProjectId, SessionId};
 use client_state::view::{
-    AttentionEntry, AttentionView, ConnectionView, MasterPhase, ProjectView, Q, SessionListView,
-    SessionRow, SessionView, ViewSource,
+    AttentionEntry, AttentionView, ConnectionView, MasterPhase, ProjectView, Q, QueueView,
+    SessionListView, SessionRow, SessionView, ViewSource,
 };
 
 /// One master's connection, for the per-master indicator.
@@ -55,6 +55,8 @@ pub(crate) struct Model {
     pub(crate) list: SessionListView,
     /// Opened transcripts.
     pub(crate) transcripts: HashMap<Q<SessionId>, Arc<SessionView>>,
+    /// Followed queues.
+    pub(crate) queues: HashMap<Q<SessionId>, Arc<QueueView>>,
     /// Registered masters, by label.
     pub(crate) masters: Vec<MasterRow>,
     /// Approvals waiting on any master, oldest first.

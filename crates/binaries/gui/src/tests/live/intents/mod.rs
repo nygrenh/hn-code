@@ -27,11 +27,17 @@ fn first_snapshot_selects_the_newest_session_and_opens_it_with_deltas() {
     assert_eq!(app.active, Some(newest));
     assert_eq!(
         recorder.take(),
-        vec![Intent::OpenSession {
-            session: newest,
-            deltas: DeltaPreference::On,
-            follow: FollowMode::Live,
-        }]
+        vec![
+            Intent::OpenSession {
+                session: newest,
+                deltas: DeltaPreference::On,
+                follow: FollowMode::Live,
+            },
+            Intent::OpenQueue {
+                session: newest,
+                include_terminal: crate::queue::RECENT_FINISHED,
+            }
+        ]
     );
     drop(app.update(Message::Snapshot(snapshot())));
     assert!(
@@ -268,7 +274,8 @@ fn an_approval_notification_shows_a_toast_that_opens_its_session() {
     assert!(app.toasts.shown().is_empty());
     assert!(matches!(
         recorder.take().as_slice(),
-        [Intent::OpenSession { session, .. }] if *session == other.id
+        [Intent::OpenSession { session, .. }, Intent::CloseQueue(_), Intent::OpenQueue { session: queue, .. }]
+            if *session == other.id && *queue == other.id
     ));
 }
 

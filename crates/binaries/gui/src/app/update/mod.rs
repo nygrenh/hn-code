@@ -43,7 +43,9 @@ impl App {
                         | SettingsMsg::Reset
                 )
         );
+        self.queue_observe(&message);
         let task = self.update_inner(message);
+        self.queue_sync();
         if persist {
             self.save();
         }
@@ -60,6 +62,7 @@ impl App {
                 return self.shutdown().chain(window::close(id)).chain(iced::exit());
             }
             Message::Palette(m) => return self.palette_update(m),
+            Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::DismissNotice => self.notice = None,
             Message::Frame(now) => return self.frame(now),

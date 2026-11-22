@@ -1,0 +1,533 @@
+//! The queue pane: subscription follows selection, actions send the shown
+//! revision, conflicts are answered once, row keys are durable.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use std::sync::Arc;
+
+use client_state::re_exports::{ItemId, SessionId, Timestamp};
+use client_state::view::{
+    Actor, ClientEvent, ConflictResolution, Delivery, Intent, IntentFailure, IntentId,
+    IntentStatus, ItemKind, ItemState, LaneKind, Mutation, OutboxState, ProvisionalItem, Q,
+    QueueEntry, QueueItemRow, QueueLane, QueueMove, QueueView, RpcCode, RpcFailure,
+    RpcFailureDetail, SyncState, WorkItemView,
+};
+use iced::widget::text_editor;
+
+use crate::app::{App, Message};
+use crate::queue::{self, QueueKey, QueueMsg, RECENT_FINISHED, Row, Shown, Target};
+
+use super::{connected, live_app};
+
+fn item_id(n: u8) -> ItemId {
+    ItemId::from_bytes([n; 16])
+}
+
+fn item(session: Q<SessionId>, n: u8, state: ItemState, revision: u32) -> WorkItemView {
+    let at = Timestamp::from_unix_millis(i64::from(n) * 1_000).unwrap();
+    WorkItemView {
+        id: Q::new(session.master(), item_id(n)),
+        lane: LaneKind::Turn,
+        lane_key: None,
+        kind: ItemKind::Turn,
+        position: u32::from(n),
+        state,
+        failure_class: None,
+        effects: None,
+        outcome_message: None,
+        ended_by: None,
+        revision,
+        delivery: Some(Delivery::NextTurn),
+        overrides: None,
+        preview: format!("message {n}"),
+        turn: None,
+        retry_of: None,
+        submitted_by: Actor::Master,
+        submitted_at: at,
+        last_edited_by: None,
+        updated_at: at,
+    }
+}
+
+fn entry(item: WorkItemView) -> QueueEntry {
+    QueueEntry::Item(Box::new(QueueItemRow {
+        item,
+        pending: Vec::new(),
+        conflicts: Vec::new(),
+    }))
+}
+
+fn queue_view(session: Q<SessionId>, entries: Vec<QueueEntry>) -> QueueView {
+    QueueView {
+        session,
+        loaded: true,
+        sync: SyncState::Live,
+        change_seq: 1,
+        lanes: vec![QueueLane {
+            kind: LaneKind::Turn,
+            key: None,
+            entries,
+        }],
+    }
+}
+
+/// Three queued turns, revisions 3, 5 and 1.
+fn three(session: Q<SessionId>) -> QueueView {
+    queue_view(
+        session,
+        vec![
+            entry(item(session, 1, ItemState::Queued, 3)),
+            entry(item(session, 2, ItemState::Queued, 5)),
+            entry(item(session, 3, ItemState::Queued, 1)),
+        ],
+    )
+}
+
+/// Publishes `view` as the active session's queue.
+fn show(app: &mut App, view: QueueView) {
+    let mut model = (*app.model).clone();
+    model.queues.insert(view.session, Arc::new(view));
+    drop(app.update(Message::Snapshot(Arc::new(model))));
+}
+
+/// A connected shell showing `view` for the active session.
+fn with_queue(make: impl FnOnce(Q<SessionId>) -> QueueView) -> (App, Arc<super::Recorder>) {
+    let (mut app, recorder) = connected();
+    let session = app.active.unwrap();
+    show(&mut app, make(session));
+    recorder.take();
+    (app, recorder)
+}
+
+/// The rows shown for the active session, lane by lane.
+fn rows(app: &App) -> Vec<Row<'_>> {
+    let view = app.model.queue(app.active.unwrap()).unwrap();
+    queue::lanes(view)
+        .into_iter()
+        .flat_map(|lane| lane.rows)
+        .collect()
+}
+
+fn target(app: &App, n: u8) -> Target {
+    let session = app.active.unwrap();
+    let row = rows(app)
+        .into_iter()
+        .find(|r| r.item.map(|i| *i.id()) == Some(item_id(n)))
+        .unwrap();
+    Target {
+        session,
+        item: item_id(n),
+        revision: row.revision,
+    }
+}
+
+fn act(app: &mut App, message: QueueMsg) {
+    drop(app.update(Message::Queue(message)));
+}
+
+#[test]
+fn connecting_opens_the_selected_sessions_queue_with_recent_finished_items() {
+    let (mut app, recorder) = live_app(false);
+    drop(app.update(Message::Snapshot(super::snapshot())));
+    let session = app.active.unwrap();
+    let opened: Vec<_> = recorder
+        .take()
+        .into_iter()
+        .filter(|i| matches!(i, Intent::OpenQueue { .. }))
+        .collect();
+    assert_eq!(
+        opened,
+        vec![Intent::OpenQueue {
+            session,
+            include_terminal: RECENT_FINISHED,
+        }]
+    );
+    assert_eq!(app.queue.open, Some(session));
+}
+
+#[test]
+fn selecting_another_session_closes_the_old_queue_and_opens_the_new_one() {
+    let (mut app, recorder) = connected();
+    let old = app.active.unwrap();
+    let other = app.model.list.sessions[1].id;
+    drop(app.update(Message::SelectSession(other)));
+    let queue: Vec<_> = recorder
+        .take()
+        .into_iter()
+        .filter(|i| matches!(i, Intent::OpenQueue { .. } | Intent::CloseQueue(_)))
+        .collect();
+    assert_eq!(
+        queue,
+        vec![
+            Intent::CloseQueue(old),
+            Intent::OpenQueue {
+                session: other,
+                include_terminal: RECENT_FINISHED,
+            }
+        ]
+    );
+    drop(app.update(Message::SelectSession(other)));
+    drop(app.update(Message::Noop));
+    assert!(recorder.take().is_empty(), "the same queue is not reopened");
+}
+
+#[test]
+fn a_stopped_runtime_forgets_the_followed_queue_without_sending() {
+    let (mut app, recorder) = connected();
+    drop(app.update(Message::RuntimeStopped));
+    assert_eq!(app.queue.open, None);
+    assert!(recorder.take().is_empty());
+}
+
+#[test]
+fn a_refused_queue_open_is_shown_once_and_not_retried_every_message() {
+    let (mut app, _recorder) = live_app(true);
+    drop(app.update(Message::Snapshot(super::snapshot())));
+    assert_eq!(app.queue.open, None);
+    assert!(
+        app.notice
+            .as_deref()
+            .unwrap()
+            .starts_with("The queue could not be opened")
+    );
+    app.notice = None;
+    drop(app.update(Message::Noop));
+    assert_eq!(app.notice, None, "the refused open is not resubmitted");
+}
+
+#[test]
+fn queued_rows_offer_moves_to_their_queued_neighbours() {
+    let (app, _recorder) = with_queue(three);
+    let shown = rows(&app);
+    assert_eq!(shown[0].up, None);
+    assert_eq!(shown[0].down, Some(item_id(2)));
+    assert_eq!(shown[1].up, Some(item_id(1)));
+    assert_eq!(shown[1].down, Some(item_id(3)));
+    assert_eq!(shown[2].down, None);
+}
+
+#[test]
+fn move_up_sends_the_shown_revision_before_the_previous_item() {
+    let (mut app, recorder) = with_queue(three);
+    let session = app.active.unwrap();
+    let t = target(&app, 2);
+    let anchor = rows(&app)[1].up.unwrap();
+    act(&mut app, QueueMsg::Move(t, QueueMove::Before(anchor)));
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::MoveQueueItem {
+            session,
+            item: item_id(2),
+            expected_revision: 5,
+            to: QueueMove::Before(item_id(1)),
+        })]
+    );
+}
+
+#[test]
+fn move_down_sends_the_shown_revision_after_the_next_item() {
+    let (mut app, recorder) = with_queue(three);
+    let session = app.active.unwrap();
+    let t = target(&app, 1);
+    act(&mut app, QueueMsg::Move(t, QueueMove::After(item_id(2))));
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::MoveQueueItem {
+            session,
+            item: item_id(1),
+            expected_revision: 3,
+            to: QueueMove::After(item_id(2)),
+        })]
+    );
+}
+
+#[test]
+fn steer_toggle_sets_only_the_delivery_at_the_shown_revision() {
+    let (mut app, recorder) = with_queue(three);
+    let session = app.active.unwrap();
+    assert!(rows(&app)[2].can_steer);
+    let t = target(&app, 3);
+    act(&mut app, QueueMsg::Steer(t, Delivery::Steer));
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::SetQueueItemOptions {
+            session,
+            item: item_id(3),
+            expected_revision: 1,
+            delivery: Some(Delivery::Steer),
+            overrides: None,
+        })]
+    );
+}
+
+#[test]
+fn cancel_is_revision_checked() {
+    let (mut app, recorder) = with_queue(three);
+    let session = app.active.unwrap();
+    let t = target(&app, 2);
+    act(&mut app, QueueMsg::Cancel(t));
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::CancelQueueItem {
+            session,
+            item: item_id(2),
+            expected_revision: Some(5),
+        })]
+    );
+}
+
+#[test]
+fn editing_replaces_the_text_against_the_revision_the_edit_started_from() {
+    let (mut app, recorder) = with_queue(three);
+    let session = app.active.unwrap();
+    let t = target(&app, 2);
+    act(&mut app, QueueMsg::Edit(t));
+    let editing = app.queue.editing.as_ref().unwrap();
+    assert_eq!(editing.content.text().trim_end(), "message 2");
+    act(
+        &mut app,
+        QueueMsg::EditAction(text_editor::Action::Edit(text_editor::Edit::Insert('!'))),
+    );
+    drop(app.view());
+    // A newer revision arrives while editing; the edit stays against the shown one.
+    let mut newer = three(session);
+    if let QueueEntry::Item(row) = &mut newer.lanes[0].entries[1] {
+        row.item.revision = 6;
+    }
+    show(&mut app, newer);
+    act(&mut app, QueueMsg::SaveEdit);
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::ReplaceQueueItem {
+            session,
+            item: item_id(2),
+            expected_revision: 5,
+            markdown: "message 2!".into(),
+        })]
+    );
+    assert!(app.queue.editing.is_none());
+}
+
+#[test]
+fn an_empty_edit_is_not_sent_and_stays_open() {
+    let (mut app, recorder) = with_queue(three);
+    let t = target(&app, 1);
+    act(&mut app, QueueMsg::Edit(t));
+    let editing = app.queue.editing.as_mut().unwrap();
+    editing.content = text_editor::Content::with_text("  \n");
+    act(&mut app, QueueMsg::SaveEdit);
+    assert!(recorder.take().is_empty());
+    assert!(app.queue.editing.is_some());
+    assert!(app.notice.is_some());
+    act(&mut app, QueueMsg::DiscardEdit);
+    assert!(app.queue.editing.is_none());
+}
+
+#[test]
+fn only_queued_turns_are_editable_cancellable_and_movable() {
+    let (app, _recorder) = with_queue(|session| {
+        queue_view(
+            session,
+            vec![
+                entry(item(session, 1, ItemState::Running, 2)),
+                entry(item(session, 2, ItemState::Queued, 1)),
+                entry(item(session, 3, ItemState::Succeeded, 4)),
+            ],
+        )
+    });
+    let shown = rows(&app);
+    assert!(!shown[0].can_edit && !shown[0].can_cancel && !shown[0].can_steer);
+    assert_eq!(shown[1].up, None, "a running item is no move anchor");
+    assert!(shown[1].can_edit && shown[1].can_cancel);
+    assert!(!shown[2].can_retry, "a succeeded item is not retried");
+}
+
+#[test]
+fn failed_interrupted_and_stopped_items_can_be_retried_once() {
+    let (mut app, recorder) = with_queue(|session| {
+        let mut retried = item(session, 4, ItemState::Failed, 1);
+        retried.position = 0;
+        let mut retry = item(session, 5, ItemState::Queued, 1);
+        retry.retry_of = Some(item_id(4));
+        queue_view(
+            session,
+            vec![
+                entry(retry),
+                entry(item(session, 1, ItemState::Failed, 2)),
+                entry(item(session, 2, ItemState::Interrupted, 2)),
+                entry(item(session, 3, ItemState::Stopped, 2)),
+                entry(retried),
+            ],
+        )
+    });
+    let session = app.active.unwrap();
+    let shown = rows(&app);
+    assert!(shown[1].can_retry && shown[2].can_retry && shown[3].can_retry);
+    assert!(
+        !shown[4].can_retry,
+        "an item with a retry is not retried again"
+    );
+    let t = target(&app, 1);
+    act(&mut app, QueueMsg::Retry(t));
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::Retry {
+            session,
+            item: item_id(1),
+            overrides: None,
+        })]
+    );
+}
+
+#[test]
+fn provisional_rows_show_sending_and_allow_nothing() {
+    let (app, _recorder) = with_queue(|session| {
+        let provisional = QueueEntry::Provisional(ProvisionalItem {
+            intent: IntentId::new(77),
+            kind: Some(ItemKind::Turn),
+            preview: "on its way".into(),
+            delivery: Some(Delivery::Steer),
+            overrides: None,
+            retry_of: None,
+            state: OutboxState::Sent,
+        });
+        queue_view(session, vec![provisional])
+    });
+    let shown = rows(&app);
+    assert_eq!(shown[0].key, QueueKey::Provisional(IntentId::new(77)));
+    assert_eq!(shown[0].shown, Shown::Sending(OutboxState::Sent));
+    assert!(!(shown[0].can_edit || shown[0].can_cancel || shown[0].can_steer));
+    drop(app.view());
+}
+
+#[test]
+fn row_keys_and_selection_follow_items_across_reorders_and_revisions() {
+    let (mut app, _recorder) = with_queue(three);
+    let session = app.active.unwrap();
+    let before: Vec<_> = rows(&app).iter().map(|r| r.key).collect();
+    let selected = Q::new(session.master(), item_id(3));
+    act(&mut app, QueueMsg::Select(selected));
+    let mut moved = three(session);
+    moved.lanes[0].entries.rotate_right(1);
+    if let QueueEntry::Item(row) = &mut moved.lanes[0].entries[0] {
+        row.item.revision = 2;
+        row.item.state = ItemState::Running;
+    }
+    show(&mut app, moved);
+    let after: Vec<_> = rows(&app).iter().map(|r| r.key).collect();
+    assert_eq!(after, vec![before[2], before[0], before[1]]);
+    assert_eq!(before[2], QueueKey::Item(selected));
+    assert_eq!(app.queue.selected, Some(selected));
+    drop(app.view());
+}
+
+/// The active session's queue with item 2 holding a conflicted edit.
+fn conflicted(session: Q<SessionId>) -> QueueView {
+    let mut view = three(session);
+    if let QueueEntry::Item(row) = &mut view.lanes[0].entries[1] {
+        row.conflicts.push(IntentId::new(42));
+    }
+    view
+}
+
+#[test]
+fn a_held_conflict_is_rebased_once() {
+    let (mut app, recorder) = with_queue(conflicted);
+    let master = app.active.unwrap().master();
+    let view = app.model.queue(app.active.unwrap()).unwrap();
+    let held: Vec<_> = queue::conflicts(view).iter().map(|c| c.intent).collect();
+    assert_eq!(held, vec![IntentId::new(42)]);
+    drop(app.view());
+    let rebase = QueueMsg::Resolve {
+        master,
+        intent: IntentId::new(42),
+        resolution: ConflictResolution::Rebase,
+    };
+    act(&mut app, rebase.clone());
+    act(&mut app, rebase);
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::ResolveConflict {
+            master,
+            intent: IntentId::new(42),
+            resolution: ConflictResolution::Rebase,
+        }]
+    );
+    drop(app.view());
+}
+
+#[test]
+fn a_held_conflict_can_be_discarded_and_settles_when_the_view_drops_it() {
+    let (mut app, recorder) = with_queue(conflicted);
+    let session = app.active.unwrap();
+    let discard = QueueMsg::Resolve {
+        master: session.master(),
+        intent: IntentId::new(42),
+        resolution: ConflictResolution::Discard,
+    };
+    act(&mut app, discard);
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::ResolveConflict {
+            master: session.master(),
+            intent: IntentId::new(42),
+            resolution: ConflictResolution::Discard,
+        }]
+    );
+    assert!(app.queue.resolving.contains(&IntentId::new(42)));
+    show(&mut app, three(session));
+    assert!(app.queue.resolving.is_empty());
+}
+
+#[test]
+fn a_conflict_status_keeps_its_reason_for_the_banner() {
+    let (mut app, _recorder) = with_queue(conflicted);
+    let failure = RpcFailure {
+        code: RpcCode::PreconditionFailed,
+        message: "item revision changed".into(),
+        retry_after_ms: None,
+        detail: RpcFailureDetail::None,
+    };
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: IntentId::new(42),
+        status: IntentStatus::Conflict(failure),
+    })));
+    assert_eq!(
+        app.queue.reason(IntentId::new(42)),
+        Some("item revision changed")
+    );
+    drop(app.view());
+}
+
+#[test]
+fn a_failed_queue_change_is_shown_but_a_discarded_one_is_not() {
+    let (mut app, recorder) = with_queue(three);
+    let t = target(&app, 1);
+    act(&mut app, QueueMsg::Cancel(t));
+    let t = target(&app, 2);
+    act(&mut app, QueueMsg::Cancel(t));
+    let ids = [IntentId::new(1), IntentId::new(2)];
+    assert_eq!(recorder.take().len(), 2);
+    app.notice = None;
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: ids[0],
+        status: IntentStatus::Failed(IntentFailure::Discarded),
+    })));
+    assert_eq!(app.notice, None);
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: ids[1],
+        status: IntentStatus::Failed(IntentFailure::MasterUnavailable),
+    })));
+    assert!(app.notice.as_deref().unwrap().starts_with("Cancel failed"));
+}
+
+#[test]
+fn queue_actions_without_a_runtime_send_nothing_and_say_why() {
+    let (mut app, recorder) = with_queue(three);
+    let t = target(&app, 1);
+    app.sink = None;
+    act(&mut app, QueueMsg::Cancel(t));
+    assert!(recorder.take().is_empty());
+    assert!(app.notice.is_some());
+    drop(app.view());
+}

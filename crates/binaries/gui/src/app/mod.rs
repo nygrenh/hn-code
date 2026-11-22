@@ -21,6 +21,7 @@ use crate::model::Model;
 use crate::notify::Toasts;
 use crate::palette::{Cmd, PaletteMsg, PaletteState};
 use crate::persist::{self, UiState};
+use crate::queue::QueueUi;
 use crate::session_ui::SessionUi;
 use crate::settings::{self, Modal, Settings, SettingsMsg};
 use crate::theme::Pal;
@@ -95,6 +96,8 @@ pub(crate) struct App {
     state_path: Option<PathBuf>,
     /// Shown above the dock until dismissed.
     pub(crate) notice: Option<String>,
+    /// Queue pane state.
+    pub(crate) queue: QueueUi,
 }
 
 impl std::fmt::Debug for App {
@@ -159,6 +162,7 @@ impl App {
             switch_t: 1.0,
             state_path,
             notice: None,
+            queue: QueueUi::default(),
         }
     }
 

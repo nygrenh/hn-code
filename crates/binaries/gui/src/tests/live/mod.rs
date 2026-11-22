@@ -16,6 +16,7 @@ use crate::persist::UiState;
 mod intents;
 mod keys;
 mod model;
+mod queue;
 
 /// Records intents; fails every submit when `fail` is set.
 #[derive(Debug, Default)]

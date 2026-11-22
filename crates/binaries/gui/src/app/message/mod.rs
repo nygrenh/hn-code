@@ -17,6 +17,7 @@ use crate::live::Live;
 use crate::model::Model;
 use crate::notify::ToastId;
 use crate::palette::PaletteMsg;
+use crate::queue::QueueMsg;
 use crate::settings::SettingsMsg;
 
 /// A UI event or a message from the client runtime.
@@ -68,4 +69,6 @@ pub(crate) enum Message {
     DismissToast(ToastId),
     /// Opens a toast's session and dismisses it.
     OpenToast(ToastId),
+    /// A queue pane action.
+    Queue(QueueMsg),
 }

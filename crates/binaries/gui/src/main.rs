@@ -36,6 +36,7 @@ mod notify;
 mod palette;
 mod persist;
 mod prelude;
+mod queue;
 mod session_ui;
 mod settings;
 mod sidebar;

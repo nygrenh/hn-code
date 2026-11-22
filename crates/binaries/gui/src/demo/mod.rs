@@ -97,6 +97,7 @@ pub(crate) fn model() -> Result<Model, Error> {
             source: ViewSource::Master,
         },
         transcripts,
+        queues: HashMap::new(),
         masters: vec![MasterRow {
             id: master,
             label: "demo".into(),

@@ -11,6 +11,7 @@ use crate::dock::{Dock, DockView, Handlers, Pane, Panes};
 use crate::icons::{Icon, icon};
 use crate::notify;
 use crate::palette::{self, pane_icon};
+use crate::queue;
 use crate::settings;
 use crate::sidebar;
 use crate::theme;
@@ -21,8 +22,7 @@ use super::{App, Message};
 /// What a placeholder pane says.
 const fn placeholder(pane: Pane) -> &'static str {
     match pane {
-        Pane::Conversation | Pane::Activity => "",
-        Pane::Queue => "Queued work for this session appears here once queue lanes are wired.",
+        Pane::Conversation | Pane::Activity | Pane::Queue => "",
         Pane::Changes => "Diffs from tool runs appear here.",
         Pane::Editor | Pane::Terminal => "Not available yet.",
     }
@@ -114,6 +114,7 @@ impl App {
         let body: Element<'_, Message> = match pane {
             Pane::Conversation => conversation::view(self, l),
             Pane::Activity => notify::activity(self, l),
+            Pane::Queue => queue::view(self, l),
             other => container(l.label(placeholder(other), 13.0, p.faint))
                 .center(Fill)
                 .into(),
