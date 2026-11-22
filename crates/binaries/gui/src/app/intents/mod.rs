@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use client_state::re_exports::{ApprovalId, SessionId};
 use client_state::view::{
-    ApprovalDecision, ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentFailure,
-    IntentStatus, Mutation, Q, StopRequest, TurnOverrides,
+    ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentFailure, IntentStatus,
+    Mutation, Q, StopRequest, TurnOverrides,
 };
 use iced::Task;
 use iced::widget::text_editor;
@@ -68,36 +68,14 @@ impl App {
             }
             Message::Send => self.send(),
             Message::Stop => self.stop(),
-            Message::Approve(session, approval) => {
-                self.respond(session, approval, ApprovalDecision::Approve);
-            }
-            Message::Deny(session, approval) => {
-                let deny = ApprovalDecision::Deny {
-                    reason: String::new(),
-                };
-                self.respond(session, approval, deny);
-            }
-            Message::DismissToast(id) => drop(self.toasts.dismiss(id)),
-            Message::OpenToast(id) => {
-                if let Some(toast) = self.toasts.dismiss(id) {
-                    self.switch_to(toast.session);
-                    self.open_active();
-                }
-            }
             _ => {}
         }
     }
 
     fn snapshot(&mut self, model: Arc<crate::model::Model>) {
         self.model = model;
-        let model = Arc::clone(&self.model);
-        // Answered approvals stop showing "Answering…" once resolved.
-        self.responding.retain(|(session, approval)| {
-            model.transcript(*session).is_none_or(|view| {
-                view.pending_approvals()
-                    .any(|(_, _, pending)| pending.id == *approval)
-            })
-        });
+        self.approvals.prune(&self.model);
+        self.notify.drop_answered(&self.model);
         if self.active.is_none()
             && let Some(newest) = self.model.newest()
         {
@@ -108,17 +86,21 @@ impl App {
 
     fn client_event(&mut self, event: ClientEvent) {
         match event {
-            ClientEvent::Notify(n) => drop(self.toasts.push(&n, &self.model)),
             ClientEvent::Intent { id, status } => {
                 let failure = match status {
                     IntentStatus::Completed(_) => None,
                     IntentStatus::Failed(failure) => Some(failure),
                     _ => return,
                 };
-                if let Some(pending) = self.pending.remove(&id)
-                    && let Some(failure) = failure
-                {
-                    self.intent_failed(pending, &failure);
+                match (self.pending.remove(&id), failure) {
+                    (Some(Pending::Respond(session, approval)), failure) => {
+                        let key = (session, approval);
+                        if let Some(text) = self.approvals.finished(key, failure.as_ref()) {
+                            self.notice = Some(text);
+                        }
+                    }
+                    (Some(pending), Some(failure)) => self.intent_failed(pending, &failure),
+                    _ => {}
                 }
             }
             ClientEvent::PairingRequired { master } => {
@@ -156,15 +138,7 @@ impl App {
                 self.notice = Some(format!("Message not sent: {failure}"));
             }
             Pending::Stop(_) => self.notice = Some(format!("Stop failed: {failure}")),
-            Pending::Respond(session, approval) => {
-                self.responding.remove(&(session, approval));
-                self.notice = Some(match failure {
-                    IntentFailure::ApprovalResolved { state, .. } => {
-                        format!("The approval was already answered ({state})")
-                    }
-                    other => format!("Answer not sent: {other}"),
-                });
-            }
+            Pending::Respond(..) => {}
         }
     }
 
@@ -198,7 +172,7 @@ impl App {
     }
 
     /// Submits `intent`, tracking `pending`; a failure becomes the notice.
-    fn submit(&mut self, intent: Intent, pending: Pending) -> bool {
+    pub(crate) fn submit(&mut self, intent: Intent, pending: Pending) -> bool {
         let Some(sink) = &self.sink else { return false };
         match sink.submit(intent) {
             Ok(id) => {
@@ -242,21 +216,6 @@ impl App {
             request: StopRequest::RunningTurn,
         });
         self.submit(intent, Pending::Stop(session));
-    }
-
-    fn respond(&mut self, session: Q<SessionId>, approval: ApprovalId, decision: ApprovalDecision) {
-        if self.responding.contains(&(session, approval)) {
-            return;
-        }
-        let intent = Intent::Mutate(Mutation::RespondApproval {
-            session,
-            approval,
-            decision,
-            remember: None,
-        });
-        if self.submit(intent, Pending::Respond(session, approval)) {
-            self.responding.insert((session, approval));
-        }
     }
 
     /// Ends the runtime before the window closes; nothing is sent afterwards.

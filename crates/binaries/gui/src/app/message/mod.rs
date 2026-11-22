@@ -5,17 +5,18 @@ use crate::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;
 
-use client_state::re_exports::{ApprovalId, ProjectId, SessionId};
+use client_state::re_exports::{ProjectId, SessionId};
 use client_state::view::{ClientEvent, Q};
 use iced::widget::text_editor;
 use iced::{keyboard, window};
 
+use crate::approvals::ApprovalMsg;
 use crate::conversation::keys::RowKey;
 use crate::dock::{Dir, Pane, SplitId, Target};
 use crate::layouts::Which;
 use crate::live::Live;
 use crate::model::Model;
-use crate::notify::ToastId;
+use crate::notify::NotifyMsg;
 use crate::palette::PaletteMsg;
 use crate::settings::SettingsMsg;
 
@@ -63,9 +64,8 @@ pub(crate) enum Message {
     Send,
     /// Stops the active session's running turn.
     Stop,
-    Approve(Q<SessionId>, ApprovalId),
-    Deny(Q<SessionId>, ApprovalId),
-    DismissToast(ToastId),
-    /// Opens a toast's session and dismisses it.
-    OpenToast(ToastId),
+    /// An approval card event.
+    Approval(ApprovalMsg),
+    /// A toast or window focus event.
+    Notify(NotifyMsg),
 }

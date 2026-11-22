@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use std::collections::HashSet;
 
-use client_state::re_exports::{ApprovalId, SessionId};
+use client_state::re_exports::SessionId;
 use client_state::view::{
     BlockKind, BlockState, BlockView, ContentView, Q, TranscriptEntry, TurnOutcome, TurnState,
     TurnView, UserMessageView,
@@ -30,8 +30,8 @@ pub(super) struct Ctx<'a> {
     pub(super) session: Q<SessionId>,
     /// Expanded rows.
     pub(super) toggled: &'a HashSet<RowKey>,
-    /// Approvals answered and not yet resolved.
-    pub(super) responding: &'a HashSet<(Q<SessionId>, ApprovalId)>,
+    /// Approval answers and card editors.
+    pub(super) approvals: &'a crate::approvals::Approvals,
     /// Whether intents reach a runtime.
     pub(super) connected: bool,
 }

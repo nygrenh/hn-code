@@ -61,6 +61,13 @@ impl App {
             SettingsMsg::Reduce(reduce_motion) => {
                 self.apply_settings(Settings { reduce_motion, ..s });
             }
+            SettingsMsg::Toasts(toasts) => self.apply_settings(Settings { toasts, ..s }),
+            SettingsMsg::DesktopNotify(desktop_notify) => {
+                self.apply_settings(Settings {
+                    desktop_notify,
+                    ..s
+                });
+            }
             SettingsMsg::Reset => self.apply_settings(Settings::default()),
         }
     }

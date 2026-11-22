@@ -5,7 +5,7 @@ use crate::prelude::*;
 use std::time::{Duration, Instant};
 
 use client_state::re_exports::SessionId;
-use client_state::view::Q;
+use client_state::view::{ClientEvent, Q};
 use iced::widget::{operation, scrollable, text_editor};
 use iced::{Task, window};
 
@@ -40,6 +40,8 @@ impl App {
                         | SettingsMsg::CodeFont(_)
                         | SettingsMsg::Sidebar(_)
                         | SettingsMsg::Reduce(_)
+                        | SettingsMsg::Toasts(_)
+                        | SettingsMsg::DesktopNotify(_)
                         | SettingsMsg::Reset
                 )
         );
@@ -91,17 +93,16 @@ impl App {
             }
             Message::ToggleSidebar => self.sidebar = !self.sidebar,
             Message::ToggleTheme => self.toggle_theme(),
+            Message::Approval(m) => self.approval_update(m),
+            Message::Notify(m) => self.notify_update(m),
+            Message::Client(ClientEvent::Notify(n)) => return self.notification(&n),
             Message::Started(..)
             | Message::Snapshot(_)
             | Message::Client(_)
             | Message::RuntimeNotice(_)
             | Message::RuntimeStopped
             | Message::Send
-            | Message::Stop
-            | Message::Approve(..)
-            | Message::Deny(..)
-            | Message::DismissToast(_)
-            | Message::OpenToast(_) => self.live_update(message),
+            | Message::Stop => self.live_update(message),
             other => return self.pane_update(other),
         }
         Task::none()

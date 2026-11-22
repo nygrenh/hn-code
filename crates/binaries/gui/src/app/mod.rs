@@ -6,19 +6,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use client_state::re_exports::{ApprovalId, ProjectId, SessionId};
+use client_state::re_exports::{ProjectId, SessionId};
 use client_state::view::{IntentId, Q};
 use iced::widget::text_editor;
 use iced::{Size, Subscription, Task, Theme, keyboard, window};
 
 use crate::anim::ease_in_out;
+use crate::approvals::Approvals;
 use crate::args::{Content, Options};
 use crate::conversation::keys::RowKey;
 use crate::dock::{Node, Pane, Panes, SplitId};
 use crate::layouts::Layout;
 use crate::live::{self, IntentSink};
 use crate::model::Model;
-use crate::notify::Toasts;
+use crate::notify::{self, Notifier};
 use crate::palette::{Cmd, PaletteMsg, PaletteState};
 use crate::persist::{self, UiState};
 use crate::session_ui::SessionUi;
@@ -58,10 +59,10 @@ pub(crate) struct App {
     pub(crate) opened: VecDeque<Q<SessionId>>,
     /// Tracked intents by id.
     pub(crate) pending: BTreeMap<IntentId, Pending>,
-    /// Approvals answered here and not yet resolved.
-    pub(crate) responding: HashSet<(Q<SessionId>, ApprovalId)>,
-    /// Notification toasts.
-    pub(crate) toasts: Toasts,
+    /// Approval answers in flight, open card editors and own outcomes.
+    pub(crate) approvals: Approvals,
+    /// Notification toasts and window focus.
+    pub(crate) notify: Notifier,
     pub(crate) active: Option<Q<SessionId>>,
     pub(crate) session_ui: HashMap<Q<SessionId>, SessionUi>,
     pub(crate) input: text_editor::Content,
@@ -127,8 +128,8 @@ impl App {
             sink: None,
             opened: VecDeque::new(),
             pending: BTreeMap::new(),
-            responding: HashSet::new(),
-            toasts: Toasts::default(),
+            approvals: Approvals::default(),
+            notify: Notifier::default(),
             active,
             session_ui: HashMap::new(),
             input: text_editor::Content::new(),
@@ -249,6 +250,7 @@ impl App {
         let mut subs = vec![
             keyboard::listen().map(Message::Key),
             window::close_requests().map(Message::CloseRequested),
+            notify::focus_events(),
         ];
         let modal = self.settings_ui.as_ref();
         if modal.is_some_and(Modal::animating) {

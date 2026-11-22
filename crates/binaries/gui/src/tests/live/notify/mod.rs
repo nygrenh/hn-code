@@ -1,0 +1,210 @@
+//! Toasts for every notify kind, dedupe and bounds, the settings toggles, and focus.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use std::sync::Arc;
+
+use client_state::re_exports::{ItemId, Timestamp, TurnId};
+use client_state::view::{
+    Actor, ApprovalCardState, ApprovalOutcome, ApprovalResolution, ClientEvent, Effects,
+    FailureClass, Intent, Notification, NotifyKind, TranscriptEntry,
+};
+
+use crate::app::{App, Message};
+use crate::notify::{MAX_TOASTS, NotifyMsg, Urgency, wants_desktop};
+use crate::persist::{self, UiState};
+use crate::settings::{Settings, SettingsMsg};
+
+use super::{connected, pending_approval};
+
+fn notify(app: &mut App, kind: NotifyKind) {
+    let row = app.model.list.sessions[0].clone();
+    let note = Notification {
+        session: row.id,
+        project: row.project,
+        kind,
+    };
+    drop(app.update(Message::Client(ClientEvent::Notify(note))));
+}
+
+fn finished(n: u8) -> NotifyKind {
+    NotifyKind::TurnFinished {
+        turn: TurnId::from_bytes([n; 16]),
+    }
+}
+
+#[test]
+fn every_notify_kind_shows_a_toast() {
+    let (mut app, _recorder) = connected();
+    let title = app.model.list.sessions[0].title.clone();
+    let approval = pending_approval(&app).1;
+    notify(
+        &mut app,
+        NotifyKind::AwaitingApproval {
+            approval,
+            tool: "run".into(),
+        },
+    );
+    notify(&mut app, finished(1));
+    notify(
+        &mut app,
+        NotifyKind::TurnFailed {
+            turn: TurnId::from_bytes([2; 16]),
+            class: FailureClass::ProviderTimeout,
+        },
+    );
+    notify(
+        &mut app,
+        NotifyKind::Interrupted {
+            item: ItemId::from_bytes([3; 16]),
+            effects: Effects::None,
+        },
+    );
+    let shown: Vec<_> = app
+        .notify
+        .shown()
+        .iter()
+        .map(|t| (t.text.clone(), t.urgency))
+        .collect();
+    assert_eq!(shown.len(), 4);
+    assert_eq!(
+        shown[0],
+        (format!("run needs approval in {title}"), Urgency::Action)
+    );
+    assert_eq!(
+        shown[1],
+        (format!("Turn finished in {title}"), Urgency::Info)
+    );
+    assert!(shown[2].0.starts_with(&format!("Turn failed in {title} (")));
+    assert_eq!(
+        shown[3],
+        (format!("Work was interrupted in {title}"), Urgency::Info)
+    );
+    drop(app.view());
+}
+
+#[test]
+fn an_identical_notification_is_shown_once() {
+    let (mut app, _recorder) = connected();
+    notify(&mut app, finished(1));
+    notify(&mut app, finished(1));
+    assert_eq!(app.notify.shown().len(), 1);
+    notify(&mut app, finished(2));
+    assert_eq!(app.notify.shown().len(), 2);
+}
+
+#[test]
+fn toasts_keep_only_the_newest_and_dismiss_one() {
+    let (mut app, _recorder) = connected();
+    for n in 0..u8::try_from(MAX_TOASTS + 2).unwrap() {
+        notify(&mut app, finished(n));
+    }
+    let shown = app.notify.shown();
+    assert_eq!(shown.len(), MAX_TOASTS);
+    assert_eq!(shown[0].note.kind, finished(2), "the oldest were dropped");
+    let first = shown[0].id;
+    drop(app.update(Message::Notify(NotifyMsg::Dismiss(first))));
+    assert_eq!(app.notify.shown().len(), MAX_TOASTS - 1);
+}
+
+#[test]
+fn opening_a_toast_selects_its_session_and_dismisses_it() {
+    let (mut app, recorder) = connected();
+    let other = app.model.list.sessions[1].clone();
+    let note = Notification {
+        session: other.id,
+        project: other.project,
+        kind: finished(1),
+    };
+    drop(app.update(Message::Client(ClientEvent::Notify(note))));
+    let id = app.notify.shown()[0].id;
+    drop(app.update(Message::Notify(NotifyMsg::Open(id))));
+    assert_eq!(app.active, Some(other.id));
+    assert!(app.notify.shown().is_empty());
+    assert!(matches!(
+        recorder.take().as_slice(),
+        [Intent::OpenSession { session, .. }] if *session == other.id
+    ));
+}
+
+#[test]
+fn an_approval_toast_goes_once_the_snapshot_shows_it_resolved() {
+    let (mut app, _recorder) = connected();
+    let (session, approval) = pending_approval(&app);
+    let row = app.model.row(session).unwrap().clone();
+    let note = Notification {
+        session,
+        project: row.project,
+        kind: NotifyKind::AwaitingApproval {
+            approval,
+            tool: "write_file".into(),
+        },
+    };
+    drop(app.update(Message::Client(ClientEvent::Notify(note))));
+    drop(app.update(Message::Snapshot(Arc::clone(&app.model))));
+    assert_eq!(app.notify.shown().len(), 1, "still pending");
+    let mut model = (*app.model).clone();
+    let view = Arc::make_mut(model.transcripts.get_mut(&session).unwrap());
+    for turn in &mut view.turns {
+        for entry in &mut Arc::make_mut(turn).entries {
+            if let TranscriptEntry::Tool(call) = entry
+                && let Some(card) = call.approval.as_mut()
+            {
+                card.state = ApprovalCardState::Resolved(ApprovalResolution {
+                    outcome: ApprovalOutcome::Denied,
+                    by: Actor::Master,
+                    reason: None,
+                    remember_rule: None,
+                    at: Timestamp::from_unix_millis(0).unwrap(),
+                });
+            }
+        }
+    }
+    drop(app.update(Message::Snapshot(Arc::new(model))));
+    assert!(app.notify.shown().is_empty());
+}
+
+#[test]
+fn turning_toasts_off_shows_none_and_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ui.json");
+    let model = crate::demo::model().unwrap();
+    let mut app = App::new(model, UiState::default(), true, Some(path.clone()));
+    drop(app.update(Message::Settings(SettingsMsg::Toasts(false))));
+    notify(&mut app, finished(1));
+    assert!(app.notify.shown().is_empty());
+    let loaded = persist::load(&path);
+    assert!(loaded.warnings.is_empty());
+    assert!(!loaded.state.settings.toasts);
+    drop(app.update(Message::Settings(SettingsMsg::DesktopNotify(true))));
+    assert!(persist::load(&path).state.settings.desktop_notify);
+    assert!(Settings::default().toasts && !Settings::default().desktop_notify);
+}
+
+#[test]
+fn desktop_notifications_need_the_setting_and_an_unfocused_window() {
+    let on = Settings {
+        desktop_notify: true,
+        ..Settings::default()
+    };
+    assert!(wants_desktop(&on, false));
+    assert!(!wants_desktop(&on, true));
+    assert!(!wants_desktop(&Settings::default(), false));
+    let (mut app, _recorder) = connected();
+    assert!(app.notify.focused());
+    drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
+    assert!(!app.notify.focused());
+    drop(app.update(Message::Notify(NotifyMsg::Focus(true))));
+    assert!(app.notify.focused());
+}
+
+#[test]
+fn desktop_notification_runs_notify_send_with_the_text_as_an_argument() {
+    let cmd = crate::notify::desktop_command("run needs approval in x");
+    assert_eq!(cmd.get_program(), "notify-send");
+    let args: Vec<_> = cmd.get_args().collect();
+    assert_eq!(
+        args,
+        ["--app-name=Tau", "--", "Tau", "run needs approval in x"]
+    );
+}

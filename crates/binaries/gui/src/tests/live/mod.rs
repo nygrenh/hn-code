@@ -13,9 +13,11 @@ use crate::live::IntentSink;
 use crate::model::Model;
 use crate::persist::UiState;
 
+mod approvals;
 mod intents;
 mod keys;
 mod model;
+mod notify;
 
 /// Records intents; fails every submit when `fail` is set.
 #[derive(Debug, Default)]

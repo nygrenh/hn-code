@@ -37,6 +37,8 @@ pub(crate) struct StoredSettings {
     theme: String,
     reduce_motion: bool,
     sidebar_width: f32,
+    toasts: bool,
+    desktop_notify: bool,
 }
 
 /// A saved layout as stored.
@@ -149,6 +151,8 @@ impl From<&Settings> for StoredSettings {
             theme: s.theme.name().into(),
             reduce_motion: s.reduce_motion,
             sidebar_width: s.sidebar_width,
+            toasts: s.toasts,
+            desktop_notify: s.desktop_notify,
         }
     }
 }
@@ -173,6 +177,8 @@ impl TryFrom<&StoredSettings> for Settings {
             theme,
             reduce_motion: s.reduce_motion,
             sidebar_width: s.sidebar_width,
+            toasts: s.toasts,
+            desktop_notify: s.desktop_notify,
         }
         .sanitized())
     }
