@@ -215,6 +215,8 @@ pub enum SessionChange {
         /// The tail restarted at this delta because earlier bytes were lost:
         /// redraw instead of appending.
         restarted: bool,
+        /// Stream offset of `data[0]`.
+        offset: u64,
         /// Bytes appended to the tail.
         data: Vec<u8>,
     },
@@ -222,6 +224,24 @@ pub enum SessionChange {
     OutputGap {
         /// Whose output.
         source: OutputSource,
+    },
+    /// Argument text the model is still streaming for a call not yet
+    /// requested ([`DeltaPreference::OnWithToolArgs`] only). Lossy and never
+    /// stored: `ToolRequested` carries the full arguments.
+    ///
+    /// [`DeltaPreference::OnWithToolArgs`]: crate::view::DeltaPreference::OnWithToolArgs
+    ToolArgs {
+        /// The call.
+        call: ToolCallId,
+        /// Earlier argument text of this call was lost before `json`.
+        gap: bool,
+        /// Appended JSON text.
+        json: String,
+    },
+    /// Argument deltas of a call were dropped by the master.
+    ToolArgsGap {
+        /// The call.
+        call: ToolCallId,
     },
     /// A tool call completed; its durable result supersedes the live output.
     ToolCompleted {

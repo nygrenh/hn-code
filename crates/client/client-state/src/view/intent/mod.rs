@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use event_records::re_exports::BlobDigest;
-use id_base::{MasterId, ProjectId, SessionId};
+use id_base::{IdempotencyKey, MasterId, ProjectId, SessionId};
 
 use super::connection::PairingTicket;
 
@@ -154,8 +154,13 @@ impl ReadRequest {
 pub enum DeltaPreference {
     /// Durable events only.
     Off,
-    /// Live block deltas too, when the master grants them.
+    /// Live block and tool-output deltas too, when the master grants them.
     On,
+    /// As [`DeltaPreference::On`], plus tool-argument deltas when the master
+    /// grants `tool_args_deltas`; they arrive as [`SessionChange::ToolArgs`].
+    ///
+    /// [`SessionChange::ToolArgs`]: crate::view::SessionChange::ToolArgs
+    OnWithToolArgs,
 }
 
 /// Whether an opened session stays live after replay.
@@ -182,8 +187,22 @@ pub enum Intent {
         /// The invite.
         ticket: PairingTicket,
     },
-    /// A durable change.
+    /// A durable change under a fresh random idempotency key.
     Mutate(Mutation),
+    /// A durable change under a caller-chosen idempotency key, so a separate
+    /// process can retry it safely: the master replays the original answer.
+    ///
+    /// The key must be a UUIDv4, else the intent fails with
+    /// [`IntentFailure::InvalidRequest`] naming `idempotency_key`. Every resend
+    /// carries it verbatim; a key the master already holds for a different
+    /// change fails with [`IntentFailure::IdempotencyConflict`]. A rebased
+    /// conflict is a different change and takes a fresh random key.
+    MutateKeyed {
+        /// The change.
+        mutation: Mutation,
+        /// The key every send carries.
+        key: IdempotencyKey,
+    },
     /// A one-shot read.
     Read(ReadRequest),
     /// Starts following a session; a dropped link resumes from the local cursor.
@@ -237,7 +256,7 @@ impl Intent {
             | Self::SubscribeAttention(master)
             | Self::UnsubscribeAttention(master) => *master,
             Self::Pair { master, .. } | Self::ResolveConflict { master, .. } => *master,
-            Self::Mutate(mutation) => mutation.master(),
+            Self::Mutate(mutation) | Self::MutateKeyed { mutation, .. } => mutation.master(),
             Self::Read(read) => read.master(),
             Self::OpenSession { session, .. }
             | Self::CloseSession(session)

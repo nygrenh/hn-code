@@ -1,7 +1,7 @@
 //! `SessionModel`: one opened session's verified chain, projection and overlay.
 use crate::prelude::*;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use event_log::{Admission, EncodedRecord, ProjectionGate, UnknownKinds, Verifier};
@@ -20,6 +20,7 @@ use crate::wire::events::{fault_of, verified_record};
 
 pub(crate) use output::UnknownCall;
 
+mod args;
 mod output;
 mod project;
 
@@ -43,6 +44,8 @@ pub(crate) struct SessionModel {
     tool_index: HashMap<ToolCallId, (usize, usize)>,
     approval_index: HashMap<ApprovalId, ToolCallId>,
     action_index: HashMap<ItemId, usize>,
+    /// Last argument-delta sequence per call not yet requested.
+    args_seq: BTreeMap<ToolCallId, u32>,
     kept: VecDeque<EncodedRecord>,
     kept_bytes: usize,
 }
@@ -79,6 +82,7 @@ impl SessionModel {
             tool_index: HashMap::new(),
             approval_index: HashMap::new(),
             action_index: HashMap::new(),
+            args_seq: BTreeMap::new(),
             kept: VecDeque::new(),
             kept_bytes: 0,
         }

@@ -1,7 +1,7 @@
 //! Changes: queueing, uploads of long text, replies, errors and conflicts.
 use crate::prelude::*;
 
-use id_base::SessionId;
+use id_base::{IdempotencyKey, SessionId};
 use protocol::{ClientBody, Present, ServerBody, SubId, Validate};
 
 use super::{Ctx, MasterState};
@@ -28,24 +28,34 @@ pub(super) fn check_bounds(body: &ClientBody) -> Result<(), IntentFailure> {
 }
 
 impl MasterState {
-    /// Queues a change; one carrying a secret is sent once instead.
-    pub(super) fn on_mutation(&mut self, ctx: &mut Ctx<'_>, id: IntentId, mutation: Mutation) {
+    /// Queues a change under the caller's key or a fresh one; one carrying a
+    /// secret is sent once instead.
+    pub(super) fn on_mutation(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        id: IntentId,
+        mutation: Mutation,
+        caller_key: Option<IdempotencyKey>,
+    ) {
         if self.phase.is_terminal() {
             ctx.intent(id, IntentStatus::Failed(IntentFailure::MasterUnavailable));
             return;
         }
-        if let Err(failure) = self.check_locally(&mutation) {
+        if let Err(failure) = self
+            .check_locally(&mutation)
+            .and_then(|()| caller_key.map_or(Ok(()), check_caller_key))
+        {
             ctx.intent(id, IntentStatus::Failed(failure));
             return;
         }
         if mutation.carries_secret() {
-            return self.send_direct(ctx, id, &mutation);
+            return self.send_direct(ctx, id, &mutation, caller_key);
         }
         if self.outbox.is_full() {
             ctx.intent(id, IntentStatus::Failed(IntentFailure::OutboxFull));
             return;
         }
-        let Ok(key) = ctx.entropy.idempotency_key() else {
+        let Some(key) = caller_key.or_else(|| ctx.entropy.idempotency_key().ok()) else {
             ctx.intent(id, IntentStatus::Failed(IntentFailure::EntropyUnavailable));
             return;
         };
@@ -92,7 +102,13 @@ impl MasterState {
     }
 
     /// Sends a secret-bearing change once; the secret lives only in the frame.
-    fn send_direct(&mut self, ctx: &mut Ctx<'_>, id: IntentId, mutation: &Mutation) {
+    fn send_direct(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        id: IntentId,
+        mutation: &Mutation,
+        caller_key: Option<IdempotencyKey>,
+    ) {
         let Some(max_inflight) = self
             .negotiated
             .as_ref()
@@ -106,7 +122,7 @@ impl MasterState {
             ctx.intent(id, IntentStatus::Failed(IntentFailure::Busy));
             return;
         }
-        let Ok(key) = ctx.entropy.idempotency_key() else {
+        let Some(key) = caller_key.or_else(|| ctx.entropy.idempotency_key().ok()) else {
             ctx.intent(id, IntentStatus::Failed(IntentFailure::EntropyUnavailable));
             return;
         };
@@ -243,7 +259,10 @@ impl MasterState {
             {
                 self.on_conflict(ctx, intent, failure);
             }
-            RpcCode::IdempotencyConflict | RpcCode::PreconditionFailed => {
+            RpcCode::IdempotencyConflict => {
+                self.fail_entry(ctx, intent, IntentFailure::IdempotencyConflict(failure));
+            }
+            RpcCode::PreconditionFailed => {
                 // A lost approval race is an outcome of its own, not a rebase.
                 let failure = match failure.detail {
                     RpcFailureDetail::Precondition(PreconditionView::ApprovalResolved {
@@ -420,6 +439,21 @@ impl MasterState {
     /// An encode failure ends a change that can never fit.
     pub(super) fn too_large(&mut self, ctx: &mut Ctx<'_>, intent: IntentId) {
         self.fail_entry(ctx, intent, IntentFailure::TooLarge);
+    }
+}
+
+/// A caller key must be a UUIDv4 (RFC 9562 version and variant bits), like the
+/// keys this client generates.
+fn check_caller_key(key: IdempotencyKey) -> Result<(), IntentFailure> {
+    let bytes = key.as_bytes();
+    let version = bytes.get(6).map(|byte| byte >> 4);
+    let variant = bytes.get(8).map(|byte| byte & 0xc0);
+    if version == Some(4) && variant == Some(0x80) {
+        Ok(())
+    } else {
+        Err(IntentFailure::InvalidRequest {
+            field: String::from("idempotency_key"),
+        })
     }
 }
 

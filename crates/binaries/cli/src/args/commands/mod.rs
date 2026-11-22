@@ -74,6 +74,36 @@ pub(crate) enum Command {
     Title(TitleCommand),
 }
 
+impl Command {
+    /// Whether the command sends exactly one change to a master, so
+    /// `--idempotency-key` applies to it.
+    pub(crate) const fn mutates(&self) -> bool {
+        match self {
+            Self::Masters(_) | Self::Follow(_) | Self::Approvals(_) => false,
+            Self::Sessions(command) => !matches!(
+                command,
+                SessionsCommand::Ls(_) | SessionsCommand::Show(_) | SessionsCommand::Search(_)
+            ),
+            Self::Projects(command) => matches!(command, ProjectsCommand::Add(_)),
+            Self::Profiles(command) => matches!(command, ProfilesCommand::Add(_)),
+            Self::Queue(queue) => !matches!(queue.command, None | Some(QueueCommand::Ls(_))),
+            Self::Branch(command) => matches!(command, BranchCommand::Switch(_)),
+            Self::Policy(command) => matches!(command, PolicyCommand::Set(_)),
+            Self::Send(_)
+            | Self::Stop(_)
+            | Self::Approve(_)
+            | Self::Deny(_)
+            | Self::Exec(_)
+            | Self::Commit(_)
+            | Self::Apply(_)
+            | Self::Regenerate(_)
+            | Self::EditResend(_)
+            | Self::Retry(_)
+            | Self::Title(_) => true,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum MastersCommand {
     /// Pair with a master. Reads the invite URI, or with `--master-key` the
@@ -291,7 +321,10 @@ pub(crate) struct FollowArgs {
     /// Print the history and exit instead of following live.
     #[arg(long)]
     pub(crate) replay_only: bool,
-    /// Also print streaming text deltas; implies NDJSON output.
+    /// Also print live records, each once and in arrival order: text deltas,
+    /// tool and workspace-action output (`output`, UTF-8 text with byte
+    /// offsets), tool-argument text (`tool_args_delta`) and gaps. Implies
+    /// NDJSON output.
     #[arg(long, conflicts_with = "replay_only")]
     pub(crate) stream: bool,
 }

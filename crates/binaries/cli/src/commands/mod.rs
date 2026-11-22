@@ -39,7 +39,15 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
     } else {
         ConflictPolicy::Discard
     };
-    let settings = Settings::resolve(cli.config_dir.clone(), cli.timeout)?.with_conflict(conflict);
+    if cli.idempotency_key.is_some() && !cli.command.as_ref().is_some_and(Command::mutates) {
+        return Err(cli_err!(
+            Usage,
+            "--idempotency-key applies only to a command that sends one change"
+        ));
+    }
+    let settings = Settings::resolve(cli.config_dir.clone(), cli.timeout)?
+        .with_conflict(conflict)
+        .with_idempotency_key(cli.idempotency_key);
     debug!(?cli, config = %settings.dir().display(), "running");
     if cli.command.is_none() && interactive(cli.plain) {
         let settings = settings

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{ArgAction, Parser, ValueEnum};
-use client_state::re_exports::SessionId;
+use client_state::re_exports::{IdempotencyKey, SessionId};
 use client_state::view::{Mode, ReasoningLevel};
 
 pub(crate) use commands::{
@@ -45,6 +45,13 @@ pub(crate) struct Cli {
     /// current revision (at most a few times) instead of failing with exit 12.
     #[arg(long, global = true)]
     pub(crate) rebase: bool,
+    /// Idempotency key (lowercase UUIDv4) of the one change a mutating
+    /// command sends. Rerunning the exact command with the same key is safe:
+    /// the master applies it once and replays the original result
+    /// (`"replayed": true`). The same key with a different change exits 12.
+    /// Queue edits need `--revision` so a rerun sends the same change.
+    #[arg(long, global = true, value_name = "KEY", value_parser = idempotency_key)]
+    pub(crate) idempotency_key: Option<IdempotencyKey>,
     /// More log output on stderr (`TAU_LOG` overrides it).
     #[arg(short, long, global = true, action = ArgAction::Count)]
     pub(crate) verbose: u8,
@@ -134,6 +141,20 @@ where
     T: Into<OsString> + Clone,
 {
     Cli::try_parse_from(args).map_err(ParseExit)
+}
+
+fn idempotency_key(text: &str) -> Result<IdempotencyKey, String> {
+    let key: IdempotencyKey = text
+        .parse()
+        .map_err(|_error| String::from("expected a lowercase hyphenated UUID"))?;
+    let bytes = key.as_bytes();
+    let version = bytes.get(6).map(|byte| byte >> 4);
+    let variant = bytes.get(8).map(|byte| byte & 0xc0);
+    if version == Some(4) && variant == Some(0x80) {
+        Ok(key)
+    } else {
+        Err(String::from("expected a version-4 UUID"))
+    }
 }
 
 fn seconds(text: &str) -> Result<Duration, String> {

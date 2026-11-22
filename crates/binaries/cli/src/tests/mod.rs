@@ -14,6 +14,7 @@ mod args;
 mod exit;
 mod history;
 mod invite;
+mod live;
 mod plain;
 mod registry;
 mod secrets;

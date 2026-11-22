@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use client_runtime::re_exports::view::{Intent, IntentReply, IntentStatus, MasterPhase};
 use client_runtime::re_exports::{KeyStore, MasterId};
 use client_runtime::{ClientHandle, ClientRuntime, EventStream, MasterEntry, RuntimeEvent};
-use client_state::re_exports::{DeviceId, SessionId};
+use client_state::re_exports::{DeviceId, IdempotencyKey, SessionId};
 use client_state::view::{ClientEvent, ConflictResolution, IntentFailure, Q, SessionView};
 use key_store::FileKeyStore;
 use observe_base::tracing::{debug, warn};
@@ -29,6 +29,8 @@ pub(crate) struct Client {
     events: EventStream,
     entries: Vec<MasterEntry>,
     timeout: Duration,
+    /// `--idempotency-key`, used by the first change this invocation sends.
+    idempotency_key: Option<IdempotencyKey>,
 }
 
 impl Client {
@@ -73,6 +75,7 @@ impl Client {
             events,
             entries,
             timeout: settings.timeout(),
+            idempotency_key: settings.idempotency_key(),
         })
     }
 
@@ -159,7 +162,8 @@ impl Client {
         }
     }
 
-    /// Sends `intent` and waits for its final status.
+    /// Sends `intent` and waits for its final status. The first change sent
+    /// carries `--idempotency-key` when one was given.
     ///
     /// # Errors
     ///
@@ -168,6 +172,13 @@ impl Client {
     /// a change may still be applied then.
     pub(crate) async fn request(&mut self, intent: Intent) -> Result<IntentReply, Error> {
         let deadline = self.deadline();
+        let intent = match intent {
+            Intent::Mutate(mutation) => match self.idempotency_key.take() {
+                Some(key) => Intent::MutateKeyed { mutation, key },
+                None => Intent::Mutate(mutation),
+            },
+            other => other,
+        };
         debug!(?intent, "sending");
         let master = intent.master();
         let id = self.handle.intent(intent).map_err(Error::runtime)?;
@@ -239,6 +250,22 @@ impl Client {
     pub(crate) async fn watch_session<T>(
         &mut self,
         session: Q<SessionId>,
+        on_view: impl FnMut(&SessionView) -> Result<Option<T>, Error>,
+    ) -> Result<T, Error> {
+        self.watch_session_with(session, |_event| Ok(()), on_view)
+            .await
+    }
+
+    /// As [`Client::watch_session`], also calling `on_event` with every
+    /// runtime event in arrival order, before the session-ending check.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::watch_session`], plus what `on_event` returns.
+    pub(crate) async fn watch_session_with<T>(
+        &mut self,
+        session: Q<SessionId>,
+        mut on_event: impl FnMut(&RuntimeEvent) -> Result<(), Error>,
         mut on_view: impl FnMut(&SessionView) -> Result<Option<T>, Error>,
     ) -> Result<T, Error> {
         loop {
@@ -248,10 +275,11 @@ impl Client {
             {
                 return Ok(done);
             }
-            if let Update::Event(event) = self.next_update().await?
-                && let RuntimeEvent::Client(event) = event.as_ref()
-            {
-                session_failure(session, event)?;
+            if let Update::Event(event) = self.next_update().await? {
+                on_event(&event)?;
+                if let RuntimeEvent::Client(event) = event.as_ref() {
+                    session_failure(session, event)?;
+                }
             }
         }
     }

@@ -31,6 +31,7 @@ pub(crate) struct UnknownCall(pub(crate) ToolCallId);
 /// What placing one delta did to a tail.
 struct Placed {
     restarted: bool,
+    offset: u64,
     fresh: Vec<u8>,
 }
 
@@ -51,6 +52,7 @@ fn place(tail: &mut OutputTail, offset: u64, data: &[u8]) -> Option<Placed> {
         tail.start = offset;
         Placed {
             restarted: true,
+            offset,
             fresh: data.to_vec(),
         }
     } else {
@@ -60,6 +62,7 @@ fn place(tail: &mut OutputTail, offset: u64, data: &[u8]) -> Option<Placed> {
         tail.data.extend_from_slice(&fresh);
         Placed {
             restarted: false,
+            offset: tail.end,
             fresh,
         }
     };
@@ -93,6 +96,7 @@ fn apply(
         source,
         stream,
         restarted: placed.restarted,
+        offset: placed.offset,
         data: placed.fresh,
     })
 }

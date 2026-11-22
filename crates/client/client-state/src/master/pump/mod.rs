@@ -94,14 +94,25 @@ impl MasterState {
                     .entry(session)
                     .or_insert_with(|| SessionModel::new(self.id, session));
                 model.set_sync(SyncState::CatchingUp);
-                let granted = self.negotiated.as_ref().is_some_and(|negotiated| {
-                    negotiated
-                        .capabilities
-                        .iter()
-                        .any(|capability| capability.is(Capability::DELTAS))
-                });
+                let granted = |name: &str| {
+                    self.negotiated.as_ref().is_some_and(|negotiated| {
+                        negotiated
+                            .capabilities
+                            .iter()
+                            .any(|capability| capability.is(name))
+                    })
+                };
                 let deltas = match wanted.deltas {
-                    DeltaPreference::On if granted => protocol::DeltaMode::On,
+                    DeltaPreference::OnWithToolArgs
+                        if granted(Capability::DELTAS) && granted(Capability::TOOL_ARGS_DELTAS) =>
+                    {
+                        protocol::DeltaMode::OnWithToolArgs
+                    }
+                    DeltaPreference::On | DeltaPreference::OnWithToolArgs
+                        if granted(Capability::DELTAS) =>
+                    {
+                        protocol::DeltaMode::On
+                    }
                     _ => protocol::DeltaMode::Off,
                 };
                 ClientBody::SubscribeSession(SubscribeSession {
