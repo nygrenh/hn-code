@@ -365,16 +365,17 @@ pub(crate) fn allow_rule(
                 return Err(invalid("matcher"));
             }
             AllowMatcher::ArgvPrefix(
-                RulePattern::new(argv.join(" ").as_str()).map_err(|_| invalid("matcher"))?,
+                RulePattern::new(argv.join(" ").as_str())
+                    .map_err(|_rejected| invalid("matcher"))?,
             )
         }
-        Ok(Some(protocol::RuleMatcher::PathGlob(glob))) => {
-            AllowMatcher::PathGlob(RulePattern::new(glob.as_str()).map_err(|_| invalid("matcher"))?)
-        }
+        Ok(Some(protocol::RuleMatcher::PathGlob(glob))) => AllowMatcher::PathGlob(
+            RulePattern::new(glob.as_str()).map_err(|_rejected| invalid("matcher"))?,
+        ),
         Ok(None) | Err(_) => return Err(invalid("matcher")),
     };
     Ok(AllowRuleSpec {
-        tool: AllowRuleTool::new(spec.tool.as_str()).map_err(|_| invalid("tool"))?,
+        tool: AllowRuleTool::new(spec.tool.as_str()).map_err(|_rejected| invalid("tool"))?,
         effect,
         matcher,
     })

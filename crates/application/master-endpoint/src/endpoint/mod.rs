@@ -8,8 +8,10 @@ use observe_base::tracing::{debug, info, warn};
 use runtime_base::CancellationToken;
 use tokio::task::{JoinHandle, JoinSet};
 
+use base::BoxFuture;
+
 use crate::{
-    BlobReader, BlobUploads, EndpointConfig, RawListener,
+    Accepted, BlobReader, BlobUploads, EndpointConfig, RawListener,
     admission::Admission,
     conn::{self, Shared},
     uploads::Uploads,
@@ -135,37 +137,63 @@ impl Endpoint {
     }
 }
 
+/// What woke the accept loop.
+enum Event {
+    Joined(Result<(), tokio::task::JoinError>),
+    Accepted(Result<Accepted, Error>),
+}
+
 async fn accept(shared: Arc<Shared>, listener: Box<dyn RawListener>, token: CancellationToken) {
     let parts = shared.config.parts().clone();
     let cap = parts.max_connections;
     let mut connections = JoinSet::new();
-    // Its own task: a select arm here would drop an accept mid-handshake.
+    // Its own task, so that its ticks never wake the accept loop.
     let sweeper = tokio::spawn(sweep(
         Arc::clone(&shared),
         token.clone(),
         parts.upload_sweep_period,
     ));
+    // Kept across iterations: dropping an accept would cut a WebSocket handshake short.
+    let mut pending: Option<BoxFuture<'_, Result<Accepted, Error>>> = None;
     loop {
-        let full = connections.len() >= cap;
-        tokio::select! {
+        if pending.is_none() && connections.len() < cap {
+            pending = Some(listener.accept());
+        }
+        let event = tokio::select! {
             biased;
             () = token.cancelled() => break,
             Some(joined) = connections.join_next(), if !connections.is_empty() => {
-                if let Err(error) = joined {
-                    warn!(error = %error, "connection task failed");
+                Event::Joined(joined)
+            }
+            accepted = async {
+                match pending.as_mut() {
+                    Some(accepting) => accepting.await,
+                    None => std::future::pending().await,
+                }
+            } => Event::Accepted(accepted),
+        };
+        match event {
+            Event::Joined(Ok(())) => {}
+            Event::Joined(Err(error)) => warn!(error = %error, "connection task failed"),
+            Event::Accepted(accepted) => {
+                pending = None;
+                match accepted {
+                    Ok(accepted) => {
+                        connections.spawn(conn::serve(
+                            Arc::clone(&shared),
+                            accepted,
+                            token.child(),
+                        ));
+                    }
+                    Err(error) => {
+                        debug!(error = %error, "accept failed");
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    }
                 }
             }
-            accepted = listener.accept(), if !full => match accepted {
-                Ok(accepted) => {
-                    connections.spawn(conn::serve(Arc::clone(&shared), accepted, token.child()));
-                }
-                Err(error) => {
-                    debug!(error = %error, "accept failed");
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                }
-            },
         }
     }
+    drop(pending);
     drop(listener);
     if let Err(error) = sweeper.await {
         warn!(error = %error, "upload sweeper failed");

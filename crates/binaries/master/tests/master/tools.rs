@@ -1,6 +1,7 @@
 //! P4 end to end: a mock OpenAI server asks for `run_command` in Agent mode, the call
 //! waits for approval, `tau approve` lets it run in the session worktree, the turn
-//! completes; then `tau exec` runs a command in the same worktree.
+//! completes; then `tau exec` runs a command in the same worktree. Archive refuses work
+//! until unarchive; delete removes the worktree, the branch and the session directory.
 
 use std::{
     path::{Path, PathBuf},
@@ -240,7 +241,8 @@ async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows()
         !repo.join(MARKER).exists(),
         "the project checkout is untouched"
     );
-    call.assert_async().await;
+    // The untitled session's auto-title request also matches `call`.
+    assert!(call.calls_async().await >= 1, "the tool call was requested");
     answer.assert_async().await;
 
     let executed = dirs
@@ -257,6 +259,49 @@ async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows()
     let preview = text(&executed, &["result", "output_preview"]);
     assert!(preview.contains(MARKER), "{executed}");
     assert!(preview.contains("worktree"), "{executed}");
+
+    // Lifecycle: an archived session refuses work, unarchive restores it, delete removes
+    // the worktree, the branch and the session directory.
+    let branch = |repo: &Path| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["branch", "--list", &format!("tau/*/{session}")])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    assert!(!branch(&repo).is_empty(), "the session has its branch");
+    // The auto-title job may still hold the session busy for a moment.
+    poll(&dirs, "the session to archive", async || {
+        let archived = dirs
+            .cli(&["--json", "sessions", "archive", &session], "")
+            .await;
+        (archived.code == 0).then_some(())
+    })
+    .await;
+    let refused = dirs
+        .cli(&["--json", "send", "--session", &session, "more"], "")
+        .await;
+    assert_ne!(
+        refused.code, 0,
+        "an archived session refuses work: {refused:?}"
+    );
+    let unarchived = dirs
+        .cli(&["--json", "sessions", "unarchive", &session], "")
+        .await;
+    assert_eq!(unarchived.code, 0, "{unarchived:?}");
+    let deleted = dirs
+        .cli(&["--json", "sessions", "delete", &session, "--yes"], "")
+        .await;
+    assert_eq!(deleted.code, 0, "{deleted:?}");
+    assert_eq!(text(&deleted.json(), &["deleted"]), session);
+    assert!(!worktree.exists(), "the worktree is removed");
+    assert!(
+        !dirs.data().join("sessions").join(&session).exists(),
+        "the session directory is removed"
+    );
+    assert!(branch(&repo).is_empty(), "the session branch is removed");
 
     let status = master.terminate().await;
     assert!(status.success(), "{status}: {}", dirs.logs());
