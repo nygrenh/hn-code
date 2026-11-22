@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)\n             VALUES (9999, 'from the future', 1, x'00', 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "67df4b8d7d151e463ee763e50659c172b3cde7cf67ba92d94e9eab1453bfeb6d"
+}

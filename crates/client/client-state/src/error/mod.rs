@@ -18,4 +18,17 @@ impl Error {
     {
         client_state_err!(Port { name }, "client port failed", source)
     }
+
+    /// An adapter's semantic refusal behind a port: the request conflicts with
+    /// stored state (lost ownership, revoked master, diverging record). Not retried.
+    pub fn port_conflict<E>(name: &'static str, source: E) -> Self
+    where
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        client_state_err!(
+            PortConflict { name },
+            "client port refused the change",
+            source
+        )
+    }
 }

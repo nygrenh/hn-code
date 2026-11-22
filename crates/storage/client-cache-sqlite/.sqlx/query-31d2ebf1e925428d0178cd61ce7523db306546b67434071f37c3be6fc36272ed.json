@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE events SET hash = ?1 WHERE session_id = ?2 AND seq = 3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "31d2ebf1e925428d0178cd61ce7523db306546b67434071f37c3be6fc36272ed"
+}

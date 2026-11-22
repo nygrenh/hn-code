@@ -255,6 +255,9 @@ package = "tau-client-state"
 [workspace.dependencies.client-runtime]
 path = "crates/client/client-runtime"
 package = "tau-client-runtime"
+[workspace.dependencies.client-cache-sqlite]
+path = "crates/storage/client-cache-sqlite"
+package = "tau-client-cache-sqlite"
 [workspace.dependencies.tui-inline]
 path = "crates/client/tui-inline"
 package = "tau-tui-inline"

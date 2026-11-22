@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM cached_sessions WHERE master_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "906d9924f73375c9338a85ae048ec1198e3e73af1cbd450ce034ea7893934aea"
+}

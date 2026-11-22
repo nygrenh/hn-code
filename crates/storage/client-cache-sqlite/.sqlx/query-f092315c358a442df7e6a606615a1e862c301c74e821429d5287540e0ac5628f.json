@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT scope, entity_id, change_seq, row FROM catalog_cache WHERE master_id = ?1\n         ORDER BY scope, entity_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "scope",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "entity_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "change_seq",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "row",
+        "ordinal": 3,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, false]
+  },
+  "hash": "f092315c358a442df7e6a606615a1e862c301c74e821429d5287540e0ac5628f"
+}

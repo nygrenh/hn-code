@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT owner_instance FROM outbox WHERE master_id = ?1 AND idempotency_key = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "owner_instance",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false]
+  },
+  "hash": "de76af6c97a3ee57d87d8225761ebf3427036879b8bfd59486ce8de967396645"
+}

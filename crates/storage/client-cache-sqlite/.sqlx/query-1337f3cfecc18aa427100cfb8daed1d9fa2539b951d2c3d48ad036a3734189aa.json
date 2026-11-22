@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM events WHERE session_id = ?1 AND seq = 2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "1337f3cfecc18aa427100cfb8daed1d9fa2539b951d2c3d48ad036a3734189aa"
+}

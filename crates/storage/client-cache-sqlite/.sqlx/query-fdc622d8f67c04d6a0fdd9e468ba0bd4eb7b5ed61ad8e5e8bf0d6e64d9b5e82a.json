@@ -1,0 +1,63 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT master_id AS \"master_id!\", idempotency_key AS \"idempotency_key!\", session_id,\n            order_key, payload, state, attempts, created_at, owner_instance, owner_heartbeat_at\n           FROM outbox ORDER BY master_id, order_key",
+  "describe": {
+    "columns": [
+      {
+        "name": "master_id!",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "idempotency_key!",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "order_key",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "payload",
+        "ordinal": 4,
+        "type_info": "Blob"
+      },
+      {
+        "name": "state",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "attempts",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "owner_instance",
+        "ordinal": 8,
+        "type_info": "Blob"
+      },
+      {
+        "name": "owner_heartbeat_at",
+        "ordinal": 9,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, true, false, false, false, false, false, false, false]
+  },
+  "hash": "fdc622d8f67c04d6a0fdd9e468ba0bd4eb7b5ed61ad8e5e8bf0d6e64d9b5e82a"
+}

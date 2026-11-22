@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM catalog_cache WHERE master_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ae75da4fe6812490b678d8a99c1b8e44439aba7fa13196c5b22cb9ec063c9e93"
+}

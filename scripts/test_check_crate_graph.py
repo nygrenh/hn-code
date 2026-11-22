@@ -99,6 +99,14 @@ class CrateGraphTests(unittest.TestCase):
         self.assertEqual(len(check(state, app)), 1)
         self.assertEqual(check(state, cache), [])
 
+    def test_client_cache_depending_on_application_or_core_storage_is_rejected(self) -> None:
+        app = package("tau-master-runtime", "crates/application/master-runtime")
+        session_db = package("tau-session-sqlite", "crates/storage/session-sqlite")
+        master_db = package("tau-master-sqlite", "crates/storage/master-sqlite")
+        for target in (app, session_db, master_db):
+            cache = package("tau-client-cache-sqlite", "crates/storage/client-cache-sqlite", target["name"])
+            self.assertEqual(len(check(target, cache)), 1, target["name"])
+
     def test_client_depending_on_application_or_core_storage_is_rejected(self) -> None:
         app = package("tau-master-runtime", "crates/application/master-runtime")
         session_db = package("tau-session-sqlite", "crates/storage/session-sqlite")

@@ -1,13 +1,24 @@
 //! Ports the runtime implements. Traits only: adapters live outside this crate.
 //!
-//! [`CredentialStore`] and [`ClientCache`] are P6 skeletons: the core does not
-//! call them yet. The runtime runs them on its blocking pool.
+//! [`CredentialStore`], [`ClientCache`], [`ClientRegistry`] and [`OutboxStore`]
+//! block on I/O: the runtime runs them on its blocking pool and owns deadlines.
 use crate::prelude::*;
 
 use std::fmt;
 
 use event_records::EventHash;
 use id_base::{IdempotencyKey, MasterId, SessionId};
+
+pub use cache::{CachedCursor, CatalogKey, CatalogRow, CursorScope, MAX_CATALOG_ROW_BYTES};
+pub use outbox::{
+    MAX_OUTBOX_PAYLOAD_BYTES, OUTBOX_HEARTBEAT_INTERVAL, OUTBOX_OWNER_STALE_AFTER, OutboxStore,
+    OwnerInstance, StoredIntent,
+};
+pub use registry::{ClientRegistry, MasterState, RegistryRecord};
+
+mod cache;
+mod outbox;
+mod registry;
 
 /// Secure randomness for idempotency keys and reconnect jitter.
 pub trait Entropy: Send {
@@ -92,7 +103,8 @@ pub enum CacheWrite {
         /// The records in chain order.
         records: Vec<CachedRecord>,
     },
-    /// Advances the session-list feed cursor.
+    /// Advances the session-list feed cursor; shorthand for
+    /// [`CacheWrite::Cursor`] on [`CursorScope::Sessions`].
     FeedCursor {
         /// The master.
         master: MasterId,
@@ -106,6 +118,34 @@ pub enum CacheWrite {
         /// The session.
         session: SessionId,
     },
+    /// Advances a feed cursor; a lower value than the stored one is ignored.
+    Cursor {
+        /// The master.
+        master: MasterId,
+        /// The feed.
+        scope: CursorScope,
+        /// The cursor.
+        cursor: u64,
+    },
+    /// Stores a catalog row unless the cache holds one with a higher or equal `change_seq`.
+    Catalog {
+        /// The master.
+        master: MasterId,
+        /// The row.
+        row: CatalogRow,
+    },
+    /// Removes a catalog row the master tombstoned.
+    CatalogRemoved {
+        /// The master.
+        master: MasterId,
+        /// The row's key.
+        key: CatalogKey,
+    },
+    /// Deletes everything cached for a master; its registry entry and outbox stay.
+    PurgeMaster {
+        /// The master.
+        master: MasterId,
+    },
 }
 
 /// What the cache holds for one master.
@@ -115,17 +155,43 @@ pub struct CachedMaster {
     pub feed_cursor: Option<u64>,
     /// Cached sessions with their records in chain order.
     pub sessions: Vec<(SessionId, Vec<CachedRecord>)>,
+    /// Every stored feed cursor, the session-list one included.
+    pub cursors: Vec<CachedCursor>,
+    /// Cached catalog rows.
+    pub catalog: Vec<CatalogRow>,
+    /// Sessions that failed re-verification and were removed: refetch them.
+    pub dropped: Vec<SessionId>,
 }
 
 /// Optional fast start and offline reading. Open trait, object-safe.
 pub trait ClientCache: Send {
-    /// Loads what is cached for `master`. Records are untrusted until re-verified.
+    /// Loads what is cached for `master`. Adapters re-verify each session's chain
+    /// and remove one that fails, listing it in [`CachedMaster::dropped`].
     ///
     /// # Errors
     ///
     /// Returns [`ErrorKind::Port`] when the cache fails; the client then runs
     /// without it.
     fn load(&mut self, master: MasterId) -> Result<CachedMaster, Error>;
+
+    /// Loads one cached session. `Ok(None)` means nothing usable is cached;
+    /// [`CachedMaster::dropped`] semantics apply to a session that failed re-verification.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClientCache::load`].
+    fn load_session(
+        &mut self,
+        master: MasterId,
+        session: SessionId,
+    ) -> Result<Option<Vec<CachedRecord>>, Error> {
+        let cached = self.load(master)?;
+        Ok(cached
+            .sessions
+            .into_iter()
+            .find(|(id, _)| *id == session)
+            .map(|(_, records)| records))
+    }
 
     /// Applies one write.
     ///
@@ -138,7 +204,10 @@ pub trait ClientCache: Send {
 
 const _: () = {
     const fn assert_object<T: ?Sized + Send>() {}
+    const fn assert_shared<T: ?Sized + Send + Sync>() {}
     assert_object::<dyn Entropy>();
     assert_object::<dyn CredentialStore>();
     assert_object::<dyn ClientCache>();
+    assert_shared::<dyn ClientRegistry>();
+    assert_shared::<dyn OutboxStore>();
 };

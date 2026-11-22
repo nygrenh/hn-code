@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO events (master_id, session_id, seq, record, hash)\n             VALUES (?1, ?2, ?3, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "c4892c796dd2f9b49367c36415fb995d96e11982d7ab0b7b627e21c2f057cdcb"
+}

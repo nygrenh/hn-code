@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT master_id AS \"master_id!\", session_id AS \"session_id!\" FROM cached_sessions\n               WHERE NOT (master_id = ?1 AND session_id = ?2)\n               ORDER BY last_access_at, master_id, session_id LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "master_id!",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "session_id!",
+        "ordinal": 1,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false, false]
+  },
+  "hash": "a01c5c91b6c7c0daf9eb39b0339e9ef2530173f3330cb88f1fffd6e8bf2bcab9"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE masters SET state = ?1 WHERE master_id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "01f046130873f7b3aaa80f171df7eed519a710180070d543e3cbb45c7c7e1f80"
+}

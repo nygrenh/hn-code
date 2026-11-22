@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE outbox SET owner_instance = ?1, owner_heartbeat_at = ?2\n         WHERE master_id = ?3 AND owner_instance != ?1 AND owner_heartbeat_at < ?4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "42b9c93de722a9e1d1e02336dc32524cd281b55f8981b43286db0ea4a1f3f9ed"
+}
