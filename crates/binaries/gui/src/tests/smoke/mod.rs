@@ -1,0 +1,255 @@
+//! Headless smoke test: a real loopback master, the GUI's client runtime, and
+//! `App::update` driven by the runtime feed and its own tasks; no window.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use std::time::Duration;
+
+use client_state::re_exports::ProfileId;
+use client_state::view::{
+    BlockState, ClientEvent, ContentView, Intent, IntentId, IntentReply, IntentStatus, Mode,
+    Mutation, ProfileParams, SecretBytes, TranscriptEntry, TurnOutcome, TurnState, TurnView,
+};
+use httpmock::{Method::POST, MockServer};
+use iced::Task;
+use iced::futures::stream::{LocalBoxStream, SelectAll};
+use iced::futures::{StreamExt, future};
+use iced::widget::text_editor;
+use iced_runtime::Action;
+use tokio::time::{Instant, timeout, timeout_at};
+
+use crate::app::{App, Message};
+use crate::connection::{ConnMsg, SecretText};
+use crate::live::{self, Live};
+use crate::model::Model;
+use crate::persist::UiState;
+use crate::projects::{CatalogMsg, DialogMsg, MasterChoice, ModeChoice, ProfileChoice};
+
+use master::Master;
+
+mod master;
+
+/// Upper bound of one awaited step.
+const STEP: Duration = Duration::from_secs(60);
+const API_KEY: &str = "sk-smoke-secret";
+const REPLY: &str = "Hello from the mock model.";
+
+/// The reply as an OpenAI SSE stream, then usage and `[DONE]`.
+fn sse_reply() -> String {
+    let mut body = String::new();
+    for piece in ["Hello ", "from the ", "mock model."] {
+        body.push_str(&format!(
+            "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{piece}\"}},\"finish_reason\":null}}]}}\n\n"
+        ));
+    }
+    body.push_str(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+         data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":5,\"total_tokens\":12}}\n\n\
+         data: [DONE]\n\n",
+    );
+    body
+}
+
+/// The shell with the runtime feed and every task `update` returned as inputs.
+struct Harness {
+    app: App,
+    inbox: SelectAll<LocalBoxStream<'static, Message>>,
+    /// Completed intent replies seen on the feed.
+    replies: Vec<(IntentId, IntentReply)>,
+}
+
+impl Harness {
+    fn new(live: &Live) -> Self {
+        let mut harness = Self {
+            app: App::new(Model::default(), UiState::default(), true, None),
+            inbox: SelectAll::new(),
+            replies: Vec::new(),
+        };
+        harness.inbox.push(live::feed(live).boxed_local());
+        harness.send(Message::Started(Ok(live.clone())));
+        harness
+    }
+
+    /// Applies `message` and queues the task it returns.
+    fn send(&mut self, message: Message) {
+        let task = self.app.update(message);
+        self.run(task);
+    }
+
+    /// Feeds a task's outputs back as messages; window and widget actions are dropped.
+    fn run(&mut self, task: Task<Message>) {
+        if let Some(stream) = iced_runtime::task::into_stream(task) {
+            let outputs = stream.filter_map(|action| {
+                future::ready(match action {
+                    Action::Output(message) => Some(message),
+                    _ => None,
+                })
+            });
+            self.inbox.push(outputs.boxed_local());
+        }
+    }
+
+    /// Applies incoming messages until `done` holds, within [`STEP`].
+    async fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + STEP;
+        while !done(self) {
+            let next = timeout_at(deadline, self.inbox.next())
+                .await
+                .unwrap_or_else(|_| panic!("timed out waiting for {what}; {:?}", self.app));
+            let message = next.unwrap_or_else(|| panic!("the feed ended before {what}"));
+            if let Message::Client(ClientEvent::Intent {
+                id,
+                status: IntentStatus::Completed(reply),
+            }) = &message
+            {
+                self.replies.push((*id, reply.clone()));
+            }
+            self.send(message);
+        }
+    }
+
+    fn turn(&self) -> Option<&TurnView> {
+        let session = self.app.active?;
+        self.app.model.transcript(session)?.active_turns().last()
+    }
+}
+
+/// The turn's model text, joined from its completed inline blocks.
+fn reply_text(turn: &TurnView) -> String {
+    turn.entries
+        .iter()
+        .filter_map(|entry| match entry {
+            TranscriptEntry::Block(block) => match &block.state {
+                BlockState::Completed {
+                    content: ContentView::Inline(text),
+                    ..
+                } => Some(text.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback_master() {
+    let provider = MockServer::start_async().await;
+    let completions = provider
+        .mock_async(|when, then| {
+            when.method(POST).path("/v1/chat/completions");
+            then.status(200)
+                .header("content-type", "text/event-stream")
+                .body(sse_reply());
+        })
+        .await;
+    let root = tempfile::tempdir().unwrap();
+    let master = Master::start(root.path()).await;
+    let link = master.invite().await;
+    let started = timeout(STEP, live::start(root.path().join("config")))
+        .await
+        .expect("runtime started in time");
+    let live = started.unwrap();
+    let mut h = Harness::new(&live);
+
+    // Pair through the masters pane with the pasted link.
+    h.send(Message::Connection(ConnMsg::Open));
+    h.send(Message::Connection(ConnMsg::InviteText(SecretText::new(
+        link,
+    ))));
+    h.send(Message::Connection(ConnMsg::SubmitInvite));
+    h.until("the master to be ready", |h| {
+        h.app
+            .model
+            .masters
+            .iter()
+            .any(|m| m.phase == client_state::view::MasterPhase::Ready)
+    })
+    .await;
+    let row = h.app.model.masters[0].clone();
+
+    // Register the project through the dialog, then create a session in it.
+    let repo = master::repo(root.path());
+    for m in [
+        DialogMsg::Open,
+        DialogMsg::Master(MasterChoice(row.id, row.label.clone())),
+        DialogMsg::Name("smoke".into()),
+        DialogMsg::Path(repo.to_str().unwrap().into()),
+        DialogMsg::Register,
+    ] {
+        h.send(Message::Catalog(CatalogMsg::Dialog(m)));
+    }
+    h.until("the project", |h| !h.app.model.list.projects.is_empty())
+        .await;
+    let project = h.app.model.list.projects[0].id;
+    h.send(Message::Catalog(CatalogMsg::NewSession(project)));
+    h.until("the new session to be active", |h| {
+        h.app.active.is_some_and(|s| h.app.model.row(s).is_some())
+    })
+    .await;
+    let session = h.app.active.unwrap();
+
+    // A model profile pointing at the fake provider.
+    let add = Intent::Mutate(Mutation::AddProfile {
+        master: row.id,
+        name: "mock".into(),
+        provider_kind: "openai".into(),
+        model: "mock-model".into(),
+        base_url: Some(provider.base_url()),
+        params: ProfileParams::default(),
+        secret: Some(SecretBytes::new(API_KEY.as_bytes().to_vec())),
+    });
+    let added = live.handle().intent(add).unwrap();
+    h.until("the profile", |h| {
+        h.replies.iter().any(|(id, _)| *id == added)
+    })
+    .await;
+    let profile: ProfileId = h
+        .replies
+        .iter()
+        .find_map(|(id, reply)| match reply {
+            IntentReply::Profile(view, _) if *id == added => Some(*view.id.id()),
+            _ => None,
+        })
+        .expect("the reply carries the profile");
+
+    // Pick ask mode and the profile in the composer, then send.
+    h.send(Message::Catalog(CatalogMsg::PickMode(
+        session,
+        ModeChoice::Mode(Mode::Ask),
+    )));
+    h.send(Message::Catalog(CatalogMsg::PickProfile(
+        session,
+        ProfileChoice::Profile(profile, "mock".into()),
+    )));
+    for c in "hi there".chars() {
+        h.send(Message::Edit(text_editor::Action::Edit(
+            text_editor::Edit::Insert(c),
+        )));
+    }
+    h.send(Message::Send);
+    assert!(h.app.input.text().trim().is_empty(), "the composer cleared");
+    h.until("the turn to finish", |h| {
+        h.turn()
+            .is_some_and(|t| matches!(t.state, TurnState::Finished(_)))
+    })
+    .await;
+
+    let turn = h.turn().unwrap().clone();
+    let outcome = match &turn.state {
+        TurnState::Finished(finish) => Some(finish.outcome),
+        _ => None,
+    };
+    assert_eq!(outcome, Some(TurnOutcome::Completed), "{turn:?}");
+    assert_eq!(turn.profile, Some(profile));
+    assert_eq!(turn.mode, Mode::Ask);
+    assert!(reply_text(&turn).contains(REPLY), "{turn:?}");
+    assert!(h.app.notice.is_none(), "{:?}", h.app.notice);
+    completions.assert_async().await;
+    drop(h.app.view());
+
+    drop(h);
+    timeout(STEP, live.shutdown())
+        .await
+        .expect("runtime stopped in time");
+    master.stop().await;
+}

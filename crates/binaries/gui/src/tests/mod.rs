@@ -11,6 +11,7 @@ mod dock;
 mod live;
 mod prefs;
 mod shell;
+mod smoke;
 
 #[test]
 fn window_title_is_tau() {

@@ -103,15 +103,6 @@ impl App {
                     _ => {}
                 }
             }
-            ClientEvent::PairingRequired { master } => {
-                let label = self
-                    .model
-                    .master(master)
-                    .map_or_else(|| master.to_string(), |m| m.label.clone());
-                self.notice = Some(format!(
-                    "{label} does not know this device; pair again with `tau masters add`"
-                ));
-            }
             ClientEvent::SessionGone { session } => {
                 self.opened.retain(|open| *open != session);
                 self.notice = Some(format!("{} is no longer available", self.title(session)));

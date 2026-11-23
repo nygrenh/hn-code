@@ -4,5 +4,6 @@ use crate::prelude::*;
 
 mod app;
 mod diff;
+mod escape;
 mod palette;
 mod pure;

@@ -4762,7 +4762,9 @@ dependencies = [
 name = "tau-gui"
 version = "0.1.0"
 dependencies = [
+ "httpmock",
  "iced",
+ "iced_runtime",
  "serde",
  "serde_json",
  "tau-client-cache-sqlite",

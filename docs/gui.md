@@ -1,0 +1,109 @@
+# Using the Tau GUI
+
+`tau-gui` is the desktop client. It runs the same client runtime as the `tau` CLI over the same config directory (see [Using Tau](cli.md#config-directory-and-clientdb)), so masters, cached sessions and unsent changes are shared between the two.
+
+```text
+tau-gui [--demo] [--config-dir <dir>]
+```
+
+- `--demo` shows built-in sample sessions and sends nothing.
+- `--config-dir` sets the config directory; otherwise `TAU_CONFIG_DIR`, then the platform default, as for the CLI.
+
+Layout, panes, saved layouts and settings are kept in `gui-state.json` in the config directory. A damaged file is not fatal: the GUI starts with defaults and shows a notice. On Linux, run it from the Nix dev shell, which provides the windowing and graphics libraries.
+
+## Window
+
+The sidebar lists sessions by master and project, with a search field and the masters list at the bottom. The rest of the window is a dock of panes:
+
+- **Conversation**: the active session's transcript and the composer.
+- **Queue**: the active session's work queue.
+- **Changes**: diffs of the session's changes.
+- **Activity**: notifications across every master.
+
+Panes are moved by dragging their headers, resized by dragging the dividers, and maximised from their header. The command palette lists the panes, layouts and sessions; a layout can be saved under a name and applied later.
+
+### Keyboard
+
+`Ctrl` is `Cmd` on macOS.
+
+| Keys                    | Action                            |
+| ----------------------- | --------------------------------- |
+| `Ctrl K`                | open or close the command palette |
+| `Ctrl B`                | show or hide the sidebar          |
+| `Ctrl T`                | switch between light and dark     |
+| `Ctrl ,`                | open or close settings            |
+| `Alt Shift` + arrow     | move the focused pane             |
+| `Escape`                | close the topmost overlay         |
+| `Enter` / `Shift Enter` | in the composer: send / new line  |
+
+`Escape` closes one overlay per press, topmost first: the palette, then settings, then the projects dialog, then the masters pane.
+
+## Masters and pairing
+
+Open the masters pane from the sidebar's masters list. It shows every paired master with its connection state.
+
+To pair a new master, choose **Add master…** and paste an invite link (`tau://pair?…`) from `tau-master invite` on the master's machine, or from another paired device's invites. A label and this device's name are optional. **Pair** connects to the master and registers it once the master accepts; the pasted link is cleared from the form as soon as it is submitted and is never stored. An invite works once.
+
+For a selected master the pane offers:
+
+- **Connect now** / **Disconnect**.
+- **Connect when Tau starts**: auto-connect; the change applies at the next start.
+- **Remove…**: forgets the master here, with its device key, cached sessions and unsent changes. Optionally revoke this device on the master first (the master must be connected); if the revoke fails nothing is forgotten.
+- **Devices**: every device paired with the master. Rename one, or revoke it; a revoked device disconnects at once. The master refuses to revoke its last active device.
+- **Invites**: create a single-use invite with a label and a short lifetime. The new link is hidden until **Show link** and can be copied; it is dropped when the pane closes. Open invites can be revoked.
+
+When a master no longer knows this device, the GUI says so and asks you to pair again from the masters pane.
+
+## Projects and sessions
+
+**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine and an optional default branch (empty means detect).
+
+**New session** on a project creates a session with the master's default mode and profile and opens it. Each session row has a menu to rename, archive, unarchive or delete it; deleting asks for confirmation and also removes the session's worktree, branch, log and blobs on the master. **Show archived** lists archived sessions. The search field filters the loaded sessions as you type; `Enter` searches every connected master.
+
+A master that cannot be reached shows its cached sessions and marks them `offline · cached`.
+
+### Composer and turns
+
+The composer sends to the active session; a turn that cannot be sent puts its text back into an empty composer. While a turn runs, the stop button stops it.
+
+Above the composer, the mode and model pickers override the session's mode and model profile for the next turns, from the lists the master reports. **The GUI keeps an override until you change it back**, so every following turn uses it; the CLI's `tau send --mode` and `--profile` apply to one turn only.
+
+On a finished turn you can **regenerate** it, or **edit** its message and resend it; both create a sibling branch. Where a turn has siblings, arrows step between them, which switches the session's active branch.
+
+## Queue
+
+The queue pane shows the active session's lanes: queued and running work, and recently finished items. For a selected item:
+
+- **Move up** / **Move down** within its lane.
+- **Steer running turn** / **Send as next turn**: delivers a queued message into the running turn, or as its own turn.
+- **Edit**: replaces a queued message's text.
+- **Cancel** a queued item; **Retry** a failed, interrupted or stopped one.
+
+Every edit is checked against the item's revision. When someone else changed the item first, the pane says so and offers **Rebase** (apply your change to the newer item) or **Discard**.
+
+## Approvals
+
+A tool call that needs approval shows a card inline in the transcript, with its effects. The badge in the top bar counts approvals waiting on any master.
+
+- **Approve** once.
+- **Approve & remember…** approves and adds a session allow-rule. The card suggests one (this command, this path, or this tool) that can be edited before confirming.
+- **Deny…** asks for an optional reason, which is passed to the model.
+
+The first answer from any client wins; a card answered elsewhere shows who resolved it.
+
+## Notifications
+
+Approvals waiting, turns finished and turns failed appear as toasts; clicking one opens its session. Only a few are shown at once, the oldest dropping first, and an approval's toast goes away once it is answered. The Activity pane lists notifications across masters.
+
+While the window is unfocused, the GUI can also send desktop notifications. On Linux this uses `notify-send`; where it is missing, nothing is sent.
+
+## Settings
+
+Settings (`Ctrl ,`) apply immediately and are saved:
+
+- **Theme**: system, light or dark; and an accent colour.
+- **Font sizes** for the interface and for code.
+- **Sidebar width**.
+- **Reduce motion**: turns animations off.
+- **Toasts** and **desktop notifications**, each on or off.
+- **Reset to defaults**.

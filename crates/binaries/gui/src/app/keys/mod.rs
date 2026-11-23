@@ -5,8 +5,10 @@ use crate::prelude::*;
 use iced::Task;
 use iced::keyboard::{self, Key, key::Named};
 
+use crate::connection::ConnMsg;
 use crate::dock::Dir;
 use crate::palette::PaletteMsg;
+use crate::projects::{CatalogMsg, DialogMsg};
 use crate::settings::SettingsMsg;
 
 use super::{App, Message};
@@ -30,9 +32,10 @@ impl App {
             };
         }
         if let Key::Named(named) = key.as_ref() {
-            if named == Named::Escape && self.settings_open() {
-                self.settings_update(SettingsMsg::Close);
-                return Task::none();
+            if named == Named::Escape
+                && let Some(task) = self.close_top_overlay()
+            {
+                return task;
             }
             if modifiers.alt() && modifiers.shift() {
                 let dir = match named {
@@ -59,6 +62,20 @@ impl App {
                 Task::none()
             }
             _ => Task::none(),
+        }
+    }
+
+    /// Closes the topmost open overlay: settings, then the projects dialog, then masters.
+    fn close_top_overlay(&mut self) -> Option<Task<Message>> {
+        if self.settings_open() {
+            self.settings_update(SettingsMsg::Close);
+            Some(Task::none())
+        } else if self.catalog.dialog.is_some() {
+            Some(self.update(Message::Catalog(CatalogMsg::Dialog(DialogMsg::Close))))
+        } else if self.connection.open {
+            Some(self.update(Message::Connection(ConnMsg::Close)))
+        } else {
+            None
         }
     }
 }
