@@ -1,0 +1,296 @@
+//! Connect, auto-connect, removal, devices and invites.
+use crate::prelude::*;
+
+use super::*;
+
+#[test]
+fn selecting_a_ready_master_lists_devices_and_invites() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::Ready));
+    send(&mut app, ConnMsg::Show(master()));
+    assert!(app.connection.open);
+    assert_eq!(
+        recorder.take(),
+        vec![
+            Intent::Read(ReadRequest::ListDevices(master())),
+            Intent::Read(ReadRequest::ListInvites(master())),
+        ]
+    );
+}
+
+#[test]
+fn an_offline_master_lists_once_it_is_ready() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::Disconnected));
+    send(&mut app, ConnMsg::Show(master()));
+    assert!(recorder.take().is_empty());
+    event(
+        &mut app,
+        ClientEvent::Connection {
+            master: master(),
+            phase: MasterPhase::Ready,
+        },
+    );
+    assert_eq!(recorder.take().len(), 2);
+}
+
+#[test]
+fn connect_now_sends_connect() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::Disconnected));
+    send(&mut app, ConnMsg::Connect(master()));
+    assert_eq!(recorder.take(), vec![Intent::Connect(master())]);
+}
+
+#[test]
+fn device_list_reply_marks_this_device_and_renders() {
+    let (mut app, _recorder) = selected(vec![
+        device(own_device(), true),
+        device(other_device(), false),
+    ]);
+    let detail = app.connection.detail.as_ref().unwrap();
+    let devices = detail.devices.as_ref().unwrap();
+    assert!(devices[0].this_device);
+    assert_eq!(detail.invites.as_deref(), Some(&[][..]));
+    drop(app.view());
+    send(&mut app, ConnMsg::RevokeAsk(own_device()));
+    drop(app.view());
+}
+
+#[test]
+fn rename_sends_rename_device_and_refuses_an_empty_name() {
+    let (mut app, recorder) = selected(vec![device(other_device(), false)]);
+    send(&mut app, ConnMsg::RenameStart(other_device()));
+    send(&mut app, ConnMsg::RenameText(String::from("  ")));
+    send(&mut app, ConnMsg::RenameSubmit);
+    assert!(recorder.take().is_empty());
+    assert!(status(&app).contains("1 to 64 bytes"));
+    send(&mut app, ConnMsg::RenameText(String::from("tablet")));
+    send(&mut app, ConnMsg::RenameSubmit);
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::RenameDevice {
+            master: master(),
+            device: other_device(),
+            name: String::from("tablet"),
+        })]
+    );
+    let mut renamed = device(other_device(), false);
+    renamed.name = String::from("tablet");
+    finish(
+        &mut app,
+        3,
+        IntentStatus::Completed(IntentReply::Device(Box::new(renamed), Replayed::No)),
+    );
+    let devices = app.connection.detail.as_ref().unwrap().devices.clone();
+    assert_eq!(devices.unwrap()[0].name, "tablet");
+}
+
+#[test]
+fn revoking_the_last_device_shows_the_refusal() {
+    let (mut app, recorder) = selected(vec![device(own_device(), true)]);
+    send(&mut app, ConnMsg::RevokeAsk(own_device()));
+    send(&mut app, ConnMsg::RevokeConfirm);
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::RevokeDevice {
+            master: master(),
+            device: own_device(),
+        })]
+    );
+    finish(
+        &mut app,
+        3,
+        IntentStatus::Failed(precondition(PreconditionView::LastDevice)),
+    );
+    assert!(
+        status(&app).contains("last active device"),
+        "{}",
+        status(&app)
+    );
+    assert!(app.connection.requests.is_empty());
+}
+
+#[test]
+fn create_invite_sends_ttl_and_hides_the_link_until_asked() {
+    let (mut app, recorder) = selected(vec![]);
+    send(&mut app, ConnMsg::InviteLabel(String::from("phone")));
+    send(&mut app, ConnMsg::InviteTtl(10));
+    send(&mut app, ConnMsg::CreateInvite);
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::CreateInvite {
+            master: master(),
+            label: String::from("phone"),
+            ttl_s: 600,
+        })]
+    );
+    let detail = app.connection.detail.as_mut().unwrap();
+    assert!(detail.invite_label.is_empty());
+    detail.created = Some(NewInvite {
+        id: invite_id(),
+        expires_at: at(),
+        link: secret(LINK),
+    });
+    assert_eq!(detail.shown_link(), None);
+    drop(app.view());
+    send(&mut app, ConnMsg::RevealLink);
+    assert_eq!(
+        app.connection.detail.as_ref().unwrap().shown_link(),
+        Some(LINK)
+    );
+    drop(app.view());
+    send(&mut app, ConnMsg::Close);
+    assert!(app.connection.detail.as_ref().unwrap().created.is_none());
+}
+
+#[test]
+fn consumed_invite_failure_is_explained() {
+    let (mut app, recorder) = selected(vec![]);
+    send(&mut app, ConnMsg::CreateInvite);
+    assert_eq!(recorder.take().len(), 1);
+    finish(
+        &mut app,
+        3,
+        IntentStatus::Failed(precondition(PreconditionView::InviteConsumed)),
+    );
+    assert!(status(&app).contains("used, expired or revoked"));
+}
+
+#[test]
+fn revoking_an_invite_sends_it_and_reloads_the_list() {
+    let (mut app, recorder) = selected(vec![]);
+    let open = InviteInfoView {
+        id: invite_id(),
+        label: String::from("phone"),
+        created_by: client_state::view::Actor::Master,
+        expires_at: at(),
+        used_at: None,
+        used_by: None,
+        attempts_left: 5,
+    };
+    app.connection.detail.as_mut().unwrap().invites = Some(vec![open]);
+    drop(app.view());
+    send(&mut app, ConnMsg::RevokeInvite(invite_id()));
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::RevokeInvite {
+            master: master(),
+            invite: invite_id(),
+        })]
+    );
+    finish(
+        &mut app,
+        3,
+        IntentStatus::Completed(IntentReply::InviteRevoked(invite_id(), Replayed::No)),
+    );
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Read(ReadRequest::ListInvites(master()))]
+    );
+}
+
+#[test]
+fn remove_with_revoke_revokes_first_and_keeps_the_master_on_failure() {
+    let (mut app, recorder) = selected(vec![device(own_device(), true)]);
+    send(&mut app, ConnMsg::RemoveAsk(master()));
+    drop(app.view());
+    send(&mut app, ConnMsg::RemoveRevoke(true));
+    send(&mut app, ConnMsg::RemoveConfirm);
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::Mutate(Mutation::RevokeDevice {
+            master: master(),
+            device: own_device(),
+        })]
+    );
+    assert_eq!(app.connection.removing, Some(master()));
+    finish(
+        &mut app,
+        3,
+        IntentStatus::Failed(precondition(PreconditionView::LastDevice)),
+    );
+    assert_eq!(app.connection.removing, None);
+    assert!(status(&app).contains("master was kept"));
+    assert!(status(&app).contains("last active device"));
+    assert_eq!(app.connection.masters.len(), 1);
+}
+
+#[test]
+fn revoke_before_remove_needs_a_connection() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::Disconnected));
+    send(&mut app, ConnMsg::RemoveAsk(master()));
+    send(&mut app, ConnMsg::RemoveRevoke(true));
+    send(&mut app, ConnMsg::RemoveConfirm);
+    assert!(recorder.take().is_empty());
+    assert!(status(&app).contains("Connect the master first"));
+}
+
+#[test]
+fn auto_connect_write_changes_only_that_flag() {
+    let registry = MemoryRegistry::new();
+    let record = RegistryRecord {
+        master_key: KEY,
+        label: String::from("Home"),
+        endpoints: vec![String::from("wss://host:7000")],
+        credential_alias: String::from("alias"),
+        device_id: own_device(),
+        auto_connect: true,
+        state: MasterState::Active,
+        added_at: at(),
+        last_ready_at: Some(at()),
+    };
+    registry.upsert_master(&record).unwrap();
+    let saved = store::set_auto_connect(&registry, master(), false).unwrap();
+    assert!(!saved.auto_connect);
+    let stored = registry.masters().unwrap();
+    assert_eq!(
+        stored,
+        vec![RegistryRecord {
+            auto_connect: false,
+            ..record
+        }]
+    );
+    let unknown = MasterKey::from_bytes([0x99; 32]).master_id();
+    let error = store::set_auto_connect(&registry, unknown, true).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::LocalStore);
+}
+
+#[test]
+fn auto_connect_toggle_shows_the_saved_value_or_reverts() {
+    let (mut app, _recorder) = app_with(Some(MasterPhase::Ready));
+    send(&mut app, ConnMsg::AutoConnect(master(), false));
+    assert!(
+        status(&app).contains("not running"),
+        "no store without a runtime"
+    );
+    let shown = |app: &App| app.connection.auto_connect_of(&app.connection.masters[0]);
+    assert!(shown(&app).on);
+    send(&mut app, ConnMsg::AutoConnectSaved(master(), Ok(false)));
+    assert!(!shown(&app).on);
+    assert!(status(&app).contains("stays offline"));
+    send(
+        &mut app,
+        ConnMsg::AutoConnectSaved(master(), Err(String::from("disk full"))),
+    );
+    assert!(shown(&app).on, "falls back to the loaded value");
+    assert!(status(&app).contains("disk full"));
+}
+
+#[test]
+fn pane_view_builds_in_every_state() {
+    let (mut app, _recorder) = app_with(None);
+    send(&mut app, ConnMsg::Open);
+    drop(app.view());
+    send(&mut app, ConnMsg::AddOpen);
+    send(&mut app, ConnMsg::InviteText(secret(&uri())));
+    drop(app.view());
+    for phase in [
+        MasterPhase::Ready,
+        MasterPhase::Revoked,
+        MasterPhase::WrongMaster,
+        MasterPhase::PairingRequired,
+        MasterPhase::Disconnected,
+    ] {
+        let (mut app, _recorder) = app_with(Some(phase));
+        send(&mut app, ConnMsg::Show(master()));
+        drop(app.view());
+    }
+}

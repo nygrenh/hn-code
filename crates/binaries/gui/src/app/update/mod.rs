@@ -9,6 +9,7 @@ use client_state::view::Q;
 use iced::widget::{operation, scrollable, text_editor};
 use iced::{Task, window};
 
+use crate::connection::Routed;
 use crate::conversation;
 use crate::session_ui::follow_after;
 use crate::settings::{self, SettingsMsg};
@@ -61,6 +62,15 @@ impl App {
             }
             Message::Palette(m) => return self.palette_update(m),
             Message::Settings(m) => self.settings_update(m),
+            Message::Connection(m) => return self.connection_update(m),
+            Message::Client(event) => match self.connection_event(event) {
+                Routed::Handled(task) => return task,
+                Routed::Pass(event) => self.live_update(Message::Client(*event)),
+            },
+            Message::Snapshot(model) => {
+                self.live_update(Message::Snapshot(model));
+                self.refresh_masters();
+            }
             Message::DismissNotice => self.notice = None,
             Message::Frame(now) => return self.frame(now),
             Message::SelectSession(id) => {
@@ -92,8 +102,6 @@ impl App {
             Message::ToggleSidebar => self.sidebar = !self.sidebar,
             Message::ToggleTheme => self.toggle_theme(),
             Message::Started(..)
-            | Message::Snapshot(_)
-            | Message::Client(_)
             | Message::RuntimeNotice(_)
             | Message::RuntimeStopped
             | Message::Send

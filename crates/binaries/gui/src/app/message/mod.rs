@@ -10,6 +10,7 @@ use client_state::view::{ClientEvent, Q};
 use iced::widget::text_editor;
 use iced::{keyboard, window};
 
+use crate::connection::ConnMsg;
 use crate::conversation::keys::RowKey;
 use crate::dock::{Dir, Pane, SplitId, Target};
 use crate::layouts::Which;
@@ -28,6 +29,8 @@ pub(crate) enum Message {
     CloseRequested(window::Id),
     Palette(PaletteMsg),
     Settings(SettingsMsg),
+    /// The masters pane.
+    Connection(ConnMsg),
     DismissNotice,
     ResetLayout,
     ApplyLayout(Which),

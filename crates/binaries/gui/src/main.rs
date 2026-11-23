@@ -24,6 +24,7 @@ mod anim;
 mod app;
 mod args;
 mod config;
+mod connection;
 mod conversation;
 mod demo;
 mod diff;

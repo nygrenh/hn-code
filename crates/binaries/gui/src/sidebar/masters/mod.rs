@@ -3,13 +3,15 @@
 use crate::prelude::*;
 
 use client_state::view::MasterPhase;
-use iced::widget::{Space, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Center, Color, Element, Fill};
 
 use crate::app::{App, Link, Message};
+use crate::connection::ConnMsg;
 use crate::model::MasterRow;
+use crate::theme;
 use crate::theme::Pal;
-use crate::ui::{Look, MONO, SEMIBOLD};
+use crate::ui::{Look, SEMIBOLD};
 
 /// The dot colour of a phase and whether it pulses.
 pub(crate) fn phase_tone(p: Pal, phase: MasterPhase) -> (Color, bool) {
@@ -28,7 +30,7 @@ pub(crate) fn phase_tone(p: Pal, phase: MasterPhase) -> (Color, bool) {
 fn master<'a>(l: Look, m: &'a MasterRow) -> Element<'a, Message> {
     let p = l.pal;
     let (color, pulse) = phase_tone(p, m.phase);
-    row![
+    let line = row![
         container(l.status_dot(color, 6.0, pulse))
             .width(12)
             .center_x(12),
@@ -41,28 +43,40 @@ fn master<'a>(l: Look, m: &'a MasterRow) -> Element<'a, Message> {
         l.label(m.status(), 11.0, p.faint),
     ]
     .spacing(6)
-    .align_y(Center)
-    .padding([3, 10])
-    .into()
+    .align_y(Center);
+    button(line)
+        .width(Fill)
+        .padding([3, 10])
+        .style(theme::nav(p, false))
+        .on_press(Message::Connection(ConnMsg::Show(m.id)))
+        .into()
 }
 
 /// The MASTERS section; the pairing hint when the runtime has none.
 pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     let p = l.pal;
-    let mut col =
-        column![container(l.label("MASTERS", 11.0, p.faint).font(SEMIBOLD)).padding([6, 10])]
-            .spacing(1);
+    let manage = button(l.label("Manage", 11.0, p.muted))
+        .padding([1, 6])
+        .style(theme::ghost(p, false, theme::R_SM))
+        .on_press(Message::Connection(ConnMsg::Open));
+    let header = row![
+        l.label("MASTERS", 11.0, p.faint).font(SEMIBOLD),
+        Space::new().width(Fill),
+        manage
+    ]
+    .align_y(Center);
+    let mut col = column![container(header).padding([6, 10])].spacing(1);
     if app.no_master() {
+        let add = button(l.label("Add master…", 12.0, p.text))
+            .padding([3, 10])
+            .style(theme::outline(p))
+            .on_press(Message::Connection(ConnMsg::AddOpen));
         let hint = column![
             l.label("No master paired", 12.5, p.muted),
-            l.label("In a terminal run", 11.5, p.faint),
-            text("tau masters add <invite>")
-                .font(MONO)
-                .size(l.code(11.5))
-                .color(p.text),
-            l.label("then reopen Tau.", 11.5, p.faint),
+            l.label("Paste an invite to pair.", 11.5, p.faint),
+            add,
         ]
-        .spacing(3);
+        .spacing(4);
         return col.push(container(hint).padding([4, 10])).into();
     }
     let status = match &app.link {

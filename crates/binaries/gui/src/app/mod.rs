@@ -13,6 +13,7 @@ use iced::{Size, Subscription, Task, Theme, keyboard, window};
 
 use crate::anim::ease_in_out;
 use crate::args::{Content, Options};
+use crate::connection::Connections;
 use crate::conversation::keys::RowKey;
 use crate::dock::{Node, Pane, Panes, SplitId};
 use crate::layouts::Layout;
@@ -62,6 +63,8 @@ pub(crate) struct App {
     pub(crate) responding: HashSet<(Q<SessionId>, ApprovalId)>,
     /// Notification toasts.
     pub(crate) toasts: Toasts,
+    /// The masters pane.
+    pub(crate) connection: Connections,
     pub(crate) active: Option<Q<SessionId>>,
     pub(crate) session_ui: HashMap<Q<SessionId>, SessionUi>,
     pub(crate) input: text_editor::Content,
@@ -129,6 +132,7 @@ impl App {
             pending: BTreeMap::new(),
             responding: HashSet::new(),
             toasts: Toasts::default(),
+            connection: Connections::default(),
             active,
             session_ui: HashMap::new(),
             input: text_editor::Content::new(),

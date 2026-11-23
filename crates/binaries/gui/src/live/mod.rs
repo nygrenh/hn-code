@@ -81,6 +81,11 @@ impl Live {
         self.registered
     }
 
+    /// `client.db` as the master registry, for local settings such as auto-connect.
+    pub(crate) fn registry(&self) -> Arc<dyn ClientRegistry> {
+        Arc::new(self.store.clone())
+    }
+
     /// The runtime handle.
     pub(crate) const fn handle(&self) -> &ClientHandle {
         &self.handle

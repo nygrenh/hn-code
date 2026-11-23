@@ -6,6 +6,7 @@ use iced::widget::{Space, button, column, container, row, stack};
 use iced::{Center, Element, Fill};
 
 use crate::anim::reveal;
+use crate::connection;
 use crate::conversation;
 use crate::dock::{Dock, DockView, Handlers, Pane, Panes};
 use crate::icons::{Icon, icon};
@@ -212,6 +213,9 @@ impl App {
         let content: Element<'_, Message> =
             row![reveal(side, self.sidebar, l.reduce).horizontal(), main].into();
         let mut layers = vec![content];
+        if self.connection.open {
+            layers.push(connection::view(self, l));
+        }
         if let Some(modal) = &self.settings_ui {
             layers.push(settings::view(modal, self.settings, l));
         }
