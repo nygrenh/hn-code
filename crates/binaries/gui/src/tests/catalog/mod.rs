@@ -21,6 +21,7 @@ mod actions;
 mod branch;
 mod grouping;
 mod offers;
+mod projects;
 
 /// Records intents with ids that never repeat.
 #[derive(Debug, Default)]

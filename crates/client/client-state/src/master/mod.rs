@@ -157,6 +157,31 @@ impl MasterState {
             if entry.state() == crate::view::OutboxState::Conflict {
                 continue;
             }
+            match &entry.mutation {
+                crate::view::Mutation::UpdateProject {
+                    project,
+                    name,
+                    default_branch,
+                    ..
+                } => {
+                    if let Some(row) = view.projects.iter_mut().find(|row| row.id == *project) {
+                        if let Some(name) = name {
+                            row.name.clone_from(name);
+                        }
+                        if let Some(branch) = default_branch {
+                            row.default_branch.clone_from(branch);
+                        }
+                    }
+                    continue;
+                }
+                crate::view::Mutation::ArchiveProject { project } => {
+                    if let Some(row) = view.projects.iter_mut().find(|row| row.id == *project) {
+                        row.archived = true;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             let Some(session) = entry.mutation.session() else {
                 continue;
             };

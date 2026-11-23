@@ -67,6 +67,21 @@ pub(crate) fn stored_mutation(
             },
             body.idempotency_key,
         ),
+        ClientBody::UpdateProject(body) => (
+            Mutation::UpdateProject {
+                project: Q::new(master, body.project_id),
+                expected_revision: body.expected_revision,
+                name: body.name,
+                default_branch: body.default_branch,
+            },
+            body.idempotency_key,
+        ),
+        ClientBody::ArchiveProject(body) => (
+            Mutation::ArchiveProject {
+                project: Q::new(master, body.project_id),
+            },
+            body.idempotency_key,
+        ),
         ClientBody::CreateSession(body) => (
             Mutation::CreateSession {
                 project: Q::new(master, body.project_id),

@@ -4,18 +4,18 @@ use crate::prelude::*;
 
 use std::fmt;
 
-use client_state::re_exports::MasterId;
-use client_state::view::{Mutation, ProjectView};
+use client_state::re_exports::{MasterId, ProjectId};
+use client_state::view::{Mutation, ProjectView, Q};
 use iced::widget::{
-    Space, button, column, container, mouse_area, pick_list, row, scrollable, text, text_input,
+    Space, button, column, container, mouse_area, pick_list, row, scrollable, text_input,
 };
 use iced::{Center, Color, Element, Fill, mouse};
 
 use crate::app::{App, Message};
-use crate::icons::{Icon, icon};
+use crate::icons::Icon;
 use crate::model::{MasterRow, Model};
 use crate::theme;
-use crate::ui::{Look, MEDIUM, SEMIBOLD};
+use crate::ui::{Look, SEMIBOLD};
 
 use super::state::CatalogMsg;
 
@@ -34,6 +34,8 @@ pub(crate) struct Dialog {
     pub(crate) branch: String,
     /// The last outcome shown under the form.
     pub(crate) note: Option<String>,
+    /// The project being renamed and its new name.
+    pub(crate) rename: Option<(Q<ProjectId>, String)>,
 }
 
 /// Dialog events.
@@ -46,6 +48,16 @@ pub(crate) enum DialogMsg {
     Path(String),
     Branch(String),
     Register,
+    /// Starts renaming a project.
+    RenameStart(Q<ProjectId>),
+    /// The new name changed.
+    RenameInput(String),
+    /// Sends the rename.
+    RenameSubmit,
+    /// Drops the rename.
+    RenameCancel,
+    /// Archives a project.
+    Archive(Q<ProjectId>),
 }
 
 /// A master picker entry.
@@ -87,36 +99,6 @@ impl Dialog {
 
 fn msg(m: DialogMsg) -> Message {
     Message::Catalog(CatalogMsg::Dialog(m))
-}
-
-fn project_line<'a>(l: Look, app: &'a App, project: &'a ProjectView) -> Element<'a, Message> {
-    let p = l.pal;
-    let sessions = app.model.sessions_in(project.id).count();
-    let mut head = row![
-        icon(Icon::Folder, 14.0, p.muted),
-        l.label(project.name.as_str(), 13.0, p.text).font(MEDIUM),
-    ]
-    .spacing(7)
-    .align_y(Center);
-    if project.archived {
-        head = head.push(l.label("archived", 11.0, p.faint));
-    }
-    head = head.push(Space::new().width(Fill)).push(l.label(
-        format!("{sessions} sessions"),
-        11.0,
-        p.faint,
-    ));
-    let path = l
-        .mono(project.repo_path.as_str(), 11.5, p.muted)
-        .wrapping(text::Wrapping::None);
-    let branch = l.mono(project.default_branch.as_str(), 11.0, p.faint);
-    column![
-        head,
-        row![path, Space::new().width(Fill), branch].spacing(8)
-    ]
-    .spacing(3)
-    .padding([6, 4])
-    .into()
 }
 
 fn input<'a>(
@@ -212,7 +194,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
             list = list.push(l.label("No projects yet", 12.0, p.faint));
         }
         for project in projects {
-            list = list.push(project_line(l, app, project));
+            list = list.push(super::manage::project_line(l, app, dialog, project));
         }
     }
     let content = column![

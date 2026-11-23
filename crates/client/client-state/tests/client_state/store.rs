@@ -231,6 +231,15 @@ fn every_storable_change_round_trips_through_its_stored_form() {
             master: master(),
             invite: id_base::InviteId::from_bytes([5; 16]),
         },
+        Mutation::UpdateProject {
+            project: tau_client_state::view::Q::new(master(), crate::common::PROJECT),
+            expected_revision: 3,
+            name: Some(String::from("renamed")),
+            default_branch: None,
+        },
+        Mutation::ArchiveProject {
+            project: tau_client_state::view::Q::new(master(), crate::common::PROJECT),
+        },
     ];
     for mutation in mutations {
         let mut first = ready(durable());

@@ -38,6 +38,10 @@ pub(crate) enum Tracked {
     Delete(Q<SessionId>),
     /// A project registration.
     Register(MasterId),
+    /// A project rename.
+    RenameProject(Q<ProjectId>),
+    /// A project archive.
+    ArchiveProject(Q<ProjectId>),
     /// An active-branch switch.
     Branch(Q<SessionId>),
     /// A regenerate.
