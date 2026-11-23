@@ -268,6 +268,73 @@ fn concurrent_identity_creation_yields_one_identity() {
 }
 
 #[test]
+fn concurrent_writes_into_one_store_publish_whole_records_without_leftovers() {
+    const WRITERS: u8 = 8;
+    const ROUNDS: u8 = 20;
+    let fixture = TempDir::new();
+    let shared = Arc::new(FileKeyStore::open(fixture.keys()).unwrap());
+    // A second handle on the same directory has its own temporary names.
+    let other = Arc::new(FileKeyStore::open(fixture.keys()).unwrap());
+    let contended = KeyAlias::provider(&[0xC0; 16]);
+    let workers: Vec<_> = (0..WRITERS)
+        .map(|writer| {
+            let store = if writer % 2 == 0 {
+                shared.clone()
+            } else {
+                other.clone()
+            };
+            let contended = contended.clone();
+            std::thread::spawn(move || {
+                let own = KeyAlias::provider(&[writer; 16]);
+                for round in 0..ROUNDS {
+                    store
+                        .put_provider_key(&contended, provider_secret(&[writer; 64]))
+                        .unwrap();
+                    store
+                        .put_provider_key(&own, provider_secret(&[writer, round]))
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+
+    let winner = shared.get_provider_key(&contended).unwrap();
+    let bytes = winner.expose();
+    assert_eq!(bytes.len(), 64, "a whole record wins");
+    assert!(
+        bytes.iter().all(|byte| Some(byte) == bytes.first()),
+        "no torn record"
+    );
+    for writer in 0..WRITERS {
+        let own = shared
+            .get_provider_key(&KeyAlias::provider(&[writer; 16]))
+            .unwrap();
+        assert_eq!(own.expose(), [writer, ROUNDS - 1]);
+    }
+    let names: Vec<_> = fs::read_dir(shared.root())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), usize::from(WRITERS) + 1, "{names:?}");
+    assert!(
+        names.iter().all(|name| !name.starts_with('.')),
+        "temporaries left: {names:?}"
+    );
+    #[cfg(unix)]
+    for name in &names {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(shared.root().join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+}
+
+#[test]
 fn aliases_reject_path_traversal_and_unsupported_shapes() {
     let long_hex = "0".repeat(64);
     for text in [

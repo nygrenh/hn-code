@@ -9,6 +9,7 @@
 
 use tau_protocol::test_support::{bodies, samples, server_bodies};
 
+mod actor_fields;
 mod bootstrap;
 mod common;
 mod contracts;

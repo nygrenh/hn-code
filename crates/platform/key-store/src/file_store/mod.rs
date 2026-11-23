@@ -2,6 +2,7 @@ use crate::prelude::*;
 
 use std::{
     fs::{self, File, OpenOptions},
+    hash::{BuildHasher, RandomState},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -19,7 +20,6 @@ use permissions::{Owner, check_directory, check_file, create_private_dir};
 
 mod permissions;
 
-static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
 const TEMPORARY_SUFFIX: &str = ".tmp";
 /// Temporaries older than this are leftovers of a crashed writer.
 const STALE_TEMPORARY_AGE: Duration = Duration::from_secs(600);
@@ -38,6 +38,34 @@ const STALE_TEMPORARY_AGE: Duration = Duration::from_secs(600);
 pub struct FileKeyStore {
     root: PathBuf,
     owner: Owner,
+    temporaries: TemporaryNames,
+}
+
+/// Per-store temporary names: a random store nonce plus a counter, so stores
+/// sharing a directory, in this or another process, rarely collide.
+#[derive(Debug)]
+struct TemporaryNames {
+    nonce: u64,
+    counter: AtomicU64,
+}
+
+impl TemporaryNames {
+    fn new() -> Self {
+        // RandomState keys are random per process and distinct per call.
+        let nonce = RandomState::new().hash_one(std::process::id());
+        Self {
+            nonce,
+            counter: AtomicU64::new(0),
+        }
+    }
+
+    fn path(&self, root: &Path, stem: &str) -> PathBuf {
+        let counter = self.counter.fetch_add(1, Ordering::Relaxed);
+        root.join(format!(
+            ".{stem}.{:016x}.{counter}{TEMPORARY_SUFFIX}",
+            self.nonce
+        ))
+    }
 }
 
 impl FileKeyStore {
@@ -60,9 +88,14 @@ impl FileKeyStore {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, Error> {
         let root = root.into();
         create_private_dir(&root)?;
-        let owner = Owner::probe(&root, &temporary_path(&root, "probe"))?;
+        let temporaries = TemporaryNames::new();
+        let owner = Owner::probe(&root, &temporaries.path(&root, "probe"))?;
         check_directory(&root, &owner)?;
-        let store = Self { root, owner };
+        let store = Self {
+            root,
+            owner,
+            temporaries,
+        };
         store.remove_stale_temporaries()?;
         Ok(store)
     }
@@ -109,7 +142,7 @@ impl FileKeyStore {
 
     fn create_temporary(&self, alias: &KeyAlias) -> Result<(PathBuf, File), Error> {
         for _attempt in 0..32 {
-            let path = temporary_path(&self.root, alias.as_str());
+            let path = self.temporaries.path(&self.root, alias.as_str());
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
             permissions::private_file_options(&mut options);
@@ -246,14 +279,6 @@ impl Backend for FileKeyStore {
 }
 
 impl KeyStore for FileKeyStore {}
-
-fn temporary_path(root: &Path, stem: &str) -> PathBuf {
-    let counter = TEMPORARY_COUNTER.fetch_add(1, Ordering::Relaxed);
-    root.join(format!(
-        ".{stem}.{}.{counter}{TEMPORARY_SUFFIX}",
-        std::process::id()
-    ))
-}
 
 #[cfg(unix)]
 pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {

@@ -18,7 +18,7 @@ fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
     }
 }
 
-fn all_sources() -> Vec<(String, String)> {
+pub(crate) fn all_sources() -> Vec<(String, String)> {
     let mut out = Vec::new();
     sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
     assert!(out.len() > 10, "found the crate sources");
@@ -27,7 +27,7 @@ fn all_sources() -> Vec<(String, String)> {
 
 /// Items following a `derive(...Serialize|Deserialize...)`, up to the end
 /// of their braces or semicolon.
-fn derived_items(text: &str) -> Vec<String> {
+pub(crate) fn derived_items(text: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find("#[derive(") {
