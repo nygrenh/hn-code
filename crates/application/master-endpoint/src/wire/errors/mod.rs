@@ -172,6 +172,12 @@ fn classify(
             "store operation timed out",
         ),
         RuntimeKind::Catalog { kind } => catalog(kind, request, existing),
+        RuntimeKind::StaleRevision { current } => (
+            precondition(&PreconditionCurrent::Revision(
+                u32::try_from(current.get()).unwrap_or(u32::MAX),
+            )),
+            "revision is stale",
+        ),
         RuntimeKind::Session { kind } => session_runtime(kind, request, capacities),
         RuntimeKind::SessionStore { kind } => session_store(kind, request, capacities),
         RuntimeKind::InsecurePermissions

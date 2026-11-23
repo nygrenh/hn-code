@@ -1,4 +1,5 @@
-//! The project registry (S3-1 §2.12): register a local git repository, list projects.
+//! The project registry (S3-1 §2.12): register a local git repository, update, archive
+//! and list projects.
 use crate::prelude::*;
 
 use std::{
@@ -7,13 +8,13 @@ use std::{
 };
 
 use catalog::{
-    Actor, BranchName, CatalogEntity, IdempotencyOutcome, IdempotentWrite, Project, ProjectName,
-    ProjectSlug, RepoPath,
+    Actor, BranchName, CatalogEntity, IdempotencyClaim, IdempotencyOutcome, IdempotentWrite,
+    Project, ProjectName, ProjectSlug, RepoPath,
 };
 use id_base::{IdempotencyKey, ProjectId};
 
 use crate::{
-    CommandOutcome, RegisterProject,
+    CommandOutcome, RegisterProject, UpdateProject,
     digest::{CommandIdentity, reference},
     ids,
     shared::Shared,
@@ -116,11 +117,7 @@ pub(crate) async fn register_project(
             by,
             at,
         };
-        let write = IdempotentWrite {
-            claim: claim.clone(),
-            outcome: IdempotencyOutcome::try_from(project_id.as_bytes().to_vec())
-                .map_err(|source| Error::catalog(source, "invalid outcome"))?,
-        };
+        let write = write(claim.clone(), project_id)?;
         match shared
             .call(
                 shared.store().register_project(register, write),
@@ -135,11 +132,141 @@ pub(crate) async fn register_project(
                     replayed: false,
                 });
             }
-            Err(error) if is_slug_conflict(&error) => {}
+            Err(error) if is_conflict(&error, "slug") => {}
             Err(error) => return Err(error),
         }
     }
     Err(conflict("slug", "no free project slug"))
+}
+
+/// Renames a project or changes its default branch under its expected revision.
+pub(crate) async fn update_project(
+    shared: &Shared,
+    command: UpdateProject,
+    by: Actor,
+    key: IdempotencyKey,
+) -> Result<CommandOutcome<Project>, Error> {
+    let identity = CommandIdentity::new("update_project")?
+        .field(command.project_id.as_bytes())
+        .field(&command.expected_revision.get().to_be_bytes())
+        .optional(command.name.as_ref().map(|name| name.as_str().as_bytes()))
+        .optional(
+            command
+                .default_branch
+                .as_ref()
+                .map(|branch| branch.as_str().as_bytes()),
+        );
+    let reference = reference(by, shared.master_id, key);
+    if let Some(replayed) = replay(shared, &identity, reference, command.project_id).await? {
+        return Ok(replayed);
+    }
+    let at = now()?;
+    let update = catalog::UpdateProject {
+        project_id: command.project_id,
+        expected_revision: command.expected_revision,
+        name: command.name,
+        default_branch: command.default_branch,
+        at,
+    };
+    let write = write(identity.claim(reference, at), command.project_id)?;
+    match shared
+        .call(
+            shared.store().update_project(update, write),
+            "project not updated",
+        )
+        .await
+    {
+        Ok(project) => {
+            shared.feeds.bump();
+            Ok(CommandOutcome {
+                value: project,
+                replayed: false,
+            })
+        }
+        Err(error) if is_conflict(&error, "revision") => {
+            let current = shared
+                .call(
+                    shared.store().get_project(command.project_id),
+                    "project read failed",
+                )
+                .await?
+                .revision;
+            Err(master_runtime_err!(
+                StaleRevision { current },
+                "project revision is stale",
+                error
+            ))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Archives a project whose sessions are all archived; archiving again keeps the first.
+pub(crate) async fn archive_project(
+    shared: &Shared,
+    project_id: ProjectId,
+    by: Actor,
+    key: IdempotencyKey,
+) -> Result<CommandOutcome<Project>, Error> {
+    let identity = CommandIdentity::new("archive_project")?.field(project_id.as_bytes());
+    let reference = reference(by, shared.master_id, key);
+    if let Some(replayed) = replay(shared, &identity, reference, project_id).await? {
+        return Ok(replayed);
+    }
+    let at = now()?;
+    let archive = catalog::ArchiveProject { project_id, by, at };
+    let write = write(identity.claim(reference, at), project_id)?;
+    let project = shared
+        .call(
+            shared.store().archive_project(archive, write),
+            "project not archived",
+        )
+        .await?;
+    shared.feeds.bump();
+    Ok(CommandOutcome {
+        value: project,
+        replayed: false,
+    })
+}
+
+/// The current project when `reference` already ran the same command.
+async fn replay(
+    shared: &Shared,
+    identity: &CommandIdentity,
+    reference: catalog::IdempotencyRef,
+    project_id: ProjectId,
+) -> Result<Option<CommandOutcome<Project>>, Error> {
+    let Some(record) = shared
+        .call(
+            shared.store().idempotency_lookup(reference),
+            "idempotency read failed",
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let (kind, digest) = identity.peek();
+    record
+        .replay(&kind, &digest)
+        .map_err(|source| Error::catalog(source, "project replay refused"))?;
+    let project = shared
+        .call(
+            shared.store().get_project(project_id),
+            "project read failed",
+        )
+        .await?;
+    Ok(Some(CommandOutcome {
+        value: project,
+        replayed: true,
+    }))
+}
+
+fn write(claim: IdempotencyClaim, project_id: ProjectId) -> Result<IdempotentWrite, Error> {
+    Ok(IdempotentWrite {
+        claim,
+        outcome: IdempotencyOutcome::try_from(project_id.as_bytes().to_vec())
+            .map_err(|source| Error::catalog(source, "invalid outcome"))?,
+    })
 }
 
 /// Canonicalizes `path` and checks that it is a git work tree with a `.git` entry.
@@ -202,14 +329,14 @@ fn conflict(field: &'static str, message: &'static str) -> Error {
     )
 }
 
-fn is_slug_conflict(error: &Error) -> bool {
+fn is_conflict(error: &Error, on: &str) -> bool {
     matches!(
         error.kind(),
         ErrorKind::Catalog {
             kind: catalog::ErrorKind::Conflict {
                 entity: CatalogEntity::Project,
-                field: "slug"
+                field,
             }
-        }
+        } if field == on
     )
 }

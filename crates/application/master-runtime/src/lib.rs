@@ -13,7 +13,8 @@
 //! Error kinds: `Invalid` (a rejected value), `InsecurePermissions`, `DataDirLocked`,
 //! `IdentityMismatch`, `NotRepository`, `SessionUnavailable`, `Busy`, `ShuttingDown`,
 //! `Timeout` (`store_op_deadline`), `Io`, `Entropy`, `Catalog` (a catalog rule or store
-//! kind), `Session` (a session actor kind), `SessionStore`, `KeyStore`, `Provider`
+//! kind), `StaleRevision` (a project edit against an older revision; carries the current
+//! one), `Session` (a session actor kind), `SessionStore`, `KeyStore`, `Provider`
 //! (a provider factory failure), `Workspace` (a session delete's git removal failed)
 //! and `Internal`.
 #![forbid(unsafe_code)]
@@ -34,6 +35,7 @@ error_base::define_error!(
         Io,
         Entropy,
         Catalog { kind: catalog::ErrorKind },
+        StaleRevision { current: catalog::Revision },
         Session { kind: session_runtime::ErrorKind },
         SessionStore { kind: session::ErrorKind },
         KeyStore { kind: key_store::ErrorKind },
@@ -47,7 +49,7 @@ error_base::define_error!(
 pub use attention::{AttentionItem, AttentionKind};
 pub use commands::{
     AddProfile, CommandOutcome, CreateInvite, CreateSession, InviteCreated, PairOutcome,
-    PairRequest, RegisterProject,
+    PairRequest, RegisterProject, UpdateProject,
 };
 pub use config::{RuntimeCapacities, RuntimeConfig, RuntimeConfigParts};
 pub use data_dir::DataDir;

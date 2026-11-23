@@ -16,10 +16,10 @@ pub(crate) use commands::{
     CommitArgs, DenyArgs, DeviceArg, DevicesCommand, DevicesRename, EditResendArgs, ExecArgs,
     FollowArgs, InvitesCommand, InvitesCreate, InvitesRevoke, MastersAdd, MastersCommand,
     MastersRm, MastersSet, OverrideArgs, PolicyCommand, PolicySet, ProfilesAdd, ProfilesCommand,
-    ProjectsAdd, ProjectsCommand, ProjectsLs, QueueArgs, QueueCancel, QueueCommand, QueueEdit,
-    QueueLs, QueueMoveArgs, QueueSteer, RegenerateArgs, RetryArgs, SendArgs, SessionsCommand,
-    SessionsDelete, SessionsLs, SessionsNew, SessionsRename, SessionsSearch, StopArgs, Switch,
-    TitleCommand,
+    ProjectArg, ProjectsAdd, ProjectsCommand, ProjectsLs, ProjectsRename, QueueArgs, QueueCancel,
+    QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer, RegenerateArgs, RetryArgs,
+    SendArgs, SessionsCommand, SessionsDelete, SessionsLs, SessionsNew, SessionsRename,
+    SessionsSearch, StopArgs, Switch, TitleCommand,
 };
 
 mod commands;

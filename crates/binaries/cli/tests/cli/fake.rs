@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use client_state::re_exports::{DeviceId, IdempotencyKey, InviteId, ItemId, MasterId, TurnId};
+use client_state::re_exports::{
+    DeviceId, IdempotencyKey, InviteId, ItemId, MasterId, ProjectId, TurnId,
+};
 use codec_postcard::PostcardCodec;
 use crypto::NoiseKeyPair;
 use event_records::TurnOutcome;
@@ -85,6 +87,8 @@ pub(crate) enum Seen {
     RevokeDevice(DeviceId),
     CreateInvite { label: String, ttl_s: u32 },
     RevokeInvite(InviteId),
+    UpdateProject { expected: u32, name: Option<String> },
+    ArchiveProject(ProjectId),
 }
 
 /// How a keyed request meets the idempotency table.

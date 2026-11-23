@@ -35,6 +35,7 @@ mod fixture;
 mod handshake;
 mod heartbeat;
 mod lifecycle;
+mod projects;
 mod queue;
 mod requests;
 mod secrets;

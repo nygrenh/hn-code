@@ -169,6 +169,27 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
                 }
             }
         }
+        ClientBody::UpdateProject(body) => {
+            let command = inbound::update_project(&body)?;
+            let outcome = runtime
+                .update_project(command, conn.catalog_actor(), body.idempotency_key)
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::ProjectUpdated(ProjectUpdated {
+                project: outbound::project_info(&outcome.value),
+                replayed: outbound::replayed(outcome.replayed),
+            }))
+        }
+        ClientBody::ArchiveProject(body) => {
+            let outcome = runtime
+                .archive_project(body.project_id, conn.catalog_actor(), body.idempotency_key)
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::ProjectUpdated(ProjectUpdated {
+                project: outbound::project_info(&outcome.value),
+                replayed: outbound::replayed(outcome.replayed),
+            }))
+        }
         ClientBody::CreateSession(body) => {
             let command = inbound::create_session(&body)?;
             let outcome = runtime

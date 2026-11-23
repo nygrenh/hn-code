@@ -24,6 +24,7 @@ pub(crate) mod devices;
 mod history;
 pub(crate) mod listing;
 mod masters;
+mod projects;
 mod queue;
 mod sessions;
 pub(crate) mod turns;
@@ -143,10 +144,16 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
             catalog::new_session(settings, wanted, args, json).await
         }
         Some(Command::Projects(ProjectsCommand::Add(args))) => {
-            catalog::add_project(settings, wanted, args, json).await
+            projects::add(settings, wanted, args, json).await
         }
         Some(Command::Projects(ProjectsCommand::Ls(args))) => {
-            catalog::list_projects(settings, wanted, args, json).await
+            projects::list(settings, wanted, args, json).await
+        }
+        Some(Command::Projects(ProjectsCommand::Rename(args))) => {
+            projects::rename(settings, wanted, args, json).await
+        }
+        Some(Command::Projects(ProjectsCommand::Archive(args))) => {
+            projects::archive(settings, wanted, args, json).await
         }
         Some(Command::Profiles(ProfilesCommand::Add(args))) => {
             catalog::add_profile(settings, wanted, args, json).await

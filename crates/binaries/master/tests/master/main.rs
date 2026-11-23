@@ -9,4 +9,5 @@
 mod common;
 mod e2e;
 mod invite;
+mod projects;
 mod tools;

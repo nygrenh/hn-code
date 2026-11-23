@@ -199,6 +199,39 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
             ),
         ),
         (
+            vec!["projects", "ls"],
+            Parses(|cli| !cli.command.as_ref().is_some_and(Command::mutates)),
+        ),
+        (
+            vec!["projects", "rename", UUID, "new name"],
+            Parses(|cli| {
+                cli.command.as_ref().is_some_and(Command::mutates)
+                    && matches!(&cli.command, Some(Command::Projects(ProjectsCommand::Rename(rename))) if rename.name == "new name")
+            }),
+        ),
+        (
+            vec!["projects", "rename", UUID],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec!["projects", "rename", "not-a-uuid", "name"],
+            Fails(ClapKind::ValueValidation),
+        ),
+        (
+            vec!["projects", "archive", UUID],
+            Parses(|cli| {
+                cli.command.as_ref().is_some_and(Command::mutates)
+                    && matches!(
+                        &cli.command,
+                        Some(Command::Projects(ProjectsCommand::Archive(_)))
+                    )
+            }),
+        ),
+        (
+            vec!["projects", "archive"],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
             vec![
                 "profiles",
                 "add",

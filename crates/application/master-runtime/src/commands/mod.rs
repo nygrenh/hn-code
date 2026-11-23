@@ -9,8 +9,8 @@ use crate::prelude::*;
 use std::{fmt, path::PathBuf};
 
 use catalog::{
-    BaseUrl, Device, Invite, InviteCode, InviteLabel, InviteRejection, InviteTtl, ModelName,
-    NewDevice, ProfileName, ProfileParams, ProjectName, ProviderKind,
+    BaseUrl, BranchName, Device, Invite, InviteCode, InviteLabel, InviteRejection, InviteTtl,
+    ModelName, NewDevice, ProfileName, ProfileParams, ProjectName, ProviderKind, Revision,
 };
 use id_base::{InviteId, MasterId, ProfileId, ProjectId};
 use key_store::WriteOnlySecret;
@@ -45,6 +45,19 @@ pub struct RegisterProject {
     pub repo_path: PathBuf,
     /// A display name; `None` takes the directory name.
     pub name: Option<ProjectName>,
+}
+
+/// `UpdateProject`: renames a project or changes its default branch.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UpdateProject {
+    /// The project.
+    pub project_id: ProjectId,
+    /// The revision the caller edited.
+    pub expected_revision: Revision,
+    /// A new name; `None` keeps it.
+    pub name: Option<ProjectName>,
+    /// A new default branch; `None` keeps it.
+    pub default_branch: Option<BranchName>,
 }
 
 /// `AddProfile`. `Debug` redacts the secret.

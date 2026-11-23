@@ -25,7 +25,7 @@ fn sse_reply() -> String {
 }
 
 /// `tau-master invite | tau masters add`, through a real shell pipe.
-async fn pair(dirs: &Dirs) -> Run {
+pub(crate) async fn pair(dirs: &Dirs) -> Run {
     let mut command = tokio::process::Command::new("sh");
     dirs.master_env(&mut command);
     dirs.cli_env(&mut command);

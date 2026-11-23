@@ -15,6 +15,7 @@ mod json;
 mod live_script;
 mod pairing;
 mod pairing_script;
+mod projects;
 mod queue_script;
 mod script;
 mod secrets;

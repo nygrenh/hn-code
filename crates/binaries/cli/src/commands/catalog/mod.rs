@@ -1,4 +1,4 @@
-//! `tau sessions …`, `tau projects …` and `tau profiles …`.
+//! `tau sessions new` and `tau profiles …`, and the one-intent helpers.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
@@ -10,7 +10,7 @@ use client_state::view::{
 use serde_json::json;
 
 use super::{connect, unexpected};
-use crate::args::{ProfilesAdd, ProjectsAdd, ProjectsLs, SessionsNew};
+use crate::args::{ProfilesAdd, SessionsNew};
 use crate::client::{Client, blocking};
 use crate::config::Settings;
 use crate::output;
@@ -114,68 +114,6 @@ pub(crate) async fn only_project(
             "the master has several projects; choose one with --project"
         )),
     }
-}
-
-/// # Errors
-///
-/// Connection and request failures; a repository the master rejects is
-/// [`ErrorKind::Rejected`].
-pub(crate) async fn add_project(
-    settings: &Settings,
-    wanted: Option<&str>,
-    args: ProjectsAdd,
-    json: bool,
-) -> Result<Exit, Error> {
-    let reply = ask(settings, wanted, |master| {
-        Intent::Mutate(Mutation::RegisterProject {
-            master,
-            name: args.name,
-            repo_path: args.path,
-            default_branch: args.branch,
-        })
-    })
-    .await?;
-    let IntentReply::Project(project, replayed) = reply else {
-        return Err(unexpected());
-    };
-    if json {
-        output::json_line(
-            &json!({ "project": output::project(&project), "replayed": output::replayed(replayed) }),
-        )?;
-    } else {
-        output::line(&output::project_text(&project))?;
-    }
-    Ok(Exit::Success)
-}
-
-/// # Errors
-///
-/// Connection and request failures.
-pub(crate) async fn list_projects(
-    settings: &Settings,
-    wanted: Option<&str>,
-    args: ProjectsLs,
-    json: bool,
-) -> Result<Exit, Error> {
-    let reply = ask(settings, wanted, |master| {
-        Intent::Read(ReadRequest::ListProjects {
-            master,
-            include_archived: archived(args.archived),
-        })
-    })
-    .await?;
-    let IntentReply::Projects(projects) = reply else {
-        return Err(unexpected());
-    };
-    if json {
-        let projects: Vec<_> = projects.iter().map(output::project).collect();
-        output::json_line(&json!({ "projects": projects }))?;
-    } else {
-        for project in &projects {
-            output::line(&output::project_text(project))?;
-        }
-    }
-    Ok(Exit::Success)
 }
 
 /// Adds a profile; its API key is read from stdin before connecting.

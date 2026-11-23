@@ -98,7 +98,7 @@ impl Command {
                 command,
                 SessionsCommand::Ls(_) | SessionsCommand::Show(_) | SessionsCommand::Search(_)
             ),
-            Self::Projects(command) => matches!(command, ProjectsCommand::Add(_)),
+            Self::Projects(command) => !matches!(command, ProjectsCommand::Ls(_)),
             Self::Profiles(command) => matches!(command, ProfilesCommand::Add(_)),
             Self::Queue(queue) => !matches!(queue.command, None | Some(QueueCommand::Ls(_))),
             Self::Branch(command) => matches!(command, BranchCommand::Switch(_)),
@@ -205,6 +205,10 @@ pub(crate) enum ProjectsCommand {
     Add(ProjectsAdd),
     /// List projects.
     Ls(ProjectsLs),
+    /// Rename a project.
+    Rename(ProjectsRename),
+    /// Archive a project whose sessions are all archived.
+    Archive(ProjectArg),
 }
 
 #[derive(Debug, Args)]
@@ -216,6 +220,20 @@ pub(crate) struct ProjectsAdd {
     /// Default branch; detected when omitted.
     #[arg(long)]
     pub(crate) branch: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ProjectsRename {
+    /// The project.
+    pub(crate) project: ProjectId,
+    /// New name.
+    pub(crate) name: String,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ProjectArg {
+    /// The project.
+    pub(crate) project: ProjectId,
 }
 
 #[derive(Debug, Args)]

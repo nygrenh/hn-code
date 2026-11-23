@@ -6,7 +6,7 @@ use catalog::{
     FeedCursor, FeedPage, FeedPosition, FeedRead, MasterProfileSelection, ModelProfile, Page,
     PageLimit, ProfileListing, Project,
 };
-use id_base::{IdempotencyKey, ProfileId};
+use id_base::{IdempotencyKey, ProfileId, ProjectId};
 use key_store::WriteOnlySecret;
 
 use super::MasterRuntime;
@@ -14,7 +14,7 @@ use observe_base::tracing::warn;
 
 use crate::{
     AddProfile, AttentionItem, CommandOutcome, CreateInvite, FeedWatch, InviteCreated, PairOutcome,
-    PairRequest, RegisterProject, pairing, profiles, projects,
+    PairRequest, RegisterProject, UpdateProject, pairing, profiles, projects,
 };
 
 impl MasterRuntime {
@@ -37,6 +37,48 @@ impl MasterRuntime {
         key: IdempotencyKey,
     ) -> Result<CommandOutcome<Project>, Error> {
         projects::register_project(&self.shared, command, by, key).await
+    }
+
+    /// Renames a project or changes its default branch. Nothing changes unless
+    /// `expected_revision` is current; a success bumps the revision and the session-list
+    /// feed.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `NotFound{Project}` or `IdempotencyConflict`, `StaleRevision` with
+    /// the current revision, `Timeout`. A failed update changes nothing.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn update_project(
+        &self,
+        command: UpdateProject,
+        by: Actor,
+        key: IdempotencyKey,
+    ) -> Result<CommandOutcome<Project>, Error> {
+        projects::update_project(&self.shared, command, by, key).await
+    }
+
+    /// Archives a project whose sessions are all archived or deleted. Archiving an
+    /// archived project keeps its first attribution.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `NotFound{Project}`, `PreconditionFailed{ActiveSessions}` while a
+    /// session is not archived, or `IdempotencyConflict`; `Timeout`. A failed archive
+    /// changes nothing.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn archive_project(
+        &self,
+        project_id: ProjectId,
+        by: Actor,
+        key: IdempotencyKey,
+    ) -> Result<CommandOutcome<Project>, Error> {
+        projects::archive_project(&self.shared, project_id, by, key).await
     }
 
     /// Lists projects in registration order.

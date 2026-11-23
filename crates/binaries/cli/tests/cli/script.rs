@@ -26,6 +26,8 @@ use protocol::{
 use crate::fake::{Commit, Reply, Shared, WorkspaceRequest, granted};
 
 pub(crate) const PROJECT: ProjectId = ProjectId::from_bytes([3; 16]);
+/// A project with no active session: archiving it succeeds. `PROJECT` has one.
+pub(crate) const IDLE_PROJECT: ProjectId = ProjectId::from_bytes([4; 16]);
 pub(crate) const SESSION: SessionId = SessionId::from_bytes([1; 16]);
 pub(crate) const ITEM: ItemId = ItemId::from_bytes([21; 16]);
 pub(crate) const PROFILE: ProfileId = ProfileId::from_bytes([5; 16]);
@@ -100,6 +102,51 @@ pub(crate) fn respond(
             let mut project = project();
             project.name.clone_from(&register.name);
             project.repo_path.clone_from(&register.repo_path);
+            reply(ServerBody::ProjectUpdated(ProjectUpdated {
+                project,
+                replayed: Replayed::No,
+            }))
+        }
+        ClientBody::UpdateProject(update) => {
+            shared
+                .seen
+                .lock()
+                .unwrap()
+                .push(crate::fake::Seen::UpdateProject {
+                    expected: update.expected_revision,
+                    name: update.name.clone(),
+                });
+            let mut project = project();
+            if update.expected_revision != project.revision {
+                return reply(crate::queue_script::precondition(
+                    &PreconditionCurrent::Revision(project.revision),
+                    "project revision is stale",
+                ));
+            }
+            if let Some(name) = &update.name {
+                project.name.clone_from(name);
+            }
+            project.revision += 1;
+            reply(ServerBody::ProjectUpdated(ProjectUpdated {
+                project,
+                replayed: Replayed::No,
+            }))
+        }
+        ClientBody::ArchiveProject(archive) => {
+            shared
+                .seen
+                .lock()
+                .unwrap()
+                .push(crate::fake::Seen::ArchiveProject(archive.project_id));
+            if archive.project_id != IDLE_PROJECT {
+                return reply(crate::queue_script::precondition(
+                    &PreconditionCurrent::ActiveSessions(1),
+                    "project has active sessions",
+                ));
+            }
+            let mut project = project();
+            project.project_id = IDLE_PROJECT;
+            project.archived = Archived::Yes;
             reply(ServerBody::ProjectUpdated(ProjectUpdated {
                 project,
                 replayed: Replayed::No,

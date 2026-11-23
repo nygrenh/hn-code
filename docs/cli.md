@@ -41,6 +41,17 @@ tau invites revoke <invite>
 
 `invites create` prints the single-use `tau://pair?…` URI on stdout, which another device pipes into `tau masters add`. The URI holds the pairing code: it is printed once and never logged or stored. `invites ls` never shows codes. With `--idempotency-key`, a rerun prints the same invite while it is open; once it was used, expired or revoked the rerun exits 12 (`invite_consumed`).
 
+## Projects
+
+```text
+tau projects add <name> <absolute repo path> [--branch <branch>]
+tau projects ls [--archived]
+tau projects rename <project> <name>
+tau projects archive <project>
+```
+
+`<project>` is a project id. `rename` reads the project's revision and renames against it; an edit made meanwhile by another client exits 12. `archive` exits 12 (`active_sessions`) while any of the project's sessions is not archived. Archived projects are listed only with `--archived`; there is no unarchive.
+
 ## Sessions
 
 ```text

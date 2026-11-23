@@ -11,9 +11,12 @@ use std::path::PathBuf;
 use catalog::{
     BaseUrl, DeviceKind, DeviceName, DeviceStaticPub, InviteCode, InviteLabel, InviteTtl,
     ModelName, NewDevice, ProfileName, ProfileParams, ProjectName, ProviderKind, ReasoningEffort,
+    Revision,
 };
 use id_base::SessionId;
-use master_runtime::{AddProfile, CreateInvite, CreateSession, PairRequest, RegisterProject};
+use master_runtime::{
+    AddProfile, CreateInvite, CreateSession, PairRequest, RegisterProject, UpdateProject,
+};
 use protocol::{ReasoningLevel, WireError};
 use session::{ApprovalDecision, DenyReason};
 use session_runtime::{
@@ -56,6 +59,26 @@ pub(crate) fn register_project(
     Ok(RegisterProject {
         repo_path: path,
         name: Some(check("name", ProjectName::try_from(body.name.as_str()))?),
+    })
+}
+
+pub(crate) fn update_project(body: &protocol::UpdateProject) -> Result<UpdateProject, WireError> {
+    Ok(UpdateProject {
+        project_id: body.project_id,
+        expected_revision: check(
+            "expected_revision",
+            Revision::try_from(u64::from(body.expected_revision)),
+        )?,
+        name: body
+            .name
+            .as_deref()
+            .map(|name| check("name", ProjectName::try_from(name)))
+            .transpose()?,
+        default_branch: body
+            .default_branch
+            .as_deref()
+            .map(|branch| check("default_branch", catalog::BranchName::try_from(branch)))
+            .transpose()?,
     })
 }
 
