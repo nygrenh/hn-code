@@ -5,7 +5,7 @@ use crate::prelude::*;
 use std::time::{Duration, Instant};
 
 use client_state::re_exports::SessionId;
-use client_state::view::Q;
+use client_state::view::{ClientEvent, Q};
 use iced::widget::{operation, scrollable, text_editor};
 use iced::{Task, window};
 
@@ -41,10 +41,14 @@ impl App {
                         | SettingsMsg::CodeFont(_)
                         | SettingsMsg::Sidebar(_)
                         | SettingsMsg::Reduce(_)
+                        | SettingsMsg::Toasts(_)
+                        | SettingsMsg::DesktopNotify(_)
                         | SettingsMsg::Reset
                 )
         );
+        self.queue_observe(&message);
         let task = self.update_inner(message);
+        self.queue_sync();
         if persist {
             self.save();
         }
@@ -61,8 +65,10 @@ impl App {
                 return self.shutdown().chain(window::close(id)).chain(iced::exit());
             }
             Message::Palette(m) => return self.palette_update(m),
+            Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::Connection(m) => return self.connection_update(m),
+            Message::Client(ClientEvent::Notify(n)) => return self.notification(&n),
             Message::Client(event) => match self.connection_event(event) {
                 Routed::Handled(task) => return task,
                 Routed::Pass(event) => self.live_update(Message::Client(*event)),
@@ -101,15 +107,13 @@ impl App {
             }
             Message::ToggleSidebar => self.sidebar = !self.sidebar,
             Message::ToggleTheme => self.toggle_theme(),
+            Message::Approval(m) => self.approval_update(m),
+            Message::Notify(m) => self.notify_update(m),
             Message::Started(..)
             | Message::RuntimeNotice(_)
             | Message::RuntimeStopped
             | Message::Send
-            | Message::Stop
-            | Message::Approve(..)
-            | Message::Deny(..)
-            | Message::DismissToast(_)
-            | Message::OpenToast(_) => self.live_update(message),
+            | Message::Stop => self.live_update(message),
             other => return self.pane_update(other),
         }
         Task::none()

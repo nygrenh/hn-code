@@ -22,6 +22,7 @@ error_base::define_error!(
 
 mod anim;
 mod app;
+mod approvals;
 mod args;
 mod config;
 mod connection;
@@ -37,6 +38,7 @@ mod notify;
 mod palette;
 mod persist;
 mod prelude;
+mod queue;
 mod session_ui;
 mod settings;
 mod sidebar;

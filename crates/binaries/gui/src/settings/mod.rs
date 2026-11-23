@@ -108,6 +108,10 @@ pub(crate) struct Settings {
     pub(crate) theme: ThemeMode,
     pub(crate) reduce_motion: bool,
     pub(crate) sidebar_width: f32,
+    /// Show notification toasts.
+    pub(crate) toasts: bool,
+    /// Send desktop notifications while the window is unfocused.
+    pub(crate) desktop_notify: bool,
 }
 
 impl Default for Settings {
@@ -119,6 +123,8 @@ impl Default for Settings {
             theme: ThemeMode::default(),
             reduce_motion: false,
             sidebar_width: SIDEBAR_W,
+            toasts: true,
+            desktop_notify: false,
         }
     }
 }

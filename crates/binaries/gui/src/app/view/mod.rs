@@ -6,12 +6,14 @@ use iced::widget::{Space, button, column, container, row, stack};
 use iced::{Center, Element, Fill};
 
 use crate::anim::reveal;
+use crate::approvals;
 use crate::connection;
 use crate::conversation;
 use crate::dock::{Dock, DockView, Handlers, Pane, Panes};
 use crate::icons::{Icon, icon};
 use crate::notify;
 use crate::palette::{self, pane_icon};
+use crate::queue;
 use crate::settings;
 use crate::sidebar;
 use crate::theme;
@@ -22,8 +24,7 @@ use super::{App, Message};
 /// What a placeholder pane says.
 const fn placeholder(pane: Pane) -> &'static str {
     match pane {
-        Pane::Conversation | Pane::Activity => "",
-        Pane::Queue => "Queued work for this session appears here once queue lanes are wired.",
+        Pane::Conversation | Pane::Activity | Pane::Queue => "",
         Pane::Changes => "Diffs from tool runs appear here.",
         Pane::Editor | Pane::Terminal => "Not available yet.",
     }
@@ -47,25 +48,8 @@ impl App {
             left = left.push(l.label(row.title.as_str(), 13.0, p.text).font(MEDIUM));
         }
         let mut right = row![].spacing(2).align_y(Center);
-        if let Some(first) = self.model.awaiting.first() {
-            let n = self.model.awaiting.len();
-            let text = if n == 1 {
-                "1 approval".to_owned()
-            } else {
-                format!("{n} approvals")
-            };
-            let badge = button(
-                row![
-                    icon(Icon::Alert, 13.0, p.amber),
-                    l.label(text, 12.0, p.amber)
-                ]
-                .spacing(6)
-                .align_y(Center),
-            )
-            .padding([3, 10])
-            .style(theme::ghost(p, false, 100.0))
-            .on_press(Message::SelectSession(first.session));
-            right = right.push(l.tip(badge, "Open the oldest waiting approval", None, Bottom));
+        if let Some(badge) = approvals::badge(self, l) {
+            right = right.push(badge);
         }
         for k in Pane::ALL {
             let toggle = l.icon_btn(pane_icon(k), 16.0, self.vis(k), Message::TogglePane(k));
@@ -114,7 +98,8 @@ impl App {
         let p = l.pal;
         let body: Element<'_, Message> = match pane {
             Pane::Conversation => conversation::view(self, l),
-            Pane::Activity => notify::activity(self, l),
+            Pane::Activity => approvals::list(self, l),
+            Pane::Queue => queue::view(self, l),
             other => container(l.label(placeholder(other), 13.0, p.faint))
                 .center(Fill)
                 .into(),
@@ -219,7 +204,7 @@ impl App {
         if let Some(modal) = &self.settings_ui {
             layers.push(settings::view(modal, self.settings, l));
         }
-        if let Some(toasts) = notify::view(&self.toasts, l) {
+        if let Some(toasts) = notify::view(&self.notify, l) {
             layers.push(toasts);
         }
         if self.palette.is_some() {

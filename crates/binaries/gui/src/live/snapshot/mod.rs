@@ -20,5 +20,16 @@ pub(crate) fn model(snapshot: &ClientSnapshot) -> Model {
             attention: Arc::clone(master.attention()),
         })
         .collect();
-    Model::merge(parts, |session| snapshot.session(session).cloned())
+    let mut model = Model::merge(parts, |session| snapshot.session(session).cloned());
+    model.queues = model
+        .list
+        .sessions
+        .iter()
+        .filter_map(|row| {
+            snapshot
+                .queue(row.id)
+                .map(|view| (row.id, Arc::clone(view)))
+        })
+        .collect();
+    model
 }

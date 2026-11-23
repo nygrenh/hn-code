@@ -23,6 +23,8 @@ pub(crate) enum SettingsMsg {
     CodeFont(f32),
     Sidebar(f32),
     Reduce(bool),
+    Toasts(bool),
+    DesktopNotify(bool),
     Reset,
 }
 
