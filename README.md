@@ -1,81 +1,89 @@
 # Tau
 
-Tau is a coding-agent system: a master process runs sessions, and clients (inline TUI, GUI) connect to it over an encrypted protocol.
+Tau is a coding-agent system. A master process on your machine runs agent sessions against your git repositories, each in its own worktree and branch. Clients connect to one or more masters over an end-to-end encrypted protocol: `tau`, a command-line client with an inline terminal UI, and `tau-gui`, a desktop app. Any paired client can follow a session, queue work, answer approvals and stop turns, and sees cached sessions while a master is offline.
 
-Status: v10 rewrite in progress. See `docs/architecture.md`, `docs/cli.md` and `AGENTS.md`.
+- [docs/architecture.md](docs/architecture.md): crates, the session actor, storage, protocol, clients and security.
+- [docs/cli.md](docs/cli.md): the `tau` CLI and inline TUI.
+- [docs/gui.md](docs/gui.md): the desktop client.
+- `AGENTS.md`: development conventions.
 
 ## Build and verify
 
-Toolchain and checks come from the Nix flake.
+The toolchain and every check come from the Nix flake. Run Cargo and repository scripts inside it.
 
 ```text
-nix develop --command cargo build --workspace
-nix develop --command ./scripts/verify.sh
+nix develop --command cargo build --workspace     # builds tau-master, tau and tau-gui
+nix develop --command ./scripts/verify.sh         # the read-only gate: fmt, clippy, tests, conventions, crate graph, sqlx metadata
 ```
 
-## Run
+`verify.sh` builds into `.local/cargo-target`. SQLx queries are checked offline against each storage crate's `.sqlx/` metadata (`SQLX_OFFLINE=1`, exported by the shell). Repository hooks run through `hk`; never bypass them.
 
-`cargo build --workspace` builds `tau-master`, `tau` and `tau-gui`. One master and the CLI on one machine:
+## Run a master
 
 ```text
-export TAU_DATA_DIR=~/.local/share/tau/master
-tau-master                                   # serve; Ctrl-C or SIGTERM drains and stops
-tau-master invite | tau masters add          # pair this CLI
+export TAU_DATA_DIR=~/.local/share/tau/master   # also the default
+tau-master                                      # serve; Ctrl-C or SIGTERM drains and stops
+```
+
+The data directory is created private to your user and locked, so only one master runs on it. Settings come from flags, then `TAU_*` variables, then an optional `master.toml` in the data directory:
+
+| flag         | variable          | `master.toml` | meaning                                                                  |
+| ------------ | ----------------- | ------------- | ------------------------------------------------------------------------ |
+| `--data-dir` | `TAU_DATA_DIR`    |               | the data directory                                                       |
+| `--listen`   | `TAU_LISTEN`      | `listen`      | the `host:port` the WebSocket listener binds; loopback by default        |
+| `--endpoint` | `TAU_ENDPOINTS`   | `endpoints`   | `ws://` or `wss://` URLs put into invites; by default the listen address |
+| `--name`     | `TAU_MASTER_NAME` | `name`        | display name, written at first start                                     |
+
+To reach a master from another machine, bind a reachable address and advertise it, for example `--listen 0.0.0.0:<port> --endpoint ws://<host>:<port>`. Every connection is authenticated and encrypted with Noise whatever the transport.
+
+Logs go to stderr; `-v` raises verbosity, `TAU_LOG` takes a `tracing` filter (for example `debug` or `tau_master=debug`), and `TAU_LOG_FILE` also appends them to a file.
+
+## Pair a client
+
+`tau-master invite` prints a single-use `tau://pair?…` link, asking the running master over its local `admin.sock` (or creating it directly when no master is running). Pipe it into the CLI:
+
+```text
+tau-master invite | tau masters add
+```
+
+The CLI and the GUI share one config directory (`TAU_CONFIG_DIR`, default `~/.config/tau` on Linux): `client.db` holds the registered masters, the outbox of unconfirmed changes and the offline cache, and `keys/` holds this device's key for each master. A master paired from the CLI shows up in the GUI as well.
+
+To pair another device, create an invite from an already paired one with `tau invites create` and redeem it there with `tau masters add` (or **Add master…** in the GUI). `tau devices ls` and `tau devices revoke` manage paired devices.
+
+## First session
+
+```text
 tau projects add <name> <absolute repo path>
 tau profiles add <name> --provider openai --model <model> [--base-url <url>]   # API key on stdin
-tau sessions new --mode ask --profile <profile id>
-tau                                          # inline TUI on the latest session
+tau sessions new --mode agent --profile <profile id>
+tau                                                    # inline TUI on the latest session
 ```
 
-`tau-master` reads flags, then `TAU_*` variables (`TAU_LISTEN`, `TAU_ENDPOINTS`, `TAU_MASTER_NAME`), then an optional `master.toml` in the data directory. `scripts/tau-dev-zellij.sh` runs both with live rebuilds.
+Profiles use any OpenAI-compatible chat-completions endpoint. Modes: `ask` and `plan` give the model read-only tools; `agent` also lets it edit files and run commands, each gated by session allow-rules or your approval. The session works in its own worktree under the master's data directory on branch `tau/<project-slug>/<session-id>`; `tau commit` and `tau apply` bring the work back into the repository.
 
-The CLI and `tau-gui` keep their state in one config directory (`TAU_CONFIG_DIR`, default `~/.config/tau`): `client.db` holds the master registry, the outbox of unconfirmed changes and an offline cache, and `keys/` holds this device's keys.
+A few everyday commands:
 
 ```text
-tau masters ls                               # label, id, active/revoked, last ready, auto-connect
-tau masters set <master> --auto-connect off  # connect only when a command needs it
-tau masters rm <master> [--revoke]           # forget it; --revoke revokes this device first
-tau invites create [--label <l>] [--ttl <s>] # prints a tau://pair URI for another device
-tau invites ls | tau invites revoke <invite>
-tau devices ls | tau devices rename <device> <name> | tau devices revoke <device>
-tau sessions ls                              # several masters: grouped by master and project
+tau sessions ls                                # every master, grouped by master and project
+tau send --session <id> "fix the failing test" # queue a turn; --wait waits for its outcome
+tau approvals                                  # pending approvals of every session
+tau approve <session> <approval>
+tau follow --session <id>                      # print the transcript as it commits
 ```
 
-An unreachable master's sessions are listed from the cache, marked offline (`"source": "cache"` in `--json`).
+See [docs/cli.md](docs/cli.md) for the full command set, rule syntax, exit codes and keys.
 
-## Work in a session
-
-Modes: `ask` and `plan` offer the model only the read-only tools (`read_file`, `search`); `agent` adds `edit`, `write` and `run_command`, each gated by session allow-rules or an approval. Each session works in its own git worktree at `<data>/sessions/<session-id>/worktree` on branch `tau/<project-slug>/<session-id>`.
+## Desktop client
 
 ```text
-tau approvals                                # pending approvals of every session
-tau approve <session> <approval> [--remember TOOL:EFFECT[:MATCHER]]
-tau deny <session> <approval> [--reason <text>]
-tau exec <session> [--cwd <dir>] [--timeout-s <s>] [--wait] -- <argv>...
-tau commit <session> -m <message> [--wait]
-tau apply <session> [--target <branch>] [--wait]
+tau-gui                 # every master paired in the config directory
+tau-gui --demo          # built-in sample sessions, sends nothing
 ```
 
-Sessions, queue and history:
+On Linux, run it from the Nix dev shell, which puts the windowing and graphics libraries on the library path: `nix develop --command cargo run -p tau-gui`. See [docs/gui.md](docs/gui.md).
 
-```text
-tau sessions rename|archive|unarchive <session> …
-tau sessions delete <session> --yes
-tau sessions search <words>
-tau queue <session> [--follow]               # also: queue move|edit|steer|cancel
-tau regenerate <session> [--wait]
-tau edit-resend <session> <turn> [<text>]
-tau retry <session> <item>
-tau branch list|switch <session> …
-tau policy show|set <session> …
-tau title generate <session>
-tau follow --session <id> [--stream]         # --stream: live deltas and tool output as NDJSON
-```
+## Development session
 
-A mutating command takes `--idempotency-key <uuid>` so a rerun is safe, and `--rebase` re-issues a queue edit that lost a revision race.
+`scripts/tau-dev-zellij.sh` starts a Zellij session with a master pane and a client pane, each rebuilt by `watchexec` when sources change. State lives in `.tau/` (`TAU_DATA_DIR=.tau/master`, `TAU_CONFIG_DIR=.tau/client`). On first run the client pane pairs through `tau-master invite | tau masters add` and creates a project for this repository, a profile and an `agent` session.
 
-`approve` and `deny` exit with code 11 when the approval was already resolved; a lost race or refused precondition exits 12. In the inline TUI an approval prompt replaces the composer: `a`/`y` approves, `r` approves and remembers the suggested rule, `d`/`n` denies with a reason, Esc stops the turn. The bell rings for approvals and finished turns unless `--no-bell` or `TAU_NO_BELL` is set.
-
-`tau-gui` is the desktop client; it opens the same `client.db` and shows every paired master, offline ones from the cache. `tau-gui --demo` shows sample sessions. On Linux run it from the Nix dev shell, which provides its runtime libraries.
-
-`docs/cli.md` has the details: rule syntax, exit codes, tools and keys.
+The profile points at an OpenAI-compatible server set by `TAU_OPENAI_BASE_URL`, `TAU_OPENAI_MODEL` and `TAU_OPENAI_API_KEY`. Logs go to `.tau/master/logs/`; read them there rather than from the panes, since the inline TUI draws into its terminal. `--dry-run` prints the layout without starting Zellij.

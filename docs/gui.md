@@ -56,7 +56,7 @@ When a master no longer knows this device, the GUI says so and asks you to pair 
 
 ## Projects and sessions
 
-**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine and an optional default branch (empty means detect).
+**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine and an optional default branch (empty means detect). Each project can be renamed, or archived once all its sessions are archived; an archived project cannot be unarchived. A rename is refused when another client changed the project first.
 
 **New session** on a project creates a session with the master's default mode and profile and opens it. Each session row has a menu to rename, archive, unarchive or delete it; deleting asks for confirmation and also removes the session's worktree, branch, log and blobs on the master. **Show archived** lists archived sessions. The search field filters the loaded sessions as you type; `Enter` searches every connected master.
 

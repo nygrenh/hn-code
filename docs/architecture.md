@@ -1,18 +1,177 @@
 # Architecture
 
-Tau v10 rewrite in progress. This page is a summary; the full document lands with the rewrite.
+Tau is a coding-agent system. One **master** process per machine owns projects, sessions, model profiles and paired devices, and runs the agent. **Clients** (the `tau` CLI with its inline TUI, and the `tau-gui` desktop app) connect to one or more masters over an end-to-end encrypted protocol, keep an offline cache, and render sessions.
 
-- A master process owns projects, sessions, devices, invites, and model profiles.
-- Each session is one supervised actor: the single writer of its own SQLite database and hash-chained event log. Work runs through lanes, resources, and a work-item queue.
-- The master database holds metadata, the session index, devices, and invites. Clients share one `client.db` per device: master registry, durable outbox and offline cache.
-- Clients (inline TUI, GUI) are built on `tau-client-state`, a sans-I/O core with no tokio, transport, or crypto dependency.
-- Clients and master talk over Noise-secured raw transport using the `tau-protocol` DTOs; postcard is the primary codec, JSON the diagnostic one.
-- `tau-event-records` owns the canonical event format shared by master and clients.
-- `tau-master` only composes: it locks the data directory, opens the SQLite, blob and key-store adapters, starts `tau-master-runtime` and then `tau-master-endpoint` with the local `admin.sock`, and drains them in reverse on SIGINT/SIGTERM.
-- The `tau` inline TUI (G7) is a hand-written renderer over native scrollback in `tau-tui-inline`; it does not use ratatui.
-- Each session works in its own git worktree under the master data directory, on a `tau/<project-slug>/<session-id>` branch. Exec, commit and apply run on the session's workspace lane.
-- Tools declare effects. Reads are always allowed; in `agent` mode other effects need a session allow-rule or a durable approval, which any client may answer (first answer wins). `ask` and `plan` offer only read-only tools.
-- `tau-gui` (iced) runs the same client runtime as the CLI over the shared config directory.
-- Crate graph rules are in `AGENTS.md` and enforced by `scripts/check_crate_graph.*`.
+Usage is in [cli.md](cli.md) and [gui.md](gui.md); conventions are in `AGENTS.md`.
 
-Usage: `docs/cli.md`. Planned docs: protocol, storage, queue and lanes, clients, security.
+## Layers and crates
+
+Crates live at `crates/<category>/<crate>` with package names `tau-<crate>`. A category's `base/` directory holds its lowest-level crates.
+
+| layer              | crates                                                                                                                | role                                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| foundation         | `base`, `error-base`, `id-base`, `time-base`, `integrity-base`, `observe-base`, `runtime-base`                        | ids, timestamps, SHA-256 digests, the error macro, logging facade, task owners and the blocking pool   |
+| serialization      | `serde-base`, `json-base`                                                                                             | the pinned canonical postcard encoding, a narrow JSON surface                                          |
+| security           | `crypto-base`, `crypto`, `secure-channel`                                                                             | Noise keys and fingerprints; the transport-agnostic Noise XX channel                                   |
+| platform           | `key-store`                                                                                                           | secrets on disk: master identity, device keys, provider API keys                                       |
+| transport          | `transport-base`, `transport-server`, `transport-client`                                                              | bounded raw WebSocket I/O of opaque binary messages                                                    |
+| protocol           | `protocol`, `codec-postcard`, `codec-json`, `event-records`                                                           | wire DTOs, the kind registry and frame header; the two body codecs; the canonical durable event format |
+| domain             | `event-log`, `session`, `work-queue`, `catalog`                                                                       | pure logic: chain verification, the session aggregate, lanes and scheduling, the master catalog        |
+| ports and adapters | `agent` ◄ `agent-openai`, `tools-workspace`; `exec` ◄ `exec-local`; `worktree` ◄ `worktree-git`; `blobs` ◄ `blobs-fs` | model provider, tools, command execution, git worktrees, blob storage                                  |
+| storage            | `storage-base`, `master-sqlite`, `session-sqlite`, `client-cache-sqlite`                                              | the one SQLite open path and the three schema crates                                                   |
+| application        | `turn-engine`, `session-runtime`, `master-runtime`, `master-endpoint`                                                 | the turn loop, the session actor, the master runtime and its protocol server                           |
+| client             | `client-state`, `client-runtime`, `tui-inline`                                                                        | sans-I/O client core, its async driver, the inline terminal renderer                                   |
+| binaries           | `process-base`, `master`, `cli`, `gui`                                                                                | `tau-master`, `tau`, `tau-gui`                                                                         |
+
+Dependency direction runs downward. The rules below are enforced by `scripts/check_crate_graph.py`, which `scripts/verify.sh` runs:
+
+- Protocol crates depend on no domain, application, storage, client or binary crate.
+- Domain crates use only `tau-event-records` from the protocol category: it is a format crate that owns the canonical event bytes.
+- Protocol DTOs meet domain types only in `tau-master-endpoint` (server) and `tau-client-state` (client).
+- Application crates never depend on concrete adapters or storage adapters. Only binaries compose adapters.
+- Storage adapters never depend on application crates. `tau-client-cache-sqlite` implements ports owned by `tau-client-state`.
+- `tau-client-state` has no tokio, transport, crypto or key-store dependency.
+- Core crates never depend on client crates; client crates and `tau-gui` never depend on application crates or the core storage adapters.
+- Binaries do not use `sqlx`; `tau-master` also leaves protocol and codec crates to `tau-master-endpoint`.
+
+Dev-dependencies are exempt, so tests may use concrete adapters.
+
+## The master
+
+`tau-master` only composes. It resolves its settings (flags, then `TAU_*` variables, then `master.toml` in the data directory), then:
+
+1. opens and locks the data directory (`DataDir::open`);
+2. opens the file key store and `master.db`, builds the adapters (`SqliteSessionStore`, the blob factory over `blobs-fs`, `GitWorkspace`, `LocalExecutor`, `WorkspaceTools`, the OpenAI-compatible provider factory) and passes them as `MasterPorts` to `MasterRuntime::start`;
+3. starts `Endpoint` on the WebSocket listener, and `AdminSocket` on `admin.sock`.
+
+On SIGINT or SIGTERM it stops the endpoint and admin socket, then calls `MasterRuntime::shutdown`, which drains every actor and joins every task.
+
+`MasterRuntime` (`tau-master-runtime`) on start checks the identity against the key store, reconciles the catalog against `sessions/*`, and starts:
+
+- the **catalog actor**, the single writer of `master.db`: projects, the session index, devices, invites, profile metadata and the change feeds;
+- the **attention feed**, derived from session status transitions (approvals waiting, turns finished or failed);
+- the **session supervisor**, which opens session actors lazily, restarts a failed one with bounded backoff (then marks it unavailable), closes idle ones and drains them on shutdown;
+- the master resources: counted `session-active` and `model(profile)` permits and exclusive `repo(project)` locks, all FIFO-fair. Process slots belong to the executor.
+
+Every runtime command takes domain types and an `Actor` that the endpoint sets from the authenticated connection, never from a request body. Bounds and deadlines are `RuntimeConfig`, `ActorConfig` and `EndpointConfig` values.
+
+## Session actor
+
+Each session is one supervised `SessionActor` (`tau-session-runtime`), the only writer of its session database.
+
+- **Open:** take the fenced `actor_lease`, verify the whole event chain, load the projections, and recover items that were running (below).
+- **Loop:** `select! biased` over shutdown, the control inbox, child results and commit requests, timers, then the work inbox. Every step ends in at most one store transaction, followed by notifications. In-memory state is adopted only after the commit.
+- **Children:** a turn runs `tau-turn-engine` as a child task; workspace and background items run as their own child tasks. A child sends records to the actor to commit and must hold the commit ack before any external effect (provider call, tool execution, git mutation). Live deltas bypass the store.
+- **Publication:** a durable change notifier for subscribers, an ephemeral delta broadcast, and a status watch for the supervisor's session index.
+- Inboxes are bounded; a full one answers `busy` rather than waiting.
+
+The pure logic lives in domain crates. `tau-session` plans each change against the `Session` aggregate and builds the commit; `tau-work-queue` owns items, lanes, resources and the scheduler; the actor commits through the `SessionDb` port and only then applies.
+
+### Lanes
+
+| lane            | concurrency                      | items                                                                              |
+| --------------- | -------------------------------- | ---------------------------------------------------------------------------------- |
+| control         | applied on receipt, never queued | Stop, rename                                                                       |
+| turn            | one                              | turns, regenerate, edit-and-resend, policy changes, active-branch switches         |
+| workspace       | one                              | `Execute`, `Commit`, `Apply`; not mode-gated                                       |
+| background(key) | one per key                      | `GenerateTitle` (auto-queued after the first finished turn of an untitled session) |
+| subagent(id)    | reserved                         | refused as unsupported                                                             |
+
+Policy and branch changes sit in the turn lane so they stay ordered with the turns around them. Steer turns are delivered into the running turn at its next tool-round boundary, or run as normal turns if none is left. Stop never clears the queue unless asked to (`Everything`). Queue edits (move, replace, steer, overrides, cancel) are checked against the item's own revision.
+
+Item states: `Queued`, `Running`, `Stopping`, then one of `Succeeded`, `Failed`, `Stopped`, `Interrupted`, `Cancelled`, or `Delivered` for a steer item. There is no unknown outcome: uncertainty is `Interrupted` with `effects: possible`.
+
+### Resources
+
+| resource         | scope                                           | taken by                                                                                                              |
+| ---------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `worktree`       | session; shared or exclusive, writer-preferring | each tool call by effect (reads shared, writes and processes exclusive); workspace items exclusive for the whole item |
+| `repo(project)`  | master, exclusive                               | worktree creation and removal, branch deletion, `Apply`                                                               |
+| `process`        | master, counted                                 | `run_command`, `Execute`                                                                                              |
+| `model(profile)` | master, counted                                 | one provider round, not the whole turn                                                                                |
+| `session-active` | master, counted                                 | held while the session has a running item                                                                             |
+
+Acquisition is all-or-nothing in that fixed order, so there is no hold-and-wait deadlock. Turns admit without `worktree` and take it per tool call, so workspace items run between tool calls. Approval waits hold nothing.
+
+### Turns, tools and approvals
+
+The turn engine runs provider rounds (streamed through the `ModelProvider` port) and tool calls until the model stops, a bound is hit, or the turn is stopped. Provider deadlines (first event, idle gap, whole call), the tool-round limit and the turn's active budget are all bounded; approval waits do not count against the budget.
+
+Tools declare effects: `read_workspace`, `write_workspace`, `run_process`, `network`, `external`. Reads are always allowed. `ask` and `plan` offer only read-only tools; in `agent` mode every other effect needs a session allow-rule or a durable approval. An approval is an `approvals` row plus an `ApprovalRequested` event; the first answer from any client wins, and "remember" adds an allow-rule in the same commit. Approvals have no timeout unless the session policy sets one.
+
+### History and recovery
+
+A session's history is one linear hash chain (commit order). The turn tree lives in the payloads: each `TurnStarted` names its parent and the turn it supersedes, and `ActiveBranchSet` records the shared active branch. Regenerate, edit-and-resend and retry create sibling turns; nothing is mutated.
+
+On open, an item found running is closed as `Interrupted`: open blocks are aborted, a running tool call and a pending approval are closed as interrupted, and `effects` is `possible` exactly when an execution attempt had started. Nothing is re-run automatically. A claim (`Queued → Running` with its start record) and a completion (final events with the item's terminal state) are each one transaction.
+
+Each session works in its own git worktree, `sessions/<id>/worktree`, on branch `tau/<project-slug>/<session-id>`, prepared lazily under `repo(project)`. The project repository is untouched until `Apply`.
+
+## Storage
+
+Every SQLite database is opened through `tau-storage-base::open_sqlite`, which applies the connection pragmas, checks `application_id` and runs the crate's numbered migrations. Each schema crate owns its migrations and checked `.sqlx/` query metadata; all queries use the compile-time checked `sqlx` macros. Stored rows convert explicitly into validated domain values; a row that fails validation is reported as corrupt.
+
+### Master data directory
+
+`TAU_DATA_DIR`, else `$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`. Directories are created private to the user, and the master refuses to start on insecure permissions or when another master holds `master.lock`.
+
+| path                                        | contents                                                                                                                                                        |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `master.lock`                               | the exclusive process lock                                                                                                                                      |
+| `master.toml`                               | optional settings: `listen`, `endpoints`, `name`                                                                                                                |
+| `admin.sock`                                | local socket for `tau-master invite`                                                                                                                            |
+| `master.db`                                 | `tau-master-sqlite`: metadata, projects, the session index, devices, invites, model profiles and credential versions, tombstones, idempotency records           |
+| `keys/`                                     | `tau-key-store` file backend: the master's Noise identity and provider API keys                                                                                 |
+| `sessions/<id>/session.db`                  | `tau-session-sqlite`: session metadata, the actor lease, the event chain, projections, the work queue, execution attempts, blob references, idempotency records |
+| `sessions/<id>/blobs/`, `uploads/`, `logs/` | `tau-blobs-fs`: content-addressed blobs, staged uploads, process output spools                                                                                  |
+| `sessions/<id>/worktree`                    | the session's git worktree                                                                                                                                      |
+| `tmp/`, `trash/`, `quarantine/`             | sessions being created, deleted session directories the janitor purges, orphan directories startup could not adopt                                              |
+
+One session database represents one session; global indexes belong to `master.db`. Session rows in `master.db` are an index the actors keep up to date, and startup reconciles it against `sessions/*`. Deleting a session is resumable: the worktree and branch are removed, the directory moves to `trash/`, and the index row goes last.
+
+### Events and blobs
+
+A durable event is an `EventRecord` (`tau-event-records`): a header (format, session, sequence, previous hash, event id, time, actor, kind, flags) and the canonical postcard body of one registered kind. The encoded bytes are stored, hashed (`EventHash::of_record`) and sent to clients unchanged, so every reader verifies the same chain with `tau-event-log`. Bodies are frozen per kind, the `u16` kind registry is append-only, status codes are open, and evolution goes through each body's `ext` tail. A record of an unknown kind keeps its bytes and still verifies.
+
+An event fits in `MAX_EVENT_BYTES`; larger content (attachments, large tool arguments and output) is stored as a per-session content-addressed blob and referenced by digest.
+
+### Client config directory
+
+`--config-dir`, else `TAU_CONFIG_DIR`, else the platform config directory (`~/.config/tau` on Linux). The CLI and the GUI share it:
+
+- `client.db` (`tau-client-cache-sqlite`): the master registry, the durable outbox of unconfirmed changes, cursors, the catalog cache, cached sessions and verified event records of every master. Both clients may have it open at once; one store thread owns the connection.
+- `keys/`: this device's Noise key for each master (`tau-key-store` file backend). Keys never enter `client.db`.
+- `gui-state.json`: the GUI's layout and settings.
+
+## Protocol
+
+The protocol has four layers, each owned by its own crates.
+
+1. **Transport** (`tau-transport-server`, `tau-transport-client`): WebSocket binary messages bounded by `MAX_MESSAGE_SIZE`. The master listens on plain `ws://`; a client may also dial `wss://` through a TLS proxy. Transport owns I/O, limits, close and timeouts only.
+2. **Secure channel** (`tau-secure-channel`): Noise XX (`NOISE_PROTOCOL`) with a prologue of a fixed channel-family label and the target `MasterId`, so a client that reaches a different master fails the handshake. Each direction carries strict sequence numbers; replay or reorder closes the channel. Plaintexts are bounded by `MAX_PLAINTEXT_SIZE`.
+3. **Frames** (`tau-protocol`): every plaintext is one frame, a fixed `FrameHeader` (kind, correlation id, subscription id, flags, length) and a body. The bootstrap kinds `Hello`, `Welcome` and `Reject` are always JSON; `Hello` offers protocol versions (`PROTOCOL_VERSION`) and codecs, and `Welcome` fixes the codec, the connection limits and the capabilities. After that every body uses the negotiated codec: `tau-codec-postcard` (strict canonical decoding, preferred) or `tau-codec-json` (diagnostic). Decoding untrusted frames always goes through a `Codec`, which checks header, size and `Validate` bounds.
+4. **Messages**: passive DTOs with public fields, grouped by family in the `Kind` registry: connection (ping, goodbye, cancel, capabilities), pairing and devices, catalog (projects and sessions), profiles, work and queue, approvals, subscriptions, pushes, live deltas and blobs. Workspace reads are reserved until their design gate opens.
+
+Requests are multiplexed by correlation id under an in-flight cap; `CancelRequest` is best effort. Mutations carry an idempotency key, and replaying a key returns the original answer. Failures are `Error` frames whose wire code comes from one function, `wire_error` in `tau-master-endpoint`; durable outcomes (a failed turn, a stopped item) are events, never RPC errors.
+
+Subscriptions (catalog, session events, queue, attention) replay from the client's own cursor, then go live. A lagging subscriber is reset rather than buffered without bound, and the client resubscribes from its cursor. Live deltas (block text, tool-argument text, process output, turn phase) are lossy and marked by gap frames; the committed events are authoritative. Blobs are read in chunks and uploaded through resumable staged uploads.
+
+## Clients
+
+- **`tau-client-state`** is sans-I/O: `ClientState::handle` takes the time and one `Input` and returns `Effect`s. It owns Hello/Welcome, correlation and request deadlines, heartbeat and reconnect backoff, the outbox, subscriptions and cursors, chain verification with `tau-event-log`, and the projections. The `view` module is the only part UIs build on and names no protocol DTO.
+- **`tau-client-runtime`** drives it: one state-owner task holds the `ClientState` and performs its effects, one connection task per live master runs the WebSocket and Noise channel with the pinned master key, and one store worker performs every `client.db` write in order on the blocking pool. UIs use a cloneable `ClientHandle`: intents in, bounded `RuntimeEvent`s out, and immutable `ClientSnapshot`s for reading.
+- **Outbox:** each mutation keeps one idempotency key across every send, so a change survives reconnects and restarts and is applied once. A change that carries a secret is never stored in it.
+- **Multi-master:** one runtime serves every registered master. An unreachable master's sessions are shown from the cache, marked offline.
+- **`tau`** (`tau-cli`): subcommands for scripting (`--json`, stable exit codes), and without a subcommand the inline TUI. `tau-tui-inline` is a hand-written renderer: finished history goes to the terminal's native scrollback and only a short live region is redrawn. When stdout is not a terminal the CLI uses a plain sink.
+- **`tau-gui`** (iced) renders the same view types: a session sidebar, a tiling dock of panes, a command palette and settings.
+
+## Security
+
+- **Identity.** The master's Noise static key lives in its key store. `MasterId` and `DeviceId` are domain-separated SHA-256 fingerprints of the static public keys (`id-base`). A client keeps one device key per master and pins the master's static key from the invite; the master authorizes a connection by its exact static key, which must belong to a recorded, unrevoked device.
+- **Invites.** An invite is created by a paired device (`CreateInvite`) or locally by `tau-master invite` (through `admin.sock`, or offline when no master is running). It is single use and short-lived, and carries the master key, invite id, code, endpoints and master id as a `tau://pair?…` link. The master stores only a salted hash of the code; the code is never logged or stored in plaintext, and the client never stores the link. Wrong codes burn a limited number of attempts on that invite.
+- **Pairing.** An unpaired connection is admitted under its own connection cap, deadline and token buckets per peer key and source address, and may only `Pair` (and ping). On success the device is recorded, the invite is marked used and the connection is upgraded in place.
+- **Devices.** Devices can be listed, renamed and revoked. Revoking closes every live connection of that device with `Goodbye{revoked}`, and its later `Hello` gets `Reject{unauthorized}`. The master refuses to revoke its last active device.
+- **Secrets.** Provider API keys travel only client to master inside the channel, are written to the master's key store before the profile metadata, are zeroized after use and never appear in events, logs, responses or subscriptions; profile reads show only whether a key is set. Debug output of invite links, codes and keys is redacted.
+- **Attribution.** Every change records its actor: the device from the connection, or the master itself for recovery and automatic work.
+
+There is no relay and no cross-master trust yet; each master is its own trust domain.

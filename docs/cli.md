@@ -9,16 +9,33 @@ The CLI and `tau-gui` share one config directory: `--config-dir` or `TAU_CONFIG_
 - `client.db`: the master registry, the durable outbox of unconfirmed changes, and the offline cache of session lists and transcripts. Both clients may have it open at once.
 - `keys/`: this device's key for each master. Keys never enter `client.db`.
 
+## Global options
+
+| option                     | variable         | meaning                                                      |
+| -------------------------- | ---------------- | ------------------------------------------------------------ |
+| `--master <master>`        | `TAU_MASTER`     | the master to use; needed when several are registered        |
+| `--json`                   |                  | machine-readable output (NDJSON for `follow`)                |
+| `--config-dir <dir>`       | `TAU_CONFIG_DIR` | the config directory                                         |
+| `--timeout <s>`            | `TAU_TIMEOUT`    | seconds to wait for the master and each request              |
+| `--idempotency-key <uuid>` |                  | see [Retrying a change safely](#retrying-a-change-safely)    |
+| `--rebase`                 |                  | re-issue a queue edit that lost a revision race              |
+| `-v`                       | `TAU_LOG`        | more log output on stderr; `TAU_LOG` takes a filter and wins |
+
+Commands that take `--session` also read `TAU_SESSION`.
+
 A failed local write (cache, outbox, registry) does not stop a command: it prints `tau: warning: …` on stderr, or a `{"warning": {"kind": "local_store", "operation": …}}` line with `--json`. The inline TUI shows it as a notice.
 
 ## Masters
 
 ```text
 tau masters add [--label <label>] [--device-name <name>]    # invite URI on stdin
+tau masters add --master-key <hex> --endpoint <url>... --invite-id <id>   # code on stdin
 tau masters ls
 tau masters set <master> --auto-connect on|off
 tau masters rm <master> [--revoke]
 ```
+
+`masters add` reads the `tau://pair?…` URI from stdin without echo, so the code never appears in the shell history. With `--master-key` it reads only the code and takes the master's key, endpoints and invite id from the flags. `--device-name` (or `TAU_DEVICE_NAME`) names this device on the master.
 
 `<master>` is a label or a prefix of the master's id; `--master` selects one the same way for every other command and is needed when several are registered.
 
@@ -37,7 +54,7 @@ tau invites ls
 tau invites revoke <invite>
 ```
 
-`<device>` is a device name or a prefix of its id. `devices ls` includes revoked devices and marks this one. The master refuses to revoke its last active device (exit 12, `last_device`); revoke that one on the master's machine.
+`<device>` is a device name or a prefix of its id. `devices ls` includes revoked devices and marks this one. The master refuses to revoke its last active device (exit 12, `last_device`).
 
 `invites create` prints the single-use `tau://pair?…` URI on stdout, which another device pipes into `tau masters add`. The URI holds the pairing code: it is printed once and never logged or stored. `invites ls` never shows codes. With `--idempotency-key`, a rerun prints the same invite while it is open; once it was used, expired or revoked the rerun exits 12 (`invite_consumed`).
 
@@ -51,6 +68,17 @@ tau projects archive <project>
 ```
 
 `<project>` is a project id. `rename` reads the project's revision and renames against it; an edit made meanwhile by another client exits 12. `archive` exits 12 (`active_sessions`) while any of the project's sessions is not archived. Archived projects are listed only with `--archived`; there is no unarchive.
+
+## Model profiles
+
+```text
+tau profiles add <name> --provider openai --model <model> [--base-url <url>]
+                 [--max-output-tokens <n>] [--temperature-milli <n>]
+                 [--reasoning low|medium|high] [--no-secret]
+tau profiles ls
+```
+
+`profiles add` reads the API key from stdin without echo; `--no-secret` stores none, for a provider that needs none. The key is stored in the master's key store and never shown again. `openai` covers any OpenAI-compatible chat-completions endpoint given by `--base-url`.
 
 ## Sessions
 
@@ -71,6 +99,17 @@ With several masters registered and no `--master`, `sessions ls` lists every mas
 When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master.
 
 `delete` removes the session with its worktree, branch and history and needs `--yes`. `title generate` queues an automatic title in the background lane.
+
+## Sending and stopping
+
+```text
+tau send --session <id> [--steer] [--profile <id>] [--mode <mode>] [--wait] [<text>|-]
+tau stop --session <id> [--all]
+```
+
+`send` queues a turn; the text comes from stdin when omitted or `-`. `--steer` delivers it into the running turn at its next tool round instead, or runs it as a normal turn if none is running. `--profile` and `--mode` apply to this turn only. `--wait` waits for the turn, prints it, and sets the exit code from its outcome.
+
+`stop` stops the running turn; queued items behind it still run. `--all` also cancels everything queued.
 
 ## Queue
 
@@ -205,7 +244,27 @@ With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on s
 
 ## Inline TUI
 
-`tau` with no command opens the inline TUI on the latest session (or `--session <id>`). While an approval waits, a prompt takes the composer's place:
+`tau` with no command opens the inline TUI on the latest session (or `--session <id>`). Finished history goes to the terminal's scrollback; only the live region at the bottom is redrawn. When stdout is not a terminal, or with `--plain`, it prints the transcript as plain text instead. `--reflow` (`TAU_REFLOW_ON_RESIZE`) reprints the transcript at the new width on resize.
+
+| keys                | action                                                                      |
+| ------------------- | --------------------------------------------------------------------------- |
+| Enter               | queue the input as the next turn                                            |
+| Alt-Enter           | steer the input into the running turn                                       |
+| Shift-Enter, Ctrl-J | new line                                                                    |
+| Esc                 | stop the running turn                                                       |
+| Ctrl-C              | clear the input, or quit when it is empty                                   |
+| Ctrl-D              | quit on empty input                                                         |
+| Ctrl-Z              | suspend                                                                     |
+| Ctrl-R              | regenerate the last turn                                                    |
+| Alt-E               | load the last turn's message; Enter resends it as a new branch              |
+| Alt-←, Alt-→        | switch the newest fork of the active branch to the previous or next sibling |
+| Ctrl-O              | move the keys to the queue panel and back                                   |
+
+In the queue panel, `↑`/`k` and `↓`/`j` select an item, `K`/`J` move it up or down, `s` toggles steer, `c` or Delete cancels it, and Esc leaves the panel. When a change loses a race against another client, `r` rebases it on the current item and `d` discards it.
+
+The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|default` and `/model <profile name or id>|default`; `/mode` and `/model` apply to the next turn only.
+
+While an approval waits, a prompt takes the composer's place:
 
 - `a` or `y`: approve.
 - `r`: approve and remember the suggested allow-rule shown in the hint (only when one is offered).
