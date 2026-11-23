@@ -65,17 +65,22 @@ impl App {
                 return self.shutdown().chain(window::close(id)).chain(iced::exit());
             }
             Message::Palette(m) => return self.palette_update(m),
+            Message::Catalog(m) => return self.catalog_update(m),
             Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::Connection(m) => return self.connection_update(m),
             Message::Client(ClientEvent::Notify(n)) => return self.notification(&n),
-            Message::Client(event) => match self.connection_event(event) {
-                Routed::Handled(task) => return task,
-                Routed::Pass(event) => self.live_update(Message::Client(*event)),
-            },
+            Message::Client(event) => {
+                self.catalog_event(&event);
+                match self.connection_event(event) {
+                    Routed::Handled(task) => return task,
+                    Routed::Pass(event) => self.live_update(Message::Client(*event)),
+                }
+            }
             Message::Snapshot(model) => {
                 self.live_update(Message::Snapshot(model));
                 self.refresh_masters();
+                self.catalog_snapshot();
             }
             Message::DismissNotice => self.notice = None,
             Message::Frame(now) => return self.frame(now),

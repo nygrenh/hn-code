@@ -201,6 +201,9 @@ impl App {
         if self.connection.open {
             layers.push(connection::view(self, l));
         }
+        if let Some(dialog) = crate::projects::dialog_view(self, l) {
+            layers.push(dialog);
+        }
         if let Some(modal) = &self.settings_ui {
             layers.push(settings::view(modal, self.settings, l));
         }

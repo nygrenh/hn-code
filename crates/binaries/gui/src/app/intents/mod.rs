@@ -7,7 +7,7 @@ use std::sync::Arc;
 use client_state::re_exports::{ApprovalId, SessionId};
 use client_state::view::{
     ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentFailure, IntentStatus,
-    Mutation, Q, StopRequest, TurnOverrides,
+    Mutation, Q, StopRequest,
 };
 use iced::Task;
 use iced::widget::text_editor;
@@ -198,7 +198,7 @@ impl App {
         let intent = Intent::Mutate(Mutation::SendTurn {
             session,
             markdown: markdown.clone(),
-            overrides: TurnOverrides::default(),
+            overrides: self.turn_overrides(session),
             delivery: Delivery::NextTurn,
         });
         if self.submit(intent, Pending::Send(session, markdown)) {

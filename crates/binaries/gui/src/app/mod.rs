@@ -23,6 +23,7 @@ use crate::model::Model;
 use crate::notify::{self, Notifier};
 use crate::palette::{Cmd, PaletteMsg, PaletteState};
 use crate::persist::{self, UiState};
+use crate::projects::Catalog;
 use crate::queue::QueueUi;
 use crate::session_ui::SessionUi;
 use crate::settings::{self, Modal, Settings, SettingsMsg};
@@ -102,6 +103,8 @@ pub(crate) struct App {
     pub(crate) notice: Option<String>,
     /// Queue pane state.
     pub(crate) queue: QueueUi,
+    /// Session management, search, offers and branch-action state.
+    pub(crate) catalog: Catalog,
 }
 
 impl std::fmt::Debug for App {
@@ -168,6 +171,7 @@ impl App {
             state_path,
             notice: None,
             queue: QueueUi::default(),
+            catalog: Catalog::default(),
         }
     }
 

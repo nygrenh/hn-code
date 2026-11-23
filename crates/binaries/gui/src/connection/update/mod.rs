@@ -118,7 +118,7 @@ impl App {
                 }
             }
             ConnMsg::RenameCancel => detail.rename = None,
-            ConnMsg::RenameSubmit => self.rename(master),
+            ConnMsg::RenameSubmit => self.rename_device(master),
             ConnMsg::RevokeAsk(device) => detail.confirm_revoke = Some(device),
             ConnMsg::RevokeCancel => detail.confirm_revoke = None,
             ConnMsg::RevokeConfirm => {
@@ -189,7 +189,7 @@ impl App {
         );
     }
 
-    fn rename(&mut self, master: MasterId) {
+    fn rename_device(&mut self, master: MasterId) {
         let Some(detail) = self.connection.detail_of(master) else {
             return;
         };
