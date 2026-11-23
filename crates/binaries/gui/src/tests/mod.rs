@@ -6,6 +6,7 @@
 )]
 use crate::prelude::*;
 
+mod catalog;
 mod dock;
 mod live;
 mod prefs;

@@ -1,0 +1,142 @@
+//! Mode and model pickers come from what the master reported, and picks go
+//! with every turn sent from the composer.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use std::sync::Arc;
+
+use client_state::re_exports::{MasterId, ProfileId};
+use client_state::view::{
+    Delivery, Intent, IntentId, IntentReply, MasterInfoView, MasterPhase, Mode, Mutation,
+    ProfileParams, ProfileView, Q, ReadRequest, TurnOverrides,
+};
+
+use crate::app::{App, Message};
+use crate::projects::{CatalogMsg, ModeChoice, ProfileChoice};
+
+use super::{cat, first_snapshot, reply, type_text};
+
+fn profile(master: MasterId, n: u8, name: &str) -> ProfileView {
+    ProfileView {
+        id: Q::new(master, ProfileId::from_bytes([n; 16])),
+        name: name.into(),
+        provider_kind: "openai".into(),
+        model: format!("{name}-model"),
+        base_url: None,
+        params: ProfileParams::default(),
+        has_secret: true,
+        revision: 1,
+    }
+}
+
+/// Answers the offer reads in `sent`.
+fn answer_offers(app: &mut App, sent: &[(IntentId, Intent)], modes: &[Mode]) {
+    let master = app.model.masters[0].id;
+    for (id, intent) in sent {
+        let answer = match intent {
+            Intent::Read(ReadRequest::ListProfiles(_)) => IntentReply::Profiles {
+                profiles: vec![profile(master, 1, "fast"), profile(master, 2, "deep")],
+                title_profile: None,
+            },
+            Intent::Read(ReadRequest::GetMasterInfo(_)) => {
+                IntentReply::MasterInfo(Box::new(MasterInfoView {
+                    id: master,
+                    name: "demo".into(),
+                    provider_kinds: vec![],
+                    modes: modes.to_vec(),
+                    tools: vec![],
+                }))
+            }
+            _ => continue,
+        };
+        reply(app, *id, answer);
+    }
+}
+
+#[test]
+fn a_ready_master_is_asked_for_profiles_and_modes_once_per_connection() {
+    let (mut app, recorder, sent) = first_snapshot(crate::demo::model().unwrap());
+    let master = app.model.masters[0].id;
+    let reads: Vec<_> = sent
+        .iter()
+        .map(|(_, i)| i)
+        .filter(|i| matches!(i, Intent::Read(_)))
+        .collect();
+    assert_eq!(
+        reads,
+        vec![
+            &Intent::Read(ReadRequest::ListProfiles(master)),
+            &Intent::Read(ReadRequest::GetMasterInfo(master)),
+        ]
+    );
+    let model = Arc::clone(&app.model);
+    drop(app.update(Message::Snapshot(Arc::clone(&model))));
+    assert!(recorder.take().is_empty(), "asked once while connected");
+    let mut offline = (*model).clone();
+    offline.masters[0].phase = MasterPhase::Disconnected;
+    drop(app.update(Message::Snapshot(Arc::new(offline))));
+    drop(app.update(Message::Snapshot(model)));
+    assert_eq!(recorder.take().len(), 2, "asked again after a reconnect");
+}
+
+#[test]
+fn pickers_are_empty_until_the_master_answers_then_list_only_its_entries() {
+    let (mut app, _recorder, sent) = first_snapshot(crate::demo::model().unwrap());
+    assert!(app.mode_picker().0.is_empty(), "no hardcoded modes");
+    assert!(app.profile_picker().0.is_empty(), "no hardcoded models");
+    answer_offers(&mut app, &sent, &[Mode::Ask, Mode::Agent]);
+    let (modes, selected) = app.mode_picker();
+    assert_eq!(
+        modes,
+        vec![
+            ModeChoice::Default(Some(Mode::Agent)),
+            ModeChoice::Mode(Mode::Ask),
+            ModeChoice::Mode(Mode::Agent),
+        ]
+    );
+    assert_eq!(selected, ModeChoice::Default(Some(Mode::Agent)));
+    let (profiles, selected) = app.profile_picker();
+    let labels: Vec<_> = profiles.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        labels,
+        vec!["session model", "fast · fast-model", "deep · deep-model"]
+    );
+    assert_eq!(selected, ProfileChoice::Default);
+    drop(app.view());
+}
+
+#[test]
+fn picked_mode_and_model_go_with_sent_turns_until_reset() {
+    let (mut app, recorder, sent) = first_snapshot(crate::demo::model().unwrap());
+    answer_offers(&mut app, &sent, &[Mode::Plan, Mode::Agent]);
+    let session = app.active.unwrap();
+    let (modes, _) = app.mode_picker();
+    let (profiles, _) = app.profile_picker();
+    cat(&mut app, CatalogMsg::PickMode(session, modes[1]));
+    cat(
+        &mut app,
+        CatalogMsg::PickProfile(session, profiles[2].clone()),
+    );
+    assert_eq!(app.profile_picker().1, profiles[2]);
+    type_text(&mut app, "go");
+    drop(app.update(Message::Send));
+    let want = TurnOverrides {
+        profile: Some(ProfileId::from_bytes([2; 16])),
+        mode: Some(Mode::Plan),
+    };
+    assert_eq!(
+        recorder.intents(),
+        vec![Intent::Mutate(Mutation::SendTurn {
+            session,
+            markdown: "go".into(),
+            overrides: want,
+            delivery: Delivery::NextTurn,
+        })]
+    );
+    cat(&mut app, CatalogMsg::PickMode(session, modes[0]));
+    cat(
+        &mut app,
+        CatalogMsg::PickProfile(session, profiles[0].clone()),
+    );
+    assert_eq!(app.catalog.overrides(session), TurnOverrides::default());
+}

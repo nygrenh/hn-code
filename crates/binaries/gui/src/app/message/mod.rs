@@ -18,6 +18,7 @@ use crate::live::Live;
 use crate::model::Model;
 use crate::notify::NotifyMsg;
 use crate::palette::PaletteMsg;
+use crate::projects::CatalogMsg;
 use crate::queue::QueueMsg;
 use crate::settings::SettingsMsg;
 
@@ -71,4 +72,6 @@ pub(crate) enum Message {
     Notify(NotifyMsg),
     /// A queue pane action.
     Queue(QueueMsg),
+    /// Projects, session management, search, pickers and branch actions.
+    Catalog(CatalogMsg),
 }

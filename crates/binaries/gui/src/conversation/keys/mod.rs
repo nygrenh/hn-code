@@ -19,6 +19,8 @@ pub(crate) enum RowId {
     Ending(TurnId),
     /// The note on a turn's rows this build cannot show.
     Unsupported(TurnId),
+    /// A turn's branch navigation and Regenerate.
+    Branch(TurnId),
 }
 
 /// A transcript row key, unique across masters.

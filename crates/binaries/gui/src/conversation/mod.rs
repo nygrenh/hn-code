@@ -16,15 +16,19 @@ use crate::icons::{Icon, icon};
 use crate::theme::{self, alpha};
 use crate::ui::{Look, SEMIBOLD, pad};
 
+pub(crate) mod branch;
 mod entries;
 pub(crate) mod inline;
 pub(crate) mod keys;
+mod pickers;
 pub(crate) mod tool;
 
 /// Transcript scrollable id.
 pub(crate) const LIST_ID: &str = "transcript";
 /// Composer id.
 pub(crate) const INPUT_ID: &str = "composer";
+/// Edit-and-resend editor id.
+pub(crate) const EDIT_ID: &str = "edit-resend";
 const COLUMN_W: f32 = 760.0;
 
 fn empty<'a>(l: Look, title: &'a str, hint: &'a str) -> Element<'a, Message> {
@@ -52,6 +56,9 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
         toggled: &app.toggled,
         approvals: &app.approvals,
         connected: app.sink.is_some(),
+        view,
+        regenerate: branch::regenerate_target(view),
+        edit: app.catalog.edit.as_ref(),
     };
     let turns = keyed_column(view.active_turns().map(|t| {
         let key = keys::TurnKey {
@@ -160,10 +167,6 @@ fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         .min_height(48)
         .max_height(220)
         .style(theme::editor(p));
-    let mode = app
-        .active
-        .and_then(|id| app.model.transcript(id))
-        .map_or_else(String::new, |v| v.mode.to_string());
     let send = round_btn(
         l,
         Icon::ArrowUp,
@@ -171,7 +174,7 @@ fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         app.can_send().then_some(Message::Send),
     );
     let mut toolbar = row![
-        l.mono(mode, 11.5, p.muted),
+        pickers::view(app, l),
         Space::new().width(Fill),
         l.label(app.composer_status(), 11.5, p.faint),
         Space::new().width(4),

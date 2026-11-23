@@ -4,21 +4,25 @@ use crate::prelude::*;
 
 use std::collections::HashSet;
 
-use client_state::re_exports::SessionId;
+use client_state::re_exports::{SessionId, TurnId};
 use client_state::view::{
-    BlockKind, BlockState, BlockView, ContentView, Q, TranscriptEntry, TurnOutcome, TurnState,
-    TurnView, UserMessageView,
+    BlockKind, BlockState, BlockView, ContentView, MessageOrigin, Q, SessionView, TranscriptEntry,
+    TurnOutcome, TurnState, TurnView, UserMessageView,
 };
 use iced::widget::text::{LineHeight, Span};
-use iced::widget::{Space, button, column, container, keyed_column, rich_text, row, span};
+use iced::widget::{
+    Space, button, column, container, keyed_column, rich_text, row, span, text_editor,
+};
 use iced::{Center, Color, Element, Fill, Font, border};
 
 use crate::anim::{chevron, reveal};
 use crate::app::Message;
 use crate::icons::{Icon, icon};
+use crate::projects::{CatalogMsg, EditDraft};
 use crate::theme;
 use crate::ui::{Look, MEDIUM, MONO, SEMIBOLD};
 
+use super::branch;
 use super::inline::{Mark, runs};
 use super::keys::{RowId, RowKey, row_id};
 use super::tool;
@@ -34,6 +38,12 @@ pub(super) struct Ctx<'a> {
     pub(super) approvals: &'a crate::approvals::Approvals,
     /// Whether intents reach a runtime.
     pub(super) connected: bool,
+    /// The session's transcript, for branch positions.
+    pub(super) view: &'a SessionView,
+    /// The turn Regenerate acts on.
+    pub(super) regenerate: Option<TurnId>,
+    /// A message being edited for resend.
+    pub(super) edit: Option<&'a EditDraft>,
 }
 
 fn rich<'a>(l: Look, s: &'a str, size: f32, color: Color) -> Element<'a, Message> {
@@ -66,8 +76,49 @@ fn content_text(c: &ContentView) -> (&str, bool) {
     }
 }
 
-fn user<'a>(l: Look, m: &'a UserMessageView) -> Element<'a, Message> {
+fn editor<'a>(l: Look, edit: &'a EditDraft) -> Element<'a, Message> {
     let p = l.pal;
+    let input = text_editor(&edit.content)
+        .id(super::EDIT_ID)
+        .on_action(|a| Message::Catalog(CatalogMsg::EditAction(a)))
+        .size(l.ui(14.0))
+        .line_height(1.5)
+        .padding([6, 4])
+        .min_height(48)
+        .max_height(220)
+        .style(theme::editor(p));
+    let action = |label: &'a str, m: CatalogMsg| {
+        button(l.label(label, 12.5, p.text))
+            .padding([4, 10])
+            .style(theme::outline(p))
+            .on_press(Message::Catalog(m))
+    };
+    let buttons = row![
+        l.label("Sends as a new branch", 11.5, p.faint),
+        Space::new().width(Fill),
+        action("Cancel", CatalogMsg::EditCancel),
+        action("Save & resend", CatalogMsg::EditSubmit),
+    ]
+    .spacing(8)
+    .align_y(Center);
+    container(column![input, buttons].spacing(8))
+        .padding([12, 16])
+        .width(Fill)
+        .style(theme::card(p, 12.0))
+        .into()
+}
+
+fn user<'a>(cx: Ctx<'a>, turn: TurnId, m: &'a UserMessageView) -> Element<'a, Message> {
+    let l = cx.look;
+    let p = l.pal;
+    let opening = m.origin == MessageOrigin::TurnStart;
+    if opening
+        && let Some(edit) = cx
+            .edit
+            .filter(|e| e.session == cx.session && e.turn == turn)
+    {
+        return editor(l, edit);
+    }
     let (body, cut) = content_text(&m.content);
     let mut col = column![rich(l, body, 14.0, p.text)].spacing(6);
     if cut {
@@ -81,6 +132,12 @@ fn user<'a>(l: Look, m: &'a UserMessageView) -> Element<'a, Message> {
             ]
             .spacing(6),
         );
+    }
+    if opening {
+        col = col.push(row![
+            Space::new().width(Fill),
+            branch::edit_button(cx, turn)
+        ]);
     }
     container(col)
         .padding([12, 16])
@@ -214,7 +271,7 @@ pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> 
     let mut unsupported = 0_usize;
     for entry in &turn.entries {
         let element = match entry {
-            TranscriptEntry::User(m) => user(l, m),
+            TranscriptEntry::User(m) => user(cx, turn.id, m),
             TranscriptEntry::Block(b) => block(cx, b),
             TranscriptEntry::Tool(t) => tool::view(cx, t),
             _ => {
@@ -236,6 +293,9 @@ pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> 
     }
     if let Some(end) = ending(l, turn) {
         rows.push((key(RowId::Ending(turn.id)), end));
+    }
+    if let Some(footer) = branch::footer(cx, turn) {
+        rows.push((key(RowId::Branch(turn.id)), footer));
     }
     keyed_column(rows).spacing(12).width(Fill).into()
 }

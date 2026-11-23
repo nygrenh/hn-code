@@ -197,6 +197,9 @@ impl App {
         let content: Element<'_, Message> =
             row![reveal(side, self.sidebar, l.reduce).horizontal(), main].into();
         let mut layers = vec![content];
+        if let Some(dialog) = crate::projects::dialog_view(self, l) {
+            layers.push(dialog);
+        }
         if let Some(modal) = &self.settings_ui {
             layers.push(settings::view(modal, self.settings, l));
         }

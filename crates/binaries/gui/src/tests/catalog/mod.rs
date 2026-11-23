@@ -1,0 +1,120 @@
+//! Catalog actions without a display: grouping, session management, search,
+//! runtime-provided pickers and branch actions, against a recording sink.
+use crate::prelude::*;
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use client_state::re_exports::{MasterId, ProjectId, SessionId};
+use client_state::view::{
+    ClientEvent, Intent, IntentId, IntentReply, IntentStatus, MasterPhase, Q, SessionRow,
+};
+
+use iced::widget::text_editor;
+
+use crate::app::{App, Message};
+use crate::live::IntentSink;
+use crate::model::{MasterRow, Model};
+use crate::persist::UiState;
+use crate::projects::CatalogMsg;
+
+mod actions;
+mod branch;
+mod grouping;
+mod offers;
+
+/// Records intents with ids that never repeat.
+#[derive(Debug, Default)]
+struct Recorder {
+    sent: Mutex<Vec<(IntentId, Intent)>>,
+    next: Mutex<u64>,
+}
+
+impl IntentSink for Recorder {
+    fn submit(&self, intent: Intent) -> Result<IntentId, Error> {
+        let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+        *next = next.saturating_add(1);
+        let id = IntentId::new(*next);
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((id, intent));
+        Ok(id)
+    }
+}
+
+impl Recorder {
+    fn take(&self) -> Vec<(IntentId, Intent)> {
+        std::mem::take(&mut *self.sent.lock().unwrap())
+    }
+
+    fn intents(&self) -> Vec<Intent> {
+        self.take().into_iter().map(|(_, intent)| intent).collect()
+    }
+}
+
+/// A live shell over `model` after its first snapshot, and what that sent.
+fn first_snapshot(model: Model) -> (App, Arc<Recorder>, Vec<(IntentId, Intent)>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut app = App::new(Model::default(), UiState::default(), true, None);
+    app.sink = Some(Arc::clone(&recorder) as Arc<dyn IntentSink>);
+    drop(app.update(Message::Snapshot(Arc::new(model))));
+    let sent = recorder.take();
+    (app, recorder, sent)
+}
+
+/// A live shell over `model` after its first snapshot, intents cleared.
+fn app_with(model: Model) -> (App, Arc<Recorder>) {
+    let (app, recorder, _) = first_snapshot(model);
+    (app, recorder)
+}
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        let insert = text_editor::Action::Edit(text_editor::Edit::Insert(c));
+        drop(app.update(Message::Edit(insert)));
+    }
+}
+
+/// The demo content, live.
+fn demo() -> (App, Arc<Recorder>) {
+    app_with(crate::demo::model().unwrap())
+}
+
+fn cat(app: &mut App, m: CatalogMsg) {
+    drop(app.update(Message::Catalog(m)));
+}
+
+fn reply(app: &mut App, id: IntentId, reply: IntentReply) {
+    let status = IntentStatus::Completed(reply);
+    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+}
+
+/// The demo plus a second master `other` with one project and one session.
+fn two_masters() -> (Model, MasterId) {
+    let mut model = crate::demo::model().unwrap();
+    let other = MasterId::from_bytes([9; 32]);
+    let mut project = model.list.projects[0].clone();
+    project.id = Q::new(other, ProjectId::from_bytes([0x51; 16]));
+    project.name = "server".into();
+    let mut session = model.list.sessions[0].clone();
+    session.id = Q::new(other, SessionId::from_bytes([0x52; 16]));
+    session.project = *project.id.id();
+    session.title = "Deploy the master".into();
+    model.list.projects.push(project);
+    model.list.sessions.push(session);
+    model.masters.push(MasterRow {
+        id: other,
+        label: "server".into(),
+        phase: MasterPhase::Ready,
+        cached: false,
+    });
+    (model, other)
+}
+
+/// A copy of `row` under another id and title.
+fn renamed(row: &SessionRow, tag: u8, title: &str) -> SessionRow {
+    let mut copy = row.clone();
+    copy.id = Q::new(row.id.master(), SessionId::from_bytes([tag; 16]));
+    copy.title = title.into();
+    copy
+}

@@ -64,6 +64,7 @@ impl App {
                 return self.shutdown().chain(window::close(id)).chain(iced::exit());
             }
             Message::Palette(m) => return self.palette_update(m),
+            Message::Catalog(m) => return self.catalog_update(m),
             Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::DismissNotice => self.notice = None,
@@ -99,9 +100,15 @@ impl App {
             Message::Approval(m) => self.approval_update(m),
             Message::Notify(m) => self.notify_update(m),
             Message::Client(ClientEvent::Notify(n)) => return self.notification(&n),
+            Message::Snapshot(_) => {
+                self.live_update(message);
+                self.catalog_snapshot();
+            }
+            Message::Client(ref event) => {
+                self.catalog_event(event);
+                self.live_update(message);
+            }
             Message::Started(..)
-            | Message::Snapshot(_)
-            | Message::Client(_)
             | Message::RuntimeNotice(_)
             | Message::RuntimeStopped
             | Message::Send

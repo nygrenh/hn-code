@@ -2,9 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{SessionStatus, TurnState};
+use client_state::view::{Mode, SessionStatus, TurnState};
 
 use crate::model::phase_text;
+use crate::projects::{ModeChoice, Offers, ProfileChoice};
 
 use super::{App, Link};
 
@@ -52,5 +53,45 @@ impl App {
     pub(crate) fn no_master(&self) -> bool {
         matches!(&self.link, Link::Live(live) if live.registered() == 0)
             && self.model.masters.is_empty()
+    }
+
+    /// The active session's own mode, once its transcript is open.
+    fn session_mode(&self) -> Option<Mode> {
+        self.active
+            .and_then(|id| self.model.transcript(id))
+            .map(|view| view.mode)
+    }
+
+    fn active_offers(&self) -> Option<&Offers> {
+        self.active
+            .and_then(|id| self.catalog.offers.get(&id.master()))
+    }
+
+    /// Mode picker entries and the selected one; no entries until the
+    /// session's master reported its modes.
+    pub(crate) fn mode_picker(&self) -> (Vec<ModeChoice>, ModeChoice) {
+        let session = self.session_mode();
+        let overrides = self
+            .active
+            .map(|id| self.catalog.overrides(id))
+            .unwrap_or_default();
+        let choices = self
+            .active_offers()
+            .map(|offers| offers.mode_choices(session))
+            .unwrap_or_default();
+        (choices, Offers::mode_selected(overrides, session))
+    }
+
+    /// Model picker entries and the selected one; no entries until the
+    /// session's master listed its profiles.
+    pub(crate) fn profile_picker(&self) -> (Vec<ProfileChoice>, ProfileChoice) {
+        let overrides = self
+            .active
+            .map(|id| self.catalog.overrides(id))
+            .unwrap_or_default();
+        self.active_offers().map_or_else(
+            || (Vec::new(), ProfileChoice::Default),
+            |offers| (offers.profile_choices(), offers.profile_selected(overrides)),
+        )
     }
 }

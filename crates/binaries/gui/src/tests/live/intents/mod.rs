@@ -22,8 +22,14 @@ fn first_snapshot_selects_the_newest_session_and_opens_it_with_deltas() {
     drop(app.update(Message::Snapshot(snapshot())));
     let newest = app.model.newest().unwrap();
     assert_eq!(app.active, Some(newest));
+    // Offer reads (profiles, modes) go out too; tests::catalog covers them.
+    let opened: Vec<_> = recorder
+        .take()
+        .into_iter()
+        .filter(|i| !matches!(i, Intent::Read(_)))
+        .collect();
     assert_eq!(
-        recorder.take(),
+        opened,
         vec![
             Intent::OpenSession {
                 session: newest,
