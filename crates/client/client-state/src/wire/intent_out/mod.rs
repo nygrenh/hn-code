@@ -7,12 +7,12 @@ use crate::prelude::*;
 
 use id_base::IdempotencyKey;
 use protocol::{
-    AddProfile, AllowRuleSpecW, ArchiveSession, Archived, BlobRefW, ClientBody, CreateInvite,
-    CreateSession, Decision, DeleteSession, GetMasterInfo, GetSession, ListApprovals, ListDevices,
-    ListInvites, ListProfiles, ListProjects, ListQueue, ListSessions, MAX_INLINE_TEXT, MAX_PREVIEW,
-    MAX_UPLOAD, MessageContent, PageToken, ProfileParamsW, ReadBlob, ReasoningLevel,
+    AddProfile, AllowRuleSpecW, ArchiveProject, ArchiveSession, Archived, BlobRefW, ClientBody,
+    CreateInvite, CreateSession, Decision, DeleteSession, GetMasterInfo, GetSession, ListApprovals,
+    ListDevices, ListInvites, ListProfiles, ListProjects, ListQueue, ListSessions, MAX_INLINE_TEXT,
+    MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken, ProfileParamsW, ReadBlob, ReasoningLevel,
     RegisterProject, RenameDevice, RenameSession, RespondApproval, RevokeDevice, RevokeInvite,
-    SearchSessions, SessionPolicySpec, UnarchiveSession, WireBytes, WireDigest,
+    SearchSessions, SessionPolicySpec, UnarchiveSession, UpdateProject, WireBytes, WireDigest,
 };
 
 use crate::outbox::MESSAGE_MEDIA_TYPE;
@@ -137,6 +137,22 @@ pub(crate) fn mutation_body(
             name: name.clone(),
             repo_path: repo_path.clone(),
             default_branch: default_branch.clone(),
+            idempotency_key: key,
+        }),
+        Mutation::UpdateProject {
+            project,
+            expected_revision,
+            name,
+            default_branch,
+        } => ClientBody::UpdateProject(UpdateProject {
+            project_id: *project.id(),
+            expected_revision: *expected_revision,
+            name: name.clone(),
+            default_branch: default_branch.clone(),
+            idempotency_key: key,
+        }),
+        Mutation::ArchiveProject { project } => ClientBody::ArchiveProject(ArchiveProject {
+            project_id: *project.id(),
             idempotency_key: key,
         }),
         Mutation::CreateSession {

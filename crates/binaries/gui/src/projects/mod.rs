@@ -16,6 +16,7 @@ pub(crate) use state::{Catalog, CatalogMsg, EditDraft};
 mod actions;
 mod dialog;
 mod group;
+mod manage;
 mod offers;
 mod replies;
 mod state;

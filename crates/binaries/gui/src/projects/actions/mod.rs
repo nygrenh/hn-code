@@ -110,7 +110,7 @@ impl App {
             CatalogMsg::CancelDelete => self.catalog.confirm_delete = None,
             CatalogMsg::ShowArchived(on) => self.catalog.show_archived = on,
             CatalogMsg::SearchSubmit => self.search_masters(),
-            CatalogMsg::Dialog(m) => self.dialog_update(m),
+            CatalogMsg::Dialog(m) => return self.dialog_update(m),
             CatalogMsg::PickMode(session, choice) => {
                 self.catalog.overrides.entry(session).or_default().mode = choice.mode();
             }
@@ -201,13 +201,13 @@ impl App {
         }
     }
 
-    fn dialog_update(&mut self, message: DialogMsg) {
+    fn dialog_update(&mut self, message: DialogMsg) -> Task<Message> {
         if matches!(message, DialogMsg::Open) {
             self.catalog.dialog.get_or_insert_with(Dialog::default);
-            return;
+            return Task::none();
         }
         let Some(dialog) = &mut self.catalog.dialog else {
-            return;
+            return Task::none();
         };
         match message {
             DialogMsg::Open => {}
@@ -216,10 +216,19 @@ impl App {
             DialogMsg::Name(name) => dialog.name = name,
             DialogMsg::Path(path) => dialog.path = path,
             DialogMsg::Branch(branch) => dialog.branch = branch,
+            DialogMsg::RenameStart(project) => return self.project_rename_start(project),
+            DialogMsg::RenameInput(text) => {
+                if let Some((_, name)) = &mut dialog.rename {
+                    *name = text;
+                }
+            }
+            DialogMsg::RenameSubmit => self.project_rename_submit(),
+            DialogMsg::RenameCancel => dialog.rename = None,
+            DialogMsg::Archive(project) => self.project_archive(project),
             DialogMsg::Register => {
                 let Some(mutation) = dialog.mutation(&self.model) else {
                     dialog.note = Some("Name, path and master are required".into());
-                    return;
+                    return Task::none();
                 };
                 let master = mutation.master();
                 if self.mutate(mutation, Tracked::Register(master))
@@ -229,6 +238,7 @@ impl App {
                 }
             }
         }
+        Task::none()
     }
 
     fn edit_start(&mut self, session: Q<SessionId>, turn: TurnId) -> Task<Message> {

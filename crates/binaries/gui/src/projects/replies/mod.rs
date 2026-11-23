@@ -26,6 +26,8 @@ fn failed_text(tracked: &Tracked) -> &'static str {
         Tracked::Unarchive(_) => "Session not unarchived",
         Tracked::Delete(_) => "Session not deleted",
         Tracked::Register(_) => "Project not registered",
+        Tracked::RenameProject(_) => "Project not renamed",
+        Tracked::ArchiveProject(_) => "Project not archived",
         Tracked::Branch(_) => "Branch not switched",
         Tracked::Regenerate(_) => "Turn not regenerated",
         Tracked::Edit(..) => "Edited message not sent",
