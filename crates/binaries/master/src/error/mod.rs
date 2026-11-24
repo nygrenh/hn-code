@@ -16,6 +16,7 @@ pub(crate) const fn kind_name(kind: &ErrorKind) -> &'static str {
         ErrorKind::Runtime => "runtime",
         ErrorKind::Endpoint => "endpoint",
         ErrorKind::Invite => "invite",
+        ErrorKind::UnknownDevice => "unknown_device",
         ErrorKind::Timeout => "timeout",
     }
 }
@@ -26,7 +27,11 @@ pub(crate) const fn exit_code(kind: &ErrorKind) -> u8 {
         ErrorKind::Usage | ErrorKind::Config => 2,
         ErrorKind::DataDirLocked => 3,
         ErrorKind::DataDir | ErrorKind::Store => 4,
-        ErrorKind::Runtime | ErrorKind::Endpoint | ErrorKind::Invite | ErrorKind::Timeout => 1,
+        ErrorKind::Runtime
+        | ErrorKind::Endpoint
+        | ErrorKind::Invite
+        | ErrorKind::UnknownDevice
+        | ErrorKind::Timeout => 1,
     }
 }
 

@@ -34,6 +34,8 @@ The data directory is created private to your user and locked, so only one maste
 | `--endpoint` | `TAU_ENDPOINTS`   | `endpoints`   | `ws://` or `wss://` URLs put into invites; by default the listen address |
 | `--name`     | `TAU_MASTER_NAME` | `name`        | display name, written at first start                                     |
 
+`master.toml` may also tune bounds and deadlines in optional `[runtime]` and `[endpoint]` tables; unset keys keep the compiled defaults, and a zero, out-of-range, inconsistent or unknown key stops startup with an error naming it. [docs/architecture.md](docs/architecture.md#master-configuration) lists the keys.
+
 To reach a master from another machine, bind a reachable address and advertise it, for example `--listen 0.0.0.0:<port> --endpoint ws://<host>:<port>`. Every connection is authenticated and encrypted with Noise whatever the transport.
 
 Logs go to stderr; `-v` raises verbosity, `TAU_LOG` takes a `tracing` filter (for example `debug` or `tau_master=debug`), and `TAU_LOG_FILE` also appends them to a file.
@@ -48,7 +50,7 @@ tau-master invite | tau masters add
 
 The CLI and the GUI share one config directory (`TAU_CONFIG_DIR`, default `~/.config/tau` on Linux): `client.db` holds the registered masters, the outbox of unconfirmed changes and the offline cache, and `keys/` holds this device's key for each master. A master paired from the CLI shows up in the GUI as well.
 
-To pair another device, create an invite from an already paired one with `tau invites create` and redeem it there with `tau masters add` (or **Add master…** in the GUI). `tau devices ls` and `tau devices revoke` manage paired devices.
+To pair another device, create an invite from an already paired one with `tau invites create` and redeem it there with `tau masters add` (or **Add master…** in the GUI). `tau devices ls` and `tau devices revoke` manage paired devices. A paired client cannot revoke the master's last device; to recover from a lost one, stop the master and run `tau-master devices list` and `tau-master devices revoke <id>` locally.
 
 ## First session
 

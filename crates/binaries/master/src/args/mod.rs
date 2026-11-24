@@ -47,6 +47,20 @@ pub(crate) enum Command {
     Serve,
     /// Print a single-use pairing link for `tau masters add`.
     Invite(InviteArgs),
+    /// List or revoke paired devices.
+    #[command(subcommand)]
+    Devices(DevicesCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum DevicesCommand {
+    /// Print `id state kind name` per paired device.
+    List,
+    /// Revoke a device, the last one included; the master must not be running.
+    Revoke {
+        /// The device id, as `devices list` prints it.
+        device: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -131,6 +145,29 @@ pub(crate) async fn run(command: Option<Command>, settings: Settings) -> Result<
             let link = crate::invite::invite(&settings, &args.label, args.ttl).await?;
             write_invite(&link)
         }
+        Some(Command::Devices(DevicesCommand::List)) => {
+            let listed = crate::devices::list(&settings).await?;
+            write_output(&listed)
+        }
+        Some(Command::Devices(DevicesCommand::Revoke { device })) => {
+            let line = match crate::devices::revoke(&settings, &device).await? {
+                crate::devices::Revoked::Now => format!("revoked {device}\n"),
+                crate::devices::Revoked::Already => format!("already revoked {device}\n"),
+            };
+            write_output(&line)
+        }
+    }
+}
+
+fn write_output(text: &str) -> Result<(), Error> {
+    let mut output = io::stdout().lock();
+    match output
+        .write_all(text.as_bytes())
+        .and_then(|()| output.flush())
+    {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(master_err!(Runtime, "output cannot be written", error)),
     }
 }
 

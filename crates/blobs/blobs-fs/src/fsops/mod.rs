@@ -50,11 +50,17 @@ pub(crate) fn ensure_private_dir(path: &Path) -> Result<(), Error> {
     }
 }
 
+#[cfg(unix)]
 fn private_dir_builder() -> fs::DirBuilder {
     let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder
+}
+
+/// Off unix the directory inherits the parent's ACL.
+#[cfg(not(unix))]
+fn private_dir_builder() -> fs::DirBuilder {
+    fs::DirBuilder::new()
 }
 
 #[cfg(unix)]

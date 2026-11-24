@@ -1,4 +1,5 @@
-//! Ownership and mode checks for the file backend (Unix only; no-ops elsewhere).
+//! Ownership and mode checks for the file backend. Unix only: off unix std exposes no
+//! owner or mode, so the checks pass and files inherit the parent's ACL.
 use crate::prelude::*;
 
 use std::{
@@ -12,6 +13,7 @@ use super::{io_error, sync_directory};
 /// The effective uid that must own the store, learned from a probe file.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Owner {
+    #[cfg_attr(not(unix), expect(dead_code, reason = "std has no owner off unix"))]
     uid: Option<u32>,
 }
 

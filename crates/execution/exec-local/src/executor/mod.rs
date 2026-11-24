@@ -16,6 +16,7 @@ use exec::{CommandExecutor, CommandRequest, CommandResult, ExecutionIo};
 pub struct LocalExecutor {
     config: LocalExecutorConfig,
     slots: ProcessSlots,
+    #[cfg_attr(not(unix), expect(dead_code, reason = "commands run on unix only"))]
     parent: ParentEnvironment,
 }
 
@@ -63,6 +64,7 @@ impl LocalExecutor {
         self
     }
 
+    #[cfg_attr(not(unix), expect(dead_code, reason = "commands run on unix only"))]
     pub(crate) fn parent_variable(&self, key: &OsStr) -> Option<OsString> {
         match &self.parent {
             ParentEnvironment::Process => std::env::var_os(key),

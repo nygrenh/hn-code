@@ -2,9 +2,11 @@
 //!
 //! `tau-master` (or `tau-master serve`) opens the data directory, starts the master
 //! runtime, the protocol endpoint and the local admin socket, and drains them on SIGINT
-//! or SIGTERM. `tau-master invite` prints one `tau://pair?…` link on stdout, asking a
-//! running master over `admin.sock` or creating it offline. Configuration comes from
-//! flags, then `TAU_*` variables, then `master.toml` in the data directory.
+//! or SIGTERM (Ctrl-C, console close or shutdown on Windows). `tau-master invite` prints one `tau://pair?…` link on stdout, asking a
+//! running master over `admin.sock` or creating it offline. `tau-master devices list`
+//! prints the paired devices; `tau-master devices revoke <id>` revokes one, the last
+//! included, while no master runs. Configuration comes from flags, then `TAU_*`
+//! variables, then `master.toml` in the data directory.
 //!
 //! Exit codes: 0 success, 1 internal failure, 2 usage or configuration error, 3 data
 //! directory locked by another master, 4 data directory or store failure.
@@ -24,6 +26,7 @@ error_base::define_error!(
         Runtime,
         Endpoint,
         Invite,
+        UnknownDevice,
         Timeout,
     }
 );
@@ -31,6 +34,7 @@ error_base::define_error!(
 mod args;
 mod compose;
 mod config;
+mod devices;
 mod error;
 mod invite;
 mod prelude;

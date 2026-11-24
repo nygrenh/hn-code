@@ -9,8 +9,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use catalog::MasterDisplayName;
+use catalog::{KeyStoreBackend, MasterDisplayName};
+use master_endpoint::{EndpointConfig, EndpointConfigParts};
+use master_runtime::{RuntimeConfig, RuntimeConfigParts};
 use serde::Deserialize;
+
+pub(crate) use tuning::{EndpointSection, RuntimeSection};
+
+mod endpoint_url;
+mod tuning;
 
 /// The optional config file inside the data directory.
 pub(crate) const CONFIG_FILE: &str = "master.toml";
@@ -20,10 +27,6 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:4321";
 pub(crate) const DEFAULT_NAME: &str = "tau master";
 /// Largest config file read.
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
-/// Most advertised endpoints, as the invite format allows.
-const MAX_ENDPOINTS: usize = 8;
-/// Longest advertised endpoint.
-const MAX_ENDPOINT_BYTES: usize = 256;
 
 /// Values given as flags or environment variables.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -41,6 +44,12 @@ pub(crate) struct FileConfig {
     pub(crate) listen: Option<String>,
     pub(crate) endpoints: Option<Vec<String>>,
     pub(crate) name: Option<String>,
+    /// Runtime bounds and deadlines over the compiled defaults.
+    #[serde(default)]
+    pub(crate) runtime: RuntimeSection,
+    /// Endpoint bounds and deadlines over the compiled defaults.
+    #[serde(default)]
+    pub(crate) endpoint: EndpointSection,
 }
 
 impl FileConfig {
@@ -48,10 +57,12 @@ impl FileConfig {
     ///
     /// # Errors
     ///
-    /// `Config` for invalid TOML, a wrong type or an unknown key.
+    /// `Config` for invalid TOML, a wrong type or an unknown key, naming it.
     pub(crate) fn parse(text: &str) -> Result<Self, Error> {
-        toml::from_str(text)
-            .map_err(|error| master_err!(Config, format!("{CONFIG_FILE} is invalid"), error))
+        toml::from_str(text).map_err(|error| {
+            let reason = error.message().trim().to_owned();
+            master_err!(Config, format!("{CONFIG_FILE} is invalid: {reason}"), error)
+        })
     }
 }
 
@@ -62,6 +73,9 @@ pub(crate) struct Settings {
     listen: SocketAddr,
     endpoints: Vec<String>,
     name: MasterDisplayName,
+    runtime: RuntimeConfig,
+    /// Validated with no endpoints; the served ones are set after the bind.
+    endpoint: EndpointConfigParts,
 }
 
 impl Settings {
@@ -88,11 +102,12 @@ impl Settings {
         Self::resolve(data_dir, overrides, file.unwrap_or_default())
     }
 
-    /// Merges flags over the file over the defaults and validates the result.
+    /// Merges flags over the file over the defaults and validates the result, including
+    /// the `[runtime]` and `[endpoint]` bounds.
     ///
     /// # Errors
     ///
-    /// `Config` naming the invalid value.
+    /// `Config` naming the invalid value or `[table] key`.
     pub(crate) fn resolve(
         data_dir: PathBuf,
         overrides: Overrides,
@@ -110,19 +125,50 @@ impl Settings {
         } else {
             overrides.endpoints
         };
-        check_endpoints(&endpoints)?;
+        endpoint_url::check_endpoints(&endpoints)?;
         let name = overrides
             .name
             .or(file.name)
             .unwrap_or_else(|| DEFAULT_NAME.to_owned());
         let name = MasterDisplayName::try_from(name.as_str())
             .map_err(|error| master_err!(Config, "master name is invalid", error))?;
+        let mut runtime = RuntimeConfigParts::new(name.clone(), KeyStoreBackend::File);
+        file.runtime.apply(&mut runtime)?;
+        let runtime = RuntimeConfig::try_new(runtime).map_err(RuntimeSection::invalid)?;
+        RuntimeSection::check_consistent(runtime.parts())?;
+        let mut endpoint = EndpointConfigParts::new(name.as_str(), Vec::new());
+        file.endpoint.apply(&mut endpoint)?;
+        EndpointConfig::try_new(endpoint.clone()).map_err(EndpointSection::invalid)?;
+        EndpointSection::check_consistent(&endpoint)?;
         Ok(Self {
             data_dir,
             listen,
             endpoints,
             name,
+            runtime,
+            endpoint,
         })
+    }
+
+    /// The validated runtime configuration.
+    pub(crate) const fn runtime(&self) -> &RuntimeConfig {
+        &self.runtime
+    }
+
+    /// The endpoint configuration serving `endpoints` and `provider_kinds`.
+    ///
+    /// # Errors
+    ///
+    /// `Config` when the advertised endpoints or provider kinds are refused.
+    pub(crate) fn endpoint(
+        &self,
+        endpoints: Vec<String>,
+        provider_kinds: Vec<String>,
+    ) -> Result<EndpointConfig, Error> {
+        let mut parts = self.endpoint.clone();
+        parts.endpoints = endpoints;
+        parts.provider_kinds = provider_kinds;
+        EndpointConfig::try_new(parts).map_err(EndpointSection::invalid)
     }
 
     /// The absolute data directory.
@@ -136,6 +182,7 @@ impl Settings {
     }
 
     /// The display name.
+    #[cfg(test)]
     pub(crate) const fn name(&self) -> &MasterDisplayName {
         &self.name
     }
@@ -165,109 +212,21 @@ impl Settings {
     }
 }
 
-fn check_endpoints(endpoints: &[String]) -> Result<(), Error> {
-    if endpoints.len() > MAX_ENDPOINTS {
-        return Err(master_err!(Config, "too many endpoints are configured"));
-    }
-    for endpoint in endpoints {
-        if endpoint.len() > MAX_ENDPOINT_BYTES || !is_endpoint_url(endpoint) {
-            return Err(master_err!(
-                Config,
-                "an endpoint is not a valid ws:// or wss:// url or is too long"
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Checks the URL structure without resolving the host or connecting to it.
-fn is_endpoint_url(endpoint: &str) -> bool {
-    let Some(rest) = endpoint
-        .strip_prefix("ws://")
-        .or_else(|| endpoint.strip_prefix("wss://"))
-    else {
-        return false;
-    };
-    if rest.is_empty() || !valid_percent_encoding(endpoint) {
-        return false;
-    }
-    let (authority, suffix) = match rest.find(['/', '?', '#']) {
-        Some(index) => match (rest.get(..index), rest.get(index..)) {
-            (Some(authority), Some(suffix)) => (authority, suffix),
-            _ => return false,
-        },
-        None => (rest, ""),
-    };
-    if authority.is_empty()
-        || authority.contains('@')
-        || suffix.chars().any(|character| {
-            character.is_control() || character.is_whitespace() || character == '\\'
-        })
-    {
-        return false;
-    }
-
-    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
-        let Some(close) = bracketed.find(']') else {
-            return false;
-        };
-        let (host, remainder) = match (bracketed.get(..close), bracketed.get(close + 1..)) {
-            (Some(host), Some(remainder)) => (host, remainder),
-            _ => return false,
-        };
-        if host.parse::<Ipv6Addr>().is_err() {
-            return false;
-        }
-        let port = match remainder {
-            "" => None,
-            remainder => remainder.strip_prefix(':'),
-        };
-        if !remainder.is_empty() && !remainder.starts_with(':') {
-            return false;
-        }
-        (host, port)
-    } else {
-        let mut parts = authority.split(':');
-        let host = parts.next().unwrap_or_default();
-        let port = parts.next();
-        if parts.next().is_some() {
-            return false;
-        }
-        (host, port)
-    };
-    if host.is_empty()
-        || host.chars().any(|character| {
-            character.is_control()
-                || character.is_whitespace()
-                || matches!(character, '[' | ']' | '\\' | '%')
-        })
-    {
-        return false;
-    }
-    match port {
-        None => true,
-        Some(port) => !port.is_empty() && port.parse::<u16>().is_ok(),
-    }
-}
-
-fn valid_percent_encoding(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.iter().enumerate().all(|(index, byte)| {
-        *byte != b'%'
-            || bytes.get(index + 1).is_some_and(u8::is_ascii_hexdigit)
-                && bytes.get(index + 2).is_some_and(u8::is_ascii_hexdigit)
-    })
-}
-
-/// `$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`.
+/// `$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`; on Windows
+/// `%LOCALAPPDATA%/tau/master` first.
 fn default_data_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let from = |name: &str| {
         env(name)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
     };
-    from("XDG_DATA_HOME")
-        .map(|dir| dir.join("tau").join("master"))
+    let local = if cfg!(windows) {
+        from("LOCALAPPDATA").map(|dir| dir.join("tau").join("master"))
+    } else {
+        None
+    };
+    local
+        .or_else(|| from("XDG_DATA_HOME").map(|dir| dir.join("tau").join("master")))
         .or_else(|| from("HOME").map(|home| home.join(".local/share/tau/master")))
 }
 

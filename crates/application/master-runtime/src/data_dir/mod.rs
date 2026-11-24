@@ -3,9 +3,8 @@ use crate::prelude::*;
 
 use std::{
     fmt,
-    fs::{self, DirBuilder, File, OpenOptions, TryLockError},
+    fs::{self, File, OpenOptions, TryLockError},
     io::Write,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -15,9 +14,9 @@ use id_base::SessionId;
 pub(crate) use ops::{list_create_dirs, list_session_dirs, remove_tree, rename_synced};
 
 mod ops;
+mod private;
 
 const LOCK_FILE: &str = "master.lock";
-const PRIVATE_DIR_MODE: u32 = 0o700;
 
 /// A validated, locked master data directory.
 ///
@@ -46,7 +45,8 @@ impl fmt::Debug for DataDir {
 impl DataDir {
     /// Creates missing directories with mode `0700`, checks that the root, `sessions/`
     /// and `keys/` (when present) are private directories owned by this user, then takes
-    /// the exclusive `master.lock`.
+    /// the exclusive `master.lock`. Off unix the directories inherit the parent's ACL and
+    /// only their type is checked.
     ///
     /// Blocking: synchronous filesystem I/O. Async callers run it on a blocking pool.
     ///
@@ -70,8 +70,8 @@ impl DataDir {
             ));
         }
         create_private_dir(&root)?;
-        let uid = effective_uid(&root)?;
-        check_private_dir(&root, uid)?;
+        let owner = private::owner(&root)?;
+        check_private_dir(&root, owner)?;
         let lock = take_lock(&root)?;
         let dir = Self {
             inner: Arc::new(Inner { root, _lock: lock }),
@@ -83,11 +83,11 @@ impl DataDir {
             dir.quarantine_dir(),
         ] {
             create_private_dir(&path)?;
-            check_private_dir(&path, uid)?;
+            check_private_dir(&path, owner)?;
         }
         let keys = dir.keys_dir();
         if fs::symlink_metadata(&keys).is_ok() {
-            check_private_dir(&keys, uid)?;
+            check_private_dir(&keys, owner)?;
         }
         Ok(dir)
     }
@@ -141,20 +141,18 @@ pub(crate) fn session_db(session_dir: &Path) -> PathBuf {
 
 /// Creates `path` and missing parents with mode `0700`.
 pub(crate) fn create_private_dir(path: &Path) -> Result<(), Error> {
-    DirBuilder::new()
+    private::dir_builder()
         .recursive(true)
-        .mode(PRIVATE_DIR_MODE)
         .create(path)
         .map_err(|source| Error::io(source, "data directory not created"))
 }
 
-fn check_private_dir(path: &Path, uid: u32) -> Result<(), Error> {
+fn check_private_dir(path: &Path, owner: private::Owner) -> Result<(), Error> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|source| Error::io(source, "data directory unreadable"))?;
     if metadata.file_type().is_symlink()
         || !metadata.is_dir()
-        || metadata.uid() != uid
-        || metadata.mode() & 0o077 != 0
+        || !private::is_private(&metadata, owner)
     {
         return Err(master_runtime_err!(
             InsecurePermissions,
@@ -162,24 +160,6 @@ fn check_private_dir(path: &Path, uid: u32) -> Result<(), Error> {
         ));
     }
     Ok(())
-}
-
-/// Learns the effective uid from a probe file, since std exposes no `geteuid`.
-fn effective_uid(root: &Path) -> Result<u32, Error> {
-    let probe = root.join(format!(".uid-probe-{}", std::process::id()));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&probe)
-        .map_err(|source| Error::io(source, "uid probe not created"))?;
-    let uid = file
-        .metadata()
-        .map_err(|source| Error::io(source, "uid probe unreadable"))?
-        .uid();
-    drop(file);
-    fs::remove_file(&probe).map_err(|source| Error::io(source, "uid probe not removed"))?;
-    Ok(uid)
 }
 
 fn take_lock(root: &Path) -> Result<File, Error> {
@@ -190,14 +170,15 @@ fn take_lock(root: &Path) -> Result<File, Error> {
             "master lock is not a regular file"
         ));
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|source| Error::io(source, "master lock not opened"))?;
+    let mut file = private::owner_only(
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false),
+    )
+    .open(&path)
+    .map_err(|source| Error::io(source, "master lock not opened"))?;
     match file.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
