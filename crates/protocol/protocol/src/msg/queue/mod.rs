@@ -15,8 +15,10 @@ use crate::validate::{BoundReason, bound, count, list, range};
 pub const MAX_INCLUDE_TERMINAL: u16 = 64;
 const MAX_STOP_TARGETS: usize = 256;
 const MAX_QUEUE_PAGE: usize = 256 + MAX_INCLUDE_TERMINAL as usize;
-const MAX_ATTEMPTS: usize = 32;
-const MAX_LINKED: usize = 32;
+/// Most attempts a `WorkItemDetail` carries.
+pub const MAX_ATTEMPTS: u16 = 32;
+/// Most linked retries a `WorkItemDetail` carries.
+pub const MAX_LINKED: u16 = 32;
 
 /// Where `MoveQueueItem` puts an item. Variant order is append-only.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -256,8 +258,13 @@ impl Validate for WorkItemDetail {
         if payload.kind() != self.item.kind {
             return Err(bound("payload", BoundReason::Malformed));
         }
-        count("attempts", self.attempts.len(), 0, MAX_ATTEMPTS)?;
-        count("linked", self.linked.len(), 0, MAX_LINKED)
+        count(
+            "attempts",
+            self.attempts.len(),
+            0,
+            usize::from(MAX_ATTEMPTS),
+        )?;
+        count("linked", self.linked.len(), 0, usize::from(MAX_LINKED))
     }
 }
 

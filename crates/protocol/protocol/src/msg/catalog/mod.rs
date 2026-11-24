@@ -193,6 +193,18 @@ pub struct ArchiveProject {
     pub idempotency_key: IdempotencyKey,
 }
 
+/// Unarchives an archived project under its revision (0x021D).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnarchiveProject {
+    /// The project.
+    pub project_id: ProjectId,
+    /// Revision precondition.
+    pub expected_revision: u32,
+    /// Idempotency key.
+    pub idempotency_key: IdempotencyKey,
+}
+
 /// Initial session policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -223,7 +235,12 @@ impl Validate for CreateSession {
     }
 }
 
-no_bounds!(ListProjects, ArchiveProject, SessionPolicySpec);
+no_bounds!(
+    ListProjects,
+    ArchiveProject,
+    UnarchiveProject,
+    SessionPolicySpec
+);
 
 wire_body! {
     ListProjects => LIST_PROJECTS,
@@ -233,4 +250,5 @@ wire_body! {
     UpdateProject => UPDATE_PROJECT,
     ArchiveProject => ARCHIVE_PROJECT,
     CreateSession => CREATE_SESSION,
+    UnarchiveProject => UNARCHIVE_PROJECT,
 }

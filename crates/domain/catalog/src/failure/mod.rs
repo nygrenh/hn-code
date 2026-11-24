@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use crate::SessionActivity;
+use crate::{Revision, SessionActivity};
 
 /// The catalog entity an error refers to.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -44,6 +44,11 @@ pub enum Precondition {
     SessionArchived,
     /// The project is archived and refuses new sessions and updates.
     ProjectArchived,
+    /// The project is not archived, so it cannot be unarchived.
+    ProjectOpen {
+        /// Its current revision.
+        current: Revision,
+    },
     /// The project still has this many non-archived sessions.
     ActiveSessions {
         /// Sessions that are not archived.

@@ -114,6 +114,7 @@ pub(crate) enum Control {
     ),
     ListQueue(u16, Reply<session::QueueSnapshot>),
     ReadItem(ItemId, Reply<WorkItem>),
+    ReadHistory(ItemId, u16, Reply<work_queue::ItemHistory>),
     Archive(Reply<()>),
     Unarchive(Reply<()>),
     Shutdown(oneshot::Sender<()>),

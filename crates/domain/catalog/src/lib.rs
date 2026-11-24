@@ -89,7 +89,7 @@ pub use store::{
     DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection, MasterStore,
     PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
     RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SetProfileCredential,
-    TitleSearch, UnarchiveSession, UpdateProfile, UpdateProject,
+    TitleSearch, UnarchiveProject, UnarchiveSession, UpdateProfile, UpdateProject,
 };
 
 // Declared first so the generators are in textual scope for every other module.

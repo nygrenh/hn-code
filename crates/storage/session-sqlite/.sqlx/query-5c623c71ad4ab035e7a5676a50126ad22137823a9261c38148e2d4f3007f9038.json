@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT item_id FROM work_items WHERE retry_of = ?1\n             ORDER BY submitted_at DESC, rowid DESC LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false]
+  },
+  "hash": "5c623c71ad4ab035e7a5676a50126ad22137823a9261c38148e2d4f3007f9038"
+}

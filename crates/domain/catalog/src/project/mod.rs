@@ -1,7 +1,9 @@
 //! Registered projects (S3-1 §2.12).
 use crate::prelude::*;
 
-use crate::{Archival, Precondition, Revision, UpdateProject, macros::reject_nul};
+use crate::{
+    Archival, Precondition, Revision, UnarchiveProject, UpdateProject, macros::reject_nul,
+};
 
 text_newtype!(
     /// A project's display name.
@@ -129,6 +131,32 @@ impl Project {
         }
         self.updated_at = command.at;
         self.revision = revision;
+        Ok(())
+    }
+
+    /// Clears the archival and bumps the revision; the store assigns `change_seq`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::PreconditionFailed`] with [`Precondition::ProjectOpen`] for a
+    /// project that is not archived, [`ErrorKind::Conflict`] on `revision` when the
+    /// expected revision is stale, and the revision overflow error. On error `self` is
+    /// unchanged.
+    pub fn apply_unarchive(&mut self, command: UnarchiveProject) -> Result<(), Error> {
+        if self.archived.is_none() {
+            return Err(catalog_err!(
+                PreconditionFailed {
+                    reason: Precondition::ProjectOpen {
+                        current: self.revision
+                    }
+                },
+                "project is not archived"
+            ));
+        }
+        self.ensure_revision(command.expected_revision)?;
+        self.revision = self.revision.next()?;
+        self.archived = None;
+        self.updated_at = command.at;
         Ok(())
     }
 

@@ -1,7 +1,7 @@
-//! Projects: conflicts, revisions, archive rules and read validation.
+//! Projects: conflicts, revisions, archive and unarchive rules and read validation.
 use catalog::{
     Actor, ArchiveProject, ArchivedFilter, BranchName, CatalogEntity, ErrorKind, MasterStore,
-    Precondition, ProjectName, RepoPath, Revision, UpdateProject,
+    Precondition, ProjectName, RepoPath, Revision, UnarchiveProject, UpdateProject,
 };
 
 use crate::support::{Fixture, at, kind_of, limit, project_id, register};
@@ -21,6 +21,14 @@ fn archive(n: u8, offset: i64) -> ArchiveProject {
         project_id: project_id(n),
         by: Actor::Master,
         at: at(offset),
+    }
+}
+
+fn unarchive(n: u8, revision: Revision) -> UnarchiveProject {
+    UnarchiveProject {
+        project_id: project_id(n),
+        expected_revision: revision,
+        at: at(80),
     }
 }
 
@@ -301,6 +309,89 @@ async fn repeating_an_archive_keeps_the_first_attribution_and_seq() {
         .await
         .expect("repeat");
     assert_eq!(again, first);
+}
+
+#[tokio::test]
+async fn unarchiving_reopens_the_project_under_its_revision() {
+    let fixture = Fixture::new().await;
+    let open = fixture.project(1).await;
+    assert_eq!(
+        kind_of(
+            fixture
+                .store
+                .unarchive_project(unarchive(1, open.revision), fixture.write())
+                .await
+        ),
+        ErrorKind::PreconditionFailed {
+            reason: Precondition::ProjectOpen {
+                current: open.revision
+            }
+        }
+    );
+    let archived = fixture
+        .store
+        .archive_project(archive(1, 60), fixture.write())
+        .await
+        .expect("archive");
+    assert_eq!(
+        kind_of(
+            fixture
+                .store
+                .unarchive_project(unarchive(1, open.revision), fixture.write())
+                .await
+        ),
+        conflict("revision")
+    );
+    assert_eq!(
+        fixture.store.get_project(project_id(1)).await.expect("get"),
+        archived
+    );
+    assert_eq!(
+        kind_of(
+            fixture
+                .store
+                .unarchive_project(unarchive(9, archived.revision), fixture.write())
+                .await
+        ),
+        ErrorKind::NotFound {
+            entity: CatalogEntity::Project
+        }
+    );
+    let reopened = fixture
+        .store
+        .unarchive_project(unarchive(1, archived.revision), fixture.write())
+        .await
+        .expect("unarchive");
+    assert!(reopened.archived.is_none());
+    assert_eq!(reopened.updated_at, at(80));
+    assert!(reopened.revision > archived.revision);
+    assert!(reopened.change_seq > archived.change_seq);
+    assert_eq!(
+        fixture.store.get_project(project_id(1)).await.expect("get"),
+        reopened
+    );
+}
+
+#[tokio::test]
+async fn an_archived_project_keeps_its_name_so_unarchiving_cannot_collide() {
+    let fixture = Fixture::new().await;
+    fixture.project(1).await;
+    fixture
+        .store
+        .archive_project(archive(1, 60), fixture.write())
+        .await
+        .expect("archive");
+    let mut same_name = register(2);
+    same_name.name = register(1).name;
+    assert_eq!(
+        kind_of(
+            fixture
+                .store
+                .register_project(same_name, fixture.write())
+                .await
+        ),
+        conflict("name")
+    );
 }
 
 #[tokio::test]

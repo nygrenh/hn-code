@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use catalog::{
     Archival, ArchiveProject, ArchivedFilter, BranchName, IdempotentWrite, PageLimit, Project,
-    ProjectName, ProjectSlug, RegisterProject, RepoPath, Revision, UpdateProject,
+    ProjectName, ProjectSlug, RegisterProject, RepoPath, Revision, UnarchiveProject, UpdateProject,
 };
 use id_base::ProjectId;
 
@@ -195,6 +195,21 @@ impl SqliteMasterStore {
             ],
         )?;
         let project = load_required(&mut tx, command.project_id).await?;
+        tx.commit().await.sql(ENTITY)?;
+        Ok(project)
+    }
+
+    pub(crate) async fn unarchive_project(
+        &self,
+        command: UnarchiveProject,
+        write: IdempotentWrite,
+    ) -> StoreResult<Project> {
+        let mut tx = self.begin_write().await?;
+        record_write(&mut tx, &write).await?;
+        let mut project = load_required(&mut tx, command.project_id).await?;
+        project.apply_unarchive(command)?;
+        project.change_seq = take_seq(&mut tx).await?;
+        store_changes(&mut tx, &project).await?;
         tx.commit().await.sql(ENTITY)?;
         Ok(project)
     }

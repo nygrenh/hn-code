@@ -485,6 +485,10 @@ fn catalog_precondition(reason: Precondition) -> PreconditionCurrent {
         Precondition::ActiveSessions { count } => PreconditionCurrent::ActiveSessions(count),
         Precondition::ProfileInUse { count } => PreconditionCurrent::InUse(count),
         Precondition::LastDevice => PreconditionCurrent::LastDevice,
+        // The caller's archived view is out of date.
+        Precondition::ProjectOpen { current } => {
+            PreconditionCurrent::Revision(u32::try_from(current.get()).unwrap_or(u32::MAX))
+        }
     }
 }
 

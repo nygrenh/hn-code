@@ -19,7 +19,7 @@ pub use commands::{
     DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection,
     PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
     RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SetProfileCredential,
-    TitleSearch, UnarchiveSession, UpdateProfile, UpdateProject,
+    TitleSearch, UnarchiveProject, UnarchiveSession, UpdateProfile, UpdateProject,
 };
 
 mod commands;
@@ -130,6 +130,19 @@ pub trait MasterStore: Send + Sync {
     fn archive_project(
         &self,
         command: ArchiveProject,
+        write: IdempotentWrite,
+    ) -> BoxFuture<'_, Result<Project, Error>>;
+
+    /// Unarchives a project through [`Project::apply_unarchive`] under its expected
+    /// revision.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` on `Project`; `PreconditionFailed{ProjectOpen}`; `Conflict` on
+    /// `revision` or `name`; `IdempotencyConflict`.
+    fn unarchive_project(
+        &self,
+        command: UnarchiveProject,
         write: IdempotentWrite,
     ) -> BoxFuture<'_, Result<Project, Error>>;
 

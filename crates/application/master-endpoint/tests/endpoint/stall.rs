@@ -19,6 +19,7 @@ use session::{
 };
 use time_base::Timestamp;
 use tokio::sync::watch;
+use work_queue::ItemHistory;
 
 use crate::{
     client::{Client, error},
@@ -124,6 +125,10 @@ impl SessionDb for GatedDb {
 
     fn work_item(&self, item: ItemId) -> BoxFuture<'_, Result<Option<WorkItem>>> {
         self.inner.work_item(item)
+    }
+
+    fn item_history(&self, item: ItemId, limit: u16) -> BoxFuture<'_, Result<ItemHistory>> {
+        self.inner.item_history(item, limit)
     }
 
     fn branch_view(&self, leaf: TurnId, limits: BranchLimits) -> BoxFuture<'_, Result<BranchView>> {

@@ -1,4 +1,4 @@
-//! Commit preconditions: fence first, then `expected_head`.
+//! Commit preconditions (fence first, then `expected_head`) and attempt history reads.
 use event_records::{BoundedText, EventSeq, GitRev};
 use session::{ErrorKind, SessionDb, SessionEntity, SessionStore, WorkspacePrepared};
 use tau_session_sqlite::SqliteSessionStore;
@@ -192,4 +192,43 @@ async fn workspace_prepare_finishes_its_started_attempt() {
     assert!(snapshot.attempts.is_empty());
     assert_eq!(snapshot.workspace.unwrap().branch.as_str(), "tau/x");
     fixture.assert_reloads().await;
+}
+
+#[tokio::test]
+async fn item_history_keeps_the_newest_attempts_in_start_order() {
+    let mut fixture = Fixture::new().await;
+    let item = fixture.enqueue(turn_payload()).await;
+    for byte in [81_u8, 82, 83] {
+        let plan = fixture
+            .build(|builder, _| {
+                builder.attempt_started(ExecutionAttempt {
+                    id: session::re_exports::AttemptId::from_bytes([byte; 16]),
+                    item,
+                    action: AttemptAction::WorkspacePrepare,
+                    state: AttemptState::Started,
+                });
+                Ok(())
+            })
+            .unwrap();
+        fixture.commit(plan).await;
+    }
+    let history = fixture.db.item_history(item, 2).await.expect("history");
+    let numbers: Vec<u32> = history
+        .attempts
+        .iter()
+        .map(|attempt| attempt.number)
+        .collect();
+    assert_eq!(numbers, [2, 3]);
+    assert!(
+        history.attempts.iter().all(
+            |attempt| attempt.state() == AttemptState::Started && attempt.finished_at.is_none()
+        )
+    );
+    assert!(history.linked.is_empty());
+    let unknown = fixture
+        .db
+        .item_history(session::re_exports::ItemId::from_bytes([99; 16]), 32)
+        .await
+        .expect("history");
+    assert_eq!(unknown, work_queue::ItemHistory::default());
 }

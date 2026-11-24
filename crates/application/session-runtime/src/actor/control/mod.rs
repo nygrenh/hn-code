@@ -60,6 +60,15 @@ impl SessionActor {
                 let result = self.item_now(item).await;
                 respond(reply, result)
             }
+            Control::ReadHistory(item, limit, reply) => {
+                let result = self
+                    .read(
+                        self.db.item_history(item, limit),
+                        "item history read failed",
+                    )
+                    .await;
+                respond(reply, result)
+            }
             Control::Archive(reply) => {
                 let result = self.archive();
                 respond(reply, result)

@@ -4,7 +4,7 @@ use crate::prelude::*;
 use catalog::{
     Actor, ArchivedFilter, AttentionEntry, ChangeSeq, Device, DeviceStaticPub, FeedChange,
     FeedCursor, FeedPage, FeedPosition, FeedRead, MasterProfileSelection, ModelProfile, Page,
-    PageLimit, ProfileListing, Project,
+    PageLimit, ProfileListing, Project, Revision,
 };
 use id_base::{IdempotencyKey, ProfileId, ProjectId};
 use key_store::WriteOnlySecret;
@@ -25,7 +25,8 @@ impl MasterRuntime {
     ///
     /// `Invalid{repo_path}` for a relative or non-UTF-8 path, `NotRepository` for a
     /// missing path or one without `.git`, `Catalog` with `Conflict{repo_path}` when it
-    /// is already registered, `IdempotencyConflict`, `Timeout`.
+    /// is already registered, `Conflict{name}` when another project (archived or not)
+    /// has the name, `IdempotencyConflict`, `Timeout`.
     ///
     /// # Panics
     ///
@@ -45,7 +46,9 @@ impl MasterRuntime {
     ///
     /// # Errors
     ///
-    /// `Catalog` with `NotFound{Project}` or `IdempotencyConflict`, `StaleRevision` with
+    /// `Catalog` with `Invalid{update}` when it changes nothing, `NotFound{Project}`,
+    /// `PreconditionFailed{ProjectArchived}` for an archived project, `Conflict{name}`
+    /// when another project has the name, or `IdempotencyConflict`; `StaleRevision` with
     /// the current revision, `Timeout`. A failed update changes nothing.
     ///
     /// # Panics
@@ -79,6 +82,30 @@ impl MasterRuntime {
         key: IdempotencyKey,
     ) -> Result<CommandOutcome<Project>, Error> {
         projects::archive_project(&self.shared, project_id, by, key).await
+    }
+
+    /// Unarchives an archived project. Nothing changes unless `expected_revision` is
+    /// current; a success bumps the revision and the session-list feed. A replayed key
+    /// returns the current project.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `NotFound{Project}`, `PreconditionFailed{ProjectOpen}` with the
+    /// current revision when it is not archived, or `IdempotencyConflict`;
+    /// `StaleRevision` with the current revision; `Timeout`. A failed unarchive changes
+    /// nothing.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn unarchive_project(
+        &self,
+        project_id: ProjectId,
+        expected_revision: Revision,
+        by: Actor,
+        key: IdempotencyKey,
+    ) -> Result<CommandOutcome<Project>, Error> {
+        projects::unarchive_project(&self.shared, project_id, expected_revision, by, key).await
     }
 
     /// Lists projects in registration order.

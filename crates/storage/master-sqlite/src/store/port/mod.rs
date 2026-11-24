@@ -13,7 +13,8 @@ use catalog::{
     PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
     RemoveProfile, RenameDevice, RepoPath, RetiredCredential, RevokeDevice, SessionAvailability,
     SessionFilter, SessionIndexEntry, SessionPageCursor, SetProfileCredential, TitleSearch,
-    Tombstone, TombstoneFloor, TombstoneRetention, UnarchiveSession, UpdateProfile, UpdateProject,
+    Tombstone, TombstoneFloor, TombstoneRetention, UnarchiveProject, UnarchiveSession,
+    UpdateProfile, UpdateProject,
 };
 use id_base::{DeviceId, InviteId, ProfileId, ProjectId, SessionId};
 
@@ -59,6 +60,14 @@ impl MasterStore for SqliteMasterStore {
         write: IdempotentWrite,
     ) -> BoxFuture<'_, Result<Project, Error>> {
         Box::pin(self.archive_project(command, write))
+    }
+
+    fn unarchive_project(
+        &self,
+        command: UnarchiveProject,
+        write: IdempotentWrite,
+    ) -> BoxFuture<'_, Result<Project, Error>> {
+        Box::pin(self.unarchive_project(command, write))
     }
 
     fn get_project(&self, project_id: ProjectId) -> BoxFuture<'_, Result<Project, Error>> {

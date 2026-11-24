@@ -24,6 +24,7 @@ mod branch;
 mod columns;
 mod commit;
 mod error;
+mod history;
 mod idempotency;
 mod lease;
 mod load;

@@ -190,6 +190,22 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
                 replayed: outbound::replayed(outcome.replayed),
             }))
         }
+        ClientBody::UnarchiveProject(body) => {
+            let revision = inbound::revision(body.expected_revision)?;
+            let outcome = runtime
+                .unarchive_project(
+                    body.project_id,
+                    revision,
+                    conn.catalog_actor(),
+                    body.idempotency_key,
+                )
+                .await
+                .map_err(failed)?;
+            Ok(ServerBody::ProjectUpdated(ProjectUpdated {
+                project: outbound::project_info(&outcome.value),
+                replayed: outbound::replayed(outcome.replayed),
+            }))
+        }
         ClientBody::CreateSession(body) => {
             let command = inbound::create_session(&body)?;
             let outcome = runtime

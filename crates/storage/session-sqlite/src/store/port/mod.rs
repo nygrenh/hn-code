@@ -13,7 +13,7 @@ use session::{
     IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenMode, QueueRead, QueueSnapshot,
     SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary,
 };
-use work_queue::WorkItem;
+use work_queue::{ItemHistory, WorkItem};
 
 use crate::{SqliteSessionDb, SqliteSessionStore};
 
@@ -96,6 +96,10 @@ impl SessionDb for SqliteSessionDb {
 
     fn work_item(&self, item: ItemId) -> BoxFuture<'_, Result<Option<WorkItem>, Error>> {
         Box::pin(self.read_work_item(item))
+    }
+
+    fn item_history(&self, item: ItemId, limit: u16) -> BoxFuture<'_, Result<ItemHistory, Error>> {
+        Box::pin(self.read_item_history(item, limit))
     }
 
     fn branch_view(

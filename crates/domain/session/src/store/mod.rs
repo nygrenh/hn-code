@@ -9,7 +9,7 @@ use event_records::{BlobRef, EventSeq, StopTarget};
 use id_base::{ApprovalId, ItemId, TurnId};
 use integrity_base::BlobDigest;
 use time_base::Timestamp;
-use work_queue::WorkItem;
+use work_queue::{ItemHistory, WorkItem};
 
 use crate::{
     ApprovalRecord, BranchLimits, BranchView, CommitReceipt, IdempotencyRecord, IdempotencyRef,
@@ -179,6 +179,14 @@ pub trait SessionDb: Send + Sync {
     ///
     /// Only the common errors; an absent item is `None`.
     fn work_item(&self, item: ItemId) -> BoxFuture<'_, Result<Option<WorkItem>, Error>>;
+
+    /// Reads up to `limit` newest attempts of `item` and up to `limit` newest items
+    /// retrying it; an unknown item has an empty history.
+    ///
+    /// # Errors
+    ///
+    /// Only the common errors.
+    fn item_history(&self, item: ItemId, limit: u16) -> BoxFuture<'_, Result<ItemHistory, Error>>;
 
     /// Reads a branch in one read transaction, turns newest first through
     /// [`BranchViewBuilder`](crate::BranchViewBuilder).
