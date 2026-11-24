@@ -12,6 +12,8 @@ use std::thread::JoinHandle;
 use storage_base::SqliteDb;
 use tokio::runtime::{Builder, Runtime};
 
+use crate::lock::DbLock;
+use crate::recovery::Opened;
 use crate::store::{CacheLimits, OpenOutcome};
 
 type Job = Box<dyn FnOnce(&Worker) + Send>;
@@ -21,6 +23,8 @@ pub(crate) struct Worker {
     runtime: Runtime,
     db: SqliteDb,
     limits: CacheLimits,
+    /// Held shared until the connection is closed, so no rebuild replaces the file.
+    lock: DbLock,
 }
 
 impl Worker {
@@ -132,7 +136,7 @@ fn run(path: &std::path::Path, limits: CacheLimits, ready: &Ready, jobs: &mpsc::
             return;
         }
     };
-    let (db, outcome) = match runtime.block_on(crate::recovery::open(path)) {
+    let Opened { db, outcome, lock } = match runtime.block_on(crate::recovery::open(path)) {
         Ok(opened) => opened,
         Err(error) => {
             let _ignored = ready.send(Err(error));
@@ -143,12 +147,14 @@ fn run(path: &std::path::Path, limits: CacheLimits, ready: &Ready, jobs: &mpsc::
         runtime,
         db,
         limits,
+        lock,
     };
     if ready.send(Ok(outcome)).is_ok() {
         while let Ok(job) = jobs.recv() {
             job(&worker);
         }
     }
-    // Closing the last connection checkpoints the WAL.
+    // Closing the last connection checkpoints the WAL; only then release the lock.
     worker.block_on(worker.db.close());
+    drop(worker.lock);
 }

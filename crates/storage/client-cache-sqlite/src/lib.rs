@@ -36,6 +36,7 @@ mod cache;
 mod columns;
 mod error;
 mod events;
+mod lock;
 mod outbox;
 mod ports;
 mod recovery;
