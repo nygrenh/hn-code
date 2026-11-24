@@ -63,6 +63,7 @@ error_base::define_error!(
 
 pub use actor::{Actor, Attribution};
 pub use command::{EditCommand, EnqueueCommand, MoveTo, RetryCommand, WorkCommand};
+pub use history::{AttemptSummary, ItemHistory};
 pub use idempotency::{CommandDigest, CommandDigestBuilder, CommandKind};
 pub use item::{
     Delivery, ItemRevision, LanePosition, Mode, TurnOverrides, WorkItem, WorkItemParts,
@@ -102,6 +103,7 @@ mod text;
 
 mod actor;
 mod command;
+mod history;
 mod idempotency;
 mod item;
 mod lane;

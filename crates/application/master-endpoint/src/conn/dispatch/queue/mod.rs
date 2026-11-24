@@ -4,7 +4,10 @@ use crate::prelude::*;
 
 use id_base::{SessionId, UploadId};
 use integrity_base::BlobDigest;
-use protocol::{Kind, Page, QueueItemEdited, QueuePage, ServerBody, WireError, WorkItemDetail};
+use protocol::{
+    Kind, MAX_ATTEMPTS, MAX_LINKED, Page, QueueItemEdited, QueuePage, ServerBody, WireError,
+    WorkItemDetail,
+};
 use session::re_exports::BlobRef;
 use session_runtime::{EditRequest, EnqueueRequest};
 
@@ -206,11 +209,16 @@ pub(super) async fn work_item(
     let payload = outbound::work_item_payload(&item)
         .and_then(|payload| payload.to_open().ok())
         .ok_or_else(|| internal("work item payload not encoded"))?;
+    let history = conn
+        .shared
+        .runtime
+        .item_history(body.session_id, body.item_id, MAX_ATTEMPTS.min(MAX_LINKED))
+        .await
+        .map_err(failed(conn, Kind::GET_WORK_ITEM))?;
     Ok(ServerBody::WorkItemDetail(WorkItemDetail {
         item: outbound::work_item(&item),
         payload,
-        // Attempts and linked retries are not read by this version.
-        attempts: Vec::new(),
-        linked: Vec::new(),
+        attempts: history.attempts.iter().map(outbound::attempt).collect(),
+        linked: history.linked,
     }))
 }

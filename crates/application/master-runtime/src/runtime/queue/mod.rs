@@ -9,7 +9,7 @@ use session_runtime::{
     EditRequest, Edited, Enqueued, QueueFeedItem, QueueSubscribeRequest, QueueSubscription,
     RetryRequest,
 };
-use work_queue::WorkItem;
+use work_queue::{ItemHistory, WorkItem};
 
 use super::MasterRuntime;
 use crate::supervisor::ActivityLease;
@@ -137,6 +137,30 @@ impl MasterRuntime {
             .work_item(item)
             .await
             .map_err(|source| Error::session(source, "work item not read"))
+    }
+
+    /// Reads up to `limit` newest attempts of `item` and newest items retrying it, each
+    /// oldest first. Read after [`Self::work_item`], not in its snapshot.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::subscribe_queue`]. No side effects.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn item_history(
+        &self,
+        session_id: SessionId,
+        item: ItemId,
+        limit: u16,
+    ) -> Result<ItemHistory, Error> {
+        let actor = self.readable(session_id).await?;
+        actor
+            .handle
+            .item_history(item, limit)
+            .await
+            .map_err(|source| Error::session(source, "item history not read"))
     }
 
     /// A session whose files are usable, archived or not, with its actor open.

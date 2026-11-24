@@ -137,17 +137,21 @@ impl Workspace for FakeWorkspace {
     }
 }
 
-/// Writes `built` to the spool and live progress, then exits 0.
+/// Writes `built` to the spool and live progress, then exits 0, or 1 for `false`.
 pub(crate) struct FakeExecutor;
 
 impl CommandExecutor for FakeExecutor {
     fn execute<'a>(
         &'a self,
         _root: &'a Path,
-        _request: CommandRequest,
+        request: CommandRequest,
         io: ExecutionIo<'a>,
     ) -> BoxFuture<'a, Result<CommandResult, exec::Error>> {
         let bytes = b"built\n".to_vec();
+        let code = match request.command().as_argv() {
+            Some((program, _)) if program == "false" => 1,
+            _ => 0,
+        };
         Box::pin(async move {
             io.spool().append(bytes.clone()).await?;
             io.progress().output(OutputStream::Stdout, &bytes);
@@ -162,7 +166,7 @@ impl CommandExecutor for FakeExecutor {
             }
             let total = bytes.len() as u64;
             Ok(CommandResult::new(
-                CommandStatus::Exited { code: 0 },
+                CommandStatus::Exited { code },
                 CommandOutput::new(bytes, total, None)?,
                 Duration::from_millis(1),
             ))

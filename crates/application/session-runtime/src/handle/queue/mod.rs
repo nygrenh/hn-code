@@ -6,7 +6,7 @@ use session::{
     re_exports::{BlobRef, IdempotencyKey, ItemId},
 };
 use tokio::sync::oneshot;
-use work_queue::{Actor, EditCommand, RetryCommand, WorkItem};
+use work_queue::{Actor, EditCommand, ItemHistory, RetryCommand, WorkItem};
 
 use crate::{Enqueued, Inbox, QueueSubscribeRequest, QueueSubscription, SessionHandle};
 
@@ -133,6 +133,22 @@ impl SessionHandle {
         send(
             &self.inner.control,
             Control::ReadItem(item, reply),
+            Inbox::Control,
+        )?;
+        receive(answer).await
+    }
+
+    /// Reads up to `limit` newest attempts of `item` and newest items retrying it, each
+    /// oldest first; an unknown item has an empty history.
+    ///
+    /// # Errors
+    ///
+    /// `Busy`, `Unavailable`, and store read failures. No side effects.
+    pub async fn item_history(&self, item: ItemId, limit: u16) -> Result<ItemHistory, Error> {
+        let (reply, answer) = oneshot::channel();
+        send(
+            &self.inner.control,
+            Control::ReadHistory(item, limit, reply),
             Inbox::Control,
         )?;
         receive(answer).await

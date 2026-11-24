@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT number AS \"number!: i64\", started_at, finished_at FROM (\n                 SELECT ROW_NUMBER() OVER (ORDER BY started_at, rowid) AS number,\n                        started_at, finished_at\n                 FROM execution_attempts WHERE item_id = ?1)\n               ORDER BY number DESC LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "number!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "started_at",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "finished_at",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false, false, true]
+  },
+  "hash": "715860b4e830395a5055d2c132978df12570f79beb8e9a3ba824e75a5515cc19"
+}

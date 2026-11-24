@@ -272,6 +272,19 @@ pub(crate) const fn failure_class(class: work_queue::FailureClass) -> FailureCla
     }
 }
 
+/// One attempt; a number past `u16::MAX` saturates.
+pub(crate) fn attempt(attempt: &work_queue::AttemptSummary) -> protocol::AttemptW {
+    protocol::AttemptW {
+        attempt: u16::try_from(attempt.number).unwrap_or(u16::MAX),
+        started_at_ms: millis(attempt.started_at),
+        finished_at_ms: attempt.finished_at.map(millis),
+        state: match attempt.state() {
+            work_queue::AttemptState::Started => protocol::AttemptState::STARTED,
+            work_queue::AttemptState::Finished => protocol::AttemptState::FINISHED,
+        },
+    }
+}
+
 pub(crate) fn work_item(item: &WorkItem) -> WorkItemSummary {
     let overrides = item.overrides();
     let kind = item.kind();
