@@ -8,8 +8,8 @@ use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ItemId, SessionId};
 use client_state::view::{
-    ClientEvent, Delivery, Intent, IntentId, IntentReply, Mutation, OutboxPersistence, OutboxRow,
-    ProvisionalItem, Q, QueueEntry, QueueMove, QueueView, ReadRequest, WorkItemView,
+    ClientEvent, Delivery, Intent, IntentReply, Mutation, OutboxPersistence, ProvisionalItem, Q,
+    QueueEntry, QueueMove, QueueView, ReadRequest, WorkItemView,
 };
 use serde_json::{Value, json};
 
@@ -144,10 +144,7 @@ async fn follow(
             && view.loaded
             && shown.as_ref() != Some(view.as_ref())
         {
-            let outbox = snapshot
-                .master(session.master())
-                .map_or(&[][..], |master| master.outbox());
-            print_view(view, outbox, json)?;
+            print_view(view, json)?;
             shown = Some(view.as_ref().clone());
         }
         if let Update::Event(event) = client.next_update().await?
@@ -159,7 +156,7 @@ async fn follow(
     }
 }
 
-fn print_view(view: &QueueView, outbox: &[OutboxRow], json: bool) -> Result<(), Error> {
+fn print_view(view: &QueueView, json: bool) -> Result<(), Error> {
     if json {
         let lanes: Vec<Value> = view
             .lanes
@@ -177,7 +174,7 @@ fn print_view(view: &QueueView, outbox: &[OutboxRow], json: bool) -> Result<(), 
                             "provisional": {
                                 "intent": provisional.intent.get(),
                                 "preview": provisional.preview,
-                                "saved": saved(provisional.intent, outbox),
+                                "saved": provisional.persistence == OutboxPersistence::Stored,
                             }
                         }),
                         _ => json!({}),
@@ -199,24 +196,19 @@ fn print_view(view: &QueueView, outbox: &[OutboxRow], json: bool) -> Result<(), 
     for lane in &view.lanes {
         for entry in &lane.entries {
             if let QueueEntry::Provisional(provisional) = entry {
-                let saved = saved(provisional.intent, outbox);
-                output::line(&provisional_text(provisional, saved))?;
+                output::line(&provisional_text(provisional))?;
             }
         }
     }
     Ok(())
 }
 
-/// Whether the outbox keeps `intent` past this process; unknown intents count as saved.
-pub(crate) fn saved(intent: IntentId, outbox: &[OutboxRow]) -> bool {
-    !outbox
-        .iter()
-        .any(|row| row.intent == intent && row.persistence == OutboxPersistence::MemoryOnly)
-}
-
 /// One text row of a change the master has not confirmed yet.
-pub(crate) fn provisional_text(provisional: &ProvisionalItem, saved: bool) -> String {
-    let marker = if saved { "" } else { "  [not saved]" };
+pub(crate) fn provisional_text(provisional: &ProvisionalItem) -> String {
+    let marker = match provisional.persistence {
+        OutboxPersistence::MemoryOnly => "  [not saved]",
+        OutboxPersistence::Stored => "",
+    };
     format!(
         "pending  {}{marker}",
         provisional

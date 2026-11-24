@@ -12,8 +12,8 @@ use protocol::{
     ListApprovals, ListDevices, ListInvites, ListProfiles, ListProjects, ListQueue, ListSessions,
     MAX_INLINE_TEXT, MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken, ProfileParamsW, ReadBlob,
     ReasoningLevel, RegisterProject, RenameDevice, RenameSession, RespondApproval, RevokeDevice,
-    RevokeInvite, SearchSessions, SessionPolicySpec, UnarchiveSession, UpdateProject, WireBytes,
-    WireDigest,
+    RevokeInvite, SearchSessions, SessionPolicySpec, UnarchiveProject, UnarchiveSession,
+    UpdateProject, WireBytes, WireDigest,
 };
 
 use crate::outbox::MESSAGE_MEDIA_TYPE;
@@ -156,6 +156,14 @@ pub(crate) fn mutation_body(
             project_id: *project.id(),
             idempotency_key: key,
         }),
+        Mutation::UnarchiveProject {
+            project,
+            expected_revision,
+        } => ClientBody::UnarchiveProject(UnarchiveProject {
+            project_id: *project.id(),
+            expected_revision: *expected_revision,
+            idempotency_key: key,
+        }),
         Mutation::CreateSession {
             project,
             title,
@@ -204,6 +212,13 @@ pub(crate) fn mutation_body(
                     .map(|level| ReasoningLevel::new(level.code())),
             },
             secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
+            idempotency_key: key,
+        }),
+        Mutation::SetProfileSecret {
+            profile, secret, ..
+        } => ClientBody::SetProfileSecret(protocol::SetProfileSecret {
+            profile_id: *profile,
+            secret: secret.to_wire(),
             idempotency_key: key,
         }),
         Mutation::CreateInvite { label, ttl_s, .. } => ClientBody::CreateInvite(CreateInvite {

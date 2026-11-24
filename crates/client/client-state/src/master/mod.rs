@@ -147,6 +147,10 @@ impl MasterState {
                         .map(|capability| capability.as_str().to_owned())
                         .collect()
                 }),
+            max_blob_chunk: self
+                .negotiated
+                .as_ref()
+                .map(|negotiated| negotiated.limits.max_blob_chunk),
         }
     }
 
@@ -177,6 +181,12 @@ impl MasterState {
                 crate::view::Mutation::ArchiveProject { project } => {
                     if let Some(row) = view.projects.iter_mut().find(|row| row.id == *project) {
                         row.archived = true;
+                    }
+                    continue;
+                }
+                crate::view::Mutation::UnarchiveProject { project, .. } => {
+                    if let Some(row) = view.projects.iter_mut().find(|row| row.id == *project) {
+                        row.archived = false;
                     }
                     continue;
                 }

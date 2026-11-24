@@ -13,13 +13,13 @@ use protocol::{
 use crate::error::timestamp;
 use crate::view::{
     Actor, ApprovalOutcome, ApprovalRespondedView, ApprovalState, ApprovalSummaryView,
-    BlobChunkView, BlobRefView, ContentView, CreatedInvite, Delivery, DeviceInfoView, DeviceKind,
-    Effects, FailureClass, IntentReply, InviteInfoView, InviteLink, ItemKind, ItemState, LaneKind,
-    MasterInfoView, Mode, NotFoundEntity, PageCursor, PairingSecret, PreconditionView,
-    ProfileParams, ProfileView, ProjectView, ReasoningLevel, Replayed, RpcCode, RpcFailure,
-    RpcFailureDetail, RuleMatcher, SessionDetailView, SessionRow, SessionRuleView, SessionStatus,
-    StopAcceptedView, StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides,
-    WorkItemDetailView, WorkItemView,
+    AttemptState, AttemptView, BlobChunkView, BlobRefView, ContentView, CreatedInvite, Delivery,
+    DeviceInfoView, DeviceKind, Effects, FailureClass, IntentReply, InviteInfoView, InviteLink,
+    ItemKind, ItemState, LaneKind, MasterInfoView, Mode, NotFoundEntity, PageCursor, PairingSecret,
+    PreconditionView, ProfileParams, ProfileView, ProjectView, ReasoningLevel, Replayed, RpcCode,
+    RpcFailure, RpcFailureDetail, RuleMatcher, SessionDetailView, SessionRow, SessionRuleView,
+    SessionStatus, StopAcceptedView, StopTargetView, TitleSource, ToolEffect, ToolView,
+    TurnOverrides, WorkItemDetailView, WorkItemView,
 };
 
 pub(crate) const fn actor(actor: WireActor) -> Actor {
@@ -143,9 +143,26 @@ fn work_item_detail(master: MasterId, detail: WorkItemDetail) -> Result<WorkItem
         WorkItemPayload::EditAndResend(item) => Some(item.content),
         _ => None,
     };
+    let attempts = detail
+        .attempts
+        .into_iter()
+        .map(|attempt| {
+            Ok(AttemptView {
+                attempt: attempt.attempt,
+                started_at: timestamp("attempts.started_at_ms", attempt.started_at_ms)?,
+                finished_at: attempt
+                    .finished_at_ms
+                    .map(|ms| timestamp("attempts.finished_at_ms", ms))
+                    .transpose()?,
+                state: AttemptState::from_code(attempt.state.get()),
+            })
+        })
+        .collect::<Result<_, Error>>()?;
     Ok(WorkItemDetailView {
         item: work_item(master, detail.item)?,
         message: message.map(content_view),
+        attempts,
+        linked: detail.linked,
     })
 }
 

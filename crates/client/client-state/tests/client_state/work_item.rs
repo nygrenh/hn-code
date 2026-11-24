@@ -2,13 +2,14 @@
 
 use event_records::re_exports::BlobDigest;
 use protocol::{
-    BlobChunk, BlobRefW, ClientBody, Delivery, End, ItemKind, ItemState, MessageContent, OpenEnum,
-    ServerBody, TurnItem, TurnOverrides, WireBytes, WireDigest, WorkItemDetail, WorkItemPayload,
+    AttemptW, BlobChunk, BlobRefW, ClientBody, Delivery, End, ItemKind, ItemState, MessageContent,
+    OpenEnum, ServerBody, TurnItem, TurnOverrides, UnixMillis, WireBytes, WireDigest,
+    WorkItemDetail, WorkItemPayload,
 };
 use tau_client_state::ErrorKind;
 use tau_client_state::view::{
-    BlobChunkView, BlobRefView, BlobText, BlobTextStep, ContentView, Intent, IntentFailure,
-    IntentReply, IntentStatus, MAX_BLOB_TEXT_BYTES, ReadRequest, WorkItemDetailView,
+    AttemptState, BlobChunkView, BlobRefView, BlobText, BlobTextStep, ContentView, Intent,
+    IntentFailure, IntentReply, IntentStatus, MAX_BLOB_TEXT_BYTES, ReadRequest, WorkItemDetailView,
 };
 
 use crate::common::{Harness, qsession, statuses};
@@ -153,6 +154,89 @@ fn a_long_message_is_read_through_its_blob_chunk_by_chunk() {
     };
     assert_eq!(text, "é".repeat(5_000));
     assert_eq!(reads, 3, "10 000 bytes in 4 KiB reads");
+}
+
+fn attempt(number: u16, started: i64, finished: Option<i64>) -> AttemptW {
+    AttemptW {
+        attempt: number,
+        started_at_ms: UnixMillis(started),
+        finished_at_ms: finished.map(UnixMillis),
+        state: if finished.is_some() {
+            protocol::AttemptState::FINISHED
+        } else {
+            protocol::AttemptState::STARTED
+        },
+    }
+}
+
+fn with_history(attempts: Vec<AttemptW>, linked: Vec<id_base::ItemId>) -> ServerBody {
+    ServerBody::WorkItemDetail(WorkItemDetail {
+        item: item(1, 0, ItemState::QUEUED, 3),
+        payload: turn_payload(MessageContent::Inline {
+            markdown: String::from("hi"),
+        }),
+        attempts,
+        linked,
+    })
+}
+
+#[test]
+fn attempts_and_linked_retries_come_through_in_order() {
+    let mut harness = Harness::ready();
+    let detail = read_detail(
+        &mut harness,
+        with_history(
+            vec![attempt(1, 1_000, Some(2_000)), attempt(2, 3_000, None)],
+            vec![item_id(7), item_id(8)],
+        ),
+    );
+    let summary: Vec<_> = detail
+        .attempts
+        .iter()
+        .map(|attempt| {
+            (
+                attempt.attempt,
+                attempt.started_at.unix_millis(),
+                attempt.finished_at.map(|at| at.unix_millis()),
+                attempt.state,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (1, 1_000, Some(2_000), AttemptState::Finished),
+            (2, 3_000, None, AttemptState::Started),
+        ]
+    );
+    assert_eq!(detail.linked, [item_id(7), item_id(8)]);
+}
+
+#[test]
+fn an_unknown_attempt_state_is_kept_not_refused() {
+    let mut harness = Harness::ready();
+    let mut odd = attempt(1, 1_000, None);
+    odd.state = protocol::AttemptState::new(99);
+    let detail = read_detail(&mut harness, with_history(vec![odd], Vec::new()));
+    assert_eq!(detail.attempts[0].state, AttemptState::Unknown(99));
+}
+
+#[test]
+fn an_attempt_time_out_of_range_is_a_malformed_reply() {
+    for bad in [
+        attempt(1, i64::MAX, None),
+        attempt(1, 1_000, Some(i64::MAX)),
+    ] {
+        let mut harness = Harness::ready();
+        let status = read_item(&mut harness, with_history(vec![bad], Vec::new()));
+        assert!(
+            matches!(
+                status,
+                IntentStatus::Failed(IntentFailure::MalformedResponse)
+            ),
+            "{status:?}"
+        );
+    }
 }
 
 #[test]

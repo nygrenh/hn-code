@@ -15,17 +15,17 @@ use id_base::MasterId;
 pub use attention::{
     AttentionEntry, AttentionState, AttentionView, Notification, NotifyKind, ResolvedApprovalView,
 };
-pub use blob::{BlobText, BlobTextStep, MAX_BLOB_TEXT_BYTES, WorkItemDetailView};
+pub use blob::{AttemptView, BlobText, BlobTextStep, MAX_BLOB_TEXT_BYTES, WorkItemDetailView};
 pub use catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileParams,
     ProfileView, ProjectView, SessionDetailView, SessionListView, SessionRow, SessionRuleView,
     StopAcceptedView, StopTargetView, ToolView, ViewSource, WorkItemView,
 };
 pub use codes::{
-    ApprovalOutcome, ApprovalState, BlockAbortReason, BlockKind, DeviceKind, Effects, FailureClass,
-    FileChange, InterruptReason, ItemKind, ItemState, LaneKind, Mode, NotFoundEntity, OutputStream,
-    PolicyDecision, ReasoningLevel, RpcCode, SessionStatus, TitleSource, ToolEffect, ToolStatus,
-    TurnOrigin, TurnOutcome, TurnPhase, WorkspaceAction, WorkspaceOutcome,
+    ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, DeviceKind, Effects,
+    FailureClass, FileChange, InterruptReason, ItemKind, ItemState, LaneKind, Mode, NotFoundEntity,
+    OutputStream, PolicyDecision, ReasoningLevel, RpcCode, SessionStatus, TitleSource, ToolEffect,
+    ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, WorkspaceAction, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket,

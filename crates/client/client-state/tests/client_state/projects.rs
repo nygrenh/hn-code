@@ -1,4 +1,4 @@
-//! Project rename and archive intents: wire bodies, replies, typed failures and
+//! Project rename, archive and unarchive intents: wire bodies, replies, typed failures and
 //! the pending overlay on the session list.
 
 use protocol::{
@@ -60,6 +60,28 @@ fn archive() -> Mutation {
     Mutation::ArchiveProject {
         project: Q::new(master(), PROJECT),
     }
+}
+
+fn unarchive(revision: u32) -> Mutation {
+    Mutation::UnarchiveProject {
+        project: Q::new(master(), PROJECT),
+        expected_revision: revision,
+    }
+}
+
+/// `with_project`, but the feed holds `PROJECT` archived at revision 5.
+fn with_archived_project() -> Harness {
+    let mut harness = Harness::ready();
+    harness.push(
+        FEED_SUB,
+        ServerBody::SessionListSnapshotPage(SessionListSnapshotPage {
+            page: Page::Last,
+            projects: vec![project("tau", 5, Archived::Yes)],
+            sessions: Vec::new(),
+            cursor: FeedCursor { seq: 1 },
+        }),
+    );
+    harness
 }
 
 fn rejected(effects: &[tau_client_state::Effect], id: IntentId) -> IntentFailure {
@@ -254,8 +276,94 @@ fn archiving_an_unknown_project_fails_with_not_found_project() {
 }
 
 #[test]
+fn unarchive_sends_the_revision_shows_pending_then_takes_the_reply_row() {
+    let mut harness = with_archived_project();
+    let (id, effects) = harness.intent(Intent::Mutate(unarchive(5)));
+    let (corr, body) = request(&effects, |body| {
+        matches!(body, ClientBody::UnarchiveProject(_))
+    });
+    let ClientBody::UnarchiveProject(sent) = body else {
+        panic!("unarchive project");
+    };
+    assert_eq!((sent.project_id, sent.expected_revision), (PROJECT, 5));
+    assert!(!list(&harness).projects[0].archived, "pending overlay");
+    let effects = harness.reply(
+        corr,
+        ServerBody::ProjectUpdated(ProjectUpdated {
+            project: project("tau", 6, Archived::No),
+            replayed: Replayed::No,
+        }),
+    );
+    assert!(matches!(
+        statuses(&effects, id).as_slice(),
+        [IntentStatus::Completed(IntentReply::Project(view, _))] if !view.archived && view.revision == 6
+    ));
+    assert!(harness.state.outbox(master()).is_empty());
+    let project = &list(&harness).projects[0];
+    assert_eq!((project.archived, project.revision), (false, 6));
+}
+
+#[test]
+fn stale_or_not_archived_unarchive_fails_as_a_conflict_and_is_not_rebased() {
+    let mut harness = with_archived_project();
+    let (id, effects) = harness.intent(Intent::Mutate(unarchive(4)));
+    let (corr, _) = request(&effects, |body| {
+        matches!(body, ClientBody::UnarchiveProject(_))
+    });
+    let effects = harness.reply(corr, precondition(&PreconditionCurrent::Revision(5)));
+    let IntentFailure::Conflict(failure) = rejected(&effects, id) else {
+        panic!("a conflict");
+    };
+    assert_eq!(
+        failure.detail,
+        RpcFailureDetail::Precondition(PreconditionView::Revision(5))
+    );
+    assert!(harness.state.outbox(master()).is_empty());
+    assert!(list(&harness).projects[0].archived, "overlay dropped");
+}
+
+#[test]
+fn unarchiving_an_unknown_project_fails_with_not_found_project() {
+    let mut harness = with_archived_project();
+    let (id, effects) = harness.intent(Intent::Mutate(unarchive(5)));
+    let (corr, _) = request(&effects, |body| {
+        matches!(body, ClientBody::UnarchiveProject(_))
+    });
+    let effects = harness.reply(
+        corr,
+        rpc_error(&ErrorDetail::NotFound {
+            entity: NotFoundEntity::PROJECT,
+        }),
+    );
+    let IntentFailure::Rejected(failure) = rejected(&effects, id) else {
+        panic!("a rejection");
+    };
+    assert_eq!(
+        failure.detail,
+        RpcFailureDetail::NotFound(NotFoundView::Project)
+    );
+    assert!(list(&harness).projects[0].archived);
+}
+
+#[test]
+fn unarchive_at_revision_zero_is_refused_before_sending() {
+    let mut harness = with_archived_project();
+    let (id, effects) = harness.intent(Intent::Mutate(unarchive(0)));
+    assert!(
+        crate::fixtures::requests(&effects)
+            .iter()
+            .all(|(_, body)| !matches!(body, ClientBody::UnarchiveProject(_)))
+    );
+    assert!(matches!(
+        rejected(&effects, id),
+        IntentFailure::InvalidRequest { field } if field == "expected_revision"
+    ));
+    assert!(harness.state.outbox(master()).is_empty());
+}
+
+#[test]
 fn project_changes_are_scoped_to_their_master_and_no_session() {
-    for mutation in [rename("core", 4), archive()] {
+    for mutation in [rename("core", 4), archive(), unarchive(5)] {
         assert_eq!(mutation.master(), master());
         assert_eq!(mutation.session(), None);
         assert_eq!(mutation.item_kind(), None);

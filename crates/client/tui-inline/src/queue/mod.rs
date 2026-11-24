@@ -4,7 +4,8 @@ use crate::prelude::*;
 
 use client_state::re_exports::ItemId;
 use client_state::view::{
-    Delivery, ItemState, OutboxState, QueueEntry, QueueMove, QueueView, WorkItemView,
+    Delivery, ItemState, OutboxPersistence, OutboxState, QueueEntry, QueueMove, QueueView,
+    WorkItemView,
 };
 
 use crate::composer::ComposerKey;
@@ -105,12 +106,18 @@ impl QueuePanel {
                         queued: false,
                         delivery: provisional.delivery,
                         text: format!(
-                            "   …  {}{}",
+                            "   …  {}{}{}",
                             one_line(&provisional.preview),
                             if provisional.state == OutboxState::Conflict {
                                 "  (conflict)"
                             } else {
                                 "  (sending)"
+                            },
+                            // Lost if tau exits before the master confirms it.
+                            if provisional.persistence == OutboxPersistence::MemoryOnly {
+                                "  [not saved]"
+                            } else {
+                                ""
                             }
                         ),
                     },

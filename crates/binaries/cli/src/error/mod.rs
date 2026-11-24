@@ -120,7 +120,7 @@ impl Error {
 /// items can also be rebased.
 fn revision_hint(current: u32, change: Option<MutationKind>) -> String {
     match change {
-        Some(MutationKind::UpdateProject) => {
+        Some(MutationKind::UpdateProject | MutationKind::UnarchiveProject) => {
             format!(" (the project changed and is at revision {current}; rerun)")
         }
         _ => format!(" (the item is at revision {current}; rerun or pass --rebase)"),

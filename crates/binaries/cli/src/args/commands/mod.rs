@@ -209,6 +209,8 @@ pub(crate) enum ProjectsCommand {
     Rename(ProjectsRename),
     /// Archive a project whose sessions are all archived.
     Archive(ProjectArg),
+    /// Unarchive an archived project.
+    Unarchive(ProjectArg),
 }
 
 #[derive(Debug, Args)]

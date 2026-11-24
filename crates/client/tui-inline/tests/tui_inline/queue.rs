@@ -2,8 +2,9 @@
 use client_state::re_exports::{ItemId, Timestamp};
 use client_state::view::IntentId;
 use client_state::view::{
-    Actor, Delivery, ItemKind, ItemState, LaneKind, OutboxState, ProvisionalItem, Q, QueueEntry,
-    QueueItemRow, QueueLane, QueueMove, QueueView, SyncState, WorkItemView,
+    Actor, Delivery, ItemKind, ItemState, LaneKind, OutboxPersistence, OutboxState,
+    ProvisionalItem, Q, QueueEntry, QueueItemRow, QueueLane, QueueMove, QueueView, SyncState,
+    WorkItemView,
 };
 use tau_tui_inline::{ChoicePrompt, ComposerKey, QueueAction, QueuePanel};
 
@@ -215,6 +216,7 @@ fn a_provisional_row_shows_as_sending_and_is_not_selectable() {
         overrides: None,
         retry_of: None,
         state: OutboxState::Sent,
+        persistence: OutboxPersistence::Stored,
     })]);
     let mut panel = panel(&view);
     assert_eq!(panel.selected(), None);
@@ -225,7 +227,44 @@ fn a_provisional_row_shows_as_sending_and_is_not_selectable() {
         .map(|row| row.text().to_owned())
         .collect();
     assert!(
-        rows.iter().any(|row| row.contains("on its way  (sending)")),
+        rows.iter()
+            .any(|row| row.ends_with("on its way  (sending)")),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_memory_only_provisional_row_is_marked_not_saved() {
+    let provisional = |intent, preview: &str, persistence| {
+        QueueEntry::Provisional(ProvisionalItem {
+            intent: IntentId::new(intent),
+            kind: Some(ItemKind::Turn),
+            preview: preview.to_owned(),
+            delivery: Some(Delivery::NextTurn),
+            overrides: None,
+            retry_of: None,
+            state: OutboxState::Pending,
+            persistence,
+        })
+    };
+    let view = queue(vec![
+        provisional(1, "kept", OutboxPersistence::Stored),
+        provisional(2, "huge", OutboxPersistence::MemoryOnly),
+    ]);
+    let rows: Vec<String> = panel(&view)
+        .layout(80, 10)
+        .iter()
+        .map(|row| row.text().to_owned())
+        .collect();
+    let row = |needle: &str| {
+        rows.iter()
+            .find(|row| row.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} in {rows:#?}"))
+            .clone()
+    };
+    assert!(row("kept").ends_with("kept  (sending)"), "{rows:#?}");
+    assert!(
+        row("huge").ends_with("huge  (sending)  [not saved]"),
         "{rows:#?}"
     );
 }

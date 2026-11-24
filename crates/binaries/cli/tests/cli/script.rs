@@ -28,6 +28,8 @@ use crate::fake::{Commit, Reply, Shared, WorkspaceRequest, granted};
 pub(crate) const PROJECT: ProjectId = ProjectId::from_bytes([3; 16]);
 /// A project with no active session: archiving it succeeds. `PROJECT` has one.
 pub(crate) const IDLE_PROJECT: ProjectId = ProjectId::from_bytes([4; 16]);
+/// An archived project at revision 3, listed only with archived projects.
+pub(crate) const ARCHIVED_PROJECT: ProjectId = ProjectId::from_bytes([6; 16]);
 pub(crate) const SESSION: SessionId = SessionId::from_bytes([1; 16]);
 pub(crate) const ITEM: ItemId = ItemId::from_bytes([21; 16]);
 pub(crate) const PROFILE: ProfileId = ProfileId::from_bytes([5; 16]);
@@ -152,9 +154,47 @@ pub(crate) fn respond(
                 replayed: Replayed::No,
             }))
         }
-        ClientBody::ListProjects(_) => reply(ServerBody::ProjectList(ProjectList {
-            projects: vec![project()],
-        })),
+        ClientBody::ListProjects(list) => {
+            let mut projects = vec![project()];
+            if list.include_archived == Archived::Yes {
+                projects.push(archived_project());
+            }
+            reply(ServerBody::ProjectList(ProjectList { projects }))
+        }
+        ClientBody::UnarchiveProject(unarchive) => {
+            shared
+                .seen
+                .lock()
+                .unwrap()
+                .push(crate::fake::Seen::UnarchiveProject {
+                    project: unarchive.project_id,
+                    expected: unarchive.expected_revision,
+                });
+            let mut project = match unarchive.project_id {
+                ARCHIVED_PROJECT => archived_project(),
+                PROJECT => project(),
+                _ => {
+                    let detail = ErrorDetail::NotFound {
+                        entity: protocol::NotFoundEntity::PROJECT,
+                    };
+                    return reply(ServerBody::WireError(
+                        WireError::new(&detail, "no such project", None).unwrap(),
+                    ));
+                }
+            };
+            if project.archived == Archived::No || unarchive.expected_revision != project.revision {
+                return reply(crate::queue_script::precondition(
+                    &PreconditionCurrent::Revision(project.revision),
+                    "project revision is stale or it is not archived",
+                ));
+            }
+            project.archived = Archived::No;
+            project.revision += 1;
+            reply(ServerBody::ProjectUpdated(ProjectUpdated {
+                project,
+                replayed: Replayed::No,
+            }))
+        }
         ClientBody::CreateSession(_) => reply(ServerBody::SessionUpdated(SessionUpdated {
             session: session(),
             replayed: Replayed::No,
@@ -334,6 +374,16 @@ pub(crate) fn project() -> ProjectInfo {
         created_at_ms: UnixMillis(1_000),
         revision: 1,
         ext: Vec::new(),
+    }
+}
+
+fn archived_project() -> ProjectInfo {
+    ProjectInfo {
+        project_id: ARCHIVED_PROJECT,
+        name: String::from("old"),
+        archived: Archived::Yes,
+        revision: 3,
+        ..project()
     }
 }
 

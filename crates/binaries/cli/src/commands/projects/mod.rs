@@ -1,6 +1,8 @@
 //! `tau projects …`.
 use crate::prelude::*;
 
+use client_runtime::re_exports::MasterId;
+use client_state::re_exports::ProjectId;
 use client_state::view::{
     IncludeArchived, Intent, IntentReply, Mutation, ProjectView, Q, ReadRequest,
 };
@@ -9,6 +11,7 @@ use serde_json::json;
 use super::catalog::{archived, ask};
 use super::{connect, unexpected};
 use crate::args::{ProjectArg, ProjectsAdd, ProjectsLs, ProjectsRename};
+use crate::client::Client;
 use crate::config::Settings;
 use crate::output;
 
@@ -80,30 +83,63 @@ pub(crate) async fn rename(
         return Err(cli_err!(Usage, "the name is empty"));
     }
     let (mut client, master) = connect(settings, wanted).await?;
-    let read = ReadRequest::ListProjects {
-        master,
-        include_archived: IncludeArchived::Yes,
-    };
-    let reply = match client.request(Intent::Read(read)).await {
-        Ok(IntentReply::Projects(projects)) => {
-            match projects.iter().find(|row| *row.id.id() == args.project) {
-                Some(project) => {
-                    let update = Mutation::UpdateProject {
-                        project: Q::new(master, args.project),
-                        expected_revision: project.revision,
-                        name: Some(args.name),
-                        default_branch: None,
-                    };
-                    client.request(Intent::Mutate(update)).await
-                }
-                None => Err(cli_err!(Usage, "no such project on this master")),
-            }
+    let reply = match revision(&mut client, master, args.project).await {
+        Ok(expected_revision) => {
+            let update = Mutation::UpdateProject {
+                project: Q::new(master, args.project),
+                expected_revision,
+                name: Some(args.name),
+                default_branch: None,
+            };
+            client.request(Intent::Mutate(update)).await
         }
-        Ok(_) => Err(unexpected()),
         Err(error) => Err(error),
     };
     client.shutdown().await;
     print_project(reply?, json, Some("renamed"))
+}
+
+/// Unarchives a project against the revision just read.
+///
+/// # Errors
+///
+/// [`ErrorKind::Usage`] for an unknown project; a concurrent edit, or a project that
+/// is not archived, is [`ErrorKind::Conflict`]; connection and request failures.
+pub(crate) async fn unarchive(
+    settings: &Settings,
+    wanted: Option<&str>,
+    args: ProjectArg,
+    json: bool,
+) -> Result<Exit, Error> {
+    let (mut client, master) = connect(settings, wanted).await?;
+    let reply = match revision(&mut client, master, args.project).await {
+        Ok(expected_revision) => {
+            let change = Mutation::UnarchiveProject {
+                project: Q::new(master, args.project),
+                expected_revision,
+            };
+            client.request(Intent::Mutate(change)).await
+        }
+        Err(error) => Err(error),
+    };
+    client.shutdown().await;
+    print_project(reply?, json, Some("unarchived"))
+}
+
+/// The project's current revision, archived or not.
+async fn revision(client: &mut Client, master: MasterId, project: ProjectId) -> Result<u32, Error> {
+    let read = ReadRequest::ListProjects {
+        master,
+        include_archived: IncludeArchived::Yes,
+    };
+    let IntentReply::Projects(projects) = client.request(Intent::Read(read)).await? else {
+        return Err(unexpected());
+    };
+    projects
+        .iter()
+        .find(|row| *row.id.id() == project)
+        .map(|row| row.revision)
+        .ok_or_else(|| cli_err!(Usage, "no such project on this master"))
 }
 
 /// Archives a project; the master refuses while any of its sessions is not archived.

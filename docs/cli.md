@@ -67,9 +67,10 @@ tau projects add <name> <absolute repo path> [--branch <branch>]
 tau projects ls [--archived]
 tau projects rename <project> <name>
 tau projects archive <project>
+tau projects unarchive <project>
 ```
 
-`<project>` is a project id. `rename` reads the project's revision and renames against it; an edit made meanwhile by another client exits 12; rerun to rename the current revision. `archive` exits 12 (`active_sessions`) while any of the project's sessions is not archived. Archived projects are listed only with `--archived`; there is no unarchive.
+`<project>` is a project id. `rename` reads the project's revision and renames against it; an edit made meanwhile by another client exits 12; rerun to rename the current revision. `archive` exits 12 (`active_sessions`) while any of the project's sessions is not archived. Archived projects are listed only with `--archived`. `unarchive` reads the project's revision and unarchives against it; it exits 12 when the project changed meanwhile or is not archived; rerun.
 
 ## Model profiles
 
@@ -237,7 +238,7 @@ tau apply <session> [--target <branch>] [--wait]
 Exit 12 covers every refused precondition and lost race:
 
 - a queue edit against a stale item revision (rerun, or pass `--rebase`);
-- `projects rename` after another client changed the project (rerun);
+- `projects rename` or `projects unarchive` after another client changed the project (rerun);
 - `--idempotency-key` already used for a different change;
 - `devices revoke` or `masters rm --revoke` of the master's last active device (`last_device`);
 - `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`);

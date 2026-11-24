@@ -2,7 +2,8 @@
 use crate::prelude::*;
 
 use id_base::{
-    ApprovalId, DeviceId, InviteId, ItemId, MasterId, ProjectId, RuleId, SessionId, TurnId,
+    ApprovalId, DeviceId, InviteId, ItemId, MasterId, ProfileId, ProjectId, RuleId, SessionId,
+    TurnId,
 };
 
 use super::super::catalog::ProfileParams;
@@ -50,11 +51,19 @@ pub enum Mutation {
         /// New default branch; `None` keeps it.
         default_branch: Option<String>,
     },
-    /// Archives a project whose sessions are all archived. The protocol has no
-    /// unarchive.
+    /// Archives a project whose sessions are all archived.
     ArchiveProject {
         /// The project.
         project: Q<ProjectId>,
+    },
+    /// Unarchives an archived project. A stale `expected_revision`, or a project
+    /// that is not archived, fails with [`IntentFailure::Conflict`]; it is never
+    /// rebased. Revision 0 is refused before sending.
+    UnarchiveProject {
+        /// The project.
+        project: Q<ProjectId>,
+        /// The project revision this change was made against.
+        expected_revision: u32,
     },
     /// Creates a session.
     CreateSession {
@@ -222,6 +231,15 @@ pub enum Mutation {
         /// API key.
         secret: Option<SecretBytes>,
     },
+    /// Replaces a profile's stored API key. Sent once, never stored or resent.
+    SetProfileSecret {
+        /// The master.
+        master: MasterId,
+        /// The profile.
+        profile: ProfileId,
+        /// The new API key.
+        secret: SecretBytes,
+    },
     /// Answers a pending approval. First writer wins: a late answer fails with
     /// [`IntentFailure::ApprovalResolved`].
     RespondApproval {
@@ -314,6 +332,8 @@ pub enum MutationKind {
     UpdateProject,
     /// [`Mutation::ArchiveProject`].
     ArchiveProject,
+    /// [`Mutation::UnarchiveProject`].
+    UnarchiveProject,
     /// [`Mutation::CreateSession`].
     CreateSession,
     /// [`Mutation::RenameSession`].
@@ -350,6 +370,8 @@ pub enum MutationKind {
     Stop,
     /// [`Mutation::AddProfile`].
     AddProfile,
+    /// [`Mutation::SetProfileSecret`].
+    SetProfileSecret,
     /// [`Mutation::RespondApproval`].
     RespondApproval,
     /// [`Mutation::Execute`].
@@ -382,13 +404,15 @@ impl Mutation {
         match self {
             Self::RegisterProject { master, .. }
             | Self::AddProfile { master, .. }
+            | Self::SetProfileSecret { master, .. }
             | Self::CreateInvite { master, .. }
             | Self::RevokeInvite { master, .. }
             | Self::RenameDevice { master, .. }
             | Self::RevokeDevice { master, .. } => Scope::Master(*master),
             Self::CreateSession { project, .. }
             | Self::UpdateProject { project, .. }
-            | Self::ArchiveProject { project } => Scope::Project(*project),
+            | Self::ArchiveProject { project }
+            | Self::UnarchiveProject { project, .. } => Scope::Project(*project),
             Self::RenameSession { session, .. }
             | Self::ArchiveSession { session }
             | Self::UnarchiveSession { session }
@@ -426,6 +450,7 @@ impl Mutation {
             Self::RegisterProject { .. } => MutationKind::RegisterProject,
             Self::UpdateProject { .. } => MutationKind::UpdateProject,
             Self::ArchiveProject { .. } => MutationKind::ArchiveProject,
+            Self::UnarchiveProject { .. } => MutationKind::UnarchiveProject,
             Self::CreateSession { .. } => MutationKind::CreateSession,
             Self::RenameSession { .. } => MutationKind::RenameSession,
             Self::ArchiveSession { .. } => MutationKind::ArchiveSession,
@@ -444,6 +469,7 @@ impl Mutation {
             Self::CancelQueueItem { .. } => MutationKind::CancelQueueItem,
             Self::Stop { .. } => MutationKind::Stop,
             Self::AddProfile { .. } => MutationKind::AddProfile,
+            Self::SetProfileSecret { .. } => MutationKind::SetProfileSecret,
             Self::RespondApproval { .. } => MutationKind::RespondApproval,
             Self::Execute { .. } => MutationKind::Execute,
             Self::Commit { .. } => MutationKind::Commit,
@@ -541,7 +567,7 @@ impl Mutation {
             Self::AddProfile {
                 secret: Some(_),
                 ..
-            }
+            } | Self::SetProfileSecret { .. }
         )
     }
 

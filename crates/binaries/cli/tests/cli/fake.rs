@@ -92,6 +92,7 @@ pub(crate) enum Seen {
     RevokeInvite(InviteId),
     UpdateProject { expected: u32, name: Option<String> },
     ArchiveProject(ProjectId),
+    UnarchiveProject { project: ProjectId, expected: u32 },
 }
 
 /// How a keyed request meets the idempotency table.

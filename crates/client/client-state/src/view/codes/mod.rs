@@ -176,6 +176,10 @@ view_code!(
     }
 );
 view_code!(
+    /// State of one execution attempt of a work item.
+    AttemptState { Started = 1 => "started", Finished = 2 => "finished" }
+);
+view_code!(
     /// Queue lane kind.
     LaneKind {
         Control = 1 => "control",

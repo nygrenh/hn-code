@@ -6,7 +6,7 @@ use id_base::{ItemId, SessionId};
 
 use super::catalog::WorkItemView;
 use super::codes::{ItemKind, ItemState, LaneKind};
-use super::intent::{Delivery, IntentId, OutboxState, TurnOverrides};
+use super::intent::{Delivery, IntentId, OutboxPersistence, OutboxState, TurnOverrides};
 use super::session::SyncState;
 
 /// A change this client sent that has no item yet: shown at its lane's tail.
@@ -26,6 +26,8 @@ pub struct ProvisionalItem {
     pub retry_of: Option<ItemId>,
     /// Where the outbox has it.
     pub state: OutboxState,
+    /// Whether it survives a restart; a memory-only change is lost on exit.
+    pub persistence: OutboxPersistence,
 }
 
 /// An item the master reported, with this client's pending edits applied.

@@ -1,8 +1,8 @@
-//! `tau projects rename` and `tau projects archive` against the fake master.
+//! `tau projects rename`, `archive` and `unarchive` against the fake master.
 
 use crate::common::Env;
 use crate::fake::{FakeMaster, Options, Seen};
-use crate::script::{IDLE_PROJECT, PROJECT};
+use crate::script::{ARCHIVED_PROJECT, IDLE_PROJECT, PROJECT};
 
 async fn paired() -> (Env, FakeMaster) {
     let fake = FakeMaster::start(Options::default()).await;
@@ -103,4 +103,86 @@ async fn archive_prints_the_archived_project_and_a_live_session_is_a_conflict() 
             Seen::ArchiveProject(PROJECT)
         ]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unarchive_sends_the_listed_revision_and_prints_the_project() {
+    let (env, fake) = paired().await;
+    let json = env
+        .run(
+            &[
+                "--json",
+                "projects",
+                "unarchive",
+                &ARCHIVED_PROJECT.to_string(),
+            ],
+            "",
+        )
+        .await
+        .json();
+    assert_eq!(json["project"]["id"], ARCHIVED_PROJECT.to_string());
+    assert_eq!(json["project"]["archived"], false);
+    assert_eq!(json["project"]["revision"], 4);
+    let text = env
+        .run(
+            &["projects", "unarchive", &ARCHIVED_PROJECT.to_string()],
+            "",
+        )
+        .await;
+    assert_eq!(text.code, 0, "{text:?}");
+    assert!(text.stdout.starts_with("unarchived "), "{text:?}");
+    assert_eq!(
+        fake.seen(),
+        [
+            Seen::UnarchiveProject {
+                project: ARCHIVED_PROJECT,
+                expected: 3
+            },
+            Seen::UnarchiveProject {
+                project: ARCHIVED_PROJECT,
+                expected: 3
+            },
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unarchiving_a_project_that_is_not_archived_is_a_conflict_with_the_project_hint() {
+    let (env, fake) = paired().await;
+    let refused = env
+        .run(
+            &["--json", "projects", "unarchive", &PROJECT.to_string()],
+            "",
+        )
+        .await;
+    assert_eq!(refused.code, 12, "{refused:?}");
+    let error = error_json(&refused.stderr);
+    assert_eq!(error["error"]["kind"], "conflict");
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("the project changed and is at revision 1; rerun"),
+        "{message}"
+    );
+    assert!(!message.contains("--rebase"), "{message}");
+    assert_eq!(
+        fake.seen(),
+        [Seen::UnarchiveProject {
+            project: PROJECT,
+            expected: 1
+        }]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unarchive_refuses_an_unknown_project_before_sending() {
+    let (env, fake) = paired().await;
+    let unknown = env
+        .run(
+            &["--json", "projects", "unarchive", &IDLE_PROJECT.to_string()],
+            "",
+        )
+        .await;
+    assert_eq!(unknown.code, 2, "{unknown:?}");
+    assert_eq!(error_json(&unknown.stderr)["error"]["kind"], "usage");
+    assert!(fake.seen().is_empty(), "nothing reached the master");
 }

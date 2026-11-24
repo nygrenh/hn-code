@@ -127,16 +127,18 @@ fn a_stale_revision_hint_names_the_rebase_only_for_queue_items() {
         retry_after_ms: None,
         detail: RpcFailureDetail::Precondition(PreconditionView::Revision(7)),
     });
-    let project = Error::intent(&stale, None, Some(MutationKind::UpdateProject));
-    assert_eq!(project.kind(), ErrorKind::Conflict);
-    assert!(
-        project
-            .message()
-            .contains("the project changed and is at revision 7; rerun"),
-        "{project:?}"
-    );
-    for word in ["--rebase", "item", "queue"] {
-        assert!(!project.message().contains(word), "{word}: {project:?}");
+    for change in [MutationKind::UpdateProject, MutationKind::UnarchiveProject] {
+        let project = Error::intent(&stale, None, Some(change));
+        assert_eq!(project.kind(), ErrorKind::Conflict);
+        assert!(
+            project
+                .message()
+                .contains("the project changed and is at revision 7; rerun"),
+            "{project:?}"
+        );
+        for word in ["--rebase", "item", "queue"] {
+            assert!(!project.message().contains(word), "{word}: {project:?}");
+        }
     }
     for change in [Some(MutationKind::ReplaceQueueItem), None] {
         let item = Error::intent(&stale, None, change);
