@@ -41,7 +41,7 @@ impl LocalExecutorConfig {
         self
     }
 
-    /// Sets how long a group has between SIGTERM and SIGKILL.
+    /// Sets how long a group has between SIGTERM and SIGKILL; unused on Windows.
     #[must_use]
     pub const fn with_kill_grace(mut self, grace: Duration) -> Self {
         self.kill_grace = grace;

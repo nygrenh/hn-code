@@ -101,15 +101,7 @@ impl Git {
         for name in SCRUBBED_ENV {
             command.env_remove(name);
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.as_std_mut().process_group(0);
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|error| worktree_git_err!(Spawn, "failed to start git", error))?;
-        let group = child.id();
+        let (mut child, tree) = kill::spawn(&mut command)?;
         let pipe = child.stdout.take();
         let read = read_stdout(pipe, stdout);
         tokio::pin!(read);
@@ -120,7 +112,7 @@ impl Git {
             if let (Some(status), Some(_)) = (status, &captured)
                 && let Some((stdout, truncated)) = captured.take()
             {
-                kill::reap_group(group)?;
+                kill::reap_tree(&tree)?;
                 return Ok(Output {
                     status,
                     stdout,
@@ -134,16 +126,16 @@ impl Git {
                 result = &mut read, if captured.is_none() => match result {
                     Ok(output) => captured = Some(output),
                     Err(error) => {
-                        kill::terminate(&mut child, group, status.is_some()).await?;
+                        kill::terminate(&mut child, &tree, status.is_some()).await?;
                         return Err(error);
                     }
                 },
                 () = tokio::time::sleep_until(deadline) => {
-                    kill::terminate(&mut child, group, status.is_some()).await?;
+                    kill::terminate(&mut child, &tree, status.is_some()).await?;
                     return Err(worktree_git_err!(Timeout, "git operation timed out"));
                 }
                 () = control.cancellation().cancelled() => {
-                    kill::terminate(&mut child, group, status.is_some()).await?;
+                    kill::terminate(&mut child, &tree, status.is_some()).await?;
                     return Err(worktree_git_err!(Cancelled, "git operation was cancelled"));
                 }
             }

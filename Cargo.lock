@@ -4757,6 +4757,7 @@ dependencies = [
  "tau-base",
  "tau-error-base",
  "tau-exec",
+ "tau-process-tree-base",
  "tokio",
 ]
 
@@ -4960,6 +4961,15 @@ dependencies = [
  "tau-observe-base",
  "tau-runtime-base",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "tau-process-tree-base"
+version = "0.1.0"
+dependencies = [
+ "tau-error-base",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5193,6 +5203,7 @@ dependencies = [
  "rustix 1.1.4",
  "tau-base",
  "tau-error-base",
+ "tau-process-tree-base",
  "tau-worktree",
  "tokio",
 ]

@@ -316,6 +316,9 @@
               pkgs.lldb
             ];
 
+          # C cross compiler for the x86_64-pc-windows-gnu target.
+          mingwCc = pkgs.pkgsCross.mingwW64.stdenv.cc;
+
           # Runtime-only: kept off PATH and out of checks and build inputs.
           guiRuntimeLibraries = lib.optionals pkgs.stdenv.isLinux [
             pkgs.wayland
@@ -470,6 +473,23 @@
             default = mkDevShell corePackages;
 
             full = mkDevShell fullPackages;
+          }
+          // lib.optionalAttrs pkgs.stdenv.isLinux {
+            # `nix develop .#windows --command scripts/check_windows.sh` cross-checks
+            # the Windows build; C code in build scripts needs the mingw compiler.
+            # Absolute paths, not `packages`: the cross wrapper's setup hook would
+            # point the host CC and AR at mingw.
+            windows = (mkDevShell corePackages).overrideAttrs (old: {
+              CC_x86_64_pc_windows_gnu = "${mingwCc}/bin/x86_64-w64-mingw32-gcc";
+              AR_x86_64_pc_windows_gnu = "${mingwCc.bintools}/bin/x86_64-w64-mingw32-ar";
+              CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "${mingwCc}/bin/x86_64-w64-mingw32-gcc";
+              # Rust's windows-gnu std links libpthread.a.
+              CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS = "-L native=${pkgs.pkgsCross.mingwW64.windows.pthreads}/lib";
+              # Only target-prefixed tools; rustc calls dlltool when linking tests.
+              shellHook = old.shellHook + ''
+                export PATH="${mingwCc.bintools}/bin:$PATH"
+              '';
+            });
           };
 
           packages = {

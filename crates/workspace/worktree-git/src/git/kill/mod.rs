@@ -1,30 +1,68 @@
-//! Termination and reaping of a git child and its process group.
+//! Containment, termination and reaping of a git child and its descendants.
 //!
-//! On unix, git leads its own process group, signalled with rustix. Elsewhere
-//! there is no group: only the direct child is killed and descendants survive.
-#![cfg_attr(
-    not(unix),
-    expect(unused_variables, reason = "process groups are unix-only")
-)]
+//! On unix git leads its own process group, signalled with rustix. On Windows git
+//! starts suspended inside a job object (`tau-process-tree-base`) that kills its
+//! members when terminated or dropped.
 use crate::prelude::*;
 
+#[cfg(windows)]
+use process_tree_base::Job;
 #[cfg(unix)]
 use rustix::{
     io::Errno,
     process::{Pid, Signal, kill_process_group},
 };
-use tokio::process::Child;
+use tokio::process::{Child, Command};
 
-/// Kills the process group and the direct child, then waits for the child.
+/// The process tree of one git child.
+pub(super) struct Tree {
+    #[cfg(unix)]
+    group: Option<u32>,
+    #[cfg(windows)]
+    job: Job,
+}
+
+impl Tree {
+    /// Kills every remaining member; one that is already gone needs nothing.
+    fn kill(&self) -> Result<(), Error> {
+        #[cfg(unix)]
+        if let Some(id) = self.group {
+            kill_group(id)?;
+        }
+        #[cfg(windows)]
+        self.job
+            .terminate()
+            .map_err(|error| worktree_git_err!(Cleanup, "git job termination failed", error))?;
+        Ok(())
+    }
+}
+
+/// Spawns git as the root of a new process tree.
+#[cfg(unix)]
+pub(super) fn spawn(command: &mut Command) -> Result<(Child, Tree), Error> {
+    let child = command
+        .process_group(0)
+        .spawn()
+        .map_err(|error| worktree_git_err!(Spawn, "failed to start git", error))?;
+    let group = child.id();
+    Ok((child, Tree { group }))
+}
+
+/// Spawns git as the root of a new process tree.
+#[cfg(windows)]
+pub(super) fn spawn(command: &mut Command) -> Result<(Child, Tree), Error> {
+    let (child, job) = process_tree_base::spawn(command)
+        .map_err(|error| worktree_git_err!(Spawn, "failed to start git", error))?;
+    Ok((child, Tree { job }))
+}
+
+/// Kills the tree and the direct child, then waits for the child.
 pub(super) async fn terminate(
     child: &mut Child,
-    group: Option<u32>,
+    tree: &Tree,
     direct_exited: bool,
 ) -> Result<(), Error> {
-    #[cfg(unix)]
-    if let Some(id) = group {
-        kill_group(id)?;
-    }
+    tree.kill()?;
     if !direct_exited {
         child
             .start_kill()
@@ -38,12 +76,8 @@ pub(super) async fn terminate(
 }
 
 /// Kills descendants git left behind after a normal exit.
-pub(super) fn reap_group(group: Option<u32>) -> Result<(), Error> {
-    #[cfg(unix)]
-    if let Some(id) = group {
-        kill_group(id)?;
-    }
-    Ok(())
+pub(super) fn reap_tree(tree: &Tree) -> Result<(), Error> {
+    tree.kill()
 }
 
 /// Sends SIGKILL to the group; a group that is already gone needs no signal.
