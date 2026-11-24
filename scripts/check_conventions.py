@@ -14,7 +14,10 @@ error-base implementation itself is exempt because it implements and tests the
 constructors used by the generated macros. The SQLx rule requires compile-time
 query macros instead of runtime query functions. Alias handling is
 conservative: Tree-sitter parses syntax, not Rust name resolution or macro
-expansion.
+expansion. The global-state rule rejects ``static mut`` and statics or
+``thread_local!`` values whose type names interior-mutable state in library
+crates' non-test code; immutable statics, including ``OnceLock``/``LazyLock``
+of immutable values, are allowed.
 """
 
 from __future__ import annotations
@@ -56,6 +59,15 @@ CALL_QUERY = Query(
 PRELUDE_IMPORT = "use crate::prelude::*;"
 SUPPORT_MODULES = frozenset({"prelude.rs", "re_exports.rs"})
 ROOT_FILES = frozenset({"lib.rs", "main.rs"})
+# Type names that make a static process-global mutable state.
+MUTABLE_STATE_TYPE = re.compile(
+    r"\b(?:Mutex|RwLock|ReentrantMutex|Condvar|Atomic\w*|Cell|RefCell|UnsafeCell"
+    r"|SyncUnsafeCell|Semaphore|Notify|mpsc|watch|broadcast)\b"
+)
+GLOBAL_STATE_MACROS = frozenset({"thread_local", "lazy_static"})
+CFG_TEST = re.compile(r"^cfg\s*\(\s*(?:test\s*\)|all\s*\(\s*test\b)")
+# Reviewed exceptions: (path suffix, static name) -> reason.
+GLOBAL_STATE_ALLOWLIST: dict[tuple[str, str], str] = {}
 
 
 @dataclass(frozen=True)
@@ -359,6 +371,87 @@ def _sqlx_diagnostics(root: Node, source: bytes, path: Path) -> list[Diagnostic]
     return diagnostics
 
 
+def _is_library_source(path: Path, repository_root: Path | None) -> bool:
+    parts = path.parts
+    if "src" not in parts or "fuzz" in parts:
+        return False
+    index = len(parts) - 1 - parts[::-1].index("src")
+    inner = parts[index + 1 :]
+    if not inner or inner[0] in {"tests", "bin"} or inner == ("main.rs",):
+        return False
+    if repository_root is not None:
+        src = (path if path.is_absolute() else repository_root / path).parents[len(inner) - 1]
+        if not (src / "lib.rs").is_file() and (src / "main.rs").is_file():
+            return False
+    return True
+
+
+def _is_cfg_test(node: Node, source: bytes) -> bool:
+    """Return whether ``node`` or an enclosing item is ``#[cfg(test)]``."""
+
+    current: Node | None = node
+    while current is not None:
+        sibling = current.prev_named_sibling
+        while sibling is not None and sibling.type in {"attribute_item", "line_comment", "block_comment"}:
+            attribute = next((child for child in sibling.named_children if child.type == "attribute"), None)
+            if attribute is not None and CFG_TEST.match(_node_text(attribute, source)):
+                return True
+            sibling = sibling.prev_named_sibling
+        current = current.parent
+    return False
+
+
+def _has_inner_cfg_test(root: Node, source: bytes) -> bool:
+    for child in root.children:
+        if child.type == "inner_attribute_item":
+            attribute = next((item for item in child.named_children if item.type == "attribute"), None)
+            if attribute is not None and CFG_TEST.match(_node_text(attribute, source)):
+                return True
+    return False
+
+
+def _global_state_diagnostics(
+    root: Node, source: bytes, path: Path, repository_root: Path | None
+) -> list[Diagnostic]:
+    if not _is_library_source(path, repository_root) or _has_inner_cfg_test(root, source):
+        return []
+    diagnostics: list[Diagnostic] = []
+    stack: list[Node] = [root]
+    while stack:
+        node = stack.pop()
+        stack.extend(reversed(node.children))
+        message = None
+        name = ""
+        if node.type == "static_item":
+            name_node = node.child_by_field_name("name")
+            type_node = node.child_by_field_name("type")
+            name = "" if name_node is None else _node_text(name_node, source)
+            if any(child.type == "mutable_specifier" for child in node.children):
+                message = f"static mut {name} is process-global mutable state"
+            elif type_node is not None and MUTABLE_STATE_TYPE.search(_node_text(type_node, source)):
+                message = f"static {name} holds process-global mutable state"
+        elif node.type == "macro_invocation" and node.children:
+            macro = _node_text(node.children[0], source).split("::")[-1]
+            body = next((child for child in node.children if child.type == "token_tree"), None)
+            if macro in GLOBAL_STATE_MACROS and body is not None and MUTABLE_STATE_TYPE.search(_node_text(body, source)):
+                name = _first_identifier(body) or ""
+                message = f"{macro}! {name} holds process-global mutable state"
+        if message is None or _is_cfg_test(node, source):
+            continue
+        if any(path.as_posix().endswith(suffix) and allowed == name for suffix, allowed in GLOBAL_STATE_ALLOWLIST):
+            continue
+        row, byte_column = node.start_point
+        diagnostics.append(
+            Diagnostic(
+                path,
+                row + 1,
+                _display_column(source, row, byte_column),
+                message + "; library crates must not keep it (inject state or use a test-only constructor)",
+            )
+        )
+    return diagnostics
+
+
 def scan_source(
     source: bytes | str,
     path: Path = Path("<source>"),
@@ -393,6 +486,7 @@ def scan_source(
                 )
             )
     diagnostics.extend(_sqlx_diagnostics(root, source_bytes, path))
+    diagnostics.extend(_global_state_diagnostics(root, source_bytes, path, repository_root))
     return diagnostics
 
 
