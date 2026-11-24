@@ -1,12 +1,10 @@
 //! Attention feed lifecycle, notifications to the embedder, and approval answers.
 
-use std::time::Duration;
-
 use protocol::ClientBody;
 use tau_client_runtime::re_exports::MasterId;
 use tau_client_runtime::re_exports::view::{
     Actor, ApprovalDecision, ApprovalState, ClientEvent, Intent, IntentFailure, IntentId,
-    IntentReply, IntentStatus, Mutation, NotifyKind, Q,
+    IntentReply, IntentStatus, Mutation, NotifyKind, Q, ReadRequest,
 };
 use tau_client_runtime::{AttentionFeed, ClientHandle, EventStream, RuntimeConfig, RuntimeEvent};
 
@@ -159,9 +157,22 @@ async fn attention_feed_off_never_subscribes() {
         })
         .await;
         assert!(!snapshot.master(fake.id()).unwrap().attention().followed);
-        // Subscriptions go out in one batch; give a stray one time to arrive.
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let seen = fake.drain();
+        // Frames reach the fake in order, so one sent after the subscriptions bounds them.
+        handle
+            .intent(Intent::Read(ReadRequest::ListDevices(fake.id())))
+            .unwrap();
+        let mut seen = Vec::new();
+        fake.expect(|next| match next {
+            Seen::Frame {
+                body: ClientBody::ListDevices(_),
+                ..
+            } => Some(()),
+            other => {
+                seen.push(other);
+                None
+            }
+        })
+        .await;
         assert!(
             !seen.iter().any(|seen| matches!(
                 seen,

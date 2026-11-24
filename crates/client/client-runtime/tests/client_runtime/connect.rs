@@ -1,7 +1,5 @@
 //! Connecting, pinning, reconnecting and per-connection limits.
 
-use std::time::Duration;
-
 use protocol::{ClientBody, FeedCursor};
 use tau_client_runtime::re_exports::ClientRegistry;
 use tau_client_runtime::re_exports::view::{
@@ -9,7 +7,10 @@ use tau_client_runtime::re_exports::view::{
 };
 use tau_client_runtime::{MasterKey, RuntimeEvent};
 
-use crate::common::{Fixture, bounded, config, deadline, phase, wait_event, wait_for, wait_ready};
+use crate::common::{
+    Fixture, assert_holds, bounded, config, deadline, phase, retry_window, wait_event, wait_for,
+    wait_ready,
+};
 use crate::fake::{FEED_CURSOR, FakeMaster, Options, Seen};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -80,8 +81,14 @@ async fn wrong_pinned_key_stops_connecting_before_the_device_key_is_sent() {
         .await;
         fake.expect(|seen| matches!(seen, Seen::HandshakeAborted).then_some(()))
             .await;
-        // Several backoff windows pass without another attempt.
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        // A retry would leave Disconnected before dialling.
+        assert_holds(
+            &mut handle,
+            |snapshot| phase(snapshot, wrong.master_id()) == Some(MasterPhase::Disconnected),
+            retry_window(),
+            "no retry is scheduled",
+        )
+        .await;
         let later = fake.drain();
         assert!(
             !later
@@ -155,9 +162,22 @@ async fn one_master_dropping_leaves_the_other_connected() {
             phase(snapshot, first.id()) != Some(MasterPhase::Ready)
         })
         .await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let snapshot = handle.snapshot();
-        assert_eq!(phase(&snapshot, second.id()), Some(MasterPhase::Ready));
+        // The drop is handled once a retry of the first is scheduled.
+        wait_for(&mut handle, |snapshot| {
+            matches!(
+                phase(snapshot, first.id()),
+                Some(MasterPhase::Backoff { .. })
+            )
+        })
+        .await;
+        // Covers the first master's retries, each of which fails.
+        assert_holds(
+            &mut handle,
+            |snapshot| phase(snapshot, second.id()) == Some(MasterPhase::Ready),
+            retry_window(),
+            "the second master stays ready",
+        )
+        .await;
         assert!(
             !second
                 .drain()
