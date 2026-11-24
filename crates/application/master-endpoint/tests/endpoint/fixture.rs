@@ -34,7 +34,10 @@ use tau_master_endpoint::{
 use tempfile::TempDir;
 use tokio::sync::{Semaphore, watch};
 
-use crate::workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory, ProcessTool};
+use crate::{
+    stall::GatedSessions,
+    workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory, ProcessTool},
+};
 
 /// Every wait in these tests is bounded by this.
 pub(crate) const WAIT: Duration = Duration::from_secs(20);
@@ -194,6 +197,10 @@ impl WriteGate {
     pub(crate) fn open(&self) {
         self.0.send_replace(true);
     }
+
+    fn watch(&self) -> watch::Receiver<bool> {
+        self.0.subscribe()
+    }
 }
 
 /// Holds back every `ReadBlob` read while closed.
@@ -275,7 +282,7 @@ impl RawListener for TestListener {
                 Box::new(Reader(reader)),
                 Box::new(GatedWriter {
                     inner: writer,
-                    gate: self.gate.0.subscribe(),
+                    gate: self.gate.watch(),
                 }),
                 Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
             ))
@@ -312,6 +319,8 @@ pub(crate) struct Master {
     pub(crate) gate: WriteGate,
     /// Holds back blob reads while closed.
     pub(crate) blob_gate: WriteGate,
+    /// Holds back every session commit while closed.
+    pub(crate) session_gate: WriteGate,
     pub(crate) data: PathBuf,
     pub(crate) repo: PathBuf,
     pub(crate) pool: BlockingPool,
@@ -400,9 +409,13 @@ impl Master {
         let tools = StaticToolRegistry::try_new(vec![Arc::clone(&tool) as Arc<dyn agent::Tool>])
             .expect("tools");
         let blob_pool = pool.clone();
+        let session_gate = WriteGate::new();
         let ports = MasterPorts {
             master_store: Arc::clone(&store) as Arc<dyn catalog::MasterStore>,
-            session_store: Arc::new(SqliteSessionStore::new()),
+            session_store: Arc::new(GatedSessions {
+                inner: Box::new(SqliteSessionStore::new()),
+                gate: session_gate.watch(),
+            }),
             blobs: Arc::new(StoreBlobsFactory::new(
                 move |dir: &Path| {
                     FileBlobStore::new(dir.to_path_buf(), blob_pool.clone(), FsLimits::DEFAULT)
@@ -443,7 +456,7 @@ impl Master {
             inner: Arc::new(StoreBlobReader::new(&data, move |dir: &Path| {
                 FileBlobStore::new(dir.to_path_buf(), reader_pool.clone(), FsLimits::DEFAULT)
             })),
-            gate: blob_gate.0.subscribe(),
+            gate: blob_gate.watch(),
         });
         let stage_pool = pool.clone();
         let uploads = Arc::new(StoreUploads::new(
@@ -472,6 +485,7 @@ impl Master {
             tool,
             gate,
             blob_gate,
+            session_gate,
             data,
             repo,
             pool,

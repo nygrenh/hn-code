@@ -22,7 +22,10 @@ use crate::{
 };
 
 /// Runs a turn whose reply is stored as a blob; returns its digest.
-async fn referenced_blob(master: &Master, client: &mut Client) -> (SessionId, WireDigest) {
+pub(crate) async fn referenced_blob(
+    master: &Master,
+    client: &mut Client,
+) -> (SessionId, WireDigest) {
     master
         .factory
         .provider
@@ -45,7 +48,7 @@ async fn referenced_blob(master: &Master, client: &mut Client) -> (SessionId, Wi
     (session, WireDigest::from_bytes(blob.digest.into_bytes()))
 }
 
-fn read(session: SessionId, digest: WireDigest) -> ClientBody {
+pub(crate) fn read(session: SessionId, digest: WireDigest) -> ClientBody {
     ClientBody::ReadBlob(ReadBlob {
         session_id: session,
         digest,

@@ -282,6 +282,15 @@ impl Client {
 
     /// Waits for the frame answering `corr`; pushes are kept for [`Self::next`].
     pub(crate) async fn reply(&mut self, corr: Corr) -> ServerBody {
+        // A reply that overtook an earlier one waits among the kept frames.
+        if let Some(index) = self
+            .pushes
+            .iter()
+            .position(|(header, _)| header.corr == corr)
+            && let Some((_, body)) = self.pushes.remove(index)
+        {
+            return body;
+        }
         loop {
             match self.next_until(Instant::now() + WAIT).await {
                 Incoming::Frame(header, body) if header.corr == corr => return body,
