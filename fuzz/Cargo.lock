@@ -1290,9 +1290,11 @@ version = "0.1.0"
 dependencies = [
  "tau-base",
  "tau-error-base",
+ "tau-exec",
  "tau-id-base",
  "tau-integrity-base",
  "tau-runtime-base",
+ "tau-worktree",
 ]
 
 [[package]]
@@ -1368,6 +1370,16 @@ dependencies = [
  "tau-integrity-base",
  "tau-serde-base",
  "tau-time-base",
+]
+
+[[package]]
+name = "tau-exec"
+version = "0.1.0"
+dependencies = [
+ "tau-base",
+ "tau-error-base",
+ "tau-integrity-base",
+ "tau-runtime-base",
 ]
 
 [[package]]
@@ -1486,6 +1498,7 @@ dependencies = [
  "tau-base",
  "tau-error-base",
  "tau-id-base",
+ "tau-runtime-base",
 ]
 
 [[package]]

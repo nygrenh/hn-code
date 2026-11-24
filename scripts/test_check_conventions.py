@@ -239,5 +239,71 @@ class CheckConventionsTests(unittest.TestCase):
         self.assertEqual(diagnostics, [])
 
 
+    def global_state(self, source: str, path: str = "src/lib.rs") -> list[str]:
+        return [d.message for d in scan_source(source, Path(path)) if "global mutable state" in d.message]
+
+    def test_mutable_statics_are_reported(self) -> None:
+        messages = self.global_state(
+            """
+            static mut COUNT: u32 = 0;
+            pub static NEXT: std::sync::atomic::AtomicU64 = AtomicU64::new(0);
+            static STATE: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+            static CACHE: LazyLock<RwLock<HashMap<u8, u8>>> = LazyLock::new(Default::default);
+            static SLOT: OnceLock<Mutex<u8>> = OnceLock::new();
+            fn hidden() { static CALLS: AtomicUsize = AtomicUsize::new(0); }
+            thread_local! { static LOCAL: RefCell<u8> = RefCell::new(0); }
+            """
+        )
+        self.assertEqual(len(messages), 7)
+        self.assertIn("static mut COUNT", messages[0])
+        self.assertIn("thread_local! LOCAL", messages[-1])
+
+    def test_immutable_statics_are_allowed(self) -> None:
+        self.assertEqual(
+            self.global_state(
+                """
+                static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+                static PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new("x").unwrap());
+                static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+                const LIMIT: usize = 4;
+                thread_local! { static ID: u64 = 7; }
+                """
+            ),
+            [],
+        )
+
+    def test_test_code_and_binaries_may_keep_global_state(self) -> None:
+        source = "static NEXT: AtomicU64 = AtomicU64::new(0);\n"
+        for path in ("src/tests/mod.rs", "tests/support.rs", "benches/b.rs", "src/main.rs", "src/bin/tool.rs"):
+            self.assertEqual(self.global_state(source, path), [], path)
+        self.assertEqual(
+            self.global_state(
+                """
+                #[cfg(test)]
+                mod tests { static NEXT: AtomicU64 = AtomicU64::new(0); }
+                #[cfg(all(test, unix))]
+                #[allow(dead_code)]
+                static HOOK: AtomicBool = AtomicBool::new(false);
+                """
+            ),
+            [],
+        )
+        self.assertEqual(self.global_state("#![cfg(test)]\n" + source), [])
+        self.assertEqual(
+            len(self.global_state("#[cfg(not(test))]\n" + source)), 1
+        )
+
+    def test_binary_only_crate_modules_are_exempt(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "bin" / "src" / "state").mkdir(parents=True)
+            (root / "bin" / "src" / "main.rs").write_text("", encoding="utf-8")
+            (root / "lib" / "src" / "state").mkdir(parents=True)
+            (root / "lib" / "src" / "lib.rs").write_text("", encoding="utf-8")
+            source = "use crate::prelude::*;\nstatic NEXT: AtomicU64 = AtomicU64::new(0);\n"
+            self.assertEqual(scan_source(source, Path("bin/src/state/mod.rs"), repository_root=root), [])
+            self.assertEqual(len(scan_source(source, Path("lib/src/state/mod.rs"), repository_root=root)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
