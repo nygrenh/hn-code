@@ -6,7 +6,7 @@ use client_state::view::{AllowRule, ApprovalDecision, Intent, Mutation};
 
 use crate::app::{App, Pending};
 
-use super::{ApprovalMsg, Draft, Key, RuleDraft, clamp_reason, suggest_rule};
+use super::{ApprovalMsg, Draft, Key, RuleDraft, clamp_reason};
 
 impl App {
     /// Applies an approval card event.
@@ -65,7 +65,7 @@ impl App {
         let (_, call, _) = view
             .pending_approvals()
             .find(|(_, _, pending)| pending.id == approval)?;
-        suggest_rule(call)
+        call.suggested_rule()
     }
 
     fn respond(&mut self, key: Key, decision: ApprovalDecision, remember: Option<AllowRule>) {

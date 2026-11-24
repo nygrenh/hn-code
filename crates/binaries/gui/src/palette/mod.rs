@@ -70,6 +70,7 @@ pub(crate) enum Cmd {
     ToggleTheme,
     ToggleSidebar,
     Settings,
+    Profiles,
 }
 
 /// Leading glyph of an entry.

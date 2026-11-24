@@ -67,12 +67,28 @@ impl App {
         );
     }
 
-    /// Archives `project`; the master refuses while it has unarchived sessions.
+    /// Archives `project`. The master refuses while it has unarchived
+    /// sessions, so that is refused here first.
     pub(super) fn project_archive(&mut self, project: Q<ProjectId>) {
+        let live = self.live_sessions(project);
+        if live > 0 {
+            if let Some(dialog) = &mut self.catalog.dialog {
+                dialog.note = Some(archive_blocked(live));
+            }
+            return;
+        }
         self.catalog_submit(
             client_state::view::Intent::Mutate(Mutation::ArchiveProject { project }),
             Tracked::ArchiveProject(project),
         );
+    }
+
+    /// Unarchived sessions listed in `project`.
+    pub(crate) fn live_sessions(&self, project: Q<ProjectId>) -> usize {
+        self.model
+            .sessions_in(project)
+            .filter(|s| !s.archived)
+            .count()
     }
 
     fn project(&self, project: Q<ProjectId>) -> Option<&ProjectView> {
@@ -80,13 +96,23 @@ impl App {
     }
 }
 
-/// A small text action.
-fn action<'a>(l: Look, label: &'a str, m: Message) -> Element<'a, Message> {
+/// Why Archive is disabled.
+const ARCHIVE_TIP: &str = "Archive or delete its sessions first";
+
+/// Why a project with `live` unarchived sessions cannot be archived.
+pub(crate) fn archive_blocked(live: usize) -> String {
+    let noun = if live == 1 { "session" } else { "sessions" };
+    format!("Archive or delete its {live} {noun} first")
+}
+
+/// A small text action; disabled without a message.
+fn action<'a>(l: Look, label: &'a str, m: Option<Message>) -> Element<'a, Message> {
     let p = l.pal;
-    let b = button(l.label(label, 11.5, p.muted))
+    let color = if m.is_some() { p.muted } else { p.faint };
+    let b = button(l.label(label, 11.5, color))
         .padding([2, 7])
         .style(theme::ghost(p, false, theme::R_SM))
-        .on_press(m);
+        .on_press_maybe(m);
     l.fx(b, Color::TRANSPARENT, p.hover, theme::R_SM)
 }
 
@@ -136,9 +162,29 @@ pub(super) fn project_line<'a>(
         }
         head = head.push(Space::new().width(Fill));
         if app.sink.is_some() && !project.archived {
+            let live = app.live_sessions(project.id);
+            let archive = action(
+                l,
+                "Archive",
+                (live == 0).then(|| msg(DialogMsg::Archive(project.id))),
+            );
+            let archive = if live == 0 {
+                archive
+            } else {
+                l.tip(
+                    archive,
+                    ARCHIVE_TIP,
+                    None,
+                    iced::widget::tooltip::Position::Bottom,
+                )
+            };
             head = head
-                .push(action(l, "Rename", msg(DialogMsg::RenameStart(project.id))))
-                .push(action(l, "Archive", msg(DialogMsg::Archive(project.id))));
+                .push(action(
+                    l,
+                    "Rename",
+                    Some(msg(DialogMsg::RenameStart(project.id))),
+                ))
+                .push(archive);
         }
         head.push(l.label(format!("{sessions} sessions"), 11.0, p.faint))
             .into()

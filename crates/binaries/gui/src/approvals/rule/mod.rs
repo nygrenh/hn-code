@@ -1,75 +1,7 @@
-//! The allow-rule approve-and-remember offers, and its editable draft.
+//! The editable draft of an approve-and-remember rule.
 use crate::prelude::*;
 
-use client_state::view::{AllowRule, ContentView, RuleMatcher, ToolCallView, ToolEffect};
-
-/// Effects in the order a suggested rule prefers them: the most consequential.
-const PREFERENCE: [ToolEffect; 5] = [
-    ToolEffect::RunProcess,
-    ToolEffect::WriteWorkspace,
-    ToolEffect::Network,
-    ToolEffect::External,
-    ToolEffect::ReadWorkspace,
-];
-
-/// The rule approve-and-remember offers for `call`: its tool, its most
-/// consequential effect, and the program (`command`) or file (`path`) when the
-/// arguments name one plainly; `None` when the call declares no known effect.
-pub(crate) fn suggest_rule(call: &ToolCallView) -> Option<AllowRule> {
-    let effect = PREFERENCE
-        .into_iter()
-        .find(|effect| call.effects.contains(effect))?;
-    let args = match &call.args {
-        ContentView::Inline(text) => serde_json::from_str::<serde_json::Value>(text).ok(),
-        ContentView::Blob { .. } => None,
-    };
-    let field = |name: &str| {
-        args.as_ref()
-            .and_then(|args| args.get(name))
-            .and_then(serde_json::Value::as_str)
-    };
-    let program = field("command")
-        .and_then(simple_argv)
-        .and_then(|argv| argv.into_iter().next());
-    let path = field("path").filter(|path| plain_path(path));
-    let matcher = match (effect, program, path) {
-        (ToolEffect::RunProcess, Some(program), _) => RuleMatcher::ArgvPrefix(vec![program]),
-        (ToolEffect::WriteWorkspace | ToolEffect::ReadWorkspace, _, Some(path)) => {
-            RuleMatcher::PathGlob(path.to_owned())
-        }
-        _ => RuleMatcher::Any,
-    };
-    Some(AllowRule {
-        tool: call.tool.clone(),
-        effect,
-        matcher,
-    })
-}
-
-/// Splits `command` into argv only when no shell syntax could change what runs.
-/// Same policy as the CLI's suggested rule and `run_command`'s policy subject.
-pub(crate) fn simple_argv(command: &str) -> Option<Vec<String>> {
-    let plain = command.chars().all(|c| {
-        c.is_ascii_alphanumeric()
-            || matches!(
-                c,
-                ' ' | '\t' | '_' | '-' | '.' | '/' | '=' | ':' | ',' | '+' | '@' | '%'
-            )
-    });
-    let words: Vec<String> = command.split_whitespace().map(str::to_owned).collect();
-    // A leading `NAME=value` is an assignment, not the program.
-    let assigns = words.first().is_some_and(|word| word.contains('='));
-    (plain && !words.is_empty() && !assigns).then_some(words)
-}
-
-/// A relative `/`-separated path with no `.`/`..` parts or glob syntax.
-fn plain_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains(['*', '?', '[', ']', '{', '}', '\\'])
-        && path
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..")
-}
+use client_state::view::{AllowRule, RuleMatcher, ToolEffect};
 
 /// Which matcher a draft rule uses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -16,9 +16,7 @@ pub(crate) use list::{badge, list};
 pub(crate) use resolved::resolution;
 #[cfg(test)]
 pub(crate) use resolved::resolved_text;
-#[cfg(test)]
-pub(crate) use rule::simple_argv;
-pub(crate) use rule::{MatcherKind, RuleDraft, suggest_rule};
+pub(crate) use rule::{MatcherKind, RuleDraft};
 
 mod card;
 mod list;

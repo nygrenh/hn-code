@@ -5,6 +5,7 @@ use crate::prelude::*;
 use std::sync::Arc;
 
 use client_runtime::ClientSnapshot;
+use client_state::view::OutboxPersistence;
 
 use crate::model::{MasterPart, Model};
 
@@ -30,6 +31,13 @@ pub(crate) fn model(snapshot: &ClientSnapshot) -> Model {
                 .queue(row.id)
                 .map(|view| (row.id, Arc::clone(view)))
         })
+        .collect();
+    model.unsaved = snapshot
+        .masters()
+        .filter_map(|id| snapshot.master(id))
+        .flat_map(|master| master.outbox())
+        .filter(|row| row.persistence == OutboxPersistence::MemoryOnly)
+        .map(|row| row.intent)
         .collect();
     model
 }

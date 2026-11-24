@@ -7,11 +7,13 @@ use std::sync::Arc;
 
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
-    Delivery, Intent, IntentId, IntentReply, MasterInfoView, MasterPhase, Mode, Mutation,
-    ProfileParams, ProfileView, Q, ReadRequest, TurnOverrides,
+    ClientEvent, Delivery, Intent, IntentFailure, IntentId, IntentReply, IntentStatus,
+    MasterInfoView, MasterPhase, Mode, Mutation, ProfileParams, ProfileView, Q, ReadRequest,
+    TurnOverrides,
 };
 
 use crate::app::{App, Message};
+use crate::profiles::ProfilesMsg;
 use crate::projects::{CatalogMsg, ModeChoice, ProfileChoice};
 
 use super::{cat, first_snapshot, reply, type_text};
@@ -139,4 +141,33 @@ fn picked_mode_and_model_go_with_sent_turns_until_reset() {
         CatalogMsg::PickProfile(session, profiles[0].clone()),
     );
     assert_eq!(app.catalog.overrides(session), TurnOverrides::default());
+}
+
+#[test]
+fn a_failed_offer_read_is_shown_once_and_retried_only_on_refresh_or_reconnect() {
+    let (mut app, recorder, sent) = first_snapshot(crate::demo::model().unwrap());
+    let master = app.model.masters[0].id;
+    for (id, _) in &sent {
+        let status = IntentStatus::Failed(IntentFailure::Timeout);
+        drop(app.update(Message::Client(ClientEvent::Intent { id: *id, status })));
+    }
+    let notice = app.notice.take().unwrap();
+    assert!(notice.contains("Refresh"), "{notice}");
+    let model = Arc::clone(&app.model);
+    for _ in 0..3 {
+        drop(app.update(Message::Snapshot(Arc::clone(&model))));
+    }
+    assert!(recorder.take().is_empty(), "not retried on every snapshot");
+    assert_eq!(app.notice, None, "one notice");
+
+    drop(app.update(Message::Profiles(ProfilesMsg::Refresh(master))));
+    assert_eq!(recorder.take().len(), 2, "an explicit refresh reads again");
+    assert!(app.catalog.offers_failed.is_empty());
+
+    let mut offline = (*model).clone();
+    offline.masters[0].phase = MasterPhase::Disconnected;
+    app.catalog.offers_failed.insert(master);
+    drop(app.update(Message::Snapshot(Arc::new(offline))));
+    drop(app.update(Message::Snapshot(model)));
+    assert_eq!(recorder.take().len(), 2, "a reconnect reads again");
 }

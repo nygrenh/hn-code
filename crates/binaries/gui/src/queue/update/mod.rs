@@ -7,14 +7,10 @@ use client_state::view::{
     ClientEvent, Intent, IntentFailure, IntentStatus, Mutation, Q, QueueMove,
 };
 use iced::Task;
-use iced::widget::{operation, text_editor};
 
 use crate::app::{App, Message};
 
-use super::{Change, Editing, QueueMsg, RECENT_FINISHED, Target, conflicts, track};
-
-/// The queue editor's widget id.
-pub(crate) const EDITOR_ID: &str = "queue-edit";
+use super::{Change, QueueMsg, RECENT_FINISHED, Target, conflicts, track};
 
 impl App {
     /// Applies a queue pane message.
@@ -50,7 +46,7 @@ impl App {
             }
             QueueMsg::Edit(t) => return self.queue_edit(t),
             QueueMsg::EditAction(action) => {
-                if let Some(editing) = &mut self.queue.editing {
+                if let Some(editing) = self.queue.editing.as_mut().filter(|e| e.ready()) {
                     editing.content.perform(action);
                 }
             }
@@ -87,24 +83,9 @@ impl App {
         self.queue_submit(Intent::Mutate(move_item), Change::Move);
     }
 
-    /// Opens the editor on the item's shown text.
-    fn queue_edit(&mut self, t: Target) -> Task<Message> {
-        let text = self
-            .model
-            .queue(t.session)
-            .and_then(|view| view.row(t.item))
-            .map(|row| row.item.preview.clone())
-            .unwrap_or_default();
-        let mut content = text_editor::Content::with_text(&text);
-        content.perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
-        self.queue.selected = Some(Q::new(t.session.master(), t.item));
-        self.queue.editing = Some(Editing { target: t, content });
-        operation::focus(EDITOR_ID)
-    }
-
     /// Sends the edited text against the revision the edit started from.
     fn queue_save(&mut self) {
-        let Some(editing) = self.queue.editing.take() else {
+        let Some(editing) = self.queue.editing.take_if(|e| e.ready()) else {
             return;
         };
         let markdown = editing.content.text().trim_end().to_owned();
@@ -195,6 +176,7 @@ impl App {
         let Message::Client(ClientEvent::Intent { id, status }) = message else {
             return;
         };
+        self.edit_observe(*id, status);
         match status {
             IntentStatus::Conflict(failure) => {
                 self.queue.resolving.remove(id);

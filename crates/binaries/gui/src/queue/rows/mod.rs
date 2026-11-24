@@ -42,6 +42,8 @@ pub(crate) struct Row<'a> {
     pub(crate) preview: &'a str,
     /// Whether every shown value is confirmed.
     pub(crate) settled: bool,
+    /// Unconfirmed changes shown in the row.
+    pub(crate) intents: &'a [IntentId],
     /// The queued neighbour an up move goes before.
     pub(crate) up: Option<ItemId>,
     /// The queued neighbour a down move goes after.
@@ -58,6 +60,13 @@ pub(crate) struct LaneRows<'a> {
     pub(crate) kind: LaneKind,
     pub(crate) key: Option<&'a str>,
     pub(crate) rows: Vec<Row<'a>>,
+}
+
+impl Row<'_> {
+    /// Whether a change it shows is held in memory only (`unsaved`).
+    pub(crate) fn unsaved(&self, unsaved: &HashSet<IntentId>) -> bool {
+        self.intents.iter().any(|intent| unsaved.contains(intent))
+    }
 }
 
 impl LaneRows<'_> {
@@ -124,6 +133,7 @@ fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) 
                 delivery: item.delivery,
                 preview: &item.preview,
                 settled: found.is_settled(),
+                intents: &found.pending,
                 up: at
                     .and_then(|at| at.checked_sub(1))
                     .and_then(|before| queued.get(before))
@@ -147,6 +157,7 @@ fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) 
             delivery: provisional.delivery,
             preview: &provisional.preview,
             settled: false,
+            intents: std::slice::from_ref(&provisional.intent),
             up: None,
             down: None,
             can_edit: false,

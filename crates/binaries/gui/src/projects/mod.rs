@@ -4,14 +4,14 @@
 use crate::prelude::*;
 
 pub(crate) use actions::RENAME_ID;
-#[cfg(test)]
-pub(crate) use dialog::MasterChoice;
-pub(crate) use dialog::{Dialog, DialogMsg, view as dialog_view};
+pub(crate) use dialog::{Dialog, DialogMsg, MasterChoice, view as dialog_view};
 pub(crate) use group::{Filter, ProjectGroup, groups};
+#[cfg(test)]
+pub(crate) use manage::archive_blocked;
 pub(crate) use offers::{ModeChoice, Offers, ProfileChoice};
 #[cfg(test)]
 pub(crate) use state::MAX_TRACKED;
-pub(crate) use state::{Catalog, CatalogMsg, EditDraft};
+pub(crate) use state::{Catalog, CatalogMsg, EditDraft, Tracked};
 
 mod actions;
 mod dialog;

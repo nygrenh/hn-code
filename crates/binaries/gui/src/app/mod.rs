@@ -23,6 +23,7 @@ use crate::model::Model;
 use crate::notify::{self, Notifier};
 use crate::palette::{Cmd, PaletteMsg, PaletteState};
 use crate::persist::{self, UiState};
+use crate::profiles::ProfileForm;
 use crate::projects::Catalog;
 use crate::queue::QueueUi;
 use crate::session_ui::SessionUi;
@@ -105,6 +106,8 @@ pub(crate) struct App {
     pub(crate) queue: QueueUi,
     /// Session management, search, offers and branch-action state.
     pub(crate) catalog: Catalog,
+    /// The model profile screen, when open.
+    pub(crate) profiles: Option<ProfileForm>,
 }
 
 impl std::fmt::Debug for App {
@@ -172,6 +175,7 @@ impl App {
             notice: None,
             queue: QueueUi::default(),
             catalog: Catalog::default(),
+            profiles: None,
         }
     }
 

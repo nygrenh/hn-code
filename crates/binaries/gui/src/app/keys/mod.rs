@@ -65,10 +65,13 @@ impl App {
         }
     }
 
-    /// Closes the topmost open overlay: settings, then the projects dialog, then masters.
+    /// Closes the topmost open overlay: settings, profiles, the projects dialog, masters.
     fn close_top_overlay(&mut self) -> Option<Task<Message>> {
         if self.settings_open() {
             self.settings_update(SettingsMsg::Close);
+            Some(Task::none())
+        } else if self.profiles.is_some() {
+            self.profiles = None;
             Some(Task::none())
         } else if self.catalog.dialog.is_some() {
             Some(self.update(Message::Catalog(CatalogMsg::Dialog(DialogMsg::Close))))

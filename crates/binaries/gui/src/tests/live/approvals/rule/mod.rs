@@ -1,10 +1,10 @@
-//! The suggested remember rule and its editable draft.
+//! The card's suggested remember rule and its editable draft.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use client_state::view::{AllowRule, ContentView, RuleMatcher, ToolCallView, ToolEffect};
 
-use crate::approvals::{MatcherKind, RuleDraft, simple_argv, suggest_rule};
+use crate::approvals::{MatcherKind, RuleDraft};
 
 /// The demo's waiting call with other tool, effects and arguments.
 fn call(tool: &str, effects: &[ToolEffect], args: &str) -> ToolCallView {
@@ -19,125 +19,19 @@ fn call(tool: &str, effects: &[ToolEffect], args: &str) -> ToolCallView {
     call
 }
 
-fn matcher(tool: &str, effects: &[ToolEffect], args: &str) -> RuleMatcher {
-    suggest_rule(&call(tool, effects, args)).unwrap().matcher
-}
-
 #[test]
-fn plain_run_command_suggests_its_program_as_argv_prefix() {
-    let rule = suggest_rule(&call(
+fn card_offers_the_shared_suggested_rule() {
+    let rule = call(
         "run_command",
         &[ToolEffect::RunProcess],
         r#"{"command":"cargo test -p tau-gui"}"#,
-    ))
+    )
+    .suggested_rule()
     .unwrap();
-    assert_eq!(
-        rule,
-        AllowRule {
-            tool: "run_command".into(),
-            effect: ToolEffect::RunProcess,
-            matcher: RuleMatcher::ArgvPrefix(vec!["cargo".into()]),
-        }
-    );
-}
-
-#[test]
-fn shell_syntax_or_a_leading_assignment_suggests_any_arguments() {
-    let run = [ToolEffect::RunProcess];
-    for command in [
-        "cargo test | tee out",
-        "rm -rf $HOME",
-        "echo `id`",
-        "A=1 cargo test",
-        "   ",
-    ] {
-        let args = format!(r#"{{"command":"{command}"}}"#);
-        assert_eq!(
-            matcher("run_command", &run, &args),
-            RuleMatcher::Any,
-            "{command}"
-        );
-    }
-    assert_eq!(
-        simple_argv("git status -s"),
-        Some(vec!["git".into(), "status".into(), "-s".into()])
-    );
-}
-
-#[test]
-fn plain_relative_path_suggests_a_path_glob() {
-    assert_eq!(
-        matcher(
-            "read_file",
-            &[ToolEffect::ReadWorkspace],
-            r#"{"path":"src/main.rs"}"#
-        ),
-        RuleMatcher::PathGlob("src/main.rs".into())
-    );
-    assert_eq!(
-        matcher(
-            "edit",
-            &[ToolEffect::WriteWorkspace],
-            r#"{"path":"README.md"}"#
-        ),
-        RuleMatcher::PathGlob("README.md".into())
-    );
-}
-
-#[test]
-fn absolute_dotted_or_glob_paths_suggest_any_arguments() {
-    let write = [ToolEffect::WriteWorkspace];
-    for path in [
-        "/etc/passwd",
-        "../x",
-        "a/./b",
-        "src/*.rs",
-        "a//b",
-        "dir/",
-        "",
-    ] {
-        let args = format!(r#"{{"path":"{path}"}}"#);
-        assert_eq!(
-            matcher("write", &write, &args),
-            RuleMatcher::Any,
-            "{path:?}"
-        );
-    }
-}
-
-#[test]
-fn malformed_arguments_suggest_any_arguments() {
-    assert_eq!(
-        matcher("run_command", &[ToolEffect::RunProcess], "not json"),
-        RuleMatcher::Any
-    );
-}
-
-#[test]
-fn the_most_consequential_effect_is_suggested() {
-    let effects = [
-        ToolEffect::ReadWorkspace,
-        ToolEffect::RunProcess,
-        ToolEffect::Network,
-    ];
-    let rule = suggest_rule(&call("tool", &effects, "{}")).unwrap();
-    assert_eq!(rule.effect, ToolEffect::RunProcess);
-    // A path matcher only fits a workspace effect.
-    let rule = suggest_rule(&call(
-        "tool",
-        &[ToolEffect::Network, ToolEffect::ReadWorkspace],
-        r#"{"path":"a.txt"}"#,
-    ))
-    .unwrap();
-    assert_eq!(
-        (rule.effect, rule.matcher),
-        (ToolEffect::Network, RuleMatcher::Any)
-    );
-}
-
-#[test]
-fn a_call_without_known_effects_offers_no_rule() {
-    assert!(suggest_rule(&call("tool", &[], "{}")).is_none());
+    let draft = RuleDraft::from_rule(&rule);
+    assert_eq!(draft.kind, MatcherKind::ArgvPrefix);
+    assert_eq!(draft.text(), Some("cargo"));
+    assert!(call("tool", &[], "{}").suggested_rule().is_none());
 }
 
 #[test]

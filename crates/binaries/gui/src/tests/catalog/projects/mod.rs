@@ -7,7 +7,7 @@ use client_state::view::{
 };
 
 use crate::app::{App, Message};
-use crate::projects::{CatalogMsg, DialogMsg};
+use crate::projects::{CatalogMsg, DialogMsg, archive_blocked};
 
 use super::{cat, demo, reply};
 
@@ -101,9 +101,19 @@ fn rename_needs_the_dialog_open() {
     assert!(app.catalog.dialog.is_none());
 }
 
+/// Marks every listed session archived, so no project has live sessions.
+fn archive_all_sessions(app: &mut App) {
+    let mut model = (*app.model).clone();
+    for row in &mut model.list.sessions {
+        row.archived = true;
+    }
+    drop(app.update(Message::Snapshot(std::sync::Arc::new(model))));
+}
+
 #[test]
 fn archive_project_sends_archive_project() {
     let (mut app, recorder) = demo();
+    archive_all_sessions(&mut app);
     let project = app.model.list.projects[1].id;
     dialog(&mut app, DialogMsg::Open);
     dialog(&mut app, DialogMsg::Archive(project));
@@ -126,9 +136,33 @@ fn failed_project_rename_and_archive_become_the_notice() {
     let notice = app.notice.take().unwrap_or_default();
     assert!(notice.starts_with("Project not renamed"), "{notice}");
 
+    archive_all_sessions(&mut app);
     dialog(&mut app, DialogMsg::Archive(project));
     let (id, _) = recorder.take().remove(0);
     fail(&mut app, id);
     let notice = app.notice.take().unwrap_or_default();
     assert!(notice.starts_with("Project not archived"), "{notice}");
+}
+
+#[test]
+fn a_project_with_live_sessions_is_not_archived() {
+    let (mut app, recorder) = demo();
+    let project = app.model.list.projects[0].id;
+    let live = app.live_sessions(project);
+    assert!(live > 0, "the demo project has sessions");
+    dialog(&mut app, DialogMsg::Open);
+    drop(app.view());
+    dialog(&mut app, DialogMsg::Archive(project));
+    assert!(recorder.intents().is_empty());
+    let note = app.catalog.dialog.as_ref().unwrap().note.clone().unwrap();
+    assert_eq!(note, archive_blocked(live));
+
+    // Archived sessions do not block it.
+    archive_all_sessions(&mut app);
+    assert_eq!(app.live_sessions(project), 0);
+    dialog(&mut app, DialogMsg::Archive(project));
+    assert_eq!(
+        recorder.intents(),
+        vec![Intent::Mutate(Mutation::ArchiveProject { project })]
+    );
 }

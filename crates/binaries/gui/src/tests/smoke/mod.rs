@@ -7,8 +7,7 @@ use std::time::Duration;
 
 use client_state::re_exports::ProfileId;
 use client_state::view::{
-    BlockState, ClientEvent, ContentView, Intent, IntentId, IntentReply, IntentStatus, Mode,
-    Mutation, ProfileParams, SecretBytes, TranscriptEntry, TurnOutcome, TurnState, TurnView,
+    BlockState, ContentView, Mode, TranscriptEntry, TurnOutcome, TurnState, TurnView,
 };
 use httpmock::{Method::POST, MockServer};
 use iced::Task;
@@ -23,6 +22,7 @@ use crate::connection::{ConnMsg, SecretText};
 use crate::live::{self, Live};
 use crate::model::Model;
 use crate::persist::UiState;
+use crate::profiles::ProfilesMsg;
 use crate::projects::{CatalogMsg, DialogMsg, MasterChoice, ModeChoice, ProfileChoice};
 
 use master::Master;
@@ -54,8 +54,6 @@ fn sse_reply() -> String {
 struct Harness {
     app: App,
     inbox: SelectAll<LocalBoxStream<'static, Message>>,
-    /// Completed intent replies seen on the feed.
-    replies: Vec<(IntentId, IntentReply)>,
 }
 
 impl Harness {
@@ -63,7 +61,6 @@ impl Harness {
         let mut harness = Self {
             app: App::new(Model::default(), UiState::default(), true, None),
             inbox: SelectAll::new(),
-            replies: Vec::new(),
         };
         harness.inbox.push(live::feed(live).boxed_local());
         harness.send(Message::Started(Ok(live.clone())));
@@ -97,13 +94,6 @@ impl Harness {
                 .await
                 .unwrap_or_else(|_| panic!("timed out waiting for {what}; {:?}", self.app));
             let message = next.unwrap_or_else(|| panic!("the feed ended before {what}"));
-            if let Message::Client(ClientEvent::Intent {
-                id,
-                status: IntentStatus::Completed(reply),
-            }) = &message
-            {
-                self.replies.push((*id, reply.clone()));
-            }
             self.send(message);
         }
     }
@@ -111,6 +101,15 @@ impl Harness {
     fn turn(&self) -> Option<&TurnView> {
         let session = self.app.active?;
         self.app.model.transcript(session)?.active_turns().last()
+    }
+}
+
+/// Polls `done`, for local store writes the runtime makes off its event feed.
+async fn eventually(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + STEP;
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -188,29 +187,35 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     .await;
     let session = h.app.active.unwrap();
 
-    // A model profile pointing at the fake provider.
-    let add = Intent::Mutate(Mutation::AddProfile {
-        master: row.id,
-        name: "mock".into(),
-        provider_kind: "openai".into(),
-        model: "mock-model".into(),
-        base_url: Some(provider.base_url()),
-        params: ProfileParams::default(),
-        secret: Some(SecretBytes::new(API_KEY.as_bytes().to_vec())),
-    });
-    let added = live.handle().intent(add).unwrap();
+    // A model profile pointing at the fake provider, from the profile screen.
+    for m in [
+        ProfilesMsg::Open,
+        ProfilesMsg::Name("mock".into()),
+        ProfilesMsg::Provider("openai".into()),
+        ProfilesMsg::Model("mock-model".into()),
+        ProfilesMsg::BaseUrl(provider.base_url()),
+        ProfilesMsg::Secret(SecretText::new(API_KEY.into())),
+        ProfilesMsg::Submit,
+    ] {
+        h.send(Message::Profiles(m));
+    }
     h.until("the profile", |h| {
-        h.replies.iter().any(|(id, _)| *id == added)
+        h.app
+            .catalog
+            .offers
+            .get(&row.id)
+            .is_some_and(|o| o.profiles.iter().any(|p| p.name == "mock"))
     })
     .await;
-    let profile: ProfileId = h
-        .replies
+    let form = h.app.profiles.take().unwrap();
+    assert!(form.secret.is_blank() && !format!("{form:?}").contains(API_KEY));
+    let profile: ProfileId = *h.app.catalog.offers[&row.id]
+        .profiles
         .iter()
-        .find_map(|(id, reply)| match reply {
-            IntentReply::Profile(view, _) if *id == added => Some(*view.id.id()),
-            _ => None,
-        })
-        .expect("the reply carries the profile");
+        .find(|p| p.name == "mock")
+        .unwrap()
+        .id
+        .id();
 
     // Pick ask mode and the profile in the composer, then send.
     h.send(Message::Catalog(CatalogMsg::PickMode(
@@ -246,6 +251,39 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     assert!(h.app.notice.is_none(), "{:?}", h.app.notice);
     completions.assert_async().await;
     drop(h.app.view());
+
+    // Connect-on-start off, then remove the master; both land in `client.db`.
+    let registry = live.registry();
+    assert_eq!(
+        registry.masters().unwrap().len(),
+        1,
+        "the pairing was stored"
+    );
+    h.send(Message::Connection(ConnMsg::AutoConnect(row.id, false)));
+    h.until("auto-connect to be saved", |h| {
+        h.app
+            .connection
+            .auto_connect
+            .get(&row.id)
+            .is_some_and(|t| !t.on && !t.saving)
+    })
+    .await;
+    assert!(!registry.masters().unwrap()[0].auto_connect);
+    h.send(Message::Connection(ConnMsg::RemoveAsk(row.id)));
+    h.send(Message::Connection(ConnMsg::RemoveConfirm));
+    h.until("the removal", |h| h.app.connection.removing.is_none())
+        .await;
+    let status = h.app.connection.status.as_ref().map(|s| s.text.clone());
+    assert!(
+        status.as_deref().unwrap_or_default().starts_with("Removed"),
+        "{status:?}"
+    );
+    assert!(h.app.connection.masters.is_empty());
+    eventually("the registry entry to go", || {
+        registry.masters().unwrap().is_empty()
+    })
+    .await;
+    assert!(h.app.notice.is_none(), "{:?}", h.app.notice);
 
     drop(h);
     timeout(STEP, live.shutdown())

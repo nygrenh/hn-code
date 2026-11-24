@@ -12,12 +12,14 @@ use client_state::view::{
     QueueEntry, QueueItemRow, QueueLane, QueueMove, QueueView, RpcCode, RpcFailure,
     RpcFailureDetail, SyncState, WorkItemView,
 };
-use iced::widget::text_editor;
 
 use crate::app::{App, Message};
 use crate::queue::{self, QueueKey, QueueMsg, RECENT_FINISHED, Row, Shown, Target};
 
 use super::{connected, live_app};
+
+mod edit;
+mod unsaved;
 
 fn item_id(n: u8) -> ItemId {
     ItemId::from_bytes([n; 16])
@@ -277,53 +279,6 @@ fn cancel_is_revision_checked() {
 }
 
 #[test]
-fn editing_replaces_the_text_against_the_revision_the_edit_started_from() {
-    let (mut app, recorder) = with_queue(three);
-    let session = app.active.unwrap();
-    let t = target(&app, 2);
-    act(&mut app, QueueMsg::Edit(t));
-    let editing = app.queue.editing.as_ref().unwrap();
-    assert_eq!(editing.content.text().trim_end(), "message 2");
-    act(
-        &mut app,
-        QueueMsg::EditAction(text_editor::Action::Edit(text_editor::Edit::Insert('!'))),
-    );
-    drop(app.view());
-    // A newer revision arrives while editing; the edit stays against the shown one.
-    let mut newer = three(session);
-    if let QueueEntry::Item(row) = &mut newer.lanes[0].entries[1] {
-        row.item.revision = 6;
-    }
-    show(&mut app, newer);
-    act(&mut app, QueueMsg::SaveEdit);
-    assert_eq!(
-        recorder.take(),
-        vec![Intent::Mutate(Mutation::ReplaceQueueItem {
-            session,
-            item: item_id(2),
-            expected_revision: 5,
-            markdown: "message 2!".into(),
-        })]
-    );
-    assert!(app.queue.editing.is_none());
-}
-
-#[test]
-fn an_empty_edit_is_not_sent_and_stays_open() {
-    let (mut app, recorder) = with_queue(three);
-    let t = target(&app, 1);
-    act(&mut app, QueueMsg::Edit(t));
-    let editing = app.queue.editing.as_mut().unwrap();
-    editing.content = text_editor::Content::with_text("  \n");
-    act(&mut app, QueueMsg::SaveEdit);
-    assert!(recorder.take().is_empty());
-    assert!(app.queue.editing.is_some());
-    assert!(app.notice.is_some());
-    act(&mut app, QueueMsg::DiscardEdit);
-    assert!(app.queue.editing.is_none());
-}
-
-#[test]
 fn only_queued_turns_are_editable_cancellable_and_movable() {
     let (app, _recorder) = with_queue(|session| {
         queue_view(
@@ -506,8 +461,8 @@ fn a_failed_queue_change_is_shown_but_a_discarded_one_is_not() {
     act(&mut app, QueueMsg::Cancel(t));
     let t = target(&app, 2);
     act(&mut app, QueueMsg::Cancel(t));
-    let ids = [IntentId::new(1), IntentId::new(2)];
-    assert_eq!(recorder.take().len(), 2);
+    let ids: Vec<IntentId> = recorder.take_ids().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids.len(), 2);
     app.notice = None;
     drop(app.update(Message::Client(ClientEvent::Intent {
         id: ids[0],

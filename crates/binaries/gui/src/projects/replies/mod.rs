@@ -31,6 +31,7 @@ fn failed_text(tracked: &Tracked) -> &'static str {
         Tracked::Branch(_) => "Branch not switched",
         Tracked::Regenerate(_) => "Turn not regenerated",
         Tracked::Edit(..) => "Edited message not sent",
+        Tracked::AddProfile(_) => "Profile not added",
     }
 }
 
@@ -60,7 +61,12 @@ impl App {
                 self.catalog.offers.entry(master).or_default().profiles = profiles.clone();
             }
             (Tracked::Info(master), IntentReply::MasterInfo(info)) => {
-                self.catalog.offers.entry(master).or_default().modes = info.modes.clone();
+                let offers = self.catalog.offers.entry(master).or_default();
+                offers.modes = info.modes.clone();
+                offers.provider_kinds = info.provider_kinds.clone();
+            }
+            (Tracked::AddProfile(master), IntentReply::Profile(profile, _)) => {
+                self.profile_added(master, profile);
             }
             (Tracked::Search(master, query), IntentReply::Sessions { rows, .. }) => {
                 if let Some(results) = &mut self.catalog.results
@@ -90,11 +96,22 @@ impl App {
     fn catalog_failed(&mut self, tracked: Tracked, failure: &IntentFailure) {
         let what = failed_text(&tracked);
         match tracked {
-            // The picker stays without entries; asked again on reconnect.
+            // Shown once; asked again on reconnect or an explicit refresh.
             Tracked::Profiles(master) | Tracked::Info(master) => {
-                self.catalog.requested.remove(&master);
                 tracing::warn!(%failure, "{what}");
+                if self.catalog.offers_failed.insert(master) {
+                    self.notice = Some(format!(
+                        "{what}: {failure}. Refresh them from Model profiles"
+                    ));
+                }
                 return;
+            }
+            Tracked::AddProfile(_) => {
+                if let Some(form) = &mut self.profiles {
+                    form.adding = false;
+                    form.note = Some(format!("{what}: {failure}"));
+                    return;
+                }
             }
             Tracked::Register(_) => {
                 if let Some(dialog) = &mut self.catalog.dialog {
@@ -111,6 +128,13 @@ impl App {
             _ => {}
         }
         self.notice = Some(format!("{what}: {failure}"));
+    }
+
+    /// Asks `master` for its modes and profiles again.
+    pub(crate) fn refresh_offers(&mut self, master: MasterId) {
+        self.catalog.requested.remove(&master);
+        self.catalog.offers_failed.remove(&master);
+        self.catalog_snapshot();
     }
 
     /// Drops what the shell keeps for a deleted session.
@@ -146,6 +170,9 @@ impl App {
             .collect();
         self.catalog
             .requested
+            .retain(|master| ready.contains(master));
+        self.catalog
+            .offers_failed
             .retain(|master| ready.contains(master));
         if self.sink.is_some() {
             for master in ready {

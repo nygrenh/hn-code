@@ -4,7 +4,6 @@
 use crate::prelude::*;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
 use client_state::re_exports::{ItemId, MasterId, SessionId};
 use client_state::view::{ConflictResolution, Delivery, IntentId, Q, QueueMove, QueueView};
@@ -12,9 +11,11 @@ use iced::widget::text_editor;
 
 use crate::model::Model;
 
+pub(crate) use edit::{EDIT_CHUNK, Editing, Load};
 pub(crate) use rows::{LaneRows, QueueKey, Row, Shown, conflicts, lanes};
 pub(crate) use view::view;
 
+mod edit;
 mod rows;
 mod update;
 mod view;
@@ -88,23 +89,6 @@ impl Change {
             Self::Replace => "Edit",
             Self::Resolve => "Conflict answer",
         }
-    }
-}
-
-/// A queued turn's text being edited against a shown revision.
-pub(crate) struct Editing {
-    /// The item and the revision the edit was started from.
-    pub(crate) target: Target,
-    /// The text.
-    pub(crate) content: text_editor::Content,
-}
-
-impl fmt::Debug for Editing {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Editing")
-            .field("target", &self.target)
-            .finish_non_exhaustive()
     }
 }
 
