@@ -103,6 +103,11 @@ pub(crate) fn config() -> RuntimeConfig {
     }
 }
 
+/// Spans three `backoff_max` periods of [`config`], so a retry would start within it.
+pub(crate) fn retry_window() -> Duration {
+    config().client.backoff_max * 3
+}
+
 pub(crate) fn deadline() -> Instant {
     Instant::now() + BOUND
 }
@@ -128,6 +133,27 @@ pub(crate) async fn wait_for(
             .await
             .expect("the snapshot changed in time")
             .unwrap();
+    }
+}
+
+/// Asserts every snapshot published within `window` satisfies `held`.
+///
+/// Absence cannot be awaited, so `window` must cover what the caller rules out;
+/// a breaching snapshot fails at once.
+pub(crate) async fn assert_holds(
+    handle: &mut ClientHandle,
+    held: impl Fn(&ClientSnapshot) -> bool,
+    window: Duration,
+    what: &str,
+) {
+    let until = tokio::time::Instant::now() + window;
+    let mut snapshot = handle.snapshot();
+    loop {
+        assert!(held(&snapshot), "{what}: {snapshot:?}");
+        snapshot = match tokio::time::timeout_at(until, handle.changed()).await {
+            Ok(changed) => changed.unwrap(),
+            Err(_elapsed) => return,
+        };
     }
 }
 

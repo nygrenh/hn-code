@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use client_cache_sqlite::SqliteClientCache;
 use client_state::{CacheWrite, CursorScope, OwnerInstance, StoredIntent};
+use id_base::IdempotencyKey;
 use key_store::KeyStore;
 use protocol::{ClientBody, FeedCursor};
 use tau_client_runtime::re_exports::view::{
@@ -13,13 +14,15 @@ use tau_client_runtime::re_exports::view::{
     ProfileParams, Q, SecretBytes, TurnOverrides, ViewSource,
 };
 use tau_client_runtime::re_exports::{
-    ClientCache, ClientRegistry, MasterState, OutboxStore, SessionId, Timestamp,
+    ClientCache, ClientRegistry, MasterId, MasterState, OutboxStore, SessionId, Timestamp,
 };
 use tau_client_runtime::{ClientRuntime, EventStream, RuntimeEvent, RuntimeStores};
 use tempfile::TempDir;
+use tokio::sync::watch;
 
 use crate::common::{
-    Fixture, bounded, config, deadline, phase, record, wait_event, wait_for, wait_ready,
+    BOUND, Fixture, assert_holds, bounded, config, deadline, phase, record, retry_window,
+    wait_event, wait_for, wait_ready,
 };
 use crate::fake::{FEED_CURSOR, FakeMaster, Options, Seen};
 
@@ -27,7 +30,50 @@ use crate::fake::{FEED_CURSOR, FakeMaster, Options, Seen};
 struct Store {
     fixture: Fixture,
     db: SqliteClientCache,
+    /// Counts outbox puts that returned, by any runtime of this store.
+    puts: watch::Sender<u64>,
     _dir: TempDir,
+}
+
+/// The `client.db` outbox, announcing each finished put.
+struct Observed {
+    db: SqliteClientCache,
+    puts: watch::Sender<u64>,
+}
+
+impl OutboxStore for Observed {
+    fn put_intent(
+        &self,
+        owner: OwnerInstance,
+        intent: &StoredIntent,
+        now: Timestamp,
+    ) -> Result<(), client_state::Error> {
+        let outcome = self.db.put_intent(owner, intent, now);
+        self.puts.send_modify(|puts| *puts += 1);
+        outcome
+    }
+
+    fn remove_intent(
+        &self,
+        owner: OwnerInstance,
+        master: MasterId,
+        key: IdempotencyKey,
+    ) -> Result<(), client_state::Error> {
+        self.db.remove_intent(owner, master, key)
+    }
+
+    fn heartbeat(&self, owner: OwnerInstance, now: Timestamp) -> Result<(), client_state::Error> {
+        self.db.heartbeat(owner, now)
+    }
+
+    fn claim_intents(
+        &self,
+        owner: OwnerInstance,
+        master: MasterId,
+        now: Timestamp,
+    ) -> Result<Vec<StoredIntent>, client_state::Error> {
+        self.db.claim_intents(owner, master, now)
+    }
 }
 
 impl Store {
@@ -37,6 +83,7 @@ impl Store {
         Self {
             fixture: Fixture::new(),
             db,
+            puts: watch::Sender::new(0),
             _dir: dir,
         }
     }
@@ -44,7 +91,10 @@ impl Store {
     fn stores(&self) -> RuntimeStores {
         RuntimeStores {
             registry: Some(Arc::new(self.db.clone())),
-            outbox: Some(Arc::new(self.db.clone())),
+            outbox: Some(Arc::new(Observed {
+                db: self.db.clone(),
+                puts: self.puts.clone(),
+            })),
             cache: Some(Box::new(self.db.clone())),
         }
     }
@@ -61,6 +111,15 @@ impl Store {
         self.fixture.paired_with(fake);
         self.db
             .upsert_master(&record(fake.key(), "fake", vec![fake.url()], auto_connect))
+            .unwrap();
+    }
+
+    /// Waits until `count` outbox puts have returned.
+    async fn wait_puts(&self, count: u64) {
+        let mut puts = self.puts.subscribe();
+        tokio::time::timeout(BOUND, puts.wait_for(|puts| *puts >= count))
+            .await
+            .expect("the outbox put finished in time")
             .unwrap();
     }
 
@@ -175,12 +234,15 @@ async fn lazy_master_connects_only_when_asked() {
         store.paired_with(&fake, false);
         let (runtime, _events) = store.start().await;
         let mut handle = runtime.handle();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Start applies auto-connect before returning; a dial would leave Disconnected first.
+        assert_holds(
+            &mut handle,
+            |snapshot| phase(snapshot, fake.id()) == Some(MasterPhase::Disconnected),
+            retry_window(),
+            "no connection before Connect",
+        )
+        .await;
         assert!(fake.drain().is_empty(), "no connection before Connect");
-        assert_eq!(
-            phase(&handle.snapshot(), fake.id()),
-            Some(MasterPhase::Disconnected)
-        );
         handle.intent(Intent::Connect(fake.id())).unwrap();
         wait_ready(&mut handle, fake.id()).await;
         let snapshot = handle.snapshot();
@@ -286,13 +348,15 @@ async fn revoked_master_is_marked_revoked_and_its_cache_purged() {
         let cached = store.db.clone().load(fake.id()).unwrap();
         assert!(cached.cursors.is_empty() && cached.feed_cursor.is_none());
 
-        // A revoked master is not dialled again.
+        // A revoked master is not dialled again; a dial would leave Revoked first.
         let (runtime, _events) = store.start().await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(
-            phase(&runtime.handle().snapshot(), fake.id()),
-            Some(MasterPhase::Revoked)
-        );
+        assert_holds(
+            &mut runtime.handle(),
+            |snapshot| phase(snapshot, fake.id()) == Some(MasterPhase::Revoked),
+            retry_window(),
+            "the revoked master stays revoked",
+        )
+        .await;
         runtime.shutdown(deadline()).await.unwrap();
     })
     .await;
@@ -395,10 +459,9 @@ async fn a_live_owner_keeps_its_entries_from_a_second_runtime() {
                 .is_some_and(|master| master.outbox().len() == 1)
         })
         .await;
-        // Let the store worker write the entry.
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        store.wait_puts(1).await;
+        // Start claims before it returns, and its snapshot shows the outcome.
         let (other, _events) = store.start().await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
         let snapshot = other.handle().snapshot();
         assert!(
             snapshot.master(fake.id()).unwrap().outbox().is_empty(),
