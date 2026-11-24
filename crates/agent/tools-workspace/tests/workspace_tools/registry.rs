@@ -94,13 +94,11 @@ fn run_command_subject_is_the_argv_only_for_plain_command_lines() {
         let json = format!("{{\"command\":{}}}", Value::String(command.to_owned()));
         tool.policy_subject(&args(&json))
     };
+    // cmd.exe lines never yield an argv.
+    let plain = ["cargo", "test", "-p", "tau-agent"].map(String::from);
     assert_eq!(
         subject("cargo test -p tau-agent").argv(),
-        Some(
-            ["cargo", "test", "-p", "tau-agent"]
-                .map(String::from)
-                .as_slice()
-        )
+        (!cfg!(windows)).then_some(plain.as_slice())
     );
     for unsafe_line in [
         "cargo test; rm -rf /",
