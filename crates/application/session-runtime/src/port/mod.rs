@@ -3,7 +3,12 @@ use crate::prelude::*;
 
 use std::{
     fmt,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    future::{Future, poll_fn},
+    pin::pin,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 
@@ -15,7 +20,7 @@ use session::{
     re_exports::{ApprovalId, BlobRef, EffectSet, ItemId, ProfileId, ToolCallId, TurnId},
 };
 use tokio::{sync::mpsc, sync::oneshot, time::timeout};
-use turn_engine::{ApprovalVerdict, TurnDelta, TurnFact, TurnPort};
+use turn_engine::{ApprovalVerdict, TurnDelta, TurnFact, TurnPhase, TurnPort};
 use work_queue::ResourceRequest;
 
 use crate::{
@@ -89,6 +94,8 @@ pub(crate) struct ActorTurnPort {
     pub(crate) resource_wait: Duration,
     /// `model(profile)`, held from `RoundStarted` to its `RoundCompleted`.
     model_permit: Mutex<Option<ResourcePermit>>,
+    /// The current round, for the wait phases this port reports.
+    round: AtomicU32,
     tool: Mutex<ToolSlot>,
 }
 
@@ -125,6 +132,7 @@ impl ActorTurnPort {
             store_deadline: parts.store_deadline,
             resource_wait: parts.resource_wait,
             model_permit: Mutex::new(None),
+            round: AtomicU32::new(0),
             tool: Mutex::new(ToolSlot::default()),
         }
     }
@@ -141,6 +149,22 @@ impl ActorTurnPort {
         answer
             .await
             .map_err(|_dropped| port_error("session actor stopped"))?
+    }
+
+    /// Awaits `wait`, publishing `phase` first when it does not finish at once.
+    async fn report_wait<F: Future>(&self, wait: F, phase: TurnPhase) -> F::Output {
+        let mut wait = pin!(wait);
+        let mut reported = false;
+        poll_fn(|context| {
+            let polled = wait.as_mut().poll(context);
+            if polled.is_pending() && !reported {
+                reported = true;
+                let round = self.round.load(Ordering::Relaxed);
+                self.live.progress(self.turn, round, phase);
+            }
+            polled
+        })
+        .await
     }
 
     fn set_permit(&self, permit: Option<ResourcePermit>) {
@@ -168,13 +192,15 @@ impl ActorTurnPort {
             .map(|(_, effects)| effects);
         let guard = match effects.and_then(lock_mode) {
             Some(mode) => Some(
-                self.workspace
-                    .acquire(mode, self.item, &self.cancel)
-                    .await
-                    .map_err(|error| match error.kind() {
-                        ErrorKind::WorkspaceBusy => turn_engine::Error::workspace_busy(),
-                        _ => turn_engine::Error::port("workspace preparation failed", error),
-                    })?,
+                self.report_wait(
+                    self.workspace.acquire(mode, self.item, &self.cancel),
+                    TurnPhase::WaitingForWorkspace,
+                )
+                .await
+                .map_err(|error| match error.kind() {
+                    ErrorKind::WorkspaceBusy => turn_engine::Error::workspace_busy(),
+                    _ => turn_engine::Error::port("workspace preparation failed", error),
+                })?,
             ),
             None => None,
         };
@@ -227,9 +253,12 @@ impl TurnPort for ActorTurnPort {
     fn commit(&self, fact: TurnFact) -> BoxFuture<'_, Result<(), turn_engine::Error>> {
         Box::pin(async move {
             match fact {
-                TurnFact::RoundStarted { .. } => {
+                TurnFact::RoundStarted { round, .. } => {
+                    self.round.store(round, Ordering::Relaxed);
                     let request = ResourceRequest::model(self.profile);
-                    let permit = timeout(self.resource_wait, self.resources.acquire(request))
+                    let acquire = self.resources.acquire(request);
+                    let waited = self.report_wait(acquire, TurnPhase::WaitingForResource);
+                    let permit = timeout(self.resource_wait, waited)
                         .await
                         .map_err(|_elapsed| turn_engine::Error::resource_busy())?
                         .map_err(|source| {

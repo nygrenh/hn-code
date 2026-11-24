@@ -36,11 +36,46 @@ fn long_delta_is_published_in_numbered_chunks_and_snapshot_keeps_a_bounded_tail(
     assert_eq!(snapshot.text.len(), 24 * 1024);
     assert_eq!(snapshot.omitted_prefix_bytes, 76 * 1024);
     assert_eq!(snapshot.upto_delta_seq, 13);
-    assert_eq!(
-        live.full_text(block),
-        None,
-        "the prefix was dropped from memory"
-    );
+    let partial = live.partial(block).expect("nothing lost");
+    assert_eq!(partial.written, 0);
+    assert_eq!(partial.rest, text, "the spill still waits for the actor");
+}
+
+#[test]
+fn text_beyond_the_buffer_spills_in_order_and_the_partial_resumes_after_it() {
+    let live = Live::new(64);
+    let block = BlockId::from_bytes([1; 16]);
+    live.open(block, TurnId::from_bytes([2; 16]), BlockKind::Text);
+    let text: String = (0..100 * 1024_u32)
+        .filter_map(|at| char::from_digit(at % 36, 36))
+        .collect();
+    live.delta(block, &text);
+    let spills = live.take_spills();
+    let [(spilled_block, spilled)] = &spills[..] else {
+        panic!("one block spilled: {spills:?}");
+    };
+    assert_eq!(*spilled_block, block);
+    assert_eq!(spilled.len(), 36 * 1024);
+    let partial = live.partial(block).expect("nothing lost");
+    assert_eq!(partial.written, 36 * 1024);
+    assert_eq!(format!("{spilled}{}", partial.rest), text);
+    assert!(live.take_spills().is_empty(), "a spill is taken once");
+}
+
+#[test]
+fn an_unwritten_spill_beyond_its_bound_or_a_failed_one_loses_the_prefix() {
+    let live = Live::new(8);
+    let block = BlockId::from_bytes([1; 16]);
+    live.open(block, TurnId::from_bytes([2; 16]), BlockKind::Text);
+    live.delta(block, &"x".repeat(2 * 1024 * 1024));
+    assert_eq!(live.partial(block), None);
+    assert!(live.take_spills().is_empty());
+
+    let other = BlockId::from_bytes([4; 16]);
+    live.open(other, TurnId::from_bytes([2; 16]), BlockKind::Text);
+    live.delta(other, &"y".repeat(80 * 1024));
+    live.spill_lost(other);
+    assert_eq!(live.partial(other), None);
 }
 
 #[test]

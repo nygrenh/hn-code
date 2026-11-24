@@ -96,6 +96,7 @@ impl SessionActor {
         self.commit(planned).await?;
         self.clear_approvals();
         self.live.clear(None);
+        self.block_spools.clear();
         self.discard_spools(&[]).await;
         Ok(())
     }
@@ -143,7 +144,7 @@ impl SessionActor {
     ) -> Result<(), Error> {
         let mut open_blocks = Vec::new();
         let partial = if ended.partial.is_empty() {
-            self.buffered_partial(child.turn)
+            self.buffered_partial(child.turn).await
         } else {
             ended.partial
         };
@@ -175,6 +176,7 @@ impl SessionActor {
         self.clear_approvals();
         let keep = self.job_key();
         self.live.clear(keep);
+        self.block_spools.clear();
         self.discard_spools(keep.as_slice()).await;
         self.release_idle();
         if self.accepting {
@@ -184,24 +186,21 @@ impl SessionActor {
     }
 
     /// The buffered text of the running turn's open blocks, for an aborted child.
-    fn buffered_partial(&self, turn: TurnId) -> Vec<PartialBlock> {
-        self.session
+    async fn buffered_partial(&self, turn: TurnId) -> Vec<PartialBlock> {
+        let blocks: Vec<_> = self
+            .session
             .state()
             .running()
             .filter(|running| running.turn_id() == turn)
-            .map(|running| {
-                running
-                    .open_blocks()
-                    .iter()
-                    .filter_map(|block| {
-                        self.live.full_text(*block).map(|text| PartialBlock {
-                            block: *block,
-                            text,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+            .map(|running| running.open_blocks().iter().copied().collect::<Vec<_>>())
+            .unwrap_or_default();
+        let mut partial = Vec::new();
+        for block in blocks {
+            if let Some(text) = self.block_text(block).await {
+                partial.push(PartialBlock { block, text });
+            }
+        }
+        partial
     }
 }
 

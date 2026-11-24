@@ -13,6 +13,8 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use tokio::sync::Notify;
+
 use exec::OutputStream;
 use session::re_exports::{BlockId, BlockKind, ToolCallId, TurnId};
 use tokio::sync::broadcast;
@@ -23,12 +25,14 @@ use crate::{BlockSnapshot, SpoolKey};
 pub use output::OutputChunk;
 
 use output::{Output, len64};
+use spill::{Spill, split_front};
 
 mod output;
+mod spill;
 
 /// Largest text of one published delta, the wire's `BlockDelta` bound.
 pub(crate) const MAX_DELTA_BYTES: usize = 8 * 1024;
-/// Text kept in memory per open block.
+/// Text kept in memory per open block; older text is spilled to the block's spool.
 const BUFFER_BYTES: usize = 64 * 1024;
 /// Largest snapshot tail.
 const SNAPSHOT_BYTES: usize = 24 * 1024;
@@ -75,6 +79,7 @@ struct Buffer {
     last_seq: u32,
     tail: String,
     total: u64,
+    spill: Spill,
 }
 
 #[derive(Debug)]
@@ -89,6 +94,8 @@ struct Inner {
 #[derive(Debug)]
 pub(crate) struct Live {
     inner: Mutex<Inner>,
+    /// Wakes the actor to write pending spill text.
+    spill: Notify,
 }
 
 impl Live {
@@ -101,6 +108,7 @@ impl Live {
                 args: BTreeMap::new(),
                 tx,
             }),
+            spill: Notify::new(),
         }
     }
 
@@ -180,6 +188,7 @@ impl Live {
                 last_seq: 0,
                 tail: String::new(),
                 total: 0,
+                spill: Spill::default(),
             },
         );
     }
@@ -197,33 +206,34 @@ impl Live {
         inner.outputs.retain(|key, _| Some(*key) == keep);
     }
 
-    /// Returns the whole text of a block when nothing was dropped from its front.
-    pub(crate) fn full_text(&self, block: BlockId) -> Option<String> {
-        let inner = self.lock();
-        let buffer = inner.blocks.get(&block)?;
-        let complete = u64::try_from(buffer.tail.len()).is_ok_and(|len| len == buffer.total);
-        (complete && !buffer.tail.is_empty()).then(|| buffer.tail.clone())
-    }
-
     /// Appends text to an open block and publishes it in chunks of at most
-    /// [`MAX_DELTA_BYTES`]. Text for a block that is not open is dropped.
+    /// [`MAX_DELTA_BYTES`]. Text beyond [`BUFFER_BYTES`] moves to the spill.
+    /// Text for a block that is not open is dropped.
     pub(crate) fn delta(&self, block: BlockId, text: &str) {
-        let mut inner = self.lock();
-        let Inner { blocks, tx, .. } = &mut *inner;
-        let Some(buffer) = blocks.get_mut(&block) else {
-            return;
+        let wake = {
+            let mut inner = self.lock();
+            let Inner { blocks, tx, .. } = &mut *inner;
+            let Some(buffer) = blocks.get_mut(&block) else {
+                return;
+            };
+            let mut wake = false;
+            for chunk in chunks(text, MAX_DELTA_BYTES) {
+                buffer.last_seq = buffer.last_seq.saturating_add(1);
+                buffer.total = buffer.total.saturating_add(len64(chunk.len()));
+                buffer.tail.push_str(chunk);
+                let front = split_front(&mut buffer.tail, BUFFER_BYTES);
+                wake |= buffer.spill.push(&front);
+                // No receiver is not an error: nobody is watching.
+                let _no_receivers = tx.send(LiveMsg::Delta {
+                    block,
+                    seq: buffer.last_seq,
+                    text: chunk.to_owned(),
+                });
+            }
+            wake
         };
-        for chunk in chunks(text, MAX_DELTA_BYTES) {
-            buffer.last_seq = buffer.last_seq.saturating_add(1);
-            buffer.total = buffer.total.saturating_add(len64(chunk.len()));
-            buffer.tail.push_str(chunk);
-            trim_front(&mut buffer.tail, BUFFER_BYTES);
-            // No receiver is not an error: nobody is watching.
-            let _no_receivers = tx.send(LiveMsg::Delta {
-                block,
-                seq: buffer.last_seq,
-                text: chunk.to_owned(),
-            });
+        if wake {
+            self.spill.notify_one();
         }
     }
 
@@ -293,14 +303,7 @@ fn snapshot(block: BlockId, buffer: &Buffer) -> BlockSnapshot {
 
 /// Keeps at most `max` bytes from the end, cut on a char boundary.
 fn trim_front(text: &mut String, max: usize) {
-    if text.len() <= max {
-        return;
-    }
-    let mut cut = text.len() - max;
-    while !text.is_char_boundary(cut) {
-        cut += 1;
-    }
-    text.drain(..cut);
+    drop(split_front(text, max));
 }
 
 /// Splits `text` into pieces of at most `max` bytes on char boundaries.

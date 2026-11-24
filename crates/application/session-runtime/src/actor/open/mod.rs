@@ -31,7 +31,9 @@ impl SessionActor {
     /// (`fence + 1`), stream-verify the whole chain, load the projections (rebuilding
     /// them when their head disagrees with the log), then commit recovery when an item
     /// was running: open blocks aborted, `TurnFinished{interrupted}`, item
-    /// `Interrupted{effects}`. Nothing is re-run.
+    /// `Interrupted{effects}`. Nothing is re-run, except that an untitled session whose
+    /// newest title job was interrupted, or never enqueued, gets a fresh `GenerateTitle`.
+    /// Leftover spool files, including open-block spills, are removed.
     ///
     /// The returned actor does nothing until [`Self::run`] is polled; the caller's
     /// supervisor owns that task. `parent` cancels it.
@@ -146,6 +148,7 @@ impl SessionActor {
             admission: None,
             active: None,
             approvals: BTreeMap::new(),
+            block_spools: BTreeMap::new(),
             accepting: true,
             archived: false,
             ids: ids::OsIds,
@@ -180,6 +183,7 @@ impl SessionActor {
         }
         // Nothing runs now: every spool belongs to a finished call or item.
         actor.discard_spools(&[]).await;
+        actor.requeue_title().await?;
         Ok((actor, handle))
     }
 
