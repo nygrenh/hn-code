@@ -15,8 +15,8 @@ impl SessionActor {
     /// at most one store transaction followed by publication.
     ///
     /// Before the first step it collects unregistered aged blobs, checking at most
-    /// `blob_gc_lookups_on_open` digests; requests queue meanwhile and a failure is
-    /// only logged.
+    /// `blob_gc_lookups_on_open` digests within `blob_gc_open_deadline`; requests queue
+    /// meanwhile, cancellation ends it at once, and expiry or a failure is only logged.
     ///
     /// # Errors
     ///

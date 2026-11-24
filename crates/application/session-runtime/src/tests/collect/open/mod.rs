@@ -1,9 +1,12 @@
 //! The collection at actor open (S3-3 §7.4): a session closed with an aged orphan loses
-//! it when it next opens, within `blob_gc_lookups_on_open`, and a failure never fails
-//! the open.
+//! it when it next opens, within `blob_gc_lookups_on_open` and `blob_gc_open_deadline`,
+//! and neither a failure nor a slow store holds up the actor or its shutdown.
 use crate::prelude::*;
 
-use std::sync::{Arc, atomic::Ordering};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
 
 use base::BoxFuture;
 use blobs::BlobEntry;
@@ -13,7 +16,7 @@ use tokio::time::timeout;
 use super::{GRACE, aged, orphan, stored};
 use crate::{
     SessionBlobs, SessionHandle,
-    tests::fixtures::{Harness, WAIT, config},
+    tests::fixtures::{BlobGate, Exit, Harness, WAIT, config},
 };
 
 fn collecting(lookups: usize) -> crate::ActorConfig {
@@ -97,5 +100,77 @@ async fn a_blob_store_failure_at_open_is_logged_and_the_actor_runs() {
     assert!(
         exit.is_empty(),
         "the actor is still running after a failed collection"
+    );
+}
+
+/// An actor whose open collection hangs in its first row read until `gate` releases it.
+async fn hung_open(open_deadline: Duration) -> (Harness, SessionHandle, Exit, Arc<BlobGate>) {
+    let mut harness = Harness::new(
+        Vec::new(),
+        config(|parts| {
+            parts.blob_gc_grace = GRACE;
+            parts.blob_gc_open_deadline = open_deadline;
+        }),
+    )
+    .await;
+    let orphan = orphan(&harness, "slow").await;
+    aged().await;
+    let gate = Arc::new(BlobGate::default());
+    harness.store.gate_blob_read(Arc::clone(&gate));
+    let (handle, exit) = harness.start().await;
+    timeout(WAIT, gate.reached.notified())
+        .await
+        .expect("row read reached");
+    assert!(stored(&harness).await.contains(&orphan.digest));
+    (harness, handle, exit, gate)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_collection_past_its_deadline_stops_and_the_actor_answers() {
+    let (harness, handle, _exit, gate) = hung_open(Duration::from_millis(200)).await;
+    let started = Instant::now();
+    settled(&handle).await;
+    assert!(
+        started.elapsed() < WAIT / 2,
+        "answered soon after the deadline"
+    );
+    assert_eq!(
+        stored(&harness).await.len(),
+        1,
+        "the unchecked orphan is kept"
+    );
+    gate.release.notify_one();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shutdown_during_the_open_collection_is_prompt_and_clean() {
+    let (mut harness, _handle, exit, gate) = hung_open(Duration::from_secs(3600)).await;
+    let started = Instant::now();
+    let report = harness.owner.shutdown(Instant::now() + WAIT).await;
+    assert!(
+        started.elapsed() < WAIT / 2,
+        "shutdown did not wait for the collection"
+    );
+    assert!(report.into_result().is_ok(), "nothing was aborted");
+    let exit = timeout(WAIT, exit)
+        .await
+        .expect("exit in time")
+        .expect("exit sent");
+    assert_eq!(exit, Ok(()), "the actor closed cleanly");
+    gate.release.notify_one();
+}
+
+#[test]
+fn a_zero_open_deadline_is_refused() {
+    let parts = crate::ActorConfigParts {
+        blob_gc_open_deadline: Duration::ZERO,
+        ..crate::ActorConfigParts::default()
+    };
+    let error = crate::ActorConfig::try_new(parts).expect_err("zero refused");
+    assert_eq!(
+        error.kind(),
+        crate::ErrorKind::InvalidRequest {
+            field: "blob_gc_open_deadline"
+        }
     );
 }

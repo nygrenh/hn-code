@@ -41,6 +41,8 @@ pub struct ActorConfigParts {
     pub blob_gc_grace: Duration,
     /// Digests the collection at open checks at most; `0` skips it (S3-3 §7.4).
     pub blob_gc_lookups_on_open: usize,
+    /// The whole collection at open; on expiry the rest stays unchecked and kept.
+    pub blob_gc_open_deadline: Duration,
 }
 
 impl Default for ActorConfigParts {
@@ -61,6 +63,7 @@ impl Default for ActorConfigParts {
             turn: TurnConfig::default(),
             blob_gc_grace: Duration::from_secs(3600),
             blob_gc_lookups_on_open: 4096,
+            blob_gc_open_deadline: Duration::from_secs(2),
         }
     }
 }
@@ -85,6 +88,7 @@ impl ActorConfig {
             ("workspace_op_deadline", parts.workspace_op_deadline),
             ("title_deadline", parts.title_deadline),
             ("blob_gc_grace", parts.blob_gc_grace),
+            ("blob_gc_open_deadline", parts.blob_gc_open_deadline),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(invalid(field));
