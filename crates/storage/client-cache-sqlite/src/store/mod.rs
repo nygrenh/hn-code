@@ -55,8 +55,9 @@ impl Default for CacheLimits {
 pub enum OpenOutcome {
     /// Created or opened with the current schema.
     Opened,
-    /// The schema did not match this build: the file was recreated with the
-    /// registry and outbox carried over and the cache emptied.
+    /// The schema did not match this build or SQLite could not read the file:
+    /// it was recreated with the registry carried over and the outbox and the
+    /// cache emptied. An unreadable registry is dropped too.
     Rebuilt,
 }
 
@@ -67,7 +68,8 @@ pub enum OpenOutcome {
 /// pool), never from an async executor worker. The cache thread holds the one
 /// connection and applies calls in arrival order; each write is one
 /// `BEGIN IMMEDIATE` transaction, so another process (CLI and GUI) waits up to
-/// `busy_timeout` and then fails with `Busy`. There is no other deadline.
+/// `busy_timeout` and then fails with `Busy`. Opening also waits a bounded time
+/// for the rebuild lock.
 #[derive(Clone)]
 pub struct SqliteClientCache {
     inner: Arc<Inner>,
@@ -92,16 +94,25 @@ impl SqliteClientCache {
     /// Opens or creates `path` through `open_sqlite` with the client pragmas.
     ///
     /// A schema mismatch (a migration this build does not know, a changed
-    /// checksum) recreates the file: the registry and the outbox are read with
-    /// a lenient migrator, written to a fresh file next to `path`, and that file
-    /// replaces `path`; the outcome is then [`OpenOutcome::Rebuilt`].
+    /// checksum) or a file SQLite reports as damaged recreates the file: the
+    /// registry is read with a lenient migrator, written to a fresh file next to
+    /// `path`, and that file replaces `path`; the outbox and the cache are not
+    /// carried over. The outcome is then [`OpenOutcome::Rebuilt`].
+    ///
+    /// Every handle holds the sidecar `<path>.lock` shared until it closes; a
+    /// rebuild takes it exclusively, so it waits for other handles on the file.
+    /// A process that finds the file already rebuilt by another one reports
+    /// [`OpenOutcome::Opened`].
     ///
     /// # Errors
     ///
-    /// - `SchemaMismatch`: the file belongs to another database kind, or its
-    ///   registry cannot be read; the file is left unchanged.
+    /// - `SchemaMismatch`: the file belongs to another database kind or its
+    ///   migration state is inconsistent; the file is left unchanged.
+    /// - `Busy`: another handle kept the file open, or a rebuild in another
+    ///   process did not finish, within the open's lock wait; the file
+    ///   is left unchanged.
     /// - `Misconfigured`: a required pragma is not in effect.
-    /// - `Io`: the cache thread or the rebuild's file operations failed.
+    /// - `Io`: the cache thread, the lock or the rebuild's file operations failed.
     /// - `Busy`, `Database`: SQLite failures.
     ///
     /// # Panics
@@ -109,8 +120,7 @@ impl SqliteClientCache {
     /// Does not panic.
     ///
     /// Blocks until the open finished. A crash during a rebuild leaves either
-    /// the old file or the rebuilt one in place; a second process with the old
-    /// file open keeps using the unlinked file.
+    /// the old file or the rebuilt one in place.
     pub fn open_with(path: &Path, limits: CacheLimits) -> Result<Self, Error> {
         let (thread, outcome) = CacheThread::start(path.to_path_buf(), limits)?;
         Ok(Self {

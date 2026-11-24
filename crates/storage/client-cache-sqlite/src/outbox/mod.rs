@@ -17,88 +17,27 @@ struct OutboxRow {
     master_id: Vec<u8>,
     idempotency_key: Vec<u8>,
     session_id: Option<Vec<u8>>,
-    order_key: i64,
     payload: Vec<u8>,
     state: String,
     attempts: i64,
     created_at: i64,
-    owner_instance: Vec<u8>,
-    owner_heartbeat_at: i64,
 }
 
-/// A row with its ownership columns, carried across a rebuild.
-pub(crate) struct SalvagedIntent {
-    intent: StoredIntent,
-    order_key: i64,
-    owner: OwnerInstance,
-    heartbeat_at: Timestamp,
-}
-
-impl TryFrom<OutboxRow> for SalvagedIntent {
+impl TryFrom<OutboxRow> for StoredIntent {
     type Error = Error;
 
     fn try_from(row: OutboxRow) -> Result<Self, Error> {
         bounded(row.payload.len(), MAX_OUTBOX_PAYLOAD_BYTES, "payload").stored("payload")?;
-        let owner = <[u8; 16]>::try_from(row.owner_instance.as_slice()).stored("owner_instance")?;
         Ok(Self {
-            intent: StoredIntent {
-                master: master_from(&row.master_id)?,
-                idempotency_key: key_from(&row.idempotency_key)?,
-                session: row.session_id.as_deref().map(session_from).transpose()?,
-                state: outbox_state_from(&row.state)?,
-                attempts: u32_from(row.attempts, "attempts")?,
-                created_at: time_from(row.created_at, "created_at")?,
-                payload: row.payload,
-            },
-            order_key: row.order_key,
-            owner: OwnerInstance::from_bytes(owner),
-            heartbeat_at: time_from(row.owner_heartbeat_at, "owner_heartbeat_at")?,
+            master: master_from(&row.master_id)?,
+            idempotency_key: key_from(&row.idempotency_key)?,
+            session: row.session_id.as_deref().map(session_from).transpose()?,
+            state: outbox_state_from(&row.state)?,
+            attempts: u32_from(row.attempts, "attempts")?,
+            created_at: time_from(row.created_at, "created_at")?,
+            payload: row.payload,
         })
     }
-}
-
-/// Every row, for a rebuild.
-pub(crate) async fn all(conn: &mut SqliteConnection) -> Result<Vec<SalvagedIntent>, Error> {
-    let rows = sqlx::query_as!(
-        OutboxRow,
-        r#"SELECT master_id AS "master_id!", idempotency_key AS "idempotency_key!", session_id,
-            order_key, payload, state, attempts, created_at, owner_instance, owner_heartbeat_at
-           FROM outbox ORDER BY master_id, order_key"#
-    )
-    .fetch_all(&mut *conn)
-    .await
-    .sql()?;
-    rows.into_iter().map(SalvagedIntent::try_from).collect()
-}
-
-/// Writes a salvaged row unchanged.
-pub(crate) async fn insert_salvaged(
-    conn: &mut SqliteConnection,
-    salvaged: &SalvagedIntent,
-) -> Result<(), Error> {
-    let intent = &salvaged.intent;
-    let columns = Columns::of(intent);
-    let owner = salvaged.owner.as_bytes().to_vec();
-    let heartbeat = salvaged.heartbeat_at.unix_millis();
-    sqlx::query!(
-        "INSERT INTO outbox (master_id, idempotency_key, session_id, order_key, payload, state,
-            attempts, created_at, owner_instance, owner_heartbeat_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        columns.master_id,
-        columns.key,
-        columns.session_id,
-        salvaged.order_key,
-        intent.payload,
-        columns.state,
-        columns.attempts,
-        columns.created_at,
-        owner,
-        heartbeat,
-    )
-    .execute(&mut *conn)
-    .await
-    .sql()?;
-    Ok(())
 }
 
 /// Inserts a new entry for `owner`, or updates the one it holds.
@@ -244,7 +183,7 @@ pub(crate) async fn claim(
     let rows = sqlx::query_as!(
         OutboxRow,
         r#"SELECT master_id AS "master_id!", idempotency_key AS "idempotency_key!", session_id,
-            order_key, payload, state, attempts, created_at, owner_instance, owner_heartbeat_at
+            payload, state, attempts, created_at
            FROM outbox WHERE master_id = ?1 AND owner_instance = ?2 ORDER BY order_key"#,
         master_id,
         owner,
@@ -252,9 +191,7 @@ pub(crate) async fn claim(
     .fetch_all(&mut *conn)
     .await
     .sql()?;
-    rows.into_iter()
-        .map(|row| SalvagedIntent::try_from(row).map(|salvaged| salvaged.intent))
-        .collect()
+    rows.into_iter().map(StoredIntent::try_from).collect()
 }
 
 /// Deletes the master's entries (revocation).

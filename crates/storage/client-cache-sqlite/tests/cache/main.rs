@@ -3,6 +3,7 @@
 mod cursors;
 mod open;
 mod outbox;
+mod rebuild;
 mod records;
 mod registry;
 mod revoke;

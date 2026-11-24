@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE masters SET master_static_pub = zeroblob(32) WHERE label = 'master 1'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "6eef5474092a552f21f2ef1f9c93fbba607859c5f5473abe9133f60f16078280"
+}

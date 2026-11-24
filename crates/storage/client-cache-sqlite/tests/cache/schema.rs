@@ -5,7 +5,7 @@ use tau_client_cache_sqlite::{OpenOutcome, SqliteClientCache};
 
 use crate::support::{Fixture, at, chain, intent, owner, registry_record, session};
 
-fn populated() -> Fixture {
+pub fn populated() -> Fixture {
     let mut fixture = Fixture::new();
     let master = fixture.master(1);
     fixture.master(2);
@@ -34,7 +34,7 @@ fn populated() -> Fixture {
     fixture
 }
 
-fn assert_rebuilt(fixture: &Fixture) {
+pub fn assert_rebuilt(fixture: &Fixture) {
     let mut reopened = SqliteClientCache::open(&fixture.path).expect("reopen");
     assert_eq!(reopened.outcome(), OpenOutcome::Rebuilt);
     assert_eq!(
@@ -50,7 +50,8 @@ fn assert_rebuilt(fixture: &Fixture) {
         reopened
             .claim_intents(owner(1), master, at(0))
             .expect("claim"),
-        vec![intent(master, 1), intent(master, 2)]
+        Vec::new(),
+        "the outbox is not carried across a schema change"
     );
     let again = SqliteClientCache::open(&fixture.path).expect("open after rebuild");
     assert_eq!(again.outcome(), OpenOutcome::Opened);
@@ -70,9 +71,8 @@ fn assert_rebuilt(fixture: &Fixture) {
     assert!(names.is_empty(), "no rebuild leftovers: {names:?}");
 }
 
-#[test]
-fn an_unknown_applied_migration_rebuilds_the_cache_and_keeps_masters() {
-    let fixture = populated();
+/// Records a migration this build does not know.
+pub fn add_unknown_migration(fixture: &Fixture) {
     fixture.raw(|db| async move {
         sqlx::query!(
             "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
@@ -82,12 +82,18 @@ fn an_unknown_applied_migration_rebuilds_the_cache_and_keeps_masters() {
         .await
         .expect("insert migration");
     });
+}
+
+#[test]
+fn an_unknown_applied_migration_keeps_masters_and_drops_outbox_and_cache() {
+    let fixture = populated();
+    add_unknown_migration(&fixture);
     fixture.cache.close().expect("close");
     assert_rebuilt(&fixture);
 }
 
 #[test]
-fn a_changed_migration_checksum_rebuilds_the_cache_and_keeps_masters() {
+fn a_changed_migration_checksum_keeps_masters_and_drops_outbox_and_cache() {
     let fixture = populated();
     fixture.raw(|db| async move {
         sqlx::query!("UPDATE _sqlx_migrations SET checksum = x'00'")
