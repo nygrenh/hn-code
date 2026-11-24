@@ -13,13 +13,32 @@ use session::{
 };
 use work_queue::{ItemState, StateKind};
 
-use crate::DeltaMode;
+use crate::{DeltaMode, Subscription, SubscriptionItem};
 
 use super::fixtures::Step;
 use super::fixtures::{
-    Harness, config, delta, enqueue, events, exit_of, finished, start, subscribe, text_round,
-    wait_delta_text, wait_events,
+    Harness, config, decode, delta, enqueue, events, exit_of, finished, next, start, subscribe,
+    text_round, wait_events,
 };
+
+/// Waits for `expected` as streamed text or as the completed block: a subscriber that
+/// catches up past `BlockCompleted` correctly drops that block's deltas.
+async fn wait_block_text(subscription: &mut Subscription, expected: &str) {
+    let mut text = String::new();
+    loop {
+        let item = next(subscription).await;
+        let completed = decode(&item).iter().any(|event| {
+            matches!(event, SessionEvent::BlockCompleted(block)
+                if matches!(&block.content, Content::Inline(inline) if inline.as_str() == expected))
+        });
+        if let SubscriptionItem::BlockDelta { text: part, .. } = item {
+            text.push_str(&part);
+        }
+        if completed || text == expected {
+            return;
+        }
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn streamed_turn_commits_its_block_and_succeeds_against_sqlite() {
@@ -36,7 +55,7 @@ async fn streamed_turn_commits_its_block_and_succeeds_against_sqlite() {
     let (handle, exit) = harness.start().await;
     let mut live = subscribe(&handle, 0, None, DeltaMode::On).await;
     let item = enqueue(&handle, "say hello").await;
-    wait_delta_text(&mut live, "hello streamed world").await;
+    wait_block_text(&mut live, "hello streamed world").await;
     let row = harness.wait_item(item, |state| state.is_terminal()).await;
     assert_eq!(row.state(), &ItemState::Succeeded);
     let events = events(&handle).await;

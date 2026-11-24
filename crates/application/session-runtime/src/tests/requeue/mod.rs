@@ -17,7 +17,8 @@ use work_queue::{
 
 use super::{
     fixtures::{
-        Harness, Step, WAIT, config, enqueue, exit_of, hanging_round, text_round, wait_events,
+        Harness, Step, WAIT, config, enqueue, exit_of, hanging_round, text_round, wait_calls,
+        wait_events,
     },
     turn::timeout_shutdown,
 };
@@ -73,6 +74,8 @@ async fn a_title_job_cut_by_a_crash_is_enqueued_again_and_sets_the_title() {
     })
     .await;
     let source = running.first().and_then(from_turn).expect("title job");
+    // The crash must cut the hanging round, not leave it to the requeued job.
+    wait_calls(&harness.models.title, 1).await;
     harness.crash().await;
 
     let (handle, _exit) = harness.start().await;

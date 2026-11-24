@@ -13,7 +13,7 @@ use work_queue::{
 use super::{
     fixtures::{
         Harness, Run, WAIT, config, device, enqueue, events, hanging_round, idempotency_key,
-        text_round, wait_events,
+        text_round, wait_calls, wait_events,
     },
     workspace::{execute, submit},
 };
@@ -58,15 +58,19 @@ pub(super) async fn stop_running(handle: &SessionHandle) {
 }
 
 /// A hanging turn holds the lane; `queued` turns wait behind it.
+///
+/// Returns once the hanging script is consumed, so a stop cannot leave it to a later turn.
 pub(super) async fn blocked<const N: usize>(
     harness: &mut Harness,
     queued: [&str; N],
 ) -> (SessionHandle, ItemId, [ItemId; N]) {
     let (handle, _exit) = harness.start().await;
+    let calls = harness.provider.calls();
     let running = enqueue(&handle, "hold the lane").await;
     harness
         .wait_item(running, |state| state == &ItemState::Running)
         .await;
+    wait_calls(&harness.provider, calls + 1).await;
     let mut items = [ItemId::from_bytes([0; 16]); N];
     for (slot, body) in items.iter_mut().zip(queued) {
         *slot = enqueue(&handle, body).await;
