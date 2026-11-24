@@ -5,7 +5,7 @@ use catalog::{Actor, Device, DeviceName, Invite, PageLimit};
 use id_base::{DeviceId, IdempotencyKey, InviteId};
 
 use super::MasterRuntime;
-use crate::{CommandOutcome, pairing};
+use crate::{CommandOutcome, LocalRevocation, pairing};
 
 impl MasterRuntime {
     /// Lists invites newest first, without codes.
@@ -90,5 +90,30 @@ impl MasterRuntime {
         key: IdempotencyKey,
     ) -> Result<CommandOutcome<Device>, Error> {
         pairing::revoke_device(&self.shared, device_id, by, key).await
+    }
+
+    /// Revokes a device for the local master CLI (`tau-master devices revoke`), attributed
+    /// to the master; unlike [`Self::revoke_device`] it may revoke the last device. An
+    /// already revoked device is returned unchanged as `AlreadyRevoked`. Live connections
+    /// are the caller's to close.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `NotFound{Device}`, `Timeout`, `Internal` when the clock is
+    /// unavailable. Nothing is written on error.
+    ///
+    /// # Cancellation
+    ///
+    /// The revocation is one transaction: dropping the future leaves it either committed
+    /// or not written.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn revoke_device_locally(
+        &self,
+        device_id: DeviceId,
+    ) -> Result<LocalRevocation, Error> {
+        pairing::revoke_device_locally(&self.shared, device_id).await
     }
 }

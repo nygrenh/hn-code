@@ -5,7 +5,7 @@
 //! or SIGTERM (Ctrl-C, console close or shutdown on Windows). `tau-master invite` prints one `tau://pair?…` link on stdout, asking a
 //! running master over `admin.sock` or creating it offline. `tau-master devices list`
 //! prints the paired devices; `tau-master devices revoke <id>` revokes one, the last
-//! included, while no master runs. Configuration comes from flags, then `TAU_*`
+//! included, through the running master's admin socket or offline. Configuration comes from flags, then `TAU_*`
 //! variables, then `master.toml` in the data directory.
 //!
 //! Exit codes: 0 success, 1 internal failure, 2 usage or configuration error, 3 data

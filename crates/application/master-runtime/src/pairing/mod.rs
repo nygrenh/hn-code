@@ -19,7 +19,8 @@ use crate::{
 };
 
 pub(crate) use codes::InviteCodes;
-pub(crate) use registry::{rename_device, revoke_device, revoke_invite};
+pub use registry::LocalRevocation;
+pub(crate) use registry::{rename_device, revoke_device, revoke_device_locally, revoke_invite};
 
 mod codes;
 mod registry;

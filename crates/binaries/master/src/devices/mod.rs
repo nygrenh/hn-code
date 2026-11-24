@@ -1,15 +1,20 @@
 //! `tau-master devices list|revoke`: the paired devices, read straight from `master.db`.
-//! Revoking holds the data-directory lock, so it runs only while no master does; it may
-//! revoke the last device, which no paired client can (S3-1 §7.4).
+//! Revoking goes through the running master's admin socket, which also closes the device's
+//! connections, or straight to `master.db` while no master runs. Either may revoke the last
+//! device, which no paired client can (S3-1 §7.4).
 use crate::prelude::*;
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use catalog::{
     Actor, CatalogEntity, Device, DeviceKind, MasterStore, PageLimit, RevokeDevice, RevokeOrigin,
     re_exports::Timestamp,
 };
 use id_base::DeviceId;
+use master_endpoint::{AdminRevocation, admin_socket_path, request_revoke};
 use master_sqlite::{SqliteMasterStore, re_exports::OpenMode};
 
 use crate::{
@@ -19,6 +24,8 @@ use crate::{
 
 /// One store call.
 const STORE_DEADLINE: Duration = Duration::from_secs(30);
+/// One admin-socket exchange.
+const ADMIN_DEADLINE: Duration = Duration::from_secs(15);
 
 /// What `devices revoke` did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,29 +67,27 @@ pub(crate) async fn list(settings: &Settings) -> Result<String, Error> {
     result
 }
 
-/// Revokes `device` as the local master, which may revoke the last one.
+/// Revokes `device` as the local master, which may revoke the last one: over the admin
+/// socket when a master holds the data directory, offline otherwise.
 ///
 /// # Errors
 ///
 /// `Usage` for a malformed id, `UnknownDevice` when no such device is paired,
-/// `DataDirLocked` while a master runs, `DataDir`, `Store` or `Timeout`. Nothing is
-/// written on error.
+/// `Endpoint` when the running master's admin socket is unreachable or refused,
+/// `DataDir`, `Store` or `Timeout`. Nothing is written on error.
 pub(crate) async fn revoke(settings: &Settings, device: &str) -> Result<Revoked, Error> {
     let device_id: DeviceId = device
         .parse()
         .map_err(|error| master_err!(Usage, "device id is malformed", error))?;
     let pool = Pool::new();
     let result = async {
-        let dir = compose::open_data_dir(&pool, settings.data_dir())
-            .await
-            .map_err(|error| match error.kind() {
-                ErrorKind::DataDirLocked => master_err!(
-                    DataDirLocked,
-                    "a master is running: stop it to revoke locally, or revoke from a paired client",
-                    error
-                ),
-                _ => error,
-            })?;
+        let dir = match compose::open_data_dir(&pool, settings.data_dir()).await {
+            Ok(dir) => dir,
+            Err(error) if matches!(error.kind(), ErrorKind::DataDirLocked) => {
+                return online(settings, device_id).await;
+            }
+            Err(error) => return Err(error),
+        };
         let store = open_store(settings.data_dir(), OpenMode::Existing).await?;
         let revoked = revoke_in(&store, device_id).await;
         store.close().await;
@@ -92,6 +97,33 @@ pub(crate) async fn revoke(settings: &Settings, device: &str) -> Result<Revoked,
     .await;
     pool.close().await;
     result
+}
+
+/// Asks the master that holds the data directory.
+async fn online(settings: &Settings, device_id: DeviceId) -> Result<Revoked, Error> {
+    let socket = admin_socket_path(settings.data_dir());
+    let answer = request_revoke(&socket, device_id, Instant::now() + ADMIN_DEADLINE)
+        .await
+        .map_err(|error| match error.kind() {
+            master_endpoint::ErrorKind::Invalid {
+                field: "admin_socket",
+            } => master_err!(
+                Endpoint,
+                "the data directory path is too long for the admin socket; stop the master to revoke offline",
+                error
+            ),
+            master_endpoint::ErrorKind::Io => master_err!(
+                Endpoint,
+                "a master holds the data directory but its admin socket is not reachable",
+                error
+            ),
+            _ => Error::endpoint(error, "the running master did not revoke the device"),
+        })?;
+    match answer {
+        AdminRevocation::Revoked => Ok(Revoked::Now),
+        AdminRevocation::AlreadyRevoked => Ok(Revoked::Already),
+        AdminRevocation::UnknownDevice => Err(master_err!(UnknownDevice, "no device has this id")),
+    }
 }
 
 async fn revoke_in(store: &SqliteMasterStore, device_id: DeviceId) -> Result<Revoked, Error> {

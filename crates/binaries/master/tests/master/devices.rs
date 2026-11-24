@@ -1,5 +1,5 @@
-//! `tau-master devices list|revoke`: the local revoke of the last device, read-only listing
-//! while a master runs, and the refusals.
+//! `tau-master devices list|revoke`: the local revoke of the last device through a running
+//! master or offline, read-only listing while a master runs, and the refusals.
 
 use crate::{common::Dirs, e2e::pair};
 
@@ -18,7 +18,7 @@ fn listed(stdout: &str) -> Vec<(String, String)> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_local_cli_revokes_the_last_device_only_while_no_master_runs() {
+async fn a_running_master_revokes_the_last_device_over_its_admin_socket() {
     let dirs = Dirs::new();
     let master = dirs.start_master("master").await;
     assert_eq!(pair(&dirs).await.code, 0, "{}", dirs.logs());
@@ -29,13 +29,38 @@ async fn the_local_cli_revokes_the_last_device_only_while_no_master_runs() {
     assert_eq!(devices.len(), 1, "{running:?}");
     let (id, state) = devices[0].clone();
     assert_eq!(state, "active");
+    let before = dirs.cli(&["--json", "projects", "ls"], "").await;
+    assert_eq!(before.code, 0, "{before:?}");
 
-    let refused = dirs.master(&["devices", "revoke", &id]).await;
-    assert_eq!(refused.code, 3, "{refused:?}");
-    assert!(
-        refused.stderr.contains("a master is running"),
-        "{refused:?}"
+    let revoked = dirs.master(&["devices", "revoke", &id]).await;
+    assert_eq!(revoked.code, 0, "{revoked:?}");
+    assert_eq!(revoked.stdout, format!("revoked {id}\n"));
+    let again = dirs.master(&["devices", "revoke", &id]).await;
+    assert_eq!(again.code, 0, "{again:?}");
+    assert_eq!(again.stdout, format!("already revoked {id}\n"));
+    let unknown = dirs.master(&["devices", "revoke", &"ab".repeat(32)]).await;
+    assert_eq!(unknown.code, 1, "{unknown:?}");
+    assert!(unknown.stderr.contains("(unknown_device)"), "{unknown:?}");
+    let malformed = dirs.master(&["devices", "revoke", "phone"]).await;
+    assert_eq!(malformed.code, 2, "{malformed:?}");
+    // The revoked device's reconnect is refused.
+    let after = dirs.cli(&["--json", "projects", "ls"], "").await;
+    assert_ne!(after.code, 0, "{after:?}");
+    let listed_after = dirs.master(&["devices", "list"]).await;
+    assert_eq!(
+        listed(&listed_after.stdout),
+        vec![(id, String::from("revoked"))]
     );
+    assert!(master.terminate().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_local_cli_revokes_the_last_device_offline() {
+    let dirs = Dirs::new();
+    let master = dirs.start_master("master").await;
+    assert_eq!(pair(&dirs).await.code, 0, "{}", dirs.logs());
+    let running = dirs.master(&["devices", "list"]).await;
+    let (id, _state) = listed(&running.stdout)[0].clone();
     assert!(master.terminate().await.success());
 
     let revoked = dirs.master(&["devices", "revoke", &id]).await;
