@@ -76,6 +76,7 @@ mod feeds;
 mod ids;
 mod janitor;
 mod models;
+mod open_files;
 mod pairing;
 mod ports;
 mod profiles;

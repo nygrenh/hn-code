@@ -209,6 +209,7 @@ impl MasterRuntime {
             shared: &self.shared,
             resources: &self.resources,
             supervisor: Some(&self.supervisor),
+            catalog: Some(&self.catalog),
             deletions: &self.deletions,
             #[cfg(test)]
             fault: self.delete_fault,

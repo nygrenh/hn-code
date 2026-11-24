@@ -58,6 +58,7 @@ pub(crate) async fn reconcile(
         shared,
         resources,
         supervisor: None,
+        catalog: None,
         deletions,
         #[cfg(test)]
         fault: None,

@@ -22,6 +22,7 @@ use worktree::{BranchName, OperationControl, RemoveRequest, RepositoryPath, Work
 
 use crate::{
     CommandOutcome,
+    catalog_actor::CatalogHandle,
     data_dir::rename_synced,
     digest::{CommandIdentity, reference},
     resources::Resources,
@@ -81,6 +82,8 @@ pub(crate) struct DeleteContext<'a> {
     pub(crate) resources: &'a Resources,
     /// `None` during startup reconcile, when no actor is open.
     pub(crate) supervisor: Option<&'a Supervisor>,
+    /// `None` during startup reconcile, before the catalog actor runs.
+    pub(crate) catalog: Option<&'a CatalogHandle>,
     pub(crate) deletions: &'a Deletions,
     #[cfg(test)]
     pub(crate) fault: Option<DeleteFault>,
@@ -223,6 +226,9 @@ async fn finish(context: &DeleteContext<'_>, session_id: SessionId) -> Result<()
         )
         .await?;
     shared.feeds.bump();
+    if let Some(catalog) = context.catalog {
+        catalog.forget(session_id).await;
+    }
     if let Some(supervisor) = context.supervisor
         && let Err(error) = supervisor.forget(session_id)
     {

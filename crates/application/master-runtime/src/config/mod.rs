@@ -37,6 +37,10 @@ impl RuntimeCapacities {
 pub struct RuntimeConfigParts {
     /// Open session actors; idle ones are closed to make room.
     pub max_open_sessions: usize,
+    /// Descriptors one open session may hold, for the `RLIMIT_NOFILE` check (S3-3 §8.7).
+    pub nofile_per_session: u64,
+    /// Descriptors the `RLIMIT_NOFILE` check keeps for everything but sessions.
+    pub nofile_reserved: u64,
     /// Holders of a `session-active` permit.
     pub max_executing_sessions: usize,
     /// Concurrent provider calls per profile, the `model(profile)` permits.
@@ -61,6 +65,14 @@ pub struct RuntimeConfigParts {
     pub janitor_interval: Duration,
     /// Trash entries the janitor removes per tick.
     pub trash_purge_per_tick: usize,
+    /// How often the janitor collects unreferenced session blobs (S3-3 §7.4).
+    pub blob_gc_interval: Duration,
+    /// Unreferenced blobs younger than this are kept.
+    pub blob_gc_grace: Duration,
+    /// Sessions one blob collection pass visits; later passes continue after them.
+    pub blob_gc_sessions_per_pass: usize,
+    /// Aged blobs one pass checks against session databases; unchecked ones are kept.
+    pub blob_gc_lookups_per_pass: usize,
     /// One `git worktree remove` and branch delete of a session delete.
     pub workspace_remove_deadline: Duration,
     /// Providers kept built, one per profile.
@@ -80,6 +92,8 @@ impl RuntimeConfigParts {
     pub fn new(display_name: MasterDisplayName, key_store_backend: KeyStoreBackend) -> Self {
         Self {
             max_open_sessions: 256,
+            nofile_per_session: 9,
+            nofile_reserved: 512,
             max_executing_sessions: 16,
             model_calls_per_profile: 4,
             process_slots: 8,
@@ -96,6 +110,10 @@ impl RuntimeConfigParts {
             actor: ActorConfig::default(),
             janitor_interval: Duration::from_secs(60),
             trash_purge_per_tick: 16,
+            blob_gc_interval: Duration::from_secs(3600),
+            blob_gc_grace: Duration::from_secs(3600),
+            blob_gc_sessions_per_pass: 16,
+            blob_gc_lookups_per_pass: 4096,
             workspace_remove_deadline: Duration::from_secs(120),
             provider_cache: 32,
             blob_max_bytes: 64 * 1024 * 1024,
@@ -128,6 +146,8 @@ impl RuntimeConfig {
             ("process_slots", parts.process_slots),
             ("provider_cache", parts.provider_cache),
             ("trash_purge_per_tick", parts.trash_purge_per_tick),
+            ("blob_gc_sessions_per_pass", parts.blob_gc_sessions_per_pass),
+            ("blob_gc_lookups_per_pass", parts.blob_gc_lookups_per_pass),
         ];
         if let Some((field, _)) = bounds.iter().find(|(_, value)| *value == 0) {
             return Err(invalid(field));
@@ -139,10 +159,15 @@ impl RuntimeConfig {
             ("actor_shutdown_deadline", parts.actor_shutdown_deadline),
             ("store_op_deadline", parts.store_op_deadline),
             ("janitor_interval", parts.janitor_interval),
+            ("blob_gc_interval", parts.blob_gc_interval),
+            ("blob_gc_grace", parts.blob_gc_grace),
             ("workspace_remove_deadline", parts.workspace_remove_deadline),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(invalid(field));
+        }
+        if parts.nofile_per_session == 0 {
+            return Err(invalid("nofile_per_session"));
         }
         if parts.blob_max_bytes == 0 {
             return Err(invalid("blob_max_bytes"));
@@ -153,6 +178,12 @@ impl RuntimeConfig {
     /// Returns the validated values.
     pub const fn parts(&self) -> &RuntimeConfigParts {
         &self.0
+    }
+
+    /// Lowers `max_open_sessions` to `max`, as the open-file limit check does.
+    pub(crate) fn with_max_open_sessions(mut self, max: usize) -> Self {
+        self.0.max_open_sessions = max;
+        self
     }
 
     /// Returns the capacities exposed to the protocol endpoint.
