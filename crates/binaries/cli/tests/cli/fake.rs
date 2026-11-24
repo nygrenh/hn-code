@@ -2,6 +2,7 @@
 //! from the client-runtime tests. Answers come from `script`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -63,6 +64,8 @@ pub(crate) struct Shared {
     pub(crate) keys: Mutex<Vec<IdempotencyKey>>,
     /// Devices revoked so far.
     pub(crate) revoked: Mutex<HashSet<DeviceId>>,
+    /// Connections accepted so far.
+    pub(crate) accepted: AtomicUsize,
 }
 
 /// A lifecycle, queue or history request as the fake received it.
@@ -156,6 +159,7 @@ impl FakeMaster {
             committed: Mutex::new(HashMap::new()),
             keys: Mutex::new(Vec::new()),
             revoked: Mutex::new(HashSet::new()),
+            accepted: AtomicUsize::new(0),
         });
         let task = tokio::spawn(serve(listener, Arc::clone(&shared)));
         Self { shared, url, task }
@@ -195,6 +199,11 @@ impl FakeMaster {
     pub(crate) fn keys(&self) -> Vec<IdempotencyKey> {
         self.shared.keys.lock().unwrap().clone()
     }
+
+    /// Connections accepted so far.
+    pub(crate) fn accepted(&self) -> usize {
+        self.shared.accepted.load(Ordering::SeqCst)
+    }
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
@@ -206,6 +215,7 @@ async fn serve(listener: ServerTransport, shared: Arc<Shared>) {
     loop {
         match listener.accept_until(Instant::now() + STEP).await {
             Ok(connection) => {
+                shared.accepted.fetch_add(1, Ordering::SeqCst);
                 connections.spawn(serve_connection(connection, Arc::clone(&shared)));
             }
             Err(error) if error.kind() == transport_server::ErrorKind::Timeout => {}

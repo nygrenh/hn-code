@@ -8,6 +8,7 @@
 )]
 
 mod common;
+mod connect;
 mod fake;
 mod history;
 mod idempotency;

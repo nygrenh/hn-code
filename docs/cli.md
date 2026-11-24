@@ -39,7 +39,7 @@ tau masters rm <master> [--revoke]
 
 `masters add` reads the `tau://pair?…` URI from stdin without echo, so the code never appears in the shell history. With `--master-key` it reads only the code and takes the master's key, endpoints and invite id from the flags. `--device-name` (or `TAU_DEVICE_NAME`) names this device on the master.
 
-`<master>` is a label or a prefix of the master's id; `--master` selects one the same way for every other command and is needed when several are registered.
+`<master>` is a label or a prefix of the master's id; `--master` selects one the same way for every other command and is needed when several are registered. With `--master`, and for `masters rm`, only that master is connected.
 
 - `masters ls` reads `client.db` without connecting: label, id, `active` or `revoked`, the last time a connection was ready, and auto-connect.
 - `masters set --auto-connect off` stops commands from connecting the master on start; a command that needs it still connects it.
@@ -69,7 +69,7 @@ tau projects rename <project> <name>
 tau projects archive <project>
 ```
 
-`<project>` is a project id. `rename` reads the project's revision and renames against it; an edit made meanwhile by another client exits 12. `archive` exits 12 (`active_sessions`) while any of the project's sessions is not archived. Archived projects are listed only with `--archived`; there is no unarchive.
+`<project>` is a project id. `rename` reads the project's revision and renames against it; an edit made meanwhile by another client exits 12; rerun to rename the current revision. `archive` exits 12 (`active_sessions`) while any of the project's sessions is not archived. Archived projects are listed only with `--archived`; there is no unarchive.
 
 ## Model profiles
 
@@ -98,7 +98,7 @@ tau title generate <session>
 
 With several masters registered and no `--master`, `sessions ls` lists every master, grouped by master and then by project; `--json` prints `{"masters": [{"id", "label", "source", "projects": [{"id", "name", "sessions": […]}]}]}`, and a master that cannot be listed carries an `error` instead.
 
-When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master.
+When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master. When a connection attempt fails and no cached list can stand in, the command exits 4 at once instead of waiting for `--timeout`.
 
 `delete` removes the session with its worktree, branch and history and needs `--yes`. `title generate` queues an automatic title in the background lane.
 
@@ -123,7 +123,7 @@ tau queue steer <session> <item> [--off] [--revision <n>]
 tau queue cancel <session> <item> [--revision <n>]
 ```
 
-`queue <session>` lists the queue; `--follow` keeps printing it as it changes. Edits are made against the item's revision, read from the master unless `--revision` gives it. An edit that loses a race against another client exits 12; the global `--rebase` re-issues it against the current revision instead, a few times at most.
+`queue <session>` lists the queue; `--follow` keeps printing it as it changes. Edits are made against the item's revision, read from the master unless `--revision` gives it. An edit that loses a race against another client exits 12; the global `--rebase` re-issues it against the current revision instead, a few times at most. `--follow` also shows this client's unconfirmed changes as `pending` rows (JSON `provisional`); one held only in memory, such as a message too large for the stored outbox, is marked `[not saved]` (`"saved": false`) and is lost if `tau` exits before the master confirms it.
 
 ## History, branches and policy
 
@@ -237,6 +237,7 @@ tau apply <session> [--target <branch>] [--wait]
 Exit 12 covers every refused precondition and lost race:
 
 - a queue edit against a stale item revision (rerun, or pass `--rebase`);
+- `projects rename` after another client changed the project (rerun);
 - `--idempotency-key` already used for a different change;
 - `devices revoke` or `masters rm --revoke` of the master's last active device (`last_device`);
 - `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`);

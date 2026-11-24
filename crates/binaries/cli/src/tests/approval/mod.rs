@@ -1,13 +1,14 @@
-//! Allow-rule text, the suggested rule, approval-race wording and `--cwd` checks.
+//! Allow-rule text, the suggested rule's text, approval-race wording and `--cwd` checks.
 use crate::prelude::*;
 
 use client_state::re_exports::DeviceId;
 use client_state::view::{
-    Actor, AllowRule, ApprovalState, ContentView, IntentFailure, RuleMatcher, ToolEffect,
+    Actor, AllowRule, ApprovalState, ContentView, IntentFailure, MutationKind, PreconditionView,
+    RpcCode, RpcFailure, RpcFailureDetail, RuleMatcher, ToolEffect,
 };
 
 use super::transcript::tool_call;
-use crate::approval::{format_rule, parse_rule, resolved_message, simple_argv, suggest_rule};
+use crate::approval::{format_rule, parse_rule, resolved_message};
 use crate::commands::workspace::check_cwd;
 
 #[test]
@@ -78,151 +79,18 @@ fn malformed_remember_rules_are_usage_errors() {
 #[test]
 fn the_suggested_rule_names_the_program_of_a_command() {
     let call = tool_call(false);
-    let rule = suggest_rule(&call).unwrap();
+    let rule = call.suggested_rule().unwrap();
     assert_eq!(format_rule(&rule), "run_command:run_process:argv=cargo");
     let mut opaque = call.clone();
     opaque.args = ContentView::Inline(String::from("not json"));
     assert_eq!(
-        suggest_rule(&opaque).unwrap().matcher,
+        opaque.suggested_rule().unwrap().matcher,
         RuleMatcher::Any,
         "unparsable arguments match any"
     );
     let mut effectless = call;
     effectless.effects.clear();
-    assert!(suggest_rule(&effectless).is_none(), "no effect, no rule");
-}
-
-fn suggested(tool: &str, effect: ToolEffect, args: &str) -> RuleMatcher {
-    let mut call = tool_call(false);
-    call.tool = tool.to_owned();
-    call.effects = vec![effect];
-    call.args = ContentView::Inline(args.to_owned());
-    suggest_rule(&call).unwrap().matcher
-}
-
-#[test]
-fn a_plain_command_line_suggests_its_program_as_argv_prefix() {
-    for command in ["cargo test", "  cargo   test --all ", "cargo build -p a=b"] {
-        assert_eq!(
-            suggested(
-                "run_command",
-                ToolEffect::RunProcess,
-                &serde_json::json!({ "command": command, "timeout": 30 }).to_string()
-            ),
-            RuleMatcher::ArgvPrefix(vec![String::from("cargo")]),
-            "{command:?}"
-        );
-    }
-}
-
-#[test]
-fn shell_syntax_or_a_leading_assignment_suggests_any() {
-    for command in [
-        "cargo test && rm -rf x",
-        "A=1 cargo test",
-        "ls *",
-        "echo \"x\"",
-        "cat <in",
-        "ls\nrm x",
-        "   ",
-    ] {
-        assert_eq!(
-            suggested(
-                "run_command",
-                ToolEffect::RunProcess,
-                &serde_json::json!({ "command": command }).to_string()
-            ),
-            RuleMatcher::Any,
-            "{command:?}"
-        );
-    }
-    assert_eq!(
-        suggested(
-            "run_command",
-            ToolEffect::RunProcess,
-            r#"{"argv":["cargo"]}"#
-        ),
-        RuleMatcher::Any,
-        "an argv field is not how run_command takes its command"
-    );
-}
-
-#[test]
-fn path_tools_suggest_their_path_as_glob() {
-    for (tool, effect, args) in [
-        (
-            "read_file",
-            ToolEffect::ReadWorkspace,
-            r#"{"path":"src/lib.rs","range":{"start":1}}"#,
-        ),
-        (
-            "edit",
-            ToolEffect::WriteWorkspace,
-            r#"{"path":"src/lib.rs","old":"a","new":"b"}"#,
-        ),
-        (
-            "write",
-            ToolEffect::WriteWorkspace,
-            r#"{"path":"src/lib.rs","content":"x"}"#,
-        ),
-    ] {
-        assert_eq!(
-            suggested(tool, effect, args),
-            RuleMatcher::PathGlob(String::from("src/lib.rs")),
-            "{tool}"
-        );
-    }
-    for path in [
-        "",
-        "/etc/passwd",
-        "../x",
-        "./src/lib.rs",
-        "src/*.rs",
-        "a//b",
-    ] {
-        assert_eq!(
-            suggested(
-                "write",
-                ToolEffect::WriteWorkspace,
-                &serde_json::json!({ "path": path, "content": "x" }).to_string()
-            ),
-            RuleMatcher::Any,
-            "{path:?}"
-        );
-    }
-    assert_eq!(
-        suggested(
-            "search",
-            ToolEffect::ReadWorkspace,
-            r#"{"pattern":"fn main","path_glob":"src/**"}"#
-        ),
-        RuleMatcher::Any,
-        "search names no single path"
-    );
-}
-
-/// The same cases as tools-workspace's `simple_argv_splits_only_plain_lines`.
-#[test]
-fn simple_argv_matches_the_run_command_policy_subject_rule() {
-    assert_eq!(
-        simple_argv("  git   status --short "),
-        Some(vec!["git".into(), "status".into(), "--short".into()])
-    );
-    assert_eq!(
-        simple_argv("echo a=b"),
-        Some(vec!["echo".into(), "a=b".into()])
-    );
-    for line in [
-        "A=1 ls",
-        "ls\nrm x",
-        "echo \"x\"",
-        "ls *",
-        "echo \\x",
-        "(ls)",
-        "   ",
-    ] {
-        assert_eq!(simple_argv(line), None, "{line:?}");
-    }
+    assert!(effectless.suggested_rule().is_none(), "no effect, no rule");
 }
 
 #[test]
@@ -245,10 +113,39 @@ fn a_lost_approval_race_names_the_winner() {
         state: ApprovalState::CancelledByStop,
         by: Some(Actor::Device(other)),
     };
-    let error = Error::intent(&failure, Some(own));
+    let error = Error::intent(&failure, Some(own), None);
     assert_eq!(error.kind(), ErrorKind::ApprovalResolved);
     assert_eq!(Exit::of(&error.kind()), Exit::ApprovalResolved);
     assert!(error.message().contains("cancelled_by_stop"), "{error:?}");
+}
+
+#[test]
+fn a_stale_revision_hint_names_the_rebase_only_for_queue_items() {
+    let stale = IntentFailure::Conflict(RpcFailure {
+        code: RpcCode::PreconditionFailed,
+        message: String::from("stale revision"),
+        retry_after_ms: None,
+        detail: RpcFailureDetail::Precondition(PreconditionView::Revision(7)),
+    });
+    let project = Error::intent(&stale, None, Some(MutationKind::UpdateProject));
+    assert_eq!(project.kind(), ErrorKind::Conflict);
+    assert!(
+        project
+            .message()
+            .contains("the project changed and is at revision 7; rerun"),
+        "{project:?}"
+    );
+    for word in ["--rebase", "item", "queue"] {
+        assert!(!project.message().contains(word), "{word}: {project:?}");
+    }
+    for change in [Some(MutationKind::ReplaceQueueItem), None] {
+        let item = Error::intent(&stale, None, change);
+        assert!(
+            item.message()
+                .contains("the item is at revision 7; rerun or pass --rebase"),
+            "{item:?}"
+        );
+    }
 }
 
 #[test]

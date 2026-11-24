@@ -25,7 +25,7 @@ mod history;
 pub(crate) mod listing;
 mod masters;
 mod projects;
-mod queue;
+pub(crate) mod queue;
 mod sessions;
 pub(crate) mod turns;
 pub(crate) mod workspace;
@@ -51,7 +51,8 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
     let settings = Settings::resolve(cli.config_dir.clone(), cli.timeout)?
         .with_conflict(conflict)
         .with_idempotency_key(cli.idempotency_key)
-        .with_json(cli.json);
+        .with_json(cli.json)
+        .with_master(cli.master.clone());
     debug!(?cli, config = %settings.dir().display(), "running");
     if cli.command.is_none() && interactive(cli.plain) {
         let settings = settings

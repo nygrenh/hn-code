@@ -148,10 +148,7 @@ fn idempotency_key(text: &str) -> Result<IdempotencyKey, String> {
     let key: IdempotencyKey = text
         .parse()
         .map_err(|_error| String::from("expected a lowercase hyphenated UUID"))?;
-    let bytes = key.as_bytes();
-    let version = bytes.get(6).map(|byte| byte >> 4);
-    let variant = bytes.get(8).map(|byte| byte & 0xc0);
-    if version == Some(4) && variant == Some(0x80) {
+    if key.is_v4() {
         Ok(key)
     } else {
         Err(String::from("expected a version-4 UUID"))

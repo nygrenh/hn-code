@@ -10,7 +10,7 @@ use client_state::view::{Notification, NotifyKind, Q, SessionView};
 use tui_inline::ApprovalRequest;
 
 use super::render::PendingApproval;
-use crate::approval::{format_rule, suggest_rule};
+use crate::approval::format_rule;
 
 /// How a notification is presented.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -39,7 +39,7 @@ pub(crate) fn alert(notification: &Notification, shown: Q<SessionId>) -> Alert {
 /// The oldest pending approval of `view`, with its suggested allow-rule.
 pub(crate) fn pending_approval(view: &SessionView) -> Option<PendingApproval> {
     let (_, call, approval) = view.pending_approvals().next()?;
-    let rule = suggest_rule(call);
+    let rule = call.suggested_rule();
     let mut request = ApprovalRequest::new(approval);
     if let Some(rule) = &rule {
         request = request.with_remember(format_rule(rule));

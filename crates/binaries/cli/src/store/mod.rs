@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use client_cache_sqlite::SqliteClientCache;
 use client_runtime::RuntimeStores;
-use client_runtime::re_exports::{ClientRegistry, MasterId, RegistryRecord};
+use client_runtime::re_exports::{ClientRegistry, MasterId, RegistryRecord, Timestamp};
 
 use crate::config::Settings;
 
@@ -80,9 +80,16 @@ impl Store {
     }
 
     /// One `client.db` behind the runtime's registry, outbox and cache.
-    pub(crate) fn runtime_stores(&self) -> RuntimeStores {
+    pub(crate) fn runtime_stores(&self, start: StartConnect) -> RuntimeStores {
+        let registry: Arc<dyn ClientRegistry> = match start {
+            StartConnect::Registered => Arc::new(self.cache.clone()),
+            StartConnect::Only(only) => Arc::new(Focused {
+                cache: self.cache.clone(),
+                only,
+            }),
+        };
         RuntimeStores {
-            registry: Some(Arc::new(self.cache.clone())),
+            registry: Some(registry),
             outbox: Some(Arc::new(self.cache.clone())),
             cache: Some(Box::new(self.cache.clone())),
         }
@@ -93,6 +100,50 @@ impl Store {
         if let Err(error) = self.cache.close() {
             observe_base::tracing::warn!(%error, "client database did not close cleanly");
         }
+    }
+}
+
+/// Which registered masters the runtime connects on start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StartConnect {
+    /// Each one whose `auto_connect` is on.
+    Registered,
+    /// At most this one, as `--master` asks; `None` when it matched nothing.
+    Only(Option<MasterId>),
+}
+
+/// The registry as the runtime reads it under [`StartConnect::Only`]: other
+/// masters load with `auto_connect` off. Only reads are masked, so the stored
+/// setting never changes.
+#[derive(Debug)]
+struct Focused {
+    cache: SqliteClientCache,
+    only: Option<MasterId>,
+}
+
+impl ClientRegistry for Focused {
+    fn masters(&self) -> Result<Vec<RegistryRecord>, client_state::Error> {
+        let mut records = self.cache.masters()?;
+        for record in &mut records {
+            record.auto_connect &= Some(record.master_id()) == self.only;
+        }
+        Ok(records)
+    }
+
+    fn upsert_master(&self, record: &RegistryRecord) -> Result<(), client_state::Error> {
+        self.cache.upsert_master(record)
+    }
+
+    fn record_ready(&self, master: MasterId, at: Timestamp) -> Result<(), client_state::Error> {
+        self.cache.record_ready(master, at)
+    }
+
+    fn revoke_master(&self, master: MasterId) -> Result<(), client_state::Error> {
+        self.cache.revoke_master(master)
+    }
+
+    fn remove_master(&self, master: MasterId) -> Result<(), client_state::Error> {
+        self.cache.remove_master(master)
     }
 }
 
