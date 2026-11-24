@@ -245,14 +245,22 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
   atomicity or partial-commit behavior, post-cancellation state, ordering,
   and cleanup guarantees.
 - One supervised actor per session is the single writer of its database.
-  Library crates have no process-global mutable statics. Test fault injection
-  goes only through test-only constructors.
+  Library crates have no process-global mutable statics (enforced by the
+  tau-conventions check). Test fault injection goes only through test-only
+  constructors.
 - Synchronous filesystem, process, CPU-heavy, and other potentially blocking
   work is isolated from async executor workers. Runtime coupling is
   intentional and effective dependency features remain minimal.
 - Raw transports enforce message/resource limits and define peer-close,
   timeout, send/receive failure, retry, and terminal-state behavior. Higher
   layers retain protocol, synchronization, persistence, and crypto policy.
+
+## Platforms
+
+- `tau-master` supports Unix and Windows. Platform-specific code lives behind
+  small per-platform modules. `unsafe` is allowed only in
+  `tau-process-tree-base`'s Windows job module, each block with a `SAFETY`
+  comment.
 
 ## Verification
 
@@ -272,9 +280,9 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
   malformed input, wrong keys, first-pair authorization, replay/order, expiry,
   throttling/lockout, cancellation, partial commit, and cleanup.
 - Public cross-task contracts have compile-time auto-trait/object-use tests.
-  Parser, codec, key-store, and event/state changes add property/fuzz evidence
-  when an adopted tool and corpus exist. If no tool/corpus is adopted, the
-  current audit records an explicit defer rather than claiming that evidence.
+  Parser, codec, key-store, and event/state changes add property/fuzz evidence;
+  fuzz targets live in the standalone `fuzz/` workspace. Where no target fits,
+  the current audit records an explicit defer rather than claiming that evidence.
 - SQLx checks/tests run with `SQLX_OFFLINE=1`; checked query metadata must be
   current. Dependency feature changes are reviewed with both cargo-tree
   commands above.
@@ -320,6 +328,16 @@ callers and runs the same read-only gate. The `verify.sh` wrapper establishes
 the repository root before invoking it, so the canonical command is stable
 when called from another directory. Fix-capable actions remain in the normal
 hk pre-commit/fix paths and must be kept separate from read-only audits.
+
+Two checks need their own Nix shells and are not part of `verify.sh`:
+
+```text
+nix develop .#windows --command scripts/check_windows.sh   # Windows cross check
+nix develop .#fuzz --command cargo fuzz build --fuzz-dir fuzz
+```
+
+Run the Windows check when touching platform code: process execution,
+filesystem permissions, the admin channel, or signals.
 
 ### Local dev session (`scripts/tau-dev-zellij.sh`)
 

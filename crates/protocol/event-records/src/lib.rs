@@ -7,7 +7,7 @@
 //! hash is [`EventHash::of_record`]. [`EncodedRecord`] pairs those exact bytes
 //! with the decoded header and the hash.
 //!
-//! Bodies are passive frozen structs, one per [`EventKind`] (rule E1), whose
+//! Bodies are passive structs, frozen from 1.0, one per [`EventKind`] (rule E1), whose
 //! bounds are enforced on encode and decode. Status-like fields are open codes
 //! that preserve unknown values; every body ends with an [`ExtList`]. A record
 //! of an unregistered kind decodes to [`EventBody::Unknown`] with its bytes
