@@ -146,7 +146,7 @@ One session database represents one session; global indexes belong to `master.db
 
 ### Events and blobs
 
-A durable event is an `EventRecord` (`tau-event-records`): a header (format, session, sequence, previous hash, event id, time, actor, kind, flags) and the canonical postcard body of one registered kind. The encoded bytes are stored, hashed (`EventHash::of_record`) and sent to clients unchanged, so every reader verifies the same chain with `tau-event-log`. Bodies are frozen per kind, the `u16` kind registry is append-only, status codes are open, and evolution goes through each body's `ext` tail. A record of an unknown kind keeps its bytes and still verifies.
+A durable event is an `EventRecord` (`tau-event-records`): a header (format, session, sequence, previous hash, event id, time, actor, kind, flags) and the canonical postcard body of one registered kind. The encoded bytes are stored, hashed (`EventHash::of_record`) and sent to clients unchanged, so every reader verifies the same chain with `tau-event-log`. Bodies are frozen per kind from 1.0 (until then a change is deliberate, updates the encoded-body snapshot and wipes stored sessions), the `u16` kind registry is append-only, status codes are open, and evolution goes through each body's `ext` tail. A record of an unknown kind keeps its bytes and still verifies.
 
 An event fits in `MAX_EVENT_BYTES`; larger content (attachments, large tool arguments and output) is stored as a per-session content-addressed blob and referenced by digest.
 

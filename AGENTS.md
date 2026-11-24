@@ -229,7 +229,7 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
 
 ## Event and wire format
 
-- Event and wire bodies are frozen per kind. Kind registries are append-only `u16` values; codes are open; evolution happens through `ext` tails. Forbidden serde attributes are rejected by the lint test.
+- Event and wire bodies are frozen per kind from 1.0. Until then a body change is deliberate: update its encoded-body snapshot (`TAU_UPDATE_SNAPSHOTS=1` with the snapshot tests in `tau-event-records` and `tau-protocol`) and wipe stored session databases. Kind registries are append-only `u16` values; codes are open; evolution happens through `ext` tails. Forbidden serde attributes are rejected by the lint test.
 - `MAX_EVENT_BYTES` is 32 KiB and every event fits the 64 KiB frame; larger content is stored as blobs.
 
 ## Documentation
