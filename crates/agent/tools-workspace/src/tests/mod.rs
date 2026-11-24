@@ -1,8 +1,13 @@
 use crate::prelude::*;
 
-use agent::{FileChange, LineOp, ToolStatus};
+use agent::{FileChange, LineOp, PolicySubject, Tool, ToolArgs, ToolStatus};
 
-use crate::{diff::file_diff, glob, report, run_command::simple_argv};
+use crate::{
+    RunCommandTool,
+    diff::file_diff,
+    glob, report,
+    run_command::Shell::{self, Cmd, Posix},
+};
 
 #[test]
 fn error_macro_preserves_kind_and_message() {
@@ -39,13 +44,13 @@ fn glob_matches_segments_spans_and_bare_names() {
 }
 
 #[test]
-fn simple_argv_splits_only_plain_lines() {
+fn posix_argv_splits_only_plain_lines() {
     assert_eq!(
-        simple_argv("  git   status --short "),
+        Posix.argv("  git   status --short "),
         Some(vec!["git".into(), "status".into(), "--short".into()])
     );
     assert_eq!(
-        simple_argv("echo a=b"),
+        Posix.argv("echo a=b"),
         Some(vec!["echo".into(), "a=b".into()])
     );
     for line in [
@@ -57,8 +62,59 @@ fn simple_argv_splits_only_plain_lines() {
         "(ls)",
         "   ",
     ] {
-        assert_eq!(simple_argv(line), None, "{line:?}");
+        assert_eq!(Posix.argv(line), None, "{line:?}");
     }
+}
+
+#[test]
+fn cmd_argv_is_never_derived() {
+    // Plain under POSIX rules, yet cmd expands `%VAR%` and splits on `&`, `|`, `^`.
+    for line in [
+        "git status",
+        "cargo test -p tau-agent",
+        "echo %PATH%",
+        "git status & del x",
+        "dir | findstr x",
+        "git ^status",
+        "",
+    ] {
+        assert_eq!(Cmd.argv(line), None, "{line:?}");
+    }
+}
+
+fn subject(shell: Shell, command: &str) -> PolicySubject {
+    let tool = RunCommandTool::for_shell(shell).unwrap();
+    let json = format!("{{\"command\":\"{command}\"}}");
+    tool.policy_subject(&ToolArgs::try_new(&json).unwrap())
+}
+
+#[test]
+fn run_command_subject_follows_the_shell() {
+    assert_eq!(
+        subject(Posix, "git status").argv(),
+        Some(["git", "status"].map(String::from).as_slice())
+    );
+    assert_eq!(subject(Cmd, "git status"), PolicySubject::opaque());
+    assert_eq!(subject(Cmd, "echo %PATH%"), PolicySubject::opaque());
+}
+
+#[test]
+fn run_command_description_names_the_shell() {
+    let description = |shell| {
+        RunCommandTool::for_shell(shell)
+            .unwrap()
+            .descriptor()
+            .description()
+            .to_owned()
+    };
+    let posix = description(Posix);
+    assert!(posix.contains("/bin/sh -c"), "{posix}");
+    assert!(!posix.contains("cmd.exe"), "{posix}");
+    let cmd = description(Cmd);
+    assert!(cmd.contains("cmd.exe /D /S /C"), "{cmd}");
+    assert!(cmd.contains("use cmd syntax"), "{cmd}");
+    assert!(!cmd.contains("/bin/sh"), "{cmd}");
+    assert_eq!(Shell::HOST, if cfg!(windows) { Cmd } else { Posix });
 }
 
 #[test]

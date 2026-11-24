@@ -1,4 +1,4 @@
-//! `run_command{command, timeout?}`: a `/bin/sh -c` line in the worktree.
+//! `run_command{command, timeout?}`: a platform shell line in the worktree.
 use crate::prelude::*;
 
 use agent::{
@@ -19,9 +19,11 @@ use crate::{
     report::{TEXT_MEDIA_TYPE, finish},
 };
 
+pub(crate) use shell::Shell;
+
+mod shell;
+
 const NAME: &str = "run_command";
-const DESCRIPTION: &str = "Run a shell command with /bin/sh -c in the workspace root. Output \
-    of stdout and stderr is combined; the end of it is shown. `timeout` is in seconds.";
 const SCHEMA: &str = r#"{"type":"object","properties":{"command":{"type":"string","description":"Shell command line"},"timeout":{"type":"integer","minimum":1,"maximum":1800,"description":"Seconds before the command is stopped; default 120"}},"required":["command"],"additionalProperties":false}"#;
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(120);
 const MAX_DEADLINE: Duration = Duration::from_secs(30 * 60);
@@ -37,19 +39,27 @@ struct Args {
 /// Runs a shell command through the context's executor; see the crate docs.
 pub struct RunCommandTool {
     descriptor: ToolDescriptor,
+    shell: Shell,
 }
 
 impl RunCommandTool {
-    /// Builds the tool.
+    /// Builds the tool for the local executor's shell: `/bin/sh -c` on unix,
+    /// `cmd.exe /D /S /C` on Windows, where command lines never match argv rules.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Internal`] if the built-in descriptor is refused. No side effects.
     pub fn try_new() -> Result<Self, Error> {
+        Self::for_shell(Shell::HOST)
+    }
+
+    /// Builds the tool for `shell`, which must be the executor's shell.
+    pub(crate) fn for_shell(shell: Shell) -> Result<Self, Error> {
         Ok(Self {
+            shell,
             descriptor: describe(
                 NAME,
-                DESCRIPTION,
+                shell.description(),
                 SCHEMA,
                 EffectSet::from_iter([Effect::RunProcess, Effect::WriteWorkspace]),
                 (DEFAULT_DEADLINE, MAX_DEADLINE),
@@ -109,7 +119,7 @@ impl Tool for RunCommandTool {
     fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {
         parse::<Args>(args)
             .ok()
-            .and_then(|args| simple_argv(&args.command))
+            .and_then(|args| self.shell.argv(&args.command))
             .map_or_else(PolicySubject::opaque, PolicySubject::from_argv)
     }
 
@@ -125,6 +135,7 @@ impl fmt::Debug for RunCommandTool {
         formatter
             .debug_struct("RunCommandTool")
             .field("descriptor", &self.descriptor)
+            .field("shell", &self.shell)
             .finish()
     }
 }
@@ -139,26 +150,6 @@ fn requested(timeout: Option<u64>) -> Result<Option<Duration>, Error> {
         )),
         Some(seconds) => Ok(Some(Duration::from_secs(seconds).min(MAX_DEADLINE))),
     }
-}
-
-/// Splits `command` into words when no shell syntax could change what runs.
-///
-/// Only letters, digits, whitespace and `_-./=:,+@%` are accepted, so the
-/// words are exactly the argv `/bin/sh` would run. Anything else is `None`.
-pub(crate) fn simple_argv(command: &str) -> Option<Vec<String>> {
-    let plain = command.chars().all(|character| {
-        character.is_ascii_alphanumeric()
-            || character == ' '
-            || character == '\t'
-            || matches!(
-                character,
-                '_' | '-' | '.' | '/' | '=' | ':' | ',' | '+' | '@' | '%'
-            )
-    });
-    let words: Vec<String> = command.split_whitespace().map(str::to_owned).collect();
-    // A leading `NAME=value` is an assignment, not the program.
-    let assigns = words.first().is_some_and(|word| word.contains('='));
-    (plain && !words.is_empty() && !assigns).then_some(words)
 }
 
 fn outcome(result: CommandResult) -> Result<ToolOutcome, Error> {
