@@ -273,3 +273,31 @@ async fn a_closed_session_is_skipped_by_passes_and_collected_when_it_next_opens(
     .await;
     shutdown(runtime).await;
 }
+
+#[test]
+fn the_runtime_sets_the_actor_open_collection_and_refuses_a_zero_deadline() {
+    let mut parts = config(|_| {}).parts().clone();
+    parts.blob_gc_open_deadline = Duration::from_millis(700);
+    parts.blob_gc_lookups_per_pass = 9;
+    let actor = *crate::RuntimeConfig::try_new(parts.clone())
+        .expect("config")
+        .parts()
+        .actor
+        .parts();
+    assert_eq!(
+        (
+            actor.blob_gc_open_deadline,
+            actor.blob_gc_lookups_on_open,
+            actor.blob_gc_grace
+        ),
+        (Duration::from_millis(700), 9, parts.blob_gc_grace)
+    );
+    parts.blob_gc_open_deadline = Duration::ZERO;
+    let error = crate::RuntimeConfig::try_new(parts).expect_err("zero refused");
+    assert_eq!(
+        error.kind(),
+        crate::ErrorKind::Invalid {
+            field: "blob_gc_open_deadline"
+        }
+    );
+}

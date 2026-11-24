@@ -15,7 +15,9 @@ use super::{SessionActor, now};
 
 impl SessionActor {
     /// One collection from the first digest after open (S3-3 §7.4), bounded by
-    /// `blob_gc_lookups_on_open`; a failure is logged and never stops the actor.
+    /// `blob_gc_lookups_on_open` and in total by `blob_gc_open_deadline`; it stops at
+    /// cancellation. Expiry or a failure is logged and never stops the actor; what was
+    /// not checked is kept, and a removal already started finishes on the blocking pool.
     pub(super) async fn collect_on_open(&self) {
         let parts = self.config.parts();
         if parts.blob_gc_lookups_on_open == 0 {
@@ -27,7 +29,16 @@ impl SessionActor {
             grace: parts.blob_gc_grace,
         };
         let session = self.key.session_id;
-        match self.collect_blobs(request).await {
+        let collected = tokio::select! {
+            biased;
+            () = self.token.cancelled() => return,
+            collected = timeout(parts.blob_gc_open_deadline, self.collect_blobs(request)) => collected,
+        };
+        let Ok(collected) = collected else {
+            warn!(%session, "blob collection at open timed out");
+            return;
+        };
+        match collected {
             Ok(collected) if collected.removed > 0 => {
                 debug!(%session, removed = collected.removed, "unreferenced blobs removed at open");
             }

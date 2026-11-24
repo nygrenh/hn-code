@@ -60,7 +60,7 @@ pub struct RuntimeConfigParts {
     /// One catalog or session store call made by the runtime.
     pub store_op_deadline: Duration,
     /// Session actor configuration; its blob collection fields are replaced by
-    /// `blob_gc_grace` and `blob_gc_lookups_per_pass`.
+    /// `blob_gc_grace`, `blob_gc_lookups_per_pass` and `blob_gc_open_deadline`.
     pub actor: ActorConfig,
     /// How often the janitor purges `trash/` and prunes tombstones.
     pub janitor_interval: Duration,
@@ -75,6 +75,8 @@ pub struct RuntimeConfigParts {
     /// Aged blobs one pass, or one actor open, checks against the session database;
     /// unchecked ones are kept.
     pub blob_gc_lookups_per_pass: usize,
+    /// The whole blob collection when an actor opens; the rest waits for a later one.
+    pub blob_gc_open_deadline: Duration,
     /// One `git worktree remove` and branch delete of a session delete.
     pub workspace_remove_deadline: Duration,
     /// Providers kept built, one per profile.
@@ -116,6 +118,7 @@ impl RuntimeConfigParts {
             blob_gc_grace: Duration::from_secs(3600),
             blob_gc_sessions_per_pass: 16,
             blob_gc_lookups_per_pass: 4096,
+            blob_gc_open_deadline: Duration::from_secs(2),
             workspace_remove_deadline: Duration::from_secs(120),
             provider_cache: 32,
             blob_max_bytes: 64 * 1024 * 1024,
@@ -163,6 +166,7 @@ impl RuntimeConfig {
             ("janitor_interval", parts.janitor_interval),
             ("blob_gc_interval", parts.blob_gc_interval),
             ("blob_gc_grace", parts.blob_gc_grace),
+            ("blob_gc_open_deadline", parts.blob_gc_open_deadline),
             ("workspace_remove_deadline", parts.workspace_remove_deadline),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
@@ -177,6 +181,7 @@ impl RuntimeConfig {
         parts.actor = ActorConfig::try_new(ActorConfigParts {
             blob_gc_grace: parts.blob_gc_grace,
             blob_gc_lookups_on_open: parts.blob_gc_lookups_per_pass,
+            blob_gc_open_deadline: parts.blob_gc_open_deadline,
             ..*parts.actor.parts()
         })
         .map_err(|source| {
