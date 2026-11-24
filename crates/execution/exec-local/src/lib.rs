@@ -1,14 +1,19 @@
 //! Local [`exec::CommandExecutor`] on Tokio child processes.
 //!
-//! Each command runs in its own process group. On timeout, cancellation or a spool
-//! failure the group gets SIGTERM, then SIGKILL after the kill grace; the direct child
-//! is always reaped and the pipes drained before a result returns. Dropping an
-//! execution future sends SIGKILL to the group, and Tokio reaps the child.
+//! Each command runs in its own process tree. On timeout, cancellation or a spool
+//! failure the tree is stopped; the direct child is always reaped and the pipes
+//! drained before a result returns, and no descendant outlives the call. Dropping an
+//! execution future kills the tree, and Tokio reaps the child.
 //! [`ProcessSlots`] bounds concurrent processes: it is the master's `process` resource.
 //!
-//! Process-group supervision needs Unix. On other platforms
-//! [`LocalExecutor::execute`](exec::CommandExecutor::execute) refuses every command
-//! with [`exec::ErrorKind::Unsupported`] rather than run one it cannot fully stop.
+//! On Unix the tree is a process group: it gets SIGTERM, then SIGKILL after the kill
+//! grace. Shell commands run under `/bin/sh -c`.
+//!
+//! On Windows the tree is a job object (`tau-process-tree-base`): the child starts
+//! suspended and joins the job before it runs, and the job kills every member when
+//! closed. Windows has no SIGTERM, so a stop terminates the job at once, reports
+//! [`exec::Termination::Killed`] and ignores the kill grace. Shell commands run
+//! verbatim under `cmd.exe /D /S /C`.
 #![forbid(unsafe_code)]
 
 pub use config::LocalExecutorConfig;
@@ -21,7 +26,6 @@ error_base::define_error!(
     exec_local_err {
         InvalidConfiguration,
         InvalidDirectory,
-        Unsupported,
         Spawn,
         Io,
         Cleanup,
@@ -31,16 +35,13 @@ error_base::define_error!(
 
 mod config;
 mod executor;
-#[cfg(unix)]
 mod group;
-#[cfg(unix)]
 mod pump;
-#[cfg(unix)]
 mod run;
 mod slots;
 
 pub mod prelude;
 pub mod re_exports;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

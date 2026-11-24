@@ -25,5 +25,9 @@ tokio = { workspace = true, features = [
 # Process-group signals without unsafe code.
 rustix = { workspace = true, features = ["std", "process"] }
 
+[target.'cfg(windows)'.dependencies]
+# Job objects contain git's process tree.
+process-tree-base = { workspace = true }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

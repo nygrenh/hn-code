@@ -1,10 +1,11 @@
 //! The git implementation of the `tau_worktree::Workspace` port.
 //!
 //! [`GitWorkspace`] runs the `git` CLI as async child processes in their own
-//! process group, non-interactively and with inherited `GIT_*` repository
-//! overrides removed. Each child is bounded by the caller's
-//! `OperationControl`; on expiry or cancellation the whole group is killed and
-//! the child reaped before the call returns.
+//! process tree (a unix process group or a Windows job object),
+//! non-interactively and with inherited `GIT_*` repository overrides removed.
+//! Each child is bounded by the caller's `OperationControl`; on expiry or
+//! cancellation the whole tree is killed and the child reaped before the call
+//! returns.
 //!
 //! Error kinds (translated to `tau_worktree::ErrorKind` at the port):
 //! `Collision`, `Dirty`, `NotFound`, `NotARepository`, `NotFastForward`,

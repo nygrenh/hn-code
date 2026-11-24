@@ -45,7 +45,6 @@ impl ProcessSlots {
 
     /// Waits FIFO for a slot. No deadline of its own: the caller selects against one.
     /// Dropping the future gives up the place in line and holds nothing.
-    #[cfg_attr(not(unix), expect(dead_code, reason = "commands run on unix only"))]
     pub(crate) async fn acquire(&self) -> Result<ProcessPermit, Error> {
         let permit = Arc::clone(&self.semaphore)
             .acquire_owned()

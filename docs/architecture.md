@@ -59,7 +59,7 @@ The session actor's `ActorConfig` and the tools' `FileLimits` keep their compile
 
 ### Platforms
 
-`tau-master` builds for unix and Windows (`cargo check -p tau-master --target x86_64-pc-windows-gnu`; the Nix toolchain carries that target). On Windows the admin channel is a local named pipe derived from the data directory, which rejects remote clients and must be the pipe's first instance; directories and key files inherit the parent's ACL because std exposes no owner or mode there, so only their type is checked; `LocalExecutor` refuses commands (`Unsupported`) because it cannot stop a process tree without job objects; git runs without a process group, so only its direct child is killed on timeout; and the open-file limit check is skipped.
+`tau-master` builds for unix and Windows (`nix develop .#windows --command scripts/check_windows.sh` cross-checks it with the mingw C toolchain). Commands and git run in a contained process tree on both: a process group on unix, a job object (`tau-process-tree-base`) on Windows, where the child starts suspended and joins the job before it runs, and the job kills its members when stopped or closed. Windows has no graceful stop, so a stop always kills. On Windows the admin channel is a local named pipe derived from the data directory, which rejects remote clients and must be the pipe's first instance; directories and key files inherit the parent's ACL because std exposes no owner or mode there, so only their type is checked; and the open-file limit check is skipped.
 
 `MasterRuntime` (`tau-master-runtime`) on start checks the identity against the key store, reconciles the catalog against `sessions/*`, and starts:
 

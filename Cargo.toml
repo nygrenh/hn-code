@@ -114,6 +114,7 @@ vt100 = "0.15.2"
 signal-hook = { version = "0.3.18", default-features = false }
 iced = { version = "0.14.0", default-features = false }
 rustix = { version = "1.1.4", default-features = false }
+windows-sys = { version = "0.61.2", default-features = false }
 regex = { version = "1.13.1", default-features = false, features = [
   "std",
   "unicode",
@@ -138,6 +139,9 @@ package = "tau-observe-base"
 [workspace.dependencies.runtime-base]
 path = "crates/foundation/base/runtime-base"
 package = "tau-runtime-base"
+[workspace.dependencies.process-tree-base]
+path = "crates/foundation/base/process-tree-base"
+package = "tau-process-tree-base"
 [workspace.dependencies.integrity-base]
 path = "crates/foundation/base/integrity-base"
 package = "tau-integrity-base"

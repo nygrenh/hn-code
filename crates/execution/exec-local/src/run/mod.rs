@@ -1,8 +1,9 @@
-//! One supervised execution on Unix.
+//! One supervised execution.
 use crate::prelude::*;
 
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 use std::{
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
 };
@@ -47,10 +48,8 @@ pub(crate) async fn run(
         permit = executor.process_slots().acquire() => permit.map_err(into_port)?,
     };
 
-    let mut child = command(executor, &request, &directory)
-        .spawn()
-        .map_err(|error| into_port(exec_local_err!(Spawn, "failed to start command", error)))?;
-    let mut group = ProcessGroup::of(&child).map_err(into_port)?;
+    let (mut child, mut group) =
+        ProcessGroup::spawn(&mut command(executor, &request, &directory)).map_err(into_port)?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let (Some(stdout), Some(stderr)) = (stdout, stderr) else {
@@ -166,11 +165,7 @@ fn command(executor: &LocalExecutor, request: &CommandRequest, directory: &Path)
             command.args(arguments);
             command
         }
-        (None, script) => {
-            let mut command = Command::new("/bin/sh");
-            command.arg("-c").args(script);
-            command
-        }
+        (None, script) => shell(script.unwrap_or_default()),
     };
     command.env_clear();
     for key in request.environment().inherited() {
@@ -184,8 +179,22 @@ fn command(executor: &LocalExecutor, request: &CommandRequest, directory: &Path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
         .kill_on_drop(true);
+    command
+}
+
+#[cfg(unix)]
+fn shell(script: &str) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command.arg("-c").arg(script);
+    command
+}
+
+/// `cmd.exe` runs the script verbatim: `/S` strips only the outer quotes.
+#[cfg(windows)]
+fn shell(script: &str) -> Command {
+    let mut command = Command::new("cmd.exe");
+    command.raw_arg(format!("/D /S /C \"{script}\""));
     command
 }
 
@@ -229,10 +238,11 @@ fn exit_status(exit: Option<ExitStatus>) -> Result<CommandStatus, Error> {
     if let Some(code) = status.code() {
         return Ok(CommandStatus::Exited { code });
     }
-    status
-        .signal()
-        .map(|signal| CommandStatus::Signaled { signal })
-        .ok_or_else(|| exec_local_err!(Internal, "command exit status is unknown"))
+    #[cfg(unix)]
+    if let Some(signal) = status.signal() {
+        return Ok(CommandStatus::Signaled { signal });
+    }
+    Err(exec_local_err!(Internal, "command exit status is unknown"))
 }
 
 fn not_started(status: CommandStatus, started: Instant) -> Result<CommandResult, exec::Error> {

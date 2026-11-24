@@ -12,11 +12,10 @@ use std::{
 use base::BoxFuture;
 use exec::{CommandExecutor, CommandRequest, CommandResult, ExecutionIo};
 
-/// Tokio-backed local executor; see the crate docs for the process-group contract.
+/// Tokio-backed local executor; see the crate docs for the process-tree contract.
 pub struct LocalExecutor {
     config: LocalExecutorConfig,
     slots: ProcessSlots,
-    #[cfg_attr(not(unix), expect(dead_code, reason = "commands run on unix only"))]
     parent: ParentEnvironment,
 }
 
@@ -64,7 +63,6 @@ impl LocalExecutor {
         self
     }
 
-    #[cfg_attr(not(unix), expect(dead_code, reason = "commands run on unix only"))]
     pub(crate) fn parent_variable(&self, key: &OsStr) -> Option<OsString> {
         match &self.parent {
             ParentEnvironment::Process => std::env::var_os(key),
@@ -90,20 +88,7 @@ impl CommandExecutor for LocalExecutor {
         request: CommandRequest,
         io: ExecutionIo<'a>,
     ) -> BoxFuture<'a, Result<CommandResult, exec::Error>> {
-        #[cfg(unix)]
-        {
-            Box::pin(crate::run::run(self, root, request, io))
-        }
-        #[cfg(not(unix))]
-        {
-            drop((root, request, io));
-            Box::pin(async {
-                Err(into_port(exec_local_err!(
-                    Unsupported,
-                    "process-group supervision needs unix"
-                )))
-            })
-        }
+        Box::pin(crate::run::run(self, root, request, io))
     }
 }
 
@@ -111,7 +96,6 @@ impl CommandExecutor for LocalExecutor {
 pub(crate) fn into_port(error: Error) -> exec::Error {
     let kind = match error.kind() {
         ErrorKind::InvalidDirectory => exec::ErrorKind::InvalidDirectory,
-        ErrorKind::Unsupported => exec::ErrorKind::Unsupported,
         ErrorKind::Spawn => exec::ErrorKind::Spawn,
         ErrorKind::Io => exec::ErrorKind::Io,
         ErrorKind::Cleanup => exec::ErrorKind::Cleanup,
