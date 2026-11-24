@@ -147,6 +147,10 @@ impl MasterState {
                         .map(|capability| capability.as_str().to_owned())
                         .collect()
                 }),
+            max_blob_chunk: self
+                .negotiated
+                .as_ref()
+                .map(|negotiated| negotiated.limits.max_blob_chunk),
         }
     }
 

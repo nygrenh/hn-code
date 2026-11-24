@@ -133,4 +133,7 @@ pub struct ConnectionView {
     pub device: Option<DeviceView>,
     /// Capabilities the master granted on the current connection.
     pub capabilities: Vec<String>,
+    /// Largest blob chunk the current connection allows, the `chunk_len` for
+    /// [`super::BlobText::new`]; `None` until negotiated.
+    pub max_blob_chunk: Option<u32>,
 }

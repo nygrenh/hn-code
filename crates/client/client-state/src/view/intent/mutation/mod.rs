@@ -2,7 +2,8 @@
 use crate::prelude::*;
 
 use id_base::{
-    ApprovalId, DeviceId, InviteId, ItemId, MasterId, ProjectId, RuleId, SessionId, TurnId,
+    ApprovalId, DeviceId, InviteId, ItemId, MasterId, ProfileId, ProjectId, RuleId, SessionId,
+    TurnId,
 };
 
 use super::super::catalog::ProfileParams;
@@ -230,6 +231,15 @@ pub enum Mutation {
         /// API key.
         secret: Option<SecretBytes>,
     },
+    /// Replaces a profile's stored API key. Sent once, never stored or resent.
+    SetProfileSecret {
+        /// The master.
+        master: MasterId,
+        /// The profile.
+        profile: ProfileId,
+        /// The new API key.
+        secret: SecretBytes,
+    },
     /// Answers a pending approval. First writer wins: a late answer fails with
     /// [`IntentFailure::ApprovalResolved`].
     RespondApproval {
@@ -360,6 +370,8 @@ pub enum MutationKind {
     Stop,
     /// [`Mutation::AddProfile`].
     AddProfile,
+    /// [`Mutation::SetProfileSecret`].
+    SetProfileSecret,
     /// [`Mutation::RespondApproval`].
     RespondApproval,
     /// [`Mutation::Execute`].
@@ -392,6 +404,7 @@ impl Mutation {
         match self {
             Self::RegisterProject { master, .. }
             | Self::AddProfile { master, .. }
+            | Self::SetProfileSecret { master, .. }
             | Self::CreateInvite { master, .. }
             | Self::RevokeInvite { master, .. }
             | Self::RenameDevice { master, .. }
@@ -456,6 +469,7 @@ impl Mutation {
             Self::CancelQueueItem { .. } => MutationKind::CancelQueueItem,
             Self::Stop { .. } => MutationKind::Stop,
             Self::AddProfile { .. } => MutationKind::AddProfile,
+            Self::SetProfileSecret { .. } => MutationKind::SetProfileSecret,
             Self::RespondApproval { .. } => MutationKind::RespondApproval,
             Self::Execute { .. } => MutationKind::Execute,
             Self::Commit { .. } => MutationKind::Commit,
@@ -553,7 +567,7 @@ impl Mutation {
             Self::AddProfile {
                 secret: Some(_),
                 ..
-            }
+            } | Self::SetProfileSecret { .. }
         )
     }
 

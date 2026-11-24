@@ -90,6 +90,8 @@ fn hello_is_the_first_frame_and_names_the_pinned_master() {
 #[test]
 fn welcome_for_a_paired_device_selects_the_codec_and_reaches_ready() {
     let mut harness = negotiating(None);
+    let unnegotiated = harness.state.connection(master()).unwrap();
+    assert_eq!(unnegotiated.max_blob_chunk, None, "no limit before Welcome");
     let effects = harness.notice(welcome(Some(paired_device())));
     assert!(effects.iter().any(|effect| matches!(
         effect,
@@ -104,6 +106,16 @@ fn welcome_for_a_paired_device_selects_the_codec_and_reaches_ready() {
     assert_eq!(view.device.unwrap().name, "laptop");
     assert_eq!(view.master_name.as_deref(), Some("test master"));
     assert!(view.capabilities.iter().any(|name| name == "deltas"));
+    assert_eq!(
+        view.max_blob_chunk,
+        Some(protocol::LimitsW::paired(WireCodec::Postcard, 45_000).max_blob_chunk)
+    );
+    harness.transport(TransportEvent::Closed);
+    let closed = harness.state.connection(master()).unwrap();
+    assert_eq!(
+        closed.max_blob_chunk, None,
+        "a closed connection has no limit"
+    );
     // Ready subscribes to the session list straight away.
     assert!(
         sends(&effects)

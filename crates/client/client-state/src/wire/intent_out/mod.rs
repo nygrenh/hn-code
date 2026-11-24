@@ -214,6 +214,13 @@ pub(crate) fn mutation_body(
             secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
             idempotency_key: key,
         }),
+        Mutation::SetProfileSecret {
+            profile, secret, ..
+        } => ClientBody::SetProfileSecret(protocol::SetProfileSecret {
+            profile_id: *profile,
+            secret: secret.to_wire(),
+            idempotency_key: key,
+        }),
         Mutation::CreateInvite { label, ttl_s, .. } => ClientBody::CreateInvite(CreateInvite {
             label: label.clone(),
             ttl_s: *ttl_s,
