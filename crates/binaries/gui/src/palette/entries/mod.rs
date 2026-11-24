@@ -197,6 +197,15 @@ impl App {
             "",
             "Ctrl ,",
         ));
+        let lead = Lead::Icon(Icon::Sparkles);
+        v.push(entry(
+            Cmd::Profiles,
+            Section::Appearance,
+            lead,
+            "Model profiles".into(),
+            "",
+            "",
+        ));
         v
     }
 }

@@ -204,6 +204,9 @@ impl App {
         if let Some(dialog) = crate::projects::dialog_view(self, l) {
             layers.push(dialog);
         }
+        if let Some(screen) = crate::profiles::view(self, l) {
+            layers.push(screen);
+        }
         if let Some(modal) = &self.settings_ui {
             layers.push(settings::view(modal, self.settings, l));
         }

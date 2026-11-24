@@ -68,6 +68,7 @@ impl App {
             Message::Catalog(m) => return self.catalog_update(m),
             Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
+            Message::Profiles(m) => self.profiles_update(m),
             Message::Connection(m) => return self.connection_update(m),
             Message::Client(ClientEvent::Notify(n)) => return self.notification(&n),
             Message::Client(event) => {

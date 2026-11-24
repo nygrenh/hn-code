@@ -6,6 +6,7 @@ use client_state::re_exports::SessionId;
 use client_state::view::{
     ConflictResolution, Delivery, ItemState, OutboxState, Q, QueueMove, QueueView,
 };
+use iced::widget::tooltip::Position::Bottom;
 use iced::widget::{Space, button, column, container, keyed_column, row, scrollable, text_editor};
 use iced::{Center, Color, Element, Fill};
 
@@ -14,8 +15,12 @@ use crate::icons::{Icon, icon};
 use crate::theme::{self, Pal};
 use crate::ui::{Look, MEDIUM};
 
-use super::update::EDITOR_ID;
-use super::{Editing, LaneRows, QueueMsg, QueueUi, Row, Shown, Target, conflicts, lanes};
+use super::edit::EDITOR_ID;
+use super::{Editing, LaneRows, Load, QueueMsg, QueueUi, Row, Shown, Target, conflicts, lanes};
+
+/// Marks a row whose change is held in memory only.
+const UNSAVED: &str = "not saved";
+const UNSAVED_TIP: &str = "Held in memory only: lost if Tau exits before the master confirms it";
 
 fn msg(m: QueueMsg) -> Message {
     Message::Queue(m)
@@ -61,7 +66,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         body = body.push(l.label("Nothing queued.", 13.0, l.pal.faint));
     }
     for lane in shown {
-        body = body.push(lane_view(&app.queue, l, session, lane));
+        body = body.push(lane_view(app, l, session, lane));
     }
     scrollable(body)
         .style(theme::scrollbar(l.pal))
@@ -122,7 +127,7 @@ fn banner<'a>(app: &'a App, l: Look, view: &'a QueueView) -> Option<Element<'a, 
 }
 
 fn lane_view<'a>(
-    ui: &'a QueueUi,
+    app: &'a App,
     l: Look,
     session: Q<SessionId>,
     lane: LaneRows<'a>,
@@ -132,7 +137,7 @@ fn lane_view<'a>(
     let rows = keyed_column(
         lane.rows
             .into_iter()
-            .map(|r| (r.key, row_view(ui, l, session, r))),
+            .map(|r| (r.key, row_view(app, l, session, r))),
     )
     .spacing(2);
     column![title, rows].spacing(4).into()
@@ -160,13 +165,9 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn row_view<'a>(
-    ui: &'a QueueUi,
-    l: Look,
-    session: Q<SessionId>,
-    r: Row<'a>,
-) -> Element<'a, Message> {
+fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Element<'a, Message> {
     let p = l.pal;
+    let ui = &app.queue;
     let selected = r.item.is_some() && r.item == ui.selected;
     let mut line =
         row![container(l.mono(state_text(r.shown), 11.0, state_color(p, r.shown))).width(78),]
@@ -180,7 +181,10 @@ fn row_view<'a>(
         );
     }
     line = line.push(l.label(one_line(r.preview), 12.5, p.text).width(Fill));
-    if !r.settled && r.item.is_some() {
+    if r.unsaved(&app.model.unsaved) {
+        let mark = l.label(UNSAVED, 11.0, p.amber);
+        line = line.push(l.tip(mark, UNSAVED_TIP, None, Bottom));
+    } else if !r.settled && r.item.is_some() {
         line = line.push(l.label("saving…", 11.0, p.faint));
     }
     let mut summary = button(line)
@@ -208,7 +212,6 @@ fn row_view<'a>(
 }
 
 fn actions<'a>(l: Look, t: Target, r: &Row<'_>) -> Element<'a, Message> {
-    use iced::widget::tooltip::Position::Bottom;
     let p = l.pal;
     let mut bar = row![Space::new().width(78)].spacing(4).align_y(Center);
     if let Some(anchor) = r.up {
@@ -255,21 +258,29 @@ fn actions<'a>(l: Look, t: Target, r: &Row<'_>) -> Element<'a, Message> {
 
 fn editor<'a>(l: Look, editing: &'a Editing) -> Element<'a, Message> {
     let p = l.pal;
-    let input = text_editor(&editing.content)
-        .id(EDITOR_ID)
-        .on_action(|a| msg(QueueMsg::EditAction(a)))
+    let mut input = text_editor(&editing.content).id(EDITOR_ID);
+    if editing.ready() {
+        input = input.on_action(|a| msg(QueueMsg::EditAction(a)));
+    }
+    let input = input
         .size(l.ui(13.0))
         .padding([6, 6])
         .min_height(60)
         .max_height(200)
         .style(theme::editor(p));
+    let (hint, color) = match &editing.load {
+        Load::Ready => ("Saving replaces the whole queued message.", p.faint),
+        Load::Failed(why) => (why.as_str(), p.red),
+        Load::Item(_) | Load::Blob(..) => ("Loading the whole message…", p.faint),
+    };
+    let save = editing.ready().then(|| msg(QueueMsg::SaveEdit));
     column![
         input,
         row![
-            l.label("Saving replaces the whole queued message.", 11.0, p.faint),
+            l.label(hint, 11.0, color),
             Space::new().width(Fill),
             text_btn(l, "Discard", p.muted, Some(msg(QueueMsg::DiscardEdit))),
-            text_btn(l, "Save", p.text, Some(msg(QueueMsg::SaveEdit))),
+            text_btn(l, "Save", p.text, save),
         ]
         .spacing(6)
         .align_y(Center),

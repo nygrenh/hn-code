@@ -56,7 +56,7 @@ impl PaletteState {
 }
 
 impl Cmd {
-    fn message(self) -> Message {
+    pub(crate) fn message(self) -> Message {
         match self {
             Self::Session(id) => Message::SelectSession(id),
             Self::TogglePane(k) => Message::TogglePane(k),
@@ -69,6 +69,7 @@ impl Cmd {
             Self::ToggleTheme => Message::ToggleTheme,
             Self::ToggleSidebar => Message::ToggleSidebar,
             Self::Settings => Message::Settings(SettingsMsg::Toggle),
+            Self::Profiles => Message::Profiles(crate::profiles::ProfilesMsg::Open),
         }
     }
 }

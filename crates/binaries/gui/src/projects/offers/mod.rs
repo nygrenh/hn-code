@@ -14,6 +14,8 @@ pub(crate) struct Offers {
     pub(crate) modes: Vec<Mode>,
     /// Profiles from `ListProfiles`.
     pub(crate) profiles: Vec<ProfileView>,
+    /// Provider kinds as `(kind, label)`, from `GetMasterInfo`.
+    pub(crate) provider_kinds: Vec<(String, String)>,
 }
 
 /// A mode picker entry.

@@ -38,6 +38,7 @@ mod notify;
 mod palette;
 mod persist;
 mod prelude;
+mod profiles;
 mod projects;
 mod queue;
 mod session_ui;

@@ -48,6 +48,8 @@ pub(crate) enum Tracked {
     Regenerate(Q<SessionId>),
     /// An edit and resend; the text comes back to the editor if it fails.
     Edit(Q<SessionId>, TurnId, String),
+    /// A new model profile.
+    AddProfile(MasterId),
 }
 
 /// A user message being edited for resend.
@@ -86,6 +88,9 @@ pub(crate) struct Catalog {
     pub(crate) offers: HashMap<MasterId, Offers>,
     /// Masters asked for their offers on the current connection.
     pub(crate) requested: HashSet<MasterId>,
+    /// Masters whose offer read failed on this connection; asked again only
+    /// on reconnect or an explicit refresh.
+    pub(crate) offers_failed: HashSet<MasterId>,
     /// Tracked intents by id.
     pub(crate) tracked: BTreeMap<IntentId, Tracked>,
     /// Composer overrides per session, applied to every turn sent from it.

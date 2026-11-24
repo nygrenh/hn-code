@@ -168,13 +168,14 @@ fn stop_targets_the_running_turn_only_when_one_runs() {
 
 #[test]
 fn tracked_intents_are_bounded() {
-    let (mut app, _recorder) = connected();
+    let (mut app, recorder) = connected();
     for _ in 0..=MAX_PENDING {
         type_text(&mut app, "x");
         drop(app.update(Message::Send));
     }
+    let (first, _) = recorder.take_ids()[0];
     assert_eq!(app.pending.len(), MAX_PENDING);
-    assert!(!app.pending.contains_key(&IntentId::new(1)));
+    assert!(!app.pending.contains_key(&first));
 }
 
 #[test]

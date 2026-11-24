@@ -2,13 +2,13 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use client_state::re_exports::{MasterId, ProjectId, SessionId};
 use client_state::view::{
-    AttentionEntry, AttentionView, ConnectionView, MasterPhase, ProjectView, Q, QueueView,
-    SessionListView, SessionRow, SessionView, ViewSource,
+    AttentionEntry, AttentionView, ConnectionView, IntentId, MasterPhase, ProjectView, Q,
+    QueueView, SessionListView, SessionRow, SessionView, ViewSource,
 };
 
 /// One master's connection, for the per-master indicator.
@@ -61,6 +61,8 @@ pub(crate) struct Model {
     pub(crate) masters: Vec<MasterRow>,
     /// Approvals waiting on any master, oldest first.
     pub(crate) awaiting: Vec<AttentionEntry>,
+    /// Unconfirmed changes held only in memory: lost if Tau exits first.
+    pub(crate) unsaved: HashSet<IntentId>,
 }
 
 impl Model {

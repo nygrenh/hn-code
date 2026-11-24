@@ -98,6 +98,7 @@ pub(crate) fn model() -> Result<Model, Error> {
         },
         transcripts,
         queues: HashMap::new(),
+        unsaved: std::collections::HashSet::new(),
         masters: vec![MasterRow {
             id: master,
             label: "demo".into(),

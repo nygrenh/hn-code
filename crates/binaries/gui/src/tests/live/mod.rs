@@ -20,10 +20,11 @@ mod model;
 mod notify;
 mod queue;
 
-/// Records intents; fails every submit when `fail` is set.
+/// Records intents with ids that never repeat; fails every submit when `fail` is set.
 #[derive(Debug, Default)]
 struct Recorder {
-    intents: Mutex<Vec<Intent>>,
+    intents: Mutex<Vec<(IntentId, Intent)>>,
+    next: Mutex<u64>,
     fail: bool,
 }
 
@@ -32,16 +33,24 @@ impl IntentSink for Recorder {
         if self.fail {
             return Err(gui_err!(Runtime, "too many commands are waiting"));
         }
+        let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+        *next = next.saturating_add(1);
+        let id = IntentId::new(*next);
         let mut intents = self.intents.lock().unwrap_or_else(PoisonError::into_inner);
-        intents.push(intent);
-        Ok(IntentId::new(
-            u64::try_from(intents.len()).unwrap_or(u64::MAX),
-        ))
+        intents.push((id, intent));
+        Ok(id)
     }
 }
 
 impl Recorder {
     fn take(&self) -> Vec<Intent> {
+        self.take_ids()
+            .into_iter()
+            .map(|(_, intent)| intent)
+            .collect()
+    }
+
+    fn take_ids(&self) -> Vec<(IntentId, Intent)> {
         std::mem::take(&mut *self.intents.lock().unwrap())
     }
 }

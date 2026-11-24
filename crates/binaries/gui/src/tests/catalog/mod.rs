@@ -21,6 +21,7 @@ mod actions;
 mod branch;
 mod grouping;
 mod offers;
+mod profiles;
 mod projects;
 
 /// Records intents with ids that never repeat.

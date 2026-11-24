@@ -36,7 +36,7 @@ Panes are moved by dragging their headers, resized by dragging the dividers, and
 | `Escape`                | close the topmost overlay         |
 | `Enter` / `Shift Enter` | in the composer: send / new line  |
 
-`Escape` closes one overlay per press, topmost first: the palette, then settings, then the projects dialog, then the masters pane.
+`Escape` closes one overlay per press, topmost first: the palette, then settings, then model profiles, then the projects dialog, then the masters pane.
 
 ## Masters and pairing
 
@@ -56,7 +56,7 @@ When a master no longer knows this device, the GUI says so and asks you to pair 
 
 ## Projects and sessions
 
-**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine and an optional default branch (empty means detect). Each project can be renamed, or archived once all its sessions are archived; an archived project cannot be unarchived. A rename is refused when another client changed the project first.
+**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine and an optional default branch (empty means detect). Each project can be renamed, or archived once all its sessions are archived or deleted: while it has live sessions, **Archive** is disabled and says why. An archived project cannot be unarchived. A rename is refused when another client changed the project first.
 
 **New session** on a project creates a session with the master's default mode and profile and opens it. Each session row has a menu to rename, archive, unarchive or delete it; deleting asks for confirmation and also removes the session's worktree, branch, log and blobs on the master. **Show archived** lists archived sessions. The search field filters the loaded sessions as you type; `Enter` searches every connected master.
 
@@ -66,7 +66,7 @@ A master that cannot be reached shows its cached sessions and marks them `offlin
 
 The composer sends to the active session; a turn that cannot be sent puts its text back into an empty composer. While a turn runs, the stop button stops it.
 
-Above the composer, the mode and model pickers override the session's mode and model profile for the next turns, from the lists the master reports. **The GUI keeps an override until you change it back**, so every following turn uses it; the CLI's `tau send --mode` and `--profile` apply to one turn only.
+Above the composer, the mode and model pickers override the session's mode and model profile for the next turns, from the lists the master reports. When those lists cannot be read, the GUI says so once and asks again when the master reconnects or when you choose refresh in **Model profiles**. **The GUI keeps an override until you change it back**, so every following turn uses it; the CLI's `tau send --mode` and `--profile` apply to one turn only.
 
 On a finished turn you can **regenerate** it, or **edit** its message and resend it; both create a sibling branch. Where a turn has siblings, arrows step between them, which switches the session's active branch.
 
@@ -76,10 +76,16 @@ The queue pane shows the active session's lanes: queued and running work, and re
 
 - **Move up** / **Move down** within its lane.
 - **Steer running turn** / **Send as next turn**: delivers a queued message into the running turn, or as its own turn.
-- **Edit**: replaces a queued message's text.
+- **Edit**: replaces a queued message's text. The editor first loads the whole message from the master (a row shows only its start); **Save** stays disabled until it is loaded, and if it cannot be read the editor says so and nothing can be saved.
 - **Cancel** a queued item; **Retry** a failed, interrupted or stopped one.
 
-Every edit is checked against the item's revision. When someone else changed the item first, the pane says so and offers **Rebase** (apply your change to the newer item) or **Discard**.
+A change still on its way shows `sending` or `saving…`. One marked **not saved** is held in memory only (for example a long message that is uploaded first): it is lost if Tau exits before the master confirms it.
+
+Every edit is checked against the item's revision, the one the editor loaded. When someone else changed the item first, the pane says so and offers **Rebase** (apply your change to the newer item) or **Discard**.
+
+## Model profiles
+
+**Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored) and adds new ones: a name, the provider kind (the master's kinds are shown as a hint), the model, an optional base URL and the API key. The key field is masked; the key is sent once with the profile and cleared from the form when you submit, whether or not the master accepts it, and is never shown again or logged. Leave it blank for a provider that needs none. A refused profile keeps the other fields for a fix and shows why. Each master has a refresh button that lists its profiles and modes again.
 
 ## Approvals
 

@@ -12,7 +12,7 @@ use crate::icons::{Icon, icon};
 use crate::theme::{self, Pal};
 use crate::ui::{Look, MEDIUM, SEMIBOLD};
 
-use super::{ApprovalMsg, Approvals, Draft, MatcherKind, RuleDraft, suggest_rule};
+use super::{ApprovalMsg, Approvals, Draft, MatcherKind, RuleDraft};
 
 /// What a card needs besides the approval.
 #[derive(Clone, Copy, Debug)]
@@ -180,7 +180,7 @@ pub(crate) fn card<'a>(
                     Some(msg(ApprovalMsg::Approve(key)))
                 )]
                 .spacing(8);
-                if let Some(rule) = suggest_rule(call) {
+                if let Some(rule) = call.suggested_rule() {
                     let b = secondary(p, l, "Approve & remember…", msg(ApprovalMsg::Remember(key)));
                     let tip = rule_text(&rule.matcher);
                     buttons =

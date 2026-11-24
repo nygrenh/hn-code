@@ -1,22 +1,13 @@
-//! A pasted `tau://pair?…` invite, checked locally before anything is sent.
-//!
-//! Parameters as `tau masters add` reads them: `key` (64 hex digits), `invite`
-//! (UUID), `code` (32 hex digits), `endpoint` (percent-encoded, repeatable),
-//! optional `label` and `master` (checked against `key`). Unknown ones are ignored.
+//! A pasted `tau://pair?…` invite, parsed by [`InviteParts`] before anything is sent.
 use crate::prelude::*;
 
 use std::fmt;
 
-use client_runtime::re_exports::MasterId;
 use client_runtime::{Invite, MasterKey};
-use client_state::re_exports::InviteId;
-use client_state::view::{DeviceKind, PairingSecret, PairingTicket};
+use client_state::view::{DeviceKind, InviteParts, MAX_INVITE_LABEL};
 
-const SCHEME: &str = "tau://pair?";
-/// Most endpoints an invite carries (S3-2 §3.2).
-const MAX_ENDPOINTS: usize = 8;
 /// Longest label or device name the registry accepts, in bytes.
-const MAX_NAME: usize = 64;
+const MAX_NAME: usize = MAX_INVITE_LABEL;
 
 /// Text that may hold a pairing code: `Debug` shows only its length.
 #[derive(Clone, Default, Eq, PartialEq)]
@@ -58,64 +49,19 @@ impl fmt::Debug for SecretText {
 /// [`ErrorKind::Usage`] naming the first missing or malformed part; the
 /// message never contains the code.
 pub(crate) fn parse(uri: &SecretText, label: &str, device_name: &str) -> Result<Invite, Error> {
-    let query = uri
-        .expose()
-        .trim()
-        .strip_prefix(SCHEME)
-        .ok_or_else(|| gui_err!(Usage, "an invite starts with tau://pair?"))?;
-    let mut key = None;
-    let mut master = None;
-    let mut invite_id = None;
-    let mut code = None;
-    let mut endpoints = Vec::new();
-    let mut own_label = None;
-    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-        let (name, raw) = pair.split_once('=').unwrap_or((pair, ""));
-        let value = percent_decode(raw).ok_or_else(|| {
-            gui_err!(
-                Usage,
-                format!("invite {name} is not valid percent-encoding")
-            )
-        })?;
-        match name {
-            "key" => key = Some(parse_key(&value)?),
-            "master" => master = Some(parse_master(&value)?),
-            "invite" => invite_id = Some(parse_invite_id(&value)?),
-            "code" => code = Some(parse_code(&value)?),
-            "endpoint" => endpoints.push(value),
-            "label" => own_label = Some(value),
-            _ => {}
-        }
-    }
-    let key: MasterKey = key.ok_or_else(|| missing("key"))?;
-    if master.is_some_and(|master| master != key.master_id()) {
-        return Err(gui_err!(
-            Usage,
-            "the invite's master does not match its key"
-        ));
-    }
-    let invite_id = invite_id.ok_or_else(|| missing("invite"))?;
-    let code = code.ok_or_else(|| missing("code"))?;
-    if endpoints.is_empty() {
-        return Err(missing("endpoint"));
-    }
-    if endpoints.len() > MAX_ENDPOINTS {
-        return Err(gui_err!(Usage, "the invite has too many endpoints"));
-    }
-    let label = Some(label.trim().to_owned())
+    let parts = InviteParts::parse(uri.expose())
+        .map_err(|error| gui_err!(Usage, error.to_string(), error))?;
+    let key = MasterKey::from_bytes(*parts.master_key());
+    let label = Some(label.trim())
         .filter(|label| !label.is_empty())
-        .or(own_label)
-        .unwrap_or_else(|| key.master_id().to_short_string());
+        .or(parts.label())
+        .map_or_else(|| key.master_id().to_short_string(), str::to_owned);
+    let device_name = bounded(device_name.trim(), "device name")?;
     Ok(Invite {
         master_key: key,
         label: bounded(&label, "label")?,
-        endpoints,
-        ticket: PairingTicket {
-            invite_id,
-            code,
-            device_name: bounded(device_name.trim(), "device name")?,
-            device_kind: DeviceKind::Gui,
-        },
+        endpoints: parts.endpoints().to_vec(),
+        ticket: parts.ticket(device_name, DeviceKind::Gui),
     })
 }
 
@@ -146,51 +92,4 @@ fn truncate(text: &str, max: usize) -> String {
         end -= 1;
     }
     text.get(..end).unwrap_or_default().to_owned()
-}
-
-fn missing(name: &str) -> Error {
-    gui_err!(Usage, format!("the invite has no {name}"))
-}
-
-fn parse_key(text: &str) -> Result<MasterKey, Error> {
-    serde_base::hex::decode_array::<32>(&text.trim().to_ascii_lowercase())
-        .map(MasterKey::from_bytes)
-        .map_err(|error| gui_err!(Usage, "the master key must be 64 hex digits", error))
-}
-
-fn parse_master(text: &str) -> Result<MasterId, Error> {
-    text.parse()
-        .map_err(|error| gui_err!(Usage, "the invite's master must be 64 hex digits", error))
-}
-
-fn parse_invite_id(text: &str) -> Result<InviteId, Error> {
-    text.parse()
-        .map_err(|error| gui_err!(Usage, "the invite id must be a UUID", error))
-}
-
-/// 32 hex digits; dashes and spaces are allowed. The source is dropped so no
-/// error chain can echo the code.
-fn parse_code(text: &str) -> Result<PairingSecret, Error> {
-    let digits: String = text.chars().filter(|ch| !matches!(ch, '-' | ' ')).collect();
-    serde_base::hex::decode_array::<16>(&digits.to_ascii_lowercase())
-        .map(PairingSecret::from_bytes)
-        .map_err(|_malformed| gui_err!(Usage, "the pairing code must be 32 hex digits"))
-}
-
-/// Decodes `%XX` escapes and `+` as space; `None` for a broken escape or non-UTF-8.
-fn percent_decode(text: &str) -> Option<String> {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.bytes();
-    while let Some(byte) = rest.next() {
-        match byte {
-            b'%' => {
-                let high = char::from(rest.next()?).to_digit(16)?;
-                let low = char::from(rest.next()?).to_digit(16)?;
-                bytes.push(u8::try_from(high * 16 + low).ok()?);
-            }
-            b'+' => bytes.push(b' '),
-            other => bytes.push(other),
-        }
-    }
-    String::from_utf8(bytes).ok()
 }

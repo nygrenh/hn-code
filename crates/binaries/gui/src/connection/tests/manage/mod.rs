@@ -294,3 +294,40 @@ fn pane_view_builds_in_every_state() {
         drop(app.view());
     }
 }
+
+#[test]
+fn an_added_master_keeps_pairing_until_it_is_paired() {
+    let (mut app, _recorder) = app_with(None);
+    app.connection.pairing = Some(master());
+    send(&mut app, ConnMsg::Added(Ok(master())));
+    assert_eq!(app.connection.pairing, Some(master()));
+    assert!(!status(&app).contains("not added"));
+    send(&mut app, ConnMsg::Added(Err(String::from("store locked"))));
+    assert_eq!(app.connection.pairing, None);
+    assert!(status(&app).contains("store locked"));
+}
+
+#[test]
+fn a_removed_master_drops_its_detail_and_saved_toggle() {
+    let (mut app, _recorder) = selected(vec![device(own_device(), true)]);
+    send(&mut app, ConnMsg::AutoConnectSaved(master(), Ok(false)));
+    app.connection.removing = Some(master());
+    send(&mut app, ConnMsg::Removed(master(), Ok(())));
+    assert_eq!(app.connection.removing, None);
+    assert_eq!(app.connection.selected(), None);
+    assert!(app.connection.auto_connect.is_empty());
+    assert_eq!(status(&app), "Removed Home");
+}
+
+#[test]
+fn a_failed_removal_keeps_the_master() {
+    let (mut app, _recorder) = selected(vec![device(own_device(), true)]);
+    app.connection.removing = Some(master());
+    send(
+        &mut app,
+        ConnMsg::Removed(master(), Err(String::from("disk full"))),
+    );
+    assert_eq!(app.connection.removing, None);
+    assert_eq!(app.connection.selected(), Some(master()));
+    assert!(status(&app).contains("disk full"));
+}
