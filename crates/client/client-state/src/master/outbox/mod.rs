@@ -448,10 +448,7 @@ impl MasterState {
 /// A caller key must be a UUIDv4 (RFC 9562 version and variant bits), like the
 /// keys this client generates.
 fn check_caller_key(key: IdempotencyKey) -> Result<(), IntentFailure> {
-    let bytes = key.as_bytes();
-    let version = bytes.get(6).map(|byte| byte >> 4);
-    let variant = bytes.get(8).map(|byte| byte & 0xc0);
-    if version == Some(4) && variant == Some(0x80) {
+    if key.is_v4() {
         Ok(())
     } else {
         Err(IntentFailure::InvalidRequest {

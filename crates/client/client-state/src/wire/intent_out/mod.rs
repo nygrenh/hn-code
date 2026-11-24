@@ -8,11 +8,12 @@ use crate::prelude::*;
 use id_base::IdempotencyKey;
 use protocol::{
     AddProfile, AllowRuleSpecW, ArchiveProject, ArchiveSession, Archived, BlobRefW, ClientBody,
-    CreateInvite, CreateSession, Decision, DeleteSession, GetMasterInfo, GetSession, ListApprovals,
-    ListDevices, ListInvites, ListProfiles, ListProjects, ListQueue, ListSessions, MAX_INLINE_TEXT,
-    MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken, ProfileParamsW, ReadBlob, ReasoningLevel,
-    RegisterProject, RenameDevice, RenameSession, RespondApproval, RevokeDevice, RevokeInvite,
-    SearchSessions, SessionPolicySpec, UnarchiveSession, UpdateProject, WireBytes, WireDigest,
+    CreateInvite, CreateSession, Decision, DeleteSession, GetMasterInfo, GetSession, GetWorkItem,
+    ListApprovals, ListDevices, ListInvites, ListProfiles, ListProjects, ListQueue, ListSessions,
+    MAX_INLINE_TEXT, MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken, ProfileParamsW, ReadBlob,
+    ReasoningLevel, RegisterProject, RenameDevice, RenameSession, RespondApproval, RevokeDevice,
+    RevokeInvite, SearchSessions, SessionPolicySpec, UnarchiveSession, UpdateProject, WireBytes,
+    WireDigest,
 };
 
 use crate::outbox::MESSAGE_MEDIA_TYPE;
@@ -305,6 +306,10 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
         } => ClientBody::ListQueue(ListQueue {
             session_id: *session.id(),
             include_terminal,
+        }),
+        ReadRequest::GetWorkItem { session, item } => ClientBody::GetWorkItem(GetWorkItem {
+            session_id: *session.id(),
+            item_id: item,
         }),
         ReadRequest::GetSession(session) => ClientBody::GetSession(GetSession {
             session_id: *session.id(),

@@ -5,7 +5,7 @@ use std::time::Duration;
 use event_records::{Ext, ExtList, PolicyDecision as RecordDecision, ToolStatus as RecordStatus};
 use protocol::{ClientBody, Live, OutputStream as WireStream, ServerBody, SubHead, Subscribed};
 use tau_client_state::view::{
-    ClientEvent, ContentView, LiveOutput, OutputSource, OutputStream, PolicyDecision,
+    ClientEvent, ContentView, Effects, LiveOutput, OutputSource, OutputStream, PolicyDecision,
     ProjectionState, ProtocolViolation, SessionChange, StreamState, ToolCallState, ToolCallView,
     ToolEffect, ToolStatus, TranscriptEntry,
 };
@@ -111,10 +111,26 @@ fn tool_call_moves_from_requested_through_started_to_completed_with_its_result()
     );
     assert_eq!(diff.files[0].path, "src/lib.rs");
     assert_eq!(result.duration_ms, Some(12));
+    assert_eq!(result.partial_effects, Effects::None);
     // The row sits after the user message, in commit order.
     let view = harness.session_view();
     let turn = view.turn(TURN).unwrap();
     assert!(matches!(turn.entries[1], TranscriptEntry::Tool(_)));
+}
+
+#[test]
+fn a_started_call_that_failed_reports_possible_partial_effects() {
+    let (mut harness, sub, mut chain) = running_call();
+    let mut body = completed(CALL, RecordStatus::Error);
+    if let event_records::EventBody::ToolCallCompleted(completed) = &mut body {
+        completed.partial_effects = event_records::Effects::Possible;
+    }
+    feed(&mut harness, sub, vec![chain.event(body)]);
+    let ToolCallState::Completed(result) = call(&harness).state else {
+        panic!("completed call");
+    };
+    assert_eq!(result.status, ToolStatus::Error);
+    assert_eq!(result.partial_effects, Effects::Possible);
 }
 
 #[test]
@@ -136,6 +152,7 @@ fn not_permitted_call_completes_without_ever_starting() {
         panic!("completed call");
     };
     assert_eq!(result.status, ToolStatus::NotPermitted);
+    assert_eq!(result.partial_effects, Effects::None, "never started");
 }
 
 #[test]

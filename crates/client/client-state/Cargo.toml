@@ -18,6 +18,10 @@ time-base = { workspace = true }
 error-base = { workspace = true }
 # Encodes stored outbox entries and cached catalog rows from their wire bodies.
 postcard = { workspace = true }
+# Reads tool-call arguments for the suggested allow-rule.
+serde_json = { workspace = true }
+# Hex digits of invite keys and codes.
+serde-base = { workspace = true }
 
 [dev-dependencies]
 event-records = { workspace = true, features = ["test-kinds"] }

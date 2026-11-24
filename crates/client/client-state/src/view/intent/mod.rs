@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use event_records::re_exports::BlobDigest;
-use id_base::{IdempotencyKey, MasterId, ProjectId, SessionId};
+use id_base::{IdempotencyKey, ItemId, MasterId, ProjectId, SessionId};
 
 use super::connection::PairingTicket;
 
@@ -12,8 +12,8 @@ pub use mutation::{
     QueueMove, RuleMatcher, SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides,
 };
 pub use outcome::{
-    IntentFailure, IntentReply, IntentStatus, OutboxRow, OutboxState, PreconditionView, Replayed,
-    RpcFailure, RpcFailureDetail, UploadProgress,
+    IntentFailure, IntentReply, IntentStatus, OutboxPersistence, OutboxRow, OutboxState,
+    PreconditionView, Replayed, RpcFailure, RpcFailureDetail, UploadProgress,
 };
 
 mod mutation;
@@ -115,6 +115,14 @@ pub enum ReadRequest {
         /// Recent terminal items to include, 0..64.
         include_terminal: u16,
     },
+    /// Reads one work item with its whole message, which a queue row only
+    /// previews; answered with [`IntentReply::WorkItem`].
+    GetWorkItem {
+        /// The session.
+        session: Q<SessionId>,
+        /// The item.
+        item: ItemId,
+    },
     /// Lists approvals, for scripting and for sessions not opened.
     ListApprovals {
         /// The master.
@@ -151,7 +159,8 @@ impl ReadRequest {
             | Self::ListInvites(master) => *master,
             Self::GetSession(session)
             | Self::ReadBlob { session, .. }
-            | Self::ListQueue { session, .. } => session.master(),
+            | Self::ListQueue { session, .. }
+            | Self::GetWorkItem { session, .. } => session.master(),
         }
     }
 }

@@ -14,7 +14,7 @@ use id_base::{IdempotencyKey, SessionId};
 use protocol::Corr;
 use time_base::Timestamp;
 
-use crate::view::{IntentId, Mutation, OutboxRow, OutboxState, RpcFailure};
+use crate::view::{IntentId, Mutation, OutboxPersistence, OutboxRow, OutboxState, RpcFailure};
 
 pub(crate) use persist::{decode_payload, encode_payload};
 pub(crate) use upload::{MESSAGE_MEDIA_TYPE, Upload, UploadFault, needs_upload};
@@ -411,6 +411,11 @@ impl Outbox {
                 item: entry.mutation.target_item(),
                 upload: entry.upload.as_ref().map(Upload::progress),
                 conflict: entry.conflict.clone(),
+                persistence: if entry.stored.is_some() {
+                    OutboxPersistence::Stored
+                } else {
+                    OutboxPersistence::MemoryOnly
+                },
             })
             .collect()
     }

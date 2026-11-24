@@ -5,6 +5,7 @@ use std::fmt;
 
 use id_base::{IdempotencyKey, InviteId, ItemId, ProfileId, ProjectId, SessionId};
 
+use super::super::blob::WorkItemDetailView;
 use super::super::catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileView,
     ProjectView, SessionDetailView, SessionRow, StopAcceptedView, WorkItemView,
@@ -91,6 +92,8 @@ pub enum IntentReply {
     InviteCreated(Box<CreatedInvite>),
     /// An invite was revoked.
     InviteRevoked(InviteId, Replayed),
+    /// One work item in full.
+    WorkItem(Box<WorkItemDetailView>),
 }
 
 /// What the server state was when a precondition failed.
@@ -296,6 +299,17 @@ pub struct UploadProgress {
     pub total: u64,
 }
 
+/// Whether an outbox entry survives this process exiting before it is confirmed.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum OutboxPersistence {
+    /// Held in the device store; another runtime resumes it.
+    Stored,
+    /// Held in memory only: the outbox is not durable, or the change (a message
+    /// that needs an upload, over [`crate::MAX_OUTBOX_PAYLOAD_BYTES`]) has no
+    /// stored form. Lost if this process exits first.
+    MemoryOnly,
+}
+
 /// One unconfirmed change; queue projections show these as provisional rows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OutboxRow {
@@ -319,4 +333,6 @@ pub struct OutboxRow {
     pub upload: Option<UploadProgress>,
     /// Why it is held, in [`OutboxState::Conflict`].
     pub conflict: Option<RpcFailure>,
+    /// Whether it survives this process exiting.
+    pub persistence: OutboxPersistence,
 }

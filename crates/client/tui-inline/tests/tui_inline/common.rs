@@ -244,6 +244,7 @@ pub fn completed_tool(output: &str, exit: i32) -> ToolCallState {
         truncated: false,
         diff: Some(diff()),
         duration_ms: Some(1_500),
+        partial_effects: client_state::view::Effects::None,
         at: at(),
     })
 }

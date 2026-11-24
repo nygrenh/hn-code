@@ -126,7 +126,34 @@ fn random_ids_are_version_4_and_distinct() {
     for key in [first, second] {
         assert_eq!(key.as_bytes()[6] >> 4, 4);
         assert_eq!(key.as_bytes()[8] >> 6, 0b10);
+        assert!(key.is_v4());
     }
+}
+
+#[test]
+fn is_v4_requires_both_version_and_variant_bits() {
+    let mut bytes = [0_u8; 16];
+    bytes[6] = 0x4f;
+    bytes[8] = 0xbf;
+    assert!(IdempotencyKey::from_bytes(bytes).is_v4());
+    assert!(SessionId::from_bytes(bytes).is_v4());
+    for (index, byte) in [
+        (6, 0x1f),
+        (6, 0x5f),
+        (6, 0x0f),
+        (8, 0x3f),
+        (8, 0xc0),
+        (8, 0x7f),
+    ] {
+        let mut other = bytes;
+        *other.get_mut(index).unwrap() = byte;
+        assert!(
+            !IdempotencyKey::from_bytes(other).is_v4(),
+            "{index}: {byte:#x}"
+        );
+    }
+    assert!(!IdempotencyKey::from_bytes([0; 16]).is_v4(), "nil uuid");
+    assert!(!IdempotencyKey::from_bytes([0xff; 16]).is_v4(), "max uuid");
 }
 
 #[test]

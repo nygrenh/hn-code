@@ -7,19 +7,19 @@ use protocol::{
     AllowRuleW, ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, DeviceInfo, End,
     ErrorDetail, HasSecret, InviteCreated, InviteInfoW, IsSelf, MasterInfo, PreconditionCurrent,
     ProfileInfo, ProfileParamsW, ProjectInfo, ServerBody, SessionDetail, SessionSummary,
-    StopAccepted, WireActor, WireError, WorkItemSummary,
+    StopAccepted, WireActor, WireError, WorkItemDetail, WorkItemPayload, WorkItemSummary,
 };
 
 use crate::error::timestamp;
 use crate::view::{
     Actor, ApprovalOutcome, ApprovalRespondedView, ApprovalState, ApprovalSummaryView,
-    BlobChunkView, BlobRefView, CreatedInvite, Delivery, DeviceInfoView, DeviceKind, Effects,
-    FailureClass, IntentReply, InviteInfoView, InviteLink, ItemKind, ItemState, LaneKind,
+    BlobChunkView, BlobRefView, ContentView, CreatedInvite, Delivery, DeviceInfoView, DeviceKind,
+    Effects, FailureClass, IntentReply, InviteInfoView, InviteLink, ItemKind, ItemState, LaneKind,
     MasterInfoView, Mode, NotFoundEntity, PageCursor, PairingSecret, PreconditionView,
     ProfileParams, ProfileView, ProjectView, ReasoningLevel, Replayed, RpcCode, RpcFailure,
     RpcFailureDetail, RuleMatcher, SessionDetailView, SessionRow, SessionRuleView, SessionStatus,
     StopAcceptedView, StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides,
-    WorkItemView,
+    WorkItemDetailView, WorkItemView,
 };
 
 pub(crate) const fn actor(actor: WireActor) -> Actor {
@@ -124,6 +124,39 @@ pub(crate) fn work_item(master: MasterId, item: WorkItemSummary) -> Result<WorkI
         last_edited_by: item.last_edited_by.map(actor),
         updated_at: timestamp("item.updated_at_ms", item.updated_at_ms)?,
     })
+}
+
+/// The item with its whole message; a payload of another kind is malformed.
+fn work_item_detail(master: MasterId, detail: WorkItemDetail) -> Result<WorkItemDetailView, Error> {
+    let malformed = || {
+        client_state_err!(
+            Invalid { field: "payload" },
+            "work item payload is malformed"
+        )
+    };
+    let payload = WorkItemPayload::from_open(&detail.payload)
+        .map_err(|_error| malformed())?
+        .filter(|payload| payload.kind() == detail.item.kind)
+        .ok_or_else(malformed)?;
+    let message = match payload {
+        WorkItemPayload::Turn(item) => Some(item.content),
+        WorkItemPayload::EditAndResend(item) => Some(item.content),
+        _ => None,
+    };
+    Ok(WorkItemDetailView {
+        item: work_item(master, detail.item)?,
+        message: message.map(content_view),
+    })
+}
+
+fn content_view(content: protocol::MessageContent) -> ContentView {
+    match content {
+        protocol::MessageContent::Inline { markdown } => ContentView::Inline(markdown),
+        protocol::MessageContent::Blob { blob, preview } => ContentView::Blob {
+            blob: blob_ref(blob),
+            preview,
+        },
+    }
 }
 
 fn stop_view(stop: StopAccepted) -> StopAcceptedView {
@@ -300,6 +333,9 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
         }
         ServerBody::InviteRevoked(body) => {
             IntentReply::InviteRevoked(body.invite_id, replayed(body.replayed))
+        }
+        ServerBody::WorkItemDetail(body) => {
+            IntentReply::WorkItem(Box::new(work_item_detail(master, body)?))
         }
         ServerBody::ApprovalList(body) => IntentReply::Approvals(
             body.approvals
