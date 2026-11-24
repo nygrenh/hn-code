@@ -105,7 +105,7 @@ fn registry_port(store: &Store) -> std::sync::Arc<dyn ClientRegistry> {
 }
 
 #[test]
-fn a_file_that_is_not_a_client_db_is_a_local_store_error_naming_it() {
+fn a_damaged_client_db_is_rebuilt_without_masters() {
     let dir = tempfile::tempdir().unwrap();
     let settings = settings(dir.path());
     std::fs::create_dir_all(settings.dir()).unwrap();
@@ -114,12 +114,26 @@ fn a_file_that_is_not_a_client_db_is_a_local_store_error_naming_it() {
         "not a database at all, just text",
     )
     .unwrap();
+    let store = Store::open(&settings).unwrap();
+    assert!(store.masters().unwrap().is_empty());
+    store.close();
+}
+
+#[test]
+fn a_database_of_another_kind_is_a_local_store_error_naming_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = settings(dir.path());
+    Store::open(&settings).unwrap().close();
+    let path = settings.client_db_path();
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[68..72].copy_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+    std::fs::write(&path, &bytes).unwrap();
     let error = Store::open(&settings).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::LocalStore);
     assert!(error.message().contains("client.db"), "{}", error.message());
     assert_eq!(
-        std::fs::read_to_string(settings.client_db_path()).unwrap(),
-        "not a database at all, just text",
+        std::fs::read(&path).unwrap(),
+        bytes,
         "the file is left alone"
     );
 }

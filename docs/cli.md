@@ -9,6 +9,8 @@ The CLI and `tau-gui` share one config directory: `--config-dir` or `TAU_CONFIG_
 - `client.db`: the master registry, the durable outbox of unconfirmed changes, and the offline cache of session lists and transcripts. Both clients may have it open at once.
 - `keys/`: this device's key for each master. Keys never enter `client.db`.
 
+A `client.db` that SQLite cannot read, or whose schema this build does not know, is replaced by a fresh one. The registered masters are kept when they can still be read; unconfirmed changes and the cache are dropped. A file of another database kind is a local store failure and is left alone.
+
 ## Global options
 
 | option                     | variable         | meaning                                                      |

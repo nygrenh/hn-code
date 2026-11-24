@@ -288,17 +288,46 @@ async fn local_failures_have_distinct_exit_codes() {
     let env = Env::new();
     let none = env.run(&["--json", "sessions", "ls"], "").await;
     assert_eq!(none.code, 2, "no master registered: {none:?}");
-    std::fs::create_dir_all(env.config_dir()).unwrap();
-    std::fs::write(
-        env.config_dir().join("client.db"),
-        "this is not a client database",
-    )
-    .unwrap();
-    let corrupt = env.run(&["sessions", "ls"], "").await;
-    assert_eq!(corrupt.code, 3, "{corrupt:?}");
-    assert!(corrupt.stderr.contains("client.db"), "{corrupt:?}");
+    let db = env.config_dir().join("client.db");
+    set_application_id(&db, 0xdead_beef);
+    let foreign = env.run(&["sessions", "ls"], "").await;
+    assert_eq!(foreign.code, 3, "{foreign:?}");
+    assert!(foreign.stderr.contains("client.db"), "{foreign:?}");
     let listed = env.run(&["masters", "ls"], "").await;
     assert_eq!(listed.code, 3, "{listed:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_client_db_is_rebuilt_without_masters() {
+    let env = Env::new();
+    std::fs::create_dir_all(env.config_dir()).unwrap();
+    let db = env.config_dir().join("client.db");
+    std::fs::write(&db, "this is not a client database").unwrap();
+    let rebuilt = env.run(&["sessions", "ls"], "").await;
+    assert_eq!(rebuilt.code, 2, "no master registered: {rebuilt:?}");
+    let listed = env.run(&["--json", "masters", "ls"], "").await;
+    assert_eq!(listed.code, 0, "{listed:?}");
+    assert!(listed.json()["masters"].as_array().unwrap().is_empty());
+    let header = std::fs::read(&db).unwrap();
+    assert!(
+        header.starts_with(b"SQLite format 3\0"),
+        "a usable database"
+    );
+}
+
+/// Overwrites the `application_id` in the header of a closed database.
+fn set_application_id(db: &std::path::Path, id: u32) {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut name = db.as_os_str().to_owned();
+    name.push("-wal");
+    assert!(
+        !std::path::Path::new(&name).exists(),
+        "the wal was checkpointed"
+    );
+    let mut file = std::fs::OpenOptions::new().write(true).open(db).unwrap();
+    file.seek(SeekFrom::Start(68)).unwrap();
+    file.write_all(&id.to_be_bytes()).unwrap();
+    file.sync_all().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
