@@ -50,11 +50,19 @@ pub enum Mutation {
         /// New default branch; `None` keeps it.
         default_branch: Option<String>,
     },
-    /// Archives a project whose sessions are all archived. The protocol has no
-    /// unarchive.
+    /// Archives a project whose sessions are all archived.
     ArchiveProject {
         /// The project.
         project: Q<ProjectId>,
+    },
+    /// Unarchives an archived project. A stale `expected_revision`, or a project
+    /// that is not archived, fails with [`IntentFailure::Conflict`]; it is never
+    /// rebased. Revision 0 is refused before sending.
+    UnarchiveProject {
+        /// The project.
+        project: Q<ProjectId>,
+        /// The project revision this change was made against.
+        expected_revision: u32,
     },
     /// Creates a session.
     CreateSession {
@@ -314,6 +322,8 @@ pub enum MutationKind {
     UpdateProject,
     /// [`Mutation::ArchiveProject`].
     ArchiveProject,
+    /// [`Mutation::UnarchiveProject`].
+    UnarchiveProject,
     /// [`Mutation::CreateSession`].
     CreateSession,
     /// [`Mutation::RenameSession`].
@@ -388,7 +398,8 @@ impl Mutation {
             | Self::RevokeDevice { master, .. } => Scope::Master(*master),
             Self::CreateSession { project, .. }
             | Self::UpdateProject { project, .. }
-            | Self::ArchiveProject { project } => Scope::Project(*project),
+            | Self::ArchiveProject { project }
+            | Self::UnarchiveProject { project, .. } => Scope::Project(*project),
             Self::RenameSession { session, .. }
             | Self::ArchiveSession { session }
             | Self::UnarchiveSession { session }
@@ -426,6 +437,7 @@ impl Mutation {
             Self::RegisterProject { .. } => MutationKind::RegisterProject,
             Self::UpdateProject { .. } => MutationKind::UpdateProject,
             Self::ArchiveProject { .. } => MutationKind::ArchiveProject,
+            Self::UnarchiveProject { .. } => MutationKind::UnarchiveProject,
             Self::CreateSession { .. } => MutationKind::CreateSession,
             Self::RenameSession { .. } => MutationKind::RenameSession,
             Self::ArchiveSession { .. } => MutationKind::ArchiveSession,

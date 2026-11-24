@@ -214,6 +214,20 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
             Fails(ClapKind::MissingRequiredArgument),
         ),
         (
+            vec!["projects", "unarchive", UUID],
+            Parses(|cli| {
+                cli.command.as_ref().is_some_and(Command::mutates)
+                    && matches!(
+                        &cli.command,
+                        Some(Command::Projects(ProjectsCommand::Unarchive(_)))
+                    )
+            }),
+        ),
+        (
+            vec!["projects", "unarchive"],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
             vec!["projects", "rename", "not-a-uuid", "name"],
             Fails(ClapKind::ValueValidation),
         ),

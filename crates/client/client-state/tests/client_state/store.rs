@@ -11,7 +11,7 @@ use protocol::{
 use tau_client_state::re_exports::Timestamp;
 use tau_client_state::view::{
     ClientEvent, Delivery, Intent, IntentFailure, IntentStatus, MasterPhase, MasterSpec, Mutation,
-    OutboxPersistence, OutboxState, SyncState, TurnOverrides, ViewSource,
+    OutboxPersistence, OutboxState, QueueEntry, SyncState, TurnOverrides, ViewSource,
 };
 use tau_client_state::{
     CacheMode, CacheWrite, CachedCursor, CachedMaster, CachedRecord, CatalogKey, CatalogRow,
@@ -23,7 +23,7 @@ use crate::common::{
     Chain, FEED_SUB, Harness, SESSION, events, master, qsession, sends, statuses, summary,
     turn_started, user_message,
 };
-use crate::fixtures::{enqueued, item, request};
+use crate::fixtures::{enqueued, item, request, snapshot};
 
 fn durable() -> ClientConfig {
     ClientConfig {
@@ -157,6 +157,31 @@ fn outbox_rows_flag_changes_that_are_held_in_memory_only() {
 }
 
 #[test]
+fn provisional_queue_rows_carry_their_outbox_persistence() {
+    let mut harness = ready(durable());
+    let sub = harness.open_queue();
+    harness.push(sub, snapshot(Vec::new(), 1));
+    harness.intent(turn("hello"));
+    harness.intent(turn(
+        &"x".repeat(tau_client_state::MAX_OUTBOX_PAYLOAD_BYTES),
+    ));
+    let persistence: Vec<_> = harness
+        .queue()
+        .lanes
+        .iter()
+        .flat_map(|lane| &lane.entries)
+        .filter_map(|entry| match entry {
+            QueueEntry::Provisional(row) => Some(row.persistence),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        persistence,
+        [OutboxPersistence::Stored, OutboxPersistence::MemoryOnly]
+    );
+}
+
+#[test]
 fn volatile_outbox_writes_nothing_and_says_so() {
     let mut harness = Harness::new();
     let effects = harness.add_master(None);
@@ -266,6 +291,10 @@ fn every_storable_change_round_trips_through_its_stored_form() {
         },
         Mutation::ArchiveProject {
             project: tau_client_state::view::Q::new(master(), crate::common::PROJECT),
+        },
+        Mutation::UnarchiveProject {
+            project: tau_client_state::view::Q::new(master(), crate::common::PROJECT),
+            expected_revision: 4,
         },
     ];
     for mutation in mutations {

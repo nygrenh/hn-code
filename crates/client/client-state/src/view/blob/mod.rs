@@ -2,9 +2,11 @@
 use crate::prelude::*;
 
 use event_records::re_exports::BlobDigest;
-use id_base::SessionId;
+use id_base::{ItemId, SessionId};
+use time_base::Timestamp;
 
 use super::catalog::{BlobChunkView, WorkItemView};
+use super::codes::AttemptState;
 use super::intent::ReadRequest;
 use super::session::{BlobRefView, ContentView};
 
@@ -19,6 +21,23 @@ pub struct WorkItemDetailView {
     /// The whole message of a turn or edit-and-resend item; `None` for kinds
     /// without one. A [`ContentView::Blob`] is read with [`BlobText`].
     pub message: Option<ContentView>,
+    /// Execution attempts, oldest first; at most `protocol::MAX_ATTEMPTS`.
+    pub attempts: Vec<AttemptView>,
+    /// Retries of this item, oldest first; at most `protocol::MAX_LINKED`.
+    pub linked: Vec<ItemId>,
+}
+
+/// One execution attempt of a work item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AttemptView {
+    /// Attempt number.
+    pub attempt: u16,
+    /// When it started.
+    pub started_at: Timestamp,
+    /// When it finished; `None` while it runs.
+    pub finished_at: Option<Timestamp>,
+    /// Its state.
+    pub state: AttemptState,
 }
 
 /// What a [`BlobText`] read needs next.

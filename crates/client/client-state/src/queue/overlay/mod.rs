@@ -225,6 +225,7 @@ fn add_provisional(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry)
             overrides,
             retry_of,
             state: entry.state(),
+            persistence: entry.persistence(),
         });
 }
 

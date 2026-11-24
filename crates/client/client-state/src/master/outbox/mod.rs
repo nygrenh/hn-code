@@ -71,9 +71,19 @@ impl MasterState {
         self.pump(ctx);
     }
 
-    /// Refusals the queue projection already proves: a move whose anchor is the
-    /// item itself or sits in another lane.
+    /// Refusals provable locally: an unarchive at revision 0, or a move whose
+    /// anchor is the item itself or sits in another lane.
     fn check_locally(&self, mutation: &Mutation) -> Result<(), IntentFailure> {
+        // Revisions start at 1; the master refuses 0 as an invalid request.
+        if let Mutation::UnarchiveProject {
+            expected_revision: 0,
+            ..
+        } = mutation
+        {
+            return Err(IntentFailure::InvalidRequest {
+                field: String::from("expected_revision"),
+            });
+        }
         let Mutation::MoveQueueItem {
             session,
             item,

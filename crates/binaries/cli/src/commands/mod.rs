@@ -156,6 +156,9 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Projects(ProjectsCommand::Archive(args))) => {
             projects::archive(settings, wanted, args, json).await
         }
+        Some(Command::Projects(ProjectsCommand::Unarchive(args))) => {
+            projects::unarchive(settings, wanted, args, json).await
+        }
         Some(Command::Profiles(ProfilesCommand::Add(args))) => {
             catalog::add_profile(settings, wanted, args, json).await
         }

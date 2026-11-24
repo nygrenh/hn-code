@@ -92,6 +92,14 @@ impl OutboxEntry {
     pub(crate) const fn attempts(&self) -> u32 {
         self.attempts
     }
+
+    pub(crate) const fn persistence(&self) -> OutboxPersistence {
+        if self.stored.is_some() {
+            OutboxPersistence::Stored
+        } else {
+            OutboxPersistence::MemoryOnly
+        }
+    }
 }
 
 /// Bounded FIFO of unconfirmed changes; confirmed entries leave it.
@@ -411,11 +419,7 @@ impl Outbox {
                 item: entry.mutation.target_item(),
                 upload: entry.upload.as_ref().map(Upload::progress),
                 conflict: entry.conflict.clone(),
-                persistence: if entry.stored.is_some() {
-                    OutboxPersistence::Stored
-                } else {
-                    OutboxPersistence::MemoryOnly
-                },
+                persistence: entry.persistence(),
             })
             .collect()
     }

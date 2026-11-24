@@ -180,6 +180,12 @@ impl MasterState {
                     }
                     continue;
                 }
+                crate::view::Mutation::UnarchiveProject { project, .. } => {
+                    if let Some(row) = view.projects.iter_mut().find(|row| row.id == *project) {
+                        row.archived = false;
+                    }
+                    continue;
+                }
                 _ => {}
             }
             let Some(session) = entry.mutation.session() else {
