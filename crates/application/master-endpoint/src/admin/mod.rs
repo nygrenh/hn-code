@@ -1,10 +1,12 @@
 //! The local admin socket (decision E-P3-1): `admin.sock` in the data directory, mode 0600,
-//! or a local named pipe on Windows (see `channel`), accepting only `CreateInvite`, and the
-//! `tau://pair?…` invite link.
+//! or a local named pipe on Windows (see `channel`), accepting `CreateInvite` and a local
+//! `RevokeDevice`, and the `tau://pair?…` invite link.
 //!
 //! Wire format, one line each way (at most 1 KiB request, 2 KiB answer):
-//! `create-invite <ttl_s> <label, percent-encoded>` is answered with `ok <uri>` or
-//! `err <reason>`. The answer carries the one-time code; it is never logged.
+//! - `create-invite <ttl_s> <label, percent-encoded>` is answered with `ok <uri>` or
+//!   `err <reason>`. The answer carries the one-time code; it is never logged.
+//! - `revoke-device <device id>` is answered with `ok revoked`, `ok already-revoked`,
+//!   `err unknown-device` or `err <reason>`.
 use crate::prelude::*;
 
 use std::{
@@ -14,8 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use catalog::{Actor, InviteLabel, InviteTtl};
-use master_runtime::{CreateInvite, MasterRuntime};
+use master_runtime::MasterRuntime;
 use observe_base::tracing::{debug, info, warn};
 use runtime_base::CancellationToken;
 use tokio::{
@@ -23,13 +24,17 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
+pub use invite::request_invite;
 pub use link::{InviteLink, invite_link};
+pub use revoke::{AdminRevocation, request_revoke};
 
+use crate::DeviceConnections;
 use channel::{AdminStream, Listener};
-use link::{percent_decode, percent_encode};
 
 mod channel;
+mod invite;
 mod link;
+mod revoke;
 
 /// The socket's file name inside the master data directory (unix).
 pub const ADMIN_SOCKET_NAME: &str = "admin.sock";
@@ -72,10 +77,18 @@ impl Drop for AdminSocket {
     }
 }
 
+/// What every admin exchange may use.
+struct Context {
+    runtime: Arc<MasterRuntime>,
+    connections: DeviceConnections,
+    endpoints: Vec<String>,
+}
+
 impl AdminSocket {
     /// Binds `<data_dir>/admin.sock` with mode 0600, replacing a stale socket file (a
-    /// local named pipe on Windows), and serves invites created as the master with
-    /// `endpoints` in their links.
+    /// local named pipe on Windows). Serves invites created as the master with
+    /// `endpoints` in their links, and local revocations that close the revoked device's
+    /// `connections`.
     ///
     /// # Errors
     ///
@@ -90,6 +103,7 @@ impl AdminSocket {
     pub fn start(
         data_dir: &Path,
         runtime: Arc<MasterRuntime>,
+        connections: DeviceConnections,
         endpoints: Vec<String>,
     ) -> Result<Self, Error> {
         let handle = tokio::runtime::Handle::try_current().map_err(|source| {
@@ -101,7 +115,12 @@ impl AdminSocket {
             Listener::bind(&path)?
         };
         let token = CancellationToken::new();
-        let task = handle.spawn(serve(listener, runtime, endpoints, token.clone()));
+        let context = Arc::new(Context {
+            runtime,
+            connections,
+            endpoints,
+        });
+        let task = handle.spawn(serve(listener, context, token.clone()));
         info!(path = %path.display(), "admin socket listening");
         Ok(Self {
             path,
@@ -135,13 +154,7 @@ impl AdminSocket {
     }
 }
 
-async fn serve(
-    mut listener: Listener,
-    runtime: Arc<MasterRuntime>,
-    endpoints: Vec<String>,
-    token: CancellationToken,
-) {
-    let endpoints = Arc::new(endpoints);
+async fn serve(mut listener: Listener, context: Arc<Context>, token: CancellationToken) {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
@@ -150,7 +163,7 @@ async fn serve(
             Some(_joined) = connections.join_next(), if !connections.is_empty() => {}
             accepted = listener.accept(), if connections.len() < MAX_ADMIN_CONNECTIONS => match accepted {
                 Ok(stream) => {
-                    let exchange = exchange(stream, Arc::clone(&runtime), Arc::clone(&endpoints));
+                    let exchange = exchange(stream, Arc::clone(&context));
                     connections.spawn(async move {
                         if tokio::time::timeout(EXCHANGE_DEADLINE, exchange).await.is_err() {
                             debug!("admin exchange timed out");
@@ -167,16 +180,12 @@ async fn serve(
     connections.shutdown().await;
 }
 
-async fn exchange(
-    stream: impl AdminStream,
-    runtime: Arc<MasterRuntime>,
-    endpoints: Arc<Vec<String>>,
-) {
+async fn exchange(stream: impl AdminStream, context: Arc<Context>) {
     let (read, mut write) = tokio::io::split(stream);
     let mut line = String::new();
     let mut reader = BufReader::new(read.take(MAX_REQUEST));
     let answer = match reader.read_line(&mut line).await {
-        Ok(_) => answer(line.trim_end_matches(['\r', '\n']), &runtime, &endpoints).await,
+        Ok(_) => answer(line.trim_end_matches(['\r', '\n']), &context).await,
         Err(error) => {
             debug!(error = %error, "admin request not read");
             return;
@@ -192,75 +201,19 @@ async fn exchange(
     }
 }
 
-async fn answer(request: &str, runtime: &MasterRuntime, endpoints: &[String]) -> String {
-    let mut words = request.splitn(3, ' ');
-    let (Some("create-invite"), Some(ttl), label) = (words.next(), words.next(), words.next())
-    else {
-        return String::from("err unsupported request");
-    };
-    let Some(command) = invite_command(ttl, label.unwrap_or_default()) else {
-        return String::from("err invalid request");
-    };
-    match runtime.create_invite(command, Actor::Master, None).await {
-        Ok(outcome) => match invite_link(&outcome.value, endpoints) {
-            Some(link) => format!("ok {}", link.as_uri()),
-            None => String::from("err invite has no code"),
-        },
-        Err(error) => {
-            warn!(error = %error, "admin invite not created");
-            match error.kind() {
-                master_runtime::ErrorKind::Catalog {
-                    kind: catalog::ErrorKind::LimitExceeded { .. },
-                } => String::from("err too many active invites"),
-                _ => String::from("err invite not created"),
-            }
-        }
+async fn answer(request: &str, context: &Context) -> String {
+    let (command, arguments) = request.split_once(' ').unwrap_or((request, ""));
+    match command {
+        "create-invite" => invite::answer(arguments, &context.runtime, &context.endpoints).await,
+        "revoke-device" => revoke::answer(arguments, &context.runtime, &context.connections).await,
+        _ => String::from("err unsupported request"),
     }
 }
 
-fn invite_command(ttl: &str, label: &str) -> Option<CreateInvite> {
-    let seconds: u32 = ttl.parse().ok()?;
-    if !(protocol::MIN_INVITE_TTL_S..=protocol::MAX_INVITE_TTL_S).contains(&seconds) {
-        return None;
-    }
-    Some(CreateInvite {
-        label: InviteLabel::try_from(percent_decode(label)?.as_str()).ok()?,
-        ttl: InviteTtl::try_from(Duration::from_secs(u64::from(seconds))).ok()?,
-    })
-}
-
-/// Asks a running master for an invite over its admin socket (`tau-master invite`).
-///
-/// # Errors
-///
-/// [`ErrorKind::Io`] when the socket cannot be reached (no master is running),
-/// [`ErrorKind::Timeout`] at `deadline`, [`ErrorKind::Admin`] when the master refused,
-/// [`ErrorKind::Invalid`] for a label over 64 bytes, a ttl outside 60..=900 s, or an
-/// `admin_socket` path too long for the platform. Nothing is created on error.
-///
-/// # Cancellation
-///
-/// Dropping the future closes the socket; an invite the master already created stays
-/// open until it expires.
-///
-/// # Panics
-///
-/// Never panics.
-pub async fn request_invite(
-    socket: &Path,
-    label: &str,
-    ttl: Duration,
-    deadline: Instant,
-) -> Result<InviteLink, Error> {
-    if label.len() > protocol::MAX_NAME {
-        return Err(Error::invalid_field("label"));
-    }
-    let seconds = u32::try_from(ttl.as_secs()).map_err(|_overflow| Error::invalid_field("ttl"))?;
-    if !(protocol::MIN_INVITE_TTL_S..=protocol::MAX_INVITE_TTL_S).contains(&seconds) {
-        return Err(Error::invalid_field("ttl"));
-    }
+/// Sends `request` to the admin channel at `socket` and reads its answer line, without
+/// the line ending.
+async fn round_trip(socket: &Path, request: String, deadline: Instant) -> Result<String, Error> {
     channel::check_address(socket)?;
-    let request = format!("create-invite {seconds} {}\n", percent_encode(label));
     let exchange = async {
         let (read, mut write) = tokio::io::split(channel::connect(socket).await?);
         write
@@ -274,22 +227,24 @@ pub async fn request_invite(
             .map_err(|source| Error::io(source, "admin answer not read"))?;
         Ok::<_, Error>(line)
     };
-    let line = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), exchange)
+    let mut line = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), exchange)
         .await
         .map_err(|_elapsed| {
             master_endpoint_err!(Timeout, "admin socket did not answer in time")
         })??;
-    let line = line.trim_end_matches(['\r', '\n']);
-    match line.strip_prefix("ok ") {
-        Some(uri) if uri.starts_with("tau://pair?") => Ok(InviteLink(uri.to_owned())),
-        _ => Err(master_endpoint_err!(
-            Admin,
-            format!(
-                "master refused: {}",
-                line.strip_prefix("err ").unwrap_or("malformed answer")
-            )
-        )),
-    }
+    line.truncate(line.trim_end_matches(['\r', '\n']).len());
+    Ok(line)
+}
+
+/// The `Admin` error for an answer other than `ok …`.
+fn refused(line: &str) -> Error {
+    master_endpoint_err!(
+        Admin,
+        format!(
+            "master refused: {}",
+            line.strip_prefix("err ").unwrap_or("malformed answer")
+        )
+    )
 }
 
 #[cfg(test)]

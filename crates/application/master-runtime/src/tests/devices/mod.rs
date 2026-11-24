@@ -10,7 +10,7 @@ use catalog::{
 use id_base::{DeviceId, InviteId};
 
 use super::fixtures::{Env, key, shutdown};
-use crate::{CreateInvite, MasterRuntime, PairOutcome, PairRequest};
+use crate::{CreateInvite, LocalRevocation, MasterRuntime, PairOutcome, PairRequest};
 
 fn invite_command() -> CreateInvite {
     CreateInvite {
@@ -150,6 +150,46 @@ async fn revoking_an_unknown_device_is_not_found() {
         .expect_err("unknown");
     assert!(matches!(
         catalog_kind(&error),
+        Some(catalog::ErrorKind::NotFound { .. })
+    ));
+    shutdown(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_local_master_revokes_the_last_device_once() {
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    let only = pair(&runtime, 1).await;
+    let LocalRevocation::Revoked(revoked) = runtime
+        .revoke_device_locally(only)
+        .await
+        .expect("local revoke")
+    else {
+        panic!("not revoked now");
+    };
+    let revocation = revoked.parts().revocation.expect("revoked");
+    assert_eq!(revocation.by, Actor::Master);
+    let error = runtime
+        .authorize_device(DeviceStaticPub::from_bytes([1; 32]))
+        .await
+        .expect_err("revoked");
+    assert_eq!(
+        catalog_kind(&error),
+        Some(catalog::ErrorKind::DeviceRevoked)
+    );
+    let LocalRevocation::AlreadyRevoked(again) =
+        runtime.revoke_device_locally(only).await.expect("repeat")
+    else {
+        panic!("revoked twice");
+    };
+    assert_eq!(again.parts().revocation, Some(revocation));
+    let unknown = DeviceStaticPub::from_bytes([9; 32]).device_id();
+    let missing = runtime
+        .revoke_device_locally(unknown)
+        .await
+        .expect_err("unknown");
+    assert!(matches!(
+        catalog_kind(&missing),
         Some(catalog::ErrorKind::NotFound { .. })
     ));
     shutdown(runtime).await;

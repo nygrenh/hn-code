@@ -44,7 +44,7 @@ pub(crate) struct Shared {
     pub(crate) config: EndpointConfig,
     pub(crate) blobs: Arc<dyn BlobReader>,
     pub(crate) uploads: Uploads,
-    pub(crate) admission: Admission,
+    pub(crate) admission: Arc<Admission>,
     pub(crate) master_id: MasterId,
 }
 

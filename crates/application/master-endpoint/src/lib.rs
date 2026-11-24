@@ -11,8 +11,10 @@
 //! every connection of that device with `Goodbye{revoked}` (the caller's own after its
 //! reply) and refuses its later `Hello` with `Reject{unauthorized}`.
 //!
-//! [`AdminSocket`] serves the local `admin.sock` (decision E-P3-1): it accepts only
-//! `CreateInvite` and answers with a `tau://pair?…` link; [`request_invite`] is its client.
+//! [`AdminSocket`] serves the local `admin.sock` (decision E-P3-1): `CreateInvite`, answered
+//! with a `tau://pair?…` link, and a local `RevokeDevice` that may revoke the last device
+//! and closes its connections through [`Endpoint::connections`]. [`request_invite`] and
+//! [`request_revoke`] are its clients.
 //!
 //! Error kinds: `Invalid` (a rejected value), `Transport`, `Handshake`, `Protocol`,
 //! `Admin` (the admin socket refused), `Io`, `Timeout`, `ShuttingDown`, `Upload` (a staged
@@ -38,8 +40,10 @@ error_base::define_error!(
 );
 
 pub use admin::{
-    ADMIN_SOCKET_NAME, AdminSocket, InviteLink, admin_socket_path, invite_link, request_invite,
+    ADMIN_SOCKET_NAME, AdminRevocation, AdminSocket, InviteLink, admin_socket_path, invite_link,
+    request_invite, request_revoke,
 };
+pub use admission::DeviceConnections;
 pub use blobs::{BlobReader, StoreBlobReader};
 pub use config::{EndpointConfig, EndpointConfigParts};
 pub use endpoint::Endpoint;

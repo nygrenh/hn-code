@@ -143,6 +143,7 @@ impl Connected {
         let admin = AdminSocket::start(
             &master.data,
             Arc::clone(&master.runtime),
+            master.connections(),
             vec![master.url.clone()],
         )
         .unwrap();

@@ -27,8 +27,9 @@ use runtime_base::{BlockingPool, BlockingPoolLimits};
 use session_runtime::{ActorConfig, ActorConfigParts};
 use session_sqlite::SqliteSessionStore;
 use tau_master_endpoint::{
-    Accepted, BlobReader, Endpoint, EndpointConfig, EndpointConfigParts, RawListener, RawReader,
-    RawWriter, RecvOutcome, StoreBlobReader, StoreUploads, UploadFault, WsListener,
+    Accepted, BlobReader, DeviceConnections, Endpoint, EndpointConfig, EndpointConfigParts,
+    RawListener, RawReader, RawWriter, RecvOutcome, StoreBlobReader, StoreUploads, UploadFault,
+    WsListener,
     re_exports::{BoxFuture, RawMessage, ServerTransport},
 };
 use tempfile::TempDir;
@@ -491,6 +492,14 @@ impl Master {
             pool,
             root,
         }
+    }
+
+    /// The running endpoint's device connections.
+    pub(crate) fn connections(&self) -> DeviceConnections {
+        self.endpoint
+            .as_ref()
+            .expect("endpoint running")
+            .connections()
     }
 
     pub(crate) fn key(&self) -> [u8; 32] {

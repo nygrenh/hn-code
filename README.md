@@ -50,7 +50,7 @@ tau-master invite | tau masters add
 
 The CLI and the GUI share one config directory (`TAU_CONFIG_DIR`, default `~/.config/tau` on Linux): `client.db` holds the registered masters, the outbox of unconfirmed changes and the offline cache, and `keys/` holds this device's key for each master. A master paired from the CLI shows up in the GUI as well.
 
-To pair another device, create an invite from an already paired one with `tau invites create` and redeem it there with `tau masters add` (or **Add master…** in the GUI). `tau devices ls` and `tau devices revoke` manage paired devices. A paired client cannot revoke the master's last device; to recover from a lost one, stop the master and run `tau-master devices list` and `tau-master devices revoke <id>` locally.
+To pair another device, create an invite from an already paired one with `tau invites create` and redeem it there with `tau masters add` (or **Add master…** in the GUI). `tau devices ls` and `tau devices revoke` manage paired devices. A paired client cannot revoke the master's last device; to recover from a lost one, run `tau-master devices list` and `tau-master devices revoke <id>` on the master's host. Revoking goes through the running master's `admin.sock` and closes the device's connections, or straight to `master.db` when no master is running.
 
 ## First session
 

@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod admin;
+mod admin_revoke;
 mod adoption;
 mod approvals;
 mod backpressure;

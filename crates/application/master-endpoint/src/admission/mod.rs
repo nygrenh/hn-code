@@ -57,6 +57,26 @@ fn live(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
     live.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The live device connections of a running [`Endpoint`](crate::Endpoint), for the admin
+/// channel to close a device's connections after a local revocation.
+#[derive(Clone)]
+pub struct DeviceConnections(pub(crate) Arc<Admission>);
+
+impl std::fmt::Debug for DeviceConnections {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DeviceConnections")
+            .finish_non_exhaustive()
+    }
+}
+
+impl DeviceConnections {
+    /// Refuses `device` from now on and closes its live connections. Returns how many.
+    pub(crate) fn revoke(&self, device: DeviceId) -> usize {
+        self.0.revoke(device, None)
+    }
+}
+
 /// Why a device slot was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SlotRefused {

@@ -38,6 +38,7 @@ async fn the_admin_socket_is_private_and_its_invite_link_pairs_a_device() {
         let admin = AdminSocket::start(
             &master.data,
             Arc::clone(&master.runtime),
+            master.connections(),
             vec![master.url.clone()],
         )
         .unwrap();
@@ -89,7 +90,7 @@ async fn the_admin_socket_is_private_and_its_invite_link_pairs_a_device() {
         BufReader::new(raw).read_line(&mut answer).await.unwrap();
         assert!(
             answer.starts_with("err "),
-            "only create-invite is served: {answer}"
+            "only create-invite and revoke-device are served: {answer}"
         );
 
         let path = admin.path().to_path_buf();
@@ -110,8 +111,13 @@ async fn a_data_dir_too_long_for_a_unix_socket_is_a_clear_invalid_error() {
         let master = Master::start().await;
         let long = master.data.join("d".repeat(120));
         std::fs::create_dir_all(&long).unwrap();
-        let refused = AdminSocket::start(&long, Arc::clone(&master.runtime), Vec::new())
-            .expect_err("the bind is refused");
+        let refused = AdminSocket::start(
+            &long,
+            Arc::clone(&master.runtime),
+            master.connections(),
+            Vec::new(),
+        )
+        .expect_err("the bind is refused");
         assert_eq!(
             refused.kind(),
             ErrorKind::Invalid {

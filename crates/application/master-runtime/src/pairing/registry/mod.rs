@@ -155,6 +155,40 @@ pub(crate) async fn revoke_device(
     })
 }
 
+/// What a local revocation did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LocalRevocation {
+    /// The device is revoked now.
+    Revoked(Device),
+    /// It was revoked before; nothing changed.
+    AlreadyRevoked(Device),
+}
+
+/// Revokes a device for the local master CLI, which may revoke the last one. Not
+/// idempotency-keyed: repeating it is `AlreadyRevoked`.
+pub(crate) async fn revoke_device_locally(
+    shared: &Shared,
+    device_id: DeviceId,
+) -> Result<LocalRevocation, Error> {
+    let current = device(shared, device_id).await?;
+    if current.is_revoked() {
+        return Ok(LocalRevocation::AlreadyRevoked(current));
+    }
+    let command = RevokeDevice {
+        device_id,
+        by: Actor::Master,
+        at: now()?,
+        origin: RevokeOrigin::LocalCli,
+    };
+    let device = shared
+        .call(
+            shared.store().revoke_device(command, None),
+            "device not revoked",
+        )
+        .await?;
+    Ok(LocalRevocation::Revoked(device))
+}
+
 async fn device(shared: &Shared, device_id: DeviceId) -> Result<Device, Error> {
     shared
         .call(shared.store().get_device(device_id), "device read failed")

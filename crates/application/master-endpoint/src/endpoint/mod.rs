@@ -12,7 +12,7 @@ use base::BoxFuture;
 
 use crate::{
     Accepted, BlobReader, BlobUploads, EndpointConfig, RawListener,
-    admission::Admission,
+    admission::{Admission, DeviceConnections},
     conn::{self, Shared},
     uploads::Uploads,
 };
@@ -26,6 +26,7 @@ use crate::{
 /// sends `Goodbye{shutdown}` on every connection, drains writers within the configured
 /// drain deadline and joins everything; dropping the endpoint aborts the accept task.
 pub struct Endpoint {
+    connections: DeviceConnections,
     token: CancellationToken,
     task: Option<JoinHandle<()>>,
 }
@@ -73,12 +74,13 @@ impl Endpoint {
         })?;
         let parts = config.parts();
         let capacities = runtime.capacities();
-        let admission = Admission::new(
+        let admission = Arc::new(Admission::new(
             parts.max_unpaired,
             parts.pairing_attempts,
             parts.pairing_window,
             parts.max_connections_per_device,
-        );
+        ));
+        let connections = DeviceConnections(Arc::clone(&admission));
         let uploads = Uploads::new(
             uploads,
             parts.max_staged_uploads,
@@ -97,9 +99,16 @@ impl Endpoint {
         let token = CancellationToken::new();
         let task = handle.spawn(accept(shared, listener, token.clone()));
         Ok(Self {
+            connections,
             token,
             task: Some(task),
         })
+    }
+
+    /// The live device connections, for [`AdminSocket::start`](crate::AdminSocket::start).
+    /// The handle holds no runtime; after shutdown it closes nothing.
+    pub fn connections(&self) -> DeviceConnections {
+        self.connections.clone()
     }
 
     /// Stops accepting, says `Goodbye{shutdown}` to every connection, drains and joins.

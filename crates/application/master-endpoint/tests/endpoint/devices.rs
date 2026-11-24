@@ -24,7 +24,7 @@ fn key() -> IdempotencyKey {
     IdempotencyKey::random().unwrap()
 }
 
-fn device_of(key: &NoiseKeyPair) -> DeviceId {
+pub(crate) fn device_of(key: &NoiseKeyPair) -> DeviceId {
     DeviceId::from_static_pub(key.public_key().as_bytes())
 }
 
@@ -52,7 +52,7 @@ fn precondition(error: &WireError) -> Option<PreconditionCurrent> {
 }
 
 /// Skips frames until a `Goodbye`, then expects the close.
-async fn goodbye_then_close(client: &mut Client) -> GoodbyeReason {
+pub(crate) async fn goodbye_then_close(client: &mut Client) -> GoodbyeReason {
     let until = std::time::Instant::now() + CLOSE_WITHIN;
     let reason = loop {
         match client.next_until(until).await {
@@ -68,7 +68,7 @@ async fn goodbye_then_close(client: &mut Client) -> GoodbyeReason {
     reason
 }
 
-async fn connect(master: &Master, key: NoiseKeyPair) -> Client {
+pub(crate) async fn connect(master: &Master, key: NoiseKeyPair) -> Client {
     Client::boot(
         master,
         key,

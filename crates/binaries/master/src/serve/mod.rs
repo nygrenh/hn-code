@@ -110,7 +110,12 @@ impl Services {
             config,
         )
         .map_err(|error| Error::endpoint(error, "endpoint not started"))?;
-        let admin = match AdminSocket::start(root, Arc::clone(runtime), endpoints) {
+        let admin = match AdminSocket::start(
+            root,
+            Arc::clone(runtime),
+            endpoint.connections(),
+            endpoints,
+        ) {
             Ok(admin) => Some(admin),
             Err(error)
                 if error.kind()
@@ -118,7 +123,7 @@ impl Services {
                         field: "admin_socket",
                     }) =>
             {
-                warn!(error = %error, "admin socket disabled; `tau-master invite` needs a shorter data directory");
+                warn!(error = %error, "admin socket disabled; `tau-master invite` and `devices revoke` need a shorter data directory");
                 None
             }
             Err(error) => {

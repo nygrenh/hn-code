@@ -46,7 +46,7 @@ Dev-dependencies are exempt, so tests may use concrete adapters.
 
 On SIGINT or SIGTERM (Ctrl-C, console close or shutdown on Windows) it stops the endpoint and admin socket, then calls `MasterRuntime::shutdown`, which drains every actor and joins every task.
 
-`tau-master devices list` reads the devices from `master.db` (read-only while a master runs); `tau-master devices revoke <id>` takes the data-directory lock and revokes as the local CLI, which may revoke the last device. It refuses while a master runs, because only the endpoint can close that device's live connections.
+`tau-master devices list` reads the devices from `master.db` (read-only while a master runs); `tau-master devices revoke <id>` revokes as the local CLI, which may revoke the last device. While a master runs it asks over `admin.sock`, and the endpoint closes that device's live connections; otherwise it takes the data-directory lock and writes `master.db` directly.
 
 ### Master configuration
 
@@ -134,7 +134,7 @@ Every SQLite database is opened through `tau-storage-base::open_sqlite`, which a
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `master.lock`                               | the exclusive process lock                                                                                                                                      |
 | `master.toml`                               | optional settings: `listen`, `endpoints`, `name`, `[runtime]`, `[endpoint]` (see [Master configuration](#master-configuration))                                 |
-| `admin.sock`                                | local socket for `tau-master invite` (unix; a named pipe on Windows)                                                                                            |
+| `admin.sock`                                | local socket for `tau-master invite` and `devices revoke` (unix; a named pipe on Windows)                                                                       |
 | `master.db`                                 | `tau-master-sqlite`: metadata, projects, the session index, devices, invites, model profiles and credential versions, tombstones, idempotency records           |
 | `keys/`                                     | `tau-key-store` file backend: the master's Noise identity and provider API keys                                                                                 |
 | `sessions/<id>/session.db`                  | `tau-session-sqlite`: session metadata, the actor lease, the event chain, projections, the work queue, execution attempts, blob references, idempotency records |
@@ -185,7 +185,7 @@ Subscriptions (catalog, session events, queue, attention) replay from the client
 - **Identity.** The master's Noise static key lives in its key store. `MasterId` and `DeviceId` are domain-separated SHA-256 fingerprints of the static public keys (`id-base`). A client keeps one device key per master and pins the master's static key from the invite; the master authorizes a connection by its exact static key, which must belong to a recorded, unrevoked device.
 - **Invites.** An invite is created by a paired device (`CreateInvite`) or locally by `tau-master invite` (through `admin.sock`, or offline when no master is running). It is single use and short-lived, and carries the master key, invite id, code, endpoints and master id as a `tau://pair?…` link. The master stores only a salted hash of the code; the code is never logged or stored in plaintext, and the client never stores the link. Wrong codes burn a limited number of attempts on that invite.
 - **Pairing.** An unpaired connection is admitted under its own connection cap, deadline and token buckets per peer key and source address, and may only `Pair` (and ping). On success the device is recorded, the invite is marked used and the connection is upgraded in place.
-- **Devices.** Devices can be listed, renamed and revoked. Revoking closes every live connection of that device with `Goodbye{revoked}`, and its later `Hello` gets `Reject{unauthorized}`. A paired client cannot revoke the master's last active device; only `tau-master devices revoke` can, with the master stopped.
+- **Devices.** Devices can be listed, renamed and revoked. Revoking closes every live connection of that device with `Goodbye{revoked}`, and its later `Hello` gets `Reject{unauthorized}`. A paired client cannot revoke the master's last active device; only `tau-master devices revoke` on the master's host can, running or stopped.
 - **Secrets.** Provider API keys travel only client to master inside the channel, are written to the master's key store before the profile metadata, are zeroized after use and never appear in events, logs, responses or subscriptions; profile reads show only whether a key is set. Debug output of invite links, codes and keys is redacted.
 - **Attribution.** Every change records its actor: the device from the connection, or the master itself for recovery and automatic work.
 

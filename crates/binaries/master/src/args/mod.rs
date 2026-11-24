@@ -56,7 +56,7 @@ pub(crate) enum Command {
 pub(crate) enum DevicesCommand {
     /// Print `id state kind name` per paired device.
     List,
-    /// Revoke a device, the last one included; the master must not be running.
+    /// Revoke a device, the last one included, and close its connections.
     Revoke {
         /// The device id, as `devices list` prints it.
         device: String,
