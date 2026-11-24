@@ -59,6 +59,7 @@ impl SessionActor {
                 admitted = turn::admitted(self.admission.as_mut()) => {
                     self.on_admitted(admitted).await?;
                 }
+                () = self.live.spill_wanted() => self.flush_spills().await,
                 () = sleep_until(drain.unwrap_or_else(Instant::now)), if drain.is_some() => {
                     self.on_drain_timeout().await?;
                 }

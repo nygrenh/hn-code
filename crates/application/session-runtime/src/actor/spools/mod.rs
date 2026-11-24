@@ -92,13 +92,18 @@ impl SessionActor {
         })
     }
 
-    /// Unlinks every spool not in `keep`; failures leave files for the next open.
+    /// Unlinks every spool not in `keep` and not an open block's; failures leave files
+    /// for the next open.
     pub(super) async fn discard_spools(&self, keep: &[SpoolKey]) {
         let deadline = self.config.parts().store_op_deadline;
         let Ok(Ok(keys)) = timeout(deadline, self.ports.spools.keys()).await else {
             return;
         };
-        for key in keys.into_iter().filter(|key| !keep.contains(key)) {
+        let blocks: Vec<SpoolKey> = self.block_spool_keys().collect();
+        for key in keys
+            .into_iter()
+            .filter(|key| !keep.contains(key) && !blocks.contains(key))
+        {
             if let Ok(Ok(spool)) = timeout(deadline, self.ports.spools.open(key)).await {
                 let _discarded = timeout(deadline, spool.discard()).await;
             }

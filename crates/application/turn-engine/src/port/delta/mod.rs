@@ -24,6 +24,10 @@ pub enum TurnPhase {
     RunningTool,
     /// A tool call waits for its approval.
     AwaitingApproval,
+    /// A tool call waits for the session worktree; reported by the port.
+    WaitingForWorkspace,
+    /// A round waits for a master resource such as its model slot; reported by the port.
+    WaitingForResource,
 }
 
 /// One ephemeral update; it bypasses the store and may be dropped.

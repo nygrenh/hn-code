@@ -1,0 +1,276 @@
+//! A session store that delegates to SQLite and injects one fault into a chosen step.
+use crate::prelude::*;
+
+use std::{
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use agent::re_exports::BoxFuture;
+use event_records::EventBody;
+use session::{
+    ActorInstance, ApprovalRecord, BranchLimits, BranchView, CommitReceipt, EventPage,
+    IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenMode, QueueRead, QueueSnapshot,
+    SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary,
+    re_exports::{
+        ApprovalId, BlobDigest, BlobRef, ChainHead, EventSeq, ItemId, StopTarget, Timestamp, TurnId,
+    },
+};
+use session_sqlite::SqliteSessionStore;
+use tokio::sync::Notify;
+use work_queue::WorkItem;
+
+/// Which commit the fault hits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Target {
+    /// The commit holding `Recovered`.
+    Recovery,
+    /// The commit holding `BlockCompleted`.
+    BlockCompleted,
+}
+
+/// What happens to the targeted commit.
+#[derive(Clone, Debug)]
+pub(crate) enum Fault {
+    /// Never reaches the database: the process dies before `COMMIT`.
+    HangBefore,
+    /// Commits, then never answers: the process dies after `COMMIT`.
+    HangAfter,
+    /// Fails with this store error and writes nothing.
+    Fail(session::ErrorKind),
+}
+
+/// Fires once on the first commit matching its target.
+#[derive(Debug)]
+pub(crate) struct Rule {
+    target: Target,
+    fault: Fault,
+    fired: AtomicBool,
+    /// Notified when the fault fired.
+    pub(crate) hit: Notify,
+}
+
+impl Rule {
+    pub(crate) fn new(target: Target, fault: Fault) -> Arc<Self> {
+        Arc::new(Self {
+            target,
+            fault,
+            fired: AtomicBool::new(false),
+            hit: Notify::new(),
+        })
+    }
+
+    fn matches(&self, commit: &SessionCommit) -> bool {
+        commit.events().iter().any(|event| {
+            matches!(
+                (self.target, event.record.record().decode_body()),
+                (Target::Recovery, Ok(EventBody::Recovered(_)))
+                    | (Target::BlockCompleted, Ok(EventBody::BlockCompleted(_)))
+            )
+        })
+    }
+
+    fn take(&self, commit: &SessionCommit) -> Option<Fault> {
+        (self.matches(commit) && !self.fired.swap(true, Ordering::SeqCst))
+            .then(|| self.fault.clone())
+    }
+}
+
+type Slot = Arc<Mutex<Option<Arc<Rule>>>>;
+
+/// SQLite with an optional commit fault and an optional verification failure.
+#[derive(Debug, Default)]
+pub(crate) struct FaultyStore {
+    inner: SqliteSessionStore,
+    /// Shared with every open database, so arming applies to running actors too.
+    rule: Slot,
+    /// `verify_chain` fails as the store does for an unknown kind on the master.
+    pub(crate) unknown_kind: AtomicBool,
+}
+
+impl FaultyStore {
+    pub(crate) fn arm(&self, rule: Arc<Rule>) {
+        *self.rule.lock().expect("lock") = Some(rule);
+    }
+
+    fn wrap(&self, db: Box<dyn SessionDb>) -> Box<dyn SessionDb> {
+        Box::new(FaultyDb {
+            inner: db,
+            rule: Arc::clone(&self.rule),
+            unknown_kind: self.unknown_kind.load(Ordering::SeqCst),
+        })
+    }
+}
+
+impl SessionStore for FaultyStore {
+    fn create<'a>(
+        &'a self,
+        path: &'a Path,
+        meta: SessionMeta,
+        genesis: SessionCommit,
+    ) -> BoxFuture<'a, Result<Box<dyn SessionDb>, session::Error>> {
+        Box::pin(async move { Ok(self.wrap(self.inner.create(path, meta, genesis).await?)) })
+    }
+
+    fn open<'a>(
+        &'a self,
+        path: &'a Path,
+        mode: OpenMode,
+    ) -> BoxFuture<'a, Result<Box<dyn SessionDb>, session::Error>> {
+        Box::pin(async move { Ok(self.wrap(self.inner.open(path, mode).await?)) })
+    }
+}
+
+struct FaultyDb {
+    inner: Box<dyn SessionDb>,
+    rule: Slot,
+    unknown_kind: bool,
+}
+
+impl SessionDb for FaultyDb {
+    fn meta(&self) -> BoxFuture<'_, Result<SessionMeta, session::Error>> {
+        self.inner.meta()
+    }
+
+    fn acquire(
+        &self,
+        instance: ActorInstance,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Lease, session::Error>> {
+        self.inner.acquire(instance, now)
+    }
+
+    fn verify_chain(&self) -> BoxFuture<'_, Result<ChainHead, session::Error>> {
+        if !self.unknown_kind {
+            return self.inner.verify_chain();
+        }
+        Box::pin(async {
+            Err(session::Error::new(
+                session::ErrorKind::Corrupt {
+                    entity: session::SessionEntity::Event,
+                    detail: "kind",
+                },
+                "unknown event kind on the master",
+            ))
+        })
+    }
+
+    fn load(&self) -> BoxFuture<'_, Result<SessionSnapshot, session::Error>> {
+        self.inner.load()
+    }
+
+    fn commit<'a>(
+        &'a self,
+        lease: &'a Lease,
+        commit: SessionCommit,
+    ) -> BoxFuture<'a, Result<CommitReceipt, session::Error>> {
+        let rule = self.rule.lock().expect("lock").clone();
+        let fault = rule
+            .as_ref()
+            .and_then(|rule| rule.take(&commit).map(|fault| (Arc::clone(rule), fault)));
+        Box::pin(async move {
+            let Some((rule, fault)) = fault else {
+                return self.inner.commit(lease, commit).await;
+            };
+            match fault {
+                Fault::HangBefore => {
+                    rule.hit.notify_one();
+                    std::future::pending().await
+                }
+                Fault::HangAfter => {
+                    self.inner.commit(lease, commit).await?;
+                    rule.hit.notify_one();
+                    std::future::pending().await
+                }
+                Fault::Fail(kind) => {
+                    rule.hit.notify_one();
+                    Err(session::Error::new(kind, "injected store fault"))
+                }
+            }
+        })
+    }
+
+    fn rebuild_projections<'a>(
+        &'a self,
+        lease: &'a Lease,
+    ) -> BoxFuture<'a, Result<SessionSummary, session::Error>> {
+        self.inner.rebuild_projections(lease)
+    }
+
+    fn read_events(
+        &self,
+        from_seq: EventSeq,
+        max_bytes: u32,
+    ) -> BoxFuture<'_, Result<EventPage, session::Error>> {
+        self.inner.read_events(from_seq, max_bytes)
+    }
+
+    fn read_queue_since(
+        &self,
+        change_seq: u64,
+    ) -> BoxFuture<'_, Result<QueueRead, session::Error>> {
+        self.inner.read_queue_since(change_seq)
+    }
+
+    fn queue_snapshot(
+        &self,
+        recent_terminal: u32,
+    ) -> BoxFuture<'_, Result<QueueSnapshot, session::Error>> {
+        self.inner.queue_snapshot(recent_terminal)
+    }
+
+    fn work_item(&self, item: ItemId) -> BoxFuture<'_, Result<Option<WorkItem>, session::Error>> {
+        self.inner.work_item(item)
+    }
+
+    fn branch_view(
+        &self,
+        leaf: TurnId,
+        limits: BranchLimits,
+    ) -> BoxFuture<'_, Result<BranchView, session::Error>> {
+        self.inner.branch_view(leaf, limits)
+    }
+
+    fn user_message(
+        &self,
+        turn: TurnId,
+    ) -> BoxFuture<'_, Result<Option<MessageRecord>, session::Error>> {
+        self.inner.user_message(turn)
+    }
+
+    fn approval(
+        &self,
+        approval: ApprovalId,
+    ) -> BoxFuture<'_, Result<Option<ApprovalRecord>, session::Error>> {
+        self.inner.approval(approval)
+    }
+
+    fn stop_targets(
+        &self,
+        stop_item: ItemId,
+    ) -> BoxFuture<'_, Result<Vec<StopTarget>, session::Error>> {
+        self.inner.stop_targets(stop_item)
+    }
+
+    fn idempotency(
+        &self,
+        reference: IdempotencyRef,
+    ) -> BoxFuture<'_, Result<Option<IdempotencyRecord>, session::Error>> {
+        self.inner.idempotency(reference)
+    }
+
+    fn blob_authorised(&self, digest: BlobDigest) -> BoxFuture<'_, Result<bool, session::Error>> {
+        self.inner.blob_authorised(digest)
+    }
+
+    fn blob(&self, digest: BlobDigest) -> BoxFuture<'_, Result<Option<BlobRef>, session::Error>> {
+        self.inner.blob(digest)
+    }
+
+    fn close_clean<'a>(&'a self, lease: &'a Lease) -> BoxFuture<'a, Result<(), session::Error>> {
+        self.inner.close_clean(lease)
+    }
+}

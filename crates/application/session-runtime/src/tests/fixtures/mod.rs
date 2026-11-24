@@ -50,8 +50,10 @@ use crate::{
     ids::OsIds,
 };
 
+pub(crate) use faults::{Fault, FaultyStore, Rule, Target};
 pub(crate) use workspace::{Act, FakeExecutor, FakeTool, FakeWorkspace, FsSpools, HEAD, Run};
 
+mod faults;
 mod workspace;
 
 /// A round that calls `name` once with `args`.
@@ -332,6 +334,10 @@ pub(crate) struct Harness {
     pub(crate) executor: Arc<FakeExecutor>,
     pub(crate) tools: Arc<dyn ToolRegistry>,
     aborts: Vec<AbortHandle>,
+    /// The store actors open through; SQLite with injectable faults.
+    pub(crate) store: Arc<FaultyStore>,
+    /// Replaces the blobs-fs spools when set.
+    pub(crate) spools: Option<Arc<dyn crate::SessionSpools>>,
 }
 
 impl Harness {
@@ -405,6 +411,8 @@ impl Harness {
             executor: Arc::new(FakeExecutor::default()),
             tools: Arc::new(StaticToolRegistry::empty()),
             aborts: Vec::new(),
+            store: Arc::new(FaultyStore::default()),
+            spools: None,
         }
     }
 
@@ -434,7 +442,7 @@ impl Harness {
             file_limits: FileLimits::default(),
         };
         SessionPorts {
-            store: Arc::new(SqliteSessionStore::new()),
+            store: Arc::clone(&self.store) as _,
             resources: Arc::clone(&self.resources) as _,
             models: Arc::clone(&self.models) as _,
             blobs: Arc::new(StoreBlobs::new(
@@ -446,18 +454,29 @@ impl Harness {
             tools: Arc::clone(&self.tools),
             workspace: Arc::clone(&self.workspace) as _,
             executor: Arc::clone(&self.executor) as _,
-            spools: Arc::new(FsSpools(self.blob_store())),
+            spools: self
+                .spools
+                .clone()
+                .unwrap_or_else(|| Arc::new(FsSpools(self.blob_store()))),
             blocking: self.pool.clone(),
             project,
         }
     }
 
     pub(crate) async fn try_open(&self) -> Result<(SessionActor, SessionHandle), Error> {
+        self.try_open_as(key()).await
+    }
+
+    /// Opens the database expecting it to belong to `key`.
+    pub(crate) async fn try_open_as(
+        &self,
+        key: SessionKey,
+    ) -> Result<(SessionActor, SessionHandle), Error> {
         timeout(
             WAIT,
             SessionActor::open(
                 &self.path,
-                key(),
+                key,
                 self.ports(),
                 self.config,
                 self.owner.token(),

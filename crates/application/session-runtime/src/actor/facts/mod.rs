@@ -93,6 +93,7 @@ impl SessionActor {
         }
         if let Some(block) = after.closed {
             self.live.close(block);
+            self.discard_block_spool(block).await;
         }
         if let Some((approval, deadline)) = after.approval {
             self.approval_requested(approval, deadline);

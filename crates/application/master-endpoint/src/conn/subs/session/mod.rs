@@ -207,6 +207,12 @@ impl Pump {
                         session_runtime::re_exports::TurnPhase::AwaitingApproval => {
                             TurnPhase::AWAITING_APPROVAL
                         }
+                        session_runtime::re_exports::TurnPhase::WaitingForWorkspace => {
+                            TurnPhase::WAITING_FOR_WORKSPACE
+                        }
+                        session_runtime::re_exports::TurnPhase::WaitingForResource => {
+                            TurnPhase::WAITING_FOR_RESOURCE
+                        }
                     },
                     round: u16::try_from(round).unwrap_or(u16::MAX),
                     usage: None,

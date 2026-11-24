@@ -37,6 +37,7 @@ mod open;
 mod prepare;
 mod queue;
 mod run;
+mod spill;
 mod spools;
 mod turn;
 mod work;
@@ -75,6 +76,8 @@ pub struct SessionActor {
     /// `session-active`, held while any item runs or is being admitted.
     active: Option<ResourcePermit>,
     approvals: BTreeMap<ApprovalId, Waiter>,
+    /// Spools of open blocks whose text outgrew the in-memory buffer.
+    block_spools: BTreeMap<session::re_exports::BlockId, spill::BlockSpool>,
     accepting: bool,
     /// The archive gate: closed, every work command fails `Archived`.
     archived: bool,
