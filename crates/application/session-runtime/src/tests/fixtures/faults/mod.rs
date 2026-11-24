@@ -5,7 +5,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -99,6 +99,8 @@ pub(crate) struct FaultyStore {
     /// Shared with every open database, so arming applies to running actors too.
     rule: Slot,
     blob_gate: GateSlot,
+    /// `blob` row reads of every open database.
+    pub(crate) blob_reads: Arc<AtomicUsize>,
     /// `verify_chain` fails as the store does for an unknown kind on the master.
     pub(crate) unknown_kind: AtomicBool,
 }
@@ -118,6 +120,7 @@ impl FaultyStore {
             inner: db,
             rule: Arc::clone(&self.rule),
             blob_gate: Arc::clone(&self.blob_gate),
+            blob_reads: Arc::clone(&self.blob_reads),
             unknown_kind: self.unknown_kind.load(Ordering::SeqCst),
         })
     }
@@ -146,6 +149,7 @@ struct FaultyDb {
     inner: Box<dyn SessionDb>,
     rule: Slot,
     blob_gate: GateSlot,
+    blob_reads: Arc<AtomicUsize>,
     unknown_kind: bool,
 }
 
@@ -294,6 +298,7 @@ impl SessionDb for FaultyDb {
     }
 
     fn blob(&self, digest: BlobDigest) -> BoxFuture<'_, Result<Option<BlobRef>, session::Error>> {
+        self.blob_reads.fetch_add(1, Ordering::SeqCst);
         let gate = self.blob_gate.lock().expect("lock").take();
         Box::pin(async move {
             if let Some(gate) = gate {

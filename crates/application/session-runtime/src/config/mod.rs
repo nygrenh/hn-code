@@ -37,6 +37,10 @@ pub struct ActorConfigParts {
     pub max_tool_rounds: u32,
     /// The turn engine's deadlines.
     pub turn: TurnConfig,
+    /// Blobs written or refreshed within this long are never collected.
+    pub blob_gc_grace: Duration,
+    /// Digests the collection at open checks at most; `0` skips it (S3-3 §7.4).
+    pub blob_gc_lookups_on_open: usize,
 }
 
 impl Default for ActorConfigParts {
@@ -55,6 +59,8 @@ impl Default for ActorConfigParts {
             queue_limits: QueueLimits::default(),
             max_tool_rounds: DEFAULT_MAX_TOOL_ROUNDS,
             turn: TurnConfig::default(),
+            blob_gc_grace: Duration::from_secs(3600),
+            blob_gc_lookups_on_open: 4096,
         }
     }
 }
@@ -68,7 +74,8 @@ impl ActorConfig {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidRequest`] naming the field for a zero deadline or bound.
+    /// [`ErrorKind::InvalidRequest`] naming the field for a zero deadline or bound;
+    /// `blob_gc_lookups_on_open` may be zero.
     /// No side effects.
     pub fn try_new(parts: ActorConfigParts) -> Result<Self, Error> {
         let deadlines = [
@@ -77,6 +84,7 @@ impl ActorConfig {
             ("resource_wait_max", parts.resource_wait_max),
             ("workspace_op_deadline", parts.workspace_op_deadline),
             ("title_deadline", parts.title_deadline),
+            ("blob_gc_grace", parts.blob_gc_grace),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(invalid(field));

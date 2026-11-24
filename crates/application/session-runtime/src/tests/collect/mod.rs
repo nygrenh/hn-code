@@ -15,6 +15,8 @@ use super::{
 };
 use crate::{BlobsCollected, CollectBlobsRequest, SessionHandle};
 
+mod open;
+
 const GRACE: Duration = Duration::from_millis(5);
 
 fn request(after: Option<BlobDigest>, max_lookups: usize) -> CollectBlobsRequest {

@@ -5,6 +5,7 @@ use crate::prelude::*;
 use std::{collections::HashSet, future::Future, time::Duration};
 
 use blobs::GcRequest;
+use observe_base::tracing::{debug, warn};
 use session::re_exports::BlobDigest;
 use tokio::time::timeout;
 
@@ -13,6 +14,28 @@ use crate::{BlobsCollected, CollectBlobsRequest};
 use super::{SessionActor, now};
 
 impl SessionActor {
+    /// One collection from the first digest after open (S3-3 §7.4), bounded by
+    /// `blob_gc_lookups_on_open`; a failure is logged and never stops the actor.
+    pub(super) async fn collect_on_open(&self) {
+        let parts = self.config.parts();
+        if parts.blob_gc_lookups_on_open == 0 {
+            return;
+        }
+        let request = CollectBlobsRequest {
+            after: None,
+            max_lookups: parts.blob_gc_lookups_on_open,
+            grace: parts.blob_gc_grace,
+        };
+        let session = self.key.session_id;
+        match self.collect_blobs(request).await {
+            Ok(collected) if collected.removed > 0 => {
+                debug!(%session, removed = collected.removed, "unreferenced blobs removed at open");
+            }
+            Ok(_) => {}
+            Err(error) => warn!(%session, error = %error, "blobs not collected at open"),
+        }
+    }
+
     /// No commit runs meanwhile, so a row checked absent stays absent until the removal;
     /// a put of the same content refreshes the blob under the store's in-flight lock.
     pub(super) async fn collect_blobs(

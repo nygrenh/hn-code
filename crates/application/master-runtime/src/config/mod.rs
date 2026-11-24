@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::time::Duration;
 
 use catalog::{KeyStoreBackend, MasterDisplayName};
-use session_runtime::ActorConfig;
+use session_runtime::{ActorConfig, ActorConfigParts};
 use worktree::FileLimits;
 
 /// The capacities that the endpoint advertises for this runtime.
@@ -59,7 +59,8 @@ pub struct RuntimeConfigParts {
     pub actor_shutdown_deadline: Duration,
     /// One catalog or session store call made by the runtime.
     pub store_op_deadline: Duration,
-    /// Session actor configuration.
+    /// Session actor configuration; its blob collection fields are replaced by
+    /// `blob_gc_grace` and `blob_gc_lookups_per_pass`.
     pub actor: ActorConfig,
     /// How often the janitor purges `trash/` and prunes tombstones.
     pub janitor_interval: Duration,
@@ -67,11 +68,12 @@ pub struct RuntimeConfigParts {
     pub trash_purge_per_tick: usize,
     /// How often the janitor collects unreferenced session blobs (S3-3 §7.4).
     pub blob_gc_interval: Duration,
-    /// Unreferenced blobs younger than this are kept.
+    /// Unreferenced blobs younger than this are kept, in passes and at actor open.
     pub blob_gc_grace: Duration,
     /// Sessions one blob collection pass visits; later passes continue after them.
     pub blob_gc_sessions_per_pass: usize,
-    /// Aged blobs one pass checks against session databases; unchecked ones are kept.
+    /// Aged blobs one pass, or one actor open, checks against the session database;
+    /// unchecked ones are kept.
     pub blob_gc_lookups_per_pass: usize,
     /// One `git worktree remove` and branch delete of a session delete.
     pub workspace_remove_deadline: Duration,
@@ -138,7 +140,7 @@ impl RuntimeConfig {
     /// # Panics
     ///
     /// Never panics.
-    pub fn try_new(parts: RuntimeConfigParts) -> Result<Self, Error> {
+    pub fn try_new(mut parts: RuntimeConfigParts) -> Result<Self, Error> {
         let bounds = [
             ("max_open_sessions", parts.max_open_sessions),
             ("max_executing_sessions", parts.max_executing_sessions),
@@ -172,6 +174,18 @@ impl RuntimeConfig {
         if parts.blob_max_bytes == 0 {
             return Err(invalid("blob_max_bytes"));
         }
+        parts.actor = ActorConfig::try_new(ActorConfigParts {
+            blob_gc_grace: parts.blob_gc_grace,
+            blob_gc_lookups_on_open: parts.blob_gc_lookups_per_pass,
+            ..*parts.actor.parts()
+        })
+        .map_err(|source| {
+            master_runtime_err!(
+                Invalid { field: "actor" },
+                "runtime config value is invalid",
+                source
+            )
+        })?;
         Ok(Self(parts))
     }
 

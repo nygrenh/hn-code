@@ -246,7 +246,7 @@ async fn a_missing_session_directory_is_skipped_without_being_recreated() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_session_without_a_running_actor_is_skipped_and_keeps_its_orphan() {
+async fn a_closed_session_is_skipped_by_passes_and_collected_when_it_next_opens() {
     let env = Env::new(Vec::new());
     let runtime = start(&env, |_| {}).await;
     let session_id = session(&runtime, &env).await;
@@ -264,5 +264,12 @@ async fn a_session_without_a_running_actor_is_skipped_and_keeps_its_orphan() {
     assert!(digests(&env, session_id).await.contains(&orphan));
     let peeked = runtime.supervisor().peek(session_id).await.expect("peek");
     assert!(peeked.is_none(), "the pass opened no actor");
+
+    // The next open collects it with the runtime's grace and bound.
+    open(&runtime, session_id).await;
+    wait_for("the collection at open", || async {
+        (!digests(&env, session_id).await.contains(&orphan)).then_some(())
+    })
+    .await;
     shutdown(runtime).await;
 }

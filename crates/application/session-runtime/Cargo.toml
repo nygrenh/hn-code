@@ -20,6 +20,8 @@ event-records = { workspace = true }
 exec = { workspace = true }
 # Reads the title job's provider stream.
 futures-util = { workspace = true }
+# Logs a failed blob collection at open, which never fails the open.
+observe-base = { workspace = true }
 runtime-base = { workspace = true }
 session = { workspace = true }
 # Actor inboxes, publication channels, deadlines and the biased select loop.

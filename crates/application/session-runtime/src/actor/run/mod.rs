@@ -14,6 +14,10 @@ impl SessionActor {
     /// the drain timer, the work inbox, then a scheduling pass. Every branch ends with
     /// at most one store transaction followed by publication.
     ///
+    /// Before the first step it collects unregistered aged blobs, checking at most
+    /// `blob_gc_lookups_on_open` digests; requests queue meanwhile and a failure is
+    /// only logged.
+    ///
     /// # Errors
     ///
     /// The fatal error that stopped it: `FenceLost` (another actor took the lease; do
@@ -27,6 +31,7 @@ impl SessionActor {
     /// released cleanly. Dropping this future instead aborts the child via its owner
     /// and leaves recovery to the next open.
     pub async fn run(mut self) -> Result<(), Error> {
+        self.collect_on_open().await;
         match self.drive().await {
             Ok(waiters) => self.close(waiters).await,
             Err(error) => self.fail(error).await,
