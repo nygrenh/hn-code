@@ -4658,11 +4658,13 @@ version = "0.1.0"
 dependencies = [
  "postcard",
  "proptest",
+ "serde_json",
  "tau-error-base",
  "tau-event-log",
  "tau-event-records",
  "tau-id-base",
  "tau-protocol",
+ "tau-serde-base",
  "tau-time-base",
 ]
 

@@ -103,6 +103,9 @@ pub struct ToolResultView {
     pub diff: Option<DiffSummaryView>,
     /// Run time in milliseconds.
     pub duration_ms: Option<u64>,
+    /// Whether the call may have changed the world before it ended; `Possible`
+    /// for a started call that failed or was interrupted.
+    pub partial_effects: Effects,
     /// When it completed.
     pub at: Timestamp,
 }

@@ -141,6 +141,7 @@ pub(crate) fn tool_call(completed: bool) -> ToolCallView {
             truncated: false,
             diff: None,
             duration_ms: Some(1_200),
+            partial_effects: client_state::view::Effects::None,
             at: epoch(),
         })
     } else {

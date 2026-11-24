@@ -4,7 +4,8 @@ use std::process::Command;
 
 use id_base::MasterId;
 use tau_client_state::view::{
-    ClientEvent, ConnectionView, Intent, IntentStatus, SessionListView, SessionView, TurnView,
+    BlobText, ClientEvent, ConnectionView, Intent, IntentStatus, InviteParts, SessionListView,
+    SessionView, TurnView, WorkItemDetailView,
 };
 use tau_client_state::{
     CacheWrite, CachedMaster, ClientCache, ClientState, CredentialStore, DeviceCredential, Effect,
@@ -29,6 +30,9 @@ const _: () = {
     assert_send_sync::<IntentStatus>();
     assert_send_sync::<Intent>();
     assert_send_sync::<Error>();
+    assert_send_sync::<BlobText>();
+    assert_send_sync::<InviteParts>();
+    assert_send_sync::<WorkItemDetailView>();
 };
 
 /// Crates a sans-I/O core must not reach, directly or transitively.

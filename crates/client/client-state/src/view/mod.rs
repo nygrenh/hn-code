@@ -15,6 +15,7 @@ use id_base::MasterId;
 pub use attention::{
     AttentionEntry, AttentionState, AttentionView, Notification, NotifyKind, ResolvedApprovalView,
 };
+pub use blob::{BlobText, BlobTextStep, MAX_BLOB_TEXT_BYTES, WorkItemDetailView};
 pub use catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileParams,
     ProfileView, ProjectView, SessionDetailView, SessionListView, SessionRow, SessionRuleView,
@@ -38,11 +39,13 @@ pub use intent::{
     AllowRule, ApplyTarget, ApprovalDecision, ApprovalFilter, ApprovalTimeoutChange,
     ConflictPolicy, ConflictResolution, Delivery, DeltaPreference, FollowMode, IncludeArchived,
     Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MAX_AUTO_REBASES, Mutation,
-    MutationKind, OutboxRow, OutboxState, PageCursor, PreconditionView, ProfileChange, QueueMove,
-    ReadRequest, Replayed, RpcFailure, RpcFailureDetail, RuleMatcher, SecretBytes,
-    SessionPolicyChoice, StopRequest, TurnOverrides, UploadProgress,
+    MutationKind, OutboxPersistence, OutboxRow, OutboxState, PageCursor, PreconditionView,
+    ProfileChange, QueueMove, ReadRequest, Replayed, RpcFailure, RpcFailureDetail, RuleMatcher,
+    SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides, UploadProgress,
 };
+pub use invite::{InviteParts, MAX_INVITE_ENDPOINTS, MAX_INVITE_LABEL};
 pub use queue::{ProvisionalItem, QueueEntry, QueueItemRow, QueueLane, QueueView};
+pub use rule::simple_argv;
 pub use session::{
     Actor, AttachmentView, BlobRefView, BlockState, BlockView, BranchPosition, ContentView,
     KeptRecordView, MessageOrigin, OpenBlock, ProjectionState, SessionView, StreamState, SyncState,
@@ -55,13 +58,16 @@ pub use tool::{
 };
 
 mod attention;
+mod blob;
 mod catalog;
 mod codes;
 mod connection;
 mod devices;
 mod event;
 mod intent;
+mod invite;
 mod queue;
+mod rule;
 mod session;
 mod tool;
 

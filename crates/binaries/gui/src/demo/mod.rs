@@ -128,6 +128,7 @@ fn tool_row(n: u8, tool: &str, args: &str, summary: &str) -> Result<TranscriptEn
         truncated: false,
         diff: None,
         duration_ms: Some(20),
+        partial_effects: client_state::view::Effects::None,
         at: at(-5)?,
     };
     Ok(TranscriptEntry::Tool(Box::new(ToolCallView {

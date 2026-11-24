@@ -11,7 +11,7 @@ use protocol::{
 use tau_client_state::re_exports::Timestamp;
 use tau_client_state::view::{
     ClientEvent, Delivery, Intent, IntentFailure, IntentStatus, MasterPhase, MasterSpec, Mutation,
-    OutboxState, SyncState, TurnOverrides, ViewSource,
+    OutboxPersistence, OutboxState, SyncState, TurnOverrides, ViewSource,
 };
 use tau_client_state::{
     CacheMode, CacheWrite, CachedCursor, CachedMaster, CachedRecord, CatalogKey, CatalogRow,
@@ -126,6 +126,33 @@ fn durable_outbox_stores_a_queued_change_and_deletes_it_once_confirmed() {
         }),
         "{:?}",
         writes(&effects)
+    );
+}
+
+#[test]
+fn outbox_rows_flag_changes_that_are_held_in_memory_only() {
+    let mut harness = ready(durable());
+    harness.intent(turn("hello"));
+    // Over the stored bound: it needs an upload and has no stored form.
+    let (_, effects) = harness.intent(turn(
+        &"x".repeat(tau_client_state::MAX_OUTBOX_PAYLOAD_BYTES),
+    ));
+    assert_eq!(stored(&effects), [], "the long message is not written");
+    let rows = harness.state.outbox(master());
+    let persistence: Vec<_> = rows.iter().map(|row| row.persistence).collect();
+    assert_eq!(
+        persistence,
+        [OutboxPersistence::Stored, OutboxPersistence::MemoryOnly]
+    );
+
+    let mut volatile = Harness::new();
+    volatile.add_master(None);
+    volatile.connect_ready();
+    volatile.intent(turn("hello"));
+    assert_eq!(
+        volatile.state.outbox(master())[0].persistence,
+        OutboxPersistence::MemoryOnly,
+        "a volatile outbox stores nothing"
     );
 }
 

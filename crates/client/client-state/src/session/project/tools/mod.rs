@@ -9,9 +9,9 @@ use id_base::ToolCallId;
 
 use super::super::SessionModel;
 use crate::view::{
-    ApprovalCardState, ApprovalOutcome, ApprovalResolution, ApprovalView, IntegrityFailure,
-    LiveOutput, PolicyDecision, SessionChange, ToolCallState, ToolCallView, ToolEffect,
-    ToolResultView, ToolStatus, TranscriptEntry, TurnState,
+    ApprovalCardState, ApprovalOutcome, ApprovalResolution, ApprovalView, Effects,
+    IntegrityFailure, LiveOutput, PolicyDecision, SessionChange, ToolCallState, ToolCallView,
+    ToolEffect, ToolResultView, ToolStatus, TranscriptEntry, TurnState,
 };
 use crate::wire::events::{actor_view, args_view, blob_view, diff_view};
 
@@ -137,6 +137,7 @@ impl SessionModel {
             truncated: body.output_truncated,
             diff: body.diff.map(diff_view),
             duration_ms: body.duration_ms,
+            partial_effects: Effects::from_code(body.partial_effects.code()),
             at: header.occurred_at(),
         });
         changes.push(SessionChange::ToolCompleted {

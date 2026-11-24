@@ -38,6 +38,12 @@ macro_rules! uuid_id {
             pub const fn into_bytes(self) -> [u8; 16] {
                 self.0
             }
+
+            /// Whether the bytes carry the RFC 9562 version-4 and variant bits,
+            /// as [`Self::random`] sets them.
+            pub const fn is_v4(&self) -> bool {
+                $crate::uuid_id::is_v4(&self.0)
+            }
         }
 
         impl From<[u8; 16]> for $name {
@@ -115,6 +121,11 @@ macro_rules! uuid_id {
             }
         }
     };
+}
+
+/// Version nibble 4 and variant bits `10`.
+pub(crate) const fn is_v4(bytes: &[u8; 16]) -> bool {
+    bytes[6] >> 4 == 4 && bytes[8] >> 6 == 0b10
 }
 
 pub(crate) fn random_v4() -> Result<[u8; 16], Error> {
