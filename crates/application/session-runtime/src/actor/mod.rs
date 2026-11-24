@@ -31,6 +31,7 @@ mod approval;
 mod archive;
 mod background;
 mod close;
+mod collect;
 mod control;
 mod facts;
 mod open;

@@ -9,16 +9,24 @@ use observe_base::tracing::{debug, warn};
 use runtime_base::CancellationToken;
 use tokio::time::{MissedTickBehavior, interval};
 
-use crate::{data_dir::remove_tree, feeds::Feeds, shared::Shared, startup::now};
+use crate::{
+    data_dir::remove_tree, feeds::Feeds, shared::Shared, startup::now, supervisor::Supervisor,
+};
 
 pub(crate) use blob_gc::BlobGc;
+#[cfg(test)]
+pub(crate) use blob_gc::PassReport;
 
 mod blob_gc;
 
 /// Ticks every `janitor_interval` and collects blobs every `blob_gc_interval`, both
 /// first at start, until `token` is cancelled. A failed step is logged and retried at
 /// its next tick; a cancelled step stops where it is, which every step tolerates.
-pub(crate) async fn run(shared: Arc<Shared>, token: CancellationToken) -> Result<(), Error> {
+pub(crate) async fn run(
+    shared: Arc<Shared>,
+    supervisor: Supervisor,
+    token: CancellationToken,
+) -> Result<(), Error> {
     let parts = shared.config.parts();
     let mut ticks = interval(parts.janitor_interval);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -35,7 +43,7 @@ pub(crate) async fn run(shared: Arc<Shared>, token: CancellationToken) -> Result
                 }
             }
             _ = collections.tick() => {
-                if let Some(Err(error)) = until_cancelled(&token, gc.pass(&shared)).await {
+                if let Some(Err(error)) = until_cancelled(&token, gc.pass(&shared, &supervisor)).await {
                     warn!(error = %error, "blob collection failed");
                 }
             }

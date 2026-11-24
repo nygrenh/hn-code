@@ -4,8 +4,8 @@ use crate::prelude::*;
 use std::{fmt, path::Path, sync::Arc};
 
 use agent::{ModelProvider, ToolRegistry};
-use base::{BoxError, BoxFuture};
-use blobs::{BlobEntry, BlobStore, GcReport, GcRequest};
+use base::BoxError;
+use blobs::BlobStore;
 use catalog::{MasterStore, ModelProfile};
 use exec::CommandExecutor;
 use key_store::{KeyStore, ProviderSecret};
@@ -43,7 +43,7 @@ pub trait ModelProviderFactory: Send + Sync {
 /// Opens the blob store of one session directory.
 ///
 /// An open, object-safe port. [`StoreBlobsFactory`] adapts any `BlobStore` constructor.
-/// The janitor's garbage collection (S3-3 §7.4) lists and collects through it too.
+/// Garbage collection (S3-3 §7.4) runs in the actor, through the port it returns.
 pub trait SessionBlobsFactory: Send + Sync {
     /// Returns the session blob port for the absolute `session_dir`.
     ///
@@ -55,39 +55,6 @@ pub trait SessionBlobsFactory: Send + Sync {
     ///
     /// Never panics.
     fn open(&self, session_dir: &Path) -> Result<Arc<dyn SessionBlobs>, Error>;
-
-    /// Lists the blobs stored in `session_dir`, in no particular order.
-    ///
-    /// Must not create the directory. The caller owns the deadline; dropping the
-    /// future only stops the wait.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Io`] when the store cannot be built or listed. No side effects.
-    ///
-    /// # Panics
-    ///
-    /// Never panics.
-    fn list<'a>(&'a self, session_dir: &'a Path) -> BoxFuture<'a, Result<Vec<BlobEntry>, Error>>;
-
-    /// Runs [`BlobStore::collect_garbage`] on the store of `session_dir`.
-    ///
-    /// Must not create the directory. The caller owns the deadline; dropping the
-    /// future only stops the wait.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Io`] when the store cannot be built or a removal failed; blobs
-    /// removed before the failure stay removed.
-    ///
-    /// # Panics
-    ///
-    /// Never panics.
-    fn collect_garbage<'a>(
-        &'a self,
-        session_dir: &'a Path,
-        request: GcRequest,
-    ) -> BoxFuture<'a, Result<GcReport, Error>>;
 }
 
 /// Opens the output spool directory of one session (S3-3 §6.3).
@@ -151,28 +118,6 @@ where
     B: BlobStore + 'static,
     E: Into<BoxError>,
 {
-    fn list<'a>(&'a self, session_dir: &'a Path) -> BoxFuture<'a, Result<Vec<BlobEntry>, Error>> {
-        Box::pin(async move {
-            self.store(session_dir)?
-                .list()
-                .await
-                .map_err(|source| master_runtime_err!(Io, "blobs not listed", source))
-        })
-    }
-
-    fn collect_garbage<'a>(
-        &'a self,
-        session_dir: &'a Path,
-        request: GcRequest,
-    ) -> BoxFuture<'a, Result<GcReport, Error>> {
-        Box::pin(async move {
-            self.store(session_dir)?
-                .collect_garbage(request)
-                .await
-                .map_err(|source| master_runtime_err!(Io, "blob garbage not collected", source))
-        })
-    }
-
     fn open(&self, session_dir: &Path) -> Result<Arc<dyn SessionBlobs>, Error> {
         let store = self.store(session_dir)?;
         Ok(Arc::new(StoreBlobs::new(

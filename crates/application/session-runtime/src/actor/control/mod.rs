@@ -69,6 +69,10 @@ impl SessionActor {
                     .await;
                 respond(reply, result)
             }
+            Control::CollectBlobs(request, reply) => {
+                let result = self.collect_blobs(request).await;
+                respond(reply, result)
+            }
             Control::Archive(reply) => {
                 let result = self.archive();
                 respond(reply, result)

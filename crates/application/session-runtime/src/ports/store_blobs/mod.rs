@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::{fmt, fs, io::Write, path::PathBuf};
 
 use base::BoxFuture;
-use blobs::{BlobStore, PutExpect};
+use blobs::{BlobEntry, BlobStore, GcReport, GcRequest, PutExpect};
 use runtime_base::BlockingPool;
 use session::re_exports::{BlobRef, BlockId, MediaType};
 
@@ -101,6 +101,24 @@ impl<B: BlobStore> SessionBlobs for StoreBlobs<B> {
                 bytes.extend_from_slice(&chunk);
             }
             Ok(Some(bytes))
+        })
+    }
+
+    fn list(&self) -> BoxFuture<'_, Result<Vec<BlobEntry>, Error>> {
+        Box::pin(async move {
+            self.store
+                .list()
+                .await
+                .map_err(|source| session_runtime_err!(Blob, "blobs not listed", source))
+        })
+    }
+
+    fn collect_garbage(&self, request: GcRequest) -> BoxFuture<'_, Result<GcReport, Error>> {
+        Box::pin(async move {
+            self.store
+                .collect_garbage(request)
+                .await
+                .map_err(|source| session_runtime_err!(Blob, "blob garbage not collected", source))
         })
     }
 }

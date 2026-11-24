@@ -13,9 +13,11 @@ use work_queue::{Actor, EnqueueCommand, StateKind, StopScope, Title, WorkItem};
 use crate::{Inbox, IndexWatch, StatusWatch, SubscribeRequest, Subscription};
 
 pub use approval::{ApprovalResponded, RespondApprovalRequest};
+pub use blobs::{BlobsCollected, CollectBlobsRequest};
 pub use queue::{EditRequest, Edited, RetryRequest};
 
 mod approval;
+mod blobs;
 mod queue;
 
 /// Enqueue a work item (work inbox).
@@ -115,6 +117,7 @@ pub(crate) enum Control {
     ListQueue(u16, Reply<session::QueueSnapshot>),
     ReadItem(ItemId, Reply<WorkItem>),
     ReadHistory(ItemId, u16, Reply<work_queue::ItemHistory>),
+    CollectBlobs(CollectBlobsRequest, Reply<BlobsCollected>),
     Archive(Reply<()>),
     Unarchive(Reply<()>),
     Shutdown(oneshot::Sender<()>),

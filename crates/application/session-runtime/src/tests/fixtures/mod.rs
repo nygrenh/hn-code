@@ -50,7 +50,7 @@ use crate::{
     ids::OsIds,
 };
 
-pub(crate) use faults::{Fault, FaultyStore, Rule, Target};
+pub(crate) use faults::{BlobGate, Fault, FaultyStore, Rule, Target};
 pub(crate) use workspace::{Act, FakeExecutor, FakeTool, FakeWorkspace, FsSpools, HEAD, Run};
 
 mod faults;
@@ -338,6 +338,8 @@ pub(crate) struct Harness {
     pub(crate) store: Arc<FaultyStore>,
     /// Replaces the blobs-fs spools when set.
     pub(crate) spools: Option<Arc<dyn crate::SessionSpools>>,
+    /// Replaces each open's own blob port when set, so a test shares the actor's.
+    pub(crate) blobs: Option<Arc<dyn crate::SessionBlobs>>,
 }
 
 impl Harness {
@@ -413,6 +415,7 @@ impl Harness {
             aborts: Vec::new(),
             store: Arc::new(FaultyStore::default()),
             spools: None,
+            blobs: None,
         }
     }
 
@@ -431,6 +434,16 @@ impl Harness {
             .expect("blob store")
     }
 
+    /// A new blob port over the session's blob store, as each actor open gets.
+    pub(crate) fn blob_port(&self) -> Arc<dyn crate::SessionBlobs> {
+        Arc::new(StoreBlobs::new(
+            self.blob_store(),
+            self.session_dir.join("tmp"),
+            self.pool.clone(),
+            64 * 1024 * 1024,
+        ))
+    }
+
     pub(crate) fn ports(&self) -> SessionPorts {
         let project = ProjectWorkspace {
             project_id: ProjectId::from_bytes([3; 16]),
@@ -445,12 +458,7 @@ impl Harness {
             store: Arc::clone(&self.store) as _,
             resources: Arc::clone(&self.resources) as _,
             models: Arc::clone(&self.models) as _,
-            blobs: Arc::new(StoreBlobs::new(
-                self.blob_store(),
-                self.session_dir.join("tmp"),
-                self.pool.clone(),
-                64 * 1024 * 1024,
-            )),
+            blobs: self.blobs.clone().unwrap_or_else(|| self.blob_port()),
             tools: Arc::clone(&self.tools),
             workspace: Arc::clone(&self.workspace) as _,
             executor: Arc::clone(&self.executor) as _,

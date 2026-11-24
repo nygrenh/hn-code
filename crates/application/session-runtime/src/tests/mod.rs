@@ -9,6 +9,7 @@ mod adoption;
 mod approval;
 mod archive;
 mod branches;
+mod collect;
 mod edits;
 mod faults;
 mod feed;

@@ -171,8 +171,11 @@ impl MasterRuntime {
             .map_err(|source| Error::runtime(source, "supervisor not started"))?;
         let mut janitor_owner = TaskOwner::new("janitor", NonZeroUsize::MIN);
         let janitor_shared = Arc::clone(&shared);
+        let janitor_supervisor = supervisor.clone();
         janitor_owner
-            .spawn("janitor", move |token| janitor::run(janitor_shared, token))
+            .spawn("janitor", move |token| {
+                janitor::run(janitor_shared, janitor_supervisor, token)
+            })
             .map_err(|source| Error::runtime(source, "janitor not started"))?;
         for session_id in reconciled.activate {
             if let Err(error) = supervisor.activate(session_id).await {
@@ -276,6 +279,12 @@ impl MasterRuntime {
     #[cfg(test)]
     pub(crate) fn shared(&self) -> &Shared {
         &self.shared
+    }
+
+    /// The session supervisor, for tests that drive the janitor themselves.
+    #[cfg(test)]
+    pub(crate) fn supervisor(&self) -> &Supervisor {
+        &self.supervisor
     }
 
     /// A session's actor handle, opening it; tests reach the actor past the catalog.
