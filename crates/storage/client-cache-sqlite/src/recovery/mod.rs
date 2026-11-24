@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use crate::error::from_open;
 use crate::lock::{DbLock, LOCK_WAIT, wait};
 use crate::registry;
-use crate::store::OpenOutcome;
+use crate::store::{OpenOutcome, RebuiltRegistry};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -61,11 +61,11 @@ async fn open_exclusive(path: &Path) -> Result<(SqliteDb, OpenOutcome), Error> {
     match open_current(path, OpenMode::Create).await {
         Ok(db) => Ok((db, OpenOutcome::Opened)),
         Err(error) if needs_rebuild(&error) => {
-            rebuild(path).await?;
+            let registry = rebuild(path).await?;
             let db = open_current(path, OpenMode::Existing)
                 .await
                 .map_err(from_open)?;
-            Ok((db, OpenOutcome::Rebuilt))
+            Ok((db, OpenOutcome::Rebuilt { registry }))
         }
         Err(error) => Err(from_open(error)),
     }
@@ -99,8 +99,11 @@ fn is_damaged(error: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 /// Writes the salvaged registry to a fresh sibling file and swaps it in.
-async fn rebuild(path: &Path) -> Result<(), Error> {
-    let masters = read_masters(path).await?;
+async fn rebuild(path: &Path) -> Result<RebuiltRegistry, Error> {
+    let (masters, registry) = match read_masters(path).await? {
+        Some(masters) => (masters, RebuiltRegistry::Kept),
+        None => (Vec::new(), RebuiltRegistry::Dropped),
+    };
     let fresh = sibling(path, ".rebuild");
     remove_database(&fresh)?;
     let db = open_current(&fresh, OpenMode::Create)
@@ -119,12 +122,13 @@ async fn rebuild(path: &Path) -> Result<(), Error> {
     remove_file(&sibling(path, "-wal"))?;
     remove_file(&sibling(path, "-shm"))?;
     std::fs::rename(&fresh, path)
-        .map_err(|error| client_cache_err!(Io, "cannot replace the client database", error))
+        .map_err(|error| client_cache_err!(Io, "cannot replace the client database", error))?;
+    Ok(registry)
 }
 
-/// Reads the registry through a lenient migrator; a damaged file or an
-/// unreadable registry yields none. Lock waits and i/o failures are returned.
-async fn read_masters(path: &Path) -> Result<Vec<RegistryRecord>, Error> {
+/// Reads the registry through a lenient migrator; a damaged file or an unreadable
+/// registry yields `None` and a warning. Lock waits and i/o failures are returned.
+async fn read_masters(path: &Path) -> Result<Option<Vec<RegistryRecord>>, Error> {
     // Accepted exception: sqlx 0.8 has no public constructor for a migrator that
     // tolerates unknown applied versions, so this sets the `#[doc(hidden)]`
     // `ignore_missing` field. The workspace pins `sqlx = "0.8.6"`; recheck on upgrade.
@@ -141,7 +145,10 @@ async fn read_masters(path: &Path) -> Result<Vec<RegistryRecord>, Error> {
                 "client database does not match and cannot be salvaged",
             ));
         }
-        Err(error) if is_damaged(&error) => return Ok(Vec::new()),
+        Err(error) if is_damaged(&error) => {
+            warn!(error = %error, "client database is damaged; paired masters are dropped");
+            return Ok(None);
+        }
         Err(error) => return Err(from_open(error)),
     };
     let read = async {
@@ -151,9 +158,12 @@ async fn read_masters(path: &Path) -> Result<Vec<RegistryRecord>, Error> {
     .await;
     db.close().await;
     match read {
-        Ok(masters) => Ok(masters),
+        Ok(masters) => Ok(Some(masters)),
         Err(error) if matches!(error.kind(), ErrorKind::Busy | ErrorKind::Io) => Err(error),
-        Err(_unreadable) => Ok(Vec::new()),
+        Err(error) => {
+            warn!(error = %error, "master registry is unreadable; paired masters are dropped");
+            Ok(None)
+        }
     }
 }
 

@@ -6,7 +6,7 @@ use std::{path::PathBuf, time::Duration};
 
 use catalog::{KeyStoreBackend, MasterDisplayName};
 use master_endpoint::EndpointConfigParts;
-use master_runtime::RuntimeConfigParts;
+use master_runtime::{RuntimeConfig, RuntimeConfigParts};
 
 use crate::config::{DEFAULT_NAME, FileConfig, Overrides, Settings};
 
@@ -38,7 +38,7 @@ fn absent_sections_keep_the_compiled_defaults() {
 fn given_keys_override_only_their_values() {
     let settings = resolve(
         "[runtime]\nmax_open_sessions = 10\nmax_executing_sessions = 2\n\
-         actor_idle_close_s = 7\nrestart_backoff_s = [1, 2, 3]\nnofile_reserved = 64\n\
+         actor_idle_close_s = 7\nblob_gc_open_deadline_s = 5\nrestart_backoff_s = [1, 2, 3]\nnofile_reserved = 64\n\
          [endpoint]\nmax_connections = 5\nmax_connections_per_device = 5\n\
          drain_deadline_s = 1\noutbound_bytes = 1024\nmin_idle_ms = 60000\n",
     )
@@ -47,9 +47,12 @@ fn given_keys_override_only_their_values() {
     runtime.max_open_sessions = 10;
     runtime.max_executing_sessions = 2;
     runtime.actor_idle_close = Duration::from_secs(7);
+    runtime.blob_gc_open_deadline = Duration::from_secs(5);
     runtime.restart_backoff = [1, 2, 3].map(Duration::from_secs);
     runtime.nofile_reserved = 64;
-    assert_eq!(settings.runtime().parts(), &runtime);
+    // Validation copies the blob collection keys into the actor config.
+    let runtime = RuntimeConfig::try_new(runtime).unwrap();
+    assert_eq!(settings.runtime(), &runtime);
     endpoint.max_connections = 5;
     endpoint.max_connections_per_device = 5;
     endpoint.drain_deadline = Duration::from_secs(1);
@@ -81,6 +84,14 @@ fn invalid_values_fail_naming_the_key() {
         (
             "[runtime]\nblob_gc_grace_s = 0\n",
             "[runtime] blob_gc_grace_s is invalid",
+        ),
+        (
+            "[runtime]\nblob_gc_open_deadline_s = 0\n",
+            "[runtime] blob_gc_open_deadline_s is invalid",
+        ),
+        (
+            "[runtime]\nblob_gc_open_deadline_s = 99999999999\n",
+            "[runtime] blob_gc_open_deadline_s is out of range",
         ),
         (
             "[runtime]\nprocess_slots = 99999999999\n",

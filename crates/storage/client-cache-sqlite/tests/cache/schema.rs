@@ -1,7 +1,7 @@
 use client_state::{
     CacheWrite, CachedMaster, ClientCache, ClientRegistry, CursorScope, OutboxStore,
 };
-use tau_client_cache_sqlite::{OpenOutcome, SqliteClientCache};
+use tau_client_cache_sqlite::{OpenOutcome, RebuiltRegistry, SqliteClientCache};
 
 use crate::support::{Fixture, at, chain, intent, owner, registry_record, session};
 
@@ -36,7 +36,12 @@ pub fn populated() -> Fixture {
 
 pub fn assert_rebuilt(fixture: &Fixture) {
     let mut reopened = SqliteClientCache::open(&fixture.path).expect("reopen");
-    assert_eq!(reopened.outcome(), OpenOutcome::Rebuilt);
+    assert_eq!(
+        reopened.outcome(),
+        OpenOutcome::Rebuilt {
+            registry: RebuiltRegistry::Kept
+        }
+    );
     assert_eq!(
         reopened.masters().expect("masters"),
         vec![registry_record(1), registry_record(2)]

@@ -2,14 +2,17 @@
 use std::sync::Barrier;
 
 use client_state::{CachedMaster, ClientCache, ClientRegistry, OutboxStore};
-use tau_client_cache_sqlite::{ErrorKind, OpenOutcome, SqliteClientCache};
+use tau_client_cache_sqlite::{ErrorKind, OpenOutcome, RebuiltRegistry, SqliteClientCache};
 use tempfile::TempDir;
 
 use crate::schema::{add_unknown_migration, assert_rebuilt, populated};
 use crate::support::{at, owner, registry_record};
 
 fn assert_fresh(cache: &mut SqliteClientCache) {
-    assert_eq!(cache.outcome(), OpenOutcome::Rebuilt);
+    let dropped = OpenOutcome::Rebuilt {
+        registry: RebuiltRegistry::Dropped,
+    };
+    assert_eq!(cache.outcome(), dropped);
     assert_eq!(cache.masters().expect("masters"), Vec::new());
     let master = registry_record(1).master_id();
     assert_eq!(cache.load(master).expect("load"), CachedMaster::default());
@@ -93,7 +96,12 @@ fn concurrent_opens_of_a_mismatched_file_rebuild_it_once() {
     });
     let rebuilt = caches
         .iter()
-        .filter(|cache| cache.outcome() == OpenOutcome::Rebuilt)
+        .filter(|cache| {
+            cache.outcome()
+                == OpenOutcome::Rebuilt {
+                    registry: RebuiltRegistry::Kept,
+                }
+        })
         .count();
     assert_eq!(rebuilt, 1, "exactly one open rebuilds");
     for cache in &caches {

@@ -129,6 +129,7 @@ section! {
             janitor_interval_s => janitor_interval,
             blob_gc_interval_s => blob_gc_interval,
             blob_gc_grace_s => blob_gc_grace,
+            blob_gc_open_deadline_s => blob_gc_open_deadline,
             workspace_remove_deadline_s => workspace_remove_deadline,
         }
         backoffs { restart_backoff_s => restart_backoff }

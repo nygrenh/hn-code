@@ -56,9 +56,21 @@ pub enum OpenOutcome {
     /// Created or opened with the current schema.
     Opened,
     /// The schema did not match this build or SQLite could not read the file:
-    /// it was recreated with the registry carried over and the outbox and the
-    /// cache emptied. An unreadable registry is dropped too.
-    Rebuilt,
+    /// it was recreated with the outbox and the cache emptied.
+    Rebuilt {
+        /// Whether the master registry was carried over.
+        registry: RebuiltRegistry,
+    },
+}
+
+/// What a rebuild did with the `masters` table.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum RebuiltRegistry {
+    /// Every paired master was carried over.
+    Kept,
+    /// The registry could not be read and every paired master is lost; a warning
+    /// is logged.
+    Dropped,
 }
 
 /// `client.db`: the master registry, the durable outbox and the optional cache.
@@ -97,7 +109,8 @@ impl SqliteClientCache {
     /// checksum) or a file SQLite reports as damaged recreates the file: the
     /// registry is read with a lenient migrator, written to a fresh file next to
     /// `path`, and that file replaces `path`; the outbox and the cache are not
-    /// carried over. The outcome is then [`OpenOutcome::Rebuilt`].
+    /// carried over. The outcome is then [`OpenOutcome::Rebuilt`]; a registry that
+    /// cannot be read is dropped with a logged warning and [`RebuiltRegistry::Dropped`].
     ///
     /// Every handle holds the sidecar `<path>.lock` shared until it closes; a
     /// rebuild takes it exclusively, so it waits for other handles on the file.

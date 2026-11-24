@@ -30,7 +30,7 @@ error_base::define_error!(
     }
 );
 
-pub use store::{CacheLimits, OpenOutcome, SqliteClientCache};
+pub use store::{CacheLimits, OpenOutcome, RebuiltRegistry, SqliteClientCache};
 
 mod cache;
 mod columns;

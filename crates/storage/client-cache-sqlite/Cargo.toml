@@ -15,6 +15,7 @@ error-base = { workspace = true }
 event-log = { workspace = true }
 event-records = { workspace = true }
 id-base = { workspace = true }
+observe-base = { workspace = true }
 sqlx = { workspace = true, features = [
   "sqlite",
   "runtime-tokio",
