@@ -1,5 +1,5 @@
-//! The project registry (S3-1 §2.12): register a local git repository, update, archive
-//! and list projects.
+//! The project registry (S3-1 §2.12): register a local git repository, update, archive,
+//! unarchive and list projects.
 use crate::prelude::*;
 
 use std::{
@@ -9,7 +9,7 @@ use std::{
 
 use catalog::{
     Actor, BranchName, CatalogEntity, IdempotencyClaim, IdempotencyOutcome, IdempotentWrite,
-    Project, ProjectName, ProjectSlug, RepoPath,
+    Project, ProjectName, ProjectSlug, RepoPath, Revision,
 };
 use id_base::{IdempotencyKey, ProjectId};
 
@@ -184,20 +184,72 @@ pub(crate) async fn update_project(
             })
         }
         Err(error) if is_conflict(&error, "revision") => {
-            let current = shared
-                .call(
-                    shared.store().get_project(command.project_id),
-                    "project read failed",
-                )
-                .await?
-                .revision;
-            Err(master_runtime_err!(
-                StaleRevision { current },
-                "project revision is stale",
-                error
-            ))
+            Err(stale(shared, command.project_id, error).await)
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Unarchives an archived project under its expected revision.
+pub(crate) async fn unarchive_project(
+    shared: &Shared,
+    project_id: ProjectId,
+    expected_revision: Revision,
+    by: Actor,
+    key: IdempotencyKey,
+) -> Result<CommandOutcome<Project>, Error> {
+    let identity = CommandIdentity::new("unarchive_project")?
+        .field(project_id.as_bytes())
+        .field(&expected_revision.get().to_be_bytes());
+    let reference = reference(by, shared.master_id, key);
+    if let Some(replayed) = replay(shared, &identity, reference, project_id).await? {
+        return Ok(replayed);
+    }
+    let at = now()?;
+    let unarchive = catalog::UnarchiveProject {
+        project_id,
+        expected_revision,
+        at,
+    };
+    let write = write(identity.claim(reference, at), project_id)?;
+    match shared
+        .call(
+            shared.store().unarchive_project(unarchive, write),
+            "project not unarchived",
+        )
+        .await
+    {
+        Ok(project) => {
+            shared.feeds.bump();
+            Ok(CommandOutcome {
+                value: project,
+                replayed: false,
+            })
+        }
+        Err(error) if is_conflict(&error, "revision") => {
+            Err(stale(shared, project_id, error).await)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// `StaleRevision` with the current revision, or the read failure.
+async fn stale(shared: &Shared, project_id: ProjectId, error: Error) -> Error {
+    match shared
+        .call(
+            shared.store().get_project(project_id),
+            "project read failed",
+        )
+        .await
+    {
+        Ok(project) => master_runtime_err!(
+            StaleRevision {
+                current: project.revision
+            },
+            "project revision is stale",
+            error
+        ),
+        Err(read) => read,
     }
 }
 

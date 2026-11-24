@@ -4,7 +4,7 @@ use tau_catalog::{
     CommandKind, CredentialRef, ErrorKind, IdempotencyClaim, IdempotencyOutcome, IdempotencyRecord,
     IdempotencyRef, IdempotencyState, ModelName, ModelProfile, ModelProfileParts, Precondition,
     ProfileName, ProfileParams, ProfileUsage, Project, ProjectName, ProjectSlug, ProviderKind,
-    RepoPath, Revision, SecretState, UpdateProject,
+    RepoPath, Revision, SecretState, UnarchiveProject, UpdateProject,
     re_exports::{DeviceId, IdempotencyKey, MasterId, ProfileId, ProjectId, Timestamp},
 };
 
@@ -198,6 +198,70 @@ fn stale_project_update_conflicts_on_revision() {
         }
     );
     assert_eq!(target, project());
+}
+
+fn archived() -> Project {
+    Project {
+        archived: Some(Archival {
+            at: at(2),
+            by: Actor::Master,
+        }),
+        revision: Revision::MIN.next().expect("next"),
+        ..project()
+    }
+}
+
+fn unarchive(expected_revision: Revision) -> UnarchiveProject {
+    UnarchiveProject {
+        project_id: project().project_id,
+        expected_revision,
+        at: at(7),
+    }
+}
+
+#[test]
+fn unarchiving_clears_the_archival_and_bumps_the_revision() {
+    let mut target = archived();
+    target
+        .apply_unarchive(unarchive(archived().revision))
+        .expect("unarchive");
+    assert_eq!(target.archived, None);
+    assert_eq!(target.revision, archived().revision.next().expect("next"));
+    assert_eq!(target.updated_at, at(7));
+    target.ensure_open().expect("open again");
+}
+
+#[test]
+fn unarchiving_an_open_project_is_a_precondition_failure() {
+    let mut target = project();
+    assert_eq!(
+        target
+            .apply_unarchive(unarchive(Revision::MIN))
+            .expect_err("open")
+            .kind(),
+        ErrorKind::PreconditionFailed {
+            reason: Precondition::ProjectOpen {
+                current: Revision::MIN
+            }
+        }
+    );
+    assert_eq!(target, project());
+}
+
+#[test]
+fn stale_unarchive_conflicts_on_revision() {
+    let mut target = archived();
+    assert_eq!(
+        target
+            .apply_unarchive(unarchive(Revision::MIN))
+            .expect_err("stale")
+            .kind(),
+        ErrorKind::Conflict {
+            entity: CatalogEntity::Project,
+            field: "revision"
+        }
+    );
+    assert_eq!(target, archived());
 }
 
 #[test]

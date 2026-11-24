@@ -38,7 +38,8 @@ pub struct CreateSession {
     pub default_profile: Option<ProfileId>,
 }
 
-/// `RegisterProject`: a local git repository.
+/// `RegisterProject`: a local git repository. Project names are unique, archived
+/// projects included; a taken name is `Conflict{name}`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RegisterProject {
     /// An absolute path to the repository; it is canonicalized.
@@ -47,7 +48,8 @@ pub struct RegisterProject {
     pub name: Option<ProjectName>,
 }
 
-/// `UpdateProject`: renames a project or changes its default branch.
+/// `UpdateProject`: renames a project or changes its default branch. At least one field
+/// must change, the project must not be archived and a new name must be free.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdateProject {
     /// The project.

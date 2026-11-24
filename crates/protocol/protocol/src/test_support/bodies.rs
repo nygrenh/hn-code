@@ -126,6 +126,12 @@ pub fn client_bodies() -> Vec<ClientBody> {
             idempotency_key: key(),
         }
         .into(),
+        UnarchiveProject {
+            project_id: pid(),
+            expected_revision: u32::MAX,
+            idempotency_key: key(),
+        }
+        .into(),
         CreateSession {
             project_id: pid(),
             title: Some(s(MAX_TITLE)),

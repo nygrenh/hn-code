@@ -100,7 +100,7 @@ body_enum!(
         Pair, CreateInvite, ListInvites, RevokeInvite, ListDevices, RenameDevice, RevokeDevice,
         ListProjects, RegisterProject, UpdateProject, ArchiveProject, CreateSession,
         RenameSession, ArchiveSession, UnarchiveSession, DeleteSession, ListSessions,
-        SearchSessions, GetSession, ReopenSession, GetSessionPolicy,
+        SearchSessions, GetSession, ReopenSession, GetSessionPolicy, UnarchiveProject,
         ListProfiles, AddProfile, UpdateProfile, SetProfileSecret, RemoveProfile,
         EnqueueTurn, EnqueueRegenerate, EnqueueEditAndResend, EnqueueRetry,
         EnqueueSetActiveBranch, EnqueueSetPolicy, EnqueueExecute, EnqueueCommit, EnqueueApply,

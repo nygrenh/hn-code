@@ -300,3 +300,91 @@ async fn archiving_waits_for_every_session_to_be_archived() {
     assert!(active.is_empty());
     shutdown(runtime).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unarchiving_reopens_feeds_and_replays() {
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    let project = register(&runtime, &env).await;
+    let archived = runtime
+        .archive_project(project.project_id, device(), key())
+        .await
+        .expect("archive")
+        .value;
+    let cursor = runtime.feed_position().await.expect("position").head();
+    let key = key();
+    let reopened = runtime
+        .unarchive_project(project.project_id, archived.revision, device(), key)
+        .await
+        .expect("unarchive");
+    assert!(!reopened.replayed);
+    assert!(reopened.value.archived.is_none());
+    assert_eq!(
+        reopened.value.revision,
+        archived.revision.next().expect("next")
+    );
+    assert_eq!(
+        fed_projects(&runtime, cursor).await,
+        vec![reopened.value.clone()]
+    );
+    let replay = runtime
+        .unarchive_project(project.project_id, archived.revision, device(), key)
+        .await
+        .expect("replay");
+    assert!(replay.replayed);
+    assert_eq!(replay.value, reopened.value);
+    shutdown(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unarchive_refuses_open_stale_and_unknown_projects() {
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    let project = register(&runtime, &env).await;
+    let error = runtime
+        .unarchive_project(project.project_id, project.revision, device(), key())
+        .await
+        .expect_err("open");
+    assert_eq!(
+        error.kind(),
+        ErrorKind::Catalog {
+            kind: catalog::ErrorKind::PreconditionFailed {
+                reason: Precondition::ProjectOpen {
+                    current: project.revision
+                }
+            }
+        }
+    );
+    let archived = runtime
+        .archive_project(project.project_id, device(), key())
+        .await
+        .expect("archive")
+        .value;
+    let error = runtime
+        .unarchive_project(project.project_id, project.revision, device(), key())
+        .await
+        .expect_err("stale");
+    assert_eq!(
+        error.kind(),
+        ErrorKind::StaleRevision {
+            current: archived.revision
+        }
+    );
+    let limit = PageLimit::try_from(8_u16).expect("limit");
+    let listed = runtime
+        .list_projects(ArchivedFilter::Include, limit)
+        .await
+        .expect("list");
+    assert_eq!(listed, vec![archived.clone()], "a refusal changes nothing");
+    let error = runtime
+        .unarchive_project(
+            ProjectId::random().expect("id"),
+            archived.revision,
+            device(),
+            key(),
+        )
+        .await
+        .expect_err("unknown");
+    assert_eq!(error.kind(), not_found());
+    shutdown(runtime).await;
+}

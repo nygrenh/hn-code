@@ -65,10 +65,7 @@ pub(crate) fn register_project(
 pub(crate) fn update_project(body: &protocol::UpdateProject) -> Result<UpdateProject, WireError> {
     Ok(UpdateProject {
         project_id: body.project_id,
-        expected_revision: check(
-            "expected_revision",
-            Revision::try_from(u64::from(body.expected_revision)),
-        )?,
+        expected_revision: revision(body.expected_revision)?,
         name: body
             .name
             .as_deref()
@@ -80,6 +77,11 @@ pub(crate) fn update_project(body: &protocol::UpdateProject) -> Result<UpdatePro
             .map(|branch| check("default_branch", catalog::BranchName::try_from(branch)))
             .transpose()?,
     })
+}
+
+/// A project revision precondition; zero is invalid.
+pub(crate) fn revision(value: u32) -> Result<Revision, WireError> {
+    check("expected_revision", Revision::try_from(u64::from(value)))
 }
 
 pub(crate) fn create_session(body: &protocol::CreateSession) -> Result<CreateSession, WireError> {

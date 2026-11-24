@@ -58,6 +58,17 @@ pub struct ArchiveProject {
     pub at: Timestamp,
 }
 
+/// `UnarchiveProject`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UnarchiveProject {
+    /// Target.
+    pub project_id: ProjectId,
+    /// Revision the caller saw.
+    pub expected_revision: Revision,
+    /// When.
+    pub at: Timestamp,
+}
+
 /// Catalog tx1 of create (S3-3 §8.1).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateSessionBegin {
