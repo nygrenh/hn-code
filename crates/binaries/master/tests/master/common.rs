@@ -3,6 +3,7 @@
 use std::{
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -181,16 +182,54 @@ async fn run(mut command: tokio::process::Command, stdin: &str) -> Run {
     }
 }
 
-/// The `tau` binary of the same build, built on first use when this test runs alone.
+/// Upper bound of the `tau` build that keeps the CLI binary fresh.
+const CLI_BUILD_BOUND: Duration = Duration::from_secs(600);
+
+/// The `tau` binary of the same build, rebuilt once per test process so it is never stale.
 pub(crate) fn cli_exe() -> PathBuf {
-    let exe = Path::new(MASTER_EXE).with_file_name(format!("tau{}", std::env::consts::EXE_SUFFIX));
-    if !exe.exists() {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args(["build", "--quiet", "-p", "tau-cli", "--bin", "tau"])
-            .status()
-            .unwrap();
-        assert!(status.success(), "tau was not built");
-    }
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(build_cli).clone()
+}
+
+/// Runs `cargo build -p tau-cli` into the profile directory of `tau-master`; a no-op when fresh.
+fn build_cli() -> PathBuf {
+    let master = Path::new(MASTER_EXE);
+    let exe = master.with_file_name(format!("tau{}", std::env::consts::EXE_SUFFIX));
+    let profile_dir = master.parent().expect("profile directory");
+    let target_dir = profile_dir.parent().expect("target directory");
+    let profile = match profile_dir.file_name().and_then(|name| name.to_str()) {
+        Some("debug") => "dev",
+        Some(other) => other,
+        None => panic!("profile directory has no name"),
+    };
+    let mut child = std::process::Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "--quiet",
+            "-p",
+            "tau-cli",
+            "--bin",
+            "tau",
+            "--profile",
+            profile,
+        ])
+        .arg("--target-dir")
+        .arg(target_dir)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + CLI_BUILD_BOUND;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("tau was not built in time");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(status.success(), "tau was not built");
     assert!(exe.exists(), "tau binary missing at {}", exe.display());
     exe
 }

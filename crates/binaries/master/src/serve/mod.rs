@@ -1,4 +1,5 @@
-//! `tau-master serve`: run until SIGINT or SIGTERM, then drain the endpoint and the
+//! `tau-master serve`: run until SIGINT or SIGTERM (Ctrl-C, close or shutdown on Windows),
+//! then drain the endpoint and the
 //! runtime in that order (S3-1 §5.3).
 use crate::prelude::*;
 
@@ -9,12 +10,10 @@ use std::{
 };
 
 use master_endpoint::{
-    AdminSocket, Endpoint, EndpointConfig, EndpointConfigParts, StoreBlobReader, StoreUploads,
-    WsListener, re_exports::ServerTransport,
+    AdminSocket, Endpoint, StoreBlobReader, StoreUploads, WsListener, re_exports::ServerTransport,
 };
 use master_runtime::MasterRuntime;
 use observe_base::tracing::{info, warn};
-use tokio::signal::unix::{Signal, SignalKind, signal};
 
 use crate::{
     compose::{self, Pool},
@@ -24,8 +23,8 @@ use crate::{
 
 /// Binding the listener.
 const BIND_DEADLINE: Duration = Duration::from_secs(10);
-/// Endpoint shutdown: `Goodbye`, writer drain and join.
-const ENDPOINT_STOP_DEADLINE: Duration = Duration::from_secs(5);
+/// Endpoint shutdown beyond its configured drain deadline: `Goodbye` and the join.
+const ENDPOINT_STOP_MARGIN: Duration = Duration::from_secs(3);
 /// Admin socket shutdown.
 const ADMIN_STOP_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -72,7 +71,9 @@ async fn run(pool: &Pool, settings: &Settings) -> Result<(), Error> {
 /// The endpoint and the admin socket.
 struct Services {
     endpoint: Endpoint,
-    /// Absent when the data directory path is too long for a Unix socket.
+    /// The configured drain deadline plus [`ENDPOINT_STOP_MARGIN`].
+    stop_deadline: Duration,
+    /// Absent when the data directory path is too long for the admin socket.
     admin: Option<AdminSocket>,
 }
 
@@ -92,10 +93,11 @@ impl Services {
             .local_addr()
             .map_err(|error| master_err!(Endpoint, "listener address unknown", error))?;
         let endpoints = settings.advertised(bound)?;
-        let mut parts = EndpointConfigParts::new(settings.name().as_str(), endpoints.clone());
-        parts.provider_kinds = providers::KINDS.map(String::from).to_vec();
-        let config = EndpointConfig::try_new(parts)
-            .map_err(|error| master_err!(Config, "endpoint configuration is invalid", error))?;
+        let config = settings.endpoint(
+            endpoints.clone(),
+            providers::KINDS.map(String::from).to_vec(),
+        )?;
+        let stop_deadline = config.parts().drain_deadline + ENDPOINT_STOP_MARGIN;
         let endpoint = Endpoint::start(
             Arc::clone(runtime),
             Box::new(WsListener::new(transport)),
@@ -120,19 +122,23 @@ impl Services {
                 None
             }
             Err(error) => {
-                stop_endpoint(endpoint).await;
+                stop_endpoint(endpoint, stop_deadline).await;
                 return Err(Error::endpoint(error, "admin socket not started"));
             }
         };
         info!(address = %bound, admin = ?admin.as_ref().map(|admin| admin.path().display().to_string()), "master listening");
-        Ok(Self { endpoint, admin })
+        Ok(Self {
+            endpoint,
+            stop_deadline,
+            admin,
+        })
     }
 
     /// Stops accepting and drains connections, then closes the admin socket.
     async fn stop(self) -> Result<(), Error> {
         let endpoint = self
             .endpoint
-            .shutdown(Instant::now() + ENDPOINT_STOP_DEADLINE)
+            .shutdown(Instant::now() + self.stop_deadline)
             .await
             .map_err(|error| Error::endpoint(error, "endpoint did not stop cleanly"));
         let Some(admin) = self.admin else {
@@ -148,23 +154,23 @@ impl Services {
     }
 }
 
-async fn stop_endpoint(endpoint: Endpoint) {
-    if let Err(error) = endpoint
-        .shutdown(Instant::now() + ENDPOINT_STOP_DEADLINE)
-        .await
-    {
+async fn stop_endpoint(endpoint: Endpoint, deadline: Duration) {
+    if let Err(error) = endpoint.shutdown(Instant::now() + deadline).await {
         warn!(error = %error, "endpoint did not stop cleanly");
     }
 }
 
 /// SIGINT and SIGTERM.
+#[cfg(unix)]
 struct Signals {
-    interrupt: Signal,
-    terminate: Signal,
+    interrupt: tokio::signal::unix::Signal,
+    terminate: tokio::signal::unix::Signal,
 }
 
+#[cfg(unix)]
 impl Signals {
     fn install() -> Result<Self, Error> {
+        use tokio::signal::unix::{SignalKind, signal};
         let install = |kind| {
             signal(kind)
                 .map_err(|error| master_err!(Runtime, "signal handler not installed", error))
@@ -179,6 +185,35 @@ impl Signals {
         tokio::select! {
             _ = self.interrupt.recv() => info!("SIGINT received"),
             _ = self.terminate.recv() => info!("SIGTERM received"),
+        }
+    }
+}
+
+/// Ctrl-C, console close and system shutdown.
+#[cfg(windows)]
+struct Signals {
+    interrupt: tokio::signal::windows::CtrlC,
+    close: tokio::signal::windows::CtrlClose,
+    shutdown: tokio::signal::windows::CtrlShutdown,
+}
+
+#[cfg(windows)]
+impl Signals {
+    fn install() -> Result<Self, Error> {
+        use tokio::signal::windows::{ctrl_c, ctrl_close, ctrl_shutdown};
+        let failed = |error| master_err!(Runtime, "console handler not installed", error);
+        Ok(Self {
+            interrupt: ctrl_c().map_err(failed)?,
+            close: ctrl_close().map_err(failed)?,
+            shutdown: ctrl_shutdown().map_err(failed)?,
+        })
+    }
+
+    async fn wait(&mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => info!("Ctrl-C received"),
+            _ = self.close.recv() => info!("console close received"),
+            _ = self.shutdown.recv() => info!("system shutdown received"),
         }
     }
 }

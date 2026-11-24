@@ -42,9 +42,24 @@ Dev-dependencies are exempt, so tests may use concrete adapters.
 
 1. opens and locks the data directory (`DataDir::open`);
 2. opens the file key store and `master.db`, builds the adapters (`SqliteSessionStore`, the blob factory over `blobs-fs`, `GitWorkspace`, `LocalExecutor`, `WorkspaceTools`, the OpenAI-compatible provider factory) and passes them as `MasterPorts` to `MasterRuntime::start`;
-3. starts `Endpoint` on the WebSocket listener, and `AdminSocket` on `admin.sock`.
+3. starts `Endpoint` on the WebSocket listener, and `AdminSocket` on `admin.sock` (a local named pipe on Windows).
 
-On SIGINT or SIGTERM it stops the endpoint and admin socket, then calls `MasterRuntime::shutdown`, which drains every actor and joins every task.
+On SIGINT or SIGTERM (Ctrl-C, console close or shutdown on Windows) it stops the endpoint and admin socket, then calls `MasterRuntime::shutdown`, which drains every actor and joins every task.
+
+`tau-master devices list` reads the devices from `master.db` (read-only while a master runs); `tau-master devices revoke <id>` takes the data-directory lock and revokes as the local CLI, which may revoke the last device. It refuses while a master runs, because only the endpoint can close that device's live connections.
+
+### Master configuration
+
+`master.toml` holds `listen`, `endpoints` and `name`, and two optional tables over the compiled defaults of `RuntimeConfigParts::new` and `EndpointConfigParts::new`. Durations are whole seconds in keys ending in `_s`; every other key is a count, bytes or descriptors. Unknown keys, wrong types, values the `try_new` validation refuses (zero bounds or deadlines, `min_idle_ms` outside the protocol range), values beyond the binary's range caps, and inconsistent pairs stop startup with a `config` error naming `[table] key`.
+
+- `[runtime]`: `max_open_sessions`, `nofile_per_session`, `nofile_reserved`, `max_executing_sessions` (at most `max_open_sessions`), `model_calls_per_profile`, `process_slots`, `actor_idle_close_s`, `idle_sweep_s`, `restart_backoff_s` (three waits), `restart_window_s`, `actor_shutdown_deadline_s`, `store_op_deadline_s`, `janitor_interval_s`, `trash_purge_per_tick`, `blob_gc_interval_s`, `blob_gc_grace_s`, `blob_gc_sessions_per_pass`, `blob_gc_lookups_per_pass`, `workspace_remove_deadline_s`, `provider_cache`, `blob_max_bytes`.
+- `[endpoint]`: `max_connections`, `max_unpaired`, `max_connections_per_device` (at most `max_connections`), `handshake_deadline_s`, `min_idle_ms`, `hello_deadline_s`, `unpaired_deadline_s`, `request_deadline_s`, `write_deadline_s`, `drain_deadline_s`, `max_inflight`, `max_subscriptions`, `outbound_frames`, `outbound_bytes`, `sub_backlog_frames`, `pairing_attempts`, `pairing_window_s`, `invalid_frame_limit`, `invalid_frame_window_s`, `max_staged_uploads`, `max_staged_per_device` (at most `max_staged_uploads`), `upload_ttl_s`, `upload_sweep_period_s`.
+
+The session actor's `ActorConfig` and the tools' `FileLimits` keep their compiled defaults. The endpoint's shutdown deadline is its `drain_deadline_s` plus a fixed margin.
+
+### Platforms
+
+`tau-master` builds for unix and Windows (`cargo check -p tau-master --target x86_64-pc-windows-gnu`; the Nix toolchain carries that target). On Windows the admin channel is a local named pipe derived from the data directory, which rejects remote clients and must be the pipe's first instance; directories and key files inherit the parent's ACL because std exposes no owner or mode there, so only their type is checked; `LocalExecutor` refuses commands (`Unsupported`) because it cannot stop a process tree without job objects; git runs without a process group, so only its direct child is killed on timeout; and the open-file limit check is skipped.
 
 `MasterRuntime` (`tau-master-runtime`) on start checks the identity against the key store, reconciles the catalog against `sessions/*`, and starts:
 
@@ -113,13 +128,13 @@ Every SQLite database is opened through `tau-storage-base::open_sqlite`, which a
 
 ### Master data directory
 
-`TAU_DATA_DIR`, else `$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`. Directories are created private to the user, and the master refuses to start on insecure permissions or when another master holds `master.lock`.
+`TAU_DATA_DIR`, else (on Windows) `%LOCALAPPDATA%/tau/master`, else `$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`. Directories are created private to the user, and the master refuses to start on insecure permissions or when another master holds `master.lock`.
 
 | path                                        | contents                                                                                                                                                        |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `master.lock`                               | the exclusive process lock                                                                                                                                      |
-| `master.toml`                               | optional settings: `listen`, `endpoints`, `name`                                                                                                                |
-| `admin.sock`                                | local socket for `tau-master invite`                                                                                                                            |
+| `master.toml`                               | optional settings: `listen`, `endpoints`, `name`, `[runtime]`, `[endpoint]` (see [Master configuration](#master-configuration))                                 |
+| `admin.sock`                                | local socket for `tau-master invite` (unix; a named pipe on Windows)                                                                                            |
 | `master.db`                                 | `tau-master-sqlite`: metadata, projects, the session index, devices, invites, model profiles and credential versions, tombstones, idempotency records           |
 | `keys/`                                     | `tau-key-store` file backend: the master's Noise identity and provider API keys                                                                                 |
 | `sessions/<id>/session.db`                  | `tau-session-sqlite`: session metadata, the actor lease, the event chain, projections, the work queue, execution attempts, blob references, idempotency records |
@@ -170,7 +185,7 @@ Subscriptions (catalog, session events, queue, attention) replay from the client
 - **Identity.** The master's Noise static key lives in its key store. `MasterId` and `DeviceId` are domain-separated SHA-256 fingerprints of the static public keys (`id-base`). A client keeps one device key per master and pins the master's static key from the invite; the master authorizes a connection by its exact static key, which must belong to a recorded, unrevoked device.
 - **Invites.** An invite is created by a paired device (`CreateInvite`) or locally by `tau-master invite` (through `admin.sock`, or offline when no master is running). It is single use and short-lived, and carries the master key, invite id, code, endpoints and master id as a `tau://pair?…` link. The master stores only a salted hash of the code; the code is never logged or stored in plaintext, and the client never stores the link. Wrong codes burn a limited number of attempts on that invite.
 - **Pairing.** An unpaired connection is admitted under its own connection cap, deadline and token buckets per peer key and source address, and may only `Pair` (and ping). On success the device is recorded, the invite is marked used and the connection is upgraded in place.
-- **Devices.** Devices can be listed, renamed and revoked. Revoking closes every live connection of that device with `Goodbye{revoked}`, and its later `Hello` gets `Reject{unauthorized}`. The master refuses to revoke its last active device.
+- **Devices.** Devices can be listed, renamed and revoked. Revoking closes every live connection of that device with `Goodbye{revoked}`, and its later `Hello` gets `Reject{unauthorized}`. A paired client cannot revoke the master's last active device; only `tau-master devices revoke` can, with the master stopped.
 - **Secrets.** Provider API keys travel only client to master inside the channel, are written to the master's key store before the profile metadata, are zeroized after use and never appear in events, logs, responses or subscriptions; profile reads show only whether a key is set. Debug output of invite links, codes and keys is redacted.
 - **Attribution.** Every change records its actor: the device from the connection, or the master itself for recovery and automatic work.
 

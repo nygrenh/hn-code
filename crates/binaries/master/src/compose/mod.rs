@@ -8,13 +8,11 @@ use std::{
 };
 
 use blobs_fs::{FileBlobStore, FileUploadStage, FsLimits};
-use catalog::{KeyStoreBackend, MasterStore};
+use catalog::MasterStore;
 use exec_local::{LocalExecutor, LocalExecutorConfig};
 use key_store::FileKeyStore;
 use master_endpoint::UploadFault;
-use master_runtime::{
-    DataDir, MasterPorts, MasterRuntime, RuntimeConfig, RuntimeConfigParts, StoreBlobsFactory,
-};
+use master_runtime::{DataDir, MasterPorts, MasterRuntime, StoreBlobsFactory};
 use master_sqlite::{SqliteMasterStore, re_exports::OpenMode};
 use observe_base::tracing::warn;
 use runtime_base::{BlockingPool, BlockingPoolLimits};
@@ -97,7 +95,7 @@ pub(crate) async fn start(
     .await
     .map_err(|_elapsed| master_err!(Timeout, "master database did not open in time"))?
     .map_err(|error| master_err!(Store, "master database not opened", error))?;
-    let config = runtime_config(settings)?;
+    let config = settings.runtime().clone();
     let tools = WorkspaceTools::try_new()
         .map_err(|error| master_err!(Runtime, "workspace tools not built", error))?;
     // The executor's slots are the only process bound (E-P4-1).
@@ -170,18 +168,10 @@ pub(crate) fn upload_fault(error: &blobs_fs::Error) -> Option<UploadFault> {
 /// `Runtime` when a task had to be aborted, `Timeout` past the runtime's own deadlines
 /// plus a margin; no runtime task outlives the call either way.
 pub(crate) async fn stop(runtime: MasterRuntime, settings: &Settings) -> Result<(), Error> {
-    let parts = runtime_config(settings)?.parts().clone();
+    let parts = settings.runtime().parts();
     let bound = parts.actor_shutdown_deadline + parts.store_op_deadline * 2 + STOP_MARGIN;
     tokio::time::timeout(bound, runtime.shutdown())
         .await
         .map_err(|_elapsed| master_err!(Timeout, "master runtime did not stop in time"))?
         .map_err(|error| Error::runtime(error, "master runtime did not stop cleanly"))
-}
-
-fn runtime_config(settings: &Settings) -> Result<RuntimeConfig, Error> {
-    RuntimeConfig::try_new(RuntimeConfigParts::new(
-        settings.name().clone(),
-        KeyStoreBackend::File,
-    ))
-    .map_err(|error| master_err!(Config, "runtime configuration is invalid", error))
 }

@@ -1,5 +1,6 @@
 //! The local admin socket (decision E-P3-1): `admin.sock` in the data directory, mode 0600,
-//! accepting only `CreateInvite`, and the `tau://pair?…` invite link.
+//! or a local named pipe on Windows (see `channel`), accepting only `CreateInvite`, and the
+//! `tau://pair?…` invite link.
 //!
 //! Wire format, one line each way (at most 1 KiB request, 2 KiB answer):
 //! `create-invite <ttl_s> <label, percent-encoded>` is answered with `ok <uri>` or
@@ -8,23 +9,29 @@ use crate::prelude::*;
 
 use std::{
     fmt,
-    os::unix::fs::{FileTypeExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use catalog::{Actor, InviteLabel, InviteTtl};
-use master_runtime::{CreateInvite, InviteCreated, MasterRuntime};
+use master_runtime::{CreateInvite, MasterRuntime};
 use observe_base::tracing::{debug, info, warn};
 use runtime_base::CancellationToken;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
     task::{JoinHandle, JoinSet},
 };
 
-/// The socket's file name inside the master data directory.
+pub use link::{InviteLink, invite_link};
+
+use channel::{AdminStream, Listener};
+use link::{percent_decode, percent_encode};
+
+mod channel;
+mod link;
+
+/// The socket's file name inside the master data directory (unix).
 pub const ADMIN_SOCKET_NAME: &str = "admin.sock";
 /// Longest request line.
 const MAX_REQUEST: u64 = 1_024;
@@ -35,115 +42,10 @@ const EXCHANGE_DEADLINE: Duration = Duration::from_secs(10);
 /// Concurrent admin connections.
 const MAX_ADMIN_CONNECTIONS: usize = 4;
 
-/// Longest Unix socket path the platform's `sun_path` holds, without its NUL.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-const MAX_SOCKET_PATH: usize = 103;
-/// Longest Unix socket path the platform's `sun_path` holds, without its NUL.
-#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd")))]
-const MAX_SOCKET_PATH: usize = 107;
-
-/// `<data_dir>/admin.sock`.
+/// The admin channel of `data_dir`: `<data_dir>/admin.sock` on unix, a named pipe
+/// derived from the data directory on Windows.
 pub fn admin_socket_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(ADMIN_SOCKET_NAME)
-}
-
-/// Refuses a socket path the platform cannot bind or connect to.
-fn check_socket_path(path: &Path) -> Result<(), Error> {
-    if path.as_os_str().len() > MAX_SOCKET_PATH {
-        return Err(master_endpoint_err!(
-            Invalid {
-                field: "admin_socket"
-            },
-            format!(
-                "admin socket path is longer than {MAX_SOCKET_PATH} bytes; use a shorter data directory"
-            )
-        ));
-    }
-    Ok(())
-}
-
-/// A `tau://pair?…` invite link. It carries the one-time code, so `Debug` redacts it.
-#[derive(Clone, Eq, PartialEq)]
-pub struct InviteLink(String);
-
-impl fmt::Debug for InviteLink {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("InviteLink(<redacted>)")
-    }
-}
-
-impl InviteLink {
-    /// The URI, in the format the `tau` CLI's invite parser reads.
-    pub fn as_uri(&self) -> &str {
-        &self.0
-    }
-}
-
-impl AsRef<str> for InviteLink {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<InviteLink> for String {
-    fn from(value: InviteLink) -> Self {
-        value.0
-    }
-}
-
-/// Builds the invite link of a first-run `create_invite`; `None` for a replay, which has
-/// no code.
-pub fn invite_link(created: &InviteCreated, endpoints: &[String]) -> Option<InviteLink> {
-    let code = created.code.as_ref()?;
-    let parts = created.invite.parts();
-    let mut uri = format!(
-        "tau://pair?key={}&invite={}&code={}",
-        hex(&created.master_static_pub),
-        parts.invite_id,
-        hex(code.as_bytes()),
-    );
-    for endpoint in endpoints {
-        uri.push_str("&endpoint=");
-        uri.push_str(&percent_encode(endpoint));
-    }
-    if !parts.label.as_str().is_empty() {
-        uri.push_str("&label=");
-        uri.push_str(&percent_encode(parts.label.as_str()));
-    }
-    uri.push_str("&master=");
-    uri.push_str(&hex(created.master_id.as_bytes()));
-    Some(InviteLink(uri))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn percent_encode(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
-
-fn percent_decode(text: &str) -> Option<String> {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.bytes();
-    while let Some(byte) = rest.next() {
-        if byte == b'%' {
-            let high = char::from(rest.next()?).to_digit(16)?;
-            let low = char::from(rest.next()?).to_digit(16)?;
-            bytes.push(u8::try_from(high * 16 + low).ok()?);
-        } else {
-            bytes.push(byte);
-        }
-    }
-    String::from_utf8(bytes).ok()
+    channel::address(data_dir)
 }
 
 /// The served admin socket. [`Self::shutdown`] stops it and removes the socket file.
@@ -171,8 +73,9 @@ impl Drop for AdminSocket {
 }
 
 impl AdminSocket {
-    /// Binds `<data_dir>/admin.sock` with mode 0600, replacing a stale socket file, and
-    /// serves invites created as the master with `endpoints` in their links.
+    /// Binds `<data_dir>/admin.sock` with mode 0600, replacing a stale socket file (a
+    /// local named pipe on Windows), and serves invites created as the master with
+    /// `endpoints` in their links.
     ///
     /// # Errors
     ///
@@ -193,33 +96,10 @@ impl AdminSocket {
             master_endpoint_err!(Internal, "no tokio runtime is running", source)
         })?;
         let path = admin_socket_path(data_dir);
-        check_socket_path(&path)?;
-        match std::fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.file_type().is_socket() => {
-                std::fs::remove_file(&path)
-                    .map_err(|source| Error::io(source, "stale admin socket not removed"))?;
-            }
-            Ok(_) => {
-                return Err(master_endpoint_err!(
-                    Io,
-                    "admin socket path holds another file"
-                ));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(Error::io(error, "admin socket path not inspected")),
-        }
         let listener = {
             let _guard = handle.enter();
-            UnixListener::bind(&path)
-                .map_err(|source| Error::io(source, "admin socket not bound"))?
+            Listener::bind(&path)?
         };
-        if let Err(error) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-        {
-            if let Err(removed) = std::fs::remove_file(&path) {
-                debug!(error = %removed, "admin socket not removed");
-            }
-            return Err(Error::io(error, "admin socket mode not set"));
-        }
         let token = CancellationToken::new();
         let task = handle.spawn(serve(listener, runtime, endpoints, token.clone()));
         info!(path = %path.display(), "admin socket listening");
@@ -251,16 +131,12 @@ impl AdminSocket {
         {
             warn!(error = %error, "admin task failed");
         }
-        match std::fs::remove_file(&self.path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(Error::io(error, "admin socket not removed")),
-        }
+        channel::remove(&self.path)
     }
 }
 
 async fn serve(
-    listener: UnixListener,
+    mut listener: Listener,
     runtime: Arc<MasterRuntime>,
     endpoints: Vec<String>,
     token: CancellationToken,
@@ -273,7 +149,7 @@ async fn serve(
             () = token.cancelled() => break,
             Some(_joined) = connections.join_next(), if !connections.is_empty() => {}
             accepted = listener.accept(), if connections.len() < MAX_ADMIN_CONNECTIONS => match accepted {
-                Ok((stream, _)) => {
+                Ok(stream) => {
                     let exchange = exchange(stream, Arc::clone(&runtime), Arc::clone(&endpoints));
                     connections.spawn(async move {
                         if tokio::time::timeout(EXCHANGE_DEADLINE, exchange).await.is_err() {
@@ -291,8 +167,12 @@ async fn serve(
     connections.shutdown().await;
 }
 
-async fn exchange(stream: UnixStream, runtime: Arc<MasterRuntime>, endpoints: Arc<Vec<String>>) {
-    let (read, mut write) = stream.into_split();
+async fn exchange(
+    stream: impl AdminStream,
+    runtime: Arc<MasterRuntime>,
+    endpoints: Arc<Vec<String>>,
+) {
+    let (read, mut write) = tokio::io::split(stream);
     let mut line = String::new();
     let mut reader = BufReader::new(read.take(MAX_REQUEST));
     let answer = match reader.read_line(&mut line).await {
@@ -379,13 +259,10 @@ pub async fn request_invite(
     if !(protocol::MIN_INVITE_TTL_S..=protocol::MAX_INVITE_TTL_S).contains(&seconds) {
         return Err(Error::invalid_field("ttl"));
     }
-    check_socket_path(socket)?;
+    channel::check_address(socket)?;
     let request = format!("create-invite {seconds} {}\n", percent_encode(label));
     let exchange = async {
-        let stream = UnixStream::connect(socket)
-            .await
-            .map_err(|source| Error::io(source, "admin socket not reachable"))?;
-        let (read, mut write) = stream.into_split();
+        let (read, mut write) = tokio::io::split(channel::connect(socket).await?);
         write
             .write_all(request.as_bytes())
             .await
