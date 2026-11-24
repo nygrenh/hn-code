@@ -9,17 +9,17 @@ use client_state::view::{
 use iced::widget::text_editor;
 
 use crate::app::{App, Message};
-use crate::queue::{EDIT_CHUNK, QueueMsg};
+use crate::queue::QueueMsg;
 
 use super::{act, item_id, show, target, three, with_queue};
 
-fn answer(app: &mut App, status: IntentStatus) {
+pub(super) fn answer(app: &mut App, status: IntentStatus) {
     let id = app.queue.editing.as_ref().unwrap().waiting().unwrap();
     drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
 }
 
 /// Item 2 of the shown queue, read at `revision` with `message`.
-fn detail(app: &App, revision: u32, message: ContentView) -> IntentStatus {
+pub(super) fn detail(app: &App, revision: u32, message: ContentView) -> IntentStatus {
     let view = app.model.queue(app.active.unwrap()).unwrap();
     let QueueEntry::Item(row) = &view.lanes[0].entries[1] else {
         panic!("item 2 is shown");
@@ -29,6 +29,8 @@ fn detail(app: &App, revision: u32, message: ContentView) -> IntentStatus {
     IntentStatus::Completed(IntentReply::WorkItem(Box::new(WorkItemDetailView {
         item,
         message: Some(message),
+        attempts: Vec::new(),
+        linked: Vec::new(),
     })))
 }
 
@@ -124,7 +126,7 @@ fn a_blob_message_is_read_in_chunks_and_saved_whole() {
             panic!("one blob read, got {sent:?}");
         };
         assert_eq!(*at, offset as u64);
-        assert!(*len <= EDIT_CHUNK);
+        assert!(*len <= 32 * 1024, "the demo's negotiated chunk");
         let end = (offset + *len as usize).min(text.len());
         let chunk = BlobChunkView {
             digest: BlobDigest::of(&text),

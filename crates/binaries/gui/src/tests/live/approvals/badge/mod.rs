@@ -49,6 +49,7 @@ fn part(master: u8, entries: Vec<AttentionEntry>) -> MasterPart {
             phase: MasterPhase::Ready,
             device: None,
             capabilities: vec![],
+            max_blob_chunk: None,
         },
         list: Arc::new(SessionListView {
             loaded: true,

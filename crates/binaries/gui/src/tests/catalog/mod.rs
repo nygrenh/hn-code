@@ -23,6 +23,8 @@ mod grouping;
 mod offers;
 mod profiles;
 mod projects;
+mod rekey;
+mod unarchive;
 
 /// Records intents with ids that never repeat.
 #[derive(Debug, Default)]
@@ -109,6 +111,7 @@ fn two_masters() -> (Model, MasterId) {
         label: "server".into(),
         phase: MasterPhase::Ready,
         cached: false,
+        max_blob_chunk: None,
     });
     (model, other)
 }

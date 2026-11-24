@@ -58,6 +58,8 @@ pub(crate) enum DialogMsg {
     RenameCancel,
     /// Archives a project.
     Archive(Q<ProjectId>),
+    /// Unarchives a project.
+    Unarchive(Q<ProjectId>),
 }
 
 /// A master picker entry.

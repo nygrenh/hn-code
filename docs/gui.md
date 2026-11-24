@@ -56,7 +56,7 @@ When a master no longer knows this device, the GUI says so and asks you to pair 
 
 ## Projects and sessions
 
-**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine and an optional default branch (empty means detect). Each project can be renamed, or archived once all its sessions are archived or deleted: while it has live sessions, **Archive** is disabled and says why. An archived project cannot be unarchived. A rename is refused when another client changed the project first.
+**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine and an optional default branch (empty means detect). Each project can be renamed, or archived once all its sessions are archived or deleted: while it has live sessions, **Archive** is disabled and says why. An archived project shows **Unarchive**, sent against the revision shown; if another client changed the project first, the dialog says so and you can try again once the list refreshes. A rename is refused when another client changed the project first.
 
 **New session** on a project creates a session with the master's default mode and profile and opens it. Each session row has a menu to rename, archive, unarchive or delete it; deleting asks for confirmation and also removes the session's worktree, branch, log and blobs on the master. **Show archived** lists archived sessions. The search field filters the loaded sessions as you type; `Enter` searches every connected master.
 
@@ -76,7 +76,7 @@ The queue pane shows the active session's lanes: queued and running work, and re
 
 - **Move up** / **Move down** within its lane.
 - **Steer running turn** / **Send as next turn**: delivers a queued message into the running turn, or as its own turn.
-- **Edit**: replaces a queued message's text. The editor first loads the whole message from the master (a row shows only its start); **Save** stays disabled until it is loaded, and if it cannot be read the editor says so and nothing can be saved.
+- **Edit**: replaces a queued message's text. The editor first loads the whole message from the master (a row shows only its start); **Save** stays disabled until it is loaded, and if it cannot be read the editor says so and nothing can be saved. A long message is read in chunks of the size the connection negotiated, so **Edit** is disabled until the master is connected. Under the editor, the item's execution attempts (number, start, finish and state) and its retries are listed.
 - **Cancel** a queued item; **Retry** a failed, interrupted or stopped one.
 
 A change still on its way shows `sending` or `saving…`. One marked **not saved** is held in memory only (for example a long message that is uploaded first): it is lost if Tau exits before the master confirms it.
@@ -86,6 +86,8 @@ Every edit is checked against the item's revision, the one the editor loaded. Wh
 ## Model profiles
 
 **Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored) and adds new ones: a name, the provider kind (the master's kinds are shown as a hint), the model, an optional base URL and the API key. The key field is masked; the key is sent once with the profile and cleared from the form when you submit, whether or not the master accepts it, and is never shown again or logged. Leave it blank for a provider that needs none. A refused profile keeps the other fields for a fix and shows why. Each master has a refresh button that lists its profiles and modes again.
+
+**Replace key** on a listed profile replaces its stored API key. It needs the master connected; the new key is masked, sent once, and cleared from the form on every submit, whether or not the master accepts it.
 
 ## Approvals
 

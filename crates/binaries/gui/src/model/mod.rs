@@ -22,6 +22,8 @@ pub(crate) struct MasterRow {
     pub(crate) phase: MasterPhase,
     /// Whether its session list is the offline cache's, not the master's feed.
     pub(crate) cached: bool,
+    /// Largest blob chunk the connection negotiated; `None` until then.
+    pub(crate) max_blob_chunk: Option<u32>,
 }
 
 impl MasterRow {
@@ -91,6 +93,7 @@ impl Model {
                 label,
                 phase: connection.phase,
                 cached: part.list.source == ViewSource::Cache,
+                max_blob_chunk: connection.max_blob_chunk,
             });
             model.list.loaded &= part.list.loaded;
             model

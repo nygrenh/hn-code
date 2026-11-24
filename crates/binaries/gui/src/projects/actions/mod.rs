@@ -225,6 +225,7 @@ impl App {
             DialogMsg::RenameSubmit => self.project_rename_submit(),
             DialogMsg::RenameCancel => dialog.rename = None,
             DialogMsg::Archive(project) => self.project_archive(project),
+            DialogMsg::Unarchive(project) => self.project_unarchive(project),
             DialogMsg::Register => {
                 let Some(mutation) = dialog.mutation(&self.model) else {
                     dialog.note = Some("Name, path and master are required".into());

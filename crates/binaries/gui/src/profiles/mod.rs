@@ -1,18 +1,21 @@
-//! Model profiles: each master's list and a form that adds one with its API key.
+//! Model profiles: each master's list, a form that adds one with its API key,
+//! and replacing a stored profile's key.
 //!
-//! The key is typed into a secure field, moved into the intent on submit and
+//! A key is typed into a secure field, moved into the intent on submit and
 //! cleared from the form whatever the outcome; it is never shown or logged.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::re_exports::MasterId;
+use client_state::re_exports::{MasterId, ProfileId};
 
 use crate::connection::SecretText;
 use crate::model::Model;
 use crate::projects::MasterChoice;
 
+pub(crate) use rekey::Rekey;
 pub(crate) use view::view;
 
+mod rekey;
 mod update;
 mod view;
 
@@ -38,6 +41,8 @@ pub(crate) struct ProfileForm {
     pub(crate) note: Option<String>,
     /// Whether an add waits on the master.
     pub(crate) adding: bool,
+    /// A stored profile's key being replaced.
+    pub(crate) rekey: Option<Rekey>,
 }
 
 /// Profile screen events.
@@ -54,6 +59,14 @@ pub(crate) enum ProfilesMsg {
     Submit,
     /// Reads a master's profiles and modes again.
     Refresh(MasterId),
+    /// Starts replacing a profile's key.
+    RekeyStart(MasterId, ProfileId),
+    /// The new key changed.
+    RekeySecret(SecretText),
+    /// Sends the new key.
+    RekeySubmit,
+    /// Drops the replacement and its key.
+    RekeyCancel,
 }
 
 /// A form that passed the local checks.

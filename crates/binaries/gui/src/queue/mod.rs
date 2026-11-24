@@ -11,10 +11,13 @@ use iced::widget::text_editor;
 
 use crate::model::Model;
 
-pub(crate) use edit::{EDIT_CHUNK, Editing, Load};
+#[cfg(test)]
+pub(crate) use detail::{attempt_line, linked_line};
+pub(crate) use edit::{EDIT_UNAVAILABLE, Editing, Load};
 pub(crate) use rows::{LaneRows, QueueKey, Row, Shown, conflicts, lanes};
 pub(crate) use view::view;
 
+mod detail;
 mod edit;
 mod rows;
 mod update;

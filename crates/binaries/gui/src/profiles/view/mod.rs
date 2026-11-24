@@ -2,6 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use client_state::re_exports::MasterId;
 use client_state::view::ProfileView;
 use iced::widget::{
     Space, button, column, container, mouse_area, pick_list, row, scrollable, text_input,
@@ -38,14 +39,30 @@ fn input<'a>(
         .into()
 }
 
-fn profile_line<'a>(l: Look, profile: &'a ProfileView) -> Element<'a, Message> {
+fn profile_line<'a>(
+    app: &'a App,
+    l: Look,
+    master: MasterId,
+    profile: &'a ProfileView,
+) -> Element<'a, Message> {
     let p = l.pal;
     let key = if profile.has_secret {
         "key stored"
     } else {
         "no key"
     };
-    row![
+    let rekey = app
+        .profiles
+        .as_ref()
+        .and_then(|form| form.rekey.as_ref())
+        .filter(|r| r.master == master && r.profile == *profile.id.id());
+    let replace = (app.sink.is_some() && rekey.is_none()).then(|| {
+        button(l.label("Replace key", 11.5, p.muted))
+            .padding([2, 7])
+            .style(theme::ghost(p, false, theme::R_SM))
+            .on_press(msg(ProfilesMsg::RekeyStart(master, *profile.id.id())))
+    });
+    let line = row![
         l.label(profile.name.as_str(), 13.0, p.text).font(MEDIUM),
         l.label(
             format!("{} · {}", profile.provider_kind, profile.model),
@@ -55,10 +72,14 @@ fn profile_line<'a>(l: Look, profile: &'a ProfileView) -> Element<'a, Message> {
         Space::new().width(Fill),
         l.label(key, 11.0, p.faint),
     ]
+    .push(replace)
     .spacing(8)
-    .align_y(Center)
-    .padding([4, 4])
-    .into()
+    .align_y(Center);
+    let mut out = column![line].spacing(4).padding([4, 4]);
+    if let Some(rekey) = rekey {
+        out = out.push(super::rekey::field(l, rekey));
+    }
+    out.into()
 }
 
 fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
@@ -87,7 +108,7 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
             col = col.push(l.label("No profiles listed", 12.0, p.faint));
         }
         for profile in profiles {
-            col = col.push(profile_line(l, profile));
+            col = col.push(profile_line(app, l, master.id, profile));
         }
     }
     col.into()

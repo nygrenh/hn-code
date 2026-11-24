@@ -1,5 +1,4 @@
-//! Project rename and archive from the project dialog. The protocol has no
-//! project unarchive, so an archived project only shows its state.
+//! Project rename, archive and unarchive from the project dialog.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
@@ -134,7 +133,7 @@ fn rename_field<'a>(l: Look, value: &'a str) -> Element<'a, Message> {
     .into()
 }
 
-/// One registered project with its rename and archive actions.
+/// One registered project with its rename, archive or unarchive actions.
 pub(super) fn project_line<'a>(
     l: Look,
     app: &'a App,
@@ -161,6 +160,10 @@ pub(super) fn project_line<'a>(
             head = head.push(l.label("archived", 11.0, p.faint));
         }
         head = head.push(Space::new().width(Fill));
+        if app.sink.is_some() && project.archived {
+            let unarchive = msg(DialogMsg::Unarchive(project.id));
+            head = head.push(action(l, "Unarchive", Some(unarchive)));
+        }
         if app.sink.is_some() && !project.archived {
             let live = app.live_sessions(project.id);
             let archive = action(
