@@ -21,7 +21,7 @@ use session::{
 };
 use session_sqlite::SqliteSessionStore;
 use tokio::sync::Notify;
-use work_queue::WorkItem;
+use work_queue::{ItemHistory, WorkItem};
 
 /// Which commit the fault hits.
 #[derive(Clone, Copy, Debug)]
@@ -224,6 +224,14 @@ impl SessionDb for FaultyDb {
 
     fn work_item(&self, item: ItemId) -> BoxFuture<'_, Result<Option<WorkItem>, session::Error>> {
         self.inner.work_item(item)
+    }
+
+    fn item_history(
+        &self,
+        item: ItemId,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<ItemHistory, session::Error>> {
+        self.inner.item_history(item, limit)
     }
 
     fn branch_view(
