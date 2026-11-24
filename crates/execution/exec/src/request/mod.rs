@@ -18,11 +18,46 @@ pub const DEFAULT_PREVIEW_BYTES: usize = 4 * 1024;
 /// Largest inline output preview a request may ask for.
 pub const MAX_PREVIEW_BYTES: usize = 24 * 1024;
 /// Parent variables [`Environment::standard`] passes through; none carry credentials.
+#[cfg(not(windows))]
 pub const STANDARD_INHERITED: &[&str] = &[
     "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TERM",
 ];
 
-/// What to run: an argv vector or a `/bin/sh -c` script.
+/// Parent variables [`Environment::standard`] passes through; none carry credentials.
+///
+/// Windows programs, `cmd.exe` included, need these system and profile locations to start.
+#[cfg(windows)]
+pub const STANDARD_INHERITED: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "ComSpec",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "USERNAME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "CommonProgramFiles",
+    "CommonProgramFiles(x86)",
+    "CommonProgramW6432",
+    "PROCESSOR_ARCHITECTURE",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+];
+
+/// What to run: an argv vector or a platform shell script.
+///
+/// The executor picks the shell: `/bin/sh -c` on unix, `cmd.exe /D /S /C` on Windows.
+/// A script is written in that shell's syntax; argv lines need no shell.
 #[derive(Clone, Eq, PartialEq)]
 pub struct CommandLine(Line);
 
@@ -60,7 +95,7 @@ impl CommandLine {
         Ok(Self(Line::Argv { program, arguments }))
     }
 
-    /// Runs `script` with `/bin/sh -c`.
+    /// Runs `script` in the platform shell: `/bin/sh -c` on unix, `cmd.exe` on Windows.
     ///
     /// # Errors
     /// [`ErrorKind::InvalidRequest`] for an empty script, a NUL byte or more than
@@ -185,7 +220,7 @@ impl Environment {
         Self::default()
     }
 
-    /// Inherits only [`STANDARD_INHERITED`].
+    /// Inherits only [`STANDARD_INHERITED`], whose names depend on the platform.
     pub fn standard() -> Self {
         Self {
             inherited: STANDARD_INHERITED.iter().map(OsString::from).collect(),

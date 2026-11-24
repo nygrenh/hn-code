@@ -13,7 +13,7 @@ if ! command -v "${CC_x86_64_pc_windows_gnu:-x86_64-w64-mingw32-gcc}" >/dev/null
 	exit 1
 fi
 
-packages=(-p tau-master -p tau-exec-local -p tau-worktree-git -p tau-process-tree-base)
+packages=(-p tau-master -p tau-exec -p tau-exec-local -p tau-worktree-git -p tau-process-tree-base)
 
 cargo check --locked --target "${target}" "${packages[@]}" --all-targets
 cargo clippy --locked --target "${target}" "${packages[@]}" --all-targets --all-features -- -D warnings
