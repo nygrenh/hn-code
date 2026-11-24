@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use client_state::view::{Mutation, ProfileParams, SecretBytes};
 
-use crate::invite::InviteInput;
+use crate::invite;
 use crate::secret::read_line;
 
 const CODE: &str = "5ec2e75ec2e75ec2e75ec2e75ec2e75e";
@@ -46,9 +46,9 @@ fn debug_output_never_shows_secrets() {
     let uri = format!(
         "tau://pair?key={KEY}&invite=00000000-0000-4000-8000-0000000000aa&code={CODE}&endpoint=ws://a"
     );
-    let invite = InviteInput::from_uri(&uri).unwrap();
+    let invite = invite::from_uri(&uri).unwrap();
     assert!(!format!("{invite:?}").contains(CODE));
-    let runtime_invite = invite.into_invite(None, String::from("laptop"));
+    let runtime_invite = invite::into_invite(&invite, None, String::from("laptop"));
     let debug = format!("{runtime_invite:?}");
     assert!(
         !debug.contains(CODE) && !debug.contains("5ec2e7"),

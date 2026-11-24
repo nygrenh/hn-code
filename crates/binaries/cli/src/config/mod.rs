@@ -23,6 +23,8 @@ pub(crate) struct Settings {
     conflict: ConflictPolicy,
     idempotency_key: Option<IdempotencyKey>,
     json: bool,
+    /// `--master`: only the master it names connects on start.
+    master: Option<String>,
 }
 
 impl Settings {
@@ -49,6 +51,7 @@ impl Settings {
             conflict: ConflictPolicy::Discard,
             idempotency_key: None,
             json: false,
+            master: None,
         })
     }
 
@@ -80,6 +83,18 @@ impl Settings {
     pub(crate) const fn with_json(mut self, json: bool) -> Self {
         self.json = json;
         self
+    }
+
+    /// Connects only the master `wanted` names (a label or an id prefix) on start.
+    #[must_use]
+    pub(crate) fn with_master(mut self, wanted: Option<String>) -> Self {
+        self.master = wanted;
+        self
+    }
+
+    /// The `--master` selection, if any.
+    pub(crate) fn master(&self) -> Option<&str> {
+        self.master.as_deref()
     }
 
     /// Whether `--json` was given.

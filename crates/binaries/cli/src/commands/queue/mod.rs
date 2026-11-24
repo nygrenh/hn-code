@@ -8,8 +8,8 @@ use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ItemId, SessionId};
 use client_state::view::{
-    ClientEvent, Delivery, Intent, IntentReply, Mutation, Q, QueueEntry, QueueMove, QueueView,
-    ReadRequest, WorkItemView,
+    ClientEvent, Delivery, Intent, IntentId, IntentReply, Mutation, OutboxPersistence, OutboxRow,
+    ProvisionalItem, Q, QueueEntry, QueueMove, QueueView, ReadRequest, WorkItemView,
 };
 use serde_json::{Value, json};
 
@@ -139,11 +139,15 @@ async fn follow(
     client.handle().intent(open).map_err(Error::runtime)?;
     let mut shown: Option<QueueView> = None;
     loop {
-        if let Some(view) = client.handle().snapshot().queue(session)
+        let snapshot = client.handle().snapshot();
+        if let Some(view) = snapshot.queue(session)
             && view.loaded
             && shown.as_ref() != Some(view.as_ref())
         {
-            print_view(view, json)?;
+            let outbox = snapshot
+                .master(session.master())
+                .map_or(&[][..], |master| master.outbox());
+            print_view(view, outbox, json)?;
             shown = Some(view.as_ref().clone());
         }
         if let Update::Event(event) = client.next_update().await?
@@ -155,7 +159,7 @@ async fn follow(
     }
 }
 
-fn print_view(view: &QueueView, json: bool) -> Result<(), Error> {
+fn print_view(view: &QueueView, outbox: &[OutboxRow], json: bool) -> Result<(), Error> {
     if json {
         let lanes: Vec<Value> = view
             .lanes
@@ -173,6 +177,7 @@ fn print_view(view: &QueueView, json: bool) -> Result<(), Error> {
                             "provisional": {
                                 "intent": provisional.intent.get(),
                                 "preview": provisional.preview,
+                                "saved": saved(provisional.intent, outbox),
                             }
                         }),
                         _ => json!({}),
@@ -191,7 +196,35 @@ fn print_view(view: &QueueView, json: bool) -> Result<(), Error> {
     for item in view.items() {
         output::line(&item_text(item))?;
     }
+    for lane in &view.lanes {
+        for entry in &lane.entries {
+            if let QueueEntry::Provisional(provisional) = entry {
+                let saved = saved(provisional.intent, outbox);
+                output::line(&provisional_text(provisional, saved))?;
+            }
+        }
+    }
     Ok(())
+}
+
+/// Whether the outbox keeps `intent` past this process; unknown intents count as saved.
+pub(crate) fn saved(intent: IntentId, outbox: &[OutboxRow]) -> bool {
+    !outbox
+        .iter()
+        .any(|row| row.intent == intent && row.persistence == OutboxPersistence::MemoryOnly)
+}
+
+/// One text row of a change the master has not confirmed yet.
+pub(crate) fn provisional_text(provisional: &ProvisionalItem, saved: bool) -> String {
+    let marker = if saved { "" } else { "  [not saved]" };
+    format!(
+        "pending  {}{marker}",
+        provisional
+            .preview
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    )
 }
 
 /// The item's current revision: `given`, else read from the master.

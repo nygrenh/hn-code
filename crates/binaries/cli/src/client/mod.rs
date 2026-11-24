@@ -16,7 +16,7 @@ use key_store::FileKeyStore;
 use observe_base::tracing::{debug, warn};
 
 use crate::config::Settings;
-use crate::store::Store;
+use crate::store::{StartConnect, Store};
 
 /// How long shutdown waits for goodbyes and task joins.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -68,7 +68,8 @@ pub(crate) enum Offline {
 
 impl Client {
     /// Opens the key store and `client.db` under the config directory and
-    /// starts the runtime, which connects every auto-connect master.
+    /// starts the runtime, which connects every auto-connect master, or with
+    /// `--master` only the one it names.
     ///
     /// # Errors
     ///
@@ -91,7 +92,12 @@ impl Client {
         })
         .await?;
         let keys: Arc<dyn KeyStore> = Arc::new(keys);
-        let started = ClientRuntime::start(settings.runtime(), keys, store.runtime_stores()).await;
+        let start = match settings.master() {
+            Some(wanted) => StartConnect::Only(select(&records, Some(wanted)).ok()),
+            None => StartConnect::Registered,
+        };
+        let stores = store.runtime_stores(start);
+        let started = ClientRuntime::start(settings.runtime(), keys, stores).await;
         let (runtime, events) = match started {
             Ok(started) => started,
             Err(error) => {
@@ -167,8 +173,8 @@ impl Client {
     /// # Errors
     ///
     /// [`ErrorKind::Pairing`] when the master does not know this device,
-    /// [`ErrorKind::Unreachable`] for a terminal phase or no connection
-    /// before the deadline.
+    /// [`ErrorKind::Unreachable`] for a terminal phase, a failed connection
+    /// attempt or no connection before the deadline.
     pub(crate) async fn ready(&mut self, master: MasterId) -> Result<(), Error> {
         match self.ready_or_cached(master, Offline::Refuse).await? {
             Reach::Online => Ok(()),
@@ -181,7 +187,8 @@ impl Client {
 
     /// As [`Client::ready`]; with [`Offline::UseCache`] an unreachable master
     /// whose session list the offline cache holds is [`Reach::Cached`] once a
-    /// connection attempt failed or the deadline passed. A master that does
+    /// connection attempt failed or the deadline passed. Without that cache a
+    /// failed attempt is [`ErrorKind::Unreachable`] at once. A master that does
     /// not connect on start is connected now.
     ///
     /// # Errors
@@ -208,8 +215,12 @@ impl Client {
                     .intent(Intent::Connect(master))
                     .map_err(Error::runtime)?;
             }
-            if cached && matches!(phase, Some(MasterPhase::Backoff { .. })) {
-                return Ok(Reach::Cached);
+            // A failed attempt settles it: retrying until the deadline only delays the answer.
+            if matches!(phase, Some(MasterPhase::Backoff { .. })) {
+                if cached {
+                    return Ok(Reach::Cached);
+                }
+                return Err(cli_err!(Unreachable, "the master could not be reached"));
             }
             match phase {
                 Some(MasterPhase::Ready) => return Ok(Reach::Online),
@@ -276,6 +287,12 @@ impl Client {
         };
         debug!(?intent, "sending");
         let master = intent.master();
+        let change = match &intent {
+            Intent::Mutate(mutation) | Intent::MutateKeyed { mutation, .. } => {
+                Some(mutation.kind())
+            }
+            _ => None,
+        };
         let id = self.handle.intent(intent).map_err(Error::runtime)?;
         loop {
             let event = tokio::time::timeout_at(deadline, self.next_event())
@@ -293,7 +310,7 @@ impl Client {
                     match status {
                         IntentStatus::Completed(reply) => return Ok(reply),
                         IntentStatus::Failed(failure) => {
-                            return Err(Error::intent(&failure, self.own_device(master)));
+                            return Err(Error::intent(&failure, self.own_device(master), change));
                         }
                         // Rebases ran out: drop the held change so nothing lingers.
                         IntentStatus::Conflict(failure) => {
@@ -308,6 +325,7 @@ impl Client {
                             return Err(Error::intent(
                                 &IntentFailure::Conflict(failure),
                                 self.own_device(master),
+                                change,
                             ));
                         }
                         _ => {}

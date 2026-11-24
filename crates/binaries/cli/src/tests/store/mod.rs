@@ -15,7 +15,7 @@ use crate::client::{local_store_warning, operation_name, select};
 use crate::commands::devices::pick_device;
 use crate::commands::listing::cached;
 use crate::config::Settings;
-use crate::store::Store;
+use crate::store::{StartConnect, Store};
 
 fn at(millis: i64) -> Timestamp {
     Timestamp::from_unix_millis(1_700_000_000_000 + millis).unwrap()
@@ -99,9 +99,56 @@ fn store_creates_a_private_client_db_and_sets_auto_connect() {
 /// The registry port of the store, for seeding a record.
 fn registry_port(store: &Store) -> std::sync::Arc<dyn ClientRegistry> {
     store
-        .runtime_stores()
+        .runtime_stores(StartConnect::Registered)
         .registry
         .expect("the store backs the registry")
+}
+
+#[test]
+fn a_focused_start_masks_auto_connect_of_other_masters_without_storing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&settings(dir.path())).unwrap();
+    let home = record(1, "home");
+    let work = record(2, "work");
+    let mut lazy = record(3, "lazy");
+    lazy.auto_connect = false;
+    for entry in [&home, &work, &lazy] {
+        registry_port(&store).upsert_master(entry).unwrap();
+    }
+    let auto = |start| {
+        let mut seen: Vec<(String, bool)> = store
+            .runtime_stores(start)
+            .registry
+            .unwrap()
+            .masters()
+            .unwrap()
+            .into_iter()
+            .map(|record| (record.label, record.auto_connect))
+            .collect();
+        seen.sort();
+        seen
+    };
+    let owned = |pairs: [(&str, bool); 3]| pairs.map(|(label, on)| (label.to_owned(), on)).to_vec();
+    assert_eq!(
+        auto(StartConnect::Only(Some(work.master_id()))),
+        owned([("home", false), ("lazy", false), ("work", true)])
+    );
+    assert_eq!(
+        auto(StartConnect::Only(Some(lazy.master_id()))),
+        owned([("home", false), ("lazy", false), ("work", false)]),
+        "focus never turns connect-on-start on"
+    );
+    assert_eq!(
+        auto(StartConnect::Only(None)),
+        owned([("home", false), ("lazy", false), ("work", false)]),
+        "an unmatched --master connects nothing"
+    );
+    assert_eq!(
+        auto(StartConnect::Registered),
+        owned([("home", true), ("lazy", false), ("work", true)]),
+        "the stored setting is unchanged"
+    );
+    store.close();
 }
 
 #[test]

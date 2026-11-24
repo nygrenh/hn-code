@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use client_state::re_exports::DeviceId;
-use client_state::view::{IntentFailure, PreconditionView, RpcFailureDetail};
+use client_state::view::{IntentFailure, MutationKind, PreconditionView, RpcFailureDetail};
 use observe_base::tracing::debug;
 
 /// Machine-readable name of an error kind, for `--json`.
@@ -58,8 +58,13 @@ impl Error {
     }
 
     /// An intent that ended without success; `own` is this device on the
-    /// intent's master, for saying who won an approval race.
-    pub(crate) fn intent(failure: &IntentFailure, own: Option<DeviceId>) -> Self {
+    /// intent's master, for saying who won an approval race, and `change` the
+    /// kind of change it sent, for wording a stale-revision hint.
+    pub(crate) fn intent(
+        failure: &IntentFailure,
+        own: Option<DeviceId>,
+        change: Option<MutationKind>,
+    ) -> Self {
         let message = failure.to_string();
         match failure {
             IntentFailure::ApprovalResolved { state, by } => cli_err!(
@@ -74,7 +79,7 @@ impl Error {
             IntentFailure::Conflict(failure) => {
                 let hint = match failure.detail {
                     RpcFailureDetail::Precondition(PreconditionView::Revision(current)) => {
-                        format!(" (the item is at revision {current}; rerun or pass --rebase)")
+                        revision_hint(current, change)
                     }
                     RpcFailureDetail::Precondition(PreconditionView::LastDevice) => String::from(
                         " (it is the master's last active device; revoke it on the master itself)",
@@ -108,5 +113,16 @@ impl Error {
     /// The terminal could not be driven.
     pub(crate) fn terminal(message: &'static str, error: tui_inline::Error) -> Self {
         cli_err!(Terminal, message, error)
+    }
+}
+
+/// What to do about a stale revision: projects are reread on a rerun, queue
+/// items can also be rebased.
+fn revision_hint(current: u32, change: Option<MutationKind>) -> String {
+    match change {
+        Some(MutationKind::UpdateProject) => {
+            format!(" (the project changed and is at revision {current}; rerun)")
+        }
+        _ => format!(" (the item is at revision {current}; rerun or pass --rebase)"),
     }
 }

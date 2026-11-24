@@ -4,7 +4,7 @@ use crate::prelude::*;
 use client_runtime::re_exports::view::{Intent, IntentReply, Mutation};
 use client_runtime::re_exports::{MasterId, RegistryRecord};
 use client_runtime::{ClientHandle, RuntimeEvent};
-use client_state::view::{ClientEvent, DeviceView};
+use client_state::view::{ClientEvent, DeviceView, InviteParts};
 use observe_base::tracing::debug;
 use serde_json::json;
 
@@ -12,7 +12,7 @@ use super::unexpected;
 use crate::args::{MastersAdd, MastersRm, MastersSet, Switch};
 use crate::client::{Client, blocking, select};
 use crate::config::{Settings, default_device_name};
-use crate::invite::InviteInput;
+use crate::invite;
 use crate::output;
 use crate::secret::read_secret;
 use crate::store::Store;
@@ -25,9 +25,9 @@ use crate::store::Store;
 /// master, [`ErrorKind::Pairing`] when the master refuses the invite, and
 /// [`ErrorKind::Unreachable`] when it cannot be reached or is not the pinned key.
 pub(crate) async fn add(settings: &Settings, args: MastersAdd, json: bool) -> Result<Exit, Error> {
-    let input = read_invite(&args).await?;
+    let parts = read_invite(&args).await?;
     let device_name = args.device_name.clone().unwrap_or_else(default_device_name);
-    let invite = input.into_invite(args.label.clone(), device_name);
+    let invite = invite::into_invite(&parts, args.label.clone(), device_name);
     let label = invite.label.clone();
     let mut client = Client::start(settings).await?;
     let result = pair(&mut client, invite).await;
@@ -51,15 +51,15 @@ pub(crate) async fn add(settings: &Settings, args: MastersAdd, json: bool) -> Re
     Ok(Exit::Success)
 }
 
-async fn read_invite(args: &MastersAdd) -> Result<InviteInput, Error> {
+async fn read_invite(args: &MastersAdd) -> Result<InviteParts, Error> {
     match (&args.master_key, args.invite_id) {
         (Some(key), Some(invite_id)) => {
             let code = blocking(|| read_secret("Pairing code: ")).await?;
-            InviteInput::from_parts(key, invite_id, args.endpoint.clone(), code.as_str()?)
+            invite::from_parts(key, invite_id, &args.endpoint, code.as_str()?)
         }
         _ => {
             let uri = blocking(|| read_secret("Invite URI: ")).await?;
-            InviteInput::from_uri(uri.as_str()?)
+            invite::from_uri(uri.as_str()?)
         }
     }
 }
@@ -231,7 +231,8 @@ pub(crate) async fn remove(
         .find(|record| record.master_id() == master)
         .map(|record| record.label.clone())
         .unwrap_or_default();
-    let mut client = Client::start(settings).await?;
+    let focused = settings.clone().with_master(Some(args.master.clone()));
+    let mut client = Client::start(&focused).await?;
     if args.revoke
         && let Err(error) = revoke_self(&mut client, master).await
     {
