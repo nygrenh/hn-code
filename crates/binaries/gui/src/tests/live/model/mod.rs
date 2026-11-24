@@ -22,6 +22,7 @@ fn part(master: u8, label: &str, rows: Vec<SessionRow>) -> MasterPart {
             phase: MasterPhase::Ready,
             device: None,
             capabilities: vec![],
+            max_blob_chunk: None,
         },
         list: Arc::new(SessionListView {
             projects: vec![],

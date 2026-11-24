@@ -104,6 +104,7 @@ pub(crate) fn model() -> Result<Model, Error> {
             label: "demo".into(),
             phase: MasterPhase::Ready,
             cached: false,
+            max_blob_chunk: Some(32 * 1024),
         }],
         awaiting: Vec::new(),
     })

@@ -28,10 +28,12 @@ fn failed_text(tracked: &Tracked) -> &'static str {
         Tracked::Register(_) => "Project not registered",
         Tracked::RenameProject(_) => "Project not renamed",
         Tracked::ArchiveProject(_) => "Project not archived",
+        Tracked::UnarchiveProject(_) => "Project not unarchived",
         Tracked::Branch(_) => "Branch not switched",
         Tracked::Regenerate(_) => "Turn not regenerated",
         Tracked::Edit(..) => "Edited message not sent",
         Tracked::AddProfile(_) => "Profile not added",
+        Tracked::ProfileSecret(_) => "Key not replaced",
     }
 }
 
@@ -68,6 +70,9 @@ impl App {
             (Tracked::AddProfile(master), IntentReply::Profile(profile, _)) => {
                 self.profile_added(master, profile);
             }
+            (Tracked::ProfileSecret(master), IntentReply::Profile(profile, _)) => {
+                self.profile_rekeyed(master, profile);
+            }
             (Tracked::Search(master, query), IntentReply::Sessions { rows, .. }) => {
                 if let Some(results) = &mut self.catalog.results
                     && results.query == query
@@ -80,6 +85,9 @@ impl App {
                 self.open_active();
             }
             (Tracked::Delete(session), _) => self.forget_session(session),
+            (Tracked::UnarchiveProject(_), IntentReply::Project(project, _)) => {
+                self.project_unarchived(project);
+            }
             (Tracked::Register(_), IntentReply::Project(project, _)) => {
                 if let Some(dialog) = &mut self.catalog.dialog {
                     *dialog = super::Dialog {
@@ -110,6 +118,16 @@ impl App {
                 if let Some(form) = &mut self.profiles {
                     form.adding = false;
                     form.note = Some(format!("{what}: {failure}"));
+                    return;
+                }
+            }
+            Tracked::UnarchiveProject(_) => {
+                if self.project_unarchive_failed(failure) {
+                    return;
+                }
+            }
+            Tracked::ProfileSecret(_) => {
+                if self.rekey_failed(failure) {
                     return;
                 }
             }

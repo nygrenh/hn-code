@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use client_state::view::{
-    Delivery, IntentId, ItemKind, ItemState, OutboxState, ProvisionalItem, QueueEntry, QueueItemRow,
+    Delivery, IntentId, ItemKind, ItemState, OutboxPersistence, OutboxState, ProvisionalItem,
+    QueueEntry, QueueItemRow,
 };
 
 use crate::app::Message;
@@ -23,6 +24,7 @@ fn memory_only_changes_mark_their_rows() {
             overrides: None,
             retry_of: None,
             state: OutboxState::Pending,
+            persistence: OutboxPersistence::MemoryOnly,
         });
         let edited = QueueEntry::Item(Box::new(QueueItemRow {
             item: item(session, 1, ItemState::Queued, 3),

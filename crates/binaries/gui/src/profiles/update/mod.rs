@@ -6,6 +6,7 @@ use client_state::re_exports::MasterId;
 use client_state::view::{Intent, Mutation, ProfileParams, ProfileView, SecretBytes};
 
 use crate::app::App;
+use crate::connection::SecretText;
 use crate::projects::Tracked;
 
 use super::{ProfileForm, ProfilesMsg};
@@ -34,6 +35,21 @@ impl App {
             ProfilesMsg::BaseUrl(text) => form.base_url = text,
             ProfilesMsg::Secret(text) => form.secret = text,
             ProfilesMsg::Submit => self.profile_submit(),
+            ProfilesMsg::RekeyStart(master, profile) => {
+                form.rekey = Some(super::Rekey {
+                    master,
+                    profile,
+                    secret: SecretText::default(),
+                    sending: false,
+                });
+            }
+            ProfilesMsg::RekeySecret(text) => {
+                if let Some(rekey) = form.rekey.as_mut().filter(|r| !r.sending) {
+                    rekey.secret = text;
+                }
+            }
+            ProfilesMsg::RekeySubmit => self.rekey_submit(),
+            ProfilesMsg::RekeyCancel => form.rekey = None,
         }
     }
 

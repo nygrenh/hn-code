@@ -8,9 +8,9 @@ use std::sync::Arc;
 use client_state::re_exports::{ItemId, SessionId, Timestamp};
 use client_state::view::{
     Actor, ClientEvent, ConflictResolution, Delivery, Intent, IntentFailure, IntentId,
-    IntentStatus, ItemKind, ItemState, LaneKind, Mutation, OutboxState, ProvisionalItem, Q,
-    QueueEntry, QueueItemRow, QueueLane, QueueMove, QueueView, RpcCode, RpcFailure,
-    RpcFailureDetail, SyncState, WorkItemView,
+    IntentStatus, ItemKind, ItemState, LaneKind, Mutation, OutboxPersistence, OutboxState,
+    ProvisionalItem, Q, QueueEntry, QueueItemRow, QueueLane, QueueMove, QueueView, RpcCode,
+    RpcFailure, RpcFailureDetail, SyncState, WorkItemView,
 };
 
 use crate::app::{App, Message};
@@ -18,6 +18,7 @@ use crate::queue::{self, QueueKey, QueueMsg, RECENT_FINISHED, Row, Shown, Target
 
 use super::{connected, live_app};
 
+mod detail;
 mod edit;
 mod unsaved;
 
@@ -345,6 +346,7 @@ fn provisional_rows_show_sending_and_allow_nothing() {
             overrides: None,
             retry_of: None,
             state: OutboxState::Sent,
+            persistence: OutboxPersistence::Stored,
         });
         queue_view(session, vec![provisional])
     });

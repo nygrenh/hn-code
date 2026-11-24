@@ -7,7 +7,7 @@ use client_state::view::{
     ConflictResolution, Delivery, ItemState, OutboxState, Q, QueueMove, QueueView,
 };
 use iced::widget::tooltip::Position::Bottom;
-use iced::widget::{Space, button, column, container, keyed_column, row, scrollable, text_editor};
+use iced::widget::{Space, button, column, container, keyed_column, row, scrollable};
 use iced::{Center, Color, Element, Fill};
 
 use crate::app::{App, Message};
@@ -15,8 +15,9 @@ use crate::icons::{Icon, icon};
 use crate::theme::{self, Pal};
 use crate::ui::{Look, MEDIUM};
 
-use super::edit::EDITOR_ID;
-use super::{Editing, LaneRows, Load, QueueMsg, QueueUi, Row, Shown, Target, conflicts, lanes};
+use super::detail::editor;
+use super::edit::EDIT_UNAVAILABLE;
+use super::{LaneRows, QueueMsg, QueueUi, Row, Shown, Target, conflicts, lanes};
 
 /// Marks a row whose change is held in memory only.
 const UNSAVED: &str = "not saved";
@@ -33,7 +34,7 @@ fn empty<'a>(l: Look, text: &'a str) -> Element<'a, Message> {
 }
 
 /// A small text button; disabled without a message.
-fn text_btn<'a>(
+pub(super) fn text_btn<'a>(
     l: Look,
     label: &'a str,
     color: Color,
@@ -205,13 +206,13 @@ fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Ele
             Some(editing) if editing.target.item == t.item && editing.target.session == session => {
                 out = out.push(editor(l, editing));
             }
-            _ => out = out.push(actions(l, t, &r)),
+            _ => out = out.push(actions(l, t, &r, app.edit_chunk(session).is_some())),
         }
     }
     out.into()
 }
 
-fn actions<'a>(l: Look, t: Target, r: &Row<'_>) -> Element<'a, Message> {
+fn actions<'a>(l: Look, t: Target, r: &Row<'_>, can_read: bool) -> Element<'a, Message> {
     let p = l.pal;
     let mut bar = row![Space::new().width(78)].spacing(4).align_y(Center);
     if let Some(anchor) = r.up {
@@ -244,8 +245,11 @@ fn actions<'a>(l: Look, t: Target, r: &Row<'_>) -> Element<'a, Message> {
             Some(msg(QueueMsg::Steer(t, to))),
         ));
     }
-    if r.can_edit {
+    if r.can_edit && can_read {
         bar = bar.push(text_btn(l, "Edit", p.text, Some(msg(QueueMsg::Edit(t)))));
+    } else if r.can_edit {
+        let edit = text_btn(l, "Edit", p.faint, None);
+        bar = bar.push(l.tip(edit, EDIT_UNAVAILABLE, None, Bottom));
     }
     if r.can_retry {
         bar = bar.push(text_btn(l, "Retry", p.text, Some(msg(QueueMsg::Retry(t)))));
@@ -254,38 +258,4 @@ fn actions<'a>(l: Look, t: Target, r: &Row<'_>) -> Element<'a, Message> {
         bar = bar.push(text_btn(l, "Cancel", p.red, Some(msg(QueueMsg::Cancel(t)))));
     }
     bar.into()
-}
-
-fn editor<'a>(l: Look, editing: &'a Editing) -> Element<'a, Message> {
-    let p = l.pal;
-    let mut input = text_editor(&editing.content).id(EDITOR_ID);
-    if editing.ready() {
-        input = input.on_action(|a| msg(QueueMsg::EditAction(a)));
-    }
-    let input = input
-        .size(l.ui(13.0))
-        .padding([6, 6])
-        .min_height(60)
-        .max_height(200)
-        .style(theme::editor(p));
-    let (hint, color) = match &editing.load {
-        Load::Ready => ("Saving replaces the whole queued message.", p.faint),
-        Load::Failed(why) => (why.as_str(), p.red),
-        Load::Item(_) | Load::Blob(..) => ("Loading the whole message…", p.faint),
-    };
-    let save = editing.ready().then(|| msg(QueueMsg::SaveEdit));
-    column![
-        input,
-        row![
-            l.label(hint, 11.0, color),
-            Space::new().width(Fill),
-            text_btn(l, "Discard", p.muted, Some(msg(QueueMsg::DiscardEdit))),
-            text_btn(l, "Save", p.text, save),
-        ]
-        .spacing(6)
-        .align_y(Center),
-    ]
-    .spacing(6)
-    .padding([0, 8])
-    .into()
 }

@@ -1,12 +1,14 @@
 //! Editing a queued turn: the whole message is read first (`GetWorkItem`, then
-//! its blob chunk by chunk), and the edit is sent against that read's revision.
+//! its blob chunk by chunk, at the negotiated `max_blob_chunk`), and the edit is
+//! sent against that read's revision.
 use crate::prelude::*;
 
 use std::fmt;
 
+use client_state::re_exports::{ItemId, SessionId};
 use client_state::view::{
-    BlobText, BlobTextStep, ContentView, Intent, IntentId, IntentReply, IntentStatus, Q,
-    ReadRequest, WorkItemDetailView,
+    AttemptView, BlobText, BlobTextStep, ContentView, Intent, IntentId, IntentReply, IntentStatus,
+    Q, ReadRequest, WorkItemDetailView,
 };
 use iced::Task;
 use iced::widget::{operation, text_editor};
@@ -17,9 +19,8 @@ use super::Target;
 
 /// The queue editor's widget id.
 pub(crate) const EDITOR_ID: &str = "queue-edit";
-/// Bytes asked per blob read: the lowest codec default of the negotiated
-/// `max_blob_chunk`, which the client runtime does not expose.
-pub(crate) const EDIT_CHUNK: u32 = 32 * 1024;
+/// Why Edit is unavailable before the connection negotiated its chunk limit.
+pub(crate) const EDIT_UNAVAILABLE: &str = "Editing needs a connected master";
 
 /// How far reading the message to edit has come.
 #[derive(Debug)]
@@ -42,6 +43,10 @@ pub(crate) struct Editing {
     pub(crate) content: text_editor::Content,
     /// The read of the whole message.
     pub(crate) load: Load,
+    /// Execution attempts the read reported, oldest first.
+    pub(crate) attempts: Vec<AttemptView>,
+    /// Retries of the item the read reported, oldest first.
+    pub(crate) linked: Vec<ItemId>,
 }
 
 impl fmt::Debug for Editing {
@@ -50,6 +55,8 @@ impl fmt::Debug for Editing {
             .debug_struct("Editing")
             .field("target", &self.target)
             .field("load", &self.load)
+            .field("attempts", &self.attempts)
+            .field("linked", &self.linked)
             .finish_non_exhaustive()
     }
 }
@@ -70,9 +77,22 @@ impl Editing {
 }
 
 impl App {
-    /// Opens the editor and reads the item's whole message.
+    /// The blob chunk limit the master of `session` negotiated, if connected.
+    pub(crate) fn edit_chunk(&self, session: Q<SessionId>) -> Option<u32> {
+        self.model
+            .master(session.master())
+            .and_then(|m| m.max_blob_chunk)
+            .filter(|chunk| *chunk > 0)
+    }
+
+    /// Opens the editor and reads the item's whole message; refused until the
+    /// chunk limit is negotiated.
     pub(super) fn queue_edit(&mut self, t: Target) -> Task<Message> {
         self.queue.selected = Some(Q::new(t.session.master(), t.item));
+        if self.edit_chunk(t.session).is_none() {
+            self.notice = Some(EDIT_UNAVAILABLE.into());
+            return Task::none();
+        }
         let read = Intent::Read(ReadRequest::GetWorkItem {
             session: t.session,
             item: t.item,
@@ -86,6 +106,8 @@ impl App {
             target: t,
             content: text_editor::Content::new(),
             load,
+            attempts: Vec::new(),
+            linked: Vec::new(),
         });
         operation::focus(EDITOR_ID)
     }
@@ -125,6 +147,11 @@ impl App {
     }
 
     fn edit_detail(&mut self, detail: &WorkItemDetailView) -> Result<Load, String> {
+        let chunk = self
+            .queue
+            .editing
+            .as_ref()
+            .and_then(|e| self.edit_chunk(e.target.session));
         let Some(editing) = &mut self.queue.editing else {
             return Err("the editor closed".into());
         };
@@ -132,6 +159,8 @@ impl App {
             return Err("another item was read".into());
         }
         editing.target.revision = detail.item.revision;
+        editing.attempts.clone_from(&detail.attempts);
+        editing.linked.clone_from(&detail.linked);
         match &detail.message {
             Some(ContentView::Inline(text)) => {
                 self.edit_fill(text);
@@ -139,7 +168,8 @@ impl App {
             }
             Some(ContentView::Blob { blob, .. }) => {
                 let session = editing.target.session;
-                let mut reader = BlobText::new(session, blob.clone(), EDIT_CHUNK)
+                let chunk = chunk.ok_or("the connection closed")?;
+                let mut reader = BlobText::new(session, blob.clone(), chunk)
                     .map_err(|error| error.to_string())?;
                 let step = reader.start().map_err(|error| error.to_string())?;
                 self.edit_step(Box::new(reader), step)

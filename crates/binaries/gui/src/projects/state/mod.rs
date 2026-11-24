@@ -42,6 +42,8 @@ pub(crate) enum Tracked {
     RenameProject(Q<ProjectId>),
     /// A project archive.
     ArchiveProject(Q<ProjectId>),
+    /// A project unarchive.
+    UnarchiveProject(Q<ProjectId>),
     /// An active-branch switch.
     Branch(Q<SessionId>),
     /// A regenerate.
@@ -50,6 +52,8 @@ pub(crate) enum Tracked {
     Edit(Q<SessionId>, TurnId, String),
     /// A new model profile.
     AddProfile(MasterId),
+    /// A replaced profile key.
+    ProfileSecret(MasterId),
 }
 
 /// A user message being edited for resend.
