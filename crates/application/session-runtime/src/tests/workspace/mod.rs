@@ -19,7 +19,8 @@ use work_queue::{
 };
 
 use super::fixtures::{
-    HEAD, Harness, Run, WAIT, config, device, events, idempotency_key, next, subscribe, wait_events,
+    HEAD, Harness, Run, WAIT, config, decode, device, events, idempotency_key, next, subscribe,
+    wait_events,
 };
 use crate::{DeltaMode, EnqueueRequest, SessionHandle, SpoolKey, StopRequest, SubscriptionItem};
 
@@ -82,14 +83,26 @@ async fn execute_prepares_the_worktree_streams_output_and_succeeds() {
     let (handle, _exit) = harness.start().await;
     let mut live = subscribe(&handle, 0, None, DeltaMode::On).await;
     let item = submit(&handle, execute()).await;
-    let output = loop {
-        if let SubscriptionItem::ToolOutput(chunk) = next(&mut live).await {
-            break chunk;
+    // A subscriber that catches up past the finish drops the chunk; the preview has it.
+    loop {
+        let received = next(&mut live).await;
+        if let SubscriptionItem::ToolOutput(output) = &received {
+            assert_eq!(output.tool_call_id, SpoolKey::from(item).as_tool_call());
+            assert_eq!(output.offset, 0);
+            assert_eq!(output.data, b"built\n");
+            break;
         }
-    };
-    assert_eq!(output.tool_call_id, SpoolKey::from(item).as_tool_call());
-    assert_eq!(output.offset, 0);
-    assert_eq!(output.data, b"built\n");
+        let finished = decode(&received).into_iter().find_map(|event| match event {
+            SessionEvent::WorkspaceActionFinished(finished) if finished.item_id == item => {
+                Some(finished)
+            }
+            _ => None,
+        });
+        if let Some(finished) = finished {
+            assert_eq!(finished.output_preview.as_str(), "built\n");
+            break;
+        }
+    }
     harness
         .wait_item(item, |state| state == &ItemState::Succeeded)
         .await;

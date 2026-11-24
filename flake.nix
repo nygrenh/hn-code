@@ -473,6 +473,15 @@
             default = mkDevShell corePackages;
 
             full = mkDevShell fullPackages;
+
+            # `nix develop .#fuzz --command cargo fuzz build --fuzz-dir fuzz`;
+            # nightly pinned by flake.lock, no sccache wrapper.
+            fuzz = pkgs.mkShell {
+              packages = [
+                (pkgs.rust-bin.selectLatestNightlyWith (toolchain: toolchain.minimal))
+                pkgs.cargo-fuzz
+              ];
+            };
           }
           // lib.optionalAttrs pkgs.stdenv.isLinux {
             # `nix develop .#windows --command scripts/check_windows.sh` cross-checks

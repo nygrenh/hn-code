@@ -565,6 +565,18 @@ impl Harness {
     }
 }
 
+/// Polls until `provider` has been called `calls` times; an executing item precedes the call.
+pub(crate) async fn wait_calls(provider: &FakeProvider, calls: usize) {
+    let deadline = Instant::now() + WAIT;
+    while provider.calls() < calls {
+        assert!(
+            Instant::now() < deadline,
+            "provider calls stayed below {calls}"
+        );
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
 pub(crate) async fn enqueue(handle: &SessionHandle, body: &str) -> ItemId {
     let request = EnqueueRequest {
         command: turn_command(body),
