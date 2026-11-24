@@ -11,11 +11,12 @@ use session_runtime::{StatusView, Subscription, SubscriptionItem};
 
 use crate::{
     DataDir, MasterPorts, RuntimeCapacities, RuntimeConfig,
-    catalog_actor::CatalogActor,
+    catalog_actor::{CatalogActor, CatalogHandle},
     delete::Deletions,
     feeds::Feeds,
     janitor,
     models::Resolver,
+    open_files::{self, NofileLimit, ProcessNofile},
     pairing::InviteCodes,
     resources::Resources,
     shared::Shared,
@@ -63,6 +64,7 @@ pub struct MasterRuntime {
     shared: Arc<Shared>,
     identity: NoiseKeyPair,
     supervisor: Supervisor,
+    catalog: CatalogHandle,
     resources: Arc<Resources>,
     models: Arc<Resolver>,
     deletions: Arc<Deletions>,
@@ -94,9 +96,13 @@ impl MasterRuntime {
     /// catalog against `sessions/*` (finishing interrupted creates and deletes),
     /// delete orphan provider secrets, start the catalog actor, the supervisor and the
     /// janitor, then activate sessions that were open at a crash or are not idle.
+    /// Before that, `max_open_sessions` is lowered to fit the soft `RLIMIT_NOFILE`
+    /// (S3-3 §8.7) with a warning; off unix the check is skipped.
     ///
     /// # Errors
     ///
+    /// - `Invalid { field: "max_open_sessions" }`: the open-file limit holds not even
+    ///   one session. Nothing was written.
     /// - `IdentityMismatch`: the key store has no identity or another one than
     ///   `master.db` records. Nothing was written.
     /// - `Timeout`, `Catalog`, `KeyStore`, `Io`, `Busy`: reconcile stopped; it is
@@ -115,6 +121,17 @@ impl MasterRuntime {
         ports: MasterPorts,
         config: RuntimeConfig,
     ) -> Result<Self, Error> {
+        Self::start_with_limit(dir, ports, config, &ProcessNofile).await
+    }
+
+    /// [`Self::start`] with the open-file limit read from `limit`.
+    pub(crate) async fn start_with_limit(
+        dir: DataDir,
+        ports: MasterPorts,
+        config: RuntimeConfig,
+        limit: &dyn NofileLimit,
+    ) -> Result<Self, Error> {
+        let config = open_files::fit(config, limit)?;
         let identity = startup::identity(&ports, &config).await?;
         let parts = config.parts().clone();
         let shared = Arc::new(Shared {
@@ -144,7 +161,7 @@ impl MasterRuntime {
             .map_err(|source| Error::runtime(source, "catalog actor not started"))?;
         let (supervisor, registry) = Supervisor::new(ActorContext {
             shared: Arc::clone(&shared),
-            catalog,
+            catalog: catalog.clone(),
             resources: Arc::clone(&resources),
             models: Arc::clone(&models),
         });
@@ -167,6 +184,7 @@ impl MasterRuntime {
             shared,
             identity: identity.keypair,
             supervisor,
+            catalog,
             resources,
             models,
             deletions,
@@ -267,6 +285,12 @@ impl MasterRuntime {
         session_id: id_base::SessionId,
     ) -> Result<session_runtime::SessionHandle, Error> {
         Ok(self.supervisor.activate(session_id).await?.handle)
+    }
+
+    /// How many sessions the catalog actor keeps attention state for.
+    #[cfg(test)]
+    pub(crate) async fn catalog_tracked(&self) -> Option<usize> {
+        self.catalog.tracked().await
     }
 
     /// The model resolver, for title resolution tests.

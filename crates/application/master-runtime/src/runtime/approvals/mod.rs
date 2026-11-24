@@ -2,7 +2,7 @@
 //! detail and the `ReadBlob` reference check.
 use crate::prelude::*;
 
-use catalog::{PageLimit, SessionAvailability};
+use catalog::{ArchivedFilter, PageLimit, SessionAvailability, SessionFilter};
 use id_base::{ApprovalId, SessionId};
 use integrity_base::BlobDigest;
 use session::{
@@ -14,6 +14,9 @@ use work_queue::ApprovalTimeout;
 
 use super::MasterRuntime;
 use crate::{AttentionKind, data_dir::session_db, error::session_call};
+
+/// Most recently active sessions a cross-session `Recent` listing reads.
+pub(crate) const RECENT_SCAN_SESSIONS: usize = 256;
 
 /// Which approvals a listing returns.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,7 +105,9 @@ impl MasterRuntime {
     }
 
     /// Lists approvals, newest request first: one session's, or with `session: None`
-    /// those of every session whose attention is a pending approval.
+    /// pending ones of every session whose attention is a pending approval, or for
+    /// `Recent` those of a bounded number of the most recently active sessions,
+    /// archived ones included.
     ///
     /// # Errors
     ///
@@ -122,6 +127,9 @@ impl MasterRuntime {
             Some(session_id) => {
                 let snapshot = self.read_snapshot(session_id).await?;
                 listed.extend(select(session_id, snapshot.approvals, listing));
+            }
+            None if listing == ApprovalListing::Recent => {
+                self.recent_approvals(&mut listed).await?;
             }
             None => {
                 let page = PageLimit::try_from(PageLimit::MAX)
@@ -152,6 +160,46 @@ impl MasterRuntime {
         listed.sort_by_key(|listed| std::cmp::Reverse(listed.approval.requested_at));
         listed.truncate(limit);
         Ok(listed)
+    }
+
+    /// Collects every approval of the most recently active sessions; sessions that went
+    /// away or whose files are unusable are skipped.
+    async fn recent_approvals(&self, listed: &mut Vec<ListedApproval>) -> Result<(), Error> {
+        let filter = SessionFilter {
+            project: None,
+            archived: ArchivedFilter::Include,
+        };
+        let wanted = u16::try_from(RECENT_SCAN_SESSIONS).unwrap_or(PageLimit::MAX);
+        let page = PageLimit::try_from(wanted.min(PageLimit::MAX))
+            .map_err(|source| Error::catalog(source, "page limit rejected"))?;
+        let mut after = None;
+        let mut scanned = 0;
+        loop {
+            let sessions = self.list_sessions(filter, after, page).await?;
+            for entry in sessions.items {
+                scanned += 1;
+                let session_id = entry.parts().session_id;
+                if entry.parts().availability != SessionAvailability::Ok {
+                    continue;
+                }
+                match self.read_snapshot(session_id).await {
+                    Ok(snapshot) => listed.extend(select(
+                        session_id,
+                        snapshot.approvals,
+                        ApprovalListing::Recent,
+                    )),
+                    Err(error) if is_gone(&error) => {}
+                    Err(error) => return Err(error),
+                }
+                if scanned >= RECENT_SCAN_SESSIONS {
+                    return Ok(());
+                }
+            }
+            match sessions.next {
+                Some(next) => after = Some(next),
+                None => return Ok(()),
+            }
+        }
     }
 
     /// Reads the head, policy and worktree of a session from its database.

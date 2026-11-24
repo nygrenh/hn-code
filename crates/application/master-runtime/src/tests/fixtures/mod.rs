@@ -33,9 +33,11 @@ use crate::{
 };
 
 pub(crate) use provider::{FAKE_KIND, FakeFactory, Step, hanging_round, text_round};
+pub(crate) use tool::{ProcessTool, tool_round};
 pub(crate) use workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory};
 
 mod provider;
+mod tool;
 mod workspace;
 
 /// Every wait in these tests is bounded by this.
@@ -50,6 +52,8 @@ pub(crate) struct Env {
     pub(crate) workspace: Arc<FakeWorkspace>,
     pub(crate) executor: Arc<FakeExecutor>,
     pub(crate) pool: BlockingPool,
+    /// The tools offered to models; empty unless a test adds one.
+    pub(crate) tools: Arc<StaticToolRegistry>,
 }
 
 impl Env {
@@ -67,7 +71,14 @@ impl Env {
             workspace: Arc::new(FakeWorkspace::default()),
             executor: Arc::new(FakeExecutor::default()),
             pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
+            tools: Arc::new(StaticToolRegistry::empty()),
         }
+    }
+
+    /// Offers `tool` to models.
+    pub(crate) fn with_tool(mut self, tool: Arc<dyn agent::Tool>) -> Self {
+        self.tools = Arc::new(StaticToolRegistry::try_new(vec![tool]).expect("tools"));
+        self
     }
 
     pub(crate) async fn start(&self) -> MasterRuntime {
@@ -75,6 +86,16 @@ impl Env {
     }
 
     pub(crate) async fn try_start(&self, config: RuntimeConfig) -> Result<MasterRuntime, Error> {
+        self.try_start_with_limit(config, &crate::open_files::ProcessNofile)
+            .await
+    }
+
+    /// Starts with the open-file limit read from `limit`.
+    pub(crate) async fn try_start_with_limit(
+        &self,
+        config: RuntimeConfig,
+        limit: &dyn crate::open_files::NofileLimit,
+    ) -> Result<MasterRuntime, Error> {
         let dir = DataDir::open(&self.data)?;
         let keys = FileKeyStore::open(dir.keys_dir()).expect("key store");
         let store = timeout(
@@ -98,15 +119,18 @@ impl Env {
             )),
             keys: Arc::new(keys),
             providers: Arc::clone(&self.factory) as Arc<dyn ModelProviderFactory>,
-            tools: Arc::new(StaticToolRegistry::empty()),
+            tools: Arc::clone(&self.tools) as Arc<dyn agent::ToolRegistry>,
             workspace: Arc::clone(&self.workspace) as Arc<dyn worktree::Workspace>,
             executor: Arc::clone(&self.executor) as Arc<dyn exec::CommandExecutor>,
             spools: Arc::new(FsSpoolsFactory(pool.clone())),
             pool,
         };
-        timeout(WAIT, MasterRuntime::start(dir, ports, config))
-            .await
-            .expect("start in time")
+        timeout(
+            WAIT,
+            MasterRuntime::start_with_limit(dir, ports, config, limit),
+        )
+        .await
+        .expect("start in time")
     }
 
     pub(crate) fn keys(&self) -> FileKeyStore {

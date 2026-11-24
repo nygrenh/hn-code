@@ -2,7 +2,7 @@
 
 pub use agent::{ModelProvider, ToolRegistry};
 pub use base::BoxFuture;
-pub use blobs::BlobStore;
+pub use blobs::{BlobEntry, BlobStore, GcReport, GcRequest};
 pub use catalog::{
     Actor, ArchivedFilter, AttentionEntry, CatalogEntity, ChangeSeq, Device, DeviceStaticPub,
     FeedChange, FeedCursor, FeedPosition, FeedRead, InviteCode, InviteLabel, InviteRejection,

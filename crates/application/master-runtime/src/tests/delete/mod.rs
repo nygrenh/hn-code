@@ -275,3 +275,34 @@ async fn janitor_purges_trash_at_startup_in_bounded_ticks() {
     assert_eq!(entries(&env.data.join("trash")), 0);
     shutdown(runtime).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_drops_the_catalog_attention_state_of_the_session() {
+    let env = Env::new(vec![super::fixtures::text_round("done")]);
+    let runtime = env.start().await;
+    let project = register(&runtime, &env).await;
+    let profile = add_profile(&runtime, "fake", None).await;
+    let session_id = create(&runtime, &project, Some(profile.parts().profile_id))
+        .await
+        .parts()
+        .session_id;
+    enqueue(&runtime, session_id, "hi").await;
+    wait_for("an idle session after a turn", || async {
+        let entry = runtime.get_session(session_id).await.ok()?;
+        let summary = &entry.parts().summary;
+        (summary.status == catalog::SessionStatus::Idle && summary.indexed_through.get() > 1)
+            .then_some(())
+    })
+    .await;
+    assert_eq!(runtime.catalog_tracked().await, Some(1));
+    timeout(WAIT, runtime.delete_session(session_id, device(), key()))
+        .await
+        .expect("delete in time")
+        .expect("deleted");
+    assert_eq!(
+        runtime.catalog_tracked().await,
+        Some(0),
+        "the deleted session's state is gone"
+    );
+    shutdown(runtime).await;
+}

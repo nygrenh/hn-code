@@ -35,6 +35,10 @@ work-queue = { workspace = true }
 # The workspace port and worktree naming for each session.
 worktree = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+# The RLIMIT_NOFILE startup check without unsafe code.
+rustix = { workspace = true, features = ["std", "process"] }
+
 [dev-dependencies]
 blobs-fs = { workspace = true }
 futures-util = { workspace = true }
