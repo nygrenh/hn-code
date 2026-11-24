@@ -3,23 +3,22 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::re_exports::{SessionId, TurnId};
-use client_state::view::{
-    IncludeArchived, Intent, MasterPhase, Mutation, Q, ReadRequest, TurnOverrides,
-};
+use client_state::re_exports::SessionId;
+use client_state::view::{Intent, Mutation, Q, TurnOverrides};
 use iced::Task;
-use iced::widget::{operation, text_editor};
+use iced::widget::operation;
 
 use crate::app::{App, Message};
 use crate::conversation::branch;
 
-use super::dialog::{Dialog, DialogMsg};
-use super::state::{CatalogMsg, EditDraft, MAX_TRACKED, SEARCH_LIMIT, SearchResults, Tracked};
+use super::state::{CatalogMsg, MAX_TRACKED, Tracked};
+
+mod dialog;
+mod edit;
+mod search;
 
 /// Rename field id.
 pub(crate) const RENAME_ID: &str = "rename-session";
-/// Longest search query, in bytes.
-const MAX_QUERY: usize = 200;
 
 impl App {
     /// Submits `intent`, tracking `tracked`; a refusal becomes the notice.
@@ -169,116 +168,5 @@ impl App {
             Mutation::RenameSession { session, title },
             Tracked::Rename(session),
         );
-    }
-
-    /// Asks every connected master for titles matching the sidebar query.
-    fn search_masters(&mut self) {
-        let query = self.search.trim().to_owned();
-        if query.is_empty() || query.len() > MAX_QUERY {
-            self.catalog.results = None;
-            return;
-        }
-        self.catalog.results = Some(SearchResults {
-            query: query.clone(),
-            ..SearchResults::default()
-        });
-        let ready: Vec<_> = self
-            .model
-            .masters
-            .iter()
-            .filter(|m| matches!(m.phase, MasterPhase::Ready))
-            .map(|m| m.id)
-            .collect();
-        for master in ready {
-            let read = ReadRequest::SearchSessions {
-                master,
-                query: query.clone(),
-                project: None,
-                include_archived: IncludeArchived::Yes,
-                limit: SEARCH_LIMIT,
-            };
-            self.catalog_submit(Intent::Read(read), Tracked::Search(master, query.clone()));
-        }
-    }
-
-    fn dialog_update(&mut self, message: DialogMsg) -> Task<Message> {
-        if matches!(message, DialogMsg::Open) {
-            self.catalog.dialog.get_or_insert_with(Dialog::default);
-            return Task::none();
-        }
-        let Some(dialog) = &mut self.catalog.dialog else {
-            return Task::none();
-        };
-        match message {
-            DialogMsg::Open => {}
-            DialogMsg::Close => self.catalog.dialog = None,
-            DialogMsg::Master(choice) => dialog.master = Some(choice.0),
-            DialogMsg::Name(name) => dialog.name = name,
-            DialogMsg::Path(path) => dialog.path = path,
-            DialogMsg::Branch(branch) => dialog.branch = branch,
-            DialogMsg::RenameStart(project) => return self.project_rename_start(project),
-            DialogMsg::RenameInput(text) => {
-                if let Some((_, name)) = &mut dialog.rename {
-                    *name = text;
-                }
-            }
-            DialogMsg::RenameSubmit => self.project_rename_submit(),
-            DialogMsg::RenameCancel => dialog.rename = None,
-            DialogMsg::Archive(project) => self.project_archive(project),
-            DialogMsg::Unarchive(project) => self.project_unarchive(project),
-            DialogMsg::Register => {
-                let Some(mutation) = dialog.mutation(&self.model) else {
-                    dialog.note = Some("Name, path and master are required".into());
-                    return Task::none();
-                };
-                let master = mutation.master();
-                if self.mutate(mutation, Tracked::Register(master))
-                    && let Some(dialog) = &mut self.catalog.dialog
-                {
-                    dialog.note = Some("Registering…".into());
-                }
-            }
-        }
-        Task::none()
-    }
-
-    fn edit_start(&mut self, session: Q<SessionId>, turn: TurnId) -> Task<Message> {
-        let text = self
-            .model
-            .transcript(session)
-            .and_then(|view| view.turn(turn))
-            .and_then(branch::opening_message);
-        let Some(text) = text else {
-            return Task::none();
-        };
-        let mut content = text_editor::Content::with_text(&text);
-        content.perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
-        self.catalog.edit = Some(EditDraft {
-            session,
-            turn,
-            content,
-        });
-        operation::focus(crate::conversation::EDIT_ID)
-    }
-
-    fn edit_submit(&mut self) {
-        let Some(edit) = &self.catalog.edit else {
-            return;
-        };
-        let (session, turn) = (edit.session, edit.turn);
-        let markdown = edit.content.text().trim().to_owned();
-        if markdown.is_empty() {
-            return;
-        }
-        let resend = Mutation::EditAndResend {
-            session,
-            turn,
-            markdown: markdown.clone(),
-            overrides: self.turn_overrides(session),
-        };
-        if self.mutate(resend, Tracked::Edit(session, turn, markdown)) {
-            self.catalog.edit = None;
-            self.follow = true;
-        }
     }
 }
