@@ -21,5 +21,7 @@ mod open;
 mod rules;
 mod secrets;
 mod sizes;
+mod snapshot;
 mod unknown_fields;
 mod validate;
+mod wire_snapshots;

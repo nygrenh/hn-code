@@ -15,8 +15,10 @@ use crate::{
 pub(crate) use max::MaxInstance;
 
 mod body_rules;
+mod body_snapshots;
 mod header;
 mod max;
+mod snapshot;
 
 const SESSION: SessionId = SessionId::from_bytes([7; 16]);
 
