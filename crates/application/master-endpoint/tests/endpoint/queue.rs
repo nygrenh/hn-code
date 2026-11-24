@@ -18,7 +18,7 @@ use crate::{
     key, session, turn,
 };
 
-async fn enqueue(client: &mut Client, session: SessionId, markdown: &str) -> ItemId {
+pub(crate) async fn enqueue(client: &mut Client, session: SessionId, markdown: &str) -> ItemId {
     match client.request(turn(session, markdown)).await {
         ServerBody::Enqueued(enqueued) => enqueued.item.item_id,
         other => panic!("not enqueued: {other:?}"),
@@ -61,7 +61,10 @@ async fn wait_state(client: &mut Client, session: SessionId, item: ItemId, state
 }
 
 /// A session whose turn lane is held by a hanging turn, with `a` and `b` queued behind it.
-async fn held(master: &Master, client: &mut Client) -> (SessionId, ItemId, ItemId, ItemId) {
+pub(crate) async fn held(
+    master: &Master,
+    client: &mut Client,
+) -> (SessionId, ItemId, ItemId, ItemId) {
     master
         .factory
         .provider
@@ -74,7 +77,12 @@ async fn held(master: &Master, client: &mut Client) -> (SessionId, ItemId, ItemI
     (session, running, a, b)
 }
 
-fn move_item(session: SessionId, item: ItemId, revision: u32, to: MoveTo) -> MoveQueueItem {
+pub(crate) fn move_item(
+    session: SessionId,
+    item: ItemId,
+    revision: u32,
+    to: MoveTo,
+) -> MoveQueueItem {
     MoveQueueItem {
         session_id: session,
         idempotency_key: key(),
@@ -362,7 +370,7 @@ async fn get_work_item_returns_the_typed_payload_and_unknown_items_are_not_found
     .await;
 }
 
-async fn subscribe(
+pub(crate) async fn subscribe(
     client: &mut Client,
     sub: SubId,
     session: SessionId,
@@ -381,7 +389,7 @@ async fn subscribe(
     client.reply(corr).await
 }
 
-fn head(body: ServerBody) -> u64 {
+pub(crate) fn head(body: ServerBody) -> u64 {
     match body {
         ServerBody::Subscribed(subscribed) => match subscribed.head {
             SubHead::Queue { head_change_seq } => head_change_seq,

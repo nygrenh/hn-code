@@ -1,0 +1,218 @@
+//! A session store whose commits a test can hold back, and the request deadline it
+//! exercises: a stalled actor answers `Error{timeout}` and the connection stays usable.
+
+use std::{path::Path, time::Duration};
+
+use base::BoxFuture;
+use event_records::{BlobRef, EventSeq, StopTarget};
+use id_base::{ApprovalId, ItemId, TurnId};
+use integrity_base::BlobDigest;
+use protocol::{
+    ClientBody, ErrorCode, ErrorDetail, GetMasterInfo, ListQueue, Ping, ServerBody, TimeoutOp,
+    WireCodec,
+};
+use session::{
+    ActorInstance, ApprovalRecord, BranchLimits, BranchView, CommitReceipt, EventPage,
+    IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenMode, QueueRead, QueueSnapshot,
+    SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary,
+    re_exports::{ChainHead, WorkItem},
+};
+use time_base::Timestamp;
+use tokio::sync::watch;
+
+use crate::{
+    client::{Client, error},
+    fixture::{Master, bounded},
+    session, turn,
+};
+
+/// Wraps a session store; every database it opens waits for the gate before a commit.
+pub(crate) struct GatedSessions {
+    pub(crate) inner: Box<dyn SessionStore>,
+    pub(crate) gate: watch::Receiver<bool>,
+}
+
+impl SessionStore for GatedSessions {
+    fn create<'a>(
+        &'a self,
+        path: &'a Path,
+        meta: SessionMeta,
+        genesis: SessionCommit,
+    ) -> BoxFuture<'a, Result<Box<dyn SessionDb>>> {
+        Box::pin(async move {
+            let db = self.inner.create(path, meta, genesis).await?;
+            Ok(self.wrap(db))
+        })
+    }
+
+    fn open<'a>(
+        &'a self,
+        path: &'a Path,
+        mode: OpenMode,
+    ) -> BoxFuture<'a, Result<Box<dyn SessionDb>>> {
+        Box::pin(async move {
+            let db = self.inner.open(path, mode).await?;
+            Ok(self.wrap(db))
+        })
+    }
+}
+
+impl GatedSessions {
+    fn wrap(&self, inner: Box<dyn SessionDb>) -> Box<dyn SessionDb> {
+        Box::new(GatedDb {
+            inner,
+            gate: self.gate.clone(),
+        })
+    }
+}
+
+struct GatedDb {
+    inner: Box<dyn SessionDb>,
+    gate: watch::Receiver<bool>,
+}
+
+type Result<T> = std::result::Result<T, session::Error>;
+
+impl SessionDb for GatedDb {
+    fn meta(&self) -> BoxFuture<'_, Result<SessionMeta>> {
+        self.inner.meta()
+    }
+
+    fn acquire(&self, instance: ActorInstance, now: Timestamp) -> BoxFuture<'_, Result<Lease>> {
+        self.inner.acquire(instance, now)
+    }
+
+    fn verify_chain(&self) -> BoxFuture<'_, Result<ChainHead>> {
+        self.inner.verify_chain()
+    }
+
+    fn load(&self) -> BoxFuture<'_, Result<SessionSnapshot>> {
+        self.inner.load()
+    }
+
+    fn commit<'a>(
+        &'a self,
+        lease: &'a Lease,
+        commit: SessionCommit,
+    ) -> BoxFuture<'a, Result<CommitReceipt>> {
+        let mut gate = self.gate.clone();
+        Box::pin(async move {
+            // Held before the store starts, so dropping this future writes nothing.
+            let _open = gate.wait_for(|open| *open).await.is_ok();
+            self.inner.commit(lease, commit).await
+        })
+    }
+
+    fn rebuild_projections<'a>(
+        &'a self,
+        lease: &'a Lease,
+    ) -> BoxFuture<'a, Result<SessionSummary>> {
+        self.inner.rebuild_projections(lease)
+    }
+
+    fn read_events(&self, from_seq: EventSeq, max_bytes: u32) -> BoxFuture<'_, Result<EventPage>> {
+        self.inner.read_events(from_seq, max_bytes)
+    }
+
+    fn read_queue_since(&self, change_seq: u64) -> BoxFuture<'_, Result<QueueRead>> {
+        self.inner.read_queue_since(change_seq)
+    }
+
+    fn queue_snapshot(&self, recent_terminal: u32) -> BoxFuture<'_, Result<QueueSnapshot>> {
+        self.inner.queue_snapshot(recent_terminal)
+    }
+
+    fn work_item(&self, item: ItemId) -> BoxFuture<'_, Result<Option<WorkItem>>> {
+        self.inner.work_item(item)
+    }
+
+    fn branch_view(&self, leaf: TurnId, limits: BranchLimits) -> BoxFuture<'_, Result<BranchView>> {
+        self.inner.branch_view(leaf, limits)
+    }
+
+    fn user_message(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<MessageRecord>>> {
+        self.inner.user_message(turn)
+    }
+
+    fn approval(&self, approval: ApprovalId) -> BoxFuture<'_, Result<Option<ApprovalRecord>>> {
+        self.inner.approval(approval)
+    }
+
+    fn stop_targets(&self, stop_item: ItemId) -> BoxFuture<'_, Result<Vec<StopTarget>>> {
+        self.inner.stop_targets(stop_item)
+    }
+
+    fn idempotency(
+        &self,
+        reference: IdempotencyRef,
+    ) -> BoxFuture<'_, Result<Option<IdempotencyRecord>>> {
+        self.inner.idempotency(reference)
+    }
+
+    fn blob_authorised(&self, digest: BlobDigest) -> BoxFuture<'_, Result<bool>> {
+        self.inner.blob_authorised(digest)
+    }
+
+    fn blob(&self, digest: BlobDigest) -> BoxFuture<'_, Result<Option<BlobRef>>> {
+        self.inner.blob(digest)
+    }
+
+    fn close_clean<'a>(&'a self, lease: &'a Lease) -> BoxFuture<'a, Result<()>> {
+        self.inner.close_clean(lease)
+    }
+}
+
+const REQUEST_DEADLINE: Duration = Duration::from_millis(400);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_actor_stalled_past_the_request_deadline_answers_timeout_and_the_connection_stays() {
+    bounded(async {
+        let master = Master::start_with(|parts| parts.request_deadline = REQUEST_DEADLINE).await;
+        let mut client = Client::paired(&master, WireCodec::Postcard).await;
+        let session = session(&master, &mut client).await;
+        master.session_gate.close();
+        let started = std::time::Instant::now();
+        let stalled = error(client.request(turn(session, "stalled")).await);
+        let waited = started.elapsed();
+        assert_eq!(stalled.code, ErrorCode::TIMEOUT);
+        assert_eq!(
+            stalled.detail().unwrap(),
+            Some(ErrorDetail::Timeout {
+                op: TimeoutOp::REQUEST
+            })
+        );
+        assert!(
+            waited >= REQUEST_DEADLINE,
+            "not before the deadline: {waited:?}"
+        );
+        // The connection stays usable while the actor is still stalled.
+        match client.request(ClientBody::Ping(Ping { nonce: 7 })).await {
+            ServerBody::Pong(pong) => assert_eq!(pong.nonce, 7),
+            other => panic!("expected a pong, got {other:?}"),
+        }
+        assert!(matches!(
+            client
+                .request(ClientBody::GetMasterInfo(GetMasterInfo::default()))
+                .await,
+            ServerBody::MasterInfo(_)
+        ));
+        master.session_gate.open();
+        // The stalled commit lands after the gate opens; the actor stays healthy.
+        assert!(matches!(
+            client.request(turn(session, "after")).await,
+            ServerBody::Enqueued(_)
+        ));
+        match client
+            .request(ClientBody::ListQueue(ListQueue {
+                session_id: session,
+                include_terminal: 16,
+            }))
+            .await
+        {
+            ServerBody::QueuePage(page) => assert_eq!(page.items.len(), 2),
+            other => panic!("not listed: {other:?}"),
+        }
+        master.stop().await;
+    })
+    .await;
+}
