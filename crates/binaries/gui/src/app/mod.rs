@@ -1,4 +1,5 @@
-//! The iced application: state, startup and subscriptions.
+//! The iced application: state and subscriptions.
+#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -9,11 +10,9 @@ use std::time::Instant;
 use client_state::re_exports::{ProjectId, SessionId};
 use client_state::view::{IntentId, Q};
 use iced::widget::text_editor;
-use iced::{Size, Subscription, Task, Theme, keyboard, window};
+use iced::{Subscription, keyboard, window};
 
-use crate::anim::ease_in_out;
 use crate::approvals::Approvals;
-use crate::args::{Content, Options};
 use crate::connection::Connections;
 use crate::conversation::keys::RowKey;
 use crate::dock::{Node, Pane, Panes, SplitId};
@@ -27,19 +26,20 @@ use crate::profiles::ProfileForm;
 use crate::projects::Catalog;
 use crate::queue::QueueUi;
 use crate::session_ui::SessionUi;
-use crate::settings::{self, Modal, Settings, SettingsMsg};
+use crate::settings::{Modal, Settings, SettingsMsg};
 use crate::theme::Pal;
-use crate::ui::Look;
-use crate::{config, demo};
 
 pub(crate) use intents::{Link, Pending};
 #[cfg(test)]
 pub(crate) use intents::{MAX_OPEN, MAX_PENDING};
+pub(crate) use launch::run;
 pub(crate) use message::Message;
 
+mod appearance;
 mod composer;
 mod intents;
 mod keys;
+mod launch;
 mod message;
 mod panes;
 mod prefs;
@@ -199,67 +199,11 @@ impl App {
         }
     }
 
-    /// Current tokens, blended mid-transition when the theme just changed.
-    pub(crate) fn pal(&self) -> Pal {
-        let target = self.pal_target();
-        if self.theme_start.is_some() {
-            self.pal_from.lerp(&target, ease_in_out(self.theme_t))
-        } else {
-            target
-        }
-    }
-
-    /// Tokens the theme is heading to.
-    pub(crate) fn pal_target(&self) -> Pal {
-        Pal::themed(self.dark, self.settings.accent)
-    }
-
-    /// Colours plus the size and motion knobs.
-    pub(crate) fn look(&self) -> Look {
-        Look::new(self.pal(), &self.settings)
-    }
-
-    /// Blends from `from` to the current tokens, or jumps when motion is reduced.
-    pub(crate) fn start_theme_fade(&mut self, from: Pal) {
-        if self.settings.reduce_motion {
-            self.theme_start = None;
-            self.theme_t = 1.0;
-        } else {
-            self.pal_from = from;
-            self.theme_start = Some(Instant::now());
-            self.theme_t = 0.0;
-        }
-    }
-
-    /// Advances the theme fade; returns whether it is still running.
-    pub(crate) fn step_theme_fade(&mut self, now: Instant) -> bool {
-        let Some(start) = self.theme_start else {
-            return false;
-        };
-        let len = settings::motion(
-            std::time::Duration::from_millis(300),
-            self.settings.reduce_motion,
-        );
-        let t = now.saturating_duration_since(start).as_secs_f32() / len.as_secs_f32().max(1e-3);
-        if t >= 1.0 {
-            self.theme_start = None;
-            self.theme_t = 1.0;
-            false
-        } else {
-            self.theme_t = t;
-            true
-        }
-    }
-
     /// Records a palette command as most recent.
     pub(crate) fn remember(&mut self, cmd: Cmd) {
         self.recent_cmds.retain(|c| *c != cmd);
         self.recent_cmds.insert(0, cmd);
         self.recent_cmds.truncate(MAX_RECENT_CMDS);
-    }
-
-    fn theme(&self) -> Theme {
-        self.pal().theme()
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -285,67 +229,4 @@ impl App {
         }
         Subscription::batch(subs)
     }
-}
-
-/// Opens the main window and blocks until it closes.
-///
-/// Loads UI state from the client config directory first (lenient: problems become a notice).
-/// Without `--demo` the client runtime starts in the background over the same
-/// directory's `client.db` and key store; a failure is shown, not fatal.
-///
-/// # Errors
-/// [`ErrorKind::Window`] when the executor, window or graphics context cannot be created;
-/// [`ErrorKind::LocalState`] when `--demo` content cannot be built.
-pub(crate) fn run(options: Options) -> Result<(), Error> {
-    let dir = config::config_dir(options.config_dir.as_deref());
-    let state_path = dir.as_deref().map(config::state_path);
-    let loaded = state_path.as_deref().map(persist::load).unwrap_or_default();
-    for warning in &loaded.warnings {
-        tracing::warn!(%warning, "ui state");
-    }
-    let model = match options.content {
-        Content::Live => Model::default(),
-        Content::Demo => demo::model()?,
-    };
-    let system_dark = settings::system_dark();
-    let notice = loaded.warnings.first().cloned();
-    let state = loaded.state;
-    let content = options.content;
-    let boot = move || {
-        let mut app = App::new(
-            model.clone(),
-            state.clone(),
-            system_dark,
-            state_path.clone(),
-        );
-        app.notice.clone_from(&notice);
-        let start = match (content, dir.clone()) {
-            (Content::Demo, _) => Task::none(),
-            (Content::Live, Some(dir)) => {
-                app.link = Link::Starting;
-                Task::perform(live::start(dir), |started| {
-                    Message::Started(started.map_err(|error| {
-                        tracing::error!(%error, "client runtime did not start");
-                        error.to_string()
-                    }))
-                })
-            }
-            (Content::Live, None) => {
-                let reason = "no config directory: set TAU_CONFIG_DIR or --config-dir";
-                app.link = Link::Down(reason.into());
-                app.notice = Some(reason.into());
-                Task::none()
-            }
-        };
-        (app, start)
-    };
-    iced::application(boot, App::update, App::view)
-        .title(TITLE)
-        .theme(App::theme)
-        .subscription(App::subscription)
-        .antialiasing(true)
-        .exit_on_close_request(false)
-        .window_size(Size::new(1280.0, 820.0))
-        .run()
-        .map_err(|error| gui_err!(Window, "window could not be opened", error))
 }
