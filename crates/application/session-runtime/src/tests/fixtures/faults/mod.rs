@@ -21,7 +21,7 @@ use session::{
 };
 use session_sqlite::SqliteSessionStore;
 use tokio::sync::Notify;
-use work_queue::WorkItem;
+use work_queue::{ItemHistory, WorkItem};
 
 /// Which commit the fault hits.
 #[derive(Clone, Copy, Debug)]
@@ -81,12 +81,24 @@ impl Rule {
 
 type Slot = Arc<Mutex<Option<Arc<Rule>>>>;
 
+/// Holds the next `blob` row read until released.
+#[derive(Debug, Default)]
+pub(crate) struct BlobGate {
+    /// Notified when a read reached the gate.
+    pub(crate) reached: Notify,
+    /// Lets the held read go on.
+    pub(crate) release: Notify,
+}
+
+type GateSlot = Arc<Mutex<Option<Arc<BlobGate>>>>;
+
 /// SQLite with an optional commit fault and an optional verification failure.
 #[derive(Debug, Default)]
 pub(crate) struct FaultyStore {
     inner: SqliteSessionStore,
     /// Shared with every open database, so arming applies to running actors too.
     rule: Slot,
+    blob_gate: GateSlot,
     /// `verify_chain` fails as the store does for an unknown kind on the master.
     pub(crate) unknown_kind: AtomicBool,
 }
@@ -96,10 +108,16 @@ impl FaultyStore {
         *self.rule.lock().expect("lock") = Some(rule);
     }
 
+    /// Gates the next `blob` row read of any open database.
+    pub(crate) fn gate_blob_read(&self, gate: Arc<BlobGate>) {
+        *self.blob_gate.lock().expect("lock") = Some(gate);
+    }
+
     fn wrap(&self, db: Box<dyn SessionDb>) -> Box<dyn SessionDb> {
         Box::new(FaultyDb {
             inner: db,
             rule: Arc::clone(&self.rule),
+            blob_gate: Arc::clone(&self.blob_gate),
             unknown_kind: self.unknown_kind.load(Ordering::SeqCst),
         })
     }
@@ -127,6 +145,7 @@ impl SessionStore for FaultyStore {
 struct FaultyDb {
     inner: Box<dyn SessionDb>,
     rule: Slot,
+    blob_gate: GateSlot,
     unknown_kind: bool,
 }
 
@@ -226,6 +245,14 @@ impl SessionDb for FaultyDb {
         self.inner.work_item(item)
     }
 
+    fn item_history(
+        &self,
+        item: ItemId,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<ItemHistory, session::Error>> {
+        self.inner.item_history(item, limit)
+    }
+
     fn branch_view(
         &self,
         leaf: TurnId,
@@ -267,7 +294,15 @@ impl SessionDb for FaultyDb {
     }
 
     fn blob(&self, digest: BlobDigest) -> BoxFuture<'_, Result<Option<BlobRef>, session::Error>> {
-        self.inner.blob(digest)
+        let gate = self.blob_gate.lock().expect("lock").take();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let released = gate.release.notified();
+                gate.reached.notify_one();
+                released.await;
+            }
+            self.inner.blob(digest).await
+        })
     }
 
     fn close_clean<'a>(&'a self, lease: &'a Lease) -> BoxFuture<'a, Result<(), session::Error>> {

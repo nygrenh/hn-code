@@ -19,6 +19,7 @@ use crate::{
     MasterRuntime,
     feeds::Feeds,
     janitor::{self, BlobGc},
+    supervisor::CloseMode,
 };
 
 fn floor(value: u64) -> TombstoneFloor {
@@ -66,9 +67,27 @@ async fn start(env: &Env, change: impl FnOnce(&mut crate::RuntimeConfigParts)) -
     .expect("start runtime")
 }
 
+/// Opens the session's actor; the janitor collects only running sessions.
+async fn open(runtime: &MasterRuntime, session_id: SessionId) {
+    timeout(WAIT, runtime.actor_handle(session_id))
+        .await
+        .expect("open in time")
+        .expect("open actor");
+}
+
+async fn run_pass(runtime: &MasterRuntime, gc: &mut BlobGc) -> janitor::PassReport {
+    timeout(WAIT, gc.pass(runtime.shared(), runtime.supervisor()))
+        .await
+        .expect("pass in time")
+        .expect("pass")
+}
+
+/// A session with a running actor.
 async fn session(runtime: &MasterRuntime, env: &Env) -> SessionId {
     let project = register(runtime, env).await;
-    create(runtime, &project, None).await.parts().session_id
+    let session_id = create(runtime, &project, None).await.parts().session_id;
+    open(runtime, session_id).await;
+    session_id
 }
 
 #[test]
@@ -134,10 +153,7 @@ async fn collection_removes_unregistered_aged_blobs_and_keeps_registered_ones() 
     let orphan = orphan(&env, session_id, "orphan").await;
     sleep(Duration::from_millis(20)).await;
 
-    let report = BlobGc::default()
-        .pass(runtime.shared())
-        .await
-        .expect("pass");
+    let report = run_pass(&runtime, &mut BlobGc::default()).await;
     assert_eq!(report.removed, 1);
     let left = digests(&env, session_id).await;
     assert!(!left.contains(&orphan), "the orphan is removed");
@@ -160,10 +176,7 @@ async fn a_blob_younger_than_the_grace_period_is_kept() {
         .expect("start");
     let session_id = session(&runtime, &env).await;
     let young = orphan(&env, session_id, "young").await;
-    let report = BlobGc::default()
-        .pass(runtime.shared())
-        .await
-        .expect("pass");
+    let report = run_pass(&runtime, &mut BlobGc::default()).await;
     assert_eq!((report.lookups, report.removed), (0, 0));
     assert!(digests(&env, session_id).await.contains(&young));
     shutdown(runtime).await;
@@ -180,6 +193,8 @@ async fn each_pass_is_bounded_and_the_next_one_continues_where_it_stopped() {
     let project = register(&runtime, &env).await;
     let first = create(&runtime, &project, None).await.parts().session_id;
     let second = create(&runtime, &project, None).await.parts().session_id;
+    open(&runtime, first).await;
+    open(&runtime, second).await;
     for session_id in [first, second] {
         orphan(&env, session_id, "one").await;
         orphan(&env, session_id, "two").await;
@@ -187,7 +202,7 @@ async fn each_pass_is_bounded_and_the_next_one_continues_where_it_stopped() {
     sleep(Duration::from_millis(20)).await;
     let mut gc = BlobGc::default();
     for pass in 0..4 {
-        let report = gc.pass(runtime.shared()).await.expect("pass");
+        let report = run_pass(&runtime, &mut gc).await;
         assert_eq!(
             (report.sessions, report.lookups, report.removed),
             (1, 1, 1),
@@ -223,12 +238,31 @@ async fn a_missing_session_directory_is_skipped_without_being_recreated() {
     let dir = env.session_dir(session_id);
     let moved = dir.with_extension("moved");
     std::fs::rename(&dir, &moved).expect("move away");
-    let report = BlobGc::default()
-        .pass(runtime.shared())
-        .await
-        .expect("a failing session does not fail the pass");
+    let report = run_pass(&runtime, &mut BlobGc::default()).await;
     assert_eq!(report.removed, 0);
     assert!(!Path::new(&dir).exists(), "the directory is not recreated");
     std::fs::rename(&moved, &dir).expect("move back");
+    shutdown(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_without_a_running_actor_is_skipped_and_keeps_its_orphan() {
+    let env = Env::new(Vec::new());
+    let runtime = start(&env, |_| {}).await;
+    let session_id = session(&runtime, &env).await;
+    timeout(
+        WAIT,
+        runtime.supervisor().close(session_id, CloseMode::Evict),
+    )
+    .await
+    .expect("close in time")
+    .expect("close");
+    let orphan = orphan(&env, session_id, "closed").await;
+    sleep(Duration::from_millis(20)).await;
+    let report = run_pass(&runtime, &mut BlobGc::default()).await;
+    assert_eq!(report, janitor::PassReport::default());
+    assert!(digests(&env, session_id).await.contains(&orphan));
+    let peeked = runtime.supervisor().peek(session_id).await.expect("peek");
+    assert!(peeked.is_none(), "the pass opened no actor");
     shutdown(runtime).await;
 }

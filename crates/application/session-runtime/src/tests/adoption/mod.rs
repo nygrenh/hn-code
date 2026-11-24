@@ -58,7 +58,7 @@ fn blob_payload(digest: BlobDigest, len: u64) -> ItemPayload {
     ))
 }
 
-fn blob_turn(digest: BlobDigest, len: u64) -> EnqueueCommand {
+pub(super) fn blob_turn(digest: BlobDigest, len: u64) -> EnqueueCommand {
     EnqueueCommand::new(
         Lane::Turn,
         blob_payload(digest, len),
@@ -68,7 +68,7 @@ fn blob_turn(digest: BlobDigest, len: u64) -> EnqueueCommand {
     .expect("command")
 }
 
-async fn try_enqueue(
+pub(super) async fn try_enqueue(
     handle: &crate::SessionHandle,
     command: EnqueueCommand,
     uploads: Vec<BlobRef>,

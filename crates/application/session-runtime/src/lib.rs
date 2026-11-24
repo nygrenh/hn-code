@@ -10,8 +10,8 @@
 //! RW lock), `Execute`/`Commit`/`Apply` items, output spools and live deltas.
 //! The background lane runs `GenerateTitle` (auto-enqueued after the first completed
 //! turn of an untitled session); the subagent lane is a later phase and refused with
-//! [`ErrorKind::Unsupported`]. Queue edits, retry, the queue feed and the archive gate
-//! are on [`SessionHandle`].
+//! [`ErrorKind::Unsupported`]. Queue edits, retry, the queue feed, the archive gate and
+//! blob garbage collection are on [`SessionHandle`].
 //!
 //! Error kinds: `Busy` (a full inbox), `Unavailable` (the actor is gone), `NotFound`,
 //! `IdempotencyConflict`, `InvalidRequest`, `Unsupported`, `CursorMismatch`, `Precondition`,
@@ -58,9 +58,9 @@ pub use actor::SessionActor;
 pub use config::{ActorConfig, ActorConfigParts};
 pub use error::{Inbox, RuntimeEntity};
 pub use handle::{
-    ApprovalResponded, EditRequest, Edited, EnqueueRequest, Enqueued, RespondApprovalRequest,
-    RetryRequest, SessionHandle, SetTitleRequest, StopAccepted, StopRequest, StopTargetState,
-    TitleAccepted,
+    ApprovalResponded, BlobsCollected, CollectBlobsRequest, EditRequest, Edited, EnqueueRequest,
+    Enqueued, RespondApprovalRequest, RetryRequest, SessionHandle, SetTitleRequest, StopAccepted,
+    StopRequest, StopTargetState, TitleAccepted,
 };
 pub use live::OutputChunk;
 pub use ports::{

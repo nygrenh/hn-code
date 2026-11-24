@@ -5,6 +5,7 @@ use std::{fmt, sync::Arc};
 
 use agent::{ModelProvider, ToolRegistry};
 use base::BoxFuture;
+use blobs::{BlobEntry, GcReport, GcRequest};
 use exec::CommandExecutor;
 use runtime_base::BlockingPool;
 use session::{
@@ -164,6 +165,25 @@ pub trait SessionBlobs: Send + Sync {
         _max_bytes: usize,
     ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// Lists the stored blobs in no particular order; the default lists none.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Blob`] when listing failed. No side effects.
+    fn list(&self) -> BoxFuture<'_, Result<Vec<BlobEntry>, Error>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Runs `BlobStore::collect_garbage` on the store [`Self::put`] writes through, so
+    /// a put of the same content is never lost to it; the default removes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Blob`] when a removal failed; blobs removed before it stay removed.
+    fn collect_garbage(&self, _request: GcRequest) -> BoxFuture<'_, Result<GcReport, Error>> {
+        Box::pin(async { Ok(GcReport::default()) })
     }
 }
 

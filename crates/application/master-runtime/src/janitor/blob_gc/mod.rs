@@ -1,19 +1,22 @@
-//! Blob garbage collection (S3-3 §7.4): deletes aged session blobs that no `blobs` row
-//! registers. Each pass visits at most `blob_gc_sessions_per_pass` sessions and checks at
-//! most `blob_gc_lookups_per_pass` digests; the next pass continues where it stopped.
+//! Blob garbage collection (S3-3 §7.4): asks each running session actor to delete its
+//! aged blobs that no `blobs` row registers. Each pass visits at most
+//! `blob_gc_sessions_per_pass` sessions and checks at most `blob_gc_lookups_per_pass`
+//! digests; the next pass continues where it stopped.
+//!
+//! Only sessions whose actor already runs are collected: the janitor opens no actor, as
+//! for its other work, and the actor is the only safe place to delete, since it owns the
+//! puts and commits. A session that stays closed keeps its orphans until it is open
+//! during a pass.
 use crate::prelude::*;
 
-use std::collections::HashSet;
-
-use blobs::GcRequest;
 use catalog::{PageLimit, SessionAvailability, SessionIndexEntry, SessionLifecycle};
 use id_base::SessionId;
 use integrity_base::BlobDigest;
 use observe_base::tracing::{debug, warn};
-use session::OpenMode;
+use session_runtime::{BlobsCollected, CollectBlobsRequest};
 use tokio::time::timeout;
 
-use crate::{data_dir::session_db, error::session_call, shared::Shared, startup::now};
+use crate::{shared::Shared, supervisor::Supervisor};
 
 /// Where the next pass starts.
 #[derive(Debug, Default)]
@@ -32,21 +35,18 @@ pub(crate) struct PassReport {
     pub(crate) removed: usize,
 }
 
-/// One session's outcome.
-struct Collected {
-    lookups: usize,
-    removed: usize,
-    /// The last digest checked when aged digests remain unchecked.
-    stopped_at: Option<BlobDigest>,
-}
-
 impl BlobGc {
     /// Collects the next sessions' garbage. A session that fails is logged and skipped.
     ///
     /// # Errors
     ///
-    /// `Catalog` or `Timeout` when the session scan fails; the cursor stays put.
-    pub(crate) async fn pass(&mut self, shared: &Shared) -> Result<PassReport, Error> {
+    /// `Catalog` or `Timeout` when the session scan fails, `ShuttingDown` or `Busy` when
+    /// the supervisor does not answer; the cursor stays put.
+    pub(crate) async fn pass(
+        &mut self,
+        shared: &Shared,
+        supervisor: &Supervisor,
+    ) -> Result<PassReport, Error> {
         let parts = shared.config.parts();
         let mut sessions_left = parts.blob_gc_sessions_per_pass;
         let mut budget = parts.blob_gc_lookups_per_pass;
@@ -74,8 +74,15 @@ impl BlobGc {
                 Err(error) => return Err(error),
             };
             if let Some(entry) = entry.filter(collectable) {
-                self.visit(shared, &entry, Some(from), &mut budget, &mut report)
-                    .await;
+                self.visit(
+                    shared,
+                    supervisor,
+                    &entry,
+                    Some(from),
+                    &mut budget,
+                    &mut report,
+                )
+                .await?;
                 if self.resume.is_some() || budget == 0 || sessions_left == 0 {
                     return Ok(finish(report));
                 }
@@ -99,8 +106,8 @@ impl BlobGc {
             if !collectable(entry) {
                 continue;
             }
-            self.visit(shared, entry, None, &mut budget, &mut report)
-                .await;
+            self.visit(shared, supervisor, entry, None, &mut budget, &mut report)
+                .await?;
             if self.resume.is_some() || budget == 0 {
                 stopped = true;
                 break;
@@ -114,27 +121,47 @@ impl BlobGc {
         Ok(finish(report))
     }
 
+    /// Collects one session if its actor runs; a failed collection is logged.
     async fn visit(
         &mut self,
         shared: &Shared,
+        supervisor: &Supervisor,
         entry: &SessionIndexEntry,
         from: Option<BlobDigest>,
         budget: &mut usize,
         report: &mut PassReport,
-    ) {
+    ) -> Result<(), Error> {
         let session_id = entry.parts().session_id;
+        let Some(handle) = supervisor.peek(session_id).await? else {
+            return Ok(());
+        };
         report.sessions += 1;
-        match collect(shared, session_id, from, *budget).await {
-            Ok(collected) => {
-                *budget = budget.saturating_sub(collected.lookups);
-                report.lookups += collected.lookups;
-                report.removed += collected.removed;
-                self.resume = collected.stopped_at.map(|digest| (session_id, digest));
+        let request = CollectBlobsRequest {
+            after: from,
+            max_lookups: *budget,
+            grace: shared.config.parts().blob_gc_grace,
+        };
+        // The actor bounds each step; this bounds only the wait for its answer.
+        let collected = timeout(shared.deadline(), handle.collect_blobs(request))
+            .await
+            .map_err(|_elapsed| Error::timeout())
+            .and_then(|done| done.map_err(|source| Error::session(source, "blobs not collected")));
+        match collected {
+            Ok(BlobsCollected {
+                lookups,
+                removed,
+                stopped_at,
+            }) => {
+                *budget = budget.saturating_sub(lookups);
+                report.lookups += lookups;
+                report.removed += removed;
+                self.resume = stopped_at.map(|digest| (session_id, digest));
             }
             Err(error) => {
                 warn!(session = %session_id, error = %error, "session blobs not collected");
             }
         }
+        Ok(())
     }
 }
 
@@ -152,75 +179,4 @@ fn collectable(entry: &SessionIndexEntry) -> bool {
         parts.lifecycle,
         SessionLifecycle::Active | SessionLifecycle::Archived(_)
     ) && parts.availability == SessionAvailability::Ok
-}
-
-/// Checks up to `budget` aged digests after `from` in digest order and collects the
-/// unregistered ones; every unchecked blob is kept.
-async fn collect(
-    shared: &Shared,
-    session_id: SessionId,
-    from: Option<BlobDigest>,
-    budget: usize,
-) -> Result<Collected, Error> {
-    let deadline = shared.deadline();
-    let grace = shared.config.parts().blob_gc_grace;
-    let dir = shared.dir.session_dir(session_id);
-    let blobs = &shared.ports.blobs;
-    let entries = timeout(deadline, blobs.list(&dir))
-        .await
-        .map_err(|_elapsed| Error::timeout())??;
-    let at = now()?;
-    let cutoff = at
-        .checked_sub(grace)
-        .map_or(i64::MIN, |cutoff| cutoff.unix_millis());
-    let mut aged: Vec<BlobDigest> = entries
-        .iter()
-        .filter(|entry| entry.modified().unix_millis() <= cutoff)
-        .map(|entry| entry.info().digest())
-        .filter(|digest| from.is_none_or(|from| *digest > from))
-        .collect();
-    aged.sort_unstable();
-    let stopped_at = (aged.len() > budget)
-        .then(|| aged.get(budget.saturating_sub(1)).copied())
-        .flatten();
-    aged.truncate(budget);
-    let mut collected = Collected {
-        lookups: aged.len(),
-        removed: 0,
-        stopped_at,
-    };
-    if aged.is_empty() {
-        return Ok(collected);
-    }
-    let db = session_call(
-        deadline,
-        shared
-            .ports
-            .session_store
-            .open(&session_db(&dir), OpenMode::ReadOnly),
-        "session not opened",
-    )
-    .await?;
-    let mut keep: HashSet<BlobDigest> = entries.iter().map(|entry| entry.info().digest()).collect();
-    let mut unregistered = 0_usize;
-    for digest in &aged {
-        if session_call(deadline, db.blob(*digest), "blob row not read")
-            .await?
-            .is_none()
-        {
-            keep.remove(digest);
-            unregistered += 1;
-        }
-    }
-    drop(db);
-    if unregistered > 0 {
-        let report = timeout(
-            deadline,
-            blobs.collect_garbage(&dir, GcRequest::new(keep, grace, at)),
-        )
-        .await
-        .map_err(|_elapsed| Error::timeout())??;
-        collected.removed = report.removed().len();
-    }
-    Ok(collected)
 }
