@@ -62,10 +62,14 @@ async fn repo_path_slug_and_id_conflicts_name_their_field() {
     let mut same_id = register(4);
     same_id.project_id = project_id(1);
 
+    let mut same_name = register(5);
+    same_name.name = register(1).name;
+
     let cases = [
         (same_path, "repo_path"),
         (same_slug, "slug"),
         (same_id, "project_id"),
+        (same_name, "name"),
     ];
     for (command, field) in cases {
         assert_eq!(
@@ -148,6 +152,69 @@ async fn update_checks_the_revision_and_takes_a_new_seq() {
             entity: CatalogEntity::Project
         }
     );
+}
+
+#[tokio::test]
+async fn renaming_to_a_taken_name_conflicts_on_name_and_keeps_the_row() {
+    let fixture = Fixture::new().await;
+    let before = fixture.project(1).await;
+    fixture.project(2).await;
+    let mut command = update(1, 1);
+    command.name = Some(register(2).name);
+    command.default_branch = None;
+    assert_eq!(
+        kind_of(fixture.store.update_project(command, fixture.write()).await),
+        conflict("name")
+    );
+    assert_eq!(
+        fixture.store.get_project(project_id(1)).await.expect("get"),
+        before
+    );
+}
+
+#[tokio::test]
+async fn updating_an_archived_project_is_refused() {
+    let fixture = Fixture::new().await;
+    fixture.project(1).await;
+    let archived = fixture
+        .store
+        .archive_project(archive(1, 60), fixture.write())
+        .await
+        .expect("archive");
+    assert_eq!(
+        kind_of(
+            fixture
+                .store
+                .update_project(update(1, archived.revision.get()), fixture.write())
+                .await
+        ),
+        ErrorKind::PreconditionFailed {
+            reason: Precondition::ProjectArchived
+        }
+    );
+    assert_eq!(
+        fixture.store.get_project(project_id(1)).await.expect("get"),
+        archived
+    );
+}
+
+#[tokio::test]
+async fn an_empty_update_is_invalid_and_bumps_nothing() {
+    let fixture = Fixture::new().await;
+    let before = fixture.project(1).await;
+    let head = fixture.head().await;
+    let mut command = update(1, 1);
+    command.name = None;
+    command.default_branch = None;
+    assert_eq!(
+        kind_of(fixture.store.update_project(command, fixture.write()).await),
+        ErrorKind::Invalid { field: "update" }
+    );
+    assert_eq!(
+        fixture.store.get_project(project_id(1)).await.expect("get"),
+        before
+    );
+    assert_eq!(fixture.head().await, head, "no seq was taken");
 }
 
 #[tokio::test]

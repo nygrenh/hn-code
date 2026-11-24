@@ -42,7 +42,7 @@ pub enum Precondition {
     SessionBusy(SessionActivity),
     /// The session is archived and refuses work commands.
     SessionArchived,
-    /// The project is archived and refuses new sessions.
+    /// The project is archived and refuses new sessions and updates.
     ProjectArchived,
     /// The project still has this many non-archived sessions.
     ActiveSessions {

@@ -1,7 +1,7 @@
 //! Registered projects (S3-1 §2.12).
 use crate::prelude::*;
 
-use crate::{Archival, Precondition, Revision, macros::reject_nul};
+use crate::{Archival, Precondition, Revision, UpdateProject, macros::reject_nul};
 
 text_newtype!(
     /// A project's display name.
@@ -100,6 +100,35 @@ impl Project {
                 "project still has sessions that are not archived"
             ));
         }
+        Ok(())
+    }
+
+    /// Applies `command` and bumps the revision; the store assigns `change_seq`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Invalid`] on `update` when the command changes nothing,
+    /// [`ErrorKind::PreconditionFailed`] with [`Precondition::ProjectArchived`] for an
+    /// archived project, [`ErrorKind::Conflict`] on `revision` when the expected revision
+    /// is stale, and the revision overflow error. On error `self` is unchanged.
+    pub fn apply_update(&mut self, command: UpdateProject) -> Result<(), Error> {
+        if command.name.is_none() && command.default_branch.is_none() {
+            return Err(catalog_err!(
+                Invalid { field: "update" },
+                "project update changes nothing"
+            ));
+        }
+        self.ensure_open()?;
+        self.ensure_revision(command.expected_revision)?;
+        let revision = self.revision.next()?;
+        if let Some(name) = command.name {
+            self.name = name;
+        }
+        if let Some(branch) = command.default_branch {
+            self.default_branch = branch;
+        }
+        self.updated_at = command.at;
+        self.revision = revision;
         Ok(())
     }
 

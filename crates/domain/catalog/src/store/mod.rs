@@ -99,7 +99,8 @@ pub trait MasterStore: Send + Sync {
     ///
     /// # Errors
     ///
-    /// `Conflict` on `repo_path` or `slug`; `IdempotencyConflict` when the key exists.
+    /// `Conflict` on `repo_path`, `slug` or `name`; `IdempotencyConflict` when the key
+    /// exists.
     fn register_project(
         &self,
         command: RegisterProject,
@@ -110,7 +111,9 @@ pub trait MasterStore: Send + Sync {
     ///
     /// # Errors
     ///
-    /// `NotFound` on `Project`; `Conflict` on `revision`; `IdempotencyConflict`.
+    /// `Invalid` on `update` when it changes nothing; `NotFound` on `Project`;
+    /// `PreconditionFailed{ProjectArchived}`; `Conflict` on `revision` or `name`;
+    /// `IdempotencyConflict`.
     fn update_project(
         &self,
         command: UpdateProject,

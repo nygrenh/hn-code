@@ -4,7 +4,7 @@ use tau_catalog::{
     CommandKind, CredentialRef, ErrorKind, IdempotencyClaim, IdempotencyOutcome, IdempotencyRecord,
     IdempotencyRef, IdempotencyState, ModelName, ModelProfile, ModelProfileParts, Precondition,
     ProfileName, ProfileParams, ProfileUsage, Project, ProjectName, ProjectSlug, ProviderKind,
-    RepoPath, Revision, SecretState,
+    RepoPath, Revision, SecretState, UpdateProject,
     re_exports::{DeviceId, IdempotencyKey, MasterId, ProfileId, ProjectId, Timestamp},
 };
 
@@ -125,6 +125,79 @@ fn stale_project_revision_conflicts() {
             field: "revision"
         }
     );
+}
+
+fn rename(name: Option<&str>, branch: Option<&str>) -> UpdateProject {
+    UpdateProject {
+        project_id: project().project_id,
+        expected_revision: Revision::MIN,
+        name: name.map(|name| ProjectName::try_from(name).expect("name")),
+        default_branch: branch.map(|branch| BranchName::try_from(branch).expect("branch")),
+        at: at(5),
+    }
+}
+
+#[test]
+fn project_update_applies_changes_and_bumps_the_revision() {
+    let mut updated = project();
+    updated
+        .apply_update(rename(Some("q"), None))
+        .expect("rename");
+    assert_eq!(updated.name.as_str(), "q");
+    assert_eq!(updated.default_branch.as_str(), "main");
+    assert_eq!(updated.revision, Revision::MIN.next().expect("next"));
+    assert_eq!(updated.updated_at, at(5));
+    assert_eq!(updated.slug, project().slug, "the slug is immutable");
+}
+
+#[test]
+fn empty_project_update_is_invalid_and_changes_nothing() {
+    let mut unchanged = project();
+    assert_eq!(
+        unchanged
+            .apply_update(rename(None, None))
+            .expect_err("empty")
+            .kind(),
+        ErrorKind::Invalid { field: "update" }
+    );
+    assert_eq!(unchanged, project());
+}
+
+#[test]
+fn archived_project_refuses_updates() {
+    let archived = Project {
+        archived: Some(Archival {
+            at: at(2),
+            by: Actor::Master,
+        }),
+        ..project()
+    };
+    let mut target = archived.clone();
+    assert_eq!(
+        target
+            .apply_update(rename(Some("q"), Some("trunk")))
+            .expect_err("archived")
+            .kind(),
+        ErrorKind::PreconditionFailed {
+            reason: Precondition::ProjectArchived
+        }
+    );
+    assert_eq!(target, archived);
+}
+
+#[test]
+fn stale_project_update_conflicts_on_revision() {
+    let mut target = project();
+    let mut stale = rename(Some("q"), None);
+    stale.expected_revision = Revision::MIN.next().expect("next");
+    assert_eq!(
+        target.apply_update(stale).expect_err("stale").kind(),
+        ErrorKind::Conflict {
+            entity: CatalogEntity::Project,
+            field: "revision"
+        }
+    );
+    assert_eq!(target, project());
 }
 
 #[test]

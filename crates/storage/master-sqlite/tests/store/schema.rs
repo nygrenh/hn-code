@@ -1001,11 +1001,20 @@ async fn unique_columns_refuse_a_second_row() {
     let mut same_seq = first.clone();
     same_seq.id = vec![2; 16];
     same_seq.slug = "other".to_owned();
+    same_seq.name = "other".to_owned();
     same_seq.repo_path = "/other".to_owned();
     assert_code(
         same_seq.insert(&mut conn).await,
         SQLITE_CONSTRAINT_UNIQUE,
         "project change_seq",
+    );
+    let mut same_name = same_seq.clone();
+    same_name.name.clone_from(&first.name);
+    same_name.seq = 2;
+    assert_code(
+        same_name.insert(&mut conn).await,
+        SQLITE_CONSTRAINT_UNIQUE,
+        "project name",
     );
 
     let key = IdempotencyRow::base();

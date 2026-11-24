@@ -190,6 +190,7 @@ impl SqliteMasterStore {
             &[
                 ("projects.repo_path", "repo_path"),
                 ("projects.slug", "slug"),
+                ("projects.name", "name"),
                 ("projects.project_id", "project_id"),
             ],
         )?;
@@ -206,15 +207,7 @@ impl SqliteMasterStore {
         let mut tx = self.begin_write().await?;
         record_write(&mut tx, &write).await?;
         let mut project = load_required(&mut tx, command.project_id).await?;
-        project.ensure_revision(command.expected_revision)?;
-        if let Some(name) = command.name {
-            project.name = name;
-        }
-        if let Some(branch) = command.default_branch {
-            project.default_branch = branch;
-        }
-        project.updated_at = command.at;
-        project.revision = project.revision.next()?;
+        project.apply_update(command)?;
         project.change_seq = take_seq(&mut tx).await?;
         store_changes(&mut tx, &project).await?;
         tx.commit().await.sql(ENTITY)?;
@@ -297,6 +290,6 @@ async fn store_changes(conn: &mut SqliteConnection, project: &Project) -> StoreR
     )
     .execute(conn)
     .await
-    .sql(ENTITY)?;
+    .sql_unique(ENTITY, &[("projects.name", "name")])?;
     Ok(())
 }
