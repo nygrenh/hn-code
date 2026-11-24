@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{MAX_COMMAND_BYTES, MAX_COMMAND_ITEMS, MAX_PREVIEW_BYTES};
+use crate::{MAX_COMMAND_BYTES, MAX_COMMAND_ITEMS, MAX_PREVIEW_BYTES, STANDARD_INHERITED};
 
 #[test]
 fn relative_directory_rejects_traversal_absolute_and_empty_paths() {
@@ -59,6 +59,47 @@ fn environment_rejects_malformed_keys_and_values() {
     let standard = Environment::standard();
     assert!(standard.inherited().any(|key| key == "PATH"));
     assert_eq!(standard.explicit().count(), 0);
+}
+
+#[test]
+fn standard_allowlist_is_valid_and_carries_no_credentials() {
+    let mut environment = Environment::empty();
+    for key in STANDARD_INHERITED {
+        environment = environment.inherit(*key).expect(key);
+        let upper = key.to_ascii_uppercase();
+        for secret in ["TOKEN", "SECRET", "PASSWORD", "KEY", "CREDENTIAL", "AUTH"] {
+            assert!(!upper.contains(secret), "{key} looks like a credential");
+        }
+    }
+    assert_eq!(environment, Environment::standard());
+    assert_eq!(environment.inherited().count(), STANDARD_INHERITED.len());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn standard_allowlist_is_the_unix_one() {
+    for key in ["PATH", "HOME", "TMPDIR", "LANG"] {
+        assert!(STANDARD_INHERITED.contains(&key), "{key}");
+    }
+    assert!(!STANDARD_INHERITED.contains(&"SystemRoot"));
+}
+
+#[cfg(windows)]
+#[test]
+fn standard_allowlist_lets_windows_programs_start() {
+    for key in [
+        "PATH",
+        "PATHEXT",
+        "SystemRoot",
+        "windir",
+        "ComSpec",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+    ] {
+        assert!(STANDARD_INHERITED.contains(&key), "{key}");
+    }
+    assert!(!STANDARD_INHERITED.contains(&"HOME"));
 }
 
 #[test]

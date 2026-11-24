@@ -13,7 +13,7 @@ use std::{
 use base::BoxFuture;
 use exec::{
     BlobDigest, CancellationToken, CommandExecutor, CommandLine, CommandRequest, CommandResult,
-    CommandStatus, Environment, ExecutionIo, NoProgress, OutputSpool, SpooledOutput, Termination,
+    CommandStatus, ExecutionIo, NoProgress, OutputSpool, SpooledOutput, Termination,
 };
 
 /// Upper bound for any single test wait.
@@ -84,15 +84,9 @@ fn executor() -> LocalExecutor {
     LocalExecutor::new(LocalExecutorConfig::default()).expect("executor")
 }
 
-/// A `cmd.exe` request that also inherits what Windows programs need to start.
+/// A `cmd.exe` request with the standard environment.
 fn shell(script: &str, timeout: Duration) -> CommandRequest {
-    let mut environment = Environment::standard();
-    for key in ["SystemRoot", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP"] {
-        environment = environment.inherit(key).expect("environment");
-    }
-    CommandRequest::new(CommandLine::shell(script).expect("script"), timeout)
-        .expect("request")
-        .with_environment(environment)
+    CommandRequest::new(CommandLine::shell(script).expect("script"), timeout).expect("request")
 }
 
 async fn run(
@@ -224,5 +218,7 @@ async fn environment_does_not_inherit_a_planted_secret() {
     .expect("result");
     let text = String::from_utf8_lossy(result.output().preview()).into_owned();
     assert!(!text.contains("planted-secret-value"), "{text}");
-    assert!(text.contains("SystemRoot="), "{text}");
+    for key in ["SystemRoot=", "ComSpec=", "PATHEXT="] {
+        assert!(text.contains(key), "{key} missing: {text}");
+    }
 }
