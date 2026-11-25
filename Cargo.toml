@@ -211,6 +211,9 @@ package = "tau-blobs-fs"
 [workspace.dependencies.agent]
 path = "crates/agent/agent"
 package = "tau-agent"
+[workspace.dependencies.agent-http-base]
+path = "crates/agent/base/agent-http-base"
+package = "tau-agent-http-base"
 [workspace.dependencies.agent-openai]
 path = "crates/agent/agent-openai"
 package = "tau-agent-openai"
