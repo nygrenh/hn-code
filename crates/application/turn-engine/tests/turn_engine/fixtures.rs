@@ -15,10 +15,11 @@ use agent::{
 };
 use session::{
     BlockRecord, BlockState, BranchLimits, BranchTurn, BranchView, MessageOrigin, MessageRecord,
-    Policy, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord, TurnState,
+    Policy, RoundRecord, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord, TurnState,
     re_exports::{
         ApprovalId, ArgsContent, BlobDigest, BlobRef, BoundedText, Content, EventSeq, ItemId,
-        MessageId, Mode, SessionId, Timestamp, ToolCallId, ToolStatus, TurnId, Usage,
+        MessageId, Mode, ReplayBody, ReplayContent, SessionId, Timestamp, ToolCallId, ToolStatus,
+        TurnId, Usage,
     },
 };
 use tau_turn_engine::{
@@ -89,6 +90,7 @@ pub fn user_turn(turn_id: TurnId, body: &str) -> BranchTurn {
         messages: vec![message(turn_id, MessageOrigin::User, 0, body)],
         blocks: Vec::new(),
         tool_calls: Vec::new(),
+        rounds: Vec::new(),
     }
 }
 
@@ -237,6 +239,7 @@ impl FakeProvider {
                 tool_calls: true,
                 thinking: true,
                 reasoning_replay: ReasoningReplay::NotRequired,
+                replay_format: None,
             },
         }
     }
@@ -561,6 +564,15 @@ impl FakePort {
                     record.status = Some(*status);
                     record.summary = Some(BoundedText::truncated(outcome.summary()));
                 }
+            }
+            TurnFact::RoundCompleted { round, replay, .. } => {
+                current.rounds.push(RoundRecord {
+                    round: *round,
+                    replay: replay.as_ref().map(|state| ReplayContent {
+                        format: BoundedText::new(state.format().as_str()).expect("fits"),
+                        body: ReplayBody::Inline(BoundedText::new(state.json()).expect("fits")),
+                    }),
+                });
             }
             _ => {}
         }

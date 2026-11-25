@@ -12,6 +12,7 @@ mod contracts;
 mod deadlines;
 mod errors;
 mod fixtures;
+mod replay;
 mod rounds;
 mod steer;
 mod stop;

@@ -20,6 +20,7 @@ fn table() -> Vec<(Kind, Disposition)> {
     };
     vec![
         (Kind::Authentication, failed(FailureClass::ProviderAuth)),
+        (Kind::Billing, failed(FailureClass::ProviderBilling)),
         (
             Kind::RateLimited { retry_after: None },
             failed(FailureClass::ProviderRateLimited),

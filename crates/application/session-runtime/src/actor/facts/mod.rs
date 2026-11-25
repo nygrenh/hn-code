@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use session::{
-    BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted, PlannedCommit,
-    SessionEvent, ToolCallRequested, ToolCallStarted,
+    BlockCompleted, BlockStarted, ModelCallStarted, PlannedCommit, SessionEvent, ToolCallRequested,
+    ToolCallStarted,
     re_exports::{ApprovalId, BlockId, BlockKind, BoundedText, ItemId, ToolCallId, TurnId},
 };
 use tokio::{sync::oneshot, time::Instant};
@@ -17,6 +17,7 @@ use crate::{
 
 use super::{SessionActor, millis, now, turn::message_digests};
 
+mod round;
 mod tool;
 
 /// What a fact's commit changes outside the store, applied after it committed.
@@ -224,25 +225,9 @@ impl SessionActor {
                     .await?
                     .into()
             }
-            TurnFact::RoundCompleted {
-                round,
-                status,
-                finish_reason,
-                error_class,
-                usage,
-                latency,
-                first_event,
-            } => ModelCallCompleted {
-                turn_id: turn,
-                round,
-                status,
-                finish_reason,
-                error_class,
-                usage,
-                latency_ms: millis(latency),
-                first_event_ms: first_event.map(millis),
+            fact @ TurnFact::RoundCompleted { .. } => {
+                self.round_completed(turn, fact).await?.into()
             }
-            .into(),
         };
         Ok((vec![event], after))
     }
