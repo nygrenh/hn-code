@@ -16,6 +16,7 @@ mod history;
 mod invite;
 mod live;
 mod plain;
+mod profiles;
 mod queue;
 mod secrets;
 mod store;

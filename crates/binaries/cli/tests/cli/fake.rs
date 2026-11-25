@@ -76,23 +76,51 @@ pub(crate) enum Seen {
     Unarchive,
     Delete,
     Search(String),
-    Move { expected: u32 },
-    Replace { expected: u32 },
-    Options { expected: u32, steer: bool },
-    Cancel { expected: Option<u32> },
+    Move {
+        expected: u32,
+    },
+    Replace {
+        expected: u32,
+    },
+    Options {
+        expected: u32,
+        steer: bool,
+    },
+    Cancel {
+        expected: Option<u32>,
+    },
     Regenerate(TurnId),
     EditResend(TurnId),
     Retry(ItemId),
     SetBranch(TurnId),
-    SetPolicy { add: usize, remove: usize },
+    SetPolicy {
+        add: usize,
+        remove: usize,
+    },
     Title,
     RenameDevice(String),
     RevokeDevice(DeviceId),
-    CreateInvite { label: String, ttl_s: u32 },
+    CreateInvite {
+        label: String,
+        ttl_s: u32,
+    },
     RevokeInvite(InviteId),
-    UpdateProject { expected: u32, name: Option<String> },
+    UpdateProject {
+        expected: u32,
+        name: Option<String>,
+    },
     ArchiveProject(ProjectId),
-    UnarchiveProject { project: ProjectId, expected: u32 },
+    UnarchiveProject {
+        project: ProjectId,
+        expected: u32,
+    },
+    AddProfile {
+        kind: protocol::ProviderKindCode,
+        params: protocol::ProfileParamsW,
+        openrouter: Option<protocol::OpenRouterSettingsW>,
+    },
+    UpdateProfile(Box<protocol::UpdateProfile>),
+    ListModels(protocol::ListModels),
 }
 
 /// How a keyed request meets the idempotency table.

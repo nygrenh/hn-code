@@ -6,13 +6,14 @@ use std::collections::HashSet;
 use client_state::re_exports::{BlockId, ItemId, MessageId, SessionId, ToolCallId, TurnId};
 use client_state::view::{
     BlockKind, BlockState, BlockView, BranchPosition, ContentView, MessageOrigin, OpenBlock, Q,
-    SessionView, ToolCallState, ToolCallView, TranscriptEntry, TurnFinish, TurnState,
+    SessionView, ToolCallState, ToolCallView, TranscriptEntry, TurnFinish, TurnState, TurnView,
     UserMessageView, WorkspaceActionState,
 };
 
 use crate::spill::stable_cut;
 use crate::text::{prefixed_rows, wrap_rows};
 use crate::tool::{action_rows, tool_rows};
+use crate::usage::usage_rows;
 
 /// Prefixes of a user message's first and later rows.
 const USER_PREFIX: (&str, &str) = ("› ", "  ");
@@ -36,7 +37,7 @@ enum Item<'a> {
     User(&'a UserMessageView, Option<BranchPosition>),
     Block(&'a BlockView),
     Tool(&'a ToolCallView),
-    TurnEnd(TurnId, &'a TurnFinish),
+    TurnEnd(&'a TurnView, &'a TurnFinish),
 }
 
 impl Item<'_> {
@@ -45,7 +46,7 @@ impl Item<'_> {
             Self::User(message, _) => CommitKey::Message(message.message_id),
             Self::Block(block) => CommitKey::Block(block.id),
             Self::Tool(call) => CommitKey::Tool(call.id),
-            Self::TurnEnd(turn, _) => CommitKey::TurnEnd(*turn),
+            Self::TurnEnd(turn, _) => CommitKey::TurnEnd(turn.id),
         }
     }
 
@@ -99,8 +100,8 @@ impl Advance {
 /// Tracks which transcript units of the shown session are already printed.
 ///
 /// Units commit in active-branch order: user messages at once, blocks when they
-/// complete or abort, tool calls when they complete, and a footer when the turn
-/// finishes. Workspace actions are a separate stream: each commits when it
+/// complete or abort, tool calls when they complete, and a footer with a usage
+/// line when the turn finishes. Workspace actions are a separate stream: each commits when it
 /// finishes, and running ones show below the transcript tail. A unit after a
 /// non-final one waits. When the live tail does not fit, an open block's oldest
 /// stable lines spill to scrollback and its completion prints only the rest.
@@ -237,7 +238,7 @@ impl Committer {
             Item::User(message, branch) => user_rows(message, *branch, width),
             Item::Block(block) => self.block_rows(block, width),
             Item::Tool(call) => tool_rows(call, width),
-            Item::TurnEnd(_, finish) => footer_rows(finish, width),
+            Item::TurnEnd(turn, finish) => footer_rows(turn, finish, width),
         };
         rows.push(Row::blank());
         rows
@@ -303,7 +304,7 @@ impl Committer {
                     rows.extend(tool_rows(call, width));
                     rows.push(Row::blank());
                 }
-                Item::TurnEnd(_, finish) => rows.extend(footer_rows(finish, width)),
+                Item::TurnEnd(turn, finish) => rows.extend(footer_rows(turn, finish, width)),
             }
         }
         rows
@@ -373,7 +374,7 @@ fn items(view: &SessionView) -> Vec<Item<'_>> {
             }
         }
         if let TurnState::Finished(finish) = &turn.state {
-            items.push(Item::TurnEnd(turn.id, finish));
+            items.push(Item::TurnEnd(turn, finish));
         }
     }
     items
@@ -392,12 +393,14 @@ fn user_rows(
     prefixed_rows(&text, width, RowStyle::Accent, USER_PREFIX)
 }
 
-fn footer_rows(finish: &TurnFinish, width: WrapWidth) -> Vec<Row> {
+fn footer_rows(turn: &TurnView, finish: &TurnFinish, width: WrapWidth) -> Vec<Row> {
     let text = match &finish.message {
         Some(message) => format!("─ {}: {message}", finish.outcome),
         None => format!("─ {}", finish.outcome),
     };
-    wrap_rows(&text, width, RowStyle::Dim)
+    let mut rows = wrap_rows(&text, width, RowStyle::Dim);
+    rows.extend(usage_rows(turn, width));
+    rows
 }
 
 fn marker(width: WrapWidth, text: &str) -> Vec<Row> {

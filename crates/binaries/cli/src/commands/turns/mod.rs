@@ -9,7 +9,7 @@ use client_state::re_exports::SessionId;
 use client_state::view::{
     BlockKind, BlockState, ClientEvent, ContentView, Delivery, DeltaPreference, FollowMode, Intent,
     IntentReply, Mutation, Q, SessionView, StopRequest, SyncState, TranscriptEntry, TurnFinish,
-    TurnOverrides,
+    TurnOverrides, TurnView,
 };
 use serde_json::json;
 
@@ -18,7 +18,7 @@ use crate::args::{FollowArgs, SendArgs, StopArgs};
 use crate::client::{Client, blocking};
 use crate::config::Settings;
 use crate::output;
-use crate::plain::{JsonSink, LiveSink, PlainSink, item_outcome, only_item};
+use crate::plain::{JsonSink, LiveSink, PlainSink, finished_turn, only_item};
 
 /// Largest message read from stdin.
 const MAX_MESSAGE_BYTES: u64 = 1024 * 1024;
@@ -97,7 +97,7 @@ pub(crate) async fn enqueue_turn(
     }
     let item_id = *item.id.id();
     let mut sink = PlainSink::new();
-    let (finish, text) = client
+    let (finish, turn) = client
         .watch_session(session, |view| {
             let own = only_item(view, item_id);
             if !json {
@@ -105,26 +105,32 @@ pub(crate) async fn enqueue_turn(
                     output::line(&line)?;
                 }
             }
-            Ok(item_outcome(view, item_id).map(|finish| (finish.clone(), reply_text(&own))))
+            Ok(finished_turn(view, item_id)
+                .map(|(turn, finish)| (finish.clone(), turn_json(turn, finish, &reply_text(&own)))))
         })
         .await?;
     if json {
         output::json_line(&json!({
             "item": summary.get("item"),
             "replayed": summary.get("replayed"),
-            "turn": turn_json(&finish, &text),
+            "turn": turn,
         }))?;
     }
     Ok(Exit::of_turn(finish.outcome))
 }
 
-fn turn_json(finish: &TurnFinish, text: &str) -> serde_json::Value {
-    json!({
-        "outcome": finish.outcome.to_string(),
-        "failure_class": finish.failure_class.map(|class| class.to_string()),
-        "message": finish.message,
-        "text": text,
-    })
+fn turn_json(turn: &TurnView, finish: &TurnFinish, text: &str) -> serde_json::Value {
+    let mut fields = serde_json::Map::from_iter([
+        (String::from("outcome"), json!(finish.outcome.to_string())),
+        (
+            String::from("failure_class"),
+            json!(finish.failure_class.map(|class| class.to_string())),
+        ),
+        (String::from("message"), json!(finish.message)),
+        (String::from("text"), json!(text)),
+    ]);
+    fields.extend(output::usage_fields(turn));
+    serde_json::Value::Object(fields)
 }
 
 /// The completed text blocks of the shown turns, joined by blank lines.
