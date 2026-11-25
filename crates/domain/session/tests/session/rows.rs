@@ -150,6 +150,9 @@ impl Rows {
                 call.usage = Some(event.usage);
                 call.latency_ms = Some(event.latency_ms);
                 call.first_event_ms = event.first_event_ms;
+                call.served_model.clone_from(&event.served_model);
+                call.served_provider.clone_from(&event.served_provider);
+                call.replay.clone_from(&event.replay);
                 call.completed_seq = Some(*completed_seq);
             }
             Change::ToolCallInserted(call) => {

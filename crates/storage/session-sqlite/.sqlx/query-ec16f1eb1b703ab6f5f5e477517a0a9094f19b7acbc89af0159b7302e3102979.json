@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_calls SET replay_format = 'ok' WHERE round = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "ec16f1eb1b703ab6f5f5e477517a0a9094f19b7acbc89af0159b7302e3102979"
+}

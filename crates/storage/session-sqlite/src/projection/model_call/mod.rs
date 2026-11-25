@@ -7,9 +7,10 @@ use session::{ModelCallCompleted, ModelCallRecord};
 use work_queue::FailureClass;
 
 use crate::columns::{
-    UsageColumns, blob, bounded, bytes_from, call_status_from, call_status_text, finish_from,
-    finish_text, int, int_from, optional_int, optional_int_from, optional_seq, optional_seq_from,
-    optional_text_from, seq, seq_from,
+    JoinedBlob, ReplayColumns, UsageColumns, blob, bounded, bytes_from, call_status_from,
+    call_status_text, finish_from, finish_text, int, int_from, optional_bounded, optional_int,
+    optional_int_from, optional_seq, optional_seq_from, optional_text_from, replay_from, seq,
+    seq_from,
 };
 
 use super::one_row;
@@ -30,8 +31,17 @@ struct CallRow {
     usage_reasoning: Option<i64>,
     usage_cache_read: Option<i64>,
     usage_cache_write: Option<i64>,
+    usage_cost: Option<i64>,
+    usage_upstream_cost: Option<i64>,
     latency_ms: Option<i64>,
     first_event_ms: Option<i64>,
+    served_model: Option<String>,
+    served_provider: Option<String>,
+    replay_format: Option<String>,
+    replay_inline: Option<String>,
+    replay_blob: Option<Vec<u8>>,
+    replay_blob_size: Option<i64>,
+    replay_blob_media_type: Option<String>,
     context_bytes: i64,
     started_seq: i64,
     completed_seq: Option<i64>,
@@ -56,10 +66,20 @@ impl TryFrom<CallRow> for ModelCallRecord {
                     reasoning,
                     cache_read,
                     cache_write,
+                    cost: row.usage_cost,
+                    upstream_cost: row.usage_upstream_cost,
                 };
                 Some(columns.into_usage(ENTITY)?)
             }
             _ => return Err(crate::error::corrupt(ENTITY, "model call usage")),
+        };
+        if usage.is_none() && (row.usage_cost.is_some() || row.usage_upstream_cost.is_some()) {
+            return Err(crate::error::corrupt(ENTITY, "model call usage"));
+        }
+        let joined = JoinedBlob {
+            digest: row.replay_blob,
+            size: row.replay_blob_size,
+            media_type: row.replay_blob_media_type,
         };
         Ok(Self {
             turn_id: bytes_from(&row.turn_id, ENTITY, "turn_id")?,
@@ -76,6 +96,9 @@ impl TryFrom<CallRow> for ModelCallRecord {
             usage,
             latency_ms: optional_int_from(row.latency_ms, ENTITY, "latency_ms")?,
             first_event_ms: optional_int_from(row.first_event_ms, ENTITY, "first_event_ms")?,
+            served_model: optional_bounded(row.served_model, ENTITY, "served_model")?,
+            served_provider: optional_bounded(row.served_provider, ENTITY, "served_provider")?,
+            replay: replay_from(row.replay_format, row.replay_inline, joined, ENTITY)?,
             context_bytes: int_from(row.context_bytes, ENTITY, "context_bytes")?,
             started_seq: seq_from(row.started_seq, ENTITY, "started_seq")?,
             completed_seq: optional_seq_from(row.completed_seq, ENTITY, "completed_seq")?,
@@ -124,12 +147,17 @@ pub(super) async fn end(
     let usage = UsageColumns::try_from(event.usage)?;
     let latency = int(event.latency_ms, "latency_ms")?;
     let first_event = optional_int(event.first_event_ms, "first_event_ms")?;
+    let served_model = event.served_model.as_ref().map(|text| text.as_str());
+    let served_provider = event.served_provider.as_ref().map(|text| text.as_str());
+    let replay = ReplayColumns::from(event.replay.as_ref());
     let completed = seq(completed)?;
     let changed = sqlx::query!(
         "UPDATE model_calls SET status = ?1, finish_reason = ?2, error_class = ?3, usage_input = ?4,
            usage_output = ?5, usage_reasoning = ?6, usage_cache_read = ?7, usage_cache_write = ?8,
-           latency_ms = ?9, first_event_ms = ?10, completed_seq = ?11
-         WHERE turn_id = ?12 AND round = ?13 AND completed_seq IS NULL",
+           usage_cost = ?9, usage_upstream_cost = ?10, latency_ms = ?11, first_event_ms = ?12,
+           served_model = ?13, served_provider = ?14, replay_format = ?15, replay_inline = ?16,
+           replay_blob = ?17, completed_seq = ?18
+         WHERE turn_id = ?19 AND round = ?20 AND completed_seq IS NULL",
         status,
         finish,
         class,
@@ -138,8 +166,15 @@ pub(super) async fn end(
         usage.reasoning,
         usage.cache_read,
         usage.cache_write,
+        usage.cost,
+        usage.upstream_cost,
         latency,
         first_event,
+        served_model,
+        served_provider,
+        replay.format,
+        replay.inline,
+        replay.blob,
         completed,
         turn,
         round,
@@ -159,10 +194,15 @@ pub(crate) async fn read_model_calls(
     let id = blob(&turn);
     let rows = sqlx::query_as!(
         CallRow,
-        "SELECT turn_id, round, profile_id, model, status, finish_reason, error_class, usage_input,
-                usage_output, usage_reasoning, usage_cache_read, usage_cache_write, latency_ms,
-                first_event_ms, context_bytes, started_seq, completed_seq
-         FROM model_calls WHERE turn_id = ?1 ORDER BY round",
+        r#"SELECT c.turn_id, c.round, c.profile_id, c.model, c.status, c.finish_reason,
+                  c.error_class, c.usage_input, c.usage_output, c.usage_reasoning,
+                  c.usage_cache_read, c.usage_cache_write, c.usage_cost, c.usage_upstream_cost,
+                  c.latency_ms, c.first_event_ms, c.served_model, c.served_provider,
+                  c.replay_format, c.replay_inline, c.replay_blob,
+                  b.size AS "replay_blob_size?", b.media_type AS "replay_blob_media_type?",
+                  c.context_bytes, c.started_seq, c.completed_seq
+           FROM model_calls c LEFT JOIN blobs b ON b.digest = c.replay_blob
+           WHERE c.turn_id = ?1 ORDER BY c.round"#,
         id,
     )
     .fetch_all(&mut *conn)

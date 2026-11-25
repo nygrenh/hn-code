@@ -22,12 +22,13 @@ table_row!(RuleRow,
 
 table_row!(TurnRow,
     "INSERT INTO turns (turn_id, item_id, supersedes_turn_id, origin, depth, state, profile_id, provider_kind,
-       model, mode, failure_class, interrupted_effects, rounds, active_ms, started_seq, finished_seq,
-       started_at, finished_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+       model, mode, failure_class, interrupted_effects, rounds, usage_cost, usage_upstream_cost, active_ms,
+       started_seq, finished_seq, started_at, finished_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
     { id: Vec<u8>, item: Vec<u8>, supersedes: Option<Vec<u8>>, origin: String, depth: i64, state: String,
       profile: Option<Vec<u8>>, provider: String, model: String, mode: String, class: Option<String>,
-      effects: Option<String>, rounds: i64, active: Option<i64>, started: i64, finished: Option<i64>,
-      started_at: i64, finished_at: Option<i64> });
+      effects: Option<String>, rounds: i64, cost: Option<i64>, upstream_cost: Option<i64>,
+      active: Option<i64>, started: i64, finished: Option<i64>, started_at: i64, finished_at: Option<i64> });
 
 table_row!(MessageRow,
     "INSERT INTO messages (message_id, turn_id, item_id, origin, before_round, content_inline, content_blob,
@@ -47,10 +48,15 @@ table_row!(BlockRow,
       started: i64, ended: Option<i64> });
 
 table_row!(CallRow,
-    "INSERT INTO model_calls (turn_id, round, profile_id, model, status, latency_ms, first_event_ms, context_bytes,
-       started_seq, completed_seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-    { turn: Vec<u8>, round: i64, profile: Vec<u8>, model: String, status: Option<String>, latency: Option<i64>,
-      first_event: Option<i64>, context: i64, started: i64, completed: Option<i64> });
+    "INSERT INTO model_calls (turn_id, round, profile_id, model, status, usage_input, usage_cost,
+       usage_upstream_cost, latency_ms, first_event_ms, served_model, served_provider, replay_format,
+       replay_inline, replay_blob, context_bytes, started_seq, completed_seq)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+    { turn: Vec<u8>, round: i64, profile: Vec<u8>, model: String, status: Option<String>, input: Option<i64>,
+      cost: Option<i64>, upstream_cost: Option<i64>, latency: Option<i64>, first_event: Option<i64>,
+      served_model: Option<String>, served_provider: Option<String>, replay_format: Option<String>,
+      replay_inline: Option<String>, replay_blob: Option<Vec<u8>>, context: i64, started: i64,
+      completed: Option<i64> });
 
 table_row!(ToolRow,
     "INSERT INTO tool_calls (tool_call_id, turn_id, round, ordinal, provider_call_id, tool_name, effects, args_inline,
@@ -102,6 +108,8 @@ fn turn_row(byte: u8) -> TurnRow {
         class: None,
         effects: None,
         rounds: 0,
+        cost: None,
+        upstream_cost: None,
         active: None,
         started: i64::from(byte),
         finished: None,
@@ -216,6 +224,8 @@ async fn turns_checks_refuse_bad_rows() {
         "effects without interrupted" => |row| row.effects = Some("none".to_owned()),
         "bad effects" => |row| { row.state = "interrupted".to_owned(); row.finished = Some(2); row.effects = Some("maybe".to_owned()); },
         "negative rounds" => |row| row.rounds = -1,
+        "negative cost" => |row| row.cost = Some(-1),
+        "negative upstream cost" => |row| row.upstream_cost = Some(-1),
         "negative active" => |row| row.active = Some(-1),
         "running with a finish" => |row| row.finished = Some(2),
         "finished without a finish" => |row| row.state = "completed".to_owned(),
@@ -325,8 +335,16 @@ async fn model_calls_checks_refuse_bad_rows() {
         profile: vec![2; 16],
         model: "gpt".to_owned(),
         status: None,
+        input: None,
+        cost: None,
+        upstream_cost: None,
         latency: None,
         first_event: None,
+        served_model: None,
+        served_provider: None,
+        replay_format: None,
+        replay_inline: None,
+        replay_blob: None,
         context: 0,
         started: 1,
         completed: None,
@@ -340,6 +358,46 @@ async fn model_calls_checks_refuse_bad_rows() {
         "negative latency" => |row| row.latency = Some(-1),
         "negative first event" => |row| row.first_event = Some(-1),
         "negative context" => |row| row.context = -1,
+        "cost without usage" => |row| row.cost = Some(1),
+        "upstream cost without usage" => |row| row.upstream_cost = Some(1),
+        "negative cost" => |row| { row.input = Some(0); row.cost = Some(-1); },
+        "negative upstream cost" => |row| { row.input = Some(0); row.upstream_cost = Some(-1); },
+        "served model while open" => |row| row.served_model = Some("m".to_owned()),
+        "served provider while open" => |row| row.served_provider = Some("p".to_owned()),
+        "replay while open" => |row| {
+            row.replay_format = Some("f".to_owned());
+            row.replay_inline = Some("[]".to_owned());
+        },
+    ]);
+    let completed = || CallRow {
+        turn: vec![1; 16],
+        round: 1,
+        profile: vec![2; 16],
+        model: "gpt".to_owned(),
+        status: Some("ok".to_owned()),
+        input: Some(0),
+        cost: Some(1),
+        upstream_cost: Some(2),
+        latency: None,
+        first_event: None,
+        served_model: Some("x".repeat(128)),
+        served_provider: Some("x".repeat(64)),
+        replay_format: Some("f".to_owned()),
+        replay_inline: Some("[]".to_owned()),
+        replay_blob: None,
+        context: 0,
+        started: 1,
+        completed: Some(2),
+    };
+    assert_violations!(&db, completed(), [
+        "served model too long" => |row| row.served_model = Some("x".repeat(129)),
+        "served provider too long" => |row| row.served_provider = Some("x".repeat(65)),
+        "empty replay format" => |row| row.replay_format = Some(String::new()),
+        "replay format too long" => |row| row.replay_format = Some("x".repeat(65)),
+        "replay inline too long" => |row| row.replay_inline = Some("x".repeat(16_385)),
+        "both replay bodies" => |row| row.replay_blob = Some(vec![3; 32]),
+        "replay format without a body" => |row| row.replay_inline = None,
+        "replay body without a format" => |row| row.replay_format = None,
     ]);
 }
 

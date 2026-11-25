@@ -6,7 +6,8 @@ use crate::prelude::*;
 
 use event_records::{
     ArgsContent, AttachmentRef, BlobRef, BlockKind, BoundedText, Content, DiffSummary, EffectSet,
-    EventSeq, FinishReason, GitRev, ModelCallStatus, ToolStatus, Usage, WorkspaceAction,
+    EventSeq, FinishReason, GitRev, ModelCallStatus, ReplayContent, ToolStatus, Usage,
+    WorkspaceAction,
 };
 use id_base::{ApprovalId, AttemptId, BlockId, ItemId, MessageId, ProfileId, ToolCallId, TurnId};
 use time_base::Timestamp;
@@ -195,6 +196,12 @@ pub struct ModelCallRecord {
     pub latency_ms: Option<u64>,
     /// The time to the first stream event.
     pub first_event_ms: Option<u64>,
+    /// The model the provider served.
+    pub served_model: Option<BoundedText<128>>,
+    /// The upstream provider that served the call.
+    pub served_provider: Option<BoundedText<64>>,
+    /// Opaque reasoning state to replay into the next round.
+    pub replay: Option<ReplayContent>,
     /// The assembled context size.
     pub context_bytes: u64,
     /// The `ModelCallStarted` event.

@@ -495,6 +495,57 @@ fn blobs_named_by_events_are_registered_and_held_by_their_event() {
 }
 
 #[test]
+fn a_replay_blob_is_registered_and_held_by_its_model_call() {
+    let mut harness = Harness::new();
+    let (_, turn) = harness.start_turn();
+    let round = harness.open_round(turn);
+    let blob = event_records::BlobRef {
+        digest: integrity_base::BlobDigest::of(b"[]"),
+        size: 2,
+        media_type: event_records::MediaType::new(event_records::REPLAY_MEDIA_TYPE).unwrap(),
+    };
+    let completed = tau_session::ModelCallCompleted {
+        turn_id: turn,
+        round,
+        status: event_records::ModelCallStatus::Ok,
+        finish_reason: None,
+        error_class: None,
+        usage: event_records::Usage::default(),
+        latency_ms: 0,
+        first_event_ms: None,
+        served_model: None,
+        served_provider: None,
+        replay: Some(event_records::ReplayContent {
+            format: BoundedText::new("openrouter.reasoning_details.v1").unwrap(),
+            body: event_records::ReplayBody::Blob(blob.clone()),
+        }),
+    };
+    let plan = harness
+        .build(|builder, ids| {
+            let id = tau_session::IdSource::event_id(ids)?;
+            builder.event(
+                id,
+                tau_session::re_exports::Actor::Master,
+                completed.clone(),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let commit = harness.commit(plan);
+    assert_eq!(commit.blobs().len(), 1);
+    assert_eq!(commit.blobs()[0].digest, blob.digest);
+    assert_eq!(
+        commit.blob_holds(),
+        [tau_session::BlobHold {
+            digest: blob.digest,
+            holder: tau_session::BlobHolder::Event(commit.events()[0].record.record().seq()),
+        }]
+    );
+    let call = &harness.rows.model_calls[&(turn, round)];
+    assert_eq!(call.replay, completed.replay);
+}
+
+#[test]
 fn item_payload_blobs_are_held_and_released_on_replace() {
     let mut harness = Harness::new();
     let digest = integrity_base::BlobDigest::of(b"attachment");

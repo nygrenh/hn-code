@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use event_log::ChainHead;
 use event_records::{
     ArgsContent, BlobRef, ChainLink, Content, DiffSummary, EncodedRecord, EventBody, EventRecord,
-    EventSeq, RecordMeta,
+    EventSeq, RecordMeta, ReplayBody, ReplayContent,
 };
 use id_base::{AttemptId, EventId, ItemId};
 use time_base::Timestamp;
@@ -395,6 +395,15 @@ fn event_blobs(event: &SessionEvent) -> Vec<&BlobRef> {
             push_diff(event.diff.as_ref(), &mut blobs);
         }
         SessionEvent::ApprovalRequested(event) => blobs.extend(event.args.iter()),
+        SessionEvent::ModelCallCompleted(event) => {
+            if let Some(ReplayContent {
+                body: ReplayBody::Blob(blob),
+                ..
+            }) = &event.replay
+            {
+                blobs.push(blob);
+            }
+        }
         SessionEvent::WorkspaceActionFinished(event) => {
             blobs.extend(event.output.iter());
             push_diff(event.diff.as_ref(), &mut blobs);

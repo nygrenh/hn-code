@@ -45,6 +45,7 @@ error_base::define_error!(
 pub use approval::{ApprovalDecision, ApprovalEntry, ApprovalState, DenyReason};
 pub use branch::{
     BranchLimits, BranchTurn, BranchView, BranchViewBuilder, BudgetStep, DEFAULT_MAX_BRANCH_TURNS,
+    RoundRecord,
 };
 pub use commit::{
     AttemptChange, BlobHold, BlobHolder, BlobRegistration, CommitBuilder, CommitReceipt, NewEvent,

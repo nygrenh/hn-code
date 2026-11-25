@@ -1,8 +1,8 @@
 //! Completion atomicity: the terminal item state and its end event share one commit.
 
 use event_records::{
-    BoundedText, Content, EventKind, FinishReason, GitRev, RecoveryReason, ToolStatus, Usage,
-    WorkspaceAction,
+    BoundedText, Content, EventKind, FinishReason, GitRev, ModelCallStatus, RecoveryReason,
+    ToolStatus, Usage, WorkspaceAction,
 };
 use tau_session::{
     BlockState, Completion, CompletionPath, ErrorReason, OpenBlockEnd, RecoveryInput,
@@ -11,7 +11,7 @@ use tau_session::{
     WorkspaceActionFinished, WorkspaceEnd,
     re_exports::{
         Actor, ApprovalId, AttemptId, Attribution, BlobDigest, Effects, FailureClass,
-        FailureMessage, InterruptReason, ItemId, StopScope,
+        FailureMessage, InterruptReason, ItemId, PicoUsd, StopScope, TurnId,
     },
 };
 use work_queue::{
@@ -91,6 +91,61 @@ fn succeeded_path_is_atomic_and_totals_come_from_the_projection() {
     assert_eq!(finished.usage.input, 3);
     assert_eq!(commit.summary().status, SessionStatus::Idle);
     assert_eq!(harness.rows.turns[&turn].state, TurnState::Completed);
+}
+
+fn close_costed_round(
+    harness: &mut Harness,
+    turn: TurnId,
+    cost: Option<u64>,
+    upstream: Option<u64>,
+) {
+    let round = harness.open_round(turn);
+    harness.event(tau_session::ModelCallCompleted {
+        turn_id: turn,
+        round,
+        status: ModelCallStatus::Ok,
+        finish_reason: Some(FinishReason::ToolUse),
+        error_class: None,
+        usage: Usage {
+            input: u64::MAX,
+            cost: cost.map(PicoUsd::from_pico),
+            upstream_cost: upstream.map(PicoUsd::from_pico),
+            ..Usage::default()
+        },
+        latency_ms: 1,
+        first_event_ms: None,
+        served_model: None,
+        served_provider: None,
+        replay: None,
+    });
+}
+
+#[test]
+fn turn_cost_sums_reported_rounds_and_saturates() {
+    let mut harness = Harness::new();
+    let (item, turn) = harness.start_turn();
+    close_costed_round(&mut harness, turn, None, None);
+    assert_eq!(harness.rows.turns[&turn].usage.cost, None);
+    close_costed_round(&mut harness, turn, Some(1_500), None);
+    close_costed_round(&mut harness, turn, None, Some(7));
+    close_costed_round(&mut harness, turn, Some(500), Some(u64::MAX));
+    let commit = harness.complete(item, CompletionPath::Completed);
+    let usage = turn_end(&commit).usage;
+    assert_eq!(usage.cost, Some(PicoUsd::from_pico(2_000)));
+    assert_eq!(usage.upstream_cost, Some(PicoUsd::MAX));
+    assert_eq!(usage.input, u64::MAX, "token counters saturate too");
+    assert_eq!(harness.rows.turns[&turn].usage, usage);
+}
+
+#[test]
+fn turn_cost_stays_unreported_without_a_reported_round() {
+    let mut harness = Harness::new();
+    let (item, turn) = harness.start_turn();
+    close_costed_round(&mut harness, turn, None, None);
+    close_costed_round(&mut harness, turn, None, None);
+    let commit = harness.complete(item, CompletionPath::Completed);
+    let usage = turn_end(&commit).usage;
+    assert_eq!((usage.cost, usage.upstream_cost), (None, None));
 }
 
 #[test]

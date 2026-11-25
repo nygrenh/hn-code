@@ -36,6 +36,8 @@ struct TurnRow {
     usage_reasoning: i64,
     usage_cache_read: i64,
     usage_cache_write: i64,
+    usage_cost: Option<i64>,
+    usage_upstream_cost: Option<i64>,
     active_ms: Option<i64>,
     started_seq: i64,
     finished_seq: Option<i64>,
@@ -53,6 +55,8 @@ impl TryFrom<TurnRow> for TurnRecord {
             reasoning: row.usage_reasoning,
             cache_read: row.usage_cache_read,
             cache_write: row.usage_cache_write,
+            cost: row.usage_cost,
+            upstream_cost: row.usage_upstream_cost,
         };
         Ok(Self {
             turn_id: bytes_from(&row.turn_id, ENTITY, "turn_id")?,
@@ -116,10 +120,10 @@ pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> St
         "INSERT INTO turns
            (turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state, profile_id,
             provider_kind, model, mode, failure_class, interrupted_effects, rounds, usage_input,
-            usage_output, usage_reasoning, usage_cache_read, usage_cache_write, active_ms,
-            started_seq, finished_seq, started_at, finished_at)
+            usage_output, usage_reasoning, usage_cache_read, usage_cache_write, usage_cost,
+            usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19, ?20, ?21, ?22, ?23, ?24)",
+                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
         id,
         item,
         parent,
@@ -139,6 +143,8 @@ pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> St
         usage.reasoning,
         usage.cache_read,
         usage.cache_write,
+        usage.cost,
+        usage.upstream_cost,
         active,
         started,
         finished,
@@ -162,14 +168,17 @@ pub(super) async fn set_usage(
     let usage = UsageColumns::try_from(usage)?;
     let changed = sqlx::query!(
         "UPDATE turns SET rounds = ?1, usage_input = ?2, usage_output = ?3, usage_reasoning = ?4,
-           usage_cache_read = ?5, usage_cache_write = ?6
-         WHERE turn_id = ?7",
+           usage_cache_read = ?5, usage_cache_write = ?6, usage_cost = ?7,
+           usage_upstream_cost = ?8
+         WHERE turn_id = ?9",
         rounds,
         usage.input,
         usage.output,
         usage.reasoning,
         usage.cache_read,
         usage.cache_write,
+        usage.cost,
+        usage.upstream_cost,
         id,
     )
     .execute(&mut *conn)
@@ -192,8 +201,9 @@ pub(super) async fn end(conn: &mut SqliteConnection, ended: &TurnEnded) -> Store
     let changed = sqlx::query!(
         "UPDATE turns SET state = ?1, failure_class = ?2, interrupted_effects = ?3, rounds = ?4,
            usage_input = ?5, usage_output = ?6, usage_reasoning = ?7, usage_cache_read = ?8,
-           usage_cache_write = ?9, active_ms = ?10, finished_seq = ?11, finished_at = ?12
-         WHERE turn_id = ?13 AND state = 'running'",
+           usage_cache_write = ?9, usage_cost = ?10, usage_upstream_cost = ?11, active_ms = ?12,
+           finished_seq = ?13, finished_at = ?14
+         WHERE turn_id = ?15 AND state = 'running'",
         state,
         class,
         effects,
@@ -203,6 +213,8 @@ pub(super) async fn end(conn: &mut SqliteConnection, ended: &TurnEnded) -> Store
         usage.reasoning,
         usage.cache_read,
         usage.cache_write,
+        usage.cost,
+        usage.upstream_cost,
         active,
         finished,
         finished_at,
@@ -226,7 +238,7 @@ pub(crate) async fn select_turn(
         "SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,
                 profile_id, provider_kind, model, mode, failure_class, interrupted_effects, rounds,
                 usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,
-                active_ms, started_seq, finished_seq, started_at, finished_at
+                usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at
          FROM turns WHERE turn_id = ?1",
         id,
     )
