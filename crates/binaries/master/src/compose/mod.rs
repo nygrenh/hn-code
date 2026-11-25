@@ -20,7 +20,11 @@ use session_sqlite::SqliteSessionStore;
 use tools_workspace::WorkspaceTools;
 use worktree_git::GitWorkspace;
 
-use crate::{config::Settings, providers::OpenAiFactory, spools::FsSpoolsFactory};
+use crate::{
+    config::Settings,
+    providers::{self, Providers},
+    spools::FsSpoolsFactory,
+};
 
 /// Opening the data directory, the key store and `master.db`, each.
 const OPEN_DEADLINE: Duration = Duration::from_secs(30);
@@ -112,7 +116,8 @@ pub(crate) async fn start(
             config.parts().blob_max_bytes,
         )),
         keys: Arc::new(keys),
-        providers: Arc::new(OpenAiFactory),
+        providers: Arc::new(Providers),
+        catalogs: providers::catalogs()?,
         tools: Arc::new(tools),
         workspace: Arc::new(GitWorkspace::default()),
         executor: Arc::new(executor),

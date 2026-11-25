@@ -93,10 +93,7 @@ impl Services {
             .local_addr()
             .map_err(|error| master_err!(Endpoint, "listener address unknown", error))?;
         let endpoints = settings.advertised(bound)?;
-        let config = settings.endpoint(
-            endpoints.clone(),
-            providers::KINDS.map(String::from).to_vec(),
-        )?;
+        let config = settings.endpoint(endpoints.clone(), providers::KINDS.to_vec())?;
         let stop_deadline = config.parts().drain_deadline + ENDPOINT_STOP_MARGIN;
         let endpoint = Endpoint::start(
             Arc::clone(runtime),

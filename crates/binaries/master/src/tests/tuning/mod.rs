@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use std::{path::PathBuf, time::Duration};
 
-use catalog::{KeyStoreBackend, MasterDisplayName};
+use catalog::{KeyStoreBackend, MasterDisplayName, ProviderKind};
 use master_endpoint::EndpointConfigParts;
 use master_runtime::{RuntimeConfig, RuntimeConfigParts};
 
@@ -39,6 +39,7 @@ fn given_keys_override_only_their_values() {
     let settings = resolve(
         "[runtime]\nmax_open_sessions = 10\nmax_executing_sessions = 2\n\
          actor_idle_close_s = 7\nblob_gc_open_deadline_s = 5\nrestart_backoff_s = [1, 2, 3]\nnofile_reserved = 64\n\
+         catalog_ttl_s = 600\ncatalog_fetch_timeout_s = 5\ncatalog_min_refresh_s = 20\n\
          [endpoint]\nmax_connections = 5\nmax_connections_per_device = 5\n\
          drain_deadline_s = 1\noutbound_bytes = 1024\nmin_idle_ms = 60000\n",
     )
@@ -50,6 +51,9 @@ fn given_keys_override_only_their_values() {
     runtime.blob_gc_open_deadline = Duration::from_secs(5);
     runtime.restart_backoff = [1, 2, 3].map(Duration::from_secs);
     runtime.nofile_reserved = 64;
+    runtime.catalog_ttl = Duration::from_secs(600);
+    runtime.catalog_fetch_timeout = Duration::from_secs(5);
+    runtime.catalog_min_refresh = Duration::from_secs(20);
     // Validation copies the blob collection keys into the actor config.
     let runtime = RuntimeConfig::try_new(runtime).unwrap();
     assert_eq!(settings.runtime(), &runtime);
@@ -59,7 +63,7 @@ fn given_keys_override_only_their_values() {
     endpoint.outbound_bytes = 1024;
     endpoint.min_idle_ms = 60_000;
     endpoint.endpoints = vec![String::from("ws://127.0.0.1:1")];
-    endpoint.provider_kinds = vec![String::from("openai")];
+    endpoint.provider_kinds = vec![ProviderKind::OpenRouter];
     let served = settings
         .endpoint(endpoint.endpoints.clone(), endpoint.provider_kinds.clone())
         .unwrap();
@@ -92,6 +96,22 @@ fn invalid_values_fail_naming_the_key() {
         (
             "[runtime]\nblob_gc_open_deadline_s = 99999999999\n",
             "[runtime] blob_gc_open_deadline_s is out of range",
+        ),
+        (
+            "[runtime]\ncatalog_ttl_s = 0\n",
+            "[runtime] catalog_ttl_s is invalid",
+        ),
+        (
+            "[runtime]\ncatalog_fetch_timeout_s = 0\n",
+            "[runtime] catalog_fetch_timeout_s is invalid",
+        ),
+        (
+            "[runtime]\ncatalog_min_refresh_s = 0\n",
+            "[runtime] catalog_min_refresh_s is invalid",
+        ),
+        (
+            "[runtime]\ncatalog_ttl_s = 99999999999\n",
+            "[runtime] catalog_ttl_s is out of range",
         ),
         (
             "[runtime]\nprocess_slots = 99999999999\n",
@@ -142,6 +162,7 @@ fn unknown_keys_and_wrong_types_are_refused_by_name() {
     let rows = [
         ("[runtime]\nmax_open_session = 1\n", "max_open_session"),
         ("[runtime]\nactor_idle_close = 5\n", "actor_idle_close"),
+        ("[runtime]\ncatalog_ttl = 5\n", "catalog_ttl"),
         ("[runtime]\ndisplay_name = \"x\"\n", "display_name"),
         ("[endpoint]\nmaster_name = \"x\"\n", "master_name"),
         ("[endpoint]\nendpoints = []\n", "endpoints"),

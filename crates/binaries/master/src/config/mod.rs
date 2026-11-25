@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use catalog::{KeyStoreBackend, MasterDisplayName};
+use catalog::{KeyStoreBackend, MasterDisplayName, ProviderKind};
 use master_endpoint::{EndpointConfig, EndpointConfigParts};
 use master_runtime::{RuntimeConfig, RuntimeConfigParts};
 use serde::Deserialize;
@@ -163,7 +163,7 @@ impl Settings {
     pub(crate) fn endpoint(
         &self,
         endpoints: Vec<String>,
-        provider_kinds: Vec<String>,
+        provider_kinds: Vec<ProviderKind>,
     ) -> Result<EndpointConfig, Error> {
         let mut parts = self.endpoint.clone();
         parts.endpoints = endpoints;
