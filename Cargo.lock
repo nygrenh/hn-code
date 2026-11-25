@@ -4558,6 +4558,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "tau-agent-openrouter"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "httpmock",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tau-agent",
+ "tau-agent-http-base",
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-json-base",
+ "tau-money-base",
+ "tau-observe-base",
+ "tau-runtime-base",
+ "tau-time-base",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
 name = "tau-base"
 version = "0.1.0"
 dependencies = [

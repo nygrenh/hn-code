@@ -16,6 +16,7 @@ DOMAIN_ALLOWED_PROTOCOL = frozenset({"tau-event-records"})
 ADAPTERS = frozenset(
     {
         "tau-agent-openai",
+        "tau-agent-openrouter",
         "tau-blobs-fs",
         "tau-exec-local",
         "tau-worktree-git",
