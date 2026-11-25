@@ -71,6 +71,7 @@ impl FileConfig {
 pub(crate) struct Settings {
     data_dir: PathBuf,
     listen: SocketAddr,
+    listen_explicit: bool,
     endpoints: Vec<String>,
     name: MasterDisplayName,
     runtime: RuntimeConfig,
@@ -113,6 +114,7 @@ impl Settings {
         overrides: Overrides,
         file: FileConfig,
     ) -> Result<Self, Error> {
+        let listen_explicit = overrides.listen.is_some() || file.listen.is_some();
         let listen = overrides
             .listen
             .or(file.listen)
@@ -143,6 +145,7 @@ impl Settings {
         Ok(Self {
             data_dir,
             listen,
+            listen_explicit,
             endpoints,
             name,
             runtime,
@@ -176,13 +179,24 @@ impl Settings {
         &self.data_dir
     }
 
+    pub(crate) fn background_listen(&self) -> SocketAddr {
+        if self.listen_explicit {
+            self.listen
+        } else {
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
+        }
+    }
+
+    pub(crate) fn advertised_for_background(&self) -> &[String] {
+        &self.endpoints
+    }
+
     /// The listener address.
     pub(crate) const fn listen(&self) -> SocketAddr {
         self.listen
     }
 
     /// The display name.
-    #[cfg(test)]
     pub(crate) const fn name(&self) -> &MasterDisplayName {
         &self.name
     }

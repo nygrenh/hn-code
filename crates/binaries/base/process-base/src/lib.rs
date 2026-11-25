@@ -7,11 +7,13 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    error::Error,
+    error::Error as StdError,
     future::Future,
     io,
     time::{Duration, Instant},
 };
+
+pub use background::start_background_master;
 
 /// The default upper bound for one executable operation.
 pub const DEFAULT_OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -99,6 +101,20 @@ where
 /// is an implementation diagnostic and may contain filesystem or transport
 /// details unsuitable for a CLI user. Callers that need structured logging
 /// should log the error before calling this helper.
-pub fn report_error(error: &(dyn Error + Send + Sync + 'static)) {
+pub fn report_error(error: &(dyn StdError + Send + Sync + 'static)) {
     eprintln!("tau: {error}");
 }
+
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    process_err {
+        InvalidTimeout,
+        Io,
+        Startup,
+        Timeout
+    }
+);
+
+mod background;
+mod prelude;

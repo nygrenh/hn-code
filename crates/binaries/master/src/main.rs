@@ -32,6 +32,7 @@ error_base::define_error!(
 );
 
 mod args;
+mod background;
 mod compose;
 mod config;
 mod devices;

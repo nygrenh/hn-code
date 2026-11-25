@@ -45,6 +45,12 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     /// Run the master (the default).
     Serve,
+    /// Start or reuse an independent master and print a pairing link.
+    Background {
+        /// Maximum readiness wait in milliseconds.
+        #[arg(long, default_value = "30000")]
+        timeout_ms: u64,
+    },
     /// Print a single-use pairing link for `tau masters add`.
     Invite(InviteArgs),
     /// List or revoke paired devices.
@@ -141,6 +147,11 @@ where
 pub(crate) async fn run(command: Option<Command>, settings: Settings) -> Result<(), Error> {
     match command {
         None | Some(Command::Serve) => crate::serve::serve(settings).await,
+        Some(Command::Background { timeout_ms }) => {
+            let link =
+                crate::background::start(settings, Duration::from_millis(timeout_ms)).await?;
+            write_invite(&link)
+        }
         Some(Command::Invite(args)) => {
             let link = crate::invite::invite(&settings, &args.label, args.ttl).await?;
             write_invite(&link)

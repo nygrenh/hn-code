@@ -5013,6 +5013,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "tau-base",
+ "tau-error-base",
  "tau-observe-base",
  "tau-runtime-base",
  "tracing-subscriber",

@@ -36,6 +36,7 @@ const ADMIN_STOP_DEADLINE: Duration = Duration::from_secs(5);
 /// `Runtime`, `Timeout`), or a shutdown that did not finish cleanly. Whatever started
 /// is stopped before returning.
 pub(crate) async fn serve(settings: Settings) -> Result<(), Error> {
+    info!(pid = std::process::id(), "master starting");
     let pool = Pool::new();
     let result = run(&pool, &settings).await;
     pool.close().await;
@@ -164,14 +165,14 @@ async fn stop_endpoint(endpoint: Endpoint, deadline: Duration) {
 
 /// SIGINT and SIGTERM.
 #[cfg(unix)]
-struct Signals {
+pub(crate) struct Signals {
     interrupt: tokio::signal::unix::Signal,
     terminate: tokio::signal::unix::Signal,
 }
 
 #[cfg(unix)]
 impl Signals {
-    fn install() -> Result<Self, Error> {
+    pub(crate) fn install() -> Result<Self, Error> {
         use tokio::signal::unix::{SignalKind, signal};
         let install = |kind| {
             signal(kind)
@@ -183,7 +184,7 @@ impl Signals {
         })
     }
 
-    async fn wait(&mut self) {
+    pub(crate) async fn wait(&mut self) {
         tokio::select! {
             _ = self.interrupt.recv() => info!("SIGINT received"),
             _ = self.terminate.recv() => info!("SIGTERM received"),
@@ -193,7 +194,7 @@ impl Signals {
 
 /// Ctrl-C, console close and system shutdown.
 #[cfg(windows)]
-struct Signals {
+pub(crate) struct Signals {
     interrupt: tokio::signal::windows::CtrlC,
     close: tokio::signal::windows::CtrlClose,
     shutdown: tokio::signal::windows::CtrlShutdown,
@@ -201,7 +202,7 @@ struct Signals {
 
 #[cfg(windows)]
 impl Signals {
-    fn install() -> Result<Self, Error> {
+    pub(crate) fn install() -> Result<Self, Error> {
         use tokio::signal::windows::{ctrl_c, ctrl_close, ctrl_shutdown};
         let failed = |error| master_err!(Runtime, "console handler not installed", error);
         Ok(Self {
@@ -211,7 +212,7 @@ impl Signals {
         })
     }
 
-    async fn wait(&mut self) {
+    pub(crate) async fn wait(&mut self) {
         tokio::select! {
             _ = self.interrupt.recv() => info!("Ctrl-C received"),
             _ = self.close.recv() => info!("console close received"),

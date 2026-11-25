@@ -11,6 +11,7 @@ path = "src/lib.rs"
 
 [dependencies]
 base = { workspace = true }
+error-base = { workspace = true }
 runtime-base = { workspace = true, features = ["rt-multi-thread"] }
 observe-base = { workspace = true, features = ["error-context"] }
 clap = { workspace = true, features = ["derive", "std"] }
