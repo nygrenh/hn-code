@@ -171,6 +171,10 @@ fn classify(
             },
             "store operation timed out",
         ),
+        RuntimeKind::ModelCatalogUnavailable => (
+            unavailable(UnavailableWhat::MODEL_CATALOG),
+            "model catalogue is unavailable",
+        ),
         RuntimeKind::Catalog { kind } => catalog(kind, request, existing),
         RuntimeKind::StaleRevision { current } => (
             precondition(&PreconditionCurrent::Revision(

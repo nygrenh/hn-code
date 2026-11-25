@@ -466,6 +466,7 @@ fn is_read(body: &ClientBody) -> bool {
             | ClientBody::GetSession(_)
             | ClientBody::GetSessionPolicy(_)
             | ClientBody::ListProfiles(_)
+            | ClientBody::ListModels(_)
             | ClientBody::ListQueue(_)
             | ClientBody::GetWorkItem(_)
             | ClientBody::ListApprovals(_)

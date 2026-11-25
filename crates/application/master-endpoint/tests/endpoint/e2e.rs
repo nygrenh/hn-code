@@ -14,15 +14,16 @@ use client_runtime::{
         view::{
             AttentionState, BlockState, ClientEvent, ContentView, Delivery, DeltaPreference,
             DeviceKind, FollowMode, Intent, IntentId, IntentReply, IntentStatus, MasterPhase, Mode,
-            Mutation, PairingSecret, PairingTicket, ProfileParams, Q, SessionPolicyChoice,
-            SessionView, StopRequest, TranscriptEntry, TurnOverrides, TurnState,
+            Mutation, PairingSecret, PairingTicket, ProfileParams, ProviderView, Q,
+            SessionPolicyChoice, SessionView, StopRequest, TranscriptEntry, TurnOverrides,
+            TurnState,
         },
     },
 };
 use key_store::FileKeyStore;
 use tau_master_endpoint::{AdminSocket, request_invite};
 
-use crate::fixture::{FAKE_KIND, Master, Step, bounded, start_block, text, text_round};
+use crate::fixture::{Master, Step, bounded, start_block, text, text_round};
 
 pub(crate) const BOUND: Duration = Duration::from_secs(20);
 
@@ -216,7 +217,7 @@ impl Connected {
             .intent(Intent::Mutate(Mutation::AddProfile {
                 master: self.master_id,
                 name: String::from("fake"),
-                provider_kind: FAKE_KIND.to_owned(),
+                provider: ProviderView::OpenAi,
                 model: String::from("fake-model"),
                 base_url: None,
                 params: ProfileParams::default(),

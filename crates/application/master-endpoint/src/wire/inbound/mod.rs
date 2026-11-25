@@ -9,15 +9,12 @@ use crate::prelude::*;
 use std::path::PathBuf;
 
 use catalog::{
-    BaseUrl, DeviceKind, DeviceName, DeviceStaticPub, InviteCode, InviteLabel, InviteTtl,
-    ModelName, NewDevice, ProfileName, ProfileParams, ProjectName, ProviderKind, ReasoningEffort,
-    Revision,
+    DeviceKind, DeviceName, DeviceStaticPub, InviteCode, InviteLabel, InviteTtl, NewDevice,
+    ProjectName, Revision,
 };
 use id_base::SessionId;
-use master_runtime::{
-    AddProfile, CreateInvite, CreateSession, PairRequest, RegisterProject, UpdateProject,
-};
-use protocol::{ReasoningLevel, WireError};
+use master_runtime::{CreateInvite, CreateSession, PairRequest, RegisterProject, UpdateProject};
+use protocol::WireError;
 use session::{ApprovalDecision, DenyReason};
 use session_runtime::{
     EnqueueRequest, EventCursor, RespondApprovalRequest, StopRequest, SubscribeRequest,
@@ -31,8 +28,12 @@ use work_queue::{
 
 use crate::wire::errors::malformed_request;
 
+pub(crate) use models::{MODEL_TOKEN_LEN, ModelsRequest, list_models};
+pub(crate) use profile::{add_profile, provider_kind, provider_secret, update_profile};
 pub(crate) use work::{edit_and_resend, generate_title, regenerate, set_active_branch, set_policy};
 
+mod models;
+mod profile;
 pub(crate) mod queue;
 mod work;
 
@@ -107,65 +108,6 @@ pub(crate) fn title(text: &str) -> Result<Title, WireError> {
         return Err(malformed_request("title"));
     }
     check("title", Title::new(text))
-}
-
-pub(crate) fn add_profile(body: protocol::AddProfile) -> Result<AddProfile, WireError> {
-    let secret = body
-        .secret
-        .map(|secret| {
-            check(
-                "secret",
-                key_store::WriteOnlySecret::new(secret.expose().to_vec()),
-            )
-        })
-        .transpose()?;
-    Ok(AddProfile {
-        name: check("name", ProfileName::try_from(body.name.as_str()))?,
-        provider_kind: check(
-            "provider_kind",
-            ProviderKind::try_from(body.provider_kind.as_str()),
-        )?,
-        model: check("model", ModelName::try_from(body.model.as_str()))?,
-        base_url: body
-            .base_url
-            .as_deref()
-            .map(|url| check("base_url", BaseUrl::try_from(url)))
-            .transpose()?,
-        params: profile_params(body.params)?,
-        secret,
-    })
-}
-
-fn profile_params(params: protocol::ProfileParamsW) -> Result<ProfileParams, WireError> {
-    Ok(ProfileParams {
-        max_output_tokens: params
-            .max_output_tokens
-            .map(|tokens| check("params.max_output_tokens", tokens.try_into()))
-            .transpose()?,
-        context_window_tokens: None,
-        temperature_milli: params
-            .temperature_milli
-            .map(|milli| check("params.temperature_milli", milli.try_into()))
-            .transpose()?,
-        reasoning_effort: params
-            .reasoning
-            .map(|level| match level {
-                ReasoningLevel::LOW => Ok(ReasoningEffort::Low),
-                ReasoningLevel::MEDIUM => Ok(ReasoningEffort::Medium),
-                ReasoningLevel::HIGH => Ok(ReasoningEffort::High),
-                _ => Err(malformed_request("params.reasoning")),
-            })
-            .transpose()?,
-    })
-}
-
-pub(crate) fn provider_secret(
-    secret: &protocol::WriteOnlySecret,
-) -> Result<key_store::WriteOnlySecret, WireError> {
-    check(
-        "secret",
-        key_store::WriteOnlySecret::new(secret.expose().to_vec()),
-    )
 }
 
 pub(crate) fn create_invite(body: &protocol::CreateInvite) -> Result<CreateInvite, WireError> {

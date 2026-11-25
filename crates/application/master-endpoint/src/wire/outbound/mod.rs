@@ -6,27 +6,30 @@
 use crate::prelude::*;
 
 use catalog::{
-    CatalogChange, Device, FeedChange, ModelProfile, Project, ReasoningEffort, SessionAvailability,
-    SessionIndexEntry, SessionLifecycle,
+    CatalogChange, Device, FeedChange, Project, SessionAvailability, SessionIndexEntry,
+    SessionLifecycle,
 };
 use id_base::DeviceId;
 use protocol::{
-    Archived, Availability, CatalogChangeEntry, DeviceInfo, Effects, FailureClass, HasSecret,
-    IsSelf, ItemKind, ItemState, ItemStateW, LaneKind, LaneW, Mode, OutcomeW, ProfileInfo,
-    ProfileParamsW, ProjectInfo, ReasoningLevel, Replayed, SessionDetail, SessionFlags,
-    SessionPolicyW, SessionStatus, SessionSummary, TitleSource, TurnOverrides, UnixMillis,
-    WireActor, WorkItemSummary,
+    Archived, Availability, CatalogChangeEntry, DeviceInfo, Effects, FailureClass, IsSelf,
+    ItemKind, ItemState, ItemStateW, LaneKind, LaneW, Mode, OutcomeW, ProjectInfo, Replayed,
+    SessionDetail, SessionFlags, SessionPolicyW, SessionStatus, SessionSummary, TitleSource,
+    TurnOverrides, UnixMillis, WireActor, WorkItemSummary,
 };
 use time_base::Timestamp;
 use work_queue::{Delivery, ItemPayload, Lane, MessageContent, StateKind, TurnPayload, WorkItem};
 
 pub(crate) use detail::{approval_summary, attention_entry, session_detail, tool_effect};
+pub(crate) use models::{model_info, model_page, model_page_token};
 pub(crate) use pairing::{device_info, invite_info};
 pub(crate) use payload::work_item_payload;
+pub(crate) use profile::{profile_info, provider_kind_info};
 
 mod detail;
+mod models;
 mod pairing;
 mod payload;
+mod profile;
 
 /// Longest `WorkItemSummary.preview`.
 const MAX_ITEM_PREVIEW: usize = 512;
@@ -255,6 +258,7 @@ pub(crate) const fn failure_class(class: work_queue::FailureClass) -> FailureCla
     use work_queue::FailureClass as Class;
     match class {
         Class::ProviderAuth => FailureClass::PROVIDER_AUTH,
+        Class::ProviderBilling => FailureClass::PROVIDER_BILLING,
         Class::ProviderRateLimited => FailureClass::PROVIDER_RATE_LIMITED,
         Class::ProviderUnavailable => FailureClass::PROVIDER_UNAVAILABLE,
         Class::ProviderTimeout => FailureClass::PROVIDER_TIMEOUT,
@@ -387,34 +391,4 @@ pub(crate) fn truncate(text: &str, max: usize) -> String {
         end = end.saturating_sub(1);
     }
     text.get(..end).unwrap_or_default().to_owned()
-}
-
-pub(crate) fn profile_info(profile: &ModelProfile, used_by_sessions: u32) -> ProfileInfo {
-    let parts = profile.parts();
-    ProfileInfo {
-        profile_id: parts.profile_id,
-        name: parts.name.as_str().to_owned(),
-        provider_kind: parts.provider_kind.as_str().to_owned(),
-        model: parts.model.as_str().to_owned(),
-        base_url: parts.base_url.as_ref().map(|url| url.as_str().to_owned()),
-        params: ProfileParamsW {
-            max_output_tokens: parts.params.max_output_tokens.map(|tokens| tokens.get()),
-            temperature_milli: parts.params.temperature_milli.map(|milli| milli.get()),
-            reasoning: parts.params.reasoning_effort.map(|effort| match effort {
-                ReasoningEffort::Low => ReasoningLevel::LOW,
-                ReasoningEffort::Medium => ReasoningLevel::MEDIUM,
-                ReasoningEffort::High => ReasoningLevel::HIGH,
-            }),
-        },
-        has_secret: if profile.has_secret() {
-            HasSecret::Yes
-        } else {
-            HasSecret::No
-        },
-        used_by_sessions,
-        revision: u32::try_from(parts.revision.get()).unwrap_or(u32::MAX),
-        updated_by: actor(parts.updated_by),
-        updated_at_ms: millis(parts.updated_at),
-        ext: Vec::new(),
-    }
 }
