@@ -12,6 +12,7 @@ pub(crate) mod catalog;
 pub(crate) mod connection;
 pub(crate) mod delta;
 pub(crate) mod error;
+pub(crate) mod models;
 pub(crate) mod pairing;
 pub(crate) mod profile;
 pub(crate) mod push;

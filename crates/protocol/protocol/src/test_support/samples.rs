@@ -199,10 +199,11 @@ pub fn profile() -> ProfileInfo {
     ProfileInfo {
         profile_id: ProfileId::from_bytes(id16()),
         name: s(MAX_NAME),
-        provider_kind: s(32),
+        provider_kind: ProviderKindCode::OPENROUTER,
         model: s(128),
         base_url: Some(s(512)),
         params: params(),
+        openrouter: Some(openrouter()),
         has_secret: HasSecret::Yes,
         used_by_sessions: u32::MAX,
         revision: u32::MAX,
@@ -212,11 +213,90 @@ pub fn profile() -> ProfileInfo {
     }
 }
 
-fn params() -> ProfileParamsW {
+pub fn params() -> ProfileParamsW {
     ProfileParamsW {
+        context_window_tokens: Some(u32::MAX),
         max_output_tokens: Some(u32::MAX),
         temperature_milli: Some(u16::MAX),
-        reasoning: Some(ReasoningLevel::new(u16::MAX)),
+        reasoning: ReasoningW {
+            mode: ReasoningModeCode::new(u16::MAX),
+            effort: Some(ReasoningLevel::new(u16::MAX)),
+            budget_tokens: Some(u32::MAX),
+            visibility: ReasoningVisibilityCode::new(u16::MAX),
+        },
+    }
+}
+
+pub fn openrouter() -> OpenRouterSettingsW {
+    let slugs = || vec![s(MAX_PROVIDER_SLUG); MAX_PROVIDER_SLUGS];
+    OpenRouterSettingsW {
+        fallback_models: vec![s(128); MAX_FALLBACK_MODELS],
+        order: slugs(),
+        only: slugs(),
+        ignore: slugs(),
+        allow_fallbacks: Some(FallbackPolicyCode::new(u16::MAX)),
+        require_parameters: Some(ParameterPolicyCode::new(u16::MAX)),
+        data_collection: Some(DataCollectionCode::new(u16::MAX)),
+        zdr: Some(RetentionCode::new(u16::MAX)),
+        quantizations: vec![QuantizationCode::new(u16::MAX); MAX_QUANTIZATIONS],
+        sort: Some(SortByCode::new(u16::MAX)),
+        sort_partition: Some(SortPartitionCode::new(u16::MAX)),
+        max_prompt_pico_usd: Some(u64::MAX),
+        max_completion_pico_usd: Some(u64::MAX),
+        min_throughput_tps: Some(u32::MAX),
+        max_latency_ms: Some(u32::MAX),
+        ext: ext(),
+    }
+}
+
+fn price() -> Option<PriceW> {
+    Some(PriceW {
+        kind: PriceKind::new(u16::MAX),
+        pico_usd: u64::MAX,
+    })
+}
+
+/// A catalogue model with every field at its bound.
+pub fn model_info() -> ModelInfoW {
+    ModelInfoW {
+        id: s(MAX_MODEL_ID),
+        name: s(MAX_MODEL_ID),
+        context_length: Some(u32::MAX),
+        max_completion_tokens: Some(u32::MAX),
+        prompt_pico_usd: price().expect("price"),
+        completion_pico_usd: price().expect("price"),
+        cache_read_pico_usd: price(),
+        cache_write_pico_usd: price(),
+        reasoning_pico_usd: price(),
+        request_pico_usd: price(),
+        params: vec![ModelParamCode::new(u16::MAX); MAX_MODEL_PARAMS],
+        reasoning: Some(ReasoningSupportW {
+            mandatory: ReasoningRequirement::new(u16::MAX),
+            efforts: vec![ReasoningLevel::new(u16::MAX); MAX_MODEL_EFFORTS],
+            budget: ReasoningBudgetSupport::new(u16::MAX),
+        }),
+        input: vec![ModalityCode::new(u16::MAX); MAX_MODEL_MODALITIES],
+        expires_on: Some("9999-12-31".to_owned()),
+        ext: (0..MAX_MODEL_EXT_ENTRIES)
+            .map(|_| Ext {
+                tag: u16::MAX,
+                body: bytes(MAX_MODEL_EXT_BYTES / MAX_MODEL_EXT_ENTRIES),
+            })
+            .collect(),
+    }
+}
+
+/// A page of `MAX_MODEL_PAGE` maximal models.
+pub fn model_page() -> ModelPage {
+    ModelPage {
+        models: vec![model_info(); usize::from(MAX_MODEL_PAGE)],
+        next: Some(PageToken::new(bytes(MAX_PAGE_TOKEN))),
+        total: u32::MAX,
+        generation: u64::MAX,
+        fetched_at_ms: ms(),
+        stale: CatalogStale::new(u16::MAX),
+        reset: PageReset::new(u16::MAX),
+        ext: ext(),
     }
 }
 
