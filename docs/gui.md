@@ -88,8 +88,8 @@ After first-launch model setup succeeds, **Set up first session** offers the
 project and session flow.
 
 Each session row has a menu to rename, archive, unarchive or delete it;
-deleting asks for confirmation and also removes the session's worktree, log
-and blobs on the master. **Show archived** lists archived sessions. The search
+deleting asks for confirmation and also removes the session's worktree, branch,
+log and blobs on the master. **Show archived** lists archived sessions. The search
 field filters the loaded sessions as you type; `Enter` searches every
 connected master.
 

@@ -207,7 +207,8 @@ wizards never write master storage directly or introduce domain dependencies
 into the client crates.
 
 Project and session setup compose `RegisterProject` and `CreateSession`; the
-review covers the requested changes, and each operation has its own outcome. Registration remains committed
+review covers the requested changes, and each operation has its own outcome.
+Registration remains committed
 if the subsequent session operation fails or is cancelled. Session settings
 compose `GetSession`, model/mode offers and `SetPolicy`, preserving allow-rules.
 Policy changes execute through the existing turn lane, so enqueue acceptance is
