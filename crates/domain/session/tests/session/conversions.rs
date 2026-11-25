@@ -3,8 +3,9 @@
 use event_records::{
     self as records, ArgsContent, BlobRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec,
     BranchCause, ChainLink, Content, DiffSummary, EffectSet, EncodedRecord, EventBody, EventRecord,
-    ExtList, FinishReason, GitRev, ItemState, MediaType, ModelCallStatus, RecordMeta,
-    RecoveryReason, StopResult, StopTarget, ToolStatus, Usage, WorkspaceAction,
+    ExtList, FinishReason, GitRev, ItemState, MediaType, ModelCallStatus, REPLAY_MEDIA_TYPE,
+    RecordMeta, RecoveryReason, ReplayBody, ReplayContent, StopResult, StopTarget, ToolStatus,
+    Usage, WorkspaceAction, re_exports::PicoUsd,
 };
 use tau_session::{
     ActiveBranchSet, AllowRule, AllowRuleAdded, ApprovalRequested, ApprovalResolution,
@@ -100,6 +101,8 @@ fn turn_finished(end: TurnEnd) -> TurnFinished {
             reasoning: 3,
             cache_read: 4,
             cache_write: 5,
+            cost: Some(PicoUsd::from_pico(6)),
+            upstream_cost: None,
         },
         active_ms: 6,
         wall_ms: 7,
@@ -252,6 +255,15 @@ fn every_event() -> Vec<SessionEvent> {
             usage: Usage::default(),
             latency_ms: 1,
             first_event_ms: None,
+            served_model: Some(text("openai/gpt-5")),
+            served_provider: Some(text("OpenAI")),
+            replay: Some(ReplayContent {
+                format: text("openrouter.reasoning_details.v1"),
+                body: ReplayBody::Blob(BlobRef {
+                    media_type: MediaType::new(REPLAY_MEDIA_TYPE).unwrap(),
+                    ..blob()
+                }),
+            }),
         }
         .into(),
         BlockStarted {
@@ -401,6 +413,27 @@ fn every_kind_round_trips_through_canonical_bytes() {
         let back = SessionEvent::try_from(decoded.record().decode_body().unwrap()).unwrap();
         assert_eq!(back, event);
     }
+}
+
+#[test]
+fn every_failure_class_round_trips_through_its_stored_code() {
+    for class in FailureClass::ALL.iter().copied() {
+        let event = turn_finished(TurnEnd::Failed {
+            class,
+            message: None,
+        });
+        let body = records::TurnFinished::try_from(event.clone()).unwrap();
+        assert_eq!(TurnFinished::try_from(body).unwrap(), event);
+    }
+    let billing = records::TurnFinished::try_from(turn_finished(TurnEnd::Failed {
+        class: FailureClass::ProviderBilling,
+        message: None,
+    }))
+    .unwrap();
+    assert_eq!(
+        billing.failure_class,
+        Some(records::FailureClass::ProviderBilling)
+    );
 }
 
 fn started_body() -> records::TurnStarted {

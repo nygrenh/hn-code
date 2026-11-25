@@ -1,6 +1,7 @@
 use crate::prelude::*;
 
 use base::BoxStream;
+use money_base::PicoUsd;
 use runtime_base::CancellationToken;
 
 /// The kind of a streamed content block.
@@ -49,7 +50,8 @@ pub enum FinishReason {
     Other,
 }
 
-/// Token counts for one model round. A passive record; missing counters are zero.
+/// Token counts and cost for one model round. A passive record; missing
+/// counters are zero and unreported costs are `None`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct TokenUsage {
     /// Input tokens, including cached ones.
@@ -62,6 +64,10 @@ pub struct TokenUsage {
     pub cache_read: u64,
     /// Input tokens written to the provider's cache.
     pub cache_write: u64,
+    /// Amount the provider billed for the round.
+    pub cost: Option<PicoUsd>,
+    /// Amount the upstream provider charged, when a router reports it (BYOK).
+    pub upstream_cost: Option<PicoUsd>,
 }
 
 /// One event of a streamed model round. See [`ModelProvider::stream`] for ordering.
@@ -110,6 +116,15 @@ pub enum ModelEvent {
         /// Call that ended.
         call_id: ProviderCallId,
     },
+    /// The model and upstream provider that actually served the round.
+    Served {
+        /// Model that served the round.
+        model: ServedModel,
+        /// Upstream provider, when a router reports it.
+        provider: Option<ServedProvider>,
+    },
+    /// Opaque state the provider needs back with this round's assistant message.
+    ReplayState(ReplayState),
     /// Token counts for the round.
     Usage(TokenUsage),
     /// The round ended; always the last event.
@@ -137,6 +152,10 @@ pub struct ProviderCaps {
     pub thinking: bool,
     /// Whether earlier thinking must be replayed.
     pub reasoning_replay: ReasoningReplay,
+    /// The [`ReplayState`] format this provider emits and accepts back, if any.
+    ///
+    /// Context assembly attaches a round's state only when its format matches.
+    pub replay_format: Option<ReplayFormat>,
 }
 
 /// Streaming model port. An open, object-safe trait: providers are adapters.
@@ -151,6 +170,8 @@ pub trait ModelProvider: Send + Sync {
     ///   `ToolCallStart`, `Usage` or `Finish`; its deltas follow its `BlockStart`.
     /// - Tool calls may overlap each other and later blocks. Each runs
     ///   `ToolCallStart`, `ToolArgsDelta`*, `ToolCallEnd`, all before `Usage`.
+    /// - `Served` and `ReplayState` each occur at most once, before `Usage`
+    ///   and `Finish`; they neither open nor close a block.
     /// - `Usage` occurs at most once, right before `Finish`.
     /// - The stream ends after exactly one of `Finish` or an error.
     ///

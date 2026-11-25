@@ -12,6 +12,7 @@ use session_runtime::{StatusView, Subscription, SubscriptionItem};
 use crate::{
     DataDir, MasterPorts, RuntimeCapacities, RuntimeConfig,
     catalog_actor::{CatalogActor, CatalogHandle},
+    catalogue::Catalogs,
     delete::Deletions,
     feeds::Feeds,
     janitor,
@@ -31,6 +32,7 @@ mod api;
 mod approvals;
 mod devices;
 mod lifecycle;
+mod profiles;
 mod queue;
 mod sessions;
 
@@ -38,9 +40,10 @@ mod sessions;
 ///
 /// # Task tree
 ///
-/// The runtime owns three task owners: the janitor (trash purge, tombstone pruning),
-/// the catalog actor, and the supervisor whose own owner holds every session actor.
-/// Nothing is detached. [`Self::shutdown`] stops the janitor, then the
+/// The runtime owns four task owners: model catalogue fetches, the janitor (trash
+/// purge, tombstone pruning), the catalog actor, and the supervisor whose own owner
+/// holds every session actor. Nothing is detached. [`Self::shutdown`] stops catalogue
+/// fetches and the janitor, then the
 /// supervisor (draining actors within `actor_shutdown_deadline`), then the catalog
 /// actor after it has applied the actors' final summaries. Dropping the runtime
 /// without `shutdown` aborts the tasks; the next start recovers through the leases.
@@ -67,6 +70,7 @@ pub struct MasterRuntime {
     catalog: CatalogHandle,
     resources: Arc<Resources>,
     models: Arc<Resolver>,
+    catalogs: Catalogs,
     deletions: Arc<Deletions>,
     supervisor_owner: TaskOwner,
     catalog_owner: TaskOwner,
@@ -154,6 +158,7 @@ impl MasterRuntime {
             info!(removed, "orphan provider secrets removed");
         }
         let models = Arc::new(Resolver::new(Arc::clone(&shared)));
+        let catalogs = Catalogs::new(&shared.ports.catalogs, shared.config.catalog_timing());
         let (catalog_actor, catalog) = CatalogActor::new(Arc::clone(&shared));
         let mut catalog_owner = TaskOwner::new("catalog", NonZeroUsize::MIN);
         catalog_owner
@@ -190,6 +195,7 @@ impl MasterRuntime {
             catalog,
             resources,
             models,
+            catalogs,
             deletions,
             supervisor_owner,
             catalog_owner,
@@ -241,7 +247,8 @@ impl MasterRuntime {
         self.shared.master_id
     }
 
-    /// Stops the runtime (S3-1 §5.3 steps 3-6): actors stop claiming, drain within
+    /// Stops the runtime (S3-1 §5.3 steps 3-6): running model catalogue fetches are
+    /// cancelled and joined, actors stop claiming, drain within
     /// `actor_shutdown_deadline`, record `interrupted{shutdown}` and close cleanly;
     /// stragglers are aborted and joined. The catalog actor then applies their final
     /// summaries and stops, and the data-directory lock is released.
@@ -259,6 +266,10 @@ impl MasterRuntime {
     /// Never panics.
     pub async fn shutdown(mut self) -> Result<(), Error> {
         let parts = self.shared.config.parts();
+        let fetches = self
+            .catalogs
+            .shutdown(Instant::now() + parts.store_op_deadline)
+            .await;
         let janitor_deadline = Instant::now() + parts.store_op_deadline;
         let swept = self.janitor_owner.shutdown(janitor_deadline).await;
         self.resources.close();
@@ -273,6 +284,7 @@ impl MasterRuntime {
             .and(supervised.into_result())
             .and(catalogued.into_result())
             .map_err(|source| Error::runtime(source, "runtime tasks did not stop cleanly"))
+            .and(fetches)
     }
 
     /// The shared state, for tests that drive a service with their own clock.

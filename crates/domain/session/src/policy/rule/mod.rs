@@ -130,7 +130,7 @@ pub enum ToolDecision {
     RuleAllowed(RuleId),
     /// Waits for a durable approval.
     NeedsApproval,
-    /// Not offered in this mode; a call is rejected with `not_permitted`.
+    /// Not offered in this mode, or an unknown tool; a call is rejected with `not_permitted`.
     NotPermitted,
 }
 

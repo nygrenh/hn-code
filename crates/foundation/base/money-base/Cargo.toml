@@ -1,0 +1,16 @@
+[package]
+name = "tau-money-base"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+error-base = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

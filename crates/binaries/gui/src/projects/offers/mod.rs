@@ -5,7 +5,7 @@ use crate::prelude::*;
 use std::fmt;
 
 use client_state::re_exports::ProfileId;
-use client_state::view::{Mode, ProfileView, TurnOverrides};
+use client_state::view::{Mode, ProfileView, ProviderKind, TurnOverrides};
 
 /// One master's modes and profiles; empty until it answered.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -15,7 +15,7 @@ pub(crate) struct Offers {
     /// Profiles from `ListProfiles`.
     pub(crate) profiles: Vec<ProfileView>,
     /// Provider kinds as `(kind, label)`, from `GetMasterInfo`.
-    pub(crate) provider_kinds: Vec<(String, String)>,
+    pub(crate) provider_kinds: Vec<(ProviderKind, String)>,
 }
 
 /// A mode picker entry.

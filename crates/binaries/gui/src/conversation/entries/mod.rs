@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use client_state::re_exports::{SessionId, TurnId};
 use client_state::view::{
     BlockKind, BlockState, BlockView, ContentView, MessageOrigin, Q, SessionView, TranscriptEntry,
-    TurnOutcome, TurnState, TurnView, UserMessageView,
+    TurnView, UserMessageView,
 };
 use iced::widget::text::{LineHeight, Span};
 use iced::widget::{
@@ -229,37 +229,6 @@ fn block<'a>(cx: Ctx<'a>, b: &'a BlockView) -> Element<'a, Message> {
     col.into()
 }
 
-fn ending<'a>(l: Look, turn: &'a TurnView) -> Option<Element<'a, Message>> {
-    let p = l.pal;
-    let TurnState::Finished(f) = &turn.state else {
-        return None;
-    };
-    if f.outcome == TurnOutcome::Completed {
-        let secs = f.active_ms / 1000;
-        return Some(
-            l.label(format!("{} · {secs}s", turn.model), 11.5, p.faint)
-                .into(),
-        );
-    }
-    let outcome = f.outcome.to_string();
-    let mut text = match &f.message {
-        Some(m) => format!("{outcome}: {m}"),
-        None => outcome,
-    };
-    if let Some(class) = f.failure_class {
-        text.push_str(&format!(" ({class})"));
-    }
-    Some(
-        row![
-            icon(Icon::Square, 12.0, p.muted),
-            l.label(text, 12.5, p.muted).font(MEDIUM)
-        ]
-        .spacing(6)
-        .align_y(Center)
-        .into(),
-    )
-}
-
 /// One turn: its rows in commit order, keyed by their ids, then how it ended.
 pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> {
     let l = cx.look;
@@ -291,7 +260,7 @@ pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> 
         );
         rows.push((key(RowId::Unsupported(turn.id)), note.into()));
     }
-    if let Some(end) = ending(l, turn) {
+    if let Some(end) = super::ending::ending(l, turn) {
         rows.push((key(RowId::Ending(turn.id)), end));
     }
     if let Some(footer) = branch::footer(cx, turn) {

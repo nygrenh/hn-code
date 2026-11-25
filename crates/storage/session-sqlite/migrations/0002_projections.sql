@@ -52,6 +52,8 @@ CREATE TABLE turns (
   usage_reasoning     INTEGER NOT NULL DEFAULT 0,
   usage_cache_read    INTEGER NOT NULL DEFAULT 0,
   usage_cache_write   INTEGER NOT NULL DEFAULT 0,
+  usage_cost          INTEGER NULL CHECK (usage_cost >= 0),
+  usage_upstream_cost INTEGER NULL CHECK (usage_upstream_cost >= 0),
   active_ms           INTEGER NULL CHECK (active_ms >= 0),
   started_seq         INTEGER NOT NULL UNIQUE REFERENCES events(seq),
   finished_seq        INTEGER NULL UNIQUE REFERENCES events(seq),
@@ -124,12 +126,24 @@ CREATE TABLE model_calls (
   usage_reasoning   INTEGER NULL,
   usage_cache_read  INTEGER NULL,
   usage_cache_write INTEGER NULL,
+  usage_cost        INTEGER NULL CHECK (usage_cost >= 0),
+  usage_upstream_cost INTEGER NULL CHECK (usage_upstream_cost >= 0),
   latency_ms        INTEGER NULL CHECK (latency_ms >= 0),
   first_event_ms    INTEGER NULL CHECK (first_event_ms >= 0),
+  served_model      TEXT NULL CHECK (length(CAST(served_model AS BLOB)) <= 128),
+  served_provider   TEXT NULL CHECK (length(CAST(served_provider AS BLOB)) <= 64),
+  replay_format     TEXT NULL CHECK (length(CAST(replay_format AS BLOB)) BETWEEN 1 AND 64),
+  replay_inline     TEXT NULL CHECK (length(CAST(replay_inline AS BLOB)) <= 16384),
+  replay_blob       BLOB NULL REFERENCES blobs(digest),
   context_bytes     INTEGER NOT NULL CHECK (context_bytes >= 0),
   started_seq       INTEGER NOT NULL UNIQUE REFERENCES events(seq),
   completed_seq     INTEGER NULL UNIQUE REFERENCES events(seq),
   CHECK ((completed_seq IS NULL) = (status IS NULL)),
+  CHECK (usage_input IS NOT NULL OR (usage_cost IS NULL AND usage_upstream_cost IS NULL)),
+  CHECK (completed_seq IS NOT NULL OR (served_model IS NULL AND served_provider IS NULL
+                                       AND replay_format IS NULL)),
+  CHECK (replay_inline IS NULL OR replay_blob IS NULL),
+  CHECK ((replay_format IS NULL) = (replay_inline IS NULL AND replay_blob IS NULL)),
   PRIMARY KEY (turn_id, round)
 ) STRICT, WITHOUT ROWID;
 

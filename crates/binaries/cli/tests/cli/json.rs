@@ -4,7 +4,7 @@ use event_records::TurnOutcome;
 
 use crate::common::Env;
 use crate::fake::{FakeMaster, Options};
-use crate::script::{ITEM, PROFILE, PROJECT, REPLY, SESSION, STOP_ITEM};
+use crate::script::{ITEM, PROJECT, REPLY, SERVED_MODEL, SESSION, STOP_ITEM};
 
 async fn paired() -> (Env, FakeMaster) {
     paired_with(Options::default()).await
@@ -134,52 +134,6 @@ async fn sessions_new_and_ls_print_session_rows() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn profiles_add_and_ls_print_profiles_without_secrets() {
-    let (env, fake) = paired().await;
-    let added = env
-        .run(
-            &[
-                "--json",
-                "profiles",
-                "add",
-                "default",
-                "--provider",
-                "openai",
-                "--model",
-                "gpt",
-            ],
-            "sk-test-key\n",
-        )
-        .await
-        .json();
-    assert_eq!(added["profile"]["id"], PROFILE.to_string());
-    assert_eq!(added["profile"]["has_secret"], true);
-    assert_eq!(fake.secrets(), [b"sk-test-key".to_vec()]);
-    let listed = env.run(&["--json", "profiles", "ls"], "").await.json();
-    assert_eq!(listed["profiles"][0]["provider_kind"], "openai");
-    assert!(listed["title_profile"].is_null());
-    let none = env
-        .run(
-            &[
-                "--json",
-                "profiles",
-                "add",
-                "local",
-                "--provider",
-                "ollama",
-                "--model",
-                "m",
-                "--no-secret",
-            ],
-            "",
-        )
-        .await
-        .json();
-    assert_eq!(none["profile"]["has_secret"], false);
-    assert_eq!(fake.secrets().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn send_prints_the_queued_item_and_stop_the_accepted_stop() {
     let (env, _fake) = paired().await;
     let session = SESSION.to_string();
@@ -218,6 +172,9 @@ async fn send_wait_exits_with_the_turn_outcome() {
         .json();
     assert_eq!(done["turn"]["outcome"], "completed");
     assert_eq!(done["turn"]["text"], REPLY);
+    assert_eq!(done["turn"]["reasoning_tokens"], 3);
+    assert_eq!(done["turn"]["cost_usd"], "0.0042");
+    assert_eq!(done["turn"]["served_model"], SERVED_MODEL);
     let plain = env
         .run(&["send", "--wait", "--session", &session, "hello"], "")
         .await;
@@ -261,6 +218,26 @@ async fn follow_replay_prints_each_unit_once() {
         ]
     );
     assert_eq!(records[3]["text"], REPLY);
+    let finished = &records[4];
+    assert_eq!(
+        finished,
+        &serde_json::json!({
+            "type": "turn_finished",
+            "turn": records[4]["turn"],
+            "outcome": "completed",
+            "failure_class": null,
+            "message": null,
+            "rounds": 1,
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "reasoning_tokens": 3,
+            "cache_read_tokens": 2,
+            "cache_write_tokens": 0,
+            "cost_usd": "0.0042",
+            "upstream_cost_usd": null,
+            "served_model": SERVED_MODEL,
+        })
+    );
     let plain = env
         .run(&["follow", "--replay-only", "--session", &session], "")
         .await;
@@ -270,6 +247,7 @@ async fn follow_replay_prints_each_unit_once() {
         "Hello from the fake.",
         "Second line.",
         "─ completed",
+        "in 10 · out 5 · reason 3 · cache 2 · $0.0042 · via openai/gpt-5-mini",
     ] {
         assert_eq!(
             plain

@@ -2,8 +2,9 @@
 
 use libfuzzer_sys::fuzz_target;
 
-// Exercises the SSE decoder and the event assembler that `OpenAiProvider`'s
-// stream runs on network bytes. Must never panic.
-fuzz_target!(|data: &[u8]| {
-    agent_openai::fuzz_support::parse_sse_bytes(data);
+// Exercises the shared SSE framing every HTTP provider runs on network bytes,
+// split once to cover buffering across reads. Must never panic.
+fuzz_target!(|input: (u16, &[u8])| {
+    let (split, data) = input;
+    agent_http_base::fuzz_support::decode_sse_bytes(data, usize::from(split));
 });

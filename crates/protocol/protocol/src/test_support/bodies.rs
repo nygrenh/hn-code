@@ -183,14 +183,11 @@ pub fn client_bodies() -> Vec<ClientBody> {
         ListProfiles {}.into(),
         AddProfile {
             name: s(MAX_NAME),
-            provider_kind: s(32),
+            provider_kind: ProviderKindCode::OPENROUTER,
             model: s(128),
             base_url: Some(s(512)),
-            params: ProfileParamsW {
-                max_output_tokens: Some(u32::MAX),
-                temperature_milli: Some(u16::MAX),
-                reasoning: Some(ReasoningLevel::new(u16::MAX)),
-            },
+            params: params(),
+            openrouter: Some(openrouter()),
             secret: Some(WriteOnlySecret::new(vec![0xFF; MAX_SECRET])),
             idempotency_key: key(),
         }
@@ -201,7 +198,8 @@ pub fn client_bodies() -> Vec<ClientBody> {
             name: Some(s(MAX_NAME)),
             model: Some(s(128)),
             base_url: BaseUrlChoice::Set(s(512)),
-            params: Some(ProfileParamsW::default()),
+            params: Some(params()),
+            openrouter: Some(openrouter()),
             idempotency_key: key(),
         }
         .into(),
@@ -214,6 +212,15 @@ pub fn client_bodies() -> Vec<ClientBody> {
         RemoveProfile {
             profile_id: prof(),
             idempotency_key: key(),
+        }
+        .into(),
+        ListModels {
+            provider_kind: ProviderKindCode::new(u16::MAX),
+            query: Some(s(MAX_MODEL_QUERY)),
+            require: vec![ModelParamCode::new(u16::MAX); MAX_REQUIRED_PARAMS],
+            refresh: RefreshCatalog::new(u16::MAX),
+            after: Some(PageToken::new(WireBytes::new(vec![0xFF; MAX_PAGE_TOKEN]))),
+            limit: MAX_MODEL_PAGE,
         }
         .into(),
         EnqueueTurn {

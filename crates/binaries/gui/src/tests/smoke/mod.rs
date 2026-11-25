@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use client_state::re_exports::ProfileId;
 use client_state::view::{
-    BlockState, ContentView, Mode, TranscriptEntry, TurnOutcome, TurnState, TurnView,
+    BlockState, ContentView, CostView, Mode, ProviderKind, TranscriptEntry, TurnOutcome, TurnState,
+    TurnView,
 };
 use httpmock::{Method::POST, MockServer};
 use iced::Task;
@@ -22,7 +23,7 @@ use crate::connection::{ConnMsg, SecretText};
 use crate::live::{self, Live};
 use crate::model::Model;
 use crate::persist::UiState;
-use crate::profiles::ProfilesMsg;
+use crate::profiles::{KindChoice, ProfilesMsg};
 use crate::projects::{CatalogMsg, DialogMsg, MasterChoice, ModeChoice, ProfileChoice};
 
 use master::Master;
@@ -34,19 +35,25 @@ const STEP: Duration = Duration::from_secs(60);
 const API_KEY: &str = "sk-smoke-secret";
 const REPLY: &str = "Hello from the mock model.";
 
-/// The reply as an OpenAI SSE stream, then usage and `[DONE]`.
+/// Billed cost the provider reports, in USD and pico-USD.
+const COST: (&str, u64) = ("0.0000123", 12_300_000);
+
+/// The reply as an OpenRouter SSE stream: a keep-alive comment, deltas, then
+/// usage with cost on a final chunk that repeats `finish_reason`, and `[DONE]`.
 fn sse_reply() -> String {
-    let mut body = String::new();
+    let mut body = String::from(": OPENROUTER PROCESSING\n\n");
     for piece in ["Hello ", "from the ", "mock model."] {
         body.push_str(&format!(
-            "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{piece}\"}},\"finish_reason\":null}}]}}\n\n"
+            "data: {{\"model\":\"mock-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{piece}\"}},\"finish_reason\":null}}]}}\n\n"
         ));
     }
-    body.push_str(
-        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
-         data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":5,\"total_tokens\":12}}\n\n\
+    body.push_str(&format!(
+        "data: {{\"model\":\"mock-model\",\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\n\
+         data: {{\"model\":\"mock-model\",\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}],\
+         \"usage\":{{\"prompt_tokens\":7,\"completion_tokens\":5,\"total_tokens\":12,\"cost\":{}}}}}\n\n\
          data: [DONE]\n\n",
-    );
+        COST.0
+    ));
     body
 }
 
@@ -135,7 +142,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     let provider = MockServer::start_async().await;
     let completions = provider
         .mock_async(|when, then| {
-            when.method(POST).path("/v1/chat/completions");
+            when.method(POST).path_suffix("/chat/completions");
             then.status(200)
                 .header("content-type", "text/event-stream")
                 .body(sse_reply());
@@ -191,7 +198,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     for m in [
         ProfilesMsg::Open,
         ProfilesMsg::Name("mock".into()),
-        ProfilesMsg::Provider("openai".into()),
+        ProfilesMsg::Kind(KindChoice(ProviderKind::OpenRouter, "OpenRouter".into())),
         ProfilesMsg::Model("mock-model".into()),
         ProfilesMsg::BaseUrl(provider.base_url()),
         ProfilesMsg::Secret(SecretText::new(API_KEY.into())),
@@ -248,6 +255,12 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     assert_eq!(turn.profile, Some(profile));
     assert_eq!(turn.mode, Mode::Ask);
     assert!(reply_text(&turn).contains(REPLY), "{turn:?}");
+    assert_eq!(
+        turn.usage.cost,
+        Some(CostView::from_pico(COST.1)),
+        "{turn:?}"
+    );
+    assert_eq!((turn.usage.input, turn.usage.output), (7, 5));
     assert!(h.app.notice.is_none(), "{:?}", h.app.notice);
     completions.assert_async().await;
     drop(h.app.view());

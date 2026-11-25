@@ -10,9 +10,13 @@ pub use choice::{
     Page, Present, Replayed,
 };
 pub use codes::{
-    ApprovalOutcome, ApprovalState, AttemptState, BlockKind, DeviceKind, Effects, EndReason,
-    FailureClass, GoodbyeReason, ItemKind, ItemState, LaneKind, Mode, OutputStream, ReasoningLevel,
-    ResetReason, SessionStatus, TitleSource, ToolEffect, TurnPhase,
+    ApprovalOutcome, ApprovalState, AttemptState, BlockKind, CatalogStale, DataCollectionCode,
+    DeviceKind, Effects, EndReason, FailureClass, FallbackPolicyCode, GoodbyeReason, ItemKind,
+    ItemState, LaneKind, ModalityCode, Mode, ModelParamCode, OutputStream, PageReset,
+    ParameterPolicyCode, PriceKind, ProviderKindCode, QuantizationCode, ReasoningBudgetSupport,
+    ReasoningLevel, ReasoningModeCode, ReasoningRequirement, ReasoningVisibilityCode,
+    RefreshCatalog, ResetReason, RetentionCode, SessionStatus, SortByCode, SortPartitionCode,
+    TitleSource, ToolEffect, TurnPhase,
 };
 pub use content::{
     AllowRuleSpecW, AllowRuleW, AttachmentRefW, BlobRefW, ItemStateW, MAX_ATTACHMENTS,

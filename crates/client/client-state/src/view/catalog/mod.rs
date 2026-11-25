@@ -9,10 +9,14 @@ use time_base::Timestamp;
 
 use super::codes::{
     ApprovalOutcome, ApprovalState, Effects, FailureClass, ItemKind, ItemState, LaneKind, Mode,
-    ReasoningLevel, SessionStatus, TitleSource, ToolEffect,
+    ProviderKind, SessionStatus, TitleSource, ToolEffect,
 };
 use super::intent::{Delivery, RuleMatcher, TurnOverrides};
 use super::session::{Actor, BlobRefView};
+
+pub use profile::{OpenRouterView, ProfileParams, ProfileView, ProviderView, ReasoningChoice};
+
+mod profile;
 
 /// A registered project.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -126,38 +130,6 @@ pub struct SessionRuleView {
     pub matcher: Option<RuleMatcher>,
 }
 
-/// Model parameters; `None` means the provider default.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ProfileParams {
-    /// Output token cap.
-    pub max_output_tokens: Option<u32>,
-    /// Temperature × 1000.
-    pub temperature_milli: Option<u16>,
-    /// Reasoning effort.
-    pub reasoning: Option<ReasoningLevel>,
-}
-
-/// A model profile; never its secret.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProfileView {
-    /// The profile.
-    pub id: Q<ProfileId>,
-    /// Name.
-    pub name: String,
-    /// Provider kind.
-    pub provider_kind: String,
-    /// Model.
-    pub model: String,
-    /// Custom base URL.
-    pub base_url: Option<String>,
-    /// Parameters.
-    pub params: ProfileParams,
-    /// Whether a secret is stored.
-    pub has_secret: bool,
-    /// Revision for edit preconditions.
-    pub revision: u32,
-}
-
 /// A work item as a reply reports it. Queue lanes build on this row in P5.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkItemView {
@@ -240,7 +212,7 @@ pub struct MasterInfoView {
     /// Display name.
     pub name: String,
     /// Provider kinds as `(kind, label)`.
-    pub provider_kinds: Vec<(String, String)>,
+    pub provider_kinds: Vec<(ProviderKind, String)>,
     /// Supported modes.
     pub modes: Vec<Mode>,
     /// Offered tools.

@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,\n                profile_id, provider_kind, model, mode, failure_class, interrupted_effects, rounds,\n                usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,\n                usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at\n         FROM turns WHERE turn_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "turn_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "item_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "parent_turn_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "supersedes_turn_id",
+        "ordinal": 3,
+        "type_info": "Blob"
+      },
+      {
+        "name": "origin",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "depth",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "state",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "profile_id",
+        "ordinal": 7,
+        "type_info": "Blob"
+      },
+      {
+        "name": "provider_kind",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "model",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "mode",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "failure_class",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "interrupted_effects",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "rounds",
+        "ordinal": 13,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_input",
+        "ordinal": 14,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_output",
+        "ordinal": 15,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_reasoning",
+        "ordinal": 16,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_cache_read",
+        "ordinal": 17,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_cache_write",
+        "ordinal": 18,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_cost",
+        "ordinal": 19,
+        "type_info": "Integer"
+      },
+      {
+        "name": "usage_upstream_cost",
+        "ordinal": 20,
+        "type_info": "Integer"
+      },
+      {
+        "name": "active_ms",
+        "ordinal": 21,
+        "type_info": "Integer"
+      },
+      {
+        "name": "started_seq",
+        "ordinal": 22,
+        "type_info": "Integer"
+      },
+      {
+        "name": "finished_seq",
+        "ordinal": 23,
+        "type_info": "Integer"
+      },
+      {
+        "name": "started_at",
+        "ordinal": 24,
+        "type_info": "Integer"
+      },
+      {
+        "name": "finished_at",
+        "ordinal": 25,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "58761eb5afed56f3fe9e12c60a55bbe5f17d100627a36bd558bba483cd187f45"
+}

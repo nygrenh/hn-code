@@ -6,26 +6,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::secret::WriteOnlySecret;
 use crate::types::{
-    Ext, HasSecret, MAX_NAME, ReasoningLevel, Replayed, UnixMillis, WireActor, ext_list, name,
+    Ext, HasSecret, MAX_NAME, ProviderKindCode, Replayed, UnixMillis, WireActor, ext_list, name,
 };
 use crate::validate::{list, opt_text, text};
 
-const MAX_PROVIDER_KIND: usize = 32;
-const MAX_MODEL: usize = 128;
+pub use settings::{
+    MAX_FALLBACK_MODELS, MAX_PROVIDER_SLUG, MAX_PROVIDER_SLUGS, MAX_QUANTIZATIONS,
+    OpenRouterSettingsW, ProfileParamsW, ReasoningW,
+};
+
+use settings::{MAX_MODEL, kind_settings};
+
+mod settings;
+
 const MAX_BASE_URL: usize = 512;
 const MAX_PROFILES: usize = 128;
-
-/// Model call parameters; `None` = provider default.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileParamsW {
-    /// Output token cap.
-    pub max_output_tokens: Option<u32>,
-    /// Temperature × 1000 (no floats on the wire).
-    pub temperature_milli: Option<u16>,
-    /// Reasoning effort.
-    pub reasoning: Option<ReasoningLevel>,
-}
 
 /// Profile metadata; never the secret.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -35,14 +30,16 @@ pub struct ProfileInfo {
     pub profile_id: ProfileId,
     /// Name, at most 64 bytes.
     pub name: String,
-    /// Provider kind, at most 32 bytes.
-    pub provider_kind: String,
+    /// Provider kind.
+    pub provider_kind: ProviderKindCode,
     /// Model, at most 128 bytes.
     pub model: String,
     /// Custom base URL, at most 512 bytes.
     pub base_url: Option<String>,
     /// Parameters.
     pub params: ProfileParamsW,
+    /// OpenRouter settings; present iff `provider_kind` is `OPENROUTER`.
+    pub openrouter: Option<OpenRouterSettingsW>,
     /// Whether a secret is stored.
     pub has_secret: HasSecret,
     /// Sessions using it as default.
@@ -60,9 +57,10 @@ pub struct ProfileInfo {
 impl Validate for ProfileInfo {
     fn validate(&self) -> Result<(), Error> {
         name("name", &self.name)?;
-        text("provider_kind", &self.provider_kind, 1, MAX_PROVIDER_KIND)?;
         text("model", &self.model, 1, MAX_MODEL)?;
         opt_text("base_url", self.base_url.as_deref(), 1, MAX_BASE_URL)?;
+        self.params.validate()?;
+        kind_settings(self.provider_kind, self.openrouter.as_ref())?;
         ext_list(&self.ext)
     }
 }
@@ -94,14 +92,16 @@ impl Validate for ProfileList {
 pub struct AddProfile {
     /// Name, 1..64 bytes.
     pub name: String,
-    /// Provider kind, 1..32 bytes.
-    pub provider_kind: String,
+    /// Provider kind.
+    pub provider_kind: ProviderKindCode,
     /// Model, 1..128 bytes.
     pub model: String,
     /// Custom base URL.
     pub base_url: Option<String>,
     /// Parameters.
     pub params: ProfileParamsW,
+    /// OpenRouter settings; present iff `provider_kind` is `OPENROUTER`.
+    pub openrouter: Option<OpenRouterSettingsW>,
     /// API key, put-only.
     pub secret: Option<WriteOnlySecret>,
     /// Idempotency key; the digest covers secret presence only.
@@ -111,9 +111,10 @@ pub struct AddProfile {
 impl Validate for AddProfile {
     fn validate(&self) -> Result<(), Error> {
         name("name", &self.name)?;
-        text("provider_kind", &self.provider_kind, 1, MAX_PROVIDER_KIND)?;
         text("model", &self.model, 1, MAX_MODEL)?;
         opt_text("base_url", self.base_url.as_deref(), 1, MAX_BASE_URL)?;
+        self.params.validate()?;
+        kind_settings(self.provider_kind, self.openrouter.as_ref())?;
         self.secret.validate()
     }
 }
@@ -161,6 +162,8 @@ pub struct UpdateProfile {
     pub base_url: BaseUrlChoice,
     /// New parameters.
     pub params: Option<ProfileParamsW>,
+    /// New OpenRouter settings, replaced whole; only for OpenRouter profiles.
+    pub openrouter: Option<OpenRouterSettingsW>,
     /// Idempotency key.
     pub idempotency_key: IdempotencyKey,
 }
@@ -169,6 +172,8 @@ impl Validate for UpdateProfile {
     fn validate(&self) -> Result<(), Error> {
         opt_text("name", self.name.as_deref(), 1, MAX_NAME)?;
         opt_text("model", self.model.as_deref(), 1, MAX_MODEL)?;
+        self.params.validate()?;
+        self.openrouter.validate()?;
         match &self.base_url {
             BaseUrlChoice::Set(url) => text("base_url", url, 1, MAX_BASE_URL),
             BaseUrlChoice::Keep | BaseUrlChoice::Clear => Ok(()),
@@ -214,7 +219,7 @@ pub struct ProfileRemoved {
     pub replayed: Replayed,
 }
 
-no_bounds!(ProfileParamsW, ListProfiles, RemoveProfile, ProfileRemoved);
+no_bounds!(ListProfiles, RemoveProfile, ProfileRemoved);
 
 wire_body! {
     ListProfiles => LIST_PROFILES,

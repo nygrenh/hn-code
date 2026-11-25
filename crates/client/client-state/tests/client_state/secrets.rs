@@ -3,12 +3,12 @@
 use id_base::{InviteId, ProfileId};
 use protocol::{
     ClientBody, ErrorDetail, HasSecret, NotFoundEntity, ProfileInfo, ProfileParamsW,
-    ProfileUpdated, Replayed, ServerBody, UnixMillis, WireActor,
+    ProfileUpdated, ProviderKindCode, Replayed, ServerBody, UnixMillis, WireActor,
 };
 use tau_client_state::view::{
     DeviceKind, Intent, IntentFailure, IntentReply, IntentStatus, Mutation, MutationKind,
-    NotFoundEntity as NotFoundView, PairingSecret, PairingTicket, ProfileParams, RpcFailureDetail,
-    SecretBytes,
+    NotFoundEntity as NotFoundView, PairingSecret, PairingTicket, ProfileParams, ProviderView,
+    RpcFailureDetail, SecretBytes,
 };
 use tau_client_state::{
     CacheMode, ClientConfig, Effect, Input, OutboxDurability, StoreWrite, TransportEvent,
@@ -40,7 +40,7 @@ fn add_profile() -> Intent {
     Intent::Mutate(Mutation::AddProfile {
         master: master(),
         name: String::from("p"),
-        provider_kind: String::from("openai"),
+        provider: ProviderView::OpenAi,
         model: String::from("m"),
         base_url: None,
         params: ProfileParams::default(),
@@ -144,10 +144,11 @@ fn profile_info() -> ProfileInfo {
     ProfileInfo {
         profile_id: PROFILE,
         name: String::from("p"),
-        provider_kind: String::from("openai"),
+        provider_kind: ProviderKindCode::OPENAI,
         model: String::from("m"),
         base_url: None,
         params: ProfileParamsW::default(),
+        openrouter: None,
         has_secret: HasSecret::Yes,
         used_by_sessions: 0,
         revision: 2,

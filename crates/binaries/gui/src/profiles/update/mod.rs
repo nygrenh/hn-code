@@ -1,13 +1,13 @@
-//! Profile screen events become `AddProfile` intents.
+//! Profile screen events.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::re_exports::MasterId;
-use client_state::view::{Intent, Mutation, ProfileParams, ProfileView, SecretBytes};
+use std::time::Instant;
+
+use client_state::view::CatalogRefresh;
 
 use crate::app::App;
 use crate::connection::SecretText;
-use crate::projects::Tracked;
 
 use super::{ProfileForm, ProfilesMsg};
 
@@ -20,21 +20,69 @@ impl App {
                 return;
             }
             ProfilesMsg::Refresh(master) => return self.refresh_offers(master),
+            ProfilesMsg::Tick(now) => return self.models_tick(now),
+            ProfilesMsg::RefreshModels => {
+                return self.models_request(CatalogRefresh::Refresh, false);
+            }
+            ProfilesMsg::MoreModels => return self.models_request(CatalogRefresh::Cached, true),
+            ProfilesMsg::Submit => return self.profile_submit(),
+            ProfilesMsg::RekeySubmit => return self.rekey_submit(),
+            ProfilesMsg::EditStart(master, profile) => {
+                return self.profile_edit_start(master, profile);
+            }
             _ => {}
         }
         let Some(form) = &mut self.profiles else {
             return;
         };
+        // Edits that change what the catalogue is searched for.
+        let mut search = false;
         match message {
-            ProfilesMsg::Open | ProfilesMsg::Refresh(_) => {}
             ProfilesMsg::Close => self.profiles = None,
-            ProfilesMsg::Master(choice) => form.master = Some(choice.0),
+            ProfilesMsg::Master(choice) => {
+                form.master = Some(choice.0);
+                search = true;
+            }
             ProfilesMsg::Name(text) => form.name = text,
-            ProfilesMsg::Provider(text) => form.provider = text,
-            ProfilesMsg::Model(text) => form.model = text,
+            ProfilesMsg::Kind(choice) if form.editing.is_none() => {
+                form.kind = Some(choice.0);
+                form.params.fit(choice.0);
+                search = true;
+            }
+            ProfilesMsg::Model(text) => {
+                form.model = text;
+                search = true;
+            }
             ProfilesMsg::BaseUrl(text) => form.base_url = text,
-            ProfilesMsg::Secret(text) => form.secret = text,
-            ProfilesMsg::Submit => self.profile_submit(),
+            ProfilesMsg::Secret(text) if form.editing.is_none() => form.secret = text,
+            ProfilesMsg::Params(m) => form.params.apply(m),
+            ProfilesMsg::Routing(m) => form.routing.apply(m),
+            ProfilesMsg::RoutingOpen(open) => form.routing_open = open,
+            ProfilesMsg::Browse(open) => {
+                form.search.open = open;
+                search = open && form.search.models.is_empty() && form.search.asked.is_none();
+            }
+            ProfilesMsg::AllModels(on) => {
+                form.search.all_models = on;
+                search = true;
+            }
+            ProfilesMsg::PickModel(id) => {
+                if let Some(picked) = form.search.model(&id) {
+                    form.params
+                        .prefill(picked.context_length, picked.max_completion_tokens);
+                }
+                form.model = id;
+                form.search.open = false;
+                form.search.due = None;
+            }
+            ProfilesMsg::AddFallback(id) => form.routing.add_fallback(&id),
+            ProfilesMsg::EditCancel => {
+                *form = ProfileForm {
+                    master: form.master,
+                    rekey: form.rekey.take(),
+                    ..ProfileForm::default()
+                };
+            }
             ProfilesMsg::RekeyStart(master, profile) => {
                 form.rekey = Some(super::Rekey {
                     master,
@@ -48,61 +96,14 @@ impl App {
                     rekey.secret = text;
                 }
             }
-            ProfilesMsg::RekeySubmit => self.rekey_submit(),
             ProfilesMsg::RekeyCancel => form.rekey = None,
+            _ => {}
         }
-    }
-
-    /// Sends the form; the key leaves the form whether or not it is sent.
-    fn profile_submit(&mut self) {
-        let Some(form) = &mut self.profiles else {
-            return;
-        };
-        let typed = form.secret.take();
-        if form.adding {
-            return;
-        }
-        let checked = match form.check(&self.model) {
-            Ok(checked) => checked,
-            Err(why) => {
-                form.note = Some(format!("{why}; type the API key again"));
-                return;
-            }
-        };
-        let key = typed.expose().trim();
-        let secret = (!key.is_empty()).then(|| SecretBytes::new(key.as_bytes().to_vec()));
-        drop(typed);
-        let add = Mutation::AddProfile {
-            master: checked.master,
-            name: checked.name,
-            provider_kind: checked.provider,
-            model: checked.model,
-            base_url: checked.base_url,
-            params: ProfileParams::default(),
-            secret,
-        };
-        let sent = self.catalog_submit(Intent::Mutate(add), Tracked::AddProfile(checked.master));
-        if let Some(form) = &mut self.profiles {
-            form.adding = sent;
-            form.note = Some(if sent {
-                "Adding…".into()
-            } else {
-                "Profile not sent; type the API key again".into()
-            });
-        }
-    }
-
-    /// Lists a profile the master added and resets the form for another.
-    pub(crate) fn profile_added(&mut self, master: MasterId, profile: &ProfileView) {
-        let profiles = &mut self.catalog.offers.entry(master).or_default().profiles;
-        profiles.retain(|known| known.id != profile.id);
-        profiles.push(profile.clone());
-        if let Some(form) = &mut self.profiles {
-            *form = ProfileForm {
-                master: form.master,
-                note: Some(format!("Added {}", profile.name)),
-                ..ProfileForm::default()
-            };
+        if search
+            && let Some(form) = &mut self.profiles
+            && form.is_openrouter()
+        {
+            form.search.schedule(Instant::now());
         }
     }
 }

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_calls SET status = ?1, finish_reason = ?2, error_class = ?3, usage_input = ?4,\n           usage_output = ?5, usage_reasoning = ?6, usage_cache_read = ?7, usage_cache_write = ?8,\n           usage_cost = ?9, usage_upstream_cost = ?10, latency_ms = ?11, first_event_ms = ?12,\n           served_model = ?13, served_provider = ?14, replay_format = ?15, replay_inline = ?16,\n           replay_blob = ?17, completed_seq = ?18\n         WHERE turn_id = ?19 AND round = ?20 AND completed_seq IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 20
+    },
+    "nullable": []
+  },
+  "hash": "8174bb08e46951115c044458882d5768ca0aa88bcb355c112b968d65276a2bc5"
+}

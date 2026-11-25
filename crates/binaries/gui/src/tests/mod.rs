@@ -12,6 +12,7 @@ mod live;
 mod prefs;
 mod shell;
 mod smoke;
+mod units;
 
 #[test]
 fn window_title_is_tau() {

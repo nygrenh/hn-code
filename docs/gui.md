@@ -68,6 +68,8 @@ The composer sends to the active session; a turn that cannot be sent puts its te
 
 Above the composer, the mode and model pickers override the session's mode and model profile for the next turns, from the lists the master reports. When those lists cannot be read, the GUI says so once and asks again when the master reconnects or when you choose refresh in **Model profiles**. **The GUI keeps an override until you change it back**, so every following turn uses it; the CLI's `tau send --mode` and `--profile` apply to one turn only.
 
+Under a finished turn, a footer shows the model, the active time and the token usage (input, output, reasoning and cache reads), followed by the billed cost when the provider reported it; an unknown cost is left out rather than shown as zero. When routing served the turn with another model, such as an OpenRouter fallback, a **served by** chip names it. A turn that did not complete shows its outcome and reason instead of the model and time.
+
 On a finished turn you can **regenerate** it, or **edit** its message and resend it; both create a sibling branch. Where a turn has siblings, arrows step between them, which switches the session's active branch.
 
 ## Queue
@@ -85,9 +87,36 @@ Every edit is checked against the item's revision, the one the editor loaded. Wh
 
 ## Model profiles
 
-**Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored) and adds new ones: a name, the provider kind (the master's kinds are shown as a hint), the model, an optional base URL and the API key. The key field is masked; the key is sent once with the profile and cleared from the form when you submit, whether or not the master accepts it, and is never shown again or logged. Leave it blank for a provider that needs none. A refused profile keeps the other fields for a fix and shows why. Each master has a refresh button that lists its profiles and modes again.
+**Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored), with a refresh button per master that lists its profiles and modes again. Under the list, a form adds a profile or edits a listed one.
+
+### Adding a profile
+
+The form takes a master (when more than one is paired), a name, a provider, the model id, an optional base URL (blank means the provider default) and the API key. The provider picker offers the kinds the master reports and this build knows: **OpenAI-compatible** for any chat-completions endpoint, or **OpenRouter**. The key field is masked; the key is sent once with the profile and cleared from the form when you submit, whether or not the master accepts it, and is never shown again or logged. Leave it blank for a provider that needs none. A refused profile keeps the other fields for a fix and shows why.
 
 **Replace key** on a listed profile replaces its stored API key. It needs the master connected; the new key is masked, sent once, and cleared from the form on every submit, whether or not the master accepts it.
+
+### OpenRouter model catalogue
+
+For OpenRouter, **Browse catalogue** under the model field lists the master's cached copy of OpenRouter's models. The list follows the model field once typing pauses, matching on that text. Each entry shows the model id and name, context window, prompt and completion price per million tokens, and a retirement date if one is announced. By default only models that support tools are listed; **Without tools too** lists every model. **More** loads the next page, and the refresh button asks the master to fetch the catalogue again. When that fetch fails the master's older copy is listed and marked as possibly outdated; when no copy can be read the list says the catalogue is unavailable.
+
+Pressing an entry uses it as the model and prefills the context window and max output from the catalogue. **+ fallback** appends it to the routing section's fallback models instead.
+
+### Limits and reasoning
+
+**Limits** set the context window and max output in tokens; blank means the provider default. **Reasoning** is the provider default, off, an effort level, or (OpenRouter only) a token budget. OpenAI-compatible endpoints offer efforts up to `high`; OpenRouter offers higher ones too. OpenRouter profiles can also **hide reasoning text**: the model still reasons but its text is not returned. Changing the provider drops choices the new one does not take.
+
+### Routing
+
+OpenRouter profiles have a collapsible **Routing** section; every blank field or `default` choice leaves OpenRouter's own default:
+
+- **Model fallbacks**: model ids tried in order when the model is unavailable; distinct and different from the model.
+- **Providers**: a preferred order, an allow list and an ignore list of provider slugs (a slug cannot be both allowed and ignored); whether other providers may serve when the preferred ones cannot; whether providers that collect data may serve; requiring support for every request parameter; zero data retention only; and allowed quantizations (such as `fp8` or `bf16`).
+- **Sort** by price, throughput or latency, optionally with a partition.
+- **Caps**: maximum prompt and completion price in dollars per million tokens, minimum throughput in tokens per second, and maximum latency in milliseconds.
+
+### Editing a profile
+
+**Edit** on a listed profile loads it into the form; **Cancel** returns to adding. The master and provider are fixed while editing, and the key is changed only with **Replace key**. **Save** sends only the fields that differ from the profile as listed, and says so when nothing changed. Each edit is checked against the profile's revision: if another client changed it first, the form says so and keeps your changes; refresh the list and edit again. After a save the form shows the saved profile for further edits.
 
 ## Approvals
 

@@ -186,6 +186,9 @@ pub(super) fn close_running(
                 usage: Usage::default(),
                 latency_ms: 0,
                 first_event_ms: None,
+                served_model: None,
+                served_provider: None,
+                replay: None,
             },
         )?;
     }

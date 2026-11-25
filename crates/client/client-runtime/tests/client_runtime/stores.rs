@@ -11,7 +11,7 @@ use key_store::KeyStore;
 use protocol::{ClientBody, FeedCursor};
 use tau_client_runtime::re_exports::view::{
     ClientEvent, Delivery, Intent, IntentFailure, IntentStatus, MasterPhase, Mutation,
-    ProfileParams, Q, SecretBytes, TurnOverrides, ViewSource,
+    ProfileParams, ProviderView, Q, SecretBytes, TurnOverrides, ViewSource,
 };
 use tau_client_runtime::re_exports::{
     ClientCache, ClientRegistry, MasterId, MasterState, OutboxStore, SessionId, Timestamp,
@@ -374,7 +374,7 @@ async fn secret_bearing_intents_are_never_written_to_the_outbox() {
             .intent(Intent::Mutate(Mutation::AddProfile {
                 master: fake.id(),
                 name: String::from("p"),
-                provider_kind: String::from("openai"),
+                provider: ProviderView::OpenAi,
                 model: String::from("gpt"),
                 base_url: None,
                 params: ProfileParams::default(),

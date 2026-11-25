@@ -7,11 +7,11 @@ use client_state::re_exports::{
     BlockId, ItemId, MessageId, ProjectId, SessionId, ToolCallId, TurnId,
 };
 use client_state::view::{
-    Actor, BlockKind, BlockState, BlockView, MessageOrigin, Mode, OpenBlock, PolicyDecision,
-    ProjectionState, Q, SessionStatus, SessionView, StreamState, SyncState, TitleSource,
-    ToolCallState, ToolCallView, ToolEffect, ToolResultView, ToolStatus, TranscriptEntry,
-    TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView, UsageView, UserMessageView,
-    WorkspaceView,
+    Actor, BlockKind, BlockState, BlockView, CostView, MessageOrigin, Mode, OpenBlock,
+    PolicyDecision, ProjectionState, Q, RoundView, SessionStatus, SessionView, StreamState,
+    SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect, ToolResultView, ToolStatus,
+    TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView, UsageView,
+    UserMessageView, WorkspaceView,
 };
 
 use super::{at, id, text, tools};
@@ -85,6 +85,7 @@ fn turn(
         started_at: at(-5)?,
         state,
         usage: UsageView::default(),
+        rounds: Vec::new(),
         entries,
     })
 }
@@ -106,7 +107,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         content: text(s),
         partial: false,
     };
-    let first = turn(
+    let mut first = turn(
         1,
         None,
         done,
@@ -135,6 +136,21 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
             ),
         ],
     )?;
+    // Routed to a fallback model, billed by the provider.
+    first.usage = UsageView {
+        input: 12_340,
+        output: 1_120,
+        reasoning: 800,
+        cache_read: 4_000,
+        cost: Some(CostView::from_pico(4_200_000_000)),
+        ..UsageView::default()
+    };
+    first.rounds = vec![RoundView {
+        round: 1,
+        usage: first.usage,
+        served_model: Some("claude-fallback".into()),
+        served_provider: Some("anthropic".into()),
+    }];
     let running = TurnState::Running {
         phase: None,
         round: 1,

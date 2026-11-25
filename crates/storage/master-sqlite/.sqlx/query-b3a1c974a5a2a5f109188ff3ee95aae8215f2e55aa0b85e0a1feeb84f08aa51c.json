@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT model FROM openrouter_fallback_models WHERE profile_id = ?1 ORDER BY position",
+  "describe": {
+    "columns": [
+      {
+        "name": "model",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "b3a1c974a5a2a5f109188ff3ee95aae8215f2e55aa0b85e0a1feeb84f08aa51c"
+}

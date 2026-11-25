@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE openrouter_profile_slugs SET slug = 'anthropic' WHERE list = 'ignore'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "095102527afbb64a8247feff7b38cfa7b21c74fd5134ed592ced3060b26231ab"
+}

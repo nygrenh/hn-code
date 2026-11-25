@@ -5,7 +5,9 @@ use id_base::MasterId;
 use serde::{Deserialize, Serialize};
 
 use crate::header::Corr;
-use crate::types::{Ext, GoodbyeReason, MAX_NAME, Mode, ToolEffect, UnixMillis, ext_list};
+use crate::types::{
+    Ext, GoodbyeReason, MAX_NAME, Mode, ProviderKindCode, ToolEffect, UnixMillis, ext_list,
+};
 use crate::validate::{count, list, text};
 
 const MAX_GOODBYE_MESSAGE: usize = 256;
@@ -68,15 +70,14 @@ pub struct GetMasterInfo {}
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderKindW {
-    /// Kind key, at most 32 bytes.
-    pub kind: String,
+    /// Kind code.
+    pub kind: ProviderKindCode,
     /// Display label, at most 64 bytes.
     pub label: String,
 }
 
 impl Validate for ProviderKindW {
     fn validate(&self) -> Result<(), Error> {
-        text("provider_kinds.kind", &self.kind, 1, 32)?;
         text("provider_kinds.label", &self.label, 0, MAX_NAME)
     }
 }

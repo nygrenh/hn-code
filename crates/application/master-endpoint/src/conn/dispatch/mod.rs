@@ -8,9 +8,9 @@ use master_runtime::{MasterRuntime, PairOutcome};
 use protocol::{
     Archived, BlobChunk, BusyScope, ClientBody, Corr, DeviceList, End, ErrorDetail, InviteUri,
     Kind, MasterCaps, MasterInfo, Mode, PageToken, Paired, PairingCode, PreconditionCurrent,
-    ProfileList, ProfileRemoved, ProfileUpdated, ProjectList, ProjectUpdated, ProviderKindW,
-    ServerBody, SessionPage, SessionSummary, SessionUpdated, StaticPub, StopTargetW, TimeoutOp,
-    UnauthorizedReason, UnavailableWhat, WireBytes, WireCodec, WireError,
+    ProjectList, ProjectUpdated, ServerBody, SessionPage, SessionSummary, SessionUpdated,
+    StaticPub, StopTargetW, TimeoutOp, UnauthorizedReason, UnavailableWhat, WireBytes, WireCodec,
+    WireError,
 };
 use time_base::Timestamp;
 
@@ -25,6 +25,7 @@ use crate::{
 mod blob;
 mod devices;
 mod lifecycle;
+mod profiles;
 mod queue;
 mod work;
 
@@ -34,8 +35,6 @@ const MAX_TOOLS: usize = 128;
 const MAX_TOOL_DESCRIPTION: usize = 512;
 /// Most projects one `ProjectList` carries.
 const MAX_PROJECTS: u16 = 256;
-/// Most profiles one `ProfileList` carries.
-const MAX_PROFILES: u16 = 128;
 /// Bytes of a session page token: last activity (8) and session id (16).
 const PAGE_TOKEN_LEN: usize = 24;
 
@@ -265,59 +264,12 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
             )))
         }
         ClientBody::GetSession(body) => work::session_detail(conn, body.session_id).await,
-        ClientBody::ListProfiles(_) => {
-            let profiles = runtime
-                .list_profiles(limit(MAX_PROFILES)?)
-                .await
-                .map_err(failed)?;
-            Ok(ServerBody::ProfileList(ProfileList {
-                profiles: profiles
-                    .iter()
-                    .map(|listing| {
-                        outbound::profile_info(&listing.profile, listing.used_by_sessions)
-                    })
-                    .collect(),
-                title_profile: runtime.title_profile().await.map_err(failed)?,
-            }))
-        }
-        ClientBody::AddProfile(body) => {
-            let key = body.idempotency_key;
-            let command = inbound::add_profile(body)?;
-            let outcome = runtime
-                .add_profile(command, conn.catalog_actor(), key)
-                .await
-                .map_err(failed)?;
-            Ok(ServerBody::ProfileUpdated(ProfileUpdated {
-                profile: outbound::profile_info(&outcome.value, 0),
-                replayed: outbound::replayed(outcome.replayed),
-            }))
-        }
-        ClientBody::SetProfileSecret(body) => {
-            let secret = inbound::provider_secret(&body.secret)?;
-            let outcome = runtime
-                .set_profile_secret(
-                    body.profile_id,
-                    secret,
-                    conn.catalog_actor(),
-                    body.idempotency_key,
-                )
-                .await
-                .map_err(failed)?;
-            Ok(ServerBody::ProfileUpdated(ProfileUpdated {
-                profile: outbound::profile_info(&outcome.value, 0),
-                replayed: outbound::replayed(outcome.replayed),
-            }))
-        }
-        ClientBody::RemoveProfile(body) => {
-            let outcome = runtime
-                .remove_profile(body.profile_id, conn.catalog_actor(), body.idempotency_key)
-                .await
-                .map_err(failed)?;
-            Ok(ServerBody::ProfileRemoved(ProfileRemoved {
-                profile_id: body.profile_id,
-                replayed: outbound::replayed(outcome.replayed),
-            }))
-        }
+        ClientBody::ListProfiles(_) => profiles::list(conn).await,
+        ClientBody::AddProfile(body) => profiles::add(conn, body).await,
+        ClientBody::UpdateProfile(body) => profiles::update(conn, &body).await,
+        ClientBody::SetProfileSecret(body) => profiles::set_secret(conn, &body).await,
+        ClientBody::RemoveProfile(body) => profiles::remove(conn, &body).await,
+        ClientBody::ListModels(body) => profiles::list_models(conn, &body).await,
         ClientBody::EnqueueTurn(body) => {
             let request = inbound::enqueue_turn(&body, conn.queue_actor())?;
             let adoption = queue::Adoption::of(
@@ -452,10 +404,8 @@ fn master_info(conn: &Conn) -> MasterInfo {
         provider_kinds: parts
             .provider_kinds
             .iter()
-            .map(|kind| ProviderKindW {
-                kind: kind.clone(),
-                label: kind.clone(),
-            })
+            .copied()
+            .map(outbound::provider_kind_info)
             .collect(),
         modes: vec![Mode::ASK, Mode::PLAN, Mode::AGENT],
         tools: conn

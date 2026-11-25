@@ -4514,8 +4514,23 @@ dependencies = [
  "tau-exec",
  "tau-id-base",
  "tau-integrity-base",
+ "tau-money-base",
  "tau-runtime-base",
+ "tau-time-base",
  "tau-worktree",
+ "tokio",
+]
+
+[[package]]
+name = "tau-agent-http-base"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "httpmock",
+ "proptest",
+ "reqwest",
+ "tau-error-base",
+ "tau-runtime-base",
  "tokio",
 ]
 
@@ -4526,16 +4541,42 @@ dependencies = [
  "bytes",
  "futures-util",
  "httpmock",
- "reqwest",
  "serde",
  "serde_json",
  "tau-agent",
+ "tau-agent-http-base",
  "tau-base",
  "tau-error-base",
  "tau-id-base",
  "tau-json-base",
  "tau-observe-base",
  "tau-runtime-base",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
+name = "tau-agent-openrouter"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "httpmock",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tau-agent",
+ "tau-agent-http-base",
+ "tau-base",
+ "tau-error-base",
+ "tau-id-base",
+ "tau-json-base",
+ "tau-money-base",
+ "tau-observe-base",
+ "tau-runtime-base",
+ "tau-time-base",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -4581,6 +4622,7 @@ dependencies = [
  "tau-base",
  "tau-error-base",
  "tau-id-base",
+ "tau-money-base",
  "tau-time-base",
 ]
 
@@ -4736,6 +4778,7 @@ dependencies = [
  "tau-error-base",
  "tau-id-base",
  "tau-integrity-base",
+ "tau-money-base",
  "tau-serde-base",
  "tau-time-base",
 ]
@@ -4832,6 +4875,7 @@ dependencies = [
  "serde_json",
  "tau-agent",
  "tau-agent-openai",
+ "tau-agent-openrouter",
  "tau-base",
  "tau-blobs-fs",
  "tau-catalog",
@@ -4879,6 +4923,7 @@ dependencies = [
  "tau-key-store",
  "tau-master-runtime",
  "tau-master-sqlite",
+ "tau-money-base",
  "tau-observe-base",
  "tau-protocol",
  "tau-runtime-base",
@@ -4938,10 +4983,19 @@ dependencies = [
  "tau-catalog",
  "tau-error-base",
  "tau-id-base",
+ "tau-money-base",
  "tau-storage-base",
  "tau-time-base",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "tau-money-base"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "tau-error-base",
 ]
 
 [[package]]

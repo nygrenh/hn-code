@@ -9,7 +9,7 @@ use crate::{
     BaseUrl, BranchName, CommandDigest, CredentialRef, Device, DeviceName, IdempotencyClaim,
     IdempotencyCompletion, IdempotencyOutcome, IdempotencyRef, InviteCodeHash, InviteRejection,
     ModelName, NewDevice, PageLimit, ProfileName, ProfileParams, ProjectName, ProjectSlug,
-    ProviderKind, RepoPath, Revision, RevokeOrigin, SecretState, SessionFilter, SessionSummary,
+    ProviderSettings, RepoPath, Revision, RevokeOrigin, SecretState, SessionFilter, SessionSummary,
     TitleSearchQuery,
 };
 
@@ -228,8 +228,8 @@ pub struct AddProfile {
     pub profile_id: ProfileId,
     /// Unique name.
     pub name: ProfileName,
-    /// Provider factory name.
-    pub provider_kind: ProviderKind,
+    /// Provider kind and its settings.
+    pub provider: ProviderSettings,
     /// Model name.
     pub model: ModelName,
     /// Endpoint override.
@@ -244,8 +244,9 @@ pub struct AddProfile {
     pub at: Timestamp,
 }
 
-/// `UpdateProfile`; `None` leaves a field unchanged. `base_url` and `params` take
-/// whole values, so `Some(None)` clears the endpoint override.
+/// `UpdateProfile`; `None` leaves a field unchanged. `base_url`, `params` and
+/// `provider` take whole values, so `Some(None)` clears the endpoint override.
+/// [`ModelProfile::apply_update`](crate::ModelProfile::apply_update) applies it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdateProfile {
     /// Target.
@@ -260,6 +261,8 @@ pub struct UpdateProfile {
     pub base_url: Option<Option<BaseUrl>>,
     /// New parameters.
     pub params: Option<ProfileParams>,
+    /// New provider settings; the kind must stay the same.
+    pub provider: Option<ProviderSettings>,
     /// Who changes it.
     pub by: Actor,
     /// When.

@@ -50,6 +50,7 @@ pub use msg::catalog::*;
 pub use msg::connection::*;
 pub use msg::delta::*;
 pub use msg::error::*;
+pub use msg::models::*;
 pub use msg::pairing::*;
 pub use msg::profile::*;
 pub use msg::push::*;

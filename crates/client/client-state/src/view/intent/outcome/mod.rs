@@ -14,6 +14,7 @@ use super::super::codes::{
     ApprovalState, ItemKind, ItemState, NotFoundEntity, RpcCode, SessionStatus,
 };
 use super::super::devices::{CreatedInvite, DeviceInfoView, InviteInfoView};
+use super::super::models::ModelPageView;
 use super::super::session::Actor;
 use super::mutation::MutationKind;
 use super::{IntentId, PageCursor};
@@ -63,6 +64,8 @@ pub enum IntentReply {
     },
     /// What the master offers.
     MasterInfo(Box<MasterInfoView>),
+    /// One page of a model catalogue.
+    Models(Box<ModelPageView>),
     /// One blob chunk.
     BlobChunk(BlobChunkView),
     /// This client's answer resolved the approval.

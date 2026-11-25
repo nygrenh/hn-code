@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use catalog::{
-    ApprovalOutcome, DeviceKind, KeyStoreBackend, ReasoningEffort, SessionErrorReason, SessionMode,
-    TitleSource,
+    ApprovalOutcome, DataCollection, DeviceKind, FallbackPolicy, KeyStoreBackend, ParameterPolicy,
+    RetentionPolicy, SessionErrorReason, SessionMode, TitleSource,
 };
 use id_base::DeviceId;
 
@@ -41,14 +41,19 @@ text_enum!(device_kind_text, device_kind_from, DeviceKind, CatalogEntity::Device
     DeviceKind::Mobile => "mobile",
     DeviceKind::Other => "other",
 });
-text_enum!(effort_text, effort_from, ReasoningEffort, CatalogEntity::Profile, "reasoning_effort", {
-    ReasoningEffort::Low => "low",
-    ReasoningEffort::Medium => "medium",
-    ReasoningEffort::High => "high",
+text_enum!(data_collection_text, data_collection_from, DataCollection, CatalogEntity::Profile, "data_collection", {
+    DataCollection::Default => "default",
+    DataCollection::Allow => "allow",
+    DataCollection::Deny => "deny",
 });
 text_enum!(error_reason_text, error_reason_from, SessionErrorReason, CatalogEntity::Session, "error_reason", {
     SessionErrorReason::Failed => "failed",
     SessionErrorReason::Interrupted => "interrupted",
+});
+text_enum!(fallback_policy_text, fallback_policy_from, FallbackPolicy, CatalogEntity::Profile, "allow_fallbacks", {
+    FallbackPolicy::Default => "default",
+    FallbackPolicy::Allow => "allow",
+    FallbackPolicy::Deny => "deny",
 });
 text_enum!(mode_text, mode_from, SessionMode, CatalogEntity::Session, "mode", {
     SessionMode::Ask => "ask",
@@ -61,6 +66,14 @@ text_enum!(outcome_text, outcome_from, ApprovalOutcome, CatalogEntity::Session, 
     ApprovalOutcome::TimedOut => "timed_out",
     ApprovalOutcome::CancelledByStop => "cancelled_by_stop",
     ApprovalOutcome::Interrupted => "interrupted",
+});
+text_enum!(parameter_policy_text, parameter_policy_from, ParameterPolicy, CatalogEntity::Profile, "require_parameters", {
+    ParameterPolicy::Default => "default",
+    ParameterPolicy::Require => "require",
+});
+text_enum!(retention_policy_text, retention_policy_from, RetentionPolicy, CatalogEntity::Profile, "zdr", {
+    RetentionPolicy::Default => "default",
+    RetentionPolicy::ZeroRetentionOnly => "zero_retention_only",
 });
 text_enum!(title_source_text, title_source_from, TitleSource, CatalogEntity::Session, "title_source", {
     TitleSource::None => "none",

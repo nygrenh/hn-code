@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use event_records::{ArgsContent, BlockKind, Content};
+use event_records::{ArgsContent, BlockKind, Content, ReplayBody, ReplayContent};
 use id_base::TurnId;
 
 use crate::{BlockRecord, BlockState, MessageRecord, ToolCallRecord, TurnRecord};
@@ -26,7 +26,17 @@ pub struct BranchLimits {
     pub current: Option<TurnId>,
 }
 
-/// One turn of a branch: its messages, completed blocks and tool calls. No blob contents.
+/// One completed model call of a branch turn.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoundRecord {
+    /// The round.
+    pub round: u32,
+    /// The round's opaque reasoning state.
+    pub replay: Option<ReplayContent>,
+}
+
+/// One turn of a branch: its messages, completed blocks, tool calls and completed rounds.
+/// No blob contents.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BranchTurn {
     /// The turn.
@@ -37,6 +47,8 @@ pub struct BranchTurn {
     pub blocks: Vec<BlockRecord>,
     /// Tool calls, by round and ordinal.
     pub tool_calls: Vec<ToolCallRecord>,
+    /// Completed model calls, by round.
+    pub rounds: Vec<RoundRecord>,
 }
 
 impl BranchTurn {
@@ -64,7 +76,16 @@ impl BranchTurn {
                     + call.output_preview.as_ref().map_or(0, |text| text.len())
             })
             .sum();
-        u64::try_from(messages + blocks + tools).unwrap_or(u64::MAX)
+        let replay: usize = self
+            .rounds
+            .iter()
+            .filter_map(|round| round.replay.as_ref())
+            .map(|replay| match &replay.body {
+                ReplayBody::Inline(text) => text.len(),
+                ReplayBody::Blob(_) => 0,
+            })
+            .sum();
+        u64::try_from(messages + blocks + tools + replay).unwrap_or(u64::MAX)
     }
 }
 

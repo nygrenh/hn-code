@@ -311,6 +311,7 @@ fn check_turn_started(state: &SessionState, event: &TurnStarted) -> Result<(), E
     Ok(())
 }
 
+/// Refusing is always consistent: only the engine knows its registry and offer set.
 fn check_decision(
     policy: &Policy,
     running: &RunningTurn,
@@ -324,7 +325,7 @@ fn check_decision(
             .bits()
         == 0;
     let consistent = match decision {
-        ToolDecision::NotPermitted => !offered,
+        ToolDecision::NotPermitted => true,
         ToolDecision::AutoAllowed => reads_only,
         ToolDecision::NeedsApproval => offered,
         ToolDecision::RuleAllowed(rule) => {

@@ -46,6 +46,7 @@ mod settings;
 mod sidebar;
 mod theme;
 mod ui;
+mod units;
 
 #[cfg(test)]
 mod tests;

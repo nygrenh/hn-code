@@ -1,8 +1,8 @@
 //! The validation table: each row refuses its violation before commit.
 
 use event_records::{
-    BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, Content, FinishReason,
-    GitRev, ItemState, StopResult, StopTarget, ToolStatus, Usage, WorkspaceAction,
+    BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, Content, EffectSet,
+    FinishReason, GitRev, ItemState, StopResult, StopTarget, ToolStatus, Usage, WorkspaceAction,
 };
 use tau_session::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, BlockAborted, BlockStarted, ErrorKind,
@@ -427,6 +427,9 @@ fn rounds_go_up_by_one_with_one_call_open() {
         usage: Usage::default(),
         latency_ms: 0,
         first_event_ms: None,
+        served_model: None,
+        served_provider: None,
+        replay: None,
     };
     assert_eq!(
         rule_of(try_event(&harness, completed(2))),
@@ -551,13 +554,23 @@ fn tool_calls_stay_in_their_round_and_keep_decisions_consistent() {
         )),
         Rule::DecisionMismatch
     );
-    assert_eq!(
-        rule_of(try_event(
-            &harness,
-            tool_request(turn, round, 3, read_effects(), ToolDecision::NotPermitted)
-        )),
-        Rule::DecisionMismatch
-    );
+}
+
+#[test]
+fn an_unknown_tool_is_refused_cleanly_in_every_mode() {
+    // The engine records an unknown tool as `External` and `NotPermitted`.
+    let external = EffectSet::default().with(event_records::Effect::External);
+    for mode in [Mode::Ask, Mode::Plan, Mode::Agent] {
+        let mut seed = crate::fixtures::seed();
+        seed.mode = mode;
+        let mut harness = Harness::with_seed(&seed);
+        let (_, turn) = harness.start_turn();
+        let round = harness.open_round(turn);
+        let call = harness.request_tool(turn, round, 1, external, ToolDecision::NotPermitted);
+        harness.finish_tool(turn, call, ToolStatus::NotPermitted);
+        let offered_read = tool_request(turn, round, 2, read_effects(), ToolDecision::NotPermitted);
+        try_event(&harness, offered_read).unwrap_or_else(|error| panic!("{mode:?}: {error}"));
+    }
 }
 
 #[test]

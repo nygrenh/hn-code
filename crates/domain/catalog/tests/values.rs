@@ -4,10 +4,11 @@ use std::time::Duration;
 use tau_catalog::{
     AttentionDetail, AvailabilityReason, BaseUrl, BootEpoch, BranchName, ChangeSeq, CommandKind,
     ContextWindowTokens, CredentialRef, DeviceName, ErrorKind, FeedCursor, HeadSeq,
-    IdempotencyOutcome, InviteAttempts, InviteLabel, InviteTtl, MasterDisplayName, MaxOutputTokens,
-    ModelName, PageLimit, ProfileName, ProjectName, ProjectSlug, ProviderKind, QueuedCount,
-    RepoPath, Revision, SessionTitle, SummaryVersion, TemperatureMilli, TitleSearchQuery,
-    TombstoneFloor, re_exports::ProfileId,
+    IdempotencyOutcome, InviteAttempts, InviteLabel, InviteTtl, LatencyMillis, MasterDisplayName,
+    MaxOutputTokens, ModelName, PageLimit, ProfileName, ProjectName, ProjectSlug, ProviderKind,
+    ProviderSlug, Quantization, QueuedCount, ReasoningBudgetTokens, ReasoningEffort, RepoPath,
+    Revision, SessionTitle, SortBy, SortPartition, SummaryVersion, TemperatureMilli,
+    TitleSearchQuery, TokensPerSecond, TombstoneFloor, re_exports::ProfileId,
 };
 
 fn long(bytes: usize) -> String {
@@ -64,11 +65,11 @@ text_bounds!(
     64
 );
 text_bounds!(
-    provider_kind_upper_bound,
-    ProviderKind,
-    "provider_kind",
+    provider_slug_upper_bound,
+    ProviderSlug,
+    "provider_slug",
     "a",
-    32
+    64
 );
 text_bounds!(model_name_upper_bound, ModelName, "model", "a", 128);
 text_bounds!(session_title_upper_bound, SessionTitle, "title", "", 200);
@@ -117,6 +118,7 @@ fn required_text_rejects_empty() {
     assert_invalid!(DeviceName, "", "device_name");
     assert_invalid!(ProfileName, "", "profile_name");
     assert_invalid!(ProviderKind, "", "provider_kind");
+    assert_invalid!(ProviderSlug, "", "provider_slug");
     assert_invalid!(ModelName, "", "model");
     assert_invalid!(BaseUrl, "", "base_url");
     assert_invalid!(CredentialRef, "", "credential_ref");
@@ -171,11 +173,59 @@ fn branch_name_rejects_nul() {
 }
 
 #[test]
-fn provider_kind_rejects_characters_outside_its_alphabet() {
-    for kind in ["Open", "open ai", "open.ai"] {
+fn provider_kind_is_a_closed_set_of_stable_names() {
+    for kind in ["Open", "openai ", "open_ai-2", "anthropic", "OpenRouter"] {
         assert_invalid!(ProviderKind, kind, "provider_kind");
     }
-    ProviderKind::try_from("open_ai-2").expect("valid kind");
+    for (kind, name) in [
+        (ProviderKind::OpenAi, "openai"),
+        (ProviderKind::OpenRouter, "openrouter"),
+    ] {
+        assert_eq!(kind.as_str(), name);
+        assert_eq!(kind.to_string(), name);
+        assert_eq!(ProviderKind::try_from(name).expect("known kind"), kind);
+    }
+    assert_eq!(ProviderKind::ALL.len(), 2);
+}
+
+#[test]
+fn named_enums_round_trip_their_names_and_reject_others() {
+    for effort in ReasoningEffort::ALL {
+        assert_eq!(
+            ReasoningEffort::try_from(effort.as_str()).expect("effort"),
+            *effort
+        );
+    }
+    assert_eq!(ReasoningEffort::ALL.len(), 6);
+    assert_eq!(ReasoningEffort::XHigh.as_str(), "xhigh");
+    assert_invalid!(ReasoningEffort, "none", "reasoning_effort");
+    for quantization in Quantization::ALL {
+        assert_eq!(
+            Quantization::try_from(quantization.as_str()).expect("quantization"),
+            *quantization
+        );
+    }
+    assert_eq!(Quantization::ALL.len(), 9);
+    assert_invalid!(Quantization, "int2", "quantization");
+    for sort in SortBy::ALL {
+        assert_eq!(SortBy::try_from(sort.as_str()).expect("sort"), *sort);
+    }
+    assert_invalid!(SortBy, "speed", "sort");
+    for partition in SortPartition::ALL {
+        assert_eq!(
+            SortPartition::try_from(partition.as_str()).expect("partition"),
+            *partition
+        );
+    }
+    assert_invalid!(SortPartition, "provider", "sort_partition");
+}
+
+#[test]
+fn provider_slug_rejects_characters_outside_its_alphabet() {
+    for slug in ["Anthropic", "deep infra", "a+b", "ümlaut"] {
+        assert_invalid!(ProviderSlug, slug, "provider_slug");
+    }
+    ProviderSlug::try_from("deepinfra/turbo-1.5_x").expect("valid slug");
 }
 
 #[test]
@@ -224,6 +274,19 @@ fn numeric_params_reject_out_of_range_values() {
     assert_invalid!(TemperatureMilli, 2001_u16, "temperature_milli");
     TemperatureMilli::try_from(0_u16).expect("lower bound");
     TemperatureMilli::try_from(2000_u16).expect("upper bound");
+    assert_invalid!(ReasoningBudgetTokens, 0_u32, "reasoning_budget");
+    assert_invalid!(
+        ReasoningBudgetTokens,
+        MaxOutputTokens::MAX + 1,
+        "reasoning_budget"
+    );
+    ReasoningBudgetTokens::try_from(MaxOutputTokens::MAX).expect("upper bound");
+    assert_invalid!(TokensPerSecond, 0_u32, "preferred_min_throughput");
+    assert_invalid!(TokensPerSecond, 1_000_001_u32, "preferred_min_throughput");
+    TokensPerSecond::try_from(1_000_000_u32).expect("upper bound");
+    assert_invalid!(LatencyMillis, 0_u32, "preferred_max_latency");
+    assert_invalid!(LatencyMillis, 3_600_001_u32, "preferred_max_latency");
+    LatencyMillis::try_from(3_600_000_u32).expect("upper bound");
 }
 
 #[test]

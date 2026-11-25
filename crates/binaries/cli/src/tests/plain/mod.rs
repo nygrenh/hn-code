@@ -4,7 +4,7 @@ use crate::prelude::*;
 use client_state::view::TurnOutcome;
 
 use super::transcript::{ITEM, streaming_steps};
-use crate::plain::{JsonSink, PlainSink, item_outcome, only_item};
+use crate::plain::{JsonSink, PlainSink, finished_turn, only_item};
 
 #[test]
 fn plain_sink_prints_each_row_exactly_once_while_streaming() {
@@ -88,11 +88,11 @@ fn json_sink_emits_each_unit_once_in_order() {
 fn item_filter_keeps_only_the_turns_of_that_item() {
     let last = streaming_steps().pop().unwrap();
     assert_eq!(
-        item_outcome(&last, ITEM).unwrap().outcome,
+        finished_turn(&last, ITEM).unwrap().1.outcome,
         TurnOutcome::Completed
     );
     let other = client_state::re_exports::ItemId::from_bytes([77; 16]);
-    assert!(item_outcome(&last, other).is_none());
+    assert!(finished_turn(&last, other).is_none());
     assert!(only_item(&last, other).active_path.is_empty());
     assert_eq!(only_item(&last, ITEM).active_path, last.active_path);
 }

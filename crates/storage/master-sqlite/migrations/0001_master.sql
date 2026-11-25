@@ -75,13 +75,16 @@ CREATE INDEX invites_open ON invites(expires_at) WHERE state = 'open';
 CREATE TABLE model_profiles (
   profile_id            BLOB PRIMARY KEY CHECK (length(profile_id) = 16),
   name                  TEXT NOT NULL UNIQUE CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 64),
-  provider_kind         TEXT NOT NULL CHECK (length(provider_kind) BETWEEN 1 AND 32 AND provider_kind NOT GLOB '*[^a-z0-9_-]*'),
+  provider_kind         TEXT NOT NULL CHECK (provider_kind IN ('openai','openrouter')),
   model                 TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 128),
   base_url              TEXT NULL CHECK (base_url IS NULL OR (length(base_url) <= 2048 AND (base_url GLOB 'https://*' OR base_url GLOB 'http://*'))),
   max_output_tokens     INTEGER NULL CHECK (max_output_tokens IS NULL OR max_output_tokens BETWEEN 1 AND 1048576),
   context_window_tokens INTEGER NULL CHECK (context_window_tokens IS NULL OR context_window_tokens BETWEEN 1 AND 16777216),
   temperature_milli     INTEGER NULL CHECK (temperature_milli IS NULL OR temperature_milli BETWEEN 0 AND 2000),
-  reasoning_effort      TEXT NULL CHECK (reasoning_effort IN ('low','medium','high')),
+  reasoning_mode        TEXT NOT NULL CHECK (reasoning_mode IN ('default','off','effort','budget')),
+  reasoning_effort      TEXT NULL CHECK (reasoning_effort IN ('minimal','low','medium','high','xhigh','max')),
+  reasoning_budget      INTEGER NULL CHECK (reasoning_budget IS NULL OR reasoning_budget BETWEEN 1 AND 1048576),
+  reasoning_hidden      INTEGER NOT NULL CHECK (reasoning_hidden IN (0,1)),
   credential_ref        TEXT NULL UNIQUE CHECK (credential_ref GLOB 'provider-*'),
   secret_state          TEXT NOT NULL CHECK (secret_state IN ('none','set')),
   created_by_kind       TEXT NOT NULL CHECK (created_by_kind IN ('master','device')),
@@ -92,9 +95,53 @@ CREATE TABLE model_profiles (
   updated_at            INTEGER NOT NULL CHECK (updated_at >= 0),
   revision              INTEGER NOT NULL CHECK (revision >= 1),
   change_seq            INTEGER NOT NULL UNIQUE,
+  UNIQUE (profile_id, provider_kind),
+  CHECK ((reasoning_mode = 'effort') = (reasoning_effort IS NOT NULL)),
+  CHECK ((reasoning_mode = 'budget') = (reasoning_budget IS NOT NULL)),
   CHECK ((credential_ref IS NULL) = (secret_state = 'none')),
   CHECK ((created_by_kind IS 'device') = (created_by_device IS NOT NULL)),
   CHECK ((updated_by_kind IS 'device') = (updated_by_device IS NOT NULL))
+) STRICT;
+
+-- OpenRouter settings. The composite key admits only OpenRouter profiles; that every
+-- OpenRouter profile has a row is enforced by the store and checked on read.
+CREATE TABLE openrouter_profiles (
+  profile_id               BLOB PRIMARY KEY,
+  provider_kind            TEXT NOT NULL DEFAULT 'openrouter' CHECK (provider_kind = 'openrouter'),
+  allow_fallbacks          TEXT NOT NULL CHECK (allow_fallbacks IN ('default','allow','deny')),
+  require_parameters       TEXT NOT NULL CHECK (require_parameters IN ('default','require')),
+  data_collection          TEXT NOT NULL CHECK (data_collection IN ('default','allow','deny')),
+  zdr                      TEXT NOT NULL CHECK (zdr IN ('default','zero_retention_only')),
+  sort_by                  TEXT NULL CHECK (sort_by IN ('price','throughput','latency')),
+  sort_partition           TEXT NULL CHECK (sort_partition IN ('model','none')),
+  max_price_prompt         INTEGER NULL CHECK (max_price_prompt >= 0),
+  max_price_completion     INTEGER NULL CHECK (max_price_completion >= 0),
+  preferred_min_throughput INTEGER NULL CHECK (preferred_min_throughput BETWEEN 1 AND 1000000),
+  preferred_max_latency    INTEGER NULL CHECK (preferred_max_latency BETWEEN 1 AND 3600000),
+  CHECK ((sort_by IS NULL) = (sort_partition IS NULL)),
+  FOREIGN KEY (profile_id, provider_kind) REFERENCES model_profiles(profile_id, provider_kind) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE openrouter_profile_slugs (
+  profile_id BLOB NOT NULL REFERENCES openrouter_profiles(profile_id) ON DELETE CASCADE,
+  list       TEXT NOT NULL CHECK (list IN ('order','only','ignore')),
+  position   INTEGER NOT NULL CHECK (position BETWEEN 0 AND 15),
+  slug       TEXT NOT NULL CHECK (length(slug) BETWEEN 1 AND 64 AND slug NOT GLOB '*[^a-z0-9._/-]*'),
+  PRIMARY KEY (profile_id, list, position),
+  UNIQUE (profile_id, list, slug)
+) STRICT;
+CREATE TABLE openrouter_profile_quantizations (
+  profile_id   BLOB NOT NULL REFERENCES openrouter_profiles(profile_id) ON DELETE CASCADE,
+  position     INTEGER NOT NULL CHECK (position BETWEEN 0 AND 8),
+  quantization TEXT NOT NULL CHECK (quantization IN ('int4','int8','fp4','fp6','fp8','fp16','bf16','fp32','unknown')),
+  PRIMARY KEY (profile_id, position),
+  UNIQUE (profile_id, quantization)
+) STRICT;
+CREATE TABLE openrouter_fallback_models (
+  profile_id BLOB NOT NULL REFERENCES openrouter_profiles(profile_id) ON DELETE CASCADE,
+  position   INTEGER NOT NULL CHECK (position BETWEEN 0 AND 7),
+  model      TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 128),
+  PRIMARY KEY (profile_id, position),
+  UNIQUE (profile_id, model)
 ) STRICT;
 
 CREATE TABLE sessions (

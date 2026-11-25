@@ -9,7 +9,9 @@ use crate::prelude::*;
 use std::collections::HashSet;
 
 use client_state::re_exports::{ApprovalId, ItemId, TurnId};
-use client_state::view::{ApprovalView, ContentView, SessionView, ToolCallView, TurnState};
+use client_state::view::{
+    ApprovalView, ContentView, SessionView, ToolCallView, TurnState, TurnView,
+};
 use tui_inline::{Committer, WrapWidth};
 
 pub(crate) use json::JsonSink;
@@ -98,16 +100,16 @@ pub(crate) fn only_item(view: &SessionView, item: ItemId) -> SessionView {
     view
 }
 
-/// How the turn that ran `item` ended, once it has.
-pub(crate) fn item_outcome(
+/// The turn that ran `item` and how it ended, once it has.
+pub(crate) fn finished_turn(
     view: &SessionView,
     item: ItemId,
-) -> Option<&client_state::view::TurnFinish> {
+) -> Option<(&TurnView, &client_state::view::TurnFinish)> {
     view.turns
         .iter()
         .filter(|turn| turn.item_id == item)
         .find_map(|turn| match &turn.state {
-            TurnState::Finished(finish) => Some(finish),
+            TurnState::Finished(finish) => Some((&**turn, finish)),
             _ => None,
         })
 }

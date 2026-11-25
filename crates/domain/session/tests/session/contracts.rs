@@ -2,15 +2,18 @@
 
 use std::path::Path;
 
-use event_records::{ArgsContent, BlockKind, BoundedText, Content};
+use event_records::{
+    ArgsContent, BlobRef, BlockKind, BoundedText, Content, MediaType, REPLAY_MEDIA_TYPE,
+    ReplayBody, ReplayContent,
+};
 use tau_session::{
     ActorInstance, ActorKey, BlockRecord, BlockState, BranchLimits, BranchTurn, BranchViewBuilder,
     BudgetStep, CommandKindText, CommitReceipt, ContentPlacement, ErrorKind, EventPage, Fence,
     IdempotencyOutcome, IdempotencyRecord, IdempotencyRef, IdempotencyStatus, Lease,
     MAX_ARGS_INLINE_BYTES, MAX_CONTENT_PREVIEW_BYTES, MAX_INLINE_TEXT_BYTES, MessageOrigin,
-    MessageRecord, OpenMode, PlannedCommit, QueueRead, ResolvedMessage, Session, SessionCommit,
-    SessionDb, SessionSnapshot, SessionStore, SessionSummary, TurnRecord, check_idempotency,
-    content_preview, place_args, place_text,
+    MessageRecord, OpenMode, PlannedCommit, QueueRead, ResolvedMessage, RoundRecord, Session,
+    SessionCommit, SessionDb, SessionSnapshot, SessionStore, SessionSummary, TurnRecord,
+    check_idempotency, content_preview, place_args, place_text,
     re_exports::{
         Actor, BlobDigest, BlockId, CommandKind, EventSeq, IdempotencyKey, ItemId, MessageId,
     },
@@ -264,6 +267,7 @@ fn a_branch_view_reads_newest_first_and_stops_at_the_budget() {
         messages: vec![message_record(turn, text)],
         blocks: Vec::new(),
         tool_calls: Vec::new(),
+        rounds: Vec::new(),
     };
     let mut builder = BranchViewBuilder::new(BranchLimits {
         max_turns: 512,
@@ -304,9 +308,67 @@ fn the_current_turn_stays_complete_over_budget() {
         messages: vec![message_record(&current, "much longer than the budget")],
         blocks: Vec::new(),
         tool_calls: Vec::new(),
+        rounds: Vec::new(),
     };
     assert_eq!(builder.push(turn), BudgetStep::Continue);
     assert_eq!(builder.finish().turns.len(), 1);
+}
+
+#[test]
+fn inline_replay_state_counts_toward_the_branch_budget() {
+    let mut harness = Harness::new();
+    let older = turn_record(&mut harness);
+    let newer = turn_record(&mut harness);
+    let mut builder = BranchViewBuilder::new(BranchLimits {
+        max_turns: 512,
+        max_bytes: 10,
+        include_thinking: false,
+        current: None,
+    });
+    let replay = |body| RoundRecord {
+        round: 1,
+        replay: Some(ReplayContent {
+            format: BoundedText::new("openrouter.reasoning_details.v1").unwrap(),
+            body,
+        }),
+    };
+    let blob = BlobRef {
+        digest: BlobDigest::of(b"[]"),
+        size: 1_000,
+        media_type: MediaType::new(REPLAY_MEDIA_TYPE).unwrap(),
+    };
+    let newest = BranchTurn {
+        turn: newer.clone(),
+        messages: Vec::new(),
+        blocks: Vec::new(),
+        tool_calls: Vec::new(),
+        rounds: vec![
+            replay(ReplayBody::Blob(blob)),
+            RoundRecord {
+                round: 2,
+                replay: None,
+            },
+        ],
+    };
+    assert_eq!(
+        builder.push(newest),
+        BudgetStep::Continue,
+        "a blob is not inline"
+    );
+    let inline = BranchTurn {
+        turn: older.clone(),
+        messages: Vec::new(),
+        blocks: Vec::new(),
+        tool_calls: Vec::new(),
+        rounds: vec![replay(ReplayBody::Inline(
+            BoundedText::new("[\"eleven b\"]").unwrap(),
+        ))],
+    };
+    assert_eq!(builder.push(inline), BudgetStep::Exhausted);
+    let view = builder.finish();
+    assert!(view.truncated);
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].rounds.len(), 2);
 }
 
 #[test]
@@ -330,6 +392,7 @@ fn a_branch_view_keeps_completed_blocks_and_thinking_only_on_request() {
             messages: Vec::new(),
             blocks: blocks.clone(),
             tool_calls: Vec::new(),
+            rounds: Vec::new(),
         });
         builder.finish()
     };

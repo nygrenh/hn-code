@@ -7,6 +7,8 @@ use catalog::{KeyStoreBackend, MasterDisplayName};
 use session_runtime::{ActorConfig, ActorConfigParts};
 use worktree::FileLimits;
 
+use crate::catalogue::CatalogTiming;
+
 /// The capacities that the endpoint advertises for this runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RuntimeCapacities {
@@ -81,6 +83,12 @@ pub struct RuntimeConfigParts {
     pub workspace_remove_deadline: Duration,
     /// Providers kept built, one per profile.
     pub provider_cache: usize,
+    /// A fetched model catalogue is fresh for this long.
+    pub catalog_ttl: Duration,
+    /// One model catalogue fetch.
+    pub catalog_fetch_timeout: Duration,
+    /// Fetches of one catalogue start at most this often, refreshes and retries included.
+    pub catalog_min_refresh: Duration,
     /// Largest blob a session writes.
     pub blob_max_bytes: u64,
     /// Read and write bounds of the tools' worktree file access.
@@ -121,6 +129,9 @@ impl RuntimeConfigParts {
             blob_gc_open_deadline: Duration::from_secs(2),
             workspace_remove_deadline: Duration::from_secs(120),
             provider_cache: 32,
+            catalog_ttl: Duration::from_secs(3600),
+            catalog_fetch_timeout: Duration::from_secs(30),
+            catalog_min_refresh: Duration::from_secs(60),
             blob_max_bytes: 64 * 1024 * 1024,
             file_limits: FileLimits::DEFAULT,
             display_name,
@@ -168,6 +179,9 @@ impl RuntimeConfig {
             ("blob_gc_grace", parts.blob_gc_grace),
             ("blob_gc_open_deadline", parts.blob_gc_open_deadline),
             ("workspace_remove_deadline", parts.workspace_remove_deadline),
+            ("catalog_ttl", parts.catalog_ttl),
+            ("catalog_fetch_timeout", parts.catalog_fetch_timeout),
+            ("catalog_min_refresh", parts.catalog_min_refresh),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(invalid(field));
@@ -203,6 +217,15 @@ impl RuntimeConfig {
     pub(crate) fn with_max_open_sessions(mut self, max: usize) -> Self {
         self.0.max_open_sessions = max;
         self
+    }
+
+    /// Returns the model catalogue cache timing.
+    pub(crate) const fn catalog_timing(&self) -> CatalogTiming {
+        CatalogTiming {
+            ttl: self.0.catalog_ttl,
+            fetch_timeout: self.0.catalog_fetch_timeout,
+            min_refresh: self.0.catalog_min_refresh,
+        }
     }
 
     /// Returns the capacities exposed to the protocol endpoint.

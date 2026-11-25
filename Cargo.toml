@@ -145,6 +145,9 @@ package = "tau-process-tree-base"
 [workspace.dependencies.integrity-base]
 path = "crates/foundation/base/integrity-base"
 package = "tau-integrity-base"
+[workspace.dependencies.money-base]
+path = "crates/foundation/base/money-base"
+package = "tau-money-base"
 [workspace.dependencies.serde-base]
 path = "crates/serialization/base/serde-base"
 package = "tau-serde-base"
@@ -208,9 +211,15 @@ package = "tau-blobs-fs"
 [workspace.dependencies.agent]
 path = "crates/agent/agent"
 package = "tau-agent"
+[workspace.dependencies.agent-http-base]
+path = "crates/agent/base/agent-http-base"
+package = "tau-agent-http-base"
 [workspace.dependencies.agent-openai]
 path = "crates/agent/agent-openai"
 package = "tau-agent-openai"
+[workspace.dependencies.agent-openrouter]
+path = "crates/agent/agent-openrouter"
+package = "tau-agent-openrouter"
 [workspace.dependencies.tools-workspace]
 path = "crates/agent/tools-workspace"
 package = "tau-tools-workspace"

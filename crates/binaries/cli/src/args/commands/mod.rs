@@ -8,11 +8,18 @@ use crate::prelude::*;
 use clap::{Args, Subcommand};
 use client_state::re_exports::{ProfileId, ProjectId, SessionId};
 
-use super::{ModeArg, ReasoningArg};
+use super::ModeArg;
 
 pub(crate) use pairing::{
     DeviceArg, DevicesCommand, DevicesRename, InvitesCommand, InvitesCreate, InvitesRevoke,
     MastersAdd, MastersCommand, MastersRm, MastersSet, Switch,
+};
+
+#[cfg(test)]
+pub(crate) use profiles::usd_per_mtok;
+pub(crate) use profiles::{
+    ModelsCommand, ModelsLs, ParamArgs, ProfilesAdd, ProfilesCommand, ProfilesUpdate, ProviderArg,
+    ReasoningArg, RoutingArgs,
 };
 
 pub(crate) use history::{
@@ -26,6 +33,7 @@ pub(crate) use work::{ApplyArgs, ApprovalsArgs, ApproveArgs, CommitArgs, DenyArg
 
 mod history;
 mod pairing;
+mod profiles;
 mod queue;
 mod work;
 
@@ -49,6 +57,9 @@ pub(crate) enum Command {
     /// Model profiles of a master.
     #[command(subcommand)]
     Profiles(ProfilesCommand),
+    /// Model catalogues the master reads from providers.
+    #[command(subcommand)]
+    Models(ModelsCommand),
     /// Send a message to a session.
     Send(SendArgs),
     /// Stop the running turn of a session.
@@ -91,7 +102,7 @@ impl Command {
     /// `--idempotency-key` applies to it.
     pub(crate) const fn mutates(&self) -> bool {
         match self {
-            Self::Masters(_) | Self::Follow(_) | Self::Approvals(_) => false,
+            Self::Masters(_) | Self::Models(_) | Self::Follow(_) | Self::Approvals(_) => false,
             Self::Devices(command) => !matches!(command, DevicesCommand::Ls),
             Self::Invites(command) => !matches!(command, InvitesCommand::Ls),
             Self::Sessions(command) => !matches!(
@@ -99,7 +110,7 @@ impl Command {
                 SessionsCommand::Ls(_) | SessionsCommand::Show(_) | SessionsCommand::Search(_)
             ),
             Self::Projects(command) => !matches!(command, ProjectsCommand::Ls(_)),
-            Self::Profiles(command) => matches!(command, ProfilesCommand::Add(_)),
+            Self::Profiles(command) => !matches!(command, ProfilesCommand::Ls),
             Self::Queue(queue) => !matches!(queue.command, None | Some(QueueCommand::Ls(_))),
             Self::Branch(command) => matches!(command, BranchCommand::Switch(_)),
             Self::Policy(command) => matches!(command, PolicyCommand::Set(_)),
@@ -243,41 +254,6 @@ pub(crate) struct ProjectsLs {
     /// Include archived projects.
     #[arg(long)]
     pub(crate) archived: bool,
-}
-
-#[derive(Debug, Subcommand)]
-pub(crate) enum ProfilesCommand {
-    /// Add a model profile. The API key is read from stdin without echo.
-    Add(ProfilesAdd),
-    /// List model profiles.
-    Ls,
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct ProfilesAdd {
-    /// Profile name.
-    pub(crate) name: String,
-    /// Provider kind, for example `openai`.
-    #[arg(long)]
-    pub(crate) provider: String,
-    /// Model name.
-    #[arg(long)]
-    pub(crate) model: String,
-    /// Custom provider base URL.
-    #[arg(long)]
-    pub(crate) base_url: Option<String>,
-    /// Output token cap.
-    #[arg(long)]
-    pub(crate) max_output_tokens: Option<u32>,
-    /// Temperature × 1000.
-    #[arg(long)]
-    pub(crate) temperature_milli: Option<u16>,
-    /// Reasoning effort.
-    #[arg(long, value_enum)]
-    pub(crate) reasoning: Option<ReasoningArg>,
-    /// Store no API key (for providers that need none).
-    #[arg(long)]
-    pub(crate) no_secret: bool,
 }
 
 #[derive(Debug, Args)]

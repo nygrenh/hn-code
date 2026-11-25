@@ -14,10 +14,7 @@ use protocol::{
     ServerBody, SessionPolicySpec, TurnItem, TurnOverrides,
 };
 
-use crate::{
-    client::Client,
-    fixture::{FAKE_KIND, Master},
-};
+use crate::{client::Client, fixture::Master};
 
 mod admin;
 mod admin_revoke;
@@ -39,6 +36,8 @@ mod fixture;
 mod handshake;
 mod heartbeat;
 mod lifecycle;
+mod models;
+mod profiles;
 mod projects;
 mod queue;
 mod queue_feed;
@@ -90,10 +89,11 @@ pub(crate) async fn session_in(
     let profile = match client
         .request(ClientBody::AddProfile(protocol::AddProfile {
             name: format!("fake-{}", key()),
-            provider_kind: FAKE_KIND.to_owned(),
+            provider_kind: protocol::ProviderKindCode::OPENAI,
             model: String::from("fake-model"),
             base_url: None,
             params: ProfileParamsW::default(),
+            openrouter: None,
             secret: None,
             idempotency_key: key(),
         }))

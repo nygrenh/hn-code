@@ -27,6 +27,10 @@ const STEP: Duration = Duration::from_secs(5);
 
 /// What the fake observed, in order.
 #[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a test observation log; frames are matched by value"
+)]
 pub(crate) enum Seen {
     Accepted,
     /// The client stopped before handshake message 3.
@@ -476,7 +480,9 @@ fn respond(
             };
             vec![(corr, SubId(0), reply)]
         }
-        other => crate::fake_work::respond(&shared.work, (corr, sub), other).unwrap_or_default(),
+        other => crate::fake_work::respond(&shared.work, (corr, sub), other)
+            .or_else(|| crate::fake_profiles::respond(corr, other))
+            .unwrap_or_default(),
     }
 }
 

@@ -9,8 +9,9 @@
 )]
 use agent::{
     BlockKind, ChatBlock, ChatMessage, ChatRequest, ChatRequestParts, Effect, ErrorKind,
-    FinishReason, ModelCallRef, ModelEvent, ModelProvider, OutputKind, ProviderCallId, TokenUsage,
-    ToolArgs, ToolCallRequest, ToolDeadlines, ToolDescriptor, ToolName,
+    FinishReason, ModelCallRef, ModelEvent, ModelProvider, OutputKind, ProviderCallId,
+    ReplayFormat, ReplayState, TokenUsage, ToolArgs, ToolCallRequest, ToolDeadlines,
+    ToolDescriptor, ToolName,
     re_exports::{BoxStream, CancellationToken},
 };
 use futures_util::StreamExt;
@@ -166,6 +167,14 @@ async fn request_body_has_the_streaming_wire_shape() {
                 ToolName::try_new("read_file").unwrap(),
                 ToolArgs::try_new(r#"{"path": "a" }"#).unwrap(),
             )],
+            // Another provider's state; this adapter drops it.
+            replay: Some(
+                ReplayState::try_new(
+                    ReplayFormat::OpenRouterReasoningDetailsV1,
+                    r#"[{"type":"reasoning.text","text":"x"}]"#,
+                )
+                .unwrap(),
+            ),
         },
         ChatMessage::ToolResult {
             call_id,
@@ -177,6 +186,7 @@ async fn request_body_has_the_streaming_wire_shape() {
                 text: "only thinking".to_owned(),
             }],
             tool_calls: Vec::new(),
+            replay: None,
         },
     ];
     let request = ChatRequest::try_new(ChatRequestParts {
@@ -250,6 +260,34 @@ async fn unset_model_parameters_are_omitted() {
 }
 
 #[tokio::test]
+async fn every_reasoning_effort_has_its_wire_name() {
+    for (effort, wire) in [
+        (ReasoningEffort::None, "none"),
+        (ReasoningEffort::Minimal, "minimal"),
+        (ReasoningEffort::Low, "low"),
+        (ReasoningEffort::Medium, "medium"),
+        (ReasoningEffort::High, "high"),
+    ] {
+        let server = MockServer::start_async().await;
+        let mock = server
+            .mock_async(move |when, then| {
+                when.method(POST)
+                    .path(PATH)
+                    .json_body_includes(json!({ "reasoning_effort": wire }).to_string());
+                then.status(200).body(SUCCESS_BODY);
+            })
+            .await;
+        let config =
+            OpenAiConfig::try_new_with_base_url(SECRET, "gpt-test", Some(server.base_url()))
+                .unwrap()
+                .with_reasoning_effort(effort);
+        let items = run(&OpenAiProvider::new(config).unwrap(), request()).await;
+        assert!(items.iter().all(Result::is_ok), "{wire}");
+        mock.assert_async().await;
+    }
+}
+
+#[tokio::test]
 async fn successful_stream_yields_usage_before_finish_over_http() {
     let body = concat!(
         "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n",
@@ -280,8 +318,13 @@ async fn successful_stream_yields_usage_before_finish_over_http() {
 }
 
 #[tokio::test]
-async fn status_401_403_402_are_authentication() {
-    for status in [401, 402, 403] {
+async fn status_402_is_billing() {
+    assert_eq!(failure(402, None, "{}").await.kind(), ErrorKind::Billing);
+}
+
+#[tokio::test]
+async fn status_401_403_are_authentication() {
+    for status in [401, 403] {
         assert_eq!(
             failure(status, None, "{}").await.kind(),
             ErrorKind::Authentication,
@@ -630,7 +673,6 @@ fn config_rejects_invalid_values() {
         "https://user:pass@host",
         "https://host?query=1",
         "https://host#fragment",
-        "https://openrouter.ai/api/v1",
     ] {
         assert!(
             OpenAiConfig::try_new_with_base_url("key", "model", Some(url)).is_err(),
@@ -643,10 +685,4 @@ fn config_rejects_invalid_values() {
         let config = OpenAiConfig::try_new("key", "model").unwrap();
         assert!(config.with_temperature(temperature).is_err());
     }
-}
-
-#[test]
-fn openrouter_uses_its_canonical_base_url() {
-    let config = OpenAiConfig::try_new_openrouter(SECRET, "openai/gpt").unwrap();
-    assert_eq!(config.base_url(), "https://openrouter.ai/api");
 }

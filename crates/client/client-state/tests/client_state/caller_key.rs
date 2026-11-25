@@ -102,7 +102,7 @@ fn secret_bearing_change_sends_the_caller_key_once() {
         mutation: Mutation::AddProfile {
             master: master(),
             name: String::from("p"),
-            provider_kind: String::from("openai"),
+            provider: tau_client_state::view::ProviderView::OpenAi,
             model: String::from("m"),
             base_url: None,
             params: ProfileParams::default(),

@@ -11,7 +11,7 @@ use agent::StaticToolRegistry;
 use blobs_fs::{FileBlobStore, FsLimits};
 use catalog::{
     Actor, KeyStoreBackend, MasterDisplayName, ModelName, ModelProfile, ProfileName, ProfileParams,
-    Project, ProviderKind, SessionIndexEntry,
+    Project, ProviderSettings, SessionIndexEntry,
 };
 use id_base::{IdempotencyKey, ProfileId, SessionId};
 use key_store::{FileKeyStore, WriteOnlySecret};
@@ -28,11 +28,11 @@ use work_queue::{
 };
 
 use crate::{
-    AddProfile, CreateSession, DataDir, MasterPorts, MasterRuntime, ModelProviderFactory,
-    RegisterProject, RuntimeConfig, RuntimeConfigParts, StoreBlobsFactory,
+    AddProfile, CreateSession, DataDir, MasterPorts, MasterRuntime, ModelCatalogs,
+    ModelProviderFactory, RegisterProject, RuntimeConfig, RuntimeConfigParts, StoreBlobsFactory,
 };
 
-pub(crate) use provider::{FAKE_KIND, FakeFactory, Step, hanging_round, text_round};
+pub(crate) use provider::{FakeFactory, Step, hanging_round, text_round};
 pub(crate) use tool::{ProcessTool, tool_round};
 pub(crate) use workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory};
 
@@ -54,6 +54,8 @@ pub(crate) struct Env {
     pub(crate) pool: BlockingPool,
     /// The tools offered to models; empty unless a test adds one.
     pub(crate) tools: Arc<StaticToolRegistry>,
+    /// Model catalogue sources; none unless a test adds one.
+    pub(crate) catalogs: ModelCatalogs,
 }
 
 impl Env {
@@ -72,6 +74,7 @@ impl Env {
             executor: Arc::new(FakeExecutor::default()),
             pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
             tools: Arc::new(StaticToolRegistry::empty()),
+            catalogs: ModelCatalogs::new(),
         }
     }
 
@@ -119,6 +122,7 @@ impl Env {
             )),
             keys: Arc::new(keys),
             providers: Arc::clone(&self.factory) as Arc<dyn ModelProviderFactory>,
+            catalogs: self.catalogs.clone(),
             tools: Arc::clone(&self.tools) as Arc<dyn agent::ToolRegistry>,
             workspace: Arc::clone(&self.workspace) as Arc<dyn worktree::Workspace>,
             executor: Arc::clone(&self.executor) as Arc<dyn exec::CommandExecutor>,
@@ -214,7 +218,7 @@ pub(crate) async fn register(runtime: &MasterRuntime, env: &Env) -> Project {
 pub(crate) fn profile_command(name: &str, secret: Option<&str>) -> AddProfile {
     AddProfile {
         name: ProfileName::try_from(name).expect("name"),
-        provider_kind: ProviderKind::try_from(FAKE_KIND).expect("kind"),
+        provider: ProviderSettings::OpenAi,
         model: ModelName::try_from("fake-model").expect("model"),
         base_url: None,
         params: ProfileParams::default(),

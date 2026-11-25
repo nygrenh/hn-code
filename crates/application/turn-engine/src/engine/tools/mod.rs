@@ -66,9 +66,13 @@ impl<'a> Run<'a> {
             partial_effects: Effects::None,
         });
         let Some(tool) = tool else {
-            let text = "tool is not available in this turn";
+            let text = if tools.get(call.tool_name.as_str()).is_some() {
+                "tool is not available in this turn".to_owned()
+            } else {
+                format!("tool `{}` does not exist", call.tool_name.as_str())
+            };
             return self
-                .refuse(call.tool_call, ToolStatus::NotPermitted, text)
+                .refuse(call.tool_call, ToolStatus::NotPermitted, &text)
                 .await;
         };
         match decision {

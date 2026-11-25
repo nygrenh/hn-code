@@ -7,8 +7,8 @@ use std::sync::Arc;
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
     ClientEvent, Intent, IntentFailure, IntentReply, IntentStatus, MasterPhase, Mutation,
-    NotFoundEntity, ProfileParams, ProfileView, Q, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
-    SecretBytes,
+    NotFoundEntity, ProfileParams, ProfileView, ProviderView, Q, Replayed, RpcCode, RpcFailure,
+    RpcFailureDetail, SecretBytes,
 };
 
 use crate::app::{App, Message};
@@ -31,7 +31,7 @@ fn profile(master: MasterId) -> ProfileView {
     ProfileView {
         id: Q::new(master, ProfileId::from_bytes([7; 16])),
         name: "fast".into(),
-        provider_kind: "openai".into(),
+        provider: ProviderView::OpenAi,
         model: "gpt-test".into(),
         base_url: None,
         params: ProfileParams::default(),

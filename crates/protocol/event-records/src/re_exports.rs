@@ -1,6 +1,7 @@
 //! Boundary types that appear in record and body signatures.
 //!
-//! Identifiers and timestamps are owned by `tau-id-base` and `tau-time-base`;
+//! Identifiers, timestamps and money are owned by `tau-id-base`, `tau-time-base`
+//! and `tau-money-base`;
 //! serde and postcard are intentionally not re-exported.
 
 pub use id_base::{
@@ -8,4 +9,5 @@ pub use id_base::{
     ProjectId, RuleId, SessionId, ToolCallId, TurnId,
 };
 pub use integrity_base::{BlobDigest, EventHash};
+pub use money_base::PicoUsd;
 pub use time_base::Timestamp;

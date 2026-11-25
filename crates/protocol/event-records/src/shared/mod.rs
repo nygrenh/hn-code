@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use id_base::{ItemId, RuleId};
 use integrity_base::BlobDigest;
+use money_base::PicoUsd;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -11,6 +12,7 @@ use crate::{
 };
 
 pub use names::{AttachmentName, GitRev, MediaType};
+pub use replay::{REPLAY_MEDIA_TYPE, ReplayBody, ReplayContent};
 
 /// Largest blob a [`BlobRef`] may reference, in bytes.
 pub const MAX_BLOB_BYTES: u64 = 64 * 1024 * 1024;
@@ -64,7 +66,7 @@ pub struct AttachmentRef {
     pub name: AttachmentName,
 }
 
-/// Token usage counters.
+/// Token usage counters and provider-billed cost.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
     /// Input tokens.
@@ -77,6 +79,12 @@ pub struct Usage {
     pub cache_read: u64,
     /// Cache-write tokens.
     pub cache_write: u64,
+    /// Amount the provider billed, when reported.
+    #[serde(with = "crate::serde_with::option_pico_usd")]
+    pub cost: Option<PicoUsd>,
+    /// Upstream inference cost of a bring-your-own-key call, when reported.
+    #[serde(with = "crate::serde_with::option_pico_usd")]
+    pub upstream_cost: Option<PicoUsd>,
 }
 
 /// A tool allow-rule.
@@ -230,3 +238,4 @@ impl Check for StopTarget {
 }
 
 mod names;
+mod replay;

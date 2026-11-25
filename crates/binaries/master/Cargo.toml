@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 agent = { workspace = true }
 agent-openai = { workspace = true }
+agent-openrouter = { workspace = true }
 base = { workspace = true }
 blobs-fs = { workspace = true }
 catalog = { workspace = true }

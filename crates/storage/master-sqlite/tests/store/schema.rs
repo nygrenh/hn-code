@@ -100,7 +100,10 @@ struct ProfileRow {
     max_output: Option<i64>,
     context_window: Option<i64>,
     temperature: Option<i64>,
+    reasoning_mode: String,
     effort: Option<String>,
+    budget: Option<i64>,
+    hidden: i64,
     credential: Option<String>,
     secret_state: String,
     created_kind: String,
@@ -353,7 +356,10 @@ impl ProfileRow {
             max_output: None,
             context_window: None,
             temperature: None,
+            reasoning_mode: "default".to_owned(),
             effort: None,
+            budget: None,
+            hidden: 0,
             credential: None,
             secret_state: "none".to_owned(),
             created_kind: "master".to_owned(),
@@ -370,11 +376,12 @@ impl ProfileRow {
     async fn insert(&self, conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
         sqlx::query!(
             "INSERT INTO model_profiles (profile_id, name, provider_kind, model, base_url,
-                max_output_tokens, context_window_tokens, temperature_milli, reasoning_effort,
-                credential_ref, secret_state, created_by_kind, created_by_device, created_at,
-                updated_by_kind, updated_by_device, updated_at, revision, change_seq)
+                max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,
+                reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,
+                secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,
+                updated_by_device, updated_at, revision, change_seq)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                ?18, ?19)",
+                ?18, ?19, ?20, ?21, ?22)",
             self.id,
             self.name,
             self.provider,
@@ -383,7 +390,10 @@ impl ProfileRow {
             self.max_output,
             self.context_window,
             self.temperature,
+            self.reasoning_mode,
             self.effort,
+            self.budget,
+            self.hidden,
             self.credential,
             self.secret_state,
             self.created_kind,
@@ -739,9 +749,7 @@ async fn profile_checks_refuse_each_violation() {
         "id length" => |row| row.id = vec![1; 15],
         "empty name" => |row| row.name = String::new(),
         "long name" => |row| row.name = "x".repeat(65),
-        "empty provider" => |row| row.provider = String::new(),
-        "long provider" => |row| row.provider = "x".repeat(33),
-        "provider characters" => |row| row.provider = "Open AI".to_owned(),
+        "unknown provider" => |row| row.provider = "anthropic".to_owned(),
         "empty model" => |row| row.model = String::new(),
         "long model" => |row| row.model = "x".repeat(129),
         "url scheme" => |row| row.base_url = some_text("ftp://host"),
@@ -752,7 +760,24 @@ async fn profile_checks_refuse_each_violation() {
         "context window above" => |row| row.context_window = Some(16_777_217),
         "temperature below" => |row| row.temperature = Some(-1),
         "temperature above" => |row| row.temperature = Some(2001),
-        "effort" => |row| row.effort = some_text("extreme"),
+        "reasoning mode" => |row| row.reasoning_mode = "think".to_owned(),
+        "effort" => |row| {
+            row.reasoning_mode = "effort".to_owned();
+            row.effort = some_text("extreme");
+        },
+        "effort mode without effort" => |row| row.reasoning_mode = "effort".to_owned(),
+        "effort outside effort mode" => |row| row.effort = some_text("low"),
+        "budget below" => |row| {
+            row.reasoning_mode = "budget".to_owned();
+            row.budget = Some(0);
+        },
+        "budget above" => |row| {
+            row.reasoning_mode = "budget".to_owned();
+            row.budget = Some(1_048_577);
+        },
+        "budget mode without budget" => |row| row.reasoning_mode = "budget".to_owned(),
+        "budget outside budget mode" => |row| row.budget = Some(64),
+        "hidden" => |row| row.hidden = 2,
         "credential prefix" => |row| {
             row.credential = some_text("master-identity");
             row.secret_state = "set".to_owned();

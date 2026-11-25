@@ -43,6 +43,8 @@ text_enum!(
         Internal = "internal",
         /// A queued change no longer applied when its turn came.
         Rejected = "rejected",
+        /// The provider refused the call for billing reasons, such as no credits.
+        ProviderBilling = "provider_billing",
     }
 );
 

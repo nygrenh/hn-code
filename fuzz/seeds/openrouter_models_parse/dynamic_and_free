@@ -1,0 +1,1 @@
+{"data": [{"id": "openrouter/auto", "name": "Auto", "created": 0, "pricing": {"prompt": "-1", "completion": "-1"}}, {"id": "x/free", "name": "Free", "created": 1, "pricing": {"prompt": "0", "completion": 0}, "context_length": null, "expiration_date": null, "top_provider": {"context_length": 8192}}], "total_count": 2, "links": {"next": null}}

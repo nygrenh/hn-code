@@ -3,7 +3,7 @@ use tau_catalog::{
     Actor, ActorKey, Archival, BaseUrl, BranchName, CatalogEntity, ChangeSeq, CommandDigest,
     CommandKind, CredentialRef, ErrorKind, IdempotencyClaim, IdempotencyOutcome, IdempotencyRecord,
     IdempotencyRef, IdempotencyState, ModelName, ModelProfile, ModelProfileParts, Precondition,
-    ProfileName, ProfileParams, ProfileUsage, Project, ProjectName, ProjectSlug, ProviderKind,
+    ProfileName, ProfileParams, ProfileUsage, Project, ProjectName, ProjectSlug, ProviderSettings,
     RepoPath, Revision, SecretState, UnarchiveProject, UpdateProject,
     re_exports::{DeviceId, IdempotencyKey, MasterId, ProfileId, ProjectId, Timestamp},
 };
@@ -36,7 +36,7 @@ fn profile_parts(secret: SecretState) -> ModelProfileParts {
     ModelProfileParts {
         profile_id: profile_id(),
         name: ProfileName::try_from("fast").expect("name"),
-        provider_kind: ProviderKind::try_from("openai").expect("kind"),
+        provider: ProviderSettings::OpenAi,
         model: ModelName::try_from("gpt").expect("model"),
         base_url: Some(BaseUrl::try_from("https://example.test").expect("url")),
         params: ProfileParams::default(),

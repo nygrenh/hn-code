@@ -1,0 +1,151 @@
+//! Model profiles and provider model catalogues.
+use crate::prelude::*;
+
+use catalog::{Actor, ModelProfile, PageLimit, ProfileListing, ProviderKind};
+use id_base::{IdempotencyKey, ProfileId};
+use key_store::WriteOnlySecret;
+
+use super::MasterRuntime;
+use crate::{
+    AddProfile, CommandOutcome, ModelPage, ModelPageCursor, ModelQuery, UpdateProfile, profiles,
+};
+
+impl MasterRuntime {
+    /// Adds a model profile; its secret goes to the key store and is never returned.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `Conflict{name}`, `IdempotencyConflict`, or `Invalid` when the
+    /// settings break a rule of the provider kind; `KeyStore` when the secret cannot be
+    /// stored, `Timeout`. A secret written before a failed insert is deleted, or
+    /// removed at the next start.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn add_profile(
+        &self,
+        command: AddProfile,
+        by: Actor,
+        key: IdempotencyKey,
+    ) -> Result<CommandOutcome<ModelProfile>, Error> {
+        profiles::add_profile(&self.shared, command, by, key).await
+    }
+
+    /// Updates a profile's metadata under its expected revision; provider settings are
+    /// replaced whole and the kind cannot change. The next turn on it rebuilds its
+    /// provider.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `NotFound{Profile}`, `Conflict{revision}` for a stale revision,
+    /// `Conflict{name}`, `Invalid{provider_kind}` for a kind change, another `Invalid`
+    /// for a broken kind rule, or `IdempotencyConflict`; `Timeout`. Nothing is written
+    /// on error.
+    ///
+    /// # Cancellation
+    ///
+    /// One catalog transaction with its idempotency record; dropping the future before
+    /// it commits leaves the profile unchanged.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn update_profile(
+        &self,
+        command: UpdateProfile,
+        by: Actor,
+        key: IdempotencyKey,
+    ) -> Result<CommandOutcome<ModelProfile>, Error> {
+        let profile_id = command.profile_id;
+        let outcome = profiles::update_profile(&self.shared, command, by, key).await;
+        self.models.invalidate(profile_id);
+        outcome
+    }
+
+    /// Replaces a profile's secret.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `NotFound{Profile}`, `KeyStore`, `Timeout`.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn set_profile_secret(
+        &self,
+        profile_id: ProfileId,
+        secret: WriteOnlySecret,
+        by: Actor,
+        key: IdempotencyKey,
+    ) -> Result<CommandOutcome<ModelProfile>, Error> {
+        let outcome = profiles::set_profile_secret(&self.shared, profile_id, secret, by, key).await;
+        self.models.invalidate(profile_id);
+        outcome
+    }
+
+    /// Removes a profile nothing references, then its secret.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `PreconditionFailed{ProfileInUse}` while a session default or the
+    /// master selection references it, `NotFound{Profile}`, `Timeout`.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn remove_profile(
+        &self,
+        profile_id: ProfileId,
+        by: Actor,
+        key: IdempotencyKey,
+    ) -> Result<CommandOutcome<()>, Error> {
+        let outcome = profiles::remove_profile(&self.shared, profile_id, by, key).await;
+        self.models.invalidate(profile_id);
+        outcome
+    }
+
+    /// Lists profiles with their usage counts; secrets are not read.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog`, `Timeout`.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn list_profiles(&self, limit: PageLimit) -> Result<Vec<ProfileListing>, Error> {
+        profiles::list_profiles(&self.shared, limit).await
+    }
+
+    /// Lists one page of `kind`'s model catalogue, filtered by `query`, in the
+    /// provider's order, starting at `after`. The catalogue is fetched when the cache
+    /// is empty or expired, or on [`RefreshPolicy::Refresh`](crate::RefreshPolicy),
+    /// unless a fetch started within `catalog_min_refresh`; concurrent reads share one
+    /// fetch. A failed fetch keeps the previous snapshot, served as stale. Profiles
+    /// never depend on the catalogue.
+    ///
+    /// # Errors
+    ///
+    /// `ModelCatalogUnavailable` when `kind` has no catalogue source, or no snapshot is
+    /// held and the fetch failed, timed out or was throttled; `ShuttingDown`; `Busy`
+    /// when no fetch task could start. Reads write nothing.
+    ///
+    /// # Deadlines and cancellation
+    ///
+    /// A fetch is bounded by `catalog_fetch_timeout`. Dropping the future does not
+    /// cancel a fetch: the cache owns it and shutdown cancels and joins it.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn list_models(
+        &self,
+        kind: ProviderKind,
+        query: ModelQuery,
+        after: Option<ModelPageCursor>,
+        limit: PageLimit,
+    ) -> Result<ModelPage, Error> {
+        self.catalogs.page(kind, &query, after, limit).await
+    }
+}

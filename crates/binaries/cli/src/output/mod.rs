@@ -8,10 +8,16 @@ use std::io::Write;
 
 use client_runtime::re_exports::{MasterState, RegistryRecord};
 use client_state::view::{
-    Actor, ApprovalSummaryView, Delivery, DiffSummaryView, ProfileView, ProjectView, Replayed,
-    SessionRow, WorkItemView, WorkspaceActionResult,
+    Actor, ApprovalSummaryView, Delivery, DiffSummaryView, ProjectView, Replayed, SessionRow,
+    WorkItemView, WorkspaceActionResult,
 };
 use serde_json::{Value, json};
+
+pub(crate) use money::{model_list, model_text, usage_fields};
+pub(crate) use profile::{profile, profile_text};
+
+mod money;
+mod profile;
 
 /// Writes one line to stdout. A closed pipe is not an error: the reader left.
 ///
@@ -87,21 +93,6 @@ pub(crate) fn session(row: &SessionRow) -> Value {
         "queued": row.queued,
         "pending_approvals": row.pending_approvals,
         "created_at": row.created_at.to_string(),
-    })
-}
-
-pub(crate) fn profile(profile: &ProfileView) -> Value {
-    json!({
-        "id": profile.id.id().to_string(),
-        "name": profile.name,
-        "provider_kind": profile.provider_kind,
-        "model": profile.model,
-        "base_url": profile.base_url,
-        "max_output_tokens": profile.params.max_output_tokens,
-        "temperature_milli": profile.params.temperature_milli,
-        "reasoning": profile.params.reasoning.map(|level| level.to_string()),
-        "has_secret": profile.has_secret,
-        "revision": profile.revision,
     })
 }
 
@@ -206,21 +197,6 @@ pub(crate) fn session_text(row: &SessionRow) -> String {
         row.id.id(),
         row.status.to_string(),
         row.last_activity
-    )
-}
-
-pub(crate) fn profile_text(profile: &ProfileView) -> String {
-    let key = if profile.has_secret {
-        "key set"
-    } else {
-        "no key"
-    };
-    format!(
-        "{}  {}  {}/{}  ({key})",
-        profile.id.id(),
-        profile.name,
-        profile.provider_kind,
-        profile.model
     )
 }
 

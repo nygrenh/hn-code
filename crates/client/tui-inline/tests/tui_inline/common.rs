@@ -130,6 +130,7 @@ pub fn turn(n: u8, entries: Vec<TranscriptEntry>, outcome: Option<TurnOutcome>) 
         started_at: at(),
         state,
         usage: UsageView::default(),
+        rounds: Vec::new(),
         entries,
     }
 }

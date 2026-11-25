@@ -1,7 +1,10 @@
 //! Column groups of content, tool arguments, diffs and joined blobs.
 use crate::prelude::*;
 
-use event_records::{ArgsContent, BlobRef, BoundedVec, Content, DiffSummary, MediaType};
+use event_records::{
+    ArgsContent, BlobRef, BoundedVec, Content, DiffSummary, MediaType, REPLAY_MEDIA_TYPE,
+    ReplayBody, ReplayContent,
+};
 
 use crate::error::corrupt;
 
@@ -144,6 +147,62 @@ pub(crate) fn args_from(
     }
 }
 
+/// The `replay_*` columns of a model call.
+pub(crate) struct ReplayColumns {
+    pub(crate) format: Option<String>,
+    pub(crate) inline: Option<String>,
+    pub(crate) blob: Option<Vec<u8>>,
+}
+
+impl From<Option<&ReplayContent>> for ReplayColumns {
+    fn from(replay: Option<&ReplayContent>) -> Self {
+        let Some(replay) = replay else {
+            return Self {
+                format: None,
+                inline: None,
+                blob: None,
+            };
+        };
+        let (inline, stored) = match &replay.body {
+            ReplayBody::Inline(text) => (Some(text.as_str().to_owned()), None),
+            ReplayBody::Blob(stored) => (None, Some(blob(&stored.digest))),
+        };
+        Self {
+            format: Some(replay.format.as_str().to_owned()),
+            inline,
+            blob: stored,
+        }
+    }
+}
+
+/// Reads replay state from its format and inline text or joined blob.
+#[track_caller]
+pub(crate) fn replay_from(
+    format: Option<String>,
+    inline: Option<String>,
+    joined: JoinedBlob,
+    entity: SessionEntity,
+) -> StoreResult<Option<ReplayContent>> {
+    let stored = joined.into_ref(entity, "replay_blob")?;
+    let body = match (inline, stored) {
+        (None, None) if format.is_none() => return Ok(None),
+        (Some(text), None) => ReplayBody::Inline(bounded(text, entity, "replay_inline")?),
+        (None, Some(stored)) if stored.media_type.as_str() == REPLAY_MEDIA_TYPE => {
+            ReplayBody::Blob(stored)
+        }
+        _ => return Err(corrupt(entity, "replay")),
+    };
+    let format = format.ok_or_else(|| corrupt(entity, "replay_format"))?;
+    // Same tag rule the event body enforces.
+    if format.is_empty() || !format.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(corrupt(entity, "replay_format"));
+    }
+    Ok(Some(ReplayContent {
+        format: bounded(format, entity, "replay_format")?,
+        body,
+    }))
+}
+
 /// The `diff_*` columns: the row keeps the blob and the counts.
 pub(crate) struct DiffColumns {
     pub(crate) blob: Option<Vec<u8>>,
@@ -193,6 +252,37 @@ pub(crate) fn diff_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn no_blob() -> JoinedBlob {
+        JoinedBlob {
+            digest: None,
+            size: None,
+            media_type: None,
+        }
+    }
+
+    #[test]
+    fn replay_rejects_a_body_without_a_format_and_a_bad_tag() {
+        let entity = SessionEntity::Turn;
+        replay_from(None, Some("[]".into()), no_blob(), entity)
+            .expect_err("a body without a format must be corrupt");
+        replay_from(Some("tag".into()), None, no_blob(), entity)
+            .expect_err("a format without a body must be corrupt");
+        replay_from(
+            Some("has space".into()),
+            Some("[]".into()),
+            no_blob(),
+            entity,
+        )
+        .expect_err("a non-printable tag must be corrupt");
+        let joined = JoinedBlob {
+            digest: Some(vec![1; 32]),
+            size: Some(2),
+            media_type: Some("text/plain".into()),
+        };
+        replay_from(Some("tag".into()), None, joined, entity)
+            .expect_err("a replay blob of another media type must be corrupt");
+    }
 
     #[test]
     fn absent_diff_rejects_any_stored_counts() {

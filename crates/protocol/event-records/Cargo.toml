@@ -17,6 +17,7 @@ test-kinds = []
 error-base = { workspace = true }
 id-base = { workspace = true }
 integrity-base = { workspace = true }
+money-base = { workspace = true }
 serde = { workspace = true }
 serde-base = { workspace = true }
 time-base = { workspace = true }

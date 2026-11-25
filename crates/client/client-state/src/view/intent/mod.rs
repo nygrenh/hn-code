@@ -5,9 +5,10 @@ use event_records::re_exports::BlobDigest;
 use id_base::{IdempotencyKey, ItemId, MasterId, ProjectId, SessionId};
 
 use super::connection::PairingTicket;
+use super::models::ModelsQuery;
 
 pub use mutation::{
-    AllowRule, ApplyTarget, ApprovalDecision, ApprovalTimeoutChange, ConflictPolicy,
+    AllowRule, ApplyTarget, ApprovalDecision, ApprovalTimeoutChange, BaseUrlChange, ConflictPolicy,
     ConflictResolution, Delivery, MAX_AUTO_REBASES, Mutation, MutationKind, ProfileChange,
     QueueMove, RuleMatcher, SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides,
 };
@@ -83,6 +84,9 @@ pub enum ReadRequest {
     ListInvites(MasterId),
     /// Reads what the master offers.
     GetMasterInfo(MasterId),
+    /// Reads one page of a provider's model catalogue; answered with
+    /// [`IntentReply::Models`].
+    ListModels(MasterId, ModelsQuery),
     /// Reads one chunk of a blob.
     ReadBlob {
         /// The session that references it.
@@ -154,6 +158,7 @@ impl ReadRequest {
             | Self::SearchSessions { master, .. }
             | Self::ListApprovals { master, .. } => *master,
             Self::ListProfiles(master)
+            | Self::ListModels(master, _)
             | Self::GetMasterInfo(master)
             | Self::ListDevices(master)
             | Self::ListInvites(master) => *master,

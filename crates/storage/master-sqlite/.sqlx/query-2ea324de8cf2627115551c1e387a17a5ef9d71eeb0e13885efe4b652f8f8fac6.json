@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_profiles SET provider_kind = 'openai' WHERE profile_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "2ea324de8cf2627115551c1e387a17a5ef9d71eeb0e13885efe4b652f8f8fac6"
+}

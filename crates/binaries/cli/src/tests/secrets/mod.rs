@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::io::Cursor;
 
-use client_state::view::{Mutation, ProfileParams, SecretBytes};
+use client_state::view::{Mutation, ProfileParams, ProviderView, SecretBytes};
 
 use crate::invite;
 use crate::secret::read_line;
@@ -36,7 +36,7 @@ fn debug_output_never_shows_secrets() {
     let profile = Mutation::AddProfile {
         master: client_runtime::MasterKey::from_bytes([2; 32]).master_id(),
         name: String::from("p"),
-        provider_kind: String::from("openai"),
+        provider: ProviderView::OpenAi,
         model: String::from("gpt"),
         base_url: None,
         params: ProfileParams::default(),

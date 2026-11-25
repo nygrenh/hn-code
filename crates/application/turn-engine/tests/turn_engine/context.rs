@@ -16,6 +16,7 @@ const CAPS: ProviderCaps = ProviderCaps {
     tool_calls: true,
     thinking: true,
     reasoning_replay: ReasoningReplay::NotRequired,
+    replay_format: None,
 };
 
 fn turn_id(n: u8) -> TurnId {

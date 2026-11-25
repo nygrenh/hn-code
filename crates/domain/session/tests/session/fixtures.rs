@@ -289,6 +289,9 @@ impl Harness {
             },
             latency_ms: 5,
             first_event_ms: Some(1),
+            served_model: None,
+            served_provider: None,
+            replay: None,
         });
     }
 

@@ -205,6 +205,7 @@ pub(in crate::actor) fn clean(answer: &str) -> Option<String> {
 fn provider_class(kind: agent::ErrorKind) -> FailureClass {
     match kind {
         agent::ErrorKind::Authentication => FailureClass::ProviderAuth,
+        agent::ErrorKind::Billing => FailureClass::ProviderBilling,
         agent::ErrorKind::RateLimited { .. } => FailureClass::ProviderRateLimited,
         agent::ErrorKind::Timeout => FailureClass::ProviderTimeout,
         agent::ErrorKind::InvalidResponse => FailureClass::ProviderInvalidResponse,

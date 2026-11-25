@@ -16,11 +16,11 @@ use agent::{
     re_exports::{BoxStream, CancellationToken},
 };
 use blobs_fs::{FileBlobStore, FsLimits};
-use catalog::{KeyStoreBackend, MasterDisplayName, ModelProfile};
+use catalog::{KeyStoreBackend, MasterDisplayName, ModelProfile, ProviderKind};
 use key_store::{FileKeyStore, ProviderSecret};
 use master_runtime::{
-    DataDir, MasterPorts, MasterRuntime, ModelProviderFactory, RuntimeConfig, RuntimeConfigParts,
-    StoreBlobsFactory,
+    DataDir, MasterPorts, MasterRuntime, ModelCatalogs, ModelProviderFactory, RuntimeConfig,
+    RuntimeConfigParts, StoreBlobsFactory,
 };
 use master_sqlite::{SqliteMasterStore, re_exports::OpenMode};
 use runtime_base::{BlockingPool, BlockingPoolLimits};
@@ -36,14 +36,13 @@ use tempfile::TempDir;
 use tokio::sync::{Semaphore, watch};
 
 use crate::{
+    models::FakeCatalog,
     stall::GatedSessions,
     workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory, ProcessTool},
 };
 
 /// Every wait in these tests is bounded by this.
 pub(crate) const WAIT: Duration = Duration::from_secs(20);
-/// The provider kind the fake factory builds.
-pub(crate) const FAKE_KIND: &str = "fake";
 
 /// Runs a test body with a hard deadline, so a hang fails instead of blocking.
 pub(crate) async fn bounded<F: Future<Output = ()>>(body: F) {
@@ -160,6 +159,7 @@ impl ModelProvider for FakeProvider {
             tool_calls: true,
             thinking: true,
             reasoning_replay: ReasoningReplay::NotRequired,
+            replay_format: None,
         }
     }
 }
@@ -172,12 +172,9 @@ pub(crate) struct FakeFactory {
 impl ModelProviderFactory for FakeFactory {
     fn build(
         &self,
-        profile: &ModelProfile,
+        _profile: &ModelProfile,
         _secret: Option<&ProviderSecret>,
     ) -> Result<Option<Arc<dyn ModelProvider>>, master_runtime::Error> {
-        if profile.parts().provider_kind.as_str() != FAKE_KIND {
-            return Ok(None);
-        }
         Ok(Some(Arc::clone(&self.provider) as Arc<dyn ModelProvider>))
     }
 }
@@ -315,6 +312,8 @@ pub(crate) struct Master {
     pub(crate) endpoint: Option<Endpoint>,
     pub(crate) url: String,
     pub(crate) factory: Arc<FakeFactory>,
+    /// The OpenRouter catalogue source.
+    pub(crate) catalog: Arc<FakeCatalog>,
     pub(crate) workspace: Arc<FakeWorkspace>,
     pub(crate) tool: Arc<ProcessTool>,
     pub(crate) gate: WriteGate,
@@ -331,7 +330,7 @@ pub(crate) struct Master {
 /// Fast test bounds; tests adjust them before start.
 pub(crate) fn endpoint_parts() -> EndpointConfigParts {
     let mut parts = EndpointConfigParts::new("test master", Vec::new());
-    parts.provider_kinds = vec![FAKE_KIND.to_owned()];
+    parts.provider_kinds = vec![ProviderKind::OpenAi, ProviderKind::OpenRouter];
     parts.drain_deadline = Duration::from_millis(500);
     parts
 }
@@ -404,6 +403,14 @@ impl Master {
             .expect("master store"),
         );
         let factory = Arc::new(FakeFactory::default());
+        let catalog = Arc::new(FakeCatalog::default());
+        let mut catalogs = ModelCatalogs::new();
+        catalogs
+            .register(
+                ProviderKind::OpenRouter,
+                Arc::clone(&catalog) as Arc<dyn agent::ModelCatalogSource>,
+            )
+            .expect("catalogue source");
         let workspace = Arc::new(FakeWorkspace::default());
         let executor = Arc::new(FakeExecutor);
         let tool = Arc::new(ProcessTool::new());
@@ -426,6 +433,7 @@ impl Master {
             )),
             keys: Arc::new(keys),
             providers: Arc::clone(&factory) as Arc<dyn ModelProviderFactory>,
+            catalogs,
             tools: Arc::new(tools),
             workspace: Arc::clone(&workspace) as Arc<dyn worktree::Workspace>,
             executor: Arc::clone(&executor) as Arc<dyn exec::CommandExecutor>,
@@ -482,6 +490,7 @@ impl Master {
             endpoint: Some(endpoint),
             url,
             factory,
+            catalog,
             workspace,
             tool,
             gate,

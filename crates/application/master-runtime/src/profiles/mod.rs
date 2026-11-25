@@ -6,19 +6,21 @@ use std::sync::Arc;
 
 use catalog::{
     Actor, CredentialRef, IdempotencyClaim, IdempotencyOutcome, IdempotentWrite, ModelProfile,
-    PageLimit, ProfileListing, ProfileParams, ReasoningEffort, RemoveProfile, SecretState,
+    PageLimit, ProfileListing, RemoveProfile, SecretState,
 };
 use id_base::{IdempotencyKey, ProfileId};
 use key_store::{KeyAlias, WriteOnlySecret};
 use observe_base::tracing::warn;
 
 use crate::{
-    AddProfile, CommandOutcome,
+    AddProfile, CommandOutcome, UpdateProfile,
     digest::{CommandIdentity, reference},
     ids,
     shared::Shared,
     startup::now,
 };
+
+mod encode;
 
 /// Adds a profile; its secret is written to the key store before the metadata.
 pub(crate) async fn add_profile(
@@ -29,10 +31,10 @@ pub(crate) async fn add_profile(
 ) -> Result<CommandOutcome<ModelProfile>, Error> {
     let identity = CommandIdentity::new("add_profile")?
         .field(command.name.as_str().as_bytes())
-        .field(command.provider_kind.as_str().as_bytes())
+        .field(&encode::provider(&command.provider))
         .field(command.model.as_str().as_bytes())
         .optional(command.base_url.as_ref().map(|url| url.as_str().as_bytes()))
-        .field(&params_bytes(&command.params))
+        .field(&encode::params(&command.params))
         .field(&[u8::from(command.secret.is_some())]);
     let reference = reference(by, shared.master_id, key);
     if let Some(profile) = replay(shared, identity.peek(), reference).await? {
@@ -51,7 +53,7 @@ pub(crate) async fn add_profile(
     let add = catalog::AddProfile {
         profile_id,
         name: command.name,
-        provider_kind: command.provider_kind,
+        provider: command.provider,
         model: command.model,
         base_url: command.base_url,
         params: command.params,
@@ -75,6 +77,62 @@ pub(crate) async fn add_profile(
             Err(error)
         }
     }
+}
+
+/// Updates profile metadata in one catalog transaction; the store revalidates the
+/// result under the kind's rules.
+pub(crate) async fn update_profile(
+    shared: &Shared,
+    command: UpdateProfile,
+    by: Actor,
+    key: IdempotencyKey,
+) -> Result<CommandOutcome<ModelProfile>, Error> {
+    let base_url = match &command.base_url {
+        None => vec![0],
+        Some(None) => vec![1],
+        Some(Some(url)) => [&[2], url.as_str().as_bytes()].concat(),
+    };
+    let identity = CommandIdentity::new("update_profile")?
+        .field(command.profile_id.as_bytes())
+        .field(&command.expected_revision.get().to_be_bytes())
+        .optional(command.name.as_ref().map(|name| name.as_str().as_bytes()))
+        .optional(
+            command
+                .model
+                .as_ref()
+                .map(|model| model.as_str().as_bytes()),
+        )
+        .field(&base_url)
+        .optional(command.params.as_ref().map(encode::params).as_deref())
+        .optional(command.provider.as_ref().map(encode::provider).as_deref());
+    let reference = reference(by, shared.master_id, key);
+    if let Some(profile) = replay(shared, identity.peek(), reference).await? {
+        return Ok(profile);
+    }
+    let at = now()?;
+    let profile_id = command.profile_id;
+    let update = catalog::UpdateProfile {
+        profile_id,
+        expected_revision: command.expected_revision,
+        name: command.name,
+        model: command.model,
+        base_url: command.base_url,
+        params: command.params,
+        provider: command.provider,
+        by,
+        at,
+    };
+    let write = write(identity.claim(reference, at), profile_id)?;
+    let profile = shared
+        .call(
+            shared.store().update_profile(update, write),
+            "profile not updated",
+        )
+        .await?;
+    Ok(CommandOutcome {
+        value: profile,
+        replayed: false,
+    })
 }
 
 /// Replaces a profile's secret.
@@ -237,30 +295,6 @@ async fn replay(
         value: profile,
         replayed: true,
     }))
-}
-
-/// A fixed encoding of the optional parameters for the command digest.
-fn params_bytes(params: &ProfileParams) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(16);
-    for value in [
-        params.max_output_tokens.map(|tokens| tokens.get()),
-        params.context_window_tokens.map(|tokens| tokens.get()),
-        params.temperature_milli.map(|milli| u32::from(milli.get())),
-        params.reasoning_effort.map(|effort| match effort {
-            ReasoningEffort::Low => 0,
-            ReasoningEffort::Medium => 1,
-            ReasoningEffort::High => 2,
-        }),
-    ] {
-        match value {
-            None => bytes.push(0),
-            Some(value) => {
-                bytes.push(1);
-                bytes.extend_from_slice(&value.to_be_bytes());
-            }
-        }
-    }
-    bytes
 }
 
 async fn store_secret(

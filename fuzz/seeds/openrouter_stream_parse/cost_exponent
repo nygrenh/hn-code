@@ -1,0 +1,2 @@
+data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"cost":1.2e-05,"cost_details":{"upstream_inference_cost":0.5}}}
+

@@ -1,5 +1,6 @@
 use crate::prelude::*;
 
+use agent_http_base::reqwest::Url;
 use std::fmt;
 use zeroize::Zeroizing;
 
@@ -7,14 +8,17 @@ const MAX_API_KEY_BYTES: usize = 4 * 1024;
 const MAX_MODEL_BYTES: usize = 256;
 const MAX_BASE_URL_BYTES: usize = 2 * 1024;
 const OPENAI_BASE_URL: &str = "https://api.openai.com";
-const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api";
 const MIN_TEMPERATURE: f32 = 0.0;
 const MAX_TEMPERATURE: f32 = 2.0;
 
 /// How hard a reasoning model thinks.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ReasoningEffort {
-    /// Least reasoning.
+    /// No reasoning.
+    None,
+    /// Barely any reasoning.
+    Minimal,
+    /// Little reasoning.
     Low,
     /// The usual amount.
     Medium,
@@ -25,6 +29,8 @@ pub enum ReasoningEffort {
 impl ReasoningEffort {
     pub(crate) const fn wire_name(self) -> &'static str {
         match self {
+            Self::None => "none",
+            Self::Minimal => "minimal",
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
@@ -67,36 +73,6 @@ impl OpenAiConfig {
         Self::try_new_with_base_url(api_key, model, None::<String>)
     }
 
-    /// Creates settings for OpenRouter's OpenAI-compatible API.
-    ///
-    /// This constructor fixes the endpoint to OpenRouter's API base while the
-    /// provider adds its required `/v1/chat/completions` path. Use this rather
-    /// than [`Self::try_new_with_base_url`] with OpenRouter's documented
-    /// `/api/v1` URL, which would otherwise duplicate the version path.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ErrorKind::InvalidConfig`] for invalid or oversized values.
-    /// No I/O occurs.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use tau_agent_openai::OpenAiConfig;
-    ///
-    /// # fn main() -> Result<(), tau_agent_openai::Error> {
-    /// let config = OpenAiConfig::try_new_openrouter("sk-or-v1-test-key", "openai/gpt-4o-mini")?;
-    /// assert_eq!(config.base_url(), "https://openrouter.ai/api");
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn try_new_openrouter(
-        api_key: impl Into<String>,
-        model: impl Into<String>,
-    ) -> Result<Self, Error> {
-        Self::try_new_with_base_url(api_key, model, Some(OPENROUTER_BASE_URL))
-    }
-
     /// Creates settings for an OpenAI-compatible HTTP(S) endpoint.
     ///
     /// # Errors
@@ -132,7 +108,6 @@ impl OpenAiConfig {
         validate_api_key(&api_key)?;
         validate_nonempty_bounded(&model, MAX_MODEL_BYTES, "model")?;
         validate_base_url(&base_url)?;
-        validate_openrouter_base_url(&base_url)?;
         Ok(Self {
             api_key,
             model,
@@ -280,7 +255,7 @@ fn validate_nonempty_bounded(value: &str, max: usize, label: &str) -> Result<(),
 
 fn validate_base_url(value: &str) -> Result<(), Error> {
     validate_nonempty_bounded(value, MAX_BASE_URL_BYTES, "base URL")?;
-    let parsed = reqwest::Url::parse(value)
+    let parsed = Url::parse(value)
         .map_err(|error| agent_openai_err!(InvalidConfig, "base URL is invalid", error))?;
     if !matches!(parsed.scheme(), "http" | "https")
         || parsed.host().is_none()
@@ -290,22 +265,6 @@ fn validate_base_url(value: &str) -> Result<(), Error> {
         || parsed.fragment().is_some()
     {
         return Err(agent_openai_err!(InvalidConfig, "base URL is invalid"));
-    }
-    Ok(())
-}
-
-fn validate_openrouter_base_url(value: &str) -> Result<(), Error> {
-    let parsed = reqwest::Url::parse(value)
-        .map_err(|error| agent_openai_err!(InvalidConfig, "base URL is invalid", error))?;
-    if parsed.host_str().is_some_and(|host| {
-        host.trim_end_matches('.')
-            .eq_ignore_ascii_case("openrouter.ai")
-    }) && matches!(parsed.path(), "/api/v1" | "/api/v1/")
-    {
-        return Err(agent_openai_err!(
-            InvalidConfig,
-            "use the OpenRouter configuration constructor",
-        ));
     }
     Ok(())
 }

@@ -14,6 +14,7 @@ use super::codes::{
     TitleSource, TurnOrigin, TurnOutcome, TurnPhase,
 };
 use super::event::IntegrityFailure;
+use super::money::CostView;
 use super::tool::{ApprovalView, ToolCallView, WorkspaceActionView, WorkspaceView};
 
 pub use branch::BranchPosition;
@@ -164,7 +165,7 @@ pub enum TranscriptEntry {
     Tool(Box<ToolCallView>),
 }
 
-/// Token counters.
+/// Token counters and provider-billed cost.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct UsageView {
     /// Input tokens.
@@ -177,6 +178,39 @@ pub struct UsageView {
     pub cache_read: u64,
     /// Cache-write tokens.
     pub cache_write: u64,
+    /// Amount the provider billed, when reported.
+    pub cost: Option<CostView>,
+    /// Upstream inference cost of a bring-your-own-key call, when reported.
+    pub upstream_cost: Option<CostView>,
+}
+
+impl UsageView {
+    /// Counters summed, each capped at its largest value; a missing cost adds nothing.
+    #[must_use]
+    pub fn saturating_add(self, other: Self) -> Self {
+        Self {
+            input: self.input.saturating_add(other.input),
+            output: self.output.saturating_add(other.output),
+            reasoning: self.reasoning.saturating_add(other.reasoning),
+            cache_read: self.cache_read.saturating_add(other.cache_read),
+            cache_write: self.cache_write.saturating_add(other.cache_write),
+            cost: CostView::add_optional(self.cost, other.cost),
+            upstream_cost: CostView::add_optional(self.upstream_cost, other.upstream_cost),
+        }
+    }
+}
+
+/// One finished model call of a turn.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoundView {
+    /// Model round.
+    pub round: u32,
+    /// Its usage.
+    pub usage: UsageView,
+    /// Model that served it, when reported; may differ from the requested one.
+    pub served_model: Option<String>,
+    /// Upstream provider that served it, when reported.
+    pub served_provider: Option<String>,
 }
 
 /// How a finished turn ended.
@@ -250,11 +284,21 @@ pub struct TurnView {
     pub state: TurnState,
     /// Token usage so far.
     pub usage: UsageView,
+    /// Finished model calls in commit order.
+    pub rounds: Vec<RoundView>,
     /// Rows in commit order.
     pub entries: Vec<TranscriptEntry>,
 }
 
 impl TurnView {
+    /// The model that served the latest reporting round.
+    pub fn served_model(&self) -> Option<&str> {
+        self.rounds
+            .iter()
+            .rev()
+            .find_map(|round| round.served_model.as_deref())
+    }
+
     /// The block with `id`, if it belongs to this turn.
     pub fn block(&self, id: BlockId) -> Option<&BlockView> {
         self.entries.iter().find_map(|entry| match entry {
