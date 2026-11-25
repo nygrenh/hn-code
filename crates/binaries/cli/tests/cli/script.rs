@@ -60,6 +60,22 @@ pub(crate) fn respond(
 ) -> Vec<Reply> {
     let reply = |body| vec![(corr, SubId(0), body)];
     match body {
+        ClientBody::GetMasterInfo(_) => reply(ServerBody::MasterInfo(protocol::MasterInfo {
+            master_id: shared.master_id(),
+            name: "fixture".to_owned(),
+            provider_kinds: Vec::new(),
+            modes: vec![
+                protocol::Mode::ASK,
+                protocol::Mode::PLAN,
+                protocol::Mode::AGENT,
+            ],
+            tools: Vec::new(),
+            caps: protocol::MasterCaps {
+                max_executing_sessions: 1,
+                max_processes: 1,
+            },
+            ext: Vec::new(),
+        })),
         ClientBody::Ping(ping) => reply(ServerBody::Pong(Pong {
             nonce: ping.nonce,
             server_time_ms: UnixMillis(0),

@@ -12,7 +12,11 @@ pub(super) use model::profile;
 use prompt::InputVisibility::{Secret, Visible};
 pub(super) use prompt::interactive;
 
+mod choices;
+mod device;
+mod guided;
 mod model;
+mod policy;
 mod prompt;
 
 pub(super) async fn master(settings: &Settings, data_dir: Option<PathBuf>) -> Result<Exit, Error> {
@@ -66,7 +70,57 @@ pub(super) async fn master(settings: &Settings, data_dir: Option<PathBuf>) -> Re
         .read("Set up a model profile now? [y/N]: ", Visible)
         .await?;
     if models.trim().eq_ignore_ascii_case("y") {
-        model::profile_with(&settings.clone().with_master(Some(master_id)), &mut prompts).await?;
+        model::profile_with(
+            &settings.clone().with_master(Some(master_id.clone())),
+            &mut prompts,
+        )
+        .await?;
+    }
+    let focused = settings.clone().with_master(Some(master_id));
+    if choices::confirm(
+        &mut prompts,
+        "Register a project and create your first session now? [y/N]: ",
+    )
+    .await?
+    {
+        wizard_with(&focused, Wizard::Project, &mut prompts).await?;
     }
     Ok(Exit::Success)
+}
+
+/// Every guided flow owns one client and drains it on success, error and interruption.
+pub(super) enum Wizard {
+    Project,
+    Session,
+    Invite,
+    Policy(Option<client_state::re_exports::SessionId>),
+}
+
+pub(super) async fn wizard(settings: &Settings, wizard: Wizard) -> Result<Exit, Error> {
+    let mut prompts = prompt::Session::new(settings.json())?;
+    wizard_with(settings, wizard, &mut prompts).await
+}
+
+async fn wizard_with(
+    settings: &Settings,
+    wizard: Wizard,
+    prompts: &mut prompt::Session,
+) -> Result<Exit, Error> {
+    let focused = choices::master(settings, prompts).await?;
+    let mut client = crate::client::Client::start(&focused).await?;
+    let result = tokio::select! {
+        result = async {
+            let master = client.select_master(focused.master())?;
+            client.ready(master).await?;
+            match wizard {
+                Wizard::Project => guided::project(&mut client, master, prompts).await,
+                Wizard::Session => guided::session(&mut client, master, prompts, None, None).await,
+                Wizard::Invite => device::invite(&mut client, master, prompts).await,
+                Wizard::Policy(session) => policy::run(&mut client, master, prompts, session).await,
+            }
+        } => result,
+        () = super::interrupted() => Err(cli_err!(Interrupted, "setup interrupted; submitted changes may still complete")),
+    };
+    client.shutdown().await;
+    result
 }

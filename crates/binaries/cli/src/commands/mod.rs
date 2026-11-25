@@ -63,6 +63,18 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
     if matches!(cli.command, Some(Command::Profiles(ProfilesCommand::Setup))) {
         return setup::profile(&settings).await;
     }
+    let wizard = match &cli.command {
+        Some(Command::Projects(ProjectsCommand::Setup)) => Some(setup::Wizard::Project),
+        Some(Command::Sessions(SessionsCommand::Setup)) => Some(setup::Wizard::Session),
+        Some(Command::Invites(InvitesCommand::Setup)) => Some(setup::Wizard::Invite),
+        Some(Command::Policy(PolicyCommand::Setup { session })) => {
+            Some(setup::Wizard::Policy(*session))
+        }
+        _ => None,
+    };
+    if let Some(wizard) = wizard {
+        return setup::wizard(&settings, wizard).await;
+    }
     if cli.command.is_none()
         && !cli.json
         && setup::interactive()
@@ -86,9 +98,14 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
     let json = cli.json;
     let wanted = cli.master.as_deref();
     match cli.command {
-        Some(Command::Setup { .. } | Command::Profiles(ProfilesCommand::Setup)) => {
-            Err(cli_err!(Usage, "setup requires an interactive terminal"))
-        }
+        Some(
+            Command::Setup { .. }
+            | Command::Profiles(ProfilesCommand::Setup)
+            | Command::Projects(ProjectsCommand::Setup)
+            | Command::Sessions(SessionsCommand::Setup)
+            | Command::Invites(InvitesCommand::Setup)
+            | Command::Policy(PolicyCommand::Setup { .. }),
+        ) => Err(cli_err!(Usage, "setup requires an interactive terminal")),
         None => turns::follow_default(settings, wanted, cli.session, json).await,
         Some(Command::Masters(MastersCommand::Add(args))) => {
             masters::add(settings, args, json).await

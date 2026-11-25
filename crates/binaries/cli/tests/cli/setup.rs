@@ -7,6 +7,14 @@ async fn explicit_wizards_reject_piped_input_without_creating_configuration() {
     for args in [
         &["setup"][..],
         &["--json", "setup"][..],
+        &["projects", "setup"][..],
+        &["sessions", "setup"][..],
+        &["invites", "setup"][..],
+        &["policy", "setup"][..],
+        &["--json", "projects", "setup"][..],
+        &["--json", "sessions", "setup"][..],
+        &["--json", "invites", "setup"][..],
+        &["--json", "policy", "setup"][..],
         &["profiles", "setup"][..],
         &["--json", "profiles", "setup"][..],
     ] {
@@ -72,4 +80,42 @@ async fn terminal_prompts_keep_the_reader_and_restore_echo_on_exit() {
         .expect("PTY fixture finished within its bound")
         .expect("Python PTY fixture started");
     assert!(output.status.success(), "{output:?}");
+}
+
+/// Exercise wizard prompt transitions over a terminal and real loopback secure channel.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn guided_wizards_review_mutations_and_drain_on_cancel() {
+    use crate::fake::{FakeMaster, Options, Seen};
+    let fake = FakeMaster::start(Options::default()).await;
+    let env = Env::new();
+    env.pair(&fake).await;
+    let mut command = tokio::process::Command::new("python3");
+    command
+        .args([
+            "-c",
+            include_str!("setup_pty.py"),
+            env!("CARGO_BIN_EXE_tau"),
+        ])
+        .arg(env.config_dir())
+        .arg("guided")
+        .env_remove("TAU_MASTER")
+        .env_remove("TAU_SESSION")
+        .env_remove("TAU_LOG_FILE")
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(55), command.output())
+        .await
+        .expect("guided PTY fixture finished within bound")
+        .expect("Python started");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fake.seen(),
+        [
+            Seen::CreateInvite {
+                label: "new-device".to_owned(),
+                ttl_s: 60,
+            },
+            Seen::SetPolicy { add: 0, remove: 0 }
+        ]
+    );
 }

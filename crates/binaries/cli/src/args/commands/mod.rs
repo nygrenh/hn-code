@@ -114,12 +114,19 @@ impl Command {
             | Self::Follow(_)
             | Self::Approvals(_) => false,
             Self::Devices(command) => !matches!(command, DevicesCommand::Ls),
-            Self::Invites(command) => !matches!(command, InvitesCommand::Ls),
+            Self::Invites(command) => {
+                !matches!(command, InvitesCommand::Setup | InvitesCommand::Ls)
+            }
             Self::Sessions(command) => !matches!(
                 command,
-                SessionsCommand::Ls(_) | SessionsCommand::Show(_) | SessionsCommand::Search(_)
+                SessionsCommand::Setup
+                    | SessionsCommand::Ls(_)
+                    | SessionsCommand::Show(_)
+                    | SessionsCommand::Search(_)
             ),
-            Self::Projects(command) => !matches!(command, ProjectsCommand::Ls(_)),
+            Self::Projects(command) => {
+                !matches!(command, ProjectsCommand::Setup | ProjectsCommand::Ls(_))
+            }
             Self::Profiles(command) => !matches!(command, ProfilesCommand::Ls),
             Self::Queue(queue) => !matches!(queue.command, None | Some(QueueCommand::Ls(_))),
             Self::Branch(command) => matches!(command, BranchCommand::Switch(_)),
@@ -141,6 +148,8 @@ impl Command {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum SessionsCommand {
+    /// Choose a project and model interactively, then create a session.
+    Setup,
     /// List sessions, most recent activity first.
     Ls(SessionsLs),
     /// Create a session.
@@ -222,6 +231,8 @@ pub(crate) struct SessionsNew {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ProjectsCommand {
+    /// Register a repository and create its first session interactively.
+    Setup,
     /// Register a repository on the master as a project.
     Add(ProjectsAdd),
     /// List projects.

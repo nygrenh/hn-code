@@ -98,6 +98,11 @@ pub(crate) struct BranchSwitch {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum PolicyCommand {
+    /// Choose a session and review its settings interactively.
+    Setup {
+        /// Session to configure; otherwise choose from a list.
+        session: Option<SessionId>,
+    },
     /// Show the policy and its allow-rules with their ids.
     Show(SessionArg),
     /// Change the policy; queued in the turn lane, so later sends see it.

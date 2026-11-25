@@ -91,6 +91,8 @@ pub(crate) struct DevicesRename {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum InvitesCommand {
+    /// Guide connecting another device with a single-use invite.
+    Setup,
     /// Create a single-use invite and print its `tau://pair` URI on stdout.
     Create(InvitesCreate),
     /// List the master's invites, never their codes.
