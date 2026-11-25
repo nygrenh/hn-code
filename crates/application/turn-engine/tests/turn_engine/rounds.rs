@@ -147,12 +147,56 @@ async fn max_tool_rounds_fails_round_limit_without_running_the_last_tools() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn unknown_tool_is_not_permitted_and_the_model_sees_it() {
-    let provider = FakeProvider::new(vec![tool_round("c1", "ghost"), text_round("ok")]);
-    let port = FakePort::new("hi");
-    let report = run_default(&provider, Vec::new(), &port).await;
-    assert!(matches!(report.outcome, Outcome::Completed { .. }));
-    assert_eq!(completed_statuses(&port), [ToolStatus::NotPermitted]);
+async fn unknown_tool_is_refused_in_every_mode_and_the_model_sees_it() {
+    for mode in [Mode::Ask, Mode::Plan, Mode::Agent] {
+        let provider = FakeProvider::new(vec![tool_round("c1", "ghost"), text_round("ok")]);
+        let port = FakePort::with_mode("hi", mode);
+        let report = run(
+            &provider,
+            Vec::new(),
+            &port,
+            spec(mode, Default::default()),
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(
+            matches!(report.outcome, Outcome::Completed { .. }),
+            "{mode:?}"
+        );
+        assert_eq!(report.rounds, 2, "{mode:?}");
+        let requested: Vec<_> = port
+            .facts()
+            .into_iter()
+            .filter_map(|fact| match fact {
+                TurnFact::ToolCallRequested {
+                    effects, decision, ..
+                } => Some((effects, decision)),
+                _ => None,
+            })
+            .collect();
+        let external =
+            tau_turn_engine::effect_set_to_record(agent::EffectSet::from(agent::Effect::External));
+        assert_eq!(
+            requested,
+            [(external, ToolDecision::NotPermitted)],
+            "{mode:?}"
+        );
+        assert_eq!(
+            completed_statuses(&port),
+            [ToolStatus::NotPermitted],
+            "{mode:?}"
+        );
+        let requests = provider.requests();
+        match requests[1].messages().last().expect("messages") {
+            ChatMessage::ToolResult { content, .. } => {
+                assert!(
+                    content.ends_with("tool `ghost` does not exist"),
+                    "{mode:?}: {content}"
+                );
+            }
+            other => panic!("{mode:?}: expected a tool result, got {other:?}"),
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]
