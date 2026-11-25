@@ -95,7 +95,14 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
         col = col.push(l.label("Removing…", 12.0, p.muted));
     }
     if let Some(d) = c.detail.as_ref().filter(|d| d.master == m.id) {
-        col = col.push(detail::view(l, m, d));
+        col = col.push(detail::view(
+            l,
+            m,
+            d,
+            c.requests
+                .values()
+                .any(|request| *request == crate::connection::Request::CreateInvite(m.id)),
+        ));
     }
     scrollable(col.spacing(12)).height(Fill).into()
 }

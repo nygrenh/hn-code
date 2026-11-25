@@ -24,6 +24,7 @@ use crate::live::{self, Live};
 use crate::model::Model;
 use crate::persist::UiState;
 use crate::profiles::{KindChoice, ProfilesMsg};
+use crate::projects::wizard::{Kind, WizardMsg};
 use crate::projects::{CatalogMsg, DialogMsg, MasterChoice, ModeChoice, ProfileChoice};
 
 use master::Master;
@@ -187,13 +188,6 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     h.until("the project", |h| !h.app.model.list.projects.is_empty())
         .await;
     let project = h.app.model.list.projects[0].id;
-    h.send(Message::Catalog(CatalogMsg::NewSession(project)));
-    h.until("the new session to be active", |h| {
-        h.app.active.is_some_and(|s| h.app.model.row(s).is_some())
-    })
-    .await;
-    let session = h.app.active.unwrap();
-
     // A model profile pointing at the fake provider, from the profile screen.
     for m in [
         ProfilesMsg::Open,
@@ -223,6 +217,64 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         .unwrap()
         .id
         .id();
+    h.send(Message::Catalog(CatalogMsg::NewSession(project)));
+    for message in [
+        WizardMsg::Next,
+        WizardMsg::Profile(ProfileChoice::Profile(profile, "mock".into())),
+        WizardMsg::Next,
+        WizardMsg::Confirm,
+    ] {
+        h.send(Message::Catalog(CatalogMsg::Wizard(message)));
+    }
+    h.until("the new session to be active", |h| {
+        h.app.active.is_some_and(|s| h.app.model.row(s).is_some())
+    })
+    .await;
+    let session = h.app.active.unwrap();
+
+    // Give the session an explicit title so the background title generator
+    // does not consume the chat mock; this smoke asserts exactly one user turn.
+    for message in [
+        CatalogMsg::StartRename(session),
+        CatalogMsg::RenameInput("Smoke conversation".into()),
+        CatalogMsg::RenameSubmit,
+    ] {
+        h.send(Message::Catalog(message));
+    }
+    h.until("the explicit title", |h| {
+        h.app
+            .model
+            .row(session)
+            .is_some_and(|r| r.title == "Smoke conversation")
+    })
+    .await;
+
+    // Session policy goes through review and a queued acceptance, then arrives
+    // on the session feed. Composer overrides below remain independent.
+    h.until("the opened policy", |h| {
+        h.app.model.transcript(session).is_some()
+    })
+    .await;
+    for message in [
+        WizardMsg::Open(Kind::Settings(session)),
+        WizardMsg::Mode(Mode::Plan),
+        WizardMsg::Timeout("60".into()),
+        WizardMsg::Next,
+        WizardMsg::Confirm,
+    ] {
+        h.send(Message::Catalog(CatalogMsg::Wizard(message)));
+    }
+    h.until("settings queued", |h| h.app.catalog.wizard.is_none())
+        .await;
+    assert!(h.app.notice.as_ref().is_some_and(|s| s.contains("queued")));
+    h.send(Message::DismissNotice);
+    h.until("the updated session policy", |h| {
+        h.app
+            .model
+            .transcript(session)
+            .is_some_and(|v| v.mode == Mode::Plan)
+    })
+    .await;
 
     // Pick ask mode and the profile in the composer, then send.
     h.send(Message::Catalog(CatalogMsg::PickMode(

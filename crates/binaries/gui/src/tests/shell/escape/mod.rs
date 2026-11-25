@@ -78,3 +78,22 @@ fn escape_on_the_masters_pane_forgets_the_pasted_invite() {
     assert!(!app.connection.open);
     assert!(app.connection.add.uri.is_blank());
 }
+
+#[test]
+fn escape_respects_wizard_overlay_and_keeps_inflight_confirmation_visible() {
+    use crate::projects::wizard::{Kind, WizardMsg};
+    let mut app = all_open();
+    drop(app.update(Message::Profiles(crate::profiles::ProfilesMsg::Open)));
+    app.wizard_update(WizardMsg::Open(Kind::Project));
+    escape(&mut app);
+    assert!(!app.settings_open());
+    assert!(app.catalog.wizard.is_some() && app.profiles.is_some());
+    app.catalog.wizard.as_mut().unwrap().pending = Some(client_state::view::IntentId::new(42));
+    escape(&mut app);
+    assert!(app.catalog.wizard.is_some());
+    app.catalog.wizard.as_mut().unwrap().pending = None;
+    escape(&mut app);
+    assert!(app.catalog.wizard.is_none() && app.profiles.is_some());
+    escape(&mut app);
+    assert!(app.profiles.is_none());
+}

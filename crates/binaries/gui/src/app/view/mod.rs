@@ -207,6 +207,9 @@ impl App {
         if let Some(screen) = crate::profiles::view(self, l) {
             layers.push(screen);
         }
+        if let Some(wizard) = crate::projects::wizard::view(self, l) {
+            layers.push(wizard);
+        }
         if let Some(modal) = &self.settings_ui {
             layers.push(settings::view(modal, self.settings, l));
         }

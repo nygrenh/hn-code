@@ -53,6 +53,8 @@ pub(crate) struct ProfileForm {
     /// Guided creation step; edits retain the full form.
     pub(crate) step: Option<SetupStep>,
     pub(crate) advanced: bool,
+    pub(crate) first_session: bool,
+    pub(crate) offer_session: bool,
     /// The master to add to; `None` picks the only one.
     pub(crate) master: Option<MasterId>,
     /// The profile being edited; `None` adds one.
@@ -86,6 +88,7 @@ pub(crate) struct ProfileForm {
 /// Profile screen events.
 #[derive(Clone, Debug)]
 pub(crate) enum ProfilesMsg {
+    FirstSession,
     Open,
     Next,
     Back,

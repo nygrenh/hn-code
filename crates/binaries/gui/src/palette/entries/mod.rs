@@ -53,6 +53,30 @@ impl App {
                 "",
             ));
         }
+        for (cmd, title) in [
+            (Cmd::ProjectWizard, "Project and first session"),
+            (Cmd::SessionWizard, "New session"),
+            (Cmd::ConnectDevice, "Connect another device"),
+        ] {
+            v.push(entry(
+                cmd,
+                Section::Sessions,
+                Lead::Icon(Icon::Plus),
+                title.into(),
+                "Guided setup",
+                "",
+            ));
+        }
+        if let Some(session) = self.active {
+            v.push(entry(
+                Cmd::SessionSettings(session),
+                Section::Sessions,
+                Lead::Icon(Icon::Sliders),
+                "Session settings".into(),
+                "Model, mode and approval timeout",
+                "",
+            ));
+        }
         let single = self.visible_count() <= 1;
         for k in Pane::ALL {
             let vis = self.vis(k);

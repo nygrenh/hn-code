@@ -44,6 +44,27 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     };
     let groups = groups(&app.model, filter, app.catalog.results_for(query));
     let mut list = column![].spacing(1);
+    for (cmd, label) in [
+        (
+            crate::palette::Cmd::ProjectWizard,
+            "Project and first session",
+        ),
+        (crate::palette::Cmd::SessionWizard, "New session"),
+        (crate::palette::Cmd::ConnectDevice, "Connect another device"),
+    ] {
+        list = list.push(
+            iced::widget::button(l.label(label, 12.0, p.muted))
+                .on_press(cmd.message())
+                .style(theme::ghost(p, false, theme::R_SM)),
+        );
+    }
+    if let Some(session) = app.active {
+        list = list.push(
+            iced::widget::button(l.label("Session settings", 12.0, p.muted))
+                .on_press(crate::palette::Cmd::SessionSettings(session).message())
+                .style(theme::ghost(p, false, theme::R_SM)),
+        );
+    }
     if !searching {
         list = list.push(section(l, "RECENT"));
         let recent = app.model.list.sessions.iter().filter(|s| !s.archived);

@@ -29,6 +29,7 @@ mod projects;
 mod rekey;
 mod setup;
 mod unarchive;
+mod wizards;
 
 /// Records intents with ids that never repeat.
 #[derive(Debug, Default)]

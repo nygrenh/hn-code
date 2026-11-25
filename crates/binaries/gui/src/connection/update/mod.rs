@@ -36,6 +36,7 @@ impl App {
                     c.open = false;
                     self.profiles = Some(crate::profiles::ProfileForm {
                         master: Some(master),
+                        first_session: true,
                         step: Some(crate::profiles::SetupStep::Provider),
                         ..Default::default()
                     });
@@ -55,6 +56,22 @@ impl App {
             ConnMsg::StartLocal => return self.start_local_master(),
             ConnMsg::LocalStarted(result) => return self.local_master_started(result),
             ConnMsg::Open => c.open = true,
+            ConnMsg::ConnectDevice => {
+                c.open = true;
+                c.add.open = false;
+                let master = c.masters.iter().find(|m| m.ready()).map(|m| m.id);
+                if let Some(master) = master {
+                    self.select(master);
+                    if let Some(detail) = &mut self.connection.detail {
+                        detail.created = None;
+                        detail.revealed = false;
+                        detail.invite_review = false;
+                    }
+                } else {
+                    self.connection
+                        .fail("Connect a master, then select it to create a new device link");
+                }
+            }
             ConnMsg::Close => {
                 c.open = false;
                 c.add = super::AddForm::default();
@@ -124,6 +141,22 @@ impl App {
         let Some(master) = self.connection.selected() else {
             return;
         };
+        if self
+            .connection
+            .requests
+            .values()
+            .any(|request| *request == Request::CreateInvite(master))
+            && matches!(
+                message,
+                ConnMsg::InviteLabel(_)
+                    | ConnMsg::InviteTtl(_)
+                    | ConnMsg::ReviewInvite
+                    | ConnMsg::BackInvite
+                    | ConnMsg::CreateInvite
+            )
+        {
+            return;
+        }
         let Some(detail) = self.connection.detail.as_mut() else {
             return;
         };
@@ -154,8 +187,16 @@ impl App {
                     self.track(Intent::Mutate(revoke), Request::RevokeDevice(master));
                 }
             }
-            ConnMsg::InviteLabel(text) => detail.invite_label = text,
-            ConnMsg::InviteTtl(minutes) => detail.ttl_minutes = minutes,
+            ConnMsg::InviteLabel(text) => {
+                detail.invite_review = false;
+                detail.invite_label = text;
+            }
+            ConnMsg::ReviewInvite => detail.invite_review = true,
+            ConnMsg::BackInvite => detail.invite_review = false,
+            ConnMsg::InviteTtl(minutes) => {
+                detail.invite_review = false;
+                detail.ttl_minutes = minutes;
+            }
             ConnMsg::CreateInvite => self.create_invite(master),
             ConnMsg::RevealLink => detail.revealed = true,
             ConnMsg::DismissCreated => {
@@ -239,6 +280,14 @@ impl App {
     }
 
     fn create_invite(&mut self, master: MasterId) {
+        if self
+            .connection
+            .requests
+            .values()
+            .any(|request| *request == Request::CreateInvite(master))
+        {
+            return;
+        }
         let Some(detail) = self.connection.detail_of(master) else {
             return;
         };
@@ -249,7 +298,9 @@ impl App {
             return;
         }
         let ttl_s = detail.ttl_minutes.clamp(1, 15) * 60;
-        detail.invite_label.clear();
+        detail.invite_review = false;
+        detail.created = None;
+        detail.revealed = false;
         let create = Mutation::CreateInvite {
             master,
             label,

@@ -20,7 +20,6 @@ fn failed_text(tracked: &Tracked) -> &'static str {
         Tracked::Profiles(_) => "Model profiles could not be listed",
         Tracked::Info(_) => "Modes could not be read",
         Tracked::Search(..) => "Search failed",
-        Tracked::Create(_) => "Session not created",
         Tracked::Rename(_) => "Session not renamed",
         Tracked::Archive(_) => "Session not archived",
         Tracked::Unarchive(_) => "Session not unarchived",
@@ -42,6 +41,7 @@ fn failed_text(tracked: &Tracked) -> &'static str {
 impl App {
     /// Applies a catalog intent's outcome; other events are ignored.
     pub(crate) fn catalog_event(&mut self, event: &ClientEvent) {
+        self.wizard_event(event);
         let ClientEvent::Intent { id, status } = event else {
             return;
         };
@@ -85,10 +85,6 @@ impl App {
                 {
                     results.rows.insert(master, rows.clone());
                 }
-            }
-            (Tracked::Create(_), IntentReply::Session(row, _)) => {
-                self.switch_to(row.id);
-                self.open_active();
             }
             (Tracked::Delete(session), _) => self.forget_session(session),
             (Tracked::UnarchiveProject(_), IntentReply::Project(project, _)) => {

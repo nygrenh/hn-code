@@ -36,6 +36,7 @@ pub(crate) const MAX_REQUESTS: usize = 64;
 #[derive(Clone, Debug)]
 pub(crate) enum ConnMsg {
     Open,
+    ConnectDevice,
     SetupConnect,
     CredentialSaved(MasterId),
     CredentialSaveFailed(MasterId, String),
@@ -72,6 +73,8 @@ pub(crate) enum ConnMsg {
     RevokeCancel,
     InviteLabel(String),
     InviteTtl(u32),
+    ReviewInvite,
+    BackInvite,
     CreateInvite,
     RevealLink,
     CopyLink,
@@ -150,6 +153,7 @@ pub(crate) struct Detail {
     pub(crate) confirm_revoke: Option<DeviceId>,
     pub(crate) invite_label: String,
     pub(crate) ttl_minutes: u32,
+    pub(crate) invite_review: bool,
     /// The invite just created; its code lives only here until dismissed.
     pub(crate) created: Option<NewInvite>,
     /// Whether the user asked to see the link.
@@ -166,6 +170,7 @@ impl Detail {
             confirm_revoke: None,
             invite_label: String::new(),
             ttl_minutes: 15,
+            invite_review: false,
             created: None,
             revealed: false,
         }

@@ -15,6 +15,25 @@ impl App {
     /// Applies a profile screen event.
     pub(crate) fn profiles_update(&mut self, message: ProfilesMsg) {
         match message {
+            ProfilesMsg::FirstSession => {
+                if self.profiles.as_ref().is_some_and(|f| f.offer_session) {
+                    let master = self.profiles.as_ref().and_then(|f| f.master);
+                    self.profiles = None;
+                    self.wizard_update(crate::projects::wizard::WizardMsg::Open(
+                        crate::projects::wizard::Kind::Project,
+                    ));
+                    if let Some(w) = &mut self.catalog.wizard {
+                        w.master = master;
+                        w.profile = master
+                            .and_then(|m| self.catalog.offers.get(&m))
+                            .and_then(|o| o.profiles.first())
+                            .map(|p| {
+                                crate::projects::ProfileChoice::Profile(*p.id.id(), p.name.clone())
+                            });
+                    }
+                }
+                return;
+            }
             ProfilesMsg::Open => {
                 self.profiles.get_or_insert_with(|| ProfileForm {
                     step: Some(super::SetupStep::Provider),

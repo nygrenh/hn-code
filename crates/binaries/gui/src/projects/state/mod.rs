@@ -26,8 +26,6 @@ pub(crate) enum Tracked {
     Info(MasterId),
     /// A title search on one master.
     Search(MasterId, String),
-    /// A new session in a project.
-    Create(Q<ProjectId>),
     /// A rename.
     Rename(Q<SessionId>),
     /// An archive.
@@ -92,6 +90,7 @@ pub(crate) struct SearchResults {
 /// Catalog state of the shell.
 #[derive(Debug, Default)]
 pub(crate) struct Catalog {
+    pub(crate) wizard: Option<super::wizard::Wizard>,
     /// Modes and profiles each master reported.
     pub(crate) offers: HashMap<MasterId, Offers>,
     /// Masters asked for their offers on the current connection.
@@ -137,6 +136,7 @@ impl Catalog {
 /// Catalog events.
 #[derive(Clone, Debug)]
 pub(crate) enum CatalogMsg {
+    Wizard(super::wizard::WizardMsg),
     /// Creates a session in a project.
     NewSession(Q<ProjectId>),
     /// Opens or closes a session's action menu.

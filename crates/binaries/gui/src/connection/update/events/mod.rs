@@ -154,7 +154,9 @@ impl App {
                 return self.remove_master(master);
             }
             (Request::CreateInvite(_), IntentReply::InviteCreated(created)) => {
-                if let Some(detail) = c.detail_of(master) {
+                if c.open
+                    && let Some(detail) = c.detail_of(master)
+                {
                     detail.created = Some((*created).into());
                     detail.revealed = false;
                 }

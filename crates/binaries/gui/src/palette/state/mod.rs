@@ -70,6 +70,18 @@ impl Cmd {
             Self::ToggleSidebar => Message::ToggleSidebar,
             Self::Settings => Message::Settings(SettingsMsg::Toggle),
             Self::Profiles => Message::Profiles(crate::profiles::ProfilesMsg::Open),
+            Self::ProjectWizard => Message::Catalog(crate::projects::CatalogMsg::Wizard(
+                crate::projects::wizard::WizardMsg::Open(crate::projects::wizard::Kind::Project),
+            )),
+            Self::SessionWizard => Message::Catalog(crate::projects::CatalogMsg::Wizard(
+                crate::projects::wizard::WizardMsg::Open(crate::projects::wizard::Kind::Session),
+            )),
+            Self::SessionSettings(session) => Message::Catalog(
+                crate::projects::CatalogMsg::Wizard(crate::projects::wizard::WizardMsg::Open(
+                    crate::projects::wizard::Kind::Settings(session),
+                )),
+            ),
+            Self::ConnectDevice => Message::Connection(crate::connection::ConnMsg::ConnectDevice),
         }
     }
 }

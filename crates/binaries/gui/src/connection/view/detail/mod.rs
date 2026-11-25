@@ -112,6 +112,7 @@ fn created(l: Look, d: &Detail) -> Option<Element<'_, Message>> {
             p.amber
         ),
         link,
+        l.label("On the other device, open Masters → Add master, paste this link, name the device and choose Pair. CLI: tau masters add <link>. Use this new link once; an old redeemed link cannot connect another device.", 12.0, p.muted),
         buttons,
     ]
     .spacing(8);
@@ -124,10 +125,29 @@ fn created(l: Look, d: &Detail) -> Option<Element<'_, Message>> {
 }
 
 fn create_form(l: Look, d: &Detail) -> Element<'_, Message> {
+    if d.invite_review {
+        return column![
+            l.label(
+                format!(
+                    "Review: connect one new device with label ‘{}’; expires in {} minutes.",
+                    d.invite_label, d.ttl_minutes
+                ),
+                13.0,
+                l.pal.text
+            ),
+            row![
+                action(l, "Back", Some(ConnMsg::BackInvite)),
+                action(l, "Create connection link", Some(ConnMsg::CreateInvite))
+            ]
+            .spacing(8)
+        ]
+        .spacing(8)
+        .into();
+    }
     let p = l.pal;
     let label = text_input("Invite label", &d.invite_label)
         .on_input(|s| msg(ConnMsg::InviteLabel(s)))
-        .on_submit(msg(ConnMsg::CreateInvite))
+        .on_submit(msg(ConnMsg::ReviewInvite))
         .padding([4, 8])
         .style(theme::field(p));
     let mut ttl = row![l.label("Expires in", 12.0, p.muted)]
@@ -149,7 +169,7 @@ fn create_form(l: Look, d: &Detail) -> Element<'_, Message> {
     row![
         label,
         ttl,
-        action(l, "Create connection link", Some(ConnMsg::CreateInvite))
+        action(l, "Review connection link", Some(ConnMsg::ReviewInvite))
     ]
     .spacing(8)
     .align_y(Center)
@@ -157,7 +177,12 @@ fn create_form(l: Look, d: &Detail) -> Element<'_, Message> {
 }
 
 /// Devices, then invites, of `m`; lists load once the master is connected.
-pub(super) fn view<'a>(l: Look, m: &'a MasterEntry, d: &'a Detail) -> Element<'a, Message> {
+pub(super) fn view<'a>(
+    l: Look,
+    m: &'a MasterEntry,
+    d: &'a Detail,
+    busy: bool,
+) -> Element<'a, Message> {
     let p = l.pal;
     let refresh = action(l, "Refresh", m.ready().then_some(ConnMsg::Refresh));
     let mut col =
@@ -176,11 +201,14 @@ pub(super) fn view<'a>(l: Look, m: &'a MasterEntry, d: &'a Detail) -> Element<'a
     }
     col = col
         .push(Space::new().height(6))
-        .push(heading(l, "CONNECTION LINKS"));
+        .push(heading(l, "CONNECT ANOTHER DEVICE"))
+        .push(l.label("1 · Select a connected master above. 2 · Label the new device and choose an expiry. 3 · Review and create a fresh link.", 12.0, p.muted));
     if let Some(card) = created(l, d) {
         col = col.push(card);
     }
-    if m.ready() {
+    if busy {
+        col = col.push(l.label("Creating connection link…", 12.0, p.muted));
+    } else if m.ready() {
         col = col.push(create_form(l, d));
     }
     match &d.invites {

@@ -70,6 +70,9 @@ impl App {
         if self.settings_open() {
             self.settings_update(SettingsMsg::Close);
             Some(Task::none())
+        } else if self.catalog.wizard.is_some() {
+            self.wizard_update(crate::projects::wizard::WizardMsg::Close);
+            Some(Task::none())
         } else if self.profiles.is_some() {
             self.profiles = None;
             Some(Task::none())

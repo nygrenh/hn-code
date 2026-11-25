@@ -68,6 +68,7 @@ impl App {
         profiles.push(profile.clone());
         if let Some(form) = &mut self.profiles {
             *form = ProfileForm {
+                offer_session: form.first_session,
                 step: Some(super::SetupStep::Provider),
                 master: form.master,
                 note: Some(format!("Added {}", profile.name)),

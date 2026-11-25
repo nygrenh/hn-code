@@ -73,6 +73,15 @@ impl App {
             Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::Profiles(m) => self.profiles_update(m),
+            Message::RuntimeStopped => {
+                if let Some(w) = &mut self.catalog.wizard
+                    && w.pending.take().is_some()
+                {
+                    w.uncertain = true;
+                    w.note = Some("Runtime stopped before confirmation. Close and reconnect, then inspect projects, sessions and the queue; the request may have committed".into());
+                }
+                self.live_update(Message::RuntimeStopped);
+            }
             Message::Connection(m) => return self.connection_update(m),
             Message::Client(ClientEvent::Notify(n)) => return self.notification(&n),
             Message::Client(event) => {
@@ -119,11 +128,9 @@ impl App {
             Message::ToggleTheme => self.toggle_theme(),
             Message::Approval(m) => self.approval_update(m),
             Message::Notify(m) => self.notify_update(m),
-            Message::Started(..)
-            | Message::RuntimeNotice(_)
-            | Message::RuntimeStopped
-            | Message::Send
-            | Message::Stop => self.live_update(message),
+            Message::Started(..) | Message::RuntimeNotice(_) | Message::Send | Message::Stop => {
+                self.live_update(message)
+            }
             other => return self.pane_update(other),
         }
         Task::none()

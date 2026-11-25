@@ -37,7 +37,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
         l.icon_btn(Icon::X, 14.0, false, msg(ProfilesMsg::Close)),
     ]
     .align_y(Center);
-    let body = column![
+    let mut body = column![
         list::list(app, l),
         container(Space::new())
             .width(Fill)
@@ -50,6 +50,18 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
         right: 10.0,
         ..Default::default()
     });
+    if state.offer_session {
+        body = body
+            .push(l.label(
+                "Your model is ready. Start with a repository and your first conversation.",
+                13.0,
+                p.accent,
+            ))
+            .push(
+                iced::widget::button(l.label("Set up first session", 13.0, p.text))
+                    .on_press(msg(ProfilesMsg::FirstSession)),
+            );
+    }
     let content = column![
         header,
         container(scrollable(body).style(theme::scrollbar(p))).max_height(MAX_BODY_H),

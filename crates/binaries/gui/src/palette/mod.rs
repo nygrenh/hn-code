@@ -71,6 +71,10 @@ pub(crate) enum Cmd {
     ToggleSidebar,
     Settings,
     Profiles,
+    ProjectWizard,
+    SessionWizard,
+    SessionSettings(Q<SessionId>),
+    ConnectDevice,
 }
 
 /// Leading glyph of an entry.

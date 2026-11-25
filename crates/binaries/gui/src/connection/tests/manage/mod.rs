@@ -123,7 +123,7 @@ fn create_invite_sends_ttl_and_hides_the_link_until_asked() {
         })]
     );
     let detail = app.connection.detail.as_mut().unwrap();
-    assert!(detail.invite_label.is_empty());
+    assert_eq!(detail.invite_label, "phone");
     detail.created = Some(NewInvite {
         id: invite_id(),
         expires_at: at(),
@@ -330,4 +330,26 @@ fn a_failed_removal_keeps_the_master() {
     assert_eq!(app.connection.removing, None);
     assert_eq!(app.connection.selected(), Some(master()));
     assert!(status(&app).contains("disk full"));
+}
+
+#[test]
+fn invite_review_is_editable_and_submission_freezes_inputs_and_duplicates() {
+    let (mut app, recorder) = selected(vec![]);
+    send(&mut app, ConnMsg::InviteLabel("tablet".into()));
+    send(&mut app, ConnMsg::ReviewInvite);
+    assert!(app.connection.detail.as_ref().unwrap().invite_review);
+    assert!(recorder.take().is_empty());
+    drop(app.view());
+    send(&mut app, ConnMsg::InviteTtl(5));
+    assert!(!app.connection.detail.as_ref().unwrap().invite_review);
+    send(&mut app, ConnMsg::ReviewInvite);
+    send(&mut app, ConnMsg::CreateInvite);
+    send(&mut app, ConnMsg::CreateInvite);
+    send(&mut app, ConnMsg::InviteLabel("changed".into()));
+    assert_eq!(recorder.take().len(), 1);
+    assert_eq!(
+        app.connection.detail.as_ref().unwrap().invite_label,
+        "tablet"
+    );
+    drop(app.view());
 }

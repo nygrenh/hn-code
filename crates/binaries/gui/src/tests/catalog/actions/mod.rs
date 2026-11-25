@@ -13,26 +13,13 @@ use crate::projects::{CatalogMsg, DialogMsg, MAX_TRACKED};
 use super::{app_with, cat, demo, renamed, reply, two_masters};
 
 #[test]
-fn new_session_button_creates_a_session_in_its_project_and_selects_the_reply() {
+fn new_session_button_opens_a_draft_without_mutation() {
     let (mut app, recorder) = demo();
     let project = app.model.list.projects[1].id;
     cat(&mut app, CatalogMsg::NewSession(project));
-    let sent = recorder.take();
-    assert_eq!(
-        sent.iter().map(|(_, i)| i).collect::<Vec<_>>(),
-        vec![&Intent::Mutate(Mutation::CreateSession {
-            project,
-            title: None,
-            policy: None,
-        })]
-    );
-    let created = renamed(&app.model.list.sessions[2], 0x40, "");
-    reply(
-        &mut app,
-        sent[0].0,
-        IntentReply::Session(created.clone(), Replayed::No),
-    );
-    assert_eq!(app.active, Some(created.id));
+    assert!(recorder.take().is_empty());
+    assert_eq!(app.catalog.wizard.as_ref().unwrap().project, Some(project));
+    drop(app.view());
 }
 
 #[test]

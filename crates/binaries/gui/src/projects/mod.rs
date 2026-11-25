@@ -21,3 +21,4 @@ mod offers;
 mod replies;
 mod state;
 mod unarchive;
+pub(crate) mod wizard;
