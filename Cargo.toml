@@ -217,6 +217,9 @@ package = "tau-agent-http-base"
 [workspace.dependencies.agent-openai]
 path = "crates/agent/agent-openai"
 package = "tau-agent-openai"
+[workspace.dependencies.agent-openrouter]
+path = "crates/agent/agent-openrouter"
+package = "tau-agent-openrouter"
 [workspace.dependencies.tools-workspace]
 path = "crates/agent/tools-workspace"
 package = "tau-tools-workspace"
