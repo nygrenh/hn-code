@@ -14,9 +14,18 @@ use super::prompt::{
 };
 
 pub(in crate::commands) async fn profile(settings: &Settings) -> Result<Exit, Error> {
-    prompt::require(settings.json())?;
+    let mut prompts = prompt::Session::new(settings.json())?;
+    profile_with(settings, &mut prompts).await
+}
+
+pub(super) async fn profile_with(
+    settings: &Settings,
+    prompts: &mut prompt::Session,
+) -> Result<Exit, Error> {
     output::line("Add a model profile (Esc or Ctrl-C cancels before saving).")?;
-    let choice = prompt::read("Provider: 1. OpenAI  2. OpenRouter [1/2]: ", Visible).await?;
+    let choice = prompts
+        .read("Provider: 1. OpenAI  2. OpenRouter [1/2]: ", Visible)
+        .await?;
     let (provider_arg, provider) = match choice.trim() {
         "1" => (ProviderArg::OpenAi, ProviderView::OpenAi),
         "2" => (
@@ -25,13 +34,16 @@ pub(in crate::commands) async fn profile(settings: &Settings) -> Result<Exit, Er
         ),
         _ => return Err(cli_err!(Usage, "choose 1 or 2")),
     };
-    let name = prompt::read("Profile name: ", Visible).await?;
+    let name = prompts.read("Profile name: ", Visible).await?;
     if name.trim().is_empty() {
         return Err(cli_err!(Usage, "profile name cannot be empty"));
     }
-    let base = prompt::read("Base URL (Enter for provider default): ", Visible).await?;
+    let base = prompts
+        .read("Base URL (Enter for provider default): ", Visible)
+        .await?;
     let browse = if provider_arg == ProviderArg::OpenRouter {
-        prompt::read("Browse the master's model catalogue? [y/N]: ", Visible)
+        prompts
+            .read("Browse the master's model catalogue? [y/N]: ", Visible)
             .await?
             .trim()
             .eq_ignore_ascii_case("y")
@@ -42,7 +54,9 @@ pub(in crate::commands) async fn profile(settings: &Settings) -> Result<Exit, Er
         false
     };
     if browse {
-        let query = prompt::read("Search models (Enter for all): ", Visible).await?;
+        let query = prompts
+            .read("Search models (Enter for all): ", Visible)
+            .await?;
         let args = ModelsLs {
             provider: provider_arg,
             query: (!query.trim().is_empty()).then(|| query.trim().to_owned()),
@@ -59,15 +73,16 @@ pub(in crate::commands) async fn profile(settings: &Settings) -> Result<Exit, Er
             ))?;
         }
     }
-    let model = prompt::read("Model id: ", Visible).await?;
+    let model = prompts.read("Model id: ", Visible).await?;
     if model.trim().is_empty() {
         return Err(cli_err!(Usage, "model id cannot be empty"));
     }
-    let authentication =
-        prompt::read("Authentication: 1. API key  2. No key [1/2]: ", Visible).await?;
+    let authentication = prompts
+        .read("Authentication: 1. API key  2. No key [1/2]: ", Visible)
+        .await?;
     let secret = match authentication.trim() {
         "1" => {
-            let key = prompt::read("API key (hidden): ", Secret).await?;
+            let key = prompts.read("API key (hidden): ", Secret).await?;
             if key.is_empty() {
                 return Err(cli_err!(Usage, "API key cannot be empty"));
             }
@@ -96,7 +111,7 @@ pub(in crate::commands) async fn profile(settings: &Settings) -> Result<Exit, Er
             "none"
         }
     ))?;
-    let save = prompt::read("Save profile? [y/N]: ", Visible).await?;
+    let save = prompts.read("Save profile? [y/N]: ", Visible).await?;
     if !save.trim().eq_ignore_ascii_case("y") {
         output::line("Profile was not saved.")?;
         return Ok(Exit::Success);

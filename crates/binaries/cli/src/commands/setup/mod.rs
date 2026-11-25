@@ -16,17 +16,21 @@ mod model;
 mod prompt;
 
 pub(super) async fn master(settings: &Settings, data_dir: Option<PathBuf>) -> Result<Exit, Error> {
-    prompt::require(settings.json())?;
+    let mut prompts = prompt::Session::new(settings.json())?;
     output::line("Set up Tau (Esc or Ctrl-C cancels).")?;
     output::line("1. Start a local master in the background\n2. Connect to an existing master")?;
-    let choice = prompt::read("Choice [1/2]: ", Visible).await?;
+    let choice = prompts.read("Choice [1/2]: ", Visible).await?;
     if !matches!(choice.trim(), "1" | "2") {
         return Err(cli_err!(Usage, "choose 1 or 2"));
     }
-    let label = prompt::read("Master label (Enter for default): ", Visible).await?;
+    let label = prompts
+        .read("Master label (Enter for default): ", Visible)
+        .await?;
     let parts = match choice.trim() {
         "1" => {
-            let data_dir = data_dir.unwrap_or_else(|| settings.dir().join("master"));
+            let data_dir = data_dir
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or_else(|| settings.dir().join("master"));
             let timeout = settings.timeout();
             let uri = blocking(move || {
                 process_base::start_background_master(&data_dir, timeout)
@@ -40,7 +44,7 @@ pub(super) async fn master(settings: &Settings, data_dir: Option<PathBuf>) -> Re
             output::line(
                 "On a connected device run `tau invites create` to get a single-use connection URL.",
             )?;
-            let uri = prompt::read("Invite URI (hidden): ", Secret).await?;
+            let uri = prompts.read("Invite URI (hidden): ", Secret).await?;
             invite::from_uri(&uri)?
         }
         _ => return Err(cli_err!(Usage, "choose 1 or 2")),
@@ -58,9 +62,11 @@ pub(super) async fn master(settings: &Settings, data_dir: Option<PathBuf>) -> Re
     output::line(
         "Master connected. Add a model with `tau profiles setup`; create a connection URL with `tau invites create`.",
     )?;
-    let models = prompt::read("Set up a model profile now? [y/N]: ", Visible).await?;
+    let models = prompts
+        .read("Set up a model profile now? [y/N]: ", Visible)
+        .await?;
     if models.trim().eq_ignore_ascii_case("y") {
-        profile(&settings.clone().with_master(Some(master_id))).await?;
+        model::profile_with(&settings.clone().with_master(Some(master_id)), &mut prompts).await?;
     }
     Ok(Exit::Success)
 }

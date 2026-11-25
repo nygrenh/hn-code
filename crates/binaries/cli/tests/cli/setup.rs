@@ -50,3 +50,26 @@ async fn help_exposes_setup_and_connection_url_commands() {
         assert!(run.stdout.contains(expected), "{run:?}");
     }
 }
+
+/// Python's standard-library PTY fixture is available in the canonical Nix shell.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn terminal_prompts_keep_the_reader_and_restore_echo_on_exit() {
+    let env = Env::new();
+    let mut command = tokio::process::Command::new("python3");
+    command
+        .args([
+            "-c",
+            include_str!("setup_pty.py"),
+            env!("CARGO_BIN_EXE_tau"),
+        ])
+        .arg(env.config_dir())
+        .env_remove("TAU_MASTER")
+        .env_remove("TAU_LOG_FILE")
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(40), command.output())
+        .await
+        .expect("PTY fixture finished within its bound")
+        .expect("Python PTY fixture started");
+    assert!(output.status.success(), "{output:?}");
+}
