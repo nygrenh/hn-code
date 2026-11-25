@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use event_records::{EventSeq, Usage};
+use event_records::{EventSeq, Usage, re_exports::PicoUsd};
 use time_base::Timestamp;
 use work_queue::Actor;
 
@@ -155,6 +155,9 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
                 usage: None,
                 latency_ms: None,
                 first_event_ms: None,
+                served_model: None,
+                served_provider: None,
+                replay: None,
                 context_bytes: event.context_bytes,
                 started_seq: seq,
                 completed_seq: None,
@@ -338,5 +341,15 @@ fn add_usage(left: Usage, right: Usage) -> Usage {
         reasoning: left.reasoning.saturating_add(right.reasoning),
         cache_read: left.cache_read.saturating_add(right.cache_read),
         cache_write: left.cache_write.saturating_add(right.cache_write),
+        cost: add_cost(left.cost, right.cost),
+        upstream_cost: add_cost(left.upstream_cost, right.upstream_cost),
+    }
+}
+
+// An unreported cost adds nothing; a reported one is kept.
+fn add_cost(left: Option<PicoUsd>, right: Option<PicoUsd>) -> Option<PicoUsd> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.saturating_add(right)),
+        (left, right) => left.or(right),
     }
 }

@@ -6,7 +6,7 @@ use std::str::FromStr;
 use error_base::TauError;
 use event_records::{
     self as records, BlockKind, BoundedText, FinishReason, GitRev, ModelCallStatus, ToolStatus,
-    Usage, WorkspaceAction,
+    Usage, WorkspaceAction, re_exports::PicoUsd,
 };
 use id_base::DeviceId;
 use records::EventSeq;
@@ -15,7 +15,8 @@ use work_queue::{Actor, StateKind};
 use crate::error::{corrupt, invalid};
 
 pub(crate) use content::{
-    ArgsColumns, ContentColumns, DiffColumns, JoinedBlob, args_from, content_from, diff_from,
+    ArgsColumns, ContentColumns, DiffColumns, JoinedBlob, ReplayColumns, args_from, content_from,
+    diff_from, replay_from,
 };
 
 mod content;
@@ -372,7 +373,7 @@ pub(crate) fn optional_rev(
         .transpose()
 }
 
-/// The five `usage_*` columns.
+/// The `usage_*` columns.
 #[derive(Clone, Copy)]
 pub(crate) struct UsageColumns {
     pub(crate) input: i64,
@@ -380,18 +381,23 @@ pub(crate) struct UsageColumns {
     pub(crate) reasoning: i64,
     pub(crate) cache_read: i64,
     pub(crate) cache_write: i64,
+    pub(crate) cost: Option<i64>,
+    pub(crate) upstream_cost: Option<i64>,
 }
 
 impl TryFrom<Usage> for UsageColumns {
     type Error = session::Error;
 
     fn try_from(usage: Usage) -> StoreResult<Self> {
+        let cost = |cost: Option<PicoUsd>, field| optional_int(cost.map(PicoUsd::as_pico), field);
         Ok(Self {
             input: int(usage.input, "usage_input")?,
             output: int(usage.output, "usage_output")?,
             reasoning: int(usage.reasoning, "usage_reasoning")?,
             cache_read: int(usage.cache_read, "usage_cache_read")?,
             cache_write: int(usage.cache_write, "usage_cache_write")?,
+            cost: cost(usage.cost, "usage_cost")?,
+            upstream_cost: cost(usage.upstream_cost, "usage_upstream_cost")?,
         })
     }
 }
@@ -399,12 +405,17 @@ impl TryFrom<Usage> for UsageColumns {
 impl UsageColumns {
     /// Reads the columns back.
     pub(crate) fn into_usage(self, entity: SessionEntity) -> StoreResult<Usage> {
+        let cost = |cost: Option<i64>, detail| {
+            optional_int_from::<u64>(cost, entity, detail).map(|cost| cost.map(PicoUsd::from_pico))
+        };
         Ok(Usage {
             input: int_from(self.input, entity, "usage_input")?,
             output: int_from(self.output, entity, "usage_output")?,
             reasoning: int_from(self.reasoning, entity, "usage_reasoning")?,
             cache_read: int_from(self.cache_read, entity, "usage_cache_read")?,
             cache_write: int_from(self.cache_write, entity, "usage_cache_write")?,
+            cost: cost(self.cost, "usage_cost")?,
+            upstream_cost: cost(self.upstream_cost, "usage_upstream_cost")?,
         })
     }
 }

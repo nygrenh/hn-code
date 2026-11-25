@@ -17,6 +17,7 @@ mod completion;
 mod fence;
 mod idempotency;
 mod log;
+mod model_calls;
 mod open;
 mod props;
 mod queue;

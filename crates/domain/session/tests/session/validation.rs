@@ -427,6 +427,9 @@ fn rounds_go_up_by_one_with_one_call_open() {
         usage: Usage::default(),
         latency_ms: 0,
         first_event_ms: None,
+        served_model: None,
+        served_provider: None,
+        replay: None,
     };
     assert_eq!(
         rule_of(try_event(&harness, completed(2))),

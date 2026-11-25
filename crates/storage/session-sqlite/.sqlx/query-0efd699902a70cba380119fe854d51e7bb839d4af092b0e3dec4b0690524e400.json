@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_calls SET replay_format = 'has space' WHERE round = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "0efd699902a70cba380119fe854d51e7bb839d4af092b0e3dec4b0690524e400"
+}

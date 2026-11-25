@@ -5,7 +5,7 @@ use std::fmt;
 
 use event_records::{
     self as records, AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content,
-    FinishReason, ModelCallStatus, Usage,
+    FinishReason, ModelCallStatus, ReplayContent, Usage,
 };
 use id_base::{BlockId, ItemId, MessageId, ProfileId, TurnId};
 use work_queue::{Effects, FailureClass, InterruptReason, Mode};
@@ -383,6 +383,12 @@ pub struct ModelCallCompleted {
     pub latency_ms: u64,
     /// The time to the first stream event.
     pub first_event_ms: Option<u64>,
+    /// The model the provider served, when reported.
+    pub served_model: Option<BoundedText<128>>,
+    /// The upstream provider that served the call, when reported.
+    pub served_provider: Option<BoundedText<64>>,
+    /// Opaque reasoning state to replay into the next round.
+    pub replay: Option<ReplayContent>,
 }
 
 impl TryFrom<records::ModelCallCompleted> for ModelCallCompleted {
@@ -398,6 +404,9 @@ impl TryFrom<records::ModelCallCompleted> for ModelCallCompleted {
             usage: body.usage,
             latency_ms: body.latency_ms,
             first_event_ms: body.first_event_ms,
+            served_model: body.served_model,
+            served_provider: body.served_provider,
+            replay: body.replay,
         })
     }
 }
@@ -415,6 +424,9 @@ impl TryFrom<ModelCallCompleted> for records::ModelCallCompleted {
             usage: event.usage,
             latency_ms: event.latency_ms,
             first_event_ms: event.first_event_ms,
+            served_model: event.served_model,
+            served_provider: event.served_provider,
+            replay: event.replay,
             ext: empty_ext(),
         })
     }

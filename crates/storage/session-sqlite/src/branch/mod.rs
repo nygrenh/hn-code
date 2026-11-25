@@ -2,12 +2,15 @@
 use crate::prelude::*;
 
 use id_base::TurnId;
-use session::{BranchLimits, BranchTurn, BranchView, BranchViewBuilder, BudgetStep};
+use session::{
+    BranchLimits, BranchTurn, BranchView, BranchViewBuilder, BudgetStep, ModelCallRecord,
+    RoundRecord,
+};
 
 use crate::{
     SqliteSessionDb,
     error::{corrupt, not_found},
-    projection::{read_blocks, read_messages, read_tool_calls, select_turn},
+    projection::{read_blocks, read_messages, read_model_calls, read_tool_calls, select_turn},
 };
 
 const ENTITY: SessionEntity = SessionEntity::Turn;
@@ -33,6 +36,7 @@ impl SqliteSessionDb {
                 messages: read_messages(&mut tx, id).await?,
                 blocks: read_blocks(&mut tx, id).await?,
                 tool_calls: read_tool_calls(&mut tx, id).await?,
+                rounds: completed_rounds(read_model_calls(&mut tx, id).await?),
             };
             if builder.push(branch) == BudgetStep::Exhausted {
                 break;
@@ -48,4 +52,16 @@ impl SqliteSessionDb {
         }
         Ok(builder.finish())
     }
+}
+
+/// Keeps the completed calls; an open call has no replay state yet.
+fn completed_rounds(calls: Vec<ModelCallRecord>) -> Vec<RoundRecord> {
+    calls
+        .into_iter()
+        .filter(|call| call.completed_seq.is_some())
+        .map(|call| RoundRecord {
+            round: call.round,
+            replay: call.replay,
+        })
+        .collect()
 }
