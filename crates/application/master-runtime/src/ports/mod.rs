@@ -14,6 +14,8 @@ use session::SessionStore;
 use session_runtime::{SessionBlobs, SessionSpools, StoreBlobs};
 use worktree::Workspace;
 
+use crate::ModelCatalogs;
+
 /// Builds a provider from profile metadata and its secret (S3-1 §2.11).
 ///
 /// An open, object-safe port; the binary registers its provider adapters behind it.
@@ -143,6 +145,8 @@ pub struct MasterPorts {
     pub keys: Arc<dyn KeyStore>,
     /// Builds providers from profiles.
     pub providers: Arc<dyn ModelProviderFactory>,
+    /// Model catalogue sources by provider kind.
+    pub catalogs: ModelCatalogs,
     /// The tools offered to models.
     pub tools: Arc<dyn ToolRegistry>,
     /// Git worktrees of every project's sessions.
@@ -160,6 +164,7 @@ impl fmt::Debug for MasterPorts {
         formatter
             .debug_struct("MasterPorts")
             .field("keys", &self.keys)
+            .field("catalogs", &self.catalogs)
             .field("tools", &self.tools.descriptors().len())
             .finish_non_exhaustive()
     }

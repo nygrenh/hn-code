@@ -14,13 +14,10 @@ use agent::{
     ReasoningReplay, TokenUsage,
     re_exports::{BoxStream, CancellationToken},
 };
-use catalog::ModelProfile;
+use catalog::{ModelProfile, ProviderKind};
 use key_store::ProviderSecret;
 
 use crate::ModelProviderFactory;
-
-/// The provider kind the fake factory builds.
-pub(crate) const FAKE_KIND: &str = "fake";
 
 /// One scripted step of a provider stream.
 #[derive(Clone, Debug)]
@@ -96,6 +93,7 @@ impl ModelProvider for FakeProvider {
             tool_calls: true,
             thinking: true,
             reasoning_replay: ReasoningReplay::NotRequired,
+            replay_format: None,
         }
     }
 }
@@ -145,7 +143,7 @@ impl ModelProviderFactory for FakeFactory {
         if failing {
             return Err(master_runtime_err!(Provider, "fake provider build failed"));
         }
-        if profile.parts().provider_kind.as_str() != FAKE_KIND {
+        if profile.parts().provider.kind() != ProviderKind::OpenAi {
             return Ok(None);
         }
         Ok(Some(Arc::clone(&self.provider) as Arc<dyn ModelProvider>))

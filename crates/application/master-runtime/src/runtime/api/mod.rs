@@ -1,20 +1,19 @@
-//! Projects, profiles, pairing, devices and feed reads.
+//! Projects, the default profile, pairing, devices and feed reads.
 use crate::prelude::*;
 
 use catalog::{
     Actor, ArchivedFilter, AttentionEntry, ChangeSeq, Device, DeviceStaticPub, FeedChange,
-    FeedCursor, FeedPage, FeedPosition, FeedRead, MasterProfileSelection, ModelProfile, Page,
-    PageLimit, ProfileListing, Project, Revision,
+    FeedCursor, FeedPage, FeedPosition, FeedRead, MasterProfileSelection, Page, PageLimit, Project,
+    Revision,
 };
 use id_base::{IdempotencyKey, ProfileId, ProjectId};
-use key_store::WriteOnlySecret;
 
 use super::MasterRuntime;
 use observe_base::tracing::warn;
 
 use crate::{
-    AddProfile, AttentionItem, CommandOutcome, CreateInvite, FeedWatch, InviteCreated, PairOutcome,
-    PairRequest, RegisterProject, UpdateProject, pairing, profiles, projects,
+    AttentionItem, CommandOutcome, CreateInvite, FeedWatch, InviteCreated, PairOutcome,
+    PairRequest, RegisterProject, UpdateProject, pairing, projects,
 };
 
 impl MasterRuntime {
@@ -128,81 +127,6 @@ impl MasterRuntime {
                 "projects not listed",
             )
             .await
-    }
-
-    /// Adds a model profile; its secret goes to the key store and is never returned.
-    ///
-    /// # Errors
-    ///
-    /// `Catalog` with `Conflict{name}` or `IdempotencyConflict`, `KeyStore` when the
-    /// secret cannot be stored, `Timeout`. A secret written before a failed insert is
-    /// deleted, or removed at the next start.
-    ///
-    /// # Panics
-    ///
-    /// Never panics.
-    pub async fn add_profile(
-        &self,
-        command: AddProfile,
-        by: Actor,
-        key: IdempotencyKey,
-    ) -> Result<CommandOutcome<ModelProfile>, Error> {
-        profiles::add_profile(&self.shared, command, by, key).await
-    }
-
-    /// Replaces a profile's secret.
-    ///
-    /// # Errors
-    ///
-    /// `Catalog` with `NotFound{Profile}`, `KeyStore`, `Timeout`.
-    ///
-    /// # Panics
-    ///
-    /// Never panics.
-    pub async fn set_profile_secret(
-        &self,
-        profile_id: ProfileId,
-        secret: WriteOnlySecret,
-        by: Actor,
-        key: IdempotencyKey,
-    ) -> Result<CommandOutcome<ModelProfile>, Error> {
-        let outcome = profiles::set_profile_secret(&self.shared, profile_id, secret, by, key).await;
-        self.models.invalidate(profile_id);
-        outcome
-    }
-
-    /// Removes a profile nothing references, then its secret.
-    ///
-    /// # Errors
-    ///
-    /// `Catalog` with `PreconditionFailed{ProfileInUse}` while a session default or the
-    /// master selection references it, `NotFound{Profile}`, `Timeout`.
-    ///
-    /// # Panics
-    ///
-    /// Never panics.
-    pub async fn remove_profile(
-        &self,
-        profile_id: ProfileId,
-        by: Actor,
-        key: IdempotencyKey,
-    ) -> Result<CommandOutcome<()>, Error> {
-        let outcome = profiles::remove_profile(&self.shared, profile_id, by, key).await;
-        self.models.invalidate(profile_id);
-        outcome
-    }
-
-    /// Lists profiles with their usage counts; secrets are not read.
-    ///
-    /// # Errors
-    ///
-    /// `Catalog`, `Timeout`.
-    ///
-    /// # Panics
-    ///
-    /// Never panics.
-    pub async fn list_profiles(&self, limit: PageLimit) -> Result<Vec<ProfileListing>, Error> {
-        profiles::list_profiles(&self.shared, limit).await
     }
 
     /// Sets the profile new sessions and default-less turns use.

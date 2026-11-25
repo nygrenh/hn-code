@@ -10,7 +10,7 @@ use std::{fmt, path::PathBuf};
 
 use catalog::{
     BaseUrl, BranchName, Device, Invite, InviteCode, InviteLabel, InviteRejection, InviteTtl,
-    ModelName, NewDevice, ProfileName, ProfileParams, ProjectName, ProviderKind, Revision,
+    ModelName, NewDevice, ProfileName, ProfileParams, ProjectName, ProviderSettings, Revision,
 };
 use id_base::{InviteId, MasterId, ProfileId, ProjectId};
 use key_store::WriteOnlySecret;
@@ -66,8 +66,8 @@ pub struct UpdateProject {
 pub struct AddProfile {
     /// Unique name.
     pub name: ProfileName,
-    /// Provider factory name.
-    pub provider_kind: ProviderKind,
+    /// Provider kind and its settings.
+    pub provider: ProviderSettings,
     /// Model name.
     pub model: ModelName,
     /// Endpoint override.
@@ -83,13 +83,33 @@ impl fmt::Debug for AddProfile {
         formatter
             .debug_struct("AddProfile")
             .field("name", &self.name)
-            .field("provider_kind", &self.provider_kind)
+            .field("provider", &self.provider)
             .field("model", &self.model)
             .field("base_url", &self.base_url)
             .field("params", &self.params)
             .field("has_secret", &self.secret.is_some())
             .finish()
     }
+}
+
+/// `UpdateProfile`: `None` keeps a field. `base_url`, `params` and `provider` take whole
+/// values, so `Some(None)` clears the endpoint override; the kind cannot change.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UpdateProfile {
+    /// The profile.
+    pub profile_id: ProfileId,
+    /// The revision the caller edited.
+    pub expected_revision: Revision,
+    /// A new name.
+    pub name: Option<ProfileName>,
+    /// A new model.
+    pub model: Option<ModelName>,
+    /// A new endpoint override.
+    pub base_url: Option<Option<BaseUrl>>,
+    /// New parameters.
+    pub params: Option<ProfileParams>,
+    /// New provider settings of the same kind.
+    pub provider: Option<ProviderSettings>,
 }
 
 /// `CreateInvite`, from a paired device or the local `tau-master invite`.

@@ -8,6 +8,7 @@ use crate::prelude::*;
 
 mod approvals;
 mod attention;
+mod catalogue;
 mod create;
 mod delete;
 mod devices;
