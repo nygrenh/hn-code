@@ -4520,6 +4520,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tau-agent-http-base"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "httpmock",
+ "proptest",
+ "reqwest",
+ "tau-error-base",
+ "tau-runtime-base",
+ "tokio",
+]
+
+[[package]]
 name = "tau-agent-openai"
 version = "0.1.0"
 dependencies = [
