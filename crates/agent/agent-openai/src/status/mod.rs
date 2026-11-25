@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use crate::wire::{ErrorEnvelope, WireError};
+use agent_http_base::{HttpFailure, reqwest::StatusCode};
 use json_base::serde_json::{self, Value};
-use reqwest::StatusCode;
 use std::time::Duration;
 
 const CONTEXT_CODE: &str = "context_length_exceeded";
@@ -56,30 +56,40 @@ pub(crate) fn in_stream_error(error: &WireError) -> Error {
     }
 }
 
-/// Parses a `Retry-After` value in seconds; HTTP dates are not worth honouring.
-pub(crate) fn parse_retry_after(value: &str) -> Option<Duration> {
-    value.trim().parse().ok().map(Duration::from_secs)
+/// Maps a shared HTTP-layer failure into this crate's kinds, keeping its source.
+pub(crate) fn http_error(error: agent_http_base::Error) -> Error {
+    use agent_http_base::ErrorKind as Http;
+    let kind = match error.kind() {
+        Http::EventTooLarge | Http::InvalidUtf8 | Http::BodyTooLarge => ErrorKind::InvalidResponse,
+        Http::Timeout => ErrorKind::Timeout,
+        Http::Transport => ErrorKind::Transport,
+        Http::Cancelled => ErrorKind::Cancelled,
+        Http::InvalidRequest => ErrorKind::Internal,
+    };
+    let message = error.message().to_owned();
+    error_base::translate(error, kind, message)
 }
 
 fn classify_status(status: StatusCode, retry_after: Option<Duration>) -> Error {
-    match status {
-        StatusCode::UNAUTHORIZED | StatusCode::PAYMENT_REQUIRED | StatusCode::FORBIDDEN => {
+    match HttpFailure::classify(status) {
+        HttpFailure::Unauthorized | HttpFailure::Forbidden => {
             agent_openai_err!(Authentication, "provider authentication failed")
         }
-        StatusCode::TOO_MANY_REQUESTS => {
+        HttpFailure::PaymentRequired => {
+            agent_openai_err!(Billing, "provider account cannot pay for the request")
+        }
+        HttpFailure::RateLimited => {
             agent_openai_err!(RateLimited { retry_after }, "provider rate limit exceeded")
         }
-        StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT => {
-            agent_openai_err!(Timeout, "provider timed out")
-        }
-        StatusCode::PAYLOAD_TOO_LARGE => context_error(),
-        status if status.is_client_error() => {
+        HttpFailure::Timeout => agent_openai_err!(Timeout, "provider timed out"),
+        HttpFailure::PayloadTooLarge => context_error(),
+        HttpFailure::InvalidRequest => {
             agent_openai_err!(InvalidRequest, "provider rejected the request")
         }
-        status if status.is_server_error() => {
-            agent_openai_err!(Unavailable, "provider is unavailable")
+        HttpFailure::Unavailable => agent_openai_err!(Unavailable, "provider is unavailable"),
+        HttpFailure::UnexpectedStatus => {
+            agent_openai_err!(InvalidResponse, "provider sent an unexpected status")
         }
-        _ => agent_openai_err!(InvalidResponse, "provider sent an unexpected status"),
     }
 }
 

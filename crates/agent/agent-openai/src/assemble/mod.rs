@@ -5,7 +5,7 @@ use crate::{
     status,
     wire::{StreamChunk, WireToolCallDelta},
 };
-use agent::MAX_TOOL_ARGS_BYTES;
+use agent::{MAX_TOOL_ARGS_BYTES, ServedModel};
 use json_base::serde_json;
 use std::collections::{HashSet, VecDeque};
 
@@ -33,6 +33,7 @@ pub(crate) struct EventAssembler {
     seen_ids: HashSet<ProviderCallId>,
     finish: Option<FinishReason>,
     usage: Option<TokenUsage>,
+    served: bool,
     ended: bool,
 }
 
@@ -69,6 +70,7 @@ impl EventAssembler {
         if let Some(error) = chunk.error {
             return Err(status::in_stream_error(&error));
         }
+        self.on_model(chunk.model, out)?;
         if let Some(usage) = chunk.usage {
             if self.usage.is_some() {
                 return Err(agent_openai_err!(
@@ -122,6 +124,29 @@ impl EventAssembler {
             ));
         }
         self.finish_round(out)
+    }
+
+    // Every chunk names the model; the first non-empty name is reported once.
+    fn on_model(
+        &mut self,
+        model: Option<String>,
+        out: &mut VecDeque<ModelEvent>,
+    ) -> Result<(), Error> {
+        let Some(model) = model.filter(|model| !model.is_empty()) else {
+            return Ok(());
+        };
+        if self.served {
+            return Ok(());
+        }
+        let model = ServedModel::try_new(model).map_err(|error| {
+            agent_openai_err!(InvalidResponse, "provider served model is invalid", error)
+        })?;
+        self.served = true;
+        out.push_back(ModelEvent::Served {
+            model,
+            provider: None,
+        });
+        Ok(())
     }
 
     fn on_block_text(
