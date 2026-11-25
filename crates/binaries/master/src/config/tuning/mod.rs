@@ -131,6 +131,9 @@ section! {
             blob_gc_grace_s => blob_gc_grace,
             blob_gc_open_deadline_s => blob_gc_open_deadline,
             workspace_remove_deadline_s => workspace_remove_deadline,
+            catalog_ttl_s => catalog_ttl,
+            catalog_fetch_timeout_s => catalog_fetch_timeout,
+            catalog_min_refresh_s => catalog_min_refresh,
         }
         backoffs { restart_backoff_s => restart_backoff }
     }

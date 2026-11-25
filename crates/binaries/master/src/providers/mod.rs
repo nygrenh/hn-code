@@ -1,95 +1,91 @@
-//! The model provider factory: profiles of an OpenAI-compatible kind become
-//! `tau-agent-openai` providers.
-#![expect(
-    unused_imports,
-    reason = "convention prelude import; this module uses no prelude item"
-)]
+//! The model provider factory and catalogue sources: each profile becomes a provider
+//! of its kind's adapter, and OpenRouter also lists its models.
 use crate::prelude::*;
 
 use std::sync::Arc;
 
 use agent::ModelProvider;
-use agent_openai::{OpenAiConfig, ReasoningEffort};
-use catalog::{ModelProfile, ReasoningEffort as ProfileEffort};
+use catalog::{ModelProfile, ProviderKind, ProviderSettings};
 use key_store::ProviderSecret;
-use master_runtime::ModelProviderFactory;
+use master_runtime::{ModelCatalogs, ModelProviderFactory};
 use observe_base::tracing::warn;
 
+pub(crate) use openai::openai_config;
+pub(crate) use openrouter::openrouter_config;
+
+mod openai;
+mod openrouter;
+
 /// The provider kinds this master builds, advertised to clients.
-pub(crate) const KINDS: [&str; 2] = [OPENAI, OPENROUTER];
-const OPENAI: &str = "openai";
-const OPENROUTER: &str = "openrouter";
-/// Sent as the bearer token for profiles stored without a secret (local servers).
-const NO_SECRET_KEY: &str = "unused";
+pub(crate) const KINDS: &[ProviderKind] = ProviderKind::ALL;
 
-/// Builds OpenAI-compatible providers.
+/// Builds each profile's provider with the adapter of its kind.
 #[derive(Debug, Default)]
-pub(crate) struct OpenAiFactory;
+pub(crate) struct Providers;
 
-impl ModelProviderFactory for OpenAiFactory {
+impl ModelProviderFactory for Providers {
     fn build(
         &self,
         profile: &ModelProfile,
         secret: Option<&ProviderSecret>,
     ) -> Result<Option<Arc<dyn ModelProvider>>, master_runtime::Error> {
         let parts = profile.parts();
-        let kind = parts.provider_kind.as_str();
-        if !KINDS.contains(&kind) {
-            return Ok(None);
-        }
-        let key = match secret {
-            Some(secret) => match std::str::from_utf8(secret.expose()) {
-                Ok(key) => key,
-                Err(_invalid) => {
-                    warn!(profile = %parts.profile_id, "provider secret is not utf-8");
-                    return Ok(None);
-                }
-            },
-            None => NO_SECRET_KEY,
-        };
-        let base_url = parts.base_url.as_ref().map(|url| url.as_str().to_owned());
-        let model = parts.model.as_str();
-        let config = match (kind, base_url) {
-            (OPENROUTER, None) => OpenAiConfig::try_new_openrouter(key, model),
-            (_, base_url) => OpenAiConfig::try_new_with_base_url(key, model, base_url),
-        };
-        let config = config.and_then(|config| with_params(config, profile));
-        let config = match config {
-            Ok(config) => config,
-            Err(error) => {
-                warn!(profile = %parts.profile_id, error = %error, "profile is unusable");
+        let key = match secret.map(|secret| std::str::from_utf8(secret.expose())) {
+            Some(Ok(key)) => Some(key),
+            Some(Err(_invalid)) => {
+                warn!(profile = %parts.profile_id, "provider secret is not utf-8");
                 return Ok(None);
             }
+            None => None,
         };
-        agent_openai::model_provider(config)
-            .map(Some)
-            .map_err(|error| {
-                master_runtime::Error::new_with_source(
-                    master_runtime::ErrorKind::Provider,
-                    "provider not built",
-                    Some(Box::new(error)),
-                )
-            })
+        let built = match &parts.provider {
+            ProviderSettings::OpenAi => match openai_config(profile, key) {
+                Ok(config) => agent_openai::model_provider(config).map_err(provider_error),
+                Err(error) => return Ok(unusable(profile, &error)),
+            },
+            ProviderSettings::OpenRouter(settings) => {
+                let Some(key) = key else {
+                    warn!(profile = %parts.profile_id, "openrouter profile has no secret");
+                    return Ok(None);
+                };
+                match openrouter_config(profile, settings, key) {
+                    Ok(config) => agent_openrouter::model_provider(config).map_err(provider_error),
+                    Err(error) => return Ok(unusable(profile, &error)),
+                }
+            }
+        };
+        built.map(Some)
     }
 }
 
-fn with_params(
-    mut config: OpenAiConfig,
+/// Logs why the adapter refused a profile's settings.
+fn unusable(
     profile: &ModelProfile,
-) -> Result<OpenAiConfig, agent_openai::Error> {
-    let params = profile.parts().params;
-    if let Some(tokens) = params.max_output_tokens {
-        config = config.with_max_tokens(tokens.get())?;
-    }
-    if let Some(milli) = params.temperature_milli {
-        config = config.with_temperature(f32::from(milli.get()) / 1000.0)?;
-    }
-    if let Some(effort) = params.reasoning_effort {
-        config = config.with_reasoning_effort(match effort {
-            ProfileEffort::Low => ReasoningEffort::Low,
-            ProfileEffort::Medium => ReasoningEffort::Medium,
-            ProfileEffort::High => ReasoningEffort::High,
-        });
-    }
-    Ok(config)
+    error: &dyn std::error::Error,
+) -> Option<Arc<dyn ModelProvider>> {
+    warn!(profile = %profile.parts().profile_id, error = %error, "profile is unusable");
+    None
+}
+
+fn provider_error(error: impl std::error::Error + Send + Sync + 'static) -> master_runtime::Error {
+    master_runtime::Error::new_with_source(
+        master_runtime::ErrorKind::Provider,
+        "provider not built",
+        Some(Box::new(error)),
+    )
+}
+
+/// The model catalogue sources: OpenRouter's public model list, nothing for OpenAI.
+///
+/// # Errors
+///
+/// `Runtime` when the OpenRouter source cannot be built. No request is made.
+pub(crate) fn catalogs() -> Result<ModelCatalogs, Error> {
+    let openrouter = agent_openrouter::model_catalog_source(None)
+        .map_err(|error| master_err!(Runtime, "openrouter catalogue not built", error))?;
+    let mut catalogs = ModelCatalogs::new();
+    catalogs
+        .register(ProviderKind::OpenRouter, openrouter)
+        .map_err(|error| master_err!(Runtime, "catalogue source not registered", error))?;
+    Ok(catalogs)
 }
