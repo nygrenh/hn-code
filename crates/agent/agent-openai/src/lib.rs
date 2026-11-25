@@ -17,6 +17,7 @@ error_base::define_error!(
         Timeout,
         Transport,
         Authentication,
+        Billing,
         RateLimited { retry_after: Option<std::time::Duration> },
         Unavailable,
         Cancelled,
@@ -30,7 +31,6 @@ pub use provider::{OpenAiProvider, model_provider};
 mod assemble;
 mod config;
 mod provider;
-mod sse;
 mod status;
 mod wire;
 

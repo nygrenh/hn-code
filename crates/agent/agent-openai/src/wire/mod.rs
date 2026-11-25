@@ -108,7 +108,12 @@ fn build_messages(request: &ChatRequest) -> Vec<Message<'_>> {
 fn build_message(message: &ChatMessage) -> Option<Message<'_>> {
     match message {
         ChatMessage::User { text } => Some(Message::text("user", text)),
-        ChatMessage::Assistant { blocks, tool_calls } => {
+        // This API has no replay state; state from another provider is dropped.
+        ChatMessage::Assistant {
+            blocks,
+            tool_calls,
+            replay: _,
+        } => {
             let content = assistant_text(blocks);
             // A round of only thinking has nothing this API can replay.
             if content.is_none() && tool_calls.is_empty() {
@@ -171,6 +176,7 @@ fn build_tools(tools: &[ToolDescriptor]) -> Result<Vec<WireTool<'_>>, Error> {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct StreamChunk {
+    pub(crate) model: Option<String>,
     pub(crate) choices: Option<Vec<StreamChoice>>,
     pub(crate) usage: Option<WireUsage>,
     pub(crate) error: Option<WireError>,
@@ -240,6 +246,8 @@ impl From<WireUsage> for TokenUsage {
                 .map_or(0, |details| details.reasoning_tokens),
             cache_read: prompt.map_or(0, |details| details.cached_tokens),
             cache_write: prompt.map_or(0, |details| details.cache_write_tokens),
+            cost: None,
+            upstream_cost: None,
         }
     }
 }

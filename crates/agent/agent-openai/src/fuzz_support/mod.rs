@@ -1,13 +1,13 @@
 //! Parser entry points for cargo-fuzz. Never panics on any input.
 use crate::prelude::*;
 
-use crate::{assemble::EventAssembler, sse::SseDecoder, status::status_error};
-use reqwest::StatusCode;
+use crate::{assemble::EventAssembler, status::status_error};
+use agent_http_base::{SseDecoder, reqwest::StatusCode};
 use std::collections::VecDeque;
 
 /// Runs the SSE framing and event assembly over `bytes`.
 pub fn parse_sse_bytes(bytes: &[u8]) {
-    let mut decoder = SseDecoder::default();
+    let mut decoder = SseDecoder::new();
     let mut assembler = EventAssembler::default();
     let mut events: VecDeque<ModelEvent> = VecDeque::new();
     if decoder.push(bytes).is_err() {

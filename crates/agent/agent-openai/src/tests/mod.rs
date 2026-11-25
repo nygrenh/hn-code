@@ -1,8 +1,10 @@
 //! Parser tests over recorded streams, split at every possible chunk boundary.
 use crate::prelude::*;
 
-use crate::{assemble::EventAssembler, sse::SseDecoder, status::parse_retry_after};
-use std::{collections::VecDeque, time::Duration};
+use crate::{assemble::EventAssembler, status::http_error};
+use agent::ServedModel;
+use agent_http_base::SseDecoder;
+use std::collections::VecDeque;
 
 // Fixture files end at one newline; the blank line ends their last event.
 const TEXT_USAGE: &str = concat!(include_str!("fixtures/text_usage.sse"), "\n");
@@ -11,12 +13,12 @@ const TOOL_CALLS: &str = concat!(include_str!("fixtures/tool_calls.sse"), "\n");
 
 /// Feeds `chunks`, then the end of the body, returning events and any error.
 fn parse(chunks: &[&[u8]]) -> (Vec<ModelEvent>, Option<ErrorKind>) {
-    let mut decoder = SseDecoder::default();
+    let mut decoder = SseDecoder::new();
     let mut assembler = EventAssembler::default();
     let mut events = VecDeque::new();
     for chunk in chunks {
         if let Err(error) = decoder.push(chunk) {
-            return (events.into(), Some(error.kind()));
+            return (events.into(), Some(http_error(error).kind()));
         }
         loop {
             match decoder.next_event() {
@@ -26,7 +28,7 @@ fn parse(chunks: &[&[u8]]) -> (Vec<ModelEvent>, Option<ErrorKind>) {
                     }
                 }
                 Ok(None) => break,
-                Err(error) => return (events.into(), Some(error.kind())),
+                Err(error) => return (events.into(), Some(http_error(error).kind())),
             }
         }
     }
@@ -117,6 +119,8 @@ fn text_fixture_yields_deltas_then_usage_then_finish() {
                 reasoning: 5,
                 cache_read: 4,
                 cache_write: 0,
+                cost: None,
+                upstream_cost: None,
             }),
             finish(FinishReason::EndTurn),
         ]
@@ -462,17 +466,6 @@ fn repeated_usage_metadata_is_an_invalid_response() {
 }
 
 #[test]
-fn oversized_chunk_is_rejected_without_poisoning_the_decoder() {
-    let oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
-    let mut decoder = SseDecoder::default();
-    assert_eq!(
-        decoder.push(&oversized).unwrap_err().kind(),
-        ErrorKind::InvalidResponse
-    );
-    decoder.push(b"data: ok\n\n").unwrap();
-}
-
-#[test]
 fn unbounded_event_is_rejected_before_buffering_more() {
     let chunk = vec![b'x'; 1024 * 1024];
     let chunks: Vec<&[u8]> = std::iter::repeat_n(chunk.as_slice(), 9).collect();
@@ -491,6 +484,7 @@ fn in_stream_errors_are_classified() {
             ErrorKind::RateLimited { retry_after: None },
         ),
         (r#"{"code":401}"#, ErrorKind::Authentication),
+        (r#"{"code":402}"#, ErrorKind::Billing),
         (r#"{"code":502}"#, ErrorKind::Unavailable),
         (r#"{"code":"invalid_api_key"}"#, ErrorKind::Authentication),
         (
@@ -508,8 +502,56 @@ fn in_stream_errors_are_classified() {
     }
 }
 
+fn served(model: &str) -> ModelEvent {
+    ModelEvent::Served {
+        model: ServedModel::try_new(model).unwrap(),
+        provider: None,
+    }
+}
+
 #[test]
-fn retry_after_parses_seconds_and_ignores_dates() {
-    assert_eq!(parse_retry_after(" 7 "), Some(Duration::from_secs(7)));
-    assert_eq!(parse_retry_after("Wed, 21 Oct 2026 07:28:00 GMT"), None);
+fn the_first_chunk_model_is_reported_once_as_served() {
+    let stream = [
+        data_line(r#"{"model":"","choices":[{"delta":{"content":"a"}}]}"#),
+        data_line(r#"{"model":"gpt-4o-2024","choices":[{"delta":{"content":"b"}}]}"#),
+        data_line(r#"{"model":"other","choices":[{"delta":{},"finish_reason":"stop"}]}"#),
+    ]
+    .concat();
+    let (events, error) = parse_str(&stream);
+    assert_eq!(error, None);
+    assert_eq!(
+        events,
+        [
+            text_block_start(0),
+            text(0, "a"),
+            served("gpt-4o-2024"),
+            text(0, "b"),
+            finish(FinishReason::EndTurn),
+        ]
+    );
+}
+
+#[test]
+fn an_invalid_served_model_is_an_invalid_response() {
+    let long = "m".repeat(agent::MAX_SERVED_MODEL_BYTES + 1);
+    for model in [long.as_str(), "bad\nmodel"] {
+        let stream = data_line(&format!(r#"{{"model":"{model}","choices":[]}}"#));
+        assert_eq!(
+            parse_str(&stream).1,
+            Some(ErrorKind::InvalidResponse),
+            "{model}"
+        );
+    }
+}
+
+#[test]
+fn usage_carries_no_cost() {
+    let usage = r#"{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2,"cost":0.5}}"#;
+    let (events, _) = parse_str(&[data_line(usage), data_line("[DONE]")].concat());
+    let expected = TokenUsage {
+        input: 1,
+        output: 2,
+        ..TokenUsage::default()
+    };
+    assert_eq!(events.first(), Some(&ModelEvent::Usage(expected)));
 }

@@ -2,21 +2,20 @@ use crate::prelude::*;
 
 use crate::{
     assemble::EventAssembler,
-    sse::SseDecoder,
-    status::{parse_retry_after, status_error},
+    status::{http_error, status_error},
     wire::RequestBody,
 };
 use agent::ModelCallRef;
-use base::BoxStream;
-use futures_util::{
-    Stream, StreamExt,
-    future::{Either, select},
-    stream,
+use agent_http_base::{
+    SseDecoder, read_bounded_body,
+    reqwest::{self, Client, Response, header, redirect},
+    retry_after,
 };
+use base::BoxStream;
+use futures_util::{Stream, StreamExt, stream};
 use observe_base::tracing::debug;
-use reqwest::{Client, Response, header, redirect};
 use runtime_base::CancellationToken;
-use std::{collections::VecDeque, fmt, future::Future, pin::Pin, pin::pin, sync::Arc};
+use std::{collections::VecDeque, fmt, future::Future, pin::Pin, sync::Arc};
 
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 // Equals the largest blob a reply could become.
@@ -125,11 +124,12 @@ impl ModelProvider for OpenAiProvider {
             tool_calls: true,
             thinking: true,
             reasoning_replay: ReasoningReplay::NotRequired,
+            replay_format: None,
         }
     }
 }
 
-type ByteStream = Pin<Box<dyn Stream<Item = reqwest::Result<bytes::Bytes>> + Send>>;
+type ByteStream = Pin<Box<dyn Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Send>>;
 
 /// State of one streamed model round.
 struct Round<'a> {
@@ -209,7 +209,7 @@ impl<'a> Round<'a> {
             self.body = Some(Box::pin(response.bytes_stream()));
             return Ok(());
         }
-        if let Some(data) = self.decoder.next_event()? {
+        if let Some(data) = self.decoder.next_event().map_err(http_error)? {
             return self.assembler.on_data(&data, &mut self.pending);
         }
         let Some(body) = self.body.as_mut() else {
@@ -224,7 +224,7 @@ impl<'a> Round<'a> {
                         "provider stream is too large"
                     ));
                 }
-                self.decoder.push(&chunk)
+                self.decoder.push(&chunk).map_err(http_error)
             }
             Some(Err(error)) => Err(request_error(error)),
             None => self.assembler.on_eof(&mut self.pending),
@@ -261,12 +261,11 @@ async fn connect(
     if status.is_success() {
         return Ok(response);
     }
-    let retry_after = response
-        .headers()
-        .get(header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(parse_retry_after);
-    let error_body = until_cancelled(cancel, read_error_body(response)).await?;
+    let retry_after = retry_after(response.headers());
+    // Classification only: an unreadable or oversized body still classifies by status.
+    let error_body = until_cancelled(cancel, read_bounded_body(response, MAX_ERROR_BODY_BYTES))
+        .await?
+        .unwrap_or_default();
     Err(status_error(status, retry_after, &error_body))
 }
 
@@ -275,25 +274,9 @@ async fn until_cancelled<F: Future>(
     cancel: &CancellationToken,
     future: F,
 ) -> Result<F::Output, Error> {
-    let future = pin!(future);
-    let cancelled = pin!(cancel.cancelled());
-    match select(future, cancelled).await {
-        Either::Left((output, _)) => Ok(output),
-        Either::Right(((), _)) => Err(cancelled_error()),
-    }
-}
-
-// Classification only: a body that fails midway still classifies by status.
-async fn read_error_body(response: Response) -> Vec<u8> {
-    let mut body = Vec::new();
-    let mut chunks = response.bytes_stream();
-    while let Some(Ok(chunk)) = chunks.next().await {
-        body.extend_from_slice(&chunk);
-        if body.len() > MAX_ERROR_BODY_BYTES {
-            break;
-        }
-    }
-    body
+    agent_http_base::until_cancelled(cancel, future)
+        .await
+        .map_err(http_error)
 }
 
 fn cancelled_error() -> Error {
@@ -301,13 +284,7 @@ fn cancelled_error() -> Error {
 }
 
 fn request_error(error: reqwest::Error) -> Error {
-    if error.is_timeout() {
-        agent_openai_err!(Timeout, "provider request timed out", error)
-    } else if error.is_builder() {
-        agent_openai_err!(Internal, "provider request could not be built", error)
-    } else {
-        agent_openai_err!(Transport, "provider connection failed", error)
-    }
+    http_error(agent_http_base::Error::from(error))
 }
 
 fn translate_error(error: Error) -> agent::Error {
@@ -318,6 +295,7 @@ fn translate_error(error: Error) -> agent::Error {
         ErrorKind::Timeout => agent::ErrorKind::Timeout,
         ErrorKind::Transport => agent::ErrorKind::Transport,
         ErrorKind::Authentication => agent::ErrorKind::Authentication,
+        ErrorKind::Billing => agent::ErrorKind::Billing,
         ErrorKind::RateLimited { retry_after } => agent::ErrorKind::RateLimited { retry_after },
         ErrorKind::Unavailable => agent::ErrorKind::Unavailable,
         ErrorKind::Cancelled => agent::ErrorKind::Cancelled,
