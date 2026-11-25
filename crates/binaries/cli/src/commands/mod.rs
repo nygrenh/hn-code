@@ -12,8 +12,8 @@ use client_state::view::{
 use observe_base::tracing::debug;
 
 use crate::args::{
-    BranchCommand, Cli, Command, DevicesCommand, InvitesCommand, MastersCommand, PolicyCommand,
-    ProfilesCommand, ProjectsCommand, SessionsCommand, TitleCommand,
+    BranchCommand, Cli, Command, DevicesCommand, InvitesCommand, MastersCommand, ModelsCommand,
+    PolicyCommand, ProfilesCommand, ProjectsCommand, SessionsCommand, TitleCommand,
 };
 use crate::client::Client;
 use crate::config::Settings;
@@ -24,6 +24,8 @@ pub(crate) mod devices;
 mod history;
 pub(crate) mod listing;
 mod masters;
+mod models;
+pub(crate) mod profiles;
 mod projects;
 pub(crate) mod queue;
 mod sessions;
@@ -160,10 +162,16 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
             projects::unarchive(settings, wanted, args, json).await
         }
         Some(Command::Profiles(ProfilesCommand::Add(args))) => {
-            catalog::add_profile(settings, wanted, args, json).await
+            profiles::add_profile(settings, wanted, args, json).await
+        }
+        Some(Command::Profiles(ProfilesCommand::Update(args))) => {
+            profiles::update_profile(settings, wanted, args, json).await
         }
         Some(Command::Profiles(ProfilesCommand::Ls)) => {
-            catalog::list_profiles(settings, wanted, json).await
+            profiles::list_profiles(settings, wanted, json).await
+        }
+        Some(Command::Models(ModelsCommand::Ls(args))) => {
+            models::list(settings, wanted, args, json).await
         }
         Some(Command::Send(args)) => turns::send(settings, wanted, args, json).await,
         Some(Command::Stop(args)) => turns::stop(settings, wanted, args, json).await,

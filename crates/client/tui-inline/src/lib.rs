@@ -37,6 +37,7 @@ mod spill;
 mod terminal;
 mod text;
 mod tool;
+mod usage;
 
 pub mod prelude;
 pub mod re_exports;

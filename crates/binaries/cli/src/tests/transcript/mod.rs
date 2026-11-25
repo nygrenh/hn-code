@@ -96,6 +96,7 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
         started_at: epoch(),
         state,
         usage: UsageView::default(),
+        rounds: Vec::new(),
         entries,
     };
     SessionView {

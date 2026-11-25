@@ -1,26 +1,25 @@
 //! The fake master's answers: fixed catalog rows and one scripted session.
 
 use client_state::re_exports::{
-    ApprovalId, AttemptId, BlockId, DeviceId, ItemId, MasterId, MessageId, ProfileId, ProjectId,
-    SessionId, ToolCallId, TurnId,
+    ApprovalId, AttemptId, BlockId, DeviceId, ItemId, MasterId, MessageId, ProjectId, SessionId,
+    ToolCallId, TurnId,
 };
 use event_records::{
     Actor, BlockCompleted, BlockKind, BlockStarted, ChainLink, Content, EncodedRecord, EventBody,
-    EventRecord, ExtList, Mode as RecordMode, RecordMeta, SessionCreated, TurnFinished, TurnOrigin,
-    TurnStarted, Usage, UserMessage, WorkspaceAction, WorkspaceActionFinished,
-    WorkspaceActionStarted, WorkspaceOutcome,
-    re_exports::{EventId, Timestamp},
+    EventRecord, ExtList, Mode as RecordMode, ModelCallCompleted, ModelCallStatus, RecordMeta,
+    SessionCreated, TurnFinished, TurnOrigin, TurnStarted, Usage, UserMessage, WorkspaceAction,
+    WorkspaceActionFinished, WorkspaceActionStarted, WorkspaceOutcome,
+    re_exports::{EventId, PicoUsd, Timestamp},
 };
 use protocol::{
     ApprovalList, ApprovalOutcome, ApprovalResponded, ApprovalState, ApprovalSummaryW, Archived,
-    Availability, ClientBody, Corr, EndReason, Enqueued, ErrorDetail, FeedCursor, HasSecret,
-    ItemKind, ItemState, ItemStateW, LaneKind, LaneW, Live, Page, Paired, PairingCode, Pong,
-    PreconditionCurrent, ProfileInfo, ProfileList, ProfileParamsW, ProfileUpdated, ProjectInfo,
-    ProjectList, ProjectUpdated, Replayed, ServerBody, SessionEvents, SessionFlags,
-    SessionListSnapshotPage, SessionPage, SessionStatus, SessionSummary, SessionUpdated,
-    StopAccepted, StopTargetW, SubHead, SubId, Subscribed, SubscriptionEnded, TitleSource,
-    ToolEffect, UnauthorizedReason, UnixMillis, WireActor, WireBytes, WireError, WireEvent,
-    WireEventHash, WorkItemSummary,
+    Availability, ClientBody, Corr, EndReason, Enqueued, ErrorDetail, FeedCursor, ItemKind,
+    ItemState, ItemStateW, LaneKind, LaneW, Live, Page, Paired, PairingCode, Pong,
+    PreconditionCurrent, ProjectInfo, ProjectList, ProjectUpdated, Replayed, ServerBody,
+    SessionEvents, SessionFlags, SessionListSnapshotPage, SessionPage, SessionStatus,
+    SessionSummary, SessionUpdated, StopAccepted, StopTargetW, SubHead, SubId, Subscribed,
+    SubscriptionEnded, TitleSource, ToolEffect, UnauthorizedReason, UnixMillis, WireActor,
+    WireBytes, WireError, WireEvent, WireEventHash, WorkItemSummary,
 };
 
 use crate::fake::{Commit, Reply, Shared, WorkspaceRequest, granted};
@@ -32,7 +31,6 @@ pub(crate) const IDLE_PROJECT: ProjectId = ProjectId::from_bytes([4; 16]);
 pub(crate) const ARCHIVED_PROJECT: ProjectId = ProjectId::from_bytes([6; 16]);
 pub(crate) const SESSION: SessionId = SessionId::from_bytes([1; 16]);
 pub(crate) const ITEM: ItemId = ItemId::from_bytes([21; 16]);
-pub(crate) const PROFILE: ProfileId = ProfileId::from_bytes([5; 16]);
 pub(crate) const STOP_ITEM: ItemId = ItemId::from_bytes([22; 16]);
 /// The workspace item every Execute, Commit and Apply enqueues; the chain
 /// records it as a finished Execute.
@@ -47,6 +45,10 @@ pub(crate) const LATE_APPROVAL: ApprovalId = ApprovalId::from_bytes([41; 16]);
 pub(crate) const WINNER: DeviceId = DeviceId::from_bytes([42; 32]);
 pub(crate) const TURN: TurnId = TurnId::from_bytes([20; 16]);
 const BLOCK: BlockId = BlockId::from_bytes([30; 16]);
+/// The model OpenRouter reports for the scripted round; the turn asked for `gpt`.
+pub(crate) const SERVED_MODEL: &str = "openai/gpt-5-mini";
+/// The scripted turn's cost: $0.0042.
+const COST_PICO: u64 = 4_200_000_000;
 /// The scripted assistant reply.
 pub(crate) const REPLY: &str = "Hello from the fake.\nSecond line.";
 
@@ -203,23 +205,6 @@ pub(crate) fn respond(
             sessions: vec![session()],
             next: None,
         })),
-        ClientBody::AddProfile(add) => {
-            if let Some(secret) = &add.secret {
-                shared
-                    .secrets
-                    .lock()
-                    .unwrap()
-                    .push(secret.expose().to_vec());
-            }
-            reply(ServerBody::ProfileUpdated(ProfileUpdated {
-                profile: profile(add.secret.is_some()),
-                replayed: Replayed::No,
-            }))
-        }
-        ClientBody::ListProfiles(_) => reply(ServerBody::ProfileList(ProfileList {
-            profiles: vec![profile(true)],
-            title_profile: None,
-        })),
         ClientBody::EnqueueTurn(turn) => {
             let digest = format!("{:?}{:?}", turn.session_id, turn.item);
             let commit = shared.commit(turn.idempotency_key, digest);
@@ -359,6 +344,7 @@ pub(crate) fn respond(
         }
         _ => crate::pairing_script::respond(shared, peer, corr, body)
             .or_else(|| crate::queue_script::respond(shared, corr, body))
+            .or_else(|| crate::profiles_script::respond(shared, corr, body))
             .unwrap_or_default(),
     }
 }
@@ -404,31 +390,6 @@ pub(crate) fn session() -> SessionSummary {
         pending_approvals: 0,
         created_by: WireActor::Master,
         created_at_ms: UnixMillis(1_000),
-        ext: Vec::new(),
-    }
-}
-
-fn profile(has_secret: bool) -> ProfileInfo {
-    ProfileInfo {
-        profile_id: PROFILE,
-        name: String::from("default"),
-        provider_kind: String::from("openai"),
-        model: String::from("gpt"),
-        base_url: None,
-        params: ProfileParamsW {
-            max_output_tokens: None,
-            temperature_milli: None,
-            reasoning: None,
-        },
-        has_secret: if has_secret {
-            HasSecret::Yes
-        } else {
-            HasSecret::No
-        },
-        used_by_sessions: 0,
-        revision: 1,
-        updated_by: WireActor::Master,
-        updated_at_ms: UnixMillis(1_000),
         ext: Vec::new(),
     }
 }
@@ -535,6 +496,21 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
             ext: ExtList::empty(),
         }
         .into(),
+        ModelCallCompleted {
+            turn_id: TURN,
+            round: 1,
+            status: ModelCallStatus::Ok,
+            finish_reason: None,
+            error_class: None,
+            usage: usage(),
+            latency_ms: 6,
+            first_event_ms: None,
+            served_model: Some(SERVED_MODEL.try_into().unwrap()),
+            served_provider: None,
+            replay: None,
+            ext: ExtList::empty(),
+        }
+        .into(),
         TurnFinished {
             turn_id: TURN,
             outcome,
@@ -545,11 +521,7 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
             interrupt_reason: None,
             cleanup_incomplete: false,
             rounds: 1,
-            usage: Usage {
-                input: 10,
-                output: 5,
-                ..Usage::default()
-            },
+            usage: usage(),
             active_ms: 7,
             wall_ms: 9,
             ext: ExtList::empty(),
@@ -557,6 +529,18 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
         .into(),
     ];
     link_chain(bodies)
+}
+
+/// The scripted turn's usage: one round with reasoning, a cache read and a cost.
+fn usage() -> Usage {
+    Usage {
+        input: 10,
+        output: 5,
+        reasoning: 3,
+        cache_read: 2,
+        cost: Some(PicoUsd::from_pico(COST_PICO)),
+        ..Usage::default()
+    }
 }
 
 /// Hash-links `bodies` into the scripted session's chain from genesis.

@@ -9,17 +9,20 @@ use std::time::Duration;
 
 use clap::{ArgAction, Parser, ValueEnum};
 use client_state::re_exports::{IdempotencyKey, SessionId};
-use client_state::view::{Mode, ReasoningLevel};
+use client_state::view::Mode;
 
+#[cfg(test)]
+pub(crate) use commands::usd_per_mtok;
 pub(crate) use commands::{
     ApplyArgs, ApprovalsArgs, ApproveArgs, BranchCommand, BranchList, BranchSwitch, Command,
     CommitArgs, DenyArgs, DeviceArg, DevicesCommand, DevicesRename, EditResendArgs, ExecArgs,
     FollowArgs, InvitesCommand, InvitesCreate, InvitesRevoke, MastersAdd, MastersCommand,
-    MastersRm, MastersSet, OverrideArgs, PolicyCommand, PolicySet, ProfilesAdd, ProfilesCommand,
-    ProjectArg, ProjectsAdd, ProjectsCommand, ProjectsLs, ProjectsRename, QueueArgs, QueueCancel,
-    QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer, RegenerateArgs, RetryArgs,
-    SendArgs, SessionsCommand, SessionsDelete, SessionsLs, SessionsNew, SessionsRename,
-    SessionsSearch, StopArgs, Switch, TitleCommand,
+    MastersRm, MastersSet, ModelsCommand, ModelsLs, OverrideArgs, ParamArgs, PolicyCommand,
+    PolicySet, ProfilesAdd, ProfilesCommand, ProfilesUpdate, ProjectArg, ProjectsAdd,
+    ProjectsCommand, ProjectsLs, ProjectsRename, ProviderArg, QueueArgs, QueueCancel, QueueCommand,
+    QueueEdit, QueueLs, QueueMoveArgs, QueueSteer, ReasoningArg, RegenerateArgs, RetryArgs,
+    RoutingArgs, SendArgs, SessionsCommand, SessionsDelete, SessionsLs, SessionsNew,
+    SessionsRename, SessionsSearch, StopArgs, Switch, TitleCommand,
 };
 
 mod commands;
@@ -84,24 +87,6 @@ impl From<ModeArg> for Mode {
             ModeArg::Ask => Self::Ask,
             ModeArg::Plan => Self::Plan,
             ModeArg::Agent => Self::Agent,
-        }
-    }
-}
-
-/// A reasoning effort.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
-pub(crate) enum ReasoningArg {
-    Low,
-    Medium,
-    High,
-}
-
-impl From<ReasoningArg> for ReasoningLevel {
-    fn from(level: ReasoningArg) -> Self {
-        match level {
-            ReasoningArg::Low => Self::Low,
-            ReasoningArg::Medium => Self::Medium,
-            ReasoningArg::High => Self::High,
         }
     }
 }

@@ -133,16 +133,19 @@ impl JsonSink {
                 return records;
             };
             if self.emitted.insert(Emitted::TurnFinished(turn.id)) {
-                records.push(json!({
-                    "type": "turn_finished",
-                    "turn": turn.id.to_string(),
-                    "outcome": finish.outcome.to_string(),
-                    "failure_class": finish.failure_class.map(|class| class.to_string()),
-                    "message": finish.message,
-                    "rounds": finish.rounds,
-                    "input_tokens": turn.usage.input,
-                    "output_tokens": turn.usage.output,
-                }));
+                let mut record = serde_json::Map::from_iter([
+                    (String::from("type"), json!("turn_finished")),
+                    (String::from("turn"), json!(turn.id.to_string())),
+                    (String::from("outcome"), json!(finish.outcome.to_string())),
+                    (
+                        String::from("failure_class"),
+                        json!(finish.failure_class.map(|class| class.to_string())),
+                    ),
+                    (String::from("message"), json!(finish.message)),
+                    (String::from("rounds"), json!(finish.rounds)),
+                ]);
+                record.extend(output::usage_fields(turn));
+                records.push(Value::Object(record));
             }
         }
         records
