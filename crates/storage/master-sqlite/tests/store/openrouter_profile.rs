@@ -4,8 +4,8 @@ use catalog::{
     LatencyMillis, MasterStore, MaxPrice, ModelName, ModelProfile, OpenRouterSettings,
     ParameterPolicy, ProfileName, ProfileParams, ProviderRouting, ProviderRoutingParts,
     ProviderSettings, ProviderSlug, Quantization, ReasoningBudgetTokens, ReasoningConfig,
-    ReasoningVisibility, RemoveProfile, RetentionPolicy, Revision, RoutingSort, SecretState,
-    SortBy, SortPartition, TokensPerSecond, UpdateProfile,
+    ReasoningEffort, ReasoningVisibility, RemoveProfile, RetentionPolicy, Revision, RoutingSort,
+    SecretState, SortBy, SortPartition, TokensPerSecond, UpdateProfile,
 };
 use id_base::ProfileId;
 use money_base::PicoUsd;
@@ -245,6 +245,62 @@ async fn a_max_price_beyond_the_column_range_is_invalid_and_stores_nothing() {
             .expect("list")
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn add_rejects_kind_rule_violations_as_invalid_and_stores_nothing() {
+    let fixture = Fixture::new().await;
+    let primary_fallback: ProviderSettings =
+        OpenRouterSettings::new(models(&["anthropic/claude"]), ProviderRouting::default()).into();
+    let effort = |effort| ProfileParams {
+        reasoning: ReasoningConfig::Effort(effort),
+        ..ProfileParams::default()
+    };
+    let hidden = ProfileParams {
+        reasoning_visibility: ReasoningVisibility::Hidden,
+        ..ProfileParams::default()
+    };
+    let budget = ProfileParams {
+        reasoning_visibility: ReasoningVisibility::Shown,
+        ..add(1, ProviderSettings::OpenAi).params
+    };
+    let cases = [
+        (
+            primary_fallback,
+            add(1, full_settings()).params,
+            "fallback_models",
+        ),
+        (
+            ProviderSettings::OpenAi,
+            effort(ReasoningEffort::XHigh),
+            "reasoning",
+        ),
+        (
+            ProviderSettings::OpenAi,
+            effort(ReasoningEffort::Max),
+            "reasoning",
+        ),
+        (ProviderSettings::OpenAi, hidden, "reasoning"),
+        (ProviderSettings::OpenAi, budget, "reasoning"),
+    ];
+    for (provider, params, field) in cases {
+        let mut command = add(1, provider);
+        command.params = params;
+        assert_eq!(
+            kind_of(fixture.store.add_profile(command, fixture.write()).await),
+            ErrorKind::Invalid { field },
+            "{field}"
+        );
+    }
+    assert!(
+        fixture
+            .store
+            .list_profiles(limit(8))
+            .await
+            .expect("list")
+            .is_empty()
+    );
+    added(&fixture, 1).await;
 }
 
 #[tokio::test]

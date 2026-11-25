@@ -4,7 +4,7 @@ use crate::prelude::*;
 use catalog::{
     DataCollection, FallbackModels, ModelName, ModelProfile, OpenRouterSettings, ProfileName,
     ProfileParams, ProviderRouting, ProviderRoutingParts, ProviderSettings, ProviderSlug,
-    ReasoningConfig, ReasoningEffort, ReasoningVisibility,
+    ReasoningBudgetTokens, ReasoningConfig, ReasoningEffort, ReasoningVisibility,
 };
 
 use crate::{
@@ -207,5 +207,85 @@ async fn profile_updates_refuse_kind_changes_stale_revisions_and_kind_rules() {
         ),
         "{hidden:?}"
     );
+    shutdown(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn profile_adds_refuse_kind_rules_as_invalid() {
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    let effort = |effort| ProfileParams {
+        reasoning: ReasoningConfig::Effort(effort),
+        ..ProfileParams::default()
+    };
+    let budget = ProfileParams {
+        reasoning: ReasoningConfig::Budget(
+            ReasoningBudgetTokens::try_from(1_024_u32).expect("budget"),
+        ),
+        ..ProfileParams::default()
+    };
+    let hidden = ProfileParams {
+        reasoning_visibility: ReasoningVisibility::Hidden,
+        ..ProfileParams::default()
+    };
+    let cases = [
+        (
+            AddProfile {
+                model: ModelName::try_from("vendor/fallback").expect("model"),
+                ..openrouter_command("fallback", &["anthropic"])
+            },
+            "fallback_models",
+        ),
+        (
+            AddProfile {
+                params: effort(ReasoningEffort::XHigh),
+                ..profile_command("xhigh", Some("sk-test-secret"))
+            },
+            "reasoning",
+        ),
+        (
+            AddProfile {
+                params: effort(ReasoningEffort::Max),
+                ..profile_command("max", None)
+            },
+            "reasoning",
+        ),
+        (
+            AddProfile {
+                params: hidden,
+                ..profile_command("hidden", None)
+            },
+            "reasoning",
+        ),
+        (
+            AddProfile {
+                params: budget,
+                ..profile_command("budget", None)
+            },
+            "reasoning",
+        ),
+    ];
+    let retried = key();
+    for (command, field) in cases {
+        let error = runtime
+            .add_profile(command, device(), retried)
+            .await
+            .expect_err("kind rule");
+        assert!(
+            matches!(
+                error.kind(),
+                ErrorKind::Catalog {
+                    kind: catalog::ErrorKind::Invalid { field: got }
+                } if got == field
+            ),
+            "{field}: {error:?}"
+        );
+    }
+    let limit = catalog::PageLimit::try_from(8_u16).expect("limit");
+    assert!(runtime.list_profiles(limit).await.expect("list").is_empty());
+    runtime
+        .add_profile(profile_command("valid", None), device(), retried)
+        .await
+        .expect("a refused add leaves the key unused");
     shutdown(runtime).await;
 }
