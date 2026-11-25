@@ -93,7 +93,7 @@ impl Resolver {
         let parts = profile.parts();
         let choice = ModelChoice {
             profile_id,
-            provider_kind: BoundedText::new(parts.provider_kind.as_str()).map_err(|source| {
+            provider_kind: BoundedText::new(parts.provider.kind().as_str()).map_err(|source| {
                 master_runtime_err!(
                     Invalid {
                         field: "provider_kind"

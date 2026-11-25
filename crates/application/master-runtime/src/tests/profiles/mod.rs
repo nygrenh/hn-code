@@ -15,6 +15,8 @@ use super::fixtures::{
     text_round, wait_for,
 };
 
+mod settings;
+
 const SECRET: &str = "sk-test-0123456789-very-secret";
 
 #[tokio::test(flavor = "multi_thread")]

@@ -15,8 +15,8 @@
 //! `Timeout` (`store_op_deadline`), `Io`, `Entropy`, `Catalog` (a catalog rule or store
 //! kind), `StaleRevision` (a project edit against an older revision; carries the current
 //! one), `Session` (a session actor kind), `SessionStore`, `KeyStore`, `Provider`
-//! (a provider factory failure), `Workspace` (a session delete's git removal failed)
-//! and `Internal`.
+//! (a provider factory failure), `ModelCatalogUnavailable` (no model catalogue for a
+//! provider kind), `Workspace` (a session delete's git removal failed) and `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -41,15 +41,20 @@ error_base::define_error!(
         KeyStore { kind: key_store::ErrorKind },
         MissingActiveSecret,
         Provider,
+        ModelCatalogUnavailable,
         Workspace,
         Internal
     }
 );
 
 pub use attention::{AttentionItem, AttentionKind};
+pub use catalogue::{
+    CatalogFreshness, CatalogGeneration, MAX_MODEL_SEARCH_BYTES, ModelCatalogs, ModelPage,
+    ModelPageCursor, ModelQuery, ModelSearch, PageContinuation, RefreshPolicy,
+};
 pub use commands::{
     AddProfile, CommandOutcome, CreateInvite, CreateSession, InviteCreated, PairOutcome,
-    PairRequest, RegisterProject, UpdateProject,
+    PairRequest, RegisterProject, UpdateProfile, UpdateProject,
 };
 pub use config::{RuntimeCapacities, RuntimeConfig, RuntimeConfigParts};
 pub use data_dir::DataDir;
@@ -65,6 +70,7 @@ pub use runtime::{
 
 mod attention;
 mod catalog_actor;
+mod catalogue;
 mod commands;
 mod config;
 mod convert;
