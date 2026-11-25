@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO openrouter_profile_slugs (profile_id, list, position, slug)\n             VALUES (?1, ?2, ?3, ?4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "dce2a2df80252a81037236dd21b5ffdb23a4454f27b58538e5b5f48db5214e71"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE openrouter_profile_slugs SET slug = 'together' WHERE list = 'ignore'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "e396bb5591accf4b5b9306069f21e92cb326e3a9d09fde6bbb4be82f91a4a2bd"
+}

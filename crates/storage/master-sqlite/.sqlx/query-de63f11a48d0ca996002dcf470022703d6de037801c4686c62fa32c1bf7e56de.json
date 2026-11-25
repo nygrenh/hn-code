@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO openrouter_profile_quantizations (profile_id, position, quantization)\n             VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "de63f11a48d0ca996002dcf470022703d6de037801c4686c62fa32c1bf7e56de"
+}

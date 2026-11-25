@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO openrouter_fallback_models (profile_id, position, model)\n             VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "66a9291c879f3199bb28669b74fe3867550ff173c437958ddc68727a0099fe63"
+}

@@ -2,8 +2,8 @@
 use catalog::{
     Actor, AddProfile, BaseUrl, CatalogEntity, CreateSessionFinish, CredentialRef, ErrorKind,
     MasterProfileSelection, MasterStore, ModelName, Precondition, ProfileName, ProfileParams,
-    ProviderKind, ReasoningEffort, RemoveProfile, Revision, SecretState, SetProfileCredential,
-    TemperatureMilli, TombstoneTarget, UpdateProfile,
+    ProviderSettings, ReasoningConfig, ReasoningEffort, RemoveProfile, Revision, SecretState,
+    SetProfileCredential, TemperatureMilli, TombstoneTarget, UpdateProfile,
 };
 use id_base::ProfileId;
 
@@ -13,12 +13,12 @@ fn add(n: u8) -> AddProfile {
     AddProfile {
         profile_id: profile_id(n),
         name: ProfileName::try_from(format!("profile {n}")).expect("name"),
-        provider_kind: ProviderKind::try_from("openai").expect("kind"),
+        provider: ProviderSettings::OpenAi,
         model: ModelName::try_from("gpt").expect("model"),
         base_url: Some(BaseUrl::try_from("https://example.test").expect("url")),
         params: ProfileParams {
             temperature_milli: Some(TemperatureMilli::try_from(700_u16).expect("temperature")),
-            reasoning_effort: Some(ReasoningEffort::High),
+            reasoning: ReasoningConfig::Effort(ReasoningEffort::High),
             ..ProfileParams::default()
         },
         secret: SecretState::None,
@@ -56,6 +56,7 @@ fn update(n: u8, revision: i64) -> UpdateProfile {
         model: Some(ModelName::try_from("newer").expect("model")),
         base_url: Some(None),
         params: None,
+        provider: None,
         by: Actor::Master,
         at: at(30),
     }

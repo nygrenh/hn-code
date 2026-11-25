@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE openrouter_fallback_models SET model = 'anthropic/claude' WHERE position = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "18b770bdfe1246448f8cd30ad128af9080cd667fc500462404c654e62ceb4cb7"
+}

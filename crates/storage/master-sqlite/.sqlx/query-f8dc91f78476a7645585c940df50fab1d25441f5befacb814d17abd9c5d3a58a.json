@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_profiles SET reasoning_mode = 'budget', reasoning_budget = 64",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "f8dc91f78476a7645585c940df50fab1d25441f5befacb814d17abd9c5d3a58a"
+}

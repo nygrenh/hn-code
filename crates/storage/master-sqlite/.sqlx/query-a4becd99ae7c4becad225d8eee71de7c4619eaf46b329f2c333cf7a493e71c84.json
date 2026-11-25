@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT profile_id AS \"profile_id!\", name, provider_kind, model, base_url,\n                max_output_tokens, context_window_tokens, temperature_milli, reasoning_effort,\n                credential_ref, secret_state, created_by_kind, created_by_device, created_at,\n                updated_by_kind, updated_by_device, updated_at, revision, change_seq,\n                (SELECT COUNT(*) FROM sessions\n                   WHERE sessions.default_profile_id = model_profiles.profile_id)\n                   AS \"used_by_sessions!: i64\"\n               FROM model_profiles ORDER BY name LIMIT ?1",
+  "query": "SELECT profile_id AS \"profile_id!\", name, provider_kind, model, base_url,\n                max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,\n                reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,\n                secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,\n                updated_by_device, updated_at, revision, change_seq,\n                (SELECT COUNT(*) FROM sessions\n                   WHERE sessions.default_profile_id = model_profiles.profile_id)\n                   AS \"used_by_sessions!: i64\"\n               FROM model_profiles ORDER BY name LIMIT ?1",
   "describe": {
     "columns": [
       {
@@ -44,63 +44,78 @@
         "type_info": "Integer"
       },
       {
-        "name": "reasoning_effort",
+        "name": "reasoning_mode",
         "ordinal": 8,
         "type_info": "Text"
       },
       {
-        "name": "credential_ref",
+        "name": "reasoning_effort",
         "ordinal": 9,
         "type_info": "Text"
       },
       {
-        "name": "secret_state",
+        "name": "reasoning_budget",
         "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "reasoning_hidden",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "credential_ref",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "secret_state",
+        "ordinal": 13,
         "type_info": "Text"
       },
       {
         "name": "created_by_kind",
-        "ordinal": 11,
-        "type_info": "Text"
-      },
-      {
-        "name": "created_by_device",
-        "ordinal": 12,
-        "type_info": "Blob"
-      },
-      {
-        "name": "created_at",
-        "ordinal": 13,
-        "type_info": "Integer"
-      },
-      {
-        "name": "updated_by_kind",
         "ordinal": 14,
         "type_info": "Text"
       },
       {
-        "name": "updated_by_device",
+        "name": "created_by_device",
         "ordinal": 15,
         "type_info": "Blob"
       },
       {
-        "name": "updated_at",
+        "name": "created_at",
         "ordinal": 16,
         "type_info": "Integer"
       },
       {
-        "name": "revision",
+        "name": "updated_by_kind",
         "ordinal": 17,
+        "type_info": "Text"
+      },
+      {
+        "name": "updated_by_device",
+        "ordinal": 18,
+        "type_info": "Blob"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 19,
+        "type_info": "Integer"
+      },
+      {
+        "name": "revision",
+        "ordinal": 20,
         "type_info": "Integer"
       },
       {
         "name": "change_seq",
-        "ordinal": 18,
+        "ordinal": 21,
         "type_info": "Integer"
       },
       {
         "name": "used_by_sessions!: i64",
-        "ordinal": 19,
+        "ordinal": 22,
         "type_info": "Integer"
       }
     ],
@@ -116,7 +131,10 @@
       true,
       true,
       true,
+      false,
       true,
+      true,
+      false,
       true,
       false,
       false,
@@ -130,5 +148,5 @@
       false
     ]
   },
-  "hash": "8df9433bd4323f98aad74813ab16f3471f1e8447021a882520eadf0088e0dbb8"
+  "hash": "a4becd99ae7c4becad225d8eee71de7c4619eaf46b329f2c333cf7a493e71c84"
 }
