@@ -4945,6 +4945,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tau-money-base"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "tau-error-base",
+]
+
+[[package]]
 name = "tau-observe-base"
 version = "0.1.0"
 dependencies = [
