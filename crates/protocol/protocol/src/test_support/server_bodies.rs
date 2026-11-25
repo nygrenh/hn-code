@@ -61,7 +61,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
             master_id: master,
             name: s(MAX_NAME),
             provider_kinds: vec![ProviderKindW {
-                kind: s(32),
+                kind: ProviderKindCode::new(u16::MAX),
                 label: s(MAX_NAME),
             }],
             modes: vec![Mode::new(u16::MAX); 16],
@@ -176,6 +176,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
             replayed: Replayed::Yes,
         }
         .into(),
+        model_page().into(),
         Enqueued {
             item: work_item(),
             queue_change_seq: u64::MAX,

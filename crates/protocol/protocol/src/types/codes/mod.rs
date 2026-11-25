@@ -1,6 +1,10 @@
 //! Named open-code registries (append-only; S3-2 §3, S3-3 code table).
 use crate::prelude::*;
 
+pub use provider::*;
+
+mod provider;
+
 open_code!(
     /// Session policy mode (D5.3).
     Mode { ASK = 1 => "ask", PLAN = 2 => "plan", AGENT = 3 => "agent" }
@@ -47,6 +51,7 @@ open_code!(
         RESOURCE_BUSY = 13 => "resource_busy",
         INTERNAL = 14 => "internal",
         REJECTED = 15 => "rejected",
+        PROVIDER_BILLING = 16 => "provider_billing",
     }
 );
 open_code!(
@@ -84,7 +89,14 @@ open_code!(
 );
 open_code!(
     /// Provider reasoning effort.
-    ReasoningLevel { LOW = 1 => "low", MEDIUM = 2 => "medium", HIGH = 3 => "high" }
+    ReasoningLevel {
+        LOW = 1 => "low",
+        MEDIUM = 2 => "medium",
+        HIGH = 3 => "high",
+        MINIMAL = 4 => "minimal",
+        XHIGH = 5 => "xhigh",
+        MAX = 6 => "max",
+    }
 );
 open_code!(
     /// Queue lane kind.

@@ -2,7 +2,7 @@ use tau_protocol::*;
 
 use crate::bodies::client_bodies;
 use crate::common::{PostcardCodec, json_body, postcard_body};
-use crate::samples::{hello, reject, welcome};
+use crate::samples::{hello, model_page, reject, welcome};
 use crate::server_bodies::server_bodies;
 
 fn all_bodies() -> Vec<Body> {
@@ -91,6 +91,18 @@ fn every_body_decodes_identically_from_json_and_postcard() {
         assert_eq!(decoded, from_postcard, "kind {:?}", body.kind());
         assert_eq!(decoded, all_bodies().swap_remove(index));
     }
+}
+
+#[test]
+fn full_model_page_of_maximal_entries_fits_one_frame_in_both_codecs() {
+    // ASCII strings at their caps; escape-heavy JSON is packed by the sender.
+    let body = Body::from(ServerBody::from(model_page()));
+    body.validate().expect("maximal page is valid");
+    let postcard = postcard_body(&body).len();
+    let json = json_body(&body).len();
+    println!("model page: postcard {postcard}, json {json}");
+    assert!(postcard <= MAX_BODY, "postcard {postcard} > {MAX_BODY}");
+    assert!(json <= MAX_BODY, "json {json} > {MAX_BODY}");
 }
 
 fn postcard_decode(body: &Body, bytes: &[u8]) -> Body {

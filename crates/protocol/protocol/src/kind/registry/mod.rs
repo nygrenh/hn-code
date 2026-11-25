@@ -101,6 +101,8 @@ kinds! {
     SET_PROFILE_SECRET = 0x0307, "SetProfileSecret", ClientToServer, REQ, Some(Kind::PROFILE_UPDATED), Bounded;
     REMOVE_PROFILE = 0x0309, "RemoveProfile", ClientToServer, REQ, Some(Kind::PROFILE_REMOVED), Bounded;
     PROFILE_REMOVED = 0x030A, "ProfileRemoved", ServerToClient, RESP, None, Bounded;
+    LIST_MODELS = 0x030B, "ListModels", ClientToServer, REQ, Some(Kind::MODEL_PAGE), Bounded;
+    MODEL_PAGE = 0x030C, "ModelPage", ServerToClient, RESP, None, Encoded;
 
     ENQUEUE_TURN = 0x0401, "EnqueueTurn", ClientToServer, REQ, Some(Kind::ENQUEUED), Bounded;
     ENQUEUED = 0x0402, "Enqueued", ServerToClient, RESP, None, Bounded;

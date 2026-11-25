@@ -97,6 +97,7 @@ open_code!(
         SESSION = 1 => "session",
         FEATURE = 2 => "feature",
         SHUTTING_DOWN = 3 => "shutting_down",
+        MODEL_CATALOG = 4 => "model_catalog",
     }
 );
 open_code!(

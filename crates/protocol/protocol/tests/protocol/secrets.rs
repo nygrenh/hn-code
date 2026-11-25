@@ -29,10 +29,11 @@ fn write_only_secret_debug_is_redacted() {
 fn encoded_frames_and_unknown_bodies_print_lengths_only() {
     let add = AddProfile {
         name: "p".to_owned(),
-        provider_kind: "openai".to_owned(),
+        provider_kind: ProviderKindCode::OPENAI,
         model: "m".to_owned(),
         base_url: None,
         params: ProfileParamsW::default(),
+        openrouter: None,
         secret: Some(WriteOnlySecret::new(SECRET.to_vec())),
         idempotency_key: key(),
     };
@@ -60,15 +61,27 @@ fn encoded_frames_and_unknown_bodies_print_lengths_only() {
 fn profile_requests_never_print_the_api_key() {
     let add = AddProfile {
         name: "p".to_owned(),
-        provider_kind: "openai".to_owned(),
+        provider_kind: ProviderKindCode::OPENAI,
         model: "m".to_owned(),
         base_url: None,
         params: ProfileParamsW::default(),
+        openrouter: None,
         secret: Some(WriteOnlySecret::new(SECRET.to_vec())),
         idempotency_key: key(),
     };
     assert_redacted(&format!("{add:?}"));
     assert_redacted(&format!("{:?}", Body::from(ClientBody::from(add))));
+    let openrouter = AddProfile {
+        name: "p".to_owned(),
+        provider_kind: ProviderKindCode::OPENROUTER,
+        model: "m".to_owned(),
+        base_url: None,
+        params: ProfileParamsW::default(),
+        openrouter: Some(OpenRouterSettingsW::default()),
+        secret: Some(WriteOnlySecret::new(SECRET.to_vec())),
+        idempotency_key: key(),
+    };
+    assert_redacted(&format!("{openrouter:#?}"));
     let set = SetProfileSecret {
         profile_id: ProfileId::from_bytes([2; 16]),
         secret: WriteOnlySecret::new(SECRET.to_vec()),

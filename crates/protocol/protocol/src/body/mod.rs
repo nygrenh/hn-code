@@ -10,8 +10,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::bootstrap::{Hello, Reject, Welcome};
 use crate::kind::Direction;
 use crate::msg::{
-    approval::*, blob::*, catalog::*, connection::*, delta::*, error::*, pairing::*, profile::*,
-    push::*, queue::*, subscribe::*, work::*,
+    approval::*, blob::*, catalog::*, connection::*, delta::*, error::*, models::*, pairing::*,
+    profile::*, push::*, queue::*, subscribe::*, work::*,
 };
 
 /// A DTO that is the body of exactly one kind.
@@ -101,7 +101,7 @@ body_enum!(
         ListProjects, RegisterProject, UpdateProject, ArchiveProject, CreateSession,
         RenameSession, ArchiveSession, UnarchiveSession, DeleteSession, ListSessions,
         SearchSessions, GetSession, ReopenSession, GetSessionPolicy, UnarchiveProject,
-        ListProfiles, AddProfile, UpdateProfile, SetProfileSecret, RemoveProfile,
+        ListProfiles, AddProfile, UpdateProfile, SetProfileSecret, RemoveProfile, ListModels,
         EnqueueTurn, EnqueueRegenerate, EnqueueEditAndResend, EnqueueRetry,
         EnqueueSetActiveBranch, EnqueueSetPolicy, EnqueueExecute, EnqueueCommit, EnqueueApply,
         EnqueueGenerateTitle, MoveQueueItem, ReplaceQueueItem, SetQueueItemOptions,
@@ -119,7 +119,7 @@ body_enum!(
         Paired, InviteCreated, InviteList, InviteRevoked, DeviceList, DeviceUpdated,
         ProjectList, ProjectUpdated, SessionUpdated, SessionDeleted, SessionPage, SessionDetail,
         SessionPolicyInfo,
-        ProfileList, ProfileUpdated, ProfileRemoved,
+        ProfileList, ProfileUpdated, ProfileRemoved, ModelPage,
         Enqueued, QueueItemEdited, StopAccepted, QueuePage, WorkItemDetail,
         ApprovalResponded, ApprovalList,
         Subscribed, Unsubscribed,
@@ -133,10 +133,6 @@ body_enum!(
 
 /// A body of either direction.
 #[derive(Debug, Eq, PartialEq)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "passive wire DTO; no performance requirement in scope"
-)]
 pub enum Body {
     /// Client to master.
     Client(ClientBody),

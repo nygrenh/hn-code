@@ -8,7 +8,7 @@ use crate::server_bodies::wire_error;
 use BoundReason::{Malformed, OutOfRange, TooLong, TooMany, TooShort};
 
 #[track_caller]
-fn rejects<T: Validate>(value: &T, field: &str, reason: BoundReason) {
+pub(crate) fn rejects<T: Validate>(value: &T, field: &str, reason: BoundReason) {
     match value.validate().map_err(|error| error.kind()) {
         Err(ErrorKind::Bound {
             field: actual,
@@ -21,17 +21,17 @@ fn rejects<T: Validate>(value: &T, field: &str, reason: BoundReason) {
     }
 }
 
-const K: [u8; 16] = [1; 16];
+pub(crate) const K: [u8; 16] = [1; 16];
 
 fn sid() -> SessionId {
     SessionId::from_bytes(K)
 }
 
-fn key() -> IdempotencyKey {
+pub(crate) fn key() -> IdempotencyKey {
     IdempotencyKey::from_bytes(K)
 }
 
-fn ext_over(entries: usize, each: usize) -> Vec<Ext> {
+pub(crate) fn ext_over(entries: usize, each: usize) -> Vec<Ext> {
     vec![
         Ext {
             tag: 1,
@@ -459,62 +459,6 @@ fn catalog_kinds_reject_values_past_their_bounds() {
     let mut policy = policy();
     policy.allow_rules = vec![policy.allow_rules[0].clone(); 129];
     rejects(&SessionPolicyInfo { policy }, "allow_rules", TooMany);
-}
-
-#[test]
-fn profile_kinds_reject_values_past_their_bounds() {
-    rejects(
-        &ProfileInfo {
-            model: s(129),
-            ..profile()
-        },
-        "model",
-        TooLong,
-    );
-    rejects(
-        &ProfileInfo {
-            provider_kind: String::new(),
-            ..profile()
-        },
-        "provider_kind",
-        TooShort,
-    );
-    rejects(
-        &ProfileInfo {
-            base_url: Some(s(513)),
-            ..profile()
-        },
-        "base_url",
-        TooLong,
-    );
-    rejects(
-        &ProfileList {
-            profiles: vec![profile(); 129],
-            title_profile: None,
-        },
-        "profiles",
-        TooMany,
-    );
-    let add = AddProfile {
-        name: s(1),
-        provider_kind: s(1),
-        model: s(1),
-        base_url: None,
-        params: ProfileParamsW::default(),
-        secret: Some(WriteOnlySecret::new(Vec::new())),
-        idempotency_key: key(),
-    };
-    rejects(&add, "secret", TooShort);
-    let update = UpdateProfile {
-        profile_id: ProfileId::from_bytes(K),
-        expected_revision: 0,
-        name: None,
-        model: None,
-        base_url: BaseUrlChoice::Set(String::new()),
-        params: None,
-        idempotency_key: key(),
-    };
-    rejects(&update, "base_url", TooShort);
 }
 
 fn turn_item() -> TurnItem {

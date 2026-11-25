@@ -18,6 +18,7 @@ mod json_size;
 mod kinds;
 mod lint;
 mod open;
+mod providers;
 mod rules;
 mod secrets;
 mod sizes;
