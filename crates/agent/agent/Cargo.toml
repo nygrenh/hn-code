@@ -15,7 +15,9 @@ error-base = { workspace = true }
 exec = { workspace = true }
 id-base = { workspace = true }
 integrity-base = { workspace = true }
+money-base = { workspace = true }
 runtime-base = { workspace = true }
+time-base = { workspace = true }
 worktree = { workspace = true }
 
 [dev-dependencies]

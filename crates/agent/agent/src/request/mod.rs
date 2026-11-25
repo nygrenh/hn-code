@@ -150,6 +150,8 @@ pub enum ChatMessage {
         blocks: Vec<ChatBlock>,
         /// Tool calls requested in that round, in order.
         tool_calls: Vec<ToolCallRequest>,
+        /// Opaque provider state of that round, sent back verbatim.
+        replay: Option<ReplayState>,
     },
     /// The result of one tool call, sent back to the model.
     ToolResult {
@@ -167,10 +169,15 @@ impl fmt::Debug for ChatMessage {
                 .debug_struct("User")
                 .field("text_bytes", &text.len())
                 .finish(),
-            Self::Assistant { blocks, tool_calls } => formatter
+            Self::Assistant {
+                blocks,
+                tool_calls,
+                replay,
+            } => formatter
                 .debug_struct("Assistant")
                 .field("blocks", blocks)
                 .field("tool_calls", tool_calls)
+                .field("replay", replay)
                 .finish(),
             Self::ToolResult { call_id, content } => formatter
                 .debug_struct("ToolResult")
@@ -227,6 +234,8 @@ impl ChatRequest {
     /// assistant message has no content, there are more than
     /// [`MAX_TOOLS_PER_REQUEST`] tools or two with one name, or tool results do
     /// not answer each call of the preceding assistant message exactly once.
+    /// Replay state counts toward the size but is not content. Its format is
+    /// not checked against the provider here.
     /// A provider's own limits are not known here. No side effects.
     pub fn try_new(parts: ChatRequestParts) -> Result<Self, Error> {
         let ChatRequestParts {
@@ -343,7 +352,9 @@ fn validate_conversation(messages: &[ChatMessage]) -> Result<(), Error> {
                     return Err(agent_err!(InvalidRequest, "user message is empty"));
                 }
             }
-            ChatMessage::Assistant { blocks, tool_calls } => {
+            ChatMessage::Assistant {
+                blocks, tool_calls, ..
+            } => {
                 ensure_answered(&pending)?;
                 if blocks.is_empty() && tool_calls.is_empty() {
                     return Err(agent_err!(InvalidRequest, "assistant message is empty"));
@@ -370,8 +381,13 @@ fn ensure_answered(pending: &HashSet<&ProviderCallId>) -> Result<(), Error> {
 fn message_bytes(message: &ChatMessage) -> usize {
     match message {
         ChatMessage::User { text } => text.len(),
-        ChatMessage::Assistant { blocks, tool_calls } => {
+        ChatMessage::Assistant {
+            blocks,
+            tool_calls,
+            replay,
+        } => {
             let blocks = blocks.iter().map(|block| block.text.len());
+            let replay = replay.iter().map(|state| state.json().len());
             let calls = tool_calls.iter().map(|call| {
                 call.id()
                     .as_str()
@@ -379,7 +395,10 @@ fn message_bytes(message: &ChatMessage) -> usize {
                     .saturating_add(call.name().as_str().len())
                     .saturating_add(call.arguments().as_str().len())
             });
-            blocks.chain(calls).fold(0, usize::saturating_add)
+            blocks
+                .chain(calls)
+                .chain(replay)
+                .fold(0, usize::saturating_add)
         }
         ChatMessage::ToolResult { call_id, content } => {
             call_id.as_str().len().saturating_add(content.len())

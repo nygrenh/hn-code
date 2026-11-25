@@ -1,10 +1,12 @@
 //! Provider and tool ports of the Tau agent.
 //!
 //! [`ModelProvider`] streams one model round as [`ModelEvent`]s; [`Tool`] and
-//! [`ToolRegistry`] are the only way a model call reaches an effect. Adapters
-//! live in other crates; this crate performs no I/O.
+//! [`ToolRegistry`] are the only way a model call reaches an effect;
+//! [`ModelCatalogSource`] lists a provider's models. Adapters live in other
+//! crates; this crate performs no I/O.
 //!
-//! Error kinds: `Authentication`, `RateLimited` (with the provider's retry
+//! Error kinds: `Authentication`, `Billing` (the provider account cannot pay
+//! for the request), `RateLimited` (with the provider's retry
 //! hint), `InvalidRequest`, `ContextTooLarge`, `Timeout` (reported by the
 //! provider; Tau's own deadlines are the caller's), `Transport` (the connection
 //! failed or closed early), `Unavailable` (server-side failure),
@@ -17,6 +19,7 @@ error_base::define_error!(
     ErrorKind,
     agent_err {
         Authentication,
+        Billing,
         RateLimited { retry_after: Option<std::time::Duration> },
         InvalidRequest,
         ContextTooLarge,
@@ -32,6 +35,12 @@ error_base::define_error!(
     }
 );
 
+pub use catalog::{
+    CatalogDate, CatalogModelId, CatalogModelName, MAX_CATALOG_MODEL_ID_BYTES,
+    MAX_CATALOG_MODEL_NAME_BYTES, MAX_CATALOG_MODELS, Modality, ModalitySet, ModelCatalog,
+    ModelCatalogSource, ModelDescriptor, ModelParam, ModelPricing, ReasoningEffortName,
+    ReasoningEfforts, ReasoningSupport, SupportedParams,
+};
 pub use diff::{
     DiffFileSummary, DiffSummary, FileChange, FileDiff, Hunk, Line, LineOp, StructuredDiff,
 };
@@ -39,10 +48,12 @@ pub use model::{
     BlockIndex, BlockKind, FinishReason, ModelEvent, ModelProvider, ProviderCaps, ReasoningReplay,
     TokenUsage,
 };
+pub use replay::{MAX_REPLAY_STATE_BYTES, ReplayFormat, ReplayState};
 pub use request::{
     ChatBlock, ChatMessage, ChatRequest, ChatRequestParts, MAX_CHAT_REQUEST_BYTES,
     MAX_TOOLS_PER_REQUEST, ModelCallRef, ProviderCallId, ToolCallRequest,
 };
+pub use served::{MAX_SERVED_MODEL_BYTES, MAX_SERVED_PROVIDER_BYTES, ServedModel, ServedProvider};
 pub use tool::{
     BlobRef, BlobSink, Effect, EffectSet, MAX_TOOL_ARGS_BYTES, MAX_TOOL_ERROR_MESSAGE_BYTES,
     MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, OutputKind, PolicySubject, StaticToolRegistry,
@@ -50,9 +61,16 @@ pub use tool::{
     ToolRegistry, ToolStatus,
 };
 
+// Declared first so its macros are in scope for the modules below.
+#[macro_use]
+mod text;
+
+mod catalog;
 mod diff;
 mod model;
+mod replay;
 mod request;
+mod served;
 mod tool;
 
 pub mod prelude;
