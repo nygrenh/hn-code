@@ -141,6 +141,18 @@ pub enum ProfileChange {
     Clear,
 }
 
+/// How a profile edit changes the custom base URL.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub enum BaseUrlChange {
+    /// Unchanged.
+    #[default]
+    Keep,
+    /// Use this URL.
+    Set(String),
+    /// Use the provider default.
+    Clear,
+}
+
 /// How a policy edit changes the approval timeout.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum ApprovalTimeoutChange {

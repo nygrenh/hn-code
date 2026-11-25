@@ -25,6 +25,7 @@ mod lifecycle;
 mod outbox;
 mod projects;
 mod properties;
+mod providers;
 mod queue;
 mod resync;
 mod secrets;

@@ -6,14 +6,15 @@
 use crate::prelude::*;
 
 use event_log::{EncodedRecord, EventHash, EventSeq, verify_claimed};
+use event_records::re_exports::PicoUsd;
 use event_records::{
     Actor as RecordActor, ArgsContent, AttachmentRef, BlobRef, Content, DiffSummary, Usage,
 };
 use protocol::WireEvent;
 
 use crate::view::{
-    Actor, AttachmentView, BlobRefView, ContentView, DiffFileView, DiffSummaryView, FileChange,
-    IntegrityFailure, IntegrityFault, UsageView,
+    Actor, AttachmentView, BlobRefView, ContentView, CostView, DiffFileView, DiffSummaryView,
+    FileChange, IntegrityFailure, IntegrityFault, UsageView,
 };
 
 /// Decodes the record strictly and checks the redundant `seq` and `hash` copies.
@@ -106,12 +107,15 @@ pub(crate) fn attachment_view(attachment: &AttachmentRef) -> AttachmentView {
     }
 }
 
-pub(crate) const fn usage_view(usage: Usage) -> UsageView {
+pub(crate) fn usage_view(usage: Usage) -> UsageView {
+    let cost = |amount: Option<PicoUsd>| amount.map(|amount| CostView::from_pico(amount.as_pico()));
     UsageView {
         input: usage.input,
         output: usage.output,
         reasoning: usage.reasoning,
         cache_read: usage.cache_read,
         cache_write: usage.cache_write,
+        cost: cost(usage.cost),
+        upstream_cost: cost(usage.upstream_cost),
     }
 }

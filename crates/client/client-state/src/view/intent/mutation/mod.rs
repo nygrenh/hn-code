@@ -6,13 +6,13 @@ use id_base::{
     TurnId,
 };
 
-use super::super::catalog::ProfileParams;
+use super::super::catalog::{OpenRouterView, ProfileParams, ProviderView};
 use super::super::codes::{ItemKind, Mode};
 #[cfg(doc)]
 use super::IntentFailure;
 
 pub use params::{
-    AllowRule, ApplyTarget, ApprovalDecision, ApprovalTimeoutChange, ConflictPolicy,
+    AllowRule, ApplyTarget, ApprovalDecision, ApprovalTimeoutChange, BaseUrlChange, ConflictPolicy,
     ConflictResolution, Delivery, MAX_AUTO_REBASES, ProfileChange, QueueMove, RuleMatcher,
     SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides,
 };
@@ -220,8 +220,8 @@ pub enum Mutation {
         master: MasterId,
         /// Name.
         name: String,
-        /// Provider kind.
-        provider_kind: String,
+        /// Provider and the settings of its kind.
+        provider: ProviderView,
         /// Model.
         model: String,
         /// Custom base URL.
@@ -230,6 +230,26 @@ pub enum Mutation {
         params: ProfileParams,
         /// API key.
         secret: Option<SecretBytes>,
+    },
+    /// Edits a model profile; its provider kind is fixed. A stale
+    /// `expected_revision` fails with [`IntentFailure::Conflict`]; it is never rebased.
+    UpdateProfile {
+        /// The master.
+        master: MasterId,
+        /// The profile.
+        profile: ProfileId,
+        /// The profile revision this edit was made against.
+        expected_revision: u32,
+        /// New name; `None` keeps it.
+        name: Option<String>,
+        /// New model; `None` keeps it.
+        model: Option<String>,
+        /// Base URL change.
+        base_url: BaseUrlChange,
+        /// New parameters, replaced whole; `None` keeps them.
+        params: Option<ProfileParams>,
+        /// New OpenRouter settings, replaced whole; `None` keeps them.
+        openrouter: Option<Box<OpenRouterView>>,
     },
     /// Replaces a profile's stored API key. Sent once, never stored or resent.
     SetProfileSecret {
@@ -370,6 +390,8 @@ pub enum MutationKind {
     Stop,
     /// [`Mutation::AddProfile`].
     AddProfile,
+    /// [`Mutation::UpdateProfile`].
+    UpdateProfile,
     /// [`Mutation::SetProfileSecret`].
     SetProfileSecret,
     /// [`Mutation::RespondApproval`].
@@ -404,6 +426,7 @@ impl Mutation {
         match self {
             Self::RegisterProject { master, .. }
             | Self::AddProfile { master, .. }
+            | Self::UpdateProfile { master, .. }
             | Self::SetProfileSecret { master, .. }
             | Self::CreateInvite { master, .. }
             | Self::RevokeInvite { master, .. }
@@ -469,6 +492,7 @@ impl Mutation {
             Self::CancelQueueItem { .. } => MutationKind::CancelQueueItem,
             Self::Stop { .. } => MutationKind::Stop,
             Self::AddProfile { .. } => MutationKind::AddProfile,
+            Self::UpdateProfile { .. } => MutationKind::UpdateProfile,
             Self::SetProfileSecret { .. } => MutationKind::SetProfileSecret,
             Self::RespondApproval { .. } => MutationKind::RespondApproval,
             Self::Execute { .. } => MutationKind::Execute,
@@ -579,6 +603,6 @@ impl Mutation {
     /// Whether the outbox may write it to the device store (S3-3 §9.3): never a
     /// profile change, which may carry a secret, nor one that is sent once.
     pub(crate) const fn storable(&self) -> bool {
-        !self.sent_once() && !matches!(self, Self::AddProfile { .. })
+        !self.sent_once() && !matches!(self, Self::AddProfile { .. } | Self::UpdateProfile { .. })
     }
 }

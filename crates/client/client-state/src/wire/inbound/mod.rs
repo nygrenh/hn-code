@@ -5,9 +5,9 @@ use event_records::re_exports::BlobDigest;
 use id_base::MasterId;
 use protocol::{
     AllowRuleW, ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, DeviceInfo, End,
-    ErrorDetail, HasSecret, InviteCreated, InviteInfoW, IsSelf, MasterInfo, PreconditionCurrent,
-    ProfileInfo, ProfileParamsW, ProjectInfo, ServerBody, SessionDetail, SessionSummary,
-    StopAccepted, WireActor, WireError, WorkItemDetail, WorkItemPayload, WorkItemSummary,
+    ErrorDetail, InviteCreated, InviteInfoW, IsSelf, MasterInfo, PreconditionCurrent, ProjectInfo,
+    ServerBody, SessionDetail, SessionSummary, StopAccepted, WireActor, WireError, WorkItemDetail,
+    WorkItemPayload, WorkItemSummary,
 };
 
 use crate::error::timestamp;
@@ -16,11 +16,14 @@ use crate::view::{
     AttemptState, AttemptView, BlobChunkView, BlobRefView, ContentView, CreatedInvite, Delivery,
     DeviceInfoView, DeviceKind, Effects, FailureClass, IntentReply, InviteInfoView, InviteLink,
     ItemKind, ItemState, LaneKind, MasterInfoView, Mode, NotFoundEntity, PageCursor, PairingSecret,
-    PreconditionView, ProfileParams, ProfileView, ProjectView, ReasoningLevel, Replayed, RpcCode,
-    RpcFailure, RpcFailureDetail, RuleMatcher, SessionDetailView, SessionRow, SessionRuleView,
-    SessionStatus, StopAcceptedView, StopTargetView, TitleSource, ToolEffect, ToolView,
-    TurnOverrides, WorkItemDetailView, WorkItemView,
+    PreconditionView, ProjectView, ProviderKind, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
+    RuleMatcher, SessionDetailView, SessionRow, SessionRuleView, SessionStatus, StopAcceptedView,
+    StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides, WorkItemDetailView,
+    WorkItemView,
 };
+use provider::{model_page, profile_view};
+
+mod provider;
 
 pub(crate) const fn actor(actor: WireActor) -> Actor {
     match actor {
@@ -65,28 +68,6 @@ pub(crate) fn session_row(master: MasterId, session: SessionSummary) -> Result<S
         created_by: actor(session.created_by),
         created_at: timestamp("session.created_at_ms", session.created_at_ms)?,
     })
-}
-
-fn profile_view(master: MasterId, profile: ProfileInfo) -> ProfileView {
-    let ProfileParamsW {
-        max_output_tokens,
-        temperature_milli,
-        reasoning,
-    } = profile.params;
-    ProfileView {
-        id: Q::new(master, profile.profile_id),
-        name: profile.name,
-        provider_kind: profile.provider_kind,
-        model: profile.model,
-        base_url: profile.base_url,
-        params: ProfileParams {
-            max_output_tokens,
-            temperature_milli,
-            reasoning: reasoning.map(|level| ReasoningLevel::from_code(level.get())),
-        },
-        has_secret: profile.has_secret == HasSecret::Yes,
-        revision: profile.revision,
-    }
 }
 
 pub(crate) fn work_item(master: MasterId, item: WorkItemSummary) -> Result<WorkItemView, Error> {
@@ -197,7 +178,7 @@ fn master_info(info: MasterInfo) -> MasterInfoView {
         provider_kinds: info
             .provider_kinds
             .into_iter()
-            .map(|provider| (provider.kind, provider.label))
+            .map(|provider| (ProviderKind::from_code(provider.kind.get()), provider.label))
             .collect(),
         modes: info
             .modes
@@ -266,7 +247,7 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
             IntentReply::Session(session_row(master, body.session)?, replayed(body.replayed))
         }
         ServerBody::ProfileUpdated(body) => {
-            IntentReply::Profile(profile_view(master, body.profile), replayed(body.replayed))
+            IntentReply::Profile(profile_view(master, body.profile)?, replayed(body.replayed))
         }
         ServerBody::Enqueued(body) => IntentReply::Enqueued(
             Box::new(work_item(master, body.item)?),
@@ -316,10 +297,11 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
                 .profiles
                 .into_iter()
                 .map(|profile| profile_view(master, profile))
-                .collect(),
+                .collect::<Result<_, _>>()?,
             title_profile: body.title_profile,
         },
         ServerBody::MasterInfo(body) => IntentReply::MasterInfo(Box::new(master_info(body))),
+        ServerBody::ModelPage(body) => IntentReply::Models(Box::new(model_page(body)?)),
         ServerBody::BlobChunk(body) => IntentReply::BlobChunk(blob_chunk(body)),
         ServerBody::ApprovalResponded(body) => IntentReply::ApprovalResponded(
             ApprovalRespondedView {
