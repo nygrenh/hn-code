@@ -17,15 +17,19 @@ pub use attention::{
 };
 pub use blob::{AttemptView, BlobText, BlobTextStep, MAX_BLOB_TEXT_BYTES, WorkItemDetailView};
 pub use catalog::{
-    ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileParams,
-    ProfileView, ProjectView, SessionDetailView, SessionListView, SessionRow, SessionRuleView,
-    StopAcceptedView, StopTargetView, ToolView, ViewSource, WorkItemView,
+    ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, OpenRouterView,
+    ProfileParams, ProfileView, ProjectView, ProviderView, ReasoningChoice, SessionDetailView,
+    SessionListView, SessionRow, SessionRuleView, StopAcceptedView, StopTargetView, ToolView,
+    ViewSource, WorkItemView,
 };
 pub use codes::{
-    ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, DeviceKind, Effects,
-    FailureClass, FileChange, InterruptReason, ItemKind, ItemState, LaneKind, Mode, NotFoundEntity,
-    OutputStream, PolicyDecision, ReasoningLevel, RpcCode, SessionStatus, TitleSource, ToolEffect,
-    ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, WorkspaceAction, WorkspaceOutcome,
+    ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CatalogFreshness,
+    DataCollection, DeviceKind, Effects, FailureClass, FallbackPolicy, FileChange, InterruptReason,
+    ItemKind, ItemState, LaneKind, Modality, Mode, ModelParam, NotFoundEntity, OutputStream,
+    PageReset, ParameterPolicy, PolicyDecision, ProviderKind, Quantization, ReasoningBudgetSupport,
+    ReasoningLevel, ReasoningRequirement, ReasoningVisibility, Retention, RpcCode, SessionStatus,
+    SortBy, SortPartition, TitleSource, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase,
+    WorkspaceAction, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket,
@@ -36,7 +40,7 @@ pub use event::{
     ProtocolViolation, SessionChange,
 };
 pub use intent::{
-    AllowRule, ApplyTarget, ApprovalDecision, ApprovalFilter, ApprovalTimeoutChange,
+    AllowRule, ApplyTarget, ApprovalDecision, ApprovalFilter, ApprovalTimeoutChange, BaseUrlChange,
     ConflictPolicy, ConflictResolution, Delivery, DeltaPreference, FollowMode, IncludeArchived,
     Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MAX_AUTO_REBASES, Mutation,
     MutationKind, OutboxPersistence, OutboxRow, OutboxState, PageCursor, PreconditionView,
@@ -44,12 +48,17 @@ pub use intent::{
     SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides, UploadProgress,
 };
 pub use invite::{InviteParts, MAX_INVITE_ENDPOINTS, MAX_INVITE_LABEL};
+pub use models::{
+    CatalogRefresh, CivilDate, MAX_MODEL_PAGE, ModelPageView, ModelPricingView, ModelView,
+    ModelsQuery, ReasoningSupportView,
+};
+pub use money::{CostView, PriceView, format_usd};
 pub use queue::{ProvisionalItem, QueueEntry, QueueItemRow, QueueLane, QueueView};
 pub use rule::simple_argv;
 pub use session::{
     Actor, AttachmentView, BlobRefView, BlockState, BlockView, BranchPosition, ContentView,
-    KeptRecordView, MessageOrigin, OpenBlock, ProjectionState, SessionView, StreamState, SyncState,
-    TranscriptEntry, TurnFinish, TurnState, TurnView, UsageView, UserMessageView,
+    KeptRecordView, MessageOrigin, OpenBlock, ProjectionState, RoundView, SessionView, StreamState,
+    SyncState, TranscriptEntry, TurnFinish, TurnState, TurnView, UsageView, UserMessageView,
 };
 pub use tool::{
     ApprovalCardState, ApprovalResolution, ApprovalView, DiffFileView, DiffSummaryView, LiveOutput,
@@ -66,6 +75,8 @@ mod devices;
 mod event;
 mod intent;
 mod invite;
+mod models;
+mod money;
 mod queue;
 mod rule;
 mod session;

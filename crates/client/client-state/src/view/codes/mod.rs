@@ -5,6 +5,12 @@
 )]
 use crate::prelude::*;
 
+pub use provider::{
+    CatalogFreshness, DataCollection, FallbackPolicy, Modality, ModelParam, PageReset,
+    ParameterPolicy, ProviderKind, Quantization, ReasoningBudgetSupport, ReasoningRequirement,
+    ReasoningVisibility, Retention, SortBy, SortPartition,
+};
+
 /// Declares a view code from one table; values match the wire and event registries.
 macro_rules! view_code {
     ($(#[$meta:meta])* $name:ident { $($variant:ident = $value:literal => $text:literal),+ $(,)? }) => {
@@ -56,6 +62,9 @@ macro_rules! view_code {
         }
     };
 }
+
+// Declared after the macro so it can use `view_code!`.
+mod provider;
 
 view_code!(
     /// Session policy mode.
@@ -115,6 +124,7 @@ view_code!(
         ResourceBusy = 13 => "resource_busy",
         Internal = 14 => "internal",
         Rejected = 15 => "rejected",
+        ProviderBilling = 16 => "provider_billing",
     }
 );
 view_code!(
@@ -195,7 +205,14 @@ view_code!(
 );
 view_code!(
     /// Provider reasoning effort.
-    ReasoningLevel { Low = 1 => "low", Medium = 2 => "medium", High = 3 => "high" }
+    ReasoningLevel {
+        Low = 1 => "low",
+        Medium = 2 => "medium",
+        High = 3 => "high",
+        Minimal = 4 => "minimal",
+        XHigh = 5 => "xhigh",
+        Max = 6 => "max",
+    }
 );
 view_code!(
     /// A tool effect class.

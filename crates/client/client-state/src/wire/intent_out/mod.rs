@@ -10,10 +10,10 @@ use protocol::{
     AddProfile, AllowRuleSpecW, ArchiveProject, ArchiveSession, Archived, BlobRefW, ClientBody,
     CreateInvite, CreateSession, Decision, DeleteSession, GetMasterInfo, GetSession, GetWorkItem,
     ListApprovals, ListDevices, ListInvites, ListProfiles, ListProjects, ListQueue, ListSessions,
-    MAX_INLINE_TEXT, MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken, ProfileParamsW, ReadBlob,
-    ReasoningLevel, RegisterProject, RenameDevice, RenameSession, RespondApproval, RevokeDevice,
-    RevokeInvite, SearchSessions, SessionPolicySpec, UnarchiveProject, UnarchiveSession,
-    UpdateProject, WireBytes, WireDigest,
+    MAX_INLINE_TEXT, MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken, ReadBlob, RegisterProject,
+    RenameDevice, RenameSession, RespondApproval, RevokeDevice, RevokeInvite, SearchSessions,
+    SessionPolicySpec, UnarchiveProject, UnarchiveSession, UpdateProfile, UpdateProject, WireBytes,
+    WireDigest,
 };
 
 use crate::outbox::MESSAGE_MEDIA_TYPE;
@@ -22,6 +22,7 @@ use crate::view::{
     Mutation, ReadRequest, RuleMatcher, SessionPolicyChoice, TurnOverrides,
 };
 
+mod provider;
 mod work;
 
 pub(crate) fn wire_mode(mode: Mode) -> protocol::Mode {
@@ -193,25 +194,42 @@ pub(crate) fn mutation_body(
         }),
         Mutation::AddProfile {
             name,
-            provider_kind,
+            provider,
             model,
             base_url,
             params,
             secret,
             ..
-        } => ClientBody::AddProfile(AddProfile {
+        } => {
+            let (provider_kind, openrouter) = provider::wire_provider(provider);
+            ClientBody::AddProfile(AddProfile {
+                name: name.clone(),
+                provider_kind,
+                model: model.clone(),
+                base_url: base_url.clone(),
+                params: provider::wire_params(params),
+                openrouter,
+                secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
+                idempotency_key: key,
+            })
+        }
+        Mutation::UpdateProfile {
+            profile,
+            expected_revision,
+            name,
+            model,
+            base_url,
+            params,
+            openrouter,
+            ..
+        } => ClientBody::UpdateProfile(UpdateProfile {
+            profile_id: *profile,
+            expected_revision: *expected_revision,
             name: name.clone(),
-            provider_kind: provider_kind.clone(),
             model: model.clone(),
-            base_url: base_url.clone(),
-            params: ProfileParamsW {
-                max_output_tokens: params.max_output_tokens,
-                temperature_milli: params.temperature_milli,
-                reasoning: params
-                    .reasoning
-                    .map(|level| ReasoningLevel::new(level.code())),
-            },
-            secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
+            base_url: provider::wire_base_url(base_url),
+            params: params.as_ref().map(provider::wire_params),
+            openrouter: openrouter.as_deref().map(provider::wire_openrouter),
             idempotency_key: key,
         }),
         Mutation::SetProfileSecret {
@@ -333,6 +351,7 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
         ReadRequest::ListDevices(_) => ClientBody::ListDevices(ListDevices {}),
         ReadRequest::ListInvites(_) => ClientBody::ListInvites(ListInvites {}),
         ReadRequest::GetMasterInfo(_) => ClientBody::GetMasterInfo(GetMasterInfo {}),
+        ReadRequest::ListModels(_, query) => ClientBody::ListModels(provider::list_models(query)),
         ReadRequest::ReadBlob {
             session,
             digest,

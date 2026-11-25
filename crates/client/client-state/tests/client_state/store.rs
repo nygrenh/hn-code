@@ -210,7 +210,7 @@ fn secret_bearing_and_invite_intents_are_never_written_to_the_outbox() {
         Intent::Mutate(Mutation::AddProfile {
             master: master(),
             name: String::from("p"),
-            provider_kind: String::from("openai"),
+            provider: tau_client_state::view::ProviderView::OpenAi,
             model: String::from("gpt"),
             base_url: None,
             params: tau_client_state::view::ProfileParams::default(),

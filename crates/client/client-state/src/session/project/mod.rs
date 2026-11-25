@@ -17,9 +17,9 @@ use id_base::TurnId;
 use super::SessionModel;
 use crate::view::{
     BlockAbortReason, BlockKind, BlockState, BlockView, Effects, FailureClass, IntegrityFailure,
-    IntegrityFault, InterruptReason, MessageOrigin, Mode, OpenBlock, SessionChange, StreamState,
-    TitleSource, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView,
-    UserMessageView,
+    IntegrityFault, InterruptReason, MessageOrigin, Mode, OpenBlock, RoundView, SessionChange,
+    StreamState, TitleSource, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState,
+    TurnView, UserMessageView,
 };
 use crate::wire::events::{actor_view, attachment_view, content_view, usage_view};
 
@@ -171,6 +171,7 @@ impl SessionModel {
                 round: 0,
             },
             usage: crate::view::UsageView::default(),
+            rounds: Vec::new(),
             entries: Vec::new(),
         }));
         changes.push(SessionChange::TurnStarted(body.turn_id));
@@ -275,12 +276,20 @@ impl SessionModel {
         body: &ModelCallCompleted,
     ) -> Result<(), IntegrityFailure> {
         let usage = usage_view(body.usage);
-        let total = &mut self.turn_mut(body.turn_id, seq)?.usage;
-        total.input = total.input.saturating_add(usage.input);
-        total.output = total.output.saturating_add(usage.output);
-        total.reasoning = total.reasoning.saturating_add(usage.reasoning);
-        total.cache_read = total.cache_read.saturating_add(usage.cache_read);
-        total.cache_write = total.cache_write.saturating_add(usage.cache_write);
+        let turn = self.turn_mut(body.turn_id, seq)?;
+        turn.usage = turn.usage.saturating_add(usage);
+        turn.rounds.push(RoundView {
+            round: body.round,
+            usage,
+            served_model: body
+                .served_model
+                .as_ref()
+                .map(|text| text.as_str().to_owned()),
+            served_provider: body
+                .served_provider
+                .as_ref()
+                .map(|text| text.as_str().to_owned()),
+        });
         Ok(())
     }
 
