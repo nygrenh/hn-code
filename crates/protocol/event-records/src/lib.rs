@@ -88,7 +88,8 @@ pub use record::{ChainLink, EventRecord, RecordMeta};
 pub use seq::EventSeq;
 pub use shared::{
     AllowRule, ArgsContent, AttachmentName, AttachmentRef, BlobRef, Content, DiffFile, DiffSummary,
-    GitRev, MAX_BLOB_BYTES, MediaType, StopTarget, Usage,
+    GitRev, MAX_BLOB_BYTES, MediaType, REPLAY_MEDIA_TYPE, ReplayBody, ReplayContent, StopTarget,
+    Usage,
 };
 pub use text::{BoundedBytes, BoundedText};
 pub use vec::BoundedVec;

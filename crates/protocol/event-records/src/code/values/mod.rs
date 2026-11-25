@@ -35,6 +35,7 @@ open_code!(
         ResourceBusy = 13,
         Internal = 14,
         Rejected = 15,
+        ProviderBilling = 16,
     }
 );
 open_code!(

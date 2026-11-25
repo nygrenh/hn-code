@@ -4736,6 +4736,7 @@ dependencies = [
  "tau-error-base",
  "tau-id-base",
  "tau-integrity-base",
+ "tau-money-base",
  "tau-serde-base",
  "tau-time-base",
 ]

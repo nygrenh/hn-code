@@ -6,7 +6,7 @@ use time_base::Timestamp;
 use crate::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, ArgsContent, BlobRef,
     BlockAborted, BlockCompleted, BlockStarted, BoundedText, Content, Criticality, MAX_EVENT_BYTES,
-    Mode, ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, SessionCreated,
+    Mode, ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, ReplayBody, SessionCreated,
     SteerDelivered, StopApplied, StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested,
     ToolCallStarted, TurnFinished, TurnStarted, UserMessage, WorkspaceActionFinished,
     WorkspaceActionStarted, WorkspacePrepared, body::REGISTRY, record::RecordWire,
@@ -18,6 +18,7 @@ mod body_rules;
 mod body_snapshots;
 mod header;
 mod max;
+mod model_call;
 mod snapshot;
 
 const SESSION: SessionId = SessionId::from_bytes([7; 16]);
@@ -146,6 +147,8 @@ fn max_content_choice_is_the_larger_variant() {
     let len = |value: &dyn erased::Encode| value.encoded_len();
     assert!(len(&Content::max_instance()) > len(&blob));
     assert!(len(&ArgsContent::max_instance()) > len(&args_blob));
+    let replay_blob = ReplayBody::Blob(BlobRef::max_instance());
+    assert!(len(&ReplayBody::max_instance()) > len(&replay_blob));
 }
 
 mod erased {

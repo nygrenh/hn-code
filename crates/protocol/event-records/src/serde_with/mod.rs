@@ -47,3 +47,23 @@ pub(crate) mod option_timestamp {
             .map_err(de::Error::custom)
     }
 }
+
+/// `Option<PicoUsd>` as `Option<u64>` picodollars.
+pub(crate) mod option_pico_usd {
+    use money_base::PicoUsd;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(crate) fn serialize<S>(value: &Option<PicoUsd>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        value.map(PicoUsd::as_pico).serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Option<PicoUsd>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Option::<u64>::deserialize(deserializer)?.map(PicoUsd::from_pico))
+    }
+}

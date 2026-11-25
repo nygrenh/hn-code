@@ -5,8 +5,8 @@ use id_base::{BlockId, ItemId, MessageId, ProfileId, TurnId};
 
 use crate::{
     AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content, Effects,
-    FailureClass, FinishReason, InterruptReason, Mode, ModelCallStatus, TurnOrigin, TurnOutcome,
-    Usage,
+    FailureClass, FinishReason, InterruptReason, Mode, ModelCallStatus, ReplayContent, TurnOrigin,
+    TurnOutcome, Usage,
 };
 
 event_body!(
@@ -88,6 +88,9 @@ event_body!(
         usage: Usage,
         latency_ms: u64,
         first_event_ms: Option<u64>,
+        served_model: Option<BoundedText<128>>,
+        served_provider: Option<BoundedText<64>>,
+        replay: Option<ReplayContent>,
     }
 );
 

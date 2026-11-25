@@ -10,6 +10,7 @@ use id_base::{
     ToolCallId, TurnId,
 };
 use integrity_base::BlobDigest;
+use money_base::PicoUsd;
 use time_base::Timestamp;
 
 use crate::{
@@ -17,8 +18,8 @@ use crate::{
     BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, Content, DiffFile,
     DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FinishReason, GitRev,
     InterruptReason, ItemState, MAX_BLOB_BYTES, Matcher, MediaType, Mode, ModelCallStatus,
-    PolicyDecision, RecoveryReason, StopResult, StopScope, StopTarget, TitleSource, ToolStatus,
-    TurnOrigin, TurnOutcome, Usage, WorkspaceAction, WorkspaceOutcome,
+    PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, StopResult, StopScope, StopTarget,
+    TitleSource, ToolStatus, TurnOrigin, TurnOutcome, Usage, WorkspaceAction, WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -66,6 +67,8 @@ max_value!(
         reasoning: u64::MAX,
         cache_read: u64::MAX,
         cache_write: u64::MAX,
+        cost: Some(PicoUsd::MAX),
+        upstream_cost: Some(PicoUsd::MAX),
     },
     BlobRef => BlobRef {
         digest: BlobDigest::from_bytes([0xff; 32]),
@@ -74,6 +77,11 @@ max_value!(
     },
     Content => Content::Inline(MaxInstance::max_instance()),
     ArgsContent => ArgsContent::Inline(MaxInstance::max_instance()),
+    ReplayContent => ReplayContent {
+        format: MaxInstance::max_instance(),
+        body: MaxInstance::max_instance(),
+    },
+    ReplayBody => ReplayBody::Inline(MaxInstance::max_instance()),
     AttachmentRef => AttachmentRef {
         blob: MaxInstance::max_instance(),
         name: AttachmentName::new("n".repeat(255)).expect("valid name"),
