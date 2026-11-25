@@ -34,8 +34,8 @@ pub(super) async fn read(
     prompt: &str,
     visibility: InputVisibility,
 ) -> Result<Zeroizing<String>, Error> {
-    write(prompt)?;
     let _raw = RawMode::enter()?;
+    write(prompt)?;
     let mut events = EventStream::new();
     let mut text = Zeroizing::new(String::with_capacity(8192));
     loop {
