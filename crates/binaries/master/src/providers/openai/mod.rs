@@ -3,7 +3,6 @@ use crate::prelude::*;
 
 use agent_openai::{OpenAiConfig, ReasoningEffort};
 use catalog::{ModelProfile, ReasoningConfig, ReasoningEffort as ProfileEffort};
-use observe_base::tracing::warn;
 
 /// Sent as the bearer token for profiles stored without a secret (local servers).
 const NO_SECRET_KEY: &str = "unused";
@@ -37,11 +36,7 @@ pub(crate) fn openai_config(
     }
     let effort = match params.reasoning {
         ReasoningConfig::Default => return Ok(config),
-        ReasoningConfig::Off => {
-            // The adapter has no "none" effort, so the endpoint's default applies.
-            warn!(profile = %parts.profile_id, "openai adapter cannot turn reasoning off");
-            return Ok(config);
-        }
+        ReasoningConfig::Off => ReasoningEffort::None,
         ReasoningConfig::Budget(_) => {
             return Err(master_err!(
                 Config,

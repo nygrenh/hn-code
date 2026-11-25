@@ -105,14 +105,14 @@ fn openai_profiles_map_params_and_effort() {
 }
 
 #[test]
-fn openai_reasoning_off_sends_no_effort() {
+fn openai_reasoning_off_sends_effort_none() {
     let params = ProfileParams {
         reasoning: ReasoningConfig::Off,
         ..ProfileParams::default()
     };
     let profile = profile(ProviderSettings::OpenAi, None, params);
     let config = openai_config(&profile, None).unwrap();
-    assert_eq!(config.reasoning_effort(), None);
+    assert_eq!(config.reasoning_effort(), Some(OpenAiEffort::None));
 }
 
 #[test]
