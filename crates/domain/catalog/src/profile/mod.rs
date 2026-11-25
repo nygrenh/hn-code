@@ -2,25 +2,26 @@
 //! this module can hold one.
 use crate::prelude::*;
 
-use crate::{Precondition, Revision};
+use crate::{Precondition, Revision, UpdateProfile};
 
+pub use openrouter::{
+    DataCollection, FallbackModels, FallbackPolicy, LatencyMillis, MAX_FALLBACK_MODELS,
+    MAX_ROUTING_PROVIDERS, MaxPrice, OpenRouterSettings, ParameterPolicy, ProviderRouting,
+    ProviderRoutingParts, ProviderSlug, Quantization, RetentionPolicy, RoutingSort, SortBy,
+    SortPartition, TokensPerSecond,
+};
+pub use provider::{ProviderKind, ProviderSettings};
+pub use reasoning::{ReasoningBudgetTokens, ReasoningConfig, ReasoningEffort, ReasoningVisibility};
 pub use values::{
     BaseUrl, ContextWindowTokens, CredentialRef, MaxOutputTokens, ModelName, ProfileName,
-    ProviderKind, TemperatureMilli,
+    TemperatureMilli,
 };
 
+mod openrouter;
+mod provider;
+mod reasoning;
+mod rules;
 mod values;
-
-/// Provider reasoning effort.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ReasoningEffort {
-    /// Low effort.
-    Low,
-    /// Medium effort.
-    Medium,
-    /// High effort.
-    High,
-}
 
 /// Whether a profile has a secret, and which key-store entry holds it.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -40,8 +41,10 @@ pub struct ProfileParams {
     pub context_window_tokens: Option<ContextWindowTokens>,
     /// Temperature in milli-units.
     pub temperature_milli: Option<TemperatureMilli>,
-    /// Reasoning effort.
-    pub reasoning_effort: Option<ReasoningEffort>,
+    /// How the model reasons.
+    pub reasoning: ReasoningConfig,
+    /// Whether reasoning text is returned.
+    pub reasoning_visibility: ReasoningVisibility,
 }
 
 /// The fields of a [`ModelProfile`], validated together on construction.
@@ -51,8 +54,8 @@ pub struct ModelProfileParts {
     pub profile_id: ProfileId,
     /// Unique name.
     pub name: ProfileName,
-    /// Provider factory name.
-    pub provider_kind: ProviderKind,
+    /// Provider kind and its settings; the kind is immutable.
+    pub provider: ProviderSettings,
     /// Model name.
     pub model: ModelName,
     /// Endpoint override.
@@ -102,12 +105,14 @@ pub struct ProfileListing {
 }
 
 impl ModelProfile {
-    /// Validates a stored profile.
+    /// Validates a profile, including the rules of its provider kind.
     ///
     /// # Errors
     ///
     /// Returns [`ErrorKind::Corrupt`] when the credential reference names another
-    /// profile's key.
+    /// profile's key; [`ErrorKind::Invalid`] on `reasoning` when the kind does not
+    /// support the reasoning settings, and on `fallback_models` when a fallback is
+    /// the primary model.
     pub fn from_parts(parts: ModelProfileParts) -> Result<Self, Error> {
         if let SecretState::Set(credential) = &parts.secret
             && !credential.belongs_to(parts.profile_id)
@@ -120,7 +125,44 @@ impl ModelProfile {
                 "credential reference names another profile"
             ));
         }
+        rules::check_provider(&parts)?;
         Ok(Self { parts })
+    }
+
+    /// Applies `update`'s changes and revalidates. The caller checks the revision
+    /// first and bumps it and the audit fields after. A provider replaces the whole
+    /// settings value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Invalid`] on `provider_kind` when the update changes the
+    /// kind, or any [`ModelProfile::from_parts`] error of the result.
+    pub fn apply_update(self, update: &UpdateProfile) -> Result<Self, Error> {
+        let mut parts = self.parts;
+        if let Some(provider) = &update.provider {
+            if provider.kind() != parts.provider.kind() {
+                return Err(catalog_err!(
+                    Invalid {
+                        field: "provider_kind"
+                    },
+                    "a profile's provider kind cannot change"
+                ));
+            }
+            parts.provider = provider.clone();
+        }
+        if let Some(name) = &update.name {
+            parts.name = name.clone();
+        }
+        if let Some(model) = &update.model {
+            parts.model = model.clone();
+        }
+        if let Some(base_url) = &update.base_url {
+            parts.base_url = base_url.clone();
+        }
+        if let Some(params) = update.params {
+            parts.params = params;
+        }
+        Self::from_parts(parts)
     }
 
     /// Returns the validated fields.

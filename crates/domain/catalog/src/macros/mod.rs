@@ -51,6 +51,89 @@ macro_rules! text_newtype {
     };
 }
 
+/// Generates a copyable number newtype with an inclusive range check.
+macro_rules! bounded_param {
+    ($(#[$meta:meta])* $name:ident, $inner:ty, $field:literal, $min:expr, $max:expr) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        pub struct $name($inner);
+
+        impl $name {
+            /// Largest accepted value.
+            pub const MAX: $inner = $max;
+
+            /// Returns the value.
+            #[must_use]
+            pub const fn get(self) -> $inner {
+                self.0
+            }
+        }
+
+        impl TryFrom<$inner> for $name {
+            type Error = crate::Error;
+
+            fn try_from(value: $inner) -> Result<Self, crate::Error> {
+                if ($min..=$max).contains(&value) {
+                    Ok(Self(value))
+                } else {
+                    Err(catalog_err!(
+                        Invalid { field: $field },
+                        concat!($field, " is out of range")
+                    ))
+                }
+            }
+        }
+    };
+}
+
+/// Generates a closed enum with stable lowercase names for storage and providers.
+macro_rules! named_enum {
+    (
+        $(#[$meta:meta])* $name:ident, $field:literal {
+            $($(#[$vmeta:meta])* $variant:ident => $text:literal),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        pub enum $name {
+            $($(#[$vmeta])* $variant),+
+        }
+
+        impl $name {
+            /// Every variant, in declaration order.
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            /// Returns the stable name.
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text),+
+                }
+            }
+        }
+
+        impl ::std::fmt::Display for $name {
+            fn fmt(&self, formatter: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                formatter.write_str(self.as_str())
+            }
+        }
+
+        impl TryFrom<&str> for $name {
+            type Error = crate::Error;
+
+            fn try_from(value: &str) -> Result<Self, crate::Error> {
+                match value {
+                    $($text => Ok(Self::$variant),)+
+                    _ => Err(catalog_err!(
+                        Invalid { field: $field },
+                        concat!($field, " is not a known name")
+                    )),
+                }
+            }
+        }
+    };
+}
+
 /// Generates a counter stored as a non-negative SQLite `INTEGER`.
 macro_rules! seq_newtype {
     ($(#[$meta:meta])* $name:ident, $field:literal, $min:expr) => {

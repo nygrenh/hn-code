@@ -13,15 +13,6 @@ text_newtype!(
     64
 );
 text_newtype!(
-    /// The provider factory name. Format only: an unregistered kind makes a profile
-    /// unusable, not corrupt.
-    ProviderKind,
-    "provider_kind",
-    1,
-    32,
-    check_provider_kind
-);
-text_newtype!(
     /// The provider's model name.
     ModelName,
     "model",
@@ -44,37 +35,6 @@ text_newtype!(
     58,
     check_credential_ref
 );
-
-macro_rules! bounded_param {
-    ($(#[$meta:meta])* $name:ident, $inner:ty, $field:literal, $min:expr, $max:expr) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-        pub struct $name($inner);
-
-        impl $name {
-            /// Returns the value.
-            #[must_use]
-            pub const fn get(self) -> $inner {
-                self.0
-            }
-        }
-
-        impl TryFrom<$inner> for $name {
-            type Error = Error;
-
-            fn try_from(value: $inner) -> Result<Self, Error> {
-                if ($min..=$max).contains(&value) {
-                    Ok(Self(value))
-                } else {
-                    Err(catalog_err!(
-                        Invalid { field: $field },
-                        concat!($field, " is out of range")
-                    ))
-                }
-            }
-        }
-    };
-}
 
 bounded_param!(
     /// Upper bound on a model reply.
@@ -166,21 +126,6 @@ fn check_credential_ref(value: &str) -> Result<(), Error> {
                 field: "credential_ref"
             },
             "credential reference does not name a provider key"
-        ))
-    }
-}
-
-fn check_provider_kind(value: &str) -> Result<(), Error> {
-    if value.bytes().all(|byte| {
-        byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
-    }) {
-        Ok(())
-    } else {
-        Err(catalog_err!(
-            Invalid {
-                field: "provider_kind"
-            },
-            "provider kind has a character outside a-z, 0-9, _ and -"
         ))
     }
 }
