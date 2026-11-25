@@ -66,9 +66,13 @@ pub use invite::{
 };
 pub use master::{KeyStoreBackend, MasterDisplayName, MasterMetadata, MasterParts, NewMaster};
 pub use profile::{
-    BaseUrl, ContextWindowTokens, CredentialRef, MaxOutputTokens, ModelName, ModelProfile,
-    ModelProfileParts, ProfileListing, ProfileName, ProfileParams, ProfileUsage, ProviderKind,
-    ReasoningEffort, SecretState, TemperatureMilli,
+    BaseUrl, ContextWindowTokens, CredentialRef, DataCollection, FallbackModels, FallbackPolicy,
+    LatencyMillis, MAX_FALLBACK_MODELS, MAX_ROUTING_PROVIDERS, MaxOutputTokens, MaxPrice,
+    ModelName, ModelProfile, ModelProfileParts, OpenRouterSettings, ParameterPolicy,
+    ProfileListing, ProfileName, ProfileParams, ProfileUsage, ProviderKind, ProviderRouting,
+    ProviderRoutingParts, ProviderSettings, ProviderSlug, Quantization, ReasoningBudgetTokens,
+    ReasoningConfig, ReasoningEffort, ReasoningVisibility, RetentionPolicy, RoutingSort,
+    SecretState, SortBy, SortPartition, TemperatureMilli, TokensPerSecond,
 };
 pub use project::{BranchName, Project, ProjectName, ProjectSlug, RepoPath};
 pub use query::{
