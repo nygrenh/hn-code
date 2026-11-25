@@ -1293,8 +1293,20 @@ dependencies = [
  "tau-exec",
  "tau-id-base",
  "tau-integrity-base",
+ "tau-money-base",
  "tau-runtime-base",
+ "tau-time-base",
  "tau-worktree",
+]
+
+[[package]]
+name = "tau-agent-http-base"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "reqwest",
+ "tau-error-base",
+ "tau-runtime-base",
 ]
 
 [[package]]
@@ -1303,14 +1315,33 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "futures-util",
- "reqwest",
  "serde",
  "tau-agent",
+ "tau-agent-http-base",
  "tau-base",
  "tau-error-base",
  "tau-json-base",
  "tau-observe-base",
  "tau-runtime-base",
+ "zeroize",
+]
+
+[[package]]
+name = "tau-agent-openrouter"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "serde",
+ "tau-agent",
+ "tau-agent-http-base",
+ "tau-base",
+ "tau-error-base",
+ "tau-json-base",
+ "tau-money-base",
+ "tau-observe-base",
+ "tau-runtime-base",
+ "tau-time-base",
  "zeroize",
 ]
 
@@ -1368,6 +1399,7 @@ dependencies = [
  "tau-error-base",
  "tau-id-base",
  "tau-integrity-base",
+ "tau-money-base",
  "tau-serde-base",
  "tau-time-base",
 ]
@@ -1388,12 +1420,15 @@ version = "0.0.0"
 dependencies = [
  "arbitrary",
  "libfuzzer-sys",
+ "tau-agent-http-base",
  "tau-agent-openai",
+ "tau-agent-openrouter",
  "tau-codec-postcard",
  "tau-crypto",
  "tau-event-records",
  "tau-id-base",
  "tau-key-store",
+ "tau-money-base",
  "tau-protocol",
  "tau-secure-channel",
  "tau-worktree",
@@ -1434,6 +1469,13 @@ dependencies = [
  "tau-crypto",
  "tau-error-base",
  "zeroize",
+]
+
+[[package]]
+name = "tau-money-base"
+version = "0.1.0"
+dependencies = [
+ "tau-error-base",
 ]
 
 [[package]]

@@ -1,0 +1,4 @@
+data: {"choices":[{"delta":{"content":"partial"}}]}
+
+data: {"id":"cmpl-1","object":"chat.completion.chunk","provider":"openai","error":{"code":429,"message":"slow down"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}
+

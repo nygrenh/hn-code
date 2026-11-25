@@ -1,0 +1,6 @@
+: keep-alive
+
+event: x
+data: a
+data: b
+
