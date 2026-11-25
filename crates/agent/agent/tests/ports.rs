@@ -19,7 +19,7 @@ use std::{
 use tau_agent::{
     re_exports::{
         BlobDigest, BlockingPool, BoxFuture, BoxStream, CancellationToken, CommandExecutor,
-        OutputSpool, OutputStream, SessionId, TurnId,
+        OutputSpool, OutputStream, PicoUsd, SessionId, TurnId,
     },
     *,
 };
@@ -51,6 +51,7 @@ fn assistant_calls(ids: &[&str]) -> ChatMessage {
     ChatMessage::Assistant {
         blocks: Vec::new(),
         tool_calls: ids.iter().map(|call_id| tool_call(call_id)).collect(),
+        replay: None,
     }
 }
 
@@ -100,6 +101,7 @@ impl ModelProvider for EchoProvider {
             tool_calls: false,
             thinking: false,
             reasoning_replay: ReasoningReplay::NotRequired,
+            replay_format: None,
         }
     }
 }
@@ -551,6 +553,148 @@ fn rate_limited_kind_carries_the_retry_hint() {
     };
     assert_ne!(kind, ErrorKind::RateLimited { retry_after: None });
 }
+
+fn replay(json: &str) -> ReplayState {
+    ReplayState::try_new(ReplayFormat::OpenRouterReasoningDetailsV1, json).unwrap()
+}
+
+fn text_block(text: String) -> ChatBlock {
+    ChatBlock {
+        kind: BlockKind::Text,
+        text,
+    }
+}
+
+#[test]
+fn replay_format_tag_round_trips_and_unknown_tags_are_rejected() {
+    let format = ReplayFormat::OpenRouterReasoningDetailsV1;
+    assert_eq!(format.as_str(), "openrouter.reasoning_details.v1");
+    assert_eq!(ReplayFormat::try_from(format.as_str()).unwrap(), format);
+    for bad in [
+        "",
+        "openrouter.reasoning_details.v2",
+        "OPENROUTER.REASONING_DETAILS.V1",
+    ] {
+        assert_eq!(
+            ReplayFormat::try_from(bad).unwrap_err().kind(),
+            ErrorKind::InvalidRequest,
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn replay_state_rejects_empty_and_oversized_bodies() {
+    let format = ReplayFormat::OpenRouterReasoningDetailsV1;
+    assert_eq!(
+        ReplayState::try_new(format, "").unwrap_err().kind(),
+        ErrorKind::InvalidRequest
+    );
+    let over = "x".repeat(MAX_REPLAY_STATE_BYTES + 1);
+    assert_eq!(
+        ReplayState::try_new(format, over).unwrap_err().kind(),
+        ErrorKind::InvalidRequest
+    );
+    let max = ReplayState::try_new(format, "x".repeat(MAX_REPLAY_STATE_BYTES)).unwrap();
+    assert_eq!(max.json().len(), MAX_REPLAY_STATE_BYTES);
+    assert_eq!(max.format(), format);
+}
+
+#[test]
+fn replay_state_debug_hides_its_body() {
+    let state = replay(r#"[{"type":"reasoning.encrypted","data":"secret-blob"}]"#);
+    let debug = format!("{state:?}");
+    assert!(debug.contains("json_bytes"));
+    assert!(!debug.contains("secret-blob"));
+}
+
+#[test]
+fn assistant_replay_counts_toward_the_request_size() {
+    let small = ChatMessage::Assistant {
+        blocks: vec![text_block("hi".to_owned())],
+        tool_calls: Vec::new(),
+        replay: Some(replay("[1]")),
+    };
+    let accepted = request(vec![user("q"), small, user("r")]).unwrap();
+    assert_eq!(accepted.input_bytes(), 1 + 2 + 3 + 1);
+
+    // Two text halves fit the bound only without the replay bodies.
+    let half = MAX_CHAT_REQUEST_BYTES / 2 - MAX_REPLAY_STATE_BYTES / 2;
+    let big = |fill: &str| ChatMessage::Assistant {
+        blocks: vec![text_block(fill.repeat(half))],
+        tool_calls: Vec::new(),
+        replay: Some(replay(&"x".repeat(MAX_REPLAY_STATE_BYTES))),
+    };
+    let messages = vec![user("q"), big("y"), user("r"), big("z")];
+    assert_eq!(
+        request(messages).unwrap_err().kind(),
+        ErrorKind::ContextTooLarge
+    );
+}
+
+#[test]
+fn assistant_with_only_replay_state_is_empty() {
+    let message = ChatMessage::Assistant {
+        blocks: Vec::new(),
+        tool_calls: Vec::new(),
+        replay: Some(replay("[]")),
+    };
+    assert_eq!(
+        request(vec![user("q"), message]).unwrap_err().kind(),
+        ErrorKind::InvalidRequest
+    );
+}
+
+#[test]
+fn served_names_reject_empty_control_and_oversized_text() {
+    assert_eq!(
+        ServedModel::try_new("vendor/model").unwrap().as_str(),
+        "vendor/model"
+    );
+    assert!(ServedModel::try_new("m".repeat(MAX_SERVED_MODEL_BYTES)).is_ok());
+    assert!(ServedProvider::try_new("p".repeat(MAX_SERVED_PROVIDER_BYTES)).is_ok());
+    for bad in [
+        String::new(),
+        "a\nb".to_owned(),
+        "m".repeat(MAX_SERVED_MODEL_BYTES + 1),
+    ] {
+        assert_eq!(
+            ServedModel::try_new(bad).unwrap_err().kind(),
+            ErrorKind::InvalidResponse
+        );
+    }
+    assert_eq!(
+        ServedProvider::try_new("p".repeat(MAX_SERVED_PROVIDER_BYTES + 1))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidResponse
+    );
+}
+
+#[test]
+fn token_usage_defaults_to_unreported_cost() {
+    let usage = TokenUsage::default();
+    assert_eq!(usage.cost, None);
+    assert_eq!(usage.upstream_cost, None);
+    let billed = TokenUsage {
+        cost: Some(PicoUsd::from_pico(42)),
+        ..usage
+    };
+    assert_ne!(billed, usage);
+}
+
+#[test]
+fn billing_is_its_own_error_kind() {
+    assert_ne!(ErrorKind::Billing, ErrorKind::Authentication);
+}
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<ReplayState>();
+    assert_send_sync::<ServedModel>();
+    assert_send_sync::<ServedProvider>();
+    assert_send_sync::<TokenUsage>();
+};
 
 proptest! {
     #[test]
