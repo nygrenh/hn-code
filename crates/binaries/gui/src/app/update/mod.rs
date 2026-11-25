@@ -60,6 +60,10 @@ impl App {
             Message::Noop => {}
             Message::Key(event) => return self.key(event),
             Message::CloseRequested(id) => {
+                if self.connection.starting_local {
+                    self.connection.close_after_start = Some(id);
+                    return Task::none();
+                }
                 // Divider drags are only saved here.
                 self.save();
                 return self.shutdown().chain(window::close(id)).chain(iced::exit());

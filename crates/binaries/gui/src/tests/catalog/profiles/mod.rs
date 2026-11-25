@@ -105,6 +105,7 @@ fn a_profile_is_added_with_its_key_and_the_key_is_not_kept() {
     let form = app.profiles.as_ref().unwrap();
     assert_eq!(form.note.as_deref(), Some("Added fast"));
     assert!(form.name.is_empty() && !form.adding);
+    assert_eq!(form.step, Some(crate::profiles::SetupStep::Provider));
     drop(app.view());
 }
 

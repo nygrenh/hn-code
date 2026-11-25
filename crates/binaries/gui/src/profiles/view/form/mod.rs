@@ -24,7 +24,7 @@ pub(super) fn input<'a>(
 ) -> Element<'a, Message> {
     text_input(hint, value)
         .on_input(move |s| msg(on(s)))
-        .on_submit(msg(ProfilesMsg::Submit))
+        .on_submit(msg(ProfilesMsg::Next))
         .size(l.ui(13.0))
         .padding([6, 10])
         .style(theme::field(l.pal))
@@ -36,7 +36,11 @@ pub(super) fn caption<'a>(l: Look, text: &'a str) -> Element<'a, Message> {
     l.label(text, 11.0, l.pal.faint).font(SEMIBOLD).into()
 }
 
-fn master_pick<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Option<Element<'a, Message>> {
+pub(super) fn master_pick<'a>(
+    app: &'a App,
+    l: Look,
+    form: &'a ProfileForm,
+) -> Option<Element<'a, Message>> {
     if app.model.masters.len() < 2 || form.editing.is_some() {
         return None;
     }
@@ -58,7 +62,7 @@ fn master_pick<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Option<Eleme
     )
 }
 
-fn kind_pick<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(super) fn kind_pick<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let offers = form
         .target(&app.model)
@@ -90,13 +94,13 @@ fn kind_pick<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Me
         .into()
 }
 
-fn footer<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(super) fn footer<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let ready = app.sink.is_some() && !form.adding && form.check(&app.model).is_ok();
     let label = if form.editing.is_some() {
         "Save"
     } else {
-        "Add"
+        "Create profile"
     };
     let submit = button(l.label(label, 12.5, if ready { p.text } else { p.faint }))
         .padding([5, 12])
@@ -119,6 +123,9 @@ fn footer<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Messa
 }
 
 pub(super) fn form<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+    if form.editing.is_none() && form.step.is_some() {
+        return super::wizard::form(app, l, form);
+    }
     let title = match &form.editing {
         Some(editing) => format!("EDIT {}", editing.original.name.to_uppercase()),
         None => "ADD A PROFILE".to_owned(),
@@ -143,7 +150,7 @@ pub(super) fn form<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
             text_input("API key (blank stores none)", form.secret.expose())
                 .secure(true)
                 .on_input(|s| msg(ProfilesMsg::Secret(SecretText::new(s))))
-                .on_submit(msg(ProfilesMsg::Submit))
+                .on_submit(msg(ProfilesMsg::Next))
                 .size(l.ui(13.0))
                 .padding([6, 10])
                 .style(theme::field(l.pal)),

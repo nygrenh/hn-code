@@ -25,12 +25,22 @@ fn snapshot_message(snapshot: &ClientSnapshot) -> Message {
 /// What the UI is told about a runtime event, if anything.
 fn event_message(event: RuntimeEvent, latest: &ClientSnapshot) -> Option<Message> {
     match event {
+        RuntimeEvent::CredentialSaved { master } => Some(Message::Connection(
+            crate::connection::ConnMsg::CredentialSaved(master),
+        )),
         RuntimeEvent::Client(event) => Some(Message::Client(event)),
         // Events were dropped for this reader: the snapshot is authoritative.
         RuntimeEvent::Resync { .. } => Some(snapshot_message(latest)),
         RuntimeEvent::WrongMasterKey { master } => Some(Message::RuntimeNotice(format!(
             "master {master} answered with a different key; not connecting to it"
         ))),
+        RuntimeEvent::LocalStoreFailed {
+            master: Some(master),
+            operation: LocalStoreOperation::SaveCredential | LocalStoreOperation::SaveEntry,
+            message,
+        } => Some(Message::Connection(
+            crate::connection::ConnMsg::CredentialSaveFailed(master, message),
+        )),
         RuntimeEvent::LocalStoreFailed {
             operation, message, ..
         } => {

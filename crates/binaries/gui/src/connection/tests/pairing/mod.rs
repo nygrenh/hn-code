@@ -131,7 +131,10 @@ fn paired_event_finishes_pairing_and_selects_the_master() {
     let task = app.connection_event(paired);
     assert!(matches!(task, crate::connection::Routed::Handled(_)));
     assert_eq!(app.connection.pairing, None);
-    assert_eq!(status(&app), "Paired with Home as laptop");
+    assert_eq!(
+        status(&app),
+        "Paired with Home as laptop; saving connection…"
+    );
     send(&mut app, ConnMsg::Select(master()));
     assert_eq!(app.connection.selected(), Some(master()));
 }

@@ -24,6 +24,8 @@ pub(crate) use routing::{PartitionChoice, RoutingDraft, RoutingMsg, SortChoice, 
 pub(crate) use routing::{parse_per_mtok, per_mtok_text};
 pub(crate) use view::view;
 
+pub(crate) use wizard::SetupStep;
+
 mod edit;
 mod kind;
 mod models;
@@ -33,6 +35,7 @@ mod routing;
 mod submit;
 mod update;
 mod view;
+mod wizard;
 
 /// Longest profile name, in bytes (the registry's name bound).
 pub(crate) const MAX_PROFILE_NAME: usize = client_state::view::MAX_INVITE_LABEL;
@@ -47,6 +50,9 @@ pub(crate) struct Editing {
 /// The profile screen. `Debug` redacts the key.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ProfileForm {
+    /// Guided creation step; edits retain the full form.
+    pub(crate) step: Option<SetupStep>,
+    pub(crate) advanced: bool,
     /// The master to add to; `None` picks the only one.
     pub(crate) master: Option<MasterId>,
     /// The profile being edited; `None` adds one.
@@ -81,6 +87,9 @@ pub(crate) struct ProfileForm {
 #[derive(Clone, Debug)]
 pub(crate) enum ProfilesMsg {
     Open,
+    Next,
+    Back,
+    Advanced(bool),
     Close,
     Master(MasterChoice),
     Name(String),

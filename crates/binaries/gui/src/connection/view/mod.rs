@@ -18,6 +18,7 @@ use super::{ConnMsg, Connections, MasterEntry, Status};
 
 mod detail;
 mod master;
+mod setup;
 
 const PANEL_W: f32 = 860.0;
 const LIST_W: f32 = 300.0;
@@ -119,6 +120,9 @@ fn list<'a>(l: Look, c: &'a Connections) -> Element<'a, Message> {
 
 fn right<'a>(l: Look, c: &'a Connections) -> Element<'a, Message> {
     let p = l.pal;
+    if c.setup && !c.add.open {
+        return setup::choices(l, c);
+    }
     if c.add.open {
         return master::add_form(l, c);
     }
@@ -135,7 +139,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     let p = l.pal;
     let c = &app.connection;
     let header = row![
-        text("Masters")
+        text(if c.setup { "Welcome to Tau" } else { "Masters" })
             .size(l.ui(15.0))
             .font(SEMIBOLD)
             .color(p.text),

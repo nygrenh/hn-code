@@ -19,6 +19,7 @@ pub(crate) use view::view;
 mod entries;
 mod invite;
 mod requests;
+mod setup;
 mod store;
 mod update;
 mod view;
@@ -35,6 +36,11 @@ pub(crate) const MAX_REQUESTS: usize = 64;
 #[derive(Clone, Debug)]
 pub(crate) enum ConnMsg {
     Open,
+    SetupConnect,
+    CredentialSaved(MasterId),
+    CredentialSaveFailed(MasterId, String),
+    StartLocal,
+    LocalStarted(Result<SecretText, String>),
     Close,
     /// Opens the pane on one master.
     Show(MasterId),
@@ -178,6 +184,11 @@ impl Detail {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Connections {
     pub(crate) open: bool,
+    /// First launch, enabled only after the registry has loaded successfully.
+    pub(crate) setup: bool,
+    pub(crate) starting_local: bool,
+    pub(crate) close_after_start: Option<iced::window::Id>,
+    pub(crate) local_data_dir: Option<std::path::PathBuf>,
     /// Registered masters from the latest snapshot.
     pub(crate) masters: Vec<MasterEntry>,
     pub(crate) auto_connect: BTreeMap<MasterId, Toggle>,

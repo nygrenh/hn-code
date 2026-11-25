@@ -52,6 +52,7 @@ impl App {
             return;
         };
         *form = ProfileForm {
+            step: Some(super::SetupStep::Provider),
             rekey: form.rekey.take(),
             ..form.editing(&listed)
         };
@@ -67,6 +68,7 @@ impl App {
         profiles.push(profile.clone());
         if let Some(form) = &mut self.profiles {
             *form = ProfileForm {
+                step: Some(super::SetupStep::Provider),
                 master: form.master,
                 note: Some(format!("Added {}", profile.name)),
                 rekey: form.rekey.take(),
@@ -84,6 +86,7 @@ impl App {
         }
         if let Some(form) = &mut self.profiles {
             *form = ProfileForm {
+                step: Some(super::SetupStep::Provider),
                 note: Some(format!("Saved {}", profile.name)),
                 rekey: form.rekey.take(),
                 search: std::mem::take(&mut form.search),

@@ -44,6 +44,10 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
             state_path.clone(),
         );
         app.notice.clone_from(&notice);
+        app.connection.local_data_dir = std::env::var_os("TAU_DATA_DIR")
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| dir.as_ref().map(|dir| dir.join("master")));
         let start = match (content, dir.clone()) {
             (Content::Demo, _) => Task::none(),
             (Content::Live, Some(dir)) => {

@@ -27,6 +27,7 @@ mod profile_edit;
 mod profiles;
 mod projects;
 mod rekey;
+mod setup;
 mod unarchive;
 
 /// Records intents with ids that never repeat.

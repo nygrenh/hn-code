@@ -36,7 +36,7 @@ pub(super) fn add_form(l: Look, c: &Connections) -> Element<'_, Message> {
     column![
         heading(l, "ADD MASTER"),
         l.label(
-            "Paste an invite from `tau-master invite` or another device's Invites.",
+            "Paste an invite from `tau-master invite` or another device's Connection links.",
             12.0,
             p.muted
         ),

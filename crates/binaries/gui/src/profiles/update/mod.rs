@@ -16,7 +16,10 @@ impl App {
     pub(crate) fn profiles_update(&mut self, message: ProfilesMsg) {
         match message {
             ProfilesMsg::Open => {
-                self.profiles.get_or_insert_with(ProfileForm::default);
+                self.profiles.get_or_insert_with(|| ProfileForm {
+                    step: Some(super::SetupStep::Provider),
+                    ..Default::default()
+                });
                 return;
             }
             ProfilesMsg::Refresh(master) => return self.refresh_offers(master),
@@ -26,6 +29,14 @@ impl App {
             }
             ProfilesMsg::MoreModels => return self.models_request(CatalogRefresh::Cached, true),
             ProfilesMsg::Submit => return self.profile_submit(),
+            ProfilesMsg::Next
+                if self
+                    .profiles
+                    .as_ref()
+                    .is_some_and(|form| form.step.is_none()) =>
+            {
+                return self.profile_submit();
+            }
             ProfilesMsg::RekeySubmit => return self.rekey_submit(),
             ProfilesMsg::EditStart(master, profile) => {
                 return self.profile_edit_start(master, profile);
@@ -43,6 +54,9 @@ impl App {
                 form.master = Some(choice.0);
                 search = true;
             }
+            ProfilesMsg::Next => form.next(&self.model),
+            ProfilesMsg::Back => form.back(),
+            ProfilesMsg::Advanced(open) => form.advanced = open,
             ProfilesMsg::Name(text) => form.name = text,
             ProfilesMsg::Kind(choice) if form.editing.is_none() => {
                 form.kind = Some(choice.0);
@@ -78,6 +92,7 @@ impl App {
             ProfilesMsg::AddFallback(id) => form.routing.add_fallback(&id),
             ProfilesMsg::EditCancel => {
                 *form = ProfileForm {
+                    step: Some(super::SetupStep::Provider),
                     master: form.master,
                     rekey: form.rekey.take(),
                     ..ProfileForm::default()

@@ -13,8 +13,11 @@ use super::msg;
 impl App {
     /// Parses the pasted invite, clears the field, and pairs: through the
     /// runtime for a new master, by `Intent::Pair` for a registered one.
-    pub(super) fn submit_invite(&mut self) -> Task<Message> {
+    pub(in crate::connection) fn submit_invite(&mut self) -> Task<Message> {
         let c = &mut self.connection;
+        if c.pairing.is_some() || c.starting_local {
+            return Task::none();
+        }
         if c.add.uri.is_blank() {
             c.fail("Paste an invite link first");
             return Task::none();

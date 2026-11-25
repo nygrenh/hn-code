@@ -27,6 +27,33 @@ impl App {
     pub(crate) fn connection_update(&mut self, message: ConnMsg) -> Task<Message> {
         let c = &mut self.connection;
         match message {
+            ConnMsg::CredentialSaved(master) => {
+                if c.pairing != Some(master) {
+                    return Task::none();
+                }
+                c.pairing = None;
+                if std::mem::take(&mut c.setup) {
+                    c.open = false;
+                    self.profiles = Some(crate::profiles::ProfileForm {
+                        master: Some(master),
+                        step: Some(crate::profiles::SetupStep::Provider),
+                        ..Default::default()
+                    });
+                }
+            }
+            ConnMsg::CredentialSaveFailed(master, reason) => {
+                self.notice = Some(format!("Connection could not be saved: {reason}"));
+                if c.setup && c.pairing == Some(master) {
+                    c.pairing = None;
+                    c.fail(format!("Connection could not be saved: {reason}; fix local storage and paste a new connection link to pair again"));
+                }
+            }
+            ConnMsg::SetupConnect if c.starting_local || c.pairing.is_some() => {}
+            ConnMsg::SetupConnect => {
+                c.add.open = true;
+            }
+            ConnMsg::StartLocal => return self.start_local_master(),
+            ConnMsg::LocalStarted(result) => return self.local_master_started(result),
             ConnMsg::Open => c.open = true,
             ConnMsg::Close => {
                 c.open = false;

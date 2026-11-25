@@ -149,7 +149,7 @@ fn create_form(l: Look, d: &Detail) -> Element<'_, Message> {
     row![
         label,
         ttl,
-        action(l, "Create invite", Some(ConnMsg::CreateInvite))
+        action(l, "Create connection link", Some(ConnMsg::CreateInvite))
     ]
     .spacing(8)
     .align_y(Center)
@@ -174,7 +174,9 @@ pub(super) fn view<'a>(l: Look, m: &'a MasterEntry, d: &'a Detail) -> Element<'a
             col = col.push(l.label("Connect the master to see its devices.", 12.0, p.faint));
         }
     }
-    col = col.push(Space::new().height(6)).push(heading(l, "INVITES"));
+    col = col
+        .push(Space::new().height(6))
+        .push(heading(l, "CONNECTION LINKS"));
     if let Some(card) = created(l, d) {
         col = col.push(card);
     }

@@ -30,11 +30,12 @@ impl App {
                 ..
             } => {
                 let label = self.connection.label(master);
-                if self.connection.pairing == Some(master) {
+                if !self.connection.setup && self.connection.pairing == Some(master) {
                     self.connection.pairing = None;
                 }
-                self.connection
-                    .ok(format!("Paired with {label} as {device_name}"));
+                self.connection.ok(format!(
+                    "Paired with {label} as {device_name}; saving connection…"
+                ));
                 self.connection.open = true;
                 Routed::Handled(Task::done(super::msg(super::ConnMsg::Select(master))))
             }

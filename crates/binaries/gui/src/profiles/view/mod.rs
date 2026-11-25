@@ -17,6 +17,7 @@ mod list;
 mod models;
 mod params;
 mod routing;
+mod wizard;
 
 const PANEL_W: f32 = 600.0;
 /// The list and form scroll together below this height.
