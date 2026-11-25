@@ -4922,6 +4922,7 @@ dependencies = [
  "tau-key-store",
  "tau-master-runtime",
  "tau-master-sqlite",
+ "tau-money-base",
  "tau-observe-base",
  "tau-protocol",
  "tau-runtime-base",

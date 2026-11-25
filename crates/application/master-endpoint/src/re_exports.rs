@@ -2,6 +2,7 @@
 
 pub use base::BoxFuture;
 pub use blobs::{BlobDigest, BlobRange, BlobStore};
+pub use catalog::ProviderKind;
 pub use id_base::SessionId;
 pub use master_runtime::{InviteCreated, MasterRuntime};
 pub use protocol::{Kind, WireError};

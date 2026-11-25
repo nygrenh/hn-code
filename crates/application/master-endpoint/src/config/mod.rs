@@ -3,6 +3,8 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
+use catalog::ProviderKind;
+
 /// The unvalidated values of an [`EndpointConfig`]; [`Self::new`] holds the S3-2 defaults.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EndpointConfigParts {
@@ -10,8 +12,8 @@ pub struct EndpointConfigParts {
     pub master_name: String,
     /// Endpoints advertised in invites (`ws://host:port`), at most 8.
     pub endpoints: Vec<String>,
-    /// Provider kinds listed in `MasterInfo`.
-    pub provider_kinds: Vec<String>,
+    /// Provider kinds listed in `MasterInfo`, each once.
+    pub provider_kinds: Vec<ProviderKind>,
     /// Live connections, paired and unpaired.
     pub max_connections: usize,
     /// Live unpaired connections, separate from `max_connections`.
@@ -104,7 +106,8 @@ impl EndpointConfig {
     /// # Errors
     ///
     /// [`ErrorKind::Invalid`] naming the field for a zero bound or deadline, a name over
-    /// 64 bytes, more than 8 endpoints or an endpoint over 256 bytes. No side effects.
+    /// 64 bytes, more than 8 endpoints, an endpoint over 256 bytes or a repeated provider
+    /// kind. No side effects.
     ///
     /// # Panics
     ///
@@ -156,11 +159,11 @@ impl EndpointConfig {
         if parts.endpoints.len() > 8 || parts.endpoints.iter().any(|item| item.len() > 256) {
             return Err(Error::invalid_field("endpoints"));
         }
-        if parts.provider_kinds.len() > 32
-            || parts
-                .provider_kinds
-                .iter()
-                .any(|kind| kind.is_empty() || kind.len() > 32)
+        let kinds = &parts.provider_kinds;
+        if kinds
+            .iter()
+            .enumerate()
+            .any(|(index, kind)| kinds.get(..index).is_some_and(|seen| seen.contains(kind)))
         {
             return Err(Error::invalid_field("provider_kinds"));
         }

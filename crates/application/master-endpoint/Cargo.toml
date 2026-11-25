@@ -10,6 +10,8 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+# Catalogue model descriptors returned by the runtime's `list_models`.
+agent = { workspace = true }
 base = { workspace = true }
 # ReadBlob serves session blobs through the blob store port.
 blobs = { workspace = true }
@@ -24,6 +26,8 @@ id-base = { workspace = true }
 integrity-base = { workspace = true }
 key-store = { workspace = true }
 master-runtime = { workspace = true }
+# Catalogue prices and OpenRouter price caps.
+money-base = { workspace = true }
 observe-base = { workspace = true }
 protocol = { workspace = true }
 runtime-base = { workspace = true }
@@ -47,7 +51,6 @@ transport-server = { workspace = true }
 work-queue = { workspace = true }
 
 [dev-dependencies]
-agent = { workspace = true }
 blobs-fs = { workspace = true }
 client-runtime = { workspace = true }
 client-state = { workspace = true }

@@ -13,7 +13,7 @@ use tracing_subscriber::{filter::LevelFilter, util::SubscriberInitExt};
 
 use crate::{
     client::Client,
-    fixture::{FAKE_KIND, Master, bounded},
+    fixture::{Master, bounded},
     key,
 };
 
@@ -55,10 +55,11 @@ async fn exercise(
     let add = |name: &str, secret: &[u8]| {
         ClientBody::AddProfile(AddProfile {
             name: name.to_owned(),
-            provider_kind: FAKE_KIND.to_owned(),
+            provider_kind: protocol::ProviderKindCode::OPENAI,
             model: String::from("m"),
             base_url: None,
             params: ProfileParamsW::default(),
+            openrouter: None,
             secret: Some(WriteOnlySecret::new(secret.to_vec())),
             idempotency_key: key(),
         })
