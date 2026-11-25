@@ -30,12 +30,32 @@ A failed local write (cache, outbox, registry) does not stop a command: it print
 ## Masters
 
 ```text
+tau setup [--data-dir <dir>]
 tau masters add [--label <label>] [--device-name <name>]    # invite URI on stdin
 tau masters add --master-key <hex> --endpoint <url>... --invite-id <id>   # code on stdin
 tau masters ls
 tau masters set <master> --auto-connect on|off
 tau masters rm <master> [--revoke]
 ```
+
+The setup wizard offers a background local master or an invite from an existing
+one. A bare `tau` opens it automatically when the registry is empty and the
+terminal is interactive. Setup finishes after pairing and offers model setup;
+register a project before opening your first session. `tau setup` can also add
+another master later. It requires a terminal and refuses `--json`; scripted
+commands never open the wizard.
+
+Local setup finds `tau-master` beside the client executable or on `PATH`. Its
+data directory is `--data-dir`, then `TAU_DATA_DIR`, then `master/` inside the
+client config directory. A master already using that directory is reused;
+otherwise a background master starts and survives client exit. Startup has a
+deadline and writes diagnostics to `logs/master.log` in the data directory.
+Without a configured listener, background startup selects an available loopback
+port; explicit listener and advertised endpoint settings still apply. The log
+records the master process id for host process management. Sending that process
+a termination signal drains it using the normal master shutdown path.
+Pairing failure can leave the successfully started master running, ready for a
+new invite.
 
 `masters add` reads the `tau://pair?…` URI from stdin without echo, so the code never appears in the shell history. With `--master-key` it reads only the code and takes the master's key, endpoints and invite id from the flags. `--device-name` (or `TAU_DEVICE_NAME`) names this device on the master.
 
@@ -60,6 +80,11 @@ tau invites revoke <invite>
 
 `invites create` prints the single-use `tau://pair?…` URI on stdout, which another device pipes into `tau masters add`. The URI holds the pairing code: it is printed once and never logged or stored. `invites ls` never shows codes. With `--idempotency-key`, a rerun prints the same invite while it is open; once it was used, expired or revoked the rerun exits 12 (`invite_consumed`).
 
+Run `tau --master <master> invites create` on any connected client to get a
+connection URL for the setup wizard on another device. The URL includes the
+master's identity and a temporary pairing credential; an endpoint address
+alone is insufficient.
+
 ## Projects
 
 ```text
@@ -75,6 +100,7 @@ tau projects unarchive <project>
 ## Model profiles
 
 ```text
+tau profiles setup
 tau profiles add <name> --provider openai|openrouter --model <model> [--base-url <url>]
                  [<parameter flags>] [<routing flags>] [--no-secret]
 tau profiles update <profile> [--name <name>] [--model <model>]
@@ -82,6 +108,13 @@ tau profiles update <profile> [--name <name>] [--model <model>]
                  [<parameter flags>] [--clear-routing] [<routing flags>]
 tau profiles ls
 ```
+
+`profiles setup` is an interactive wizard for provider, profile name, endpoint,
+model and authentication. OpenRouter models can be browsed through the master's
+catalogue; a model id can also be entered manually. The API key is hidden while
+typing and travels through the normal encrypted profile mutation. Use
+`--master` when more than one master is registered. The wizard refuses
+nonterminal input and `--json`; use `profiles add` for scripting.
 
 `profiles add` reads the API key from stdin without echo; `--no-secret` stores none, for a provider that needs none. The key is stored in the master's key store and never shown again. `openai` covers any OpenAI-compatible chat-completions endpoint given by `--base-url`; `openrouter` talks to OpenRouter, with its default endpoint unless `--base-url` overrides it.
 

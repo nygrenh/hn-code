@@ -197,6 +197,20 @@ Subscriptions (catalog, session events, queue, attention) replay from the client
 - **`tau`** (`tau-cli`): subcommands for scripting (`--json`, stable exit codes), and without a subcommand the inline TUI. `tau-tui-inline` is a hand-written renderer: finished history goes to the terminal's native scrollback and only a short live region is redrawn. When stdout is not a terminal the CLI uses a plain sink.
 - **`tau-gui`** (iced) renders the same view types: a session sidebar, a tiling dock of panes, a command palette and settings.
 
+First-launch and model setup belong to the executable clients. Starting a local
+background master is a process operation shared through `tau-process-base`;
+connecting to it still redeems a normal invite through the client runtime. A
+remote master uses exactly the same pairing flow. Model setup reads the master's
+provider capabilities and model catalogue and creates a profile through the
+existing client intents (`ListModels` and `AddProfile` on the wire). Neither
+wizard writes master storage directly or introduces domain dependencies into
+the client crates.
+
+Sharing a connection means creating a fresh `CreateInvite` through the connected
+master, from either client. The resulting link retains the normal expiry,
+single-use, pinned-key and secret-handling rules; an endpoint URL alone does not
+authorize a new device.
+
 ## Security
 
 - **Identity.** The master's Noise static key lives in its key store. `MasterId` and `DeviceId` are domain-separated SHA-256 fingerprints of the static public keys (`id-base`). A client keeps one device key per master and pins the master's static key from the invite; the master authorizes a connection by its exact static key, which must belong to a recorded, unrevoked device.

@@ -42,6 +42,15 @@ Panes are moved by dragging their headers, resized by dragging the dividers, and
 
 Open the masters pane from the sidebar's masters list. It shows every paired master with its connection state.
 
+On first launch with an empty master registry, setup opens automatically after
+the client runtime loads. Choose **Start a local master** or **Connect to an
+existing master**. Local startup finds `tau-master` beside the GUI executable
+or on `PATH` and uses `TAU_DATA_DIR`, otherwise `master/` inside the shared
+client config directory. The master continues running when the GUI closes;
+its startup diagnostics are in `logs/master.log` under its data directory.
+Setup waits for pairing credentials to be saved before opening model setup.
+Demo mode does not open first-launch setup.
+
 To pair a new master, choose **Add master…** and paste an invite link (`tau://pair?…`) from `tau-master invite` on the master's machine, or from another paired device's invites. A label and this device's name are optional. **Pair** connects to the master and registers it once the master accepts; the pasted link is cleared from the form as soon as it is submitted and is never stored. An invite works once.
 
 For a selected master the pane offers:
@@ -50,7 +59,7 @@ For a selected master the pane offers:
 - **Connect when Tau starts**: auto-connect; the change applies at the next start.
 - **Remove…**: forgets the master here, with its device key, cached sessions and unsent changes. Optionally revoke this device on the master first (the master must be connected); if the revoke fails nothing is forgotten.
 - **Devices**: every device paired with the master. Rename one, or revoke it; a revoked device disconnects at once. The master refuses to revoke its last active device.
-- **Invites**: create a single-use invite with a label and a short lifetime. The new link is hidden until **Show link** and can be copied; it is dropped when the pane closes. Open invites can be revoked.
+- **Connection links**: create a single-use invite with a label and a short lifetime from any connected master. The new link is hidden until **Show link** and can be copied into setup on another device; it is dropped when the pane closes. Open invites can be revoked.
 
 When a master no longer knows this device, the GUI says so and asks you to pair again from the masters pane.
 
@@ -90,6 +99,13 @@ Every edit is checked against the item's revision, the one the editor loaded. Wh
 **Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored), with a refresh button per master that lists its profiles and modes again. Under the list, a form adds a profile or edits a listed one.
 
 ### Adding a profile
+
+New profiles use three steps: choose a master, provider and credentials; choose
+a model and profile name; then review and create. **Back** keeps the draft for
+corrections. The review shows the destination master and endpoint without
+revealing the API key. **Advanced settings** opens limits, reasoning and
+OpenRouter routing before creation. Editing an existing profile retains the
+full edit form.
 
 The form takes a master (when more than one is paired), a name, a provider, the model id, an optional base URL (blank means the provider default) and the API key. The provider picker offers the kinds the master reports and this build knows: **OpenAI-compatible** for any chat-completions endpoint, or **OpenRouter**. The key field is masked; the key is sent once with the profile and cleared from the form when you submit, whether or not the master accepts it, and is never shown again or logged. Leave it blank for a provider that needs none. A refused profile keeps the other fields for a fix and shows why.
 

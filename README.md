@@ -42,6 +42,14 @@ Logs go to stderr; `-v` raises verbosity, `TAU_LOG` takes a `tracing` filter (fo
 
 ## Pair a client
 
+On first launch, `tau` in an interactive terminal and `tau-gui` offer to start a
+local master in the background or connect to an existing one. Run `tau setup`
+to open the terminal wizard again. Local setup needs `tau-master` installed
+beside the client or on `PATH`. It uses `TAU_DATA_DIR` when set, otherwise a
+`master/` directory inside the client config directory; `tau setup --data-dir`
+selects another location. The background master continues running after the
+client closes.
+
 `tau-master invite` prints a single-use `tau://pair?…` link, asking the running master over its local `admin.sock` (or creating it directly when no master is running). Pipe it into the CLI:
 
 ```text
@@ -53,6 +61,10 @@ The CLI and the GUI share one config directory (`TAU_CONFIG_DIR`, default `~/.co
 To pair another device, create an invite from an already paired one with `tau invites create` and redeem it there with `tau masters add` (or **Add master…** in the GUI). `tau devices ls` and `tau devices revoke` manage paired devices. A paired client cannot revoke the master's last device; to recover from a lost one, run `tau-master devices list` and `tau-master devices revoke <id>` on the master's host. Revoking goes through the running master's `admin.sock` and closes the device's connections, or straight to `master.db` when no master is running.
 
 ## First session
+
+`tau profiles setup` guides you through adding a model profile, including the
+provider, model, endpoint and API key. The desktop client's **Model profiles**
+screen offers the same guided setup. Scripts can keep using `profiles add`:
 
 ```text
 tau projects add <name> <absolute repo path>
