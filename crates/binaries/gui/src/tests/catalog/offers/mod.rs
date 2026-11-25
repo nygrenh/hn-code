@@ -8,8 +8,8 @@ use std::sync::Arc;
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
     ClientEvent, Delivery, Intent, IntentFailure, IntentId, IntentReply, IntentStatus,
-    MasterInfoView, MasterPhase, Mode, Mutation, ProfileParams, ProfileView, Q, ReadRequest,
-    TurnOverrides,
+    MasterInfoView, MasterPhase, Mode, Mutation, ProfileParams, ProfileView, ProviderView, Q,
+    ReadRequest, TurnOverrides,
 };
 
 use crate::app::{App, Message};
@@ -22,7 +22,7 @@ fn profile(master: MasterId, n: u8, name: &str) -> ProfileView {
     ProfileView {
         id: Q::new(master, ProfileId::from_bytes([n; 16])),
         name: name.into(),
-        provider_kind: "openai".into(),
+        provider: ProviderView::OpenAi,
         model: format!("{name}-model"),
         base_url: None,
         params: ProfileParams::default(),

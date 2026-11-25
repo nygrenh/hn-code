@@ -34,6 +34,8 @@ fn failed_text(tracked: &Tracked) -> &'static str {
         Tracked::Edit(..) => "Edited message not sent",
         Tracked::AddProfile(_) => "Profile not added",
         Tracked::ProfileSecret(_) => "Key not replaced",
+        Tracked::UpdateProfile(_) => "Profile not saved",
+        Tracked::Models(..) => "Models could not be listed",
     }
 }
 
@@ -73,6 +75,10 @@ impl App {
             (Tracked::ProfileSecret(master), IntentReply::Profile(profile, _)) => {
                 self.profile_rekeyed(master, profile);
             }
+            (Tracked::UpdateProfile(master), IntentReply::Profile(profile, _)) => {
+                self.profile_updated(master, profile);
+            }
+            (Tracked::Models(_, seq), IntentReply::Models(page)) => self.models_reply(seq, page),
             (Tracked::Search(master, query), IntentReply::Sessions { rows, .. }) => {
                 if let Some(results) = &mut self.catalog.results
                     && results.query == query
@@ -131,6 +137,13 @@ impl App {
                     return;
                 }
             }
+            Tracked::UpdateProfile(_) => {
+                if self.update_failed(failure) {
+                    return;
+                }
+            }
+            // Shown in the form's model list, never as a notice.
+            Tracked::Models(_, seq) => return self.models_failed(seq, failure),
             Tracked::Register(_) => {
                 if let Some(dialog) = &mut self.catalog.dialog {
                     dialog.note = Some(format!("{what}: {failure}"));

@@ -17,6 +17,7 @@ use crate::theme::{self, alpha};
 use crate::ui::{Look, SEMIBOLD, pad};
 
 pub(crate) mod branch;
+pub(crate) mod ending;
 mod entries;
 pub(crate) mod inline;
 pub(crate) mod keys;

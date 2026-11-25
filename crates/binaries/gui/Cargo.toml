@@ -37,7 +37,7 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
-# Smoke test: a fake OpenAI-compatible provider for the loopback master.
+# Smoke test: a fake OpenRouter provider for the loopback master.
 httpmock = { workspace = true }
 # Smoke test: runs `update` tasks without a window; the version iced uses.
 iced_runtime = { version = "0.14.0", default-features = false }

@@ -1,0 +1,192 @@
+//! OpenRouter routing as typed in the form: model fallbacks, provider
+//! preferences and price caps.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use std::collections::HashSet;
+
+use client_state::view::{
+    CostView, DataCollection, FallbackPolicy, OpenRouterView, ParameterPolicy, Quantization,
+    Retention,
+};
+use parse::{joined, list, positive, price, quantization, slugs};
+
+pub(crate) use choices::{PartitionChoice, SortChoice, Tri};
+pub(crate) use price::{parse_per_mtok, per_mtok_text};
+
+mod choices;
+mod parse;
+mod price;
+
+/// Routing edits.
+#[derive(Clone, Debug)]
+pub(crate) enum RoutingMsg {
+    Fallbacks(String),
+    Order(String),
+    Only(String),
+    Ignore(String),
+    AllowFallbacks(Tri),
+    RequireParameters(bool),
+    DataCollection(Tri),
+    Zdr(bool),
+    Quantizations(String),
+    Sort(SortChoice),
+    Partition(PartitionChoice),
+    MaxPrompt(String),
+    MaxCompletion(String),
+    MinThroughput(String),
+    MaxLatency(String),
+}
+
+/// Routing as typed; lists are comma-separated, blanks mean OpenRouter's default.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct RoutingDraft {
+    pub(crate) fallbacks: String,
+    pub(crate) order: String,
+    pub(crate) only: String,
+    pub(crate) ignore: String,
+    pub(crate) allow_fallbacks: Tri,
+    pub(crate) require_parameters: bool,
+    pub(crate) data_collection: Tri,
+    pub(crate) zdr: bool,
+    pub(crate) quantizations: String,
+    pub(crate) sort: SortChoice,
+    pub(crate) partition: PartitionChoice,
+    pub(crate) max_prompt: String,
+    pub(crate) max_completion: String,
+    pub(crate) min_throughput: String,
+    pub(crate) max_latency: String,
+}
+
+impl RoutingDraft {
+    /// Applies an edit.
+    pub(crate) fn apply(&mut self, message: RoutingMsg) {
+        match message {
+            RoutingMsg::Fallbacks(text) => self.fallbacks = text,
+            RoutingMsg::Order(text) => self.order = text,
+            RoutingMsg::Only(text) => self.only = text,
+            RoutingMsg::Ignore(text) => self.ignore = text,
+            RoutingMsg::AllowFallbacks(tri) => self.allow_fallbacks = tri,
+            RoutingMsg::RequireParameters(on) => self.require_parameters = on,
+            RoutingMsg::DataCollection(tri) => self.data_collection = tri,
+            RoutingMsg::Zdr(on) => self.zdr = on,
+            RoutingMsg::Quantizations(text) => self.quantizations = text,
+            RoutingMsg::Sort(choice) => {
+                self.sort = choice;
+                if choice.0.is_none() {
+                    self.partition = PartitionChoice(None);
+                }
+            }
+            RoutingMsg::Partition(choice) => self.partition = choice,
+            RoutingMsg::MaxPrompt(text) => self.max_prompt = text,
+            RoutingMsg::MaxCompletion(text) => self.max_completion = text,
+            RoutingMsg::MinThroughput(text) => self.min_throughput = text,
+            RoutingMsg::MaxLatency(text) => self.max_latency = text,
+        }
+    }
+
+    /// Appends a fallback model unless it is listed already.
+    pub(crate) fn add_fallback(&mut self, id: &str) {
+        let mut models = list(&self.fallbacks);
+        if !models.iter().any(|m| m == id) {
+            models.push(id.to_owned());
+        }
+        self.fallbacks = joined(&models);
+    }
+
+    /// The settings to send with primary model `model`, or why they cannot be sent.
+    pub(crate) fn to_view(&self, model: &str) -> Result<OpenRouterView, &'static str> {
+        let fallback_models = list(&self.fallbacks);
+        let unique = fallback_models.iter().collect::<HashSet<_>>().len() == fallback_models.len();
+        if !unique || fallback_models.iter().any(|m| m == model) {
+            return Err("Fallback models must be distinct and differ from the model");
+        }
+        let only = slugs(&self.only, "Allowed providers must be distinct slugs")?;
+        let ignore = slugs(&self.ignore, "Ignored providers must be distinct slugs")?;
+        if only.iter().any(|slug| ignore.contains(slug)) {
+            return Err("A provider cannot be both allowed and ignored");
+        }
+        let mut quantizations = Vec::new();
+        for name in list(&self.quantizations) {
+            let q = quantization(&name).ok_or("Unknown quantization")?;
+            if quantizations.contains(&q) {
+                return Err("Quantizations must be distinct");
+            }
+            quantizations.push(q);
+        }
+        Ok(OpenRouterView {
+            fallback_models,
+            order: slugs(&self.order, "Provider order must be distinct slugs")?,
+            only,
+            ignore,
+            allow_fallbacks: match self.allow_fallbacks {
+                Tri::Default => None,
+                Tri::Allow => Some(FallbackPolicy::Allow),
+                Tri::Deny => Some(FallbackPolicy::Deny),
+            },
+            require_parameters: self.require_parameters.then_some(ParameterPolicy::Require),
+            data_collection: match self.data_collection {
+                Tri::Default => None,
+                Tri::Allow => Some(DataCollection::Allow),
+                Tri::Deny => Some(DataCollection::Deny),
+            },
+            zdr: self.zdr.then_some(Retention::ZeroRetentionOnly),
+            quantizations,
+            sort: self.sort.0,
+            sort_partition: self.sort.0.and(self.partition.0),
+            max_prompt_price: price(
+                &self.max_prompt,
+                "The prompt price cap is dollars per million tokens",
+            )?,
+            max_completion_price: price(
+                &self.max_completion,
+                "The completion price cap is dollars per million tokens",
+            )?,
+            min_throughput_tps: positive(
+                &self.min_throughput,
+                "Minimum throughput must be a positive tokens per second",
+            )?,
+            max_latency_ms: positive(
+                &self.max_latency,
+                "Maximum latency must be positive milliseconds",
+            )?,
+        })
+    }
+}
+
+impl From<&OpenRouterView> for RoutingDraft {
+    fn from(view: &OpenRouterView) -> Self {
+        let number = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
+        let price = |c: Option<CostView>| c.map(per_mtok_text).unwrap_or_default();
+        Self {
+            fallbacks: joined(&view.fallback_models),
+            order: joined(&view.order),
+            only: joined(&view.only),
+            ignore: joined(&view.ignore),
+            allow_fallbacks: match view.allow_fallbacks {
+                Some(FallbackPolicy::Allow) => Tri::Allow,
+                Some(FallbackPolicy::Deny) => Tri::Deny,
+                _ => Tri::Default,
+            },
+            require_parameters: view.require_parameters == Some(ParameterPolicy::Require),
+            data_collection: match view.data_collection {
+                Some(DataCollection::Allow) => Tri::Allow,
+                Some(DataCollection::Deny) => Tri::Deny,
+                _ => Tri::Default,
+            },
+            zdr: view.zdr == Some(Retention::ZeroRetentionOnly),
+            quantizations: view
+                .quantizations
+                .iter()
+                .filter_map(|q| q.name())
+                .collect::<Vec<_>>()
+                .join(", "),
+            sort: SortChoice(view.sort),
+            partition: PartitionChoice(view.sort_partition),
+            max_prompt: price(view.max_prompt_price),
+            max_completion: price(view.max_completion_price),
+            min_throughput: number(view.min_throughput_tps),
+            max_latency: number(view.max_latency_ms),
+        }
+    }
+}

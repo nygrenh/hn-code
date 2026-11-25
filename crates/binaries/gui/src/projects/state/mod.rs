@@ -54,6 +54,10 @@ pub(crate) enum Tracked {
     AddProfile(MasterId),
     /// A replaced profile key.
     ProfileSecret(MasterId),
+    /// An edited model profile.
+    UpdateProfile(MasterId),
+    /// A model catalogue page, numbered by the profile form.
+    Models(MasterId, u64),
 }
 
 /// A user message being edited for resend.

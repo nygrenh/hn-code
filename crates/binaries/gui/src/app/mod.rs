@@ -224,6 +224,16 @@ impl App {
         {
             subs.push(window::frames().map(|i| Message::Palette(PaletteMsg::Frame(i))));
         }
+        if self
+            .profiles
+            .as_ref()
+            .is_some_and(|f| f.search.due.is_some())
+        {
+            subs.push(
+                iced::time::every(crate::profiles::TICK)
+                    .map(|now| Message::Profiles(crate::profiles::ProfilesMsg::Tick(now))),
+            );
+        }
         if let Link::Live(live) = &self.link {
             subs.push(Subscription::run_with(live.clone(), live::feed));
         }

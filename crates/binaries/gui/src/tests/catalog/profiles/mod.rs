@@ -5,13 +5,14 @@ use crate::prelude::*;
 use client_state::re_exports::ProfileId;
 use client_state::view::{
     ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation,
-    ProfileParams, ProfileView, Q, Replayed, RpcCode, RpcFailure, RpcFailureDetail, SecretBytes,
+    ProfileParams, ProfileView, ProviderKind, ProviderView, Q, Replayed, RpcCode, RpcFailure,
+    RpcFailureDetail, SecretBytes,
 };
 
 use crate::app::{App, Message};
 use crate::connection::SecretText;
 use crate::palette::Cmd;
-use crate::profiles::ProfilesMsg;
+use crate::profiles::{KindChoice, ProfilesMsg};
 
 use super::{Recorder, demo, reply, two_masters};
 
@@ -21,9 +22,13 @@ fn pm(app: &mut App, m: ProfilesMsg) {
     drop(app.update(Message::Profiles(m)));
 }
 
+pub(super) fn openai() -> KindChoice {
+    KindChoice(ProviderKind::OpenAi, "OpenAI-compatible".into())
+}
+
 fn fill(app: &mut App, model: &str, base_url: &str) {
     pm(app, ProfilesMsg::Name(" fast ".into()));
-    pm(app, ProfilesMsg::Provider("openai".into()));
+    pm(app, ProfilesMsg::Kind(openai()));
     pm(app, ProfilesMsg::Model(model.into()));
     pm(app, ProfilesMsg::BaseUrl(base_url.into()));
     pm(
@@ -68,7 +73,7 @@ fn a_profile_is_added_with_its_key_and_the_key_is_not_kept() {
         Mutation::AddProfile {
             master,
             name: "fast".into(),
-            provider_kind: "openai".into(),
+            provider: ProviderView::OpenAi,
             model: "gpt-test".into(),
             base_url: None,
             params: ProfileParams::default(),
@@ -84,7 +89,7 @@ fn a_profile_is_added_with_its_key_and_the_key_is_not_kept() {
     let profile = ProfileView {
         id: Q::new(master, ProfileId::from_bytes([7; 16])),
         name: "fast".into(),
-        provider_kind: "openai".into(),
+        provider: ProviderView::OpenAi,
         model: "gpt-test".into(),
         base_url: None,
         params: ProfileParams::default(),

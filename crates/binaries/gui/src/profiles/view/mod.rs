@@ -14,8 +14,13 @@ use super::ProfilesMsg;
 
 mod form;
 mod list;
+mod models;
+mod params;
+mod routing;
 
-const PANEL_W: f32 = 520.0;
+const PANEL_W: f32 = 600.0;
+/// The list and form scroll together below this height.
+const MAX_BODY_H: f32 = 620.0;
 
 fn msg(m: ProfilesMsg) -> Message {
     Message::Profiles(m)
@@ -31,14 +36,22 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
         l.icon_btn(Icon::X, 14.0, false, msg(ProfilesMsg::Close)),
     ]
     .align_y(Center);
-    let content = column![
-        header,
-        container(scrollable(list::list(app, l)).style(theme::scrollbar(p))).max_height(240),
+    let body = column![
+        list::list(app, l),
         container(Space::new())
             .width(Fill)
             .height(1)
             .style(theme::flat(p.border)),
         form::form(app, l, state),
+    ]
+    .spacing(14)
+    .padding(iced::Padding {
+        right: 10.0,
+        ..Default::default()
+    });
+    let content = column![
+        header,
+        container(scrollable(body).style(theme::scrollbar(p))).max_height(MAX_BODY_H),
     ]
     .spacing(14);
     let panel = container(content)

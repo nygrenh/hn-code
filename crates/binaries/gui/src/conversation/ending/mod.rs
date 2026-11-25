@@ -1,0 +1,98 @@
+//! How a finished turn ended: model, time, token usage and billed cost, and
+//! the served model when routing picked another one.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use client_state::view::{TurnOutcome, TurnState, TurnView, UsageView, format_usd};
+use iced::widget::{column, container, row};
+use iced::{Center, Element};
+
+use crate::app::Message;
+use crate::icons::{Icon, icon};
+use crate::theme;
+use crate::ui::{Look, MEDIUM};
+use crate::units::tokens;
+
+/// `in 12.3k · out 1.1k · reason 800 · cache 4k · $0.0042`; `None` without usage.
+///
+/// A missing cost is left out rather than shown as `$0.00`.
+pub(crate) fn usage_line(usage: &UsageView) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut count = |label: &str, n: u64| {
+        if n > 0 {
+            parts.push(format!("{label} {}", tokens(n)));
+        }
+    };
+    count("in", usage.input);
+    count("out", usage.output);
+    count("reason", usage.reasoning);
+    count("cache", usage.cache_read);
+    if let Some(cost) = usage.cost {
+        parts.push(format_usd(cost));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// The model that served the turn, when it differs from the requested one.
+pub(crate) fn served_instead(turn: &TurnView) -> Option<&str> {
+    turn.served_model().filter(|served| *served != turn.model)
+}
+
+fn usage_row<'a>(
+    l: Look,
+    turn: &'a TurnView,
+    lead: Option<String>,
+) -> Option<Element<'a, Message>> {
+    let p = l.pal;
+    let text = [lead, usage_line(&turn.usage)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let chip = served_instead(turn).map(|served| {
+        container(l.label(format!("served by {served}"), 11.0, p.muted))
+            .padding([1, 7])
+            .style(theme::pill(p.raised, 100.0))
+    });
+    if text.is_empty() && chip.is_none() {
+        return None;
+    }
+    Some(
+        row![l.label(text, 11.5, p.faint)]
+            .push(chip)
+            .spacing(8)
+            .align_y(Center)
+            .into(),
+    )
+}
+
+pub(super) fn ending<'a>(l: Look, turn: &'a TurnView) -> Option<Element<'a, Message>> {
+    let p = l.pal;
+    let TurnState::Finished(f) = &turn.state else {
+        return None;
+    };
+    if f.outcome == TurnOutcome::Completed {
+        let secs = f.active_ms / 1000;
+        return usage_row(l, turn, Some(format!("{} · {secs}s", turn.model)));
+    }
+    let outcome = f.outcome.to_string();
+    let mut text = match &f.message {
+        Some(m) => format!("{outcome}: {m}"),
+        None => outcome,
+    };
+    if let Some(class) = f.failure_class {
+        text.push_str(&format!(" ({class})"));
+    }
+    let head = row![
+        icon(Icon::Square, 12.0, p.muted),
+        l.label(text, 12.5, p.muted).font(MEDIUM)
+    ]
+    .spacing(6)
+    .align_y(Center);
+    Some(
+        column![head]
+            .push(usage_row(l, turn, None))
+            .spacing(4)
+            .into(),
+    )
+}
