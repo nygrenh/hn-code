@@ -471,7 +471,7 @@ pub(crate) fn select(records: &[RegistryRecord], wanted: Option<&str>) -> Result
         ([record], _) => Ok(record.master_id()),
         ([], None) => Err(cli_err!(
             Usage,
-            "no master is registered; pair with `tau masters add`"
+            "no master is registered; run `tau setup` or pair with `tau masters add`"
         )),
         ([], Some(wanted)) => Err(cli_err!(
             Usage,

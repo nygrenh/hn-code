@@ -39,6 +39,12 @@ mod work;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Interactive master setup. Run again to connect another master.
+    Setup {
+        /// Local master's data directory; defaults to the client config directory's master subdirectory.
+        #[arg(long, env = "TAU_DATA_DIR")]
+        data_dir: Option<std::path::PathBuf>,
+    },
     /// Registered masters.
     #[command(subcommand)]
     Masters(MastersCommand),
@@ -102,7 +108,11 @@ impl Command {
     /// `--idempotency-key` applies to it.
     pub(crate) const fn mutates(&self) -> bool {
         match self {
-            Self::Masters(_) | Self::Models(_) | Self::Follow(_) | Self::Approvals(_) => false,
+            Self::Setup { .. }
+            | Self::Masters(_)
+            | Self::Models(_)
+            | Self::Follow(_)
+            | Self::Approvals(_) => false,
             Self::Devices(command) => !matches!(command, DevicesCommand::Ls),
             Self::Invites(command) => !matches!(command, InvitesCommand::Ls),
             Self::Sessions(command) => !matches!(

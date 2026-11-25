@@ -22,5 +22,6 @@ mod projects;
 mod queue_script;
 mod script;
 mod secrets;
+mod setup;
 mod stream;
 mod work;

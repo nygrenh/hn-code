@@ -155,7 +155,7 @@ async fn find_profile(
         .ok_or_else(|| cli_err!(Usage, format!("no profile {profile}")))
 }
 
-fn print_profile(reply: IntentReply, json: bool) -> Result<Exit, Error> {
+pub(super) fn print_profile(reply: IntentReply, json: bool) -> Result<Exit, Error> {
     let IntentReply::Profile(profile, replayed) = reply else {
         return Err(unexpected());
     };

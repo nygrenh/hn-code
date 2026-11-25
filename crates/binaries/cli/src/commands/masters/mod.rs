@@ -26,11 +26,23 @@ use crate::store::Store;
 /// [`ErrorKind::Unreachable`] when it cannot be reached or is not the pinned key.
 pub(crate) async fn add(settings: &Settings, args: MastersAdd, json: bool) -> Result<Exit, Error> {
     let parts = read_invite(&args).await?;
+    add_parts(settings, args, parts, json).await
+}
+
+pub(super) async fn add_parts(
+    settings: &Settings,
+    args: MastersAdd,
+    parts: InviteParts,
+    json: bool,
+) -> Result<Exit, Error> {
     let device_name = args.device_name.clone().unwrap_or_else(default_device_name);
     let invite = invite::into_invite(&parts, args.label.clone(), device_name);
     let label = invite.label.clone();
     let mut client = Client::start(settings).await?;
-    let result = pair(&mut client, invite).await;
+    let result = tokio::select! {
+        result = pair(&mut client, invite) => result,
+        () = super::interrupted() => Err(cli_err!(Interrupted, "pairing interrupted")),
+    };
     let record = result.as_ref().ok().and_then(|(master, _)| {
         client
             .handle()
@@ -153,7 +165,7 @@ fn pairing_step(
 }
 
 /// Reads the registry without starting the runtime.
-async fn registry(settings: &Settings) -> Result<Vec<RegistryRecord>, Error> {
+pub(super) async fn registry(settings: &Settings) -> Result<Vec<RegistryRecord>, Error> {
     let settings = settings.clone();
     blocking(move || {
         let store = Store::open(&settings)?;

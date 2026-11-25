@@ -17,6 +17,8 @@ mod values;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ProfilesCommand {
+    /// Interactively choose a provider and model, and securely enter an API key.
+    Setup,
     /// Add a model profile. The API key is read from stdin without echo.
     Add(ProfilesAdd),
     /// Edit a model profile; flags not given keep their value.

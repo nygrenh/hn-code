@@ -29,6 +29,7 @@ pub(crate) mod profiles;
 mod projects;
 pub(crate) mod queue;
 mod sessions;
+mod setup;
 pub(crate) mod turns;
 pub(crate) mod workspace;
 
@@ -56,7 +57,20 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
         .with_json(cli.json)
         .with_master(cli.master.clone());
     debug!(?cli, config = %settings.dir().display(), "running");
-    if cli.command.is_none() && interactive(cli.plain) {
+    if let Some(Command::Setup { data_dir }) = &cli.command {
+        return setup::master(&settings, data_dir.clone()).await;
+    }
+    if matches!(cli.command, Some(Command::Profiles(ProfilesCommand::Setup))) {
+        return setup::profile(&settings).await;
+    }
+    if cli.command.is_none()
+        && !cli.json
+        && setup::interactive()
+        && masters::registry(&settings).await?.is_empty()
+    {
+        return setup::master(&settings, std::env::var_os("TAU_DATA_DIR").map(Into::into)).await;
+    }
+    if cli.command.is_none() && !cli.json && interactive(cli.plain) {
         let settings = settings
             .with_attention(AttentionFeed::Follow)
             .with_conflict(ConflictPolicy::Ask);
@@ -72,6 +86,9 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
     let json = cli.json;
     let wanted = cli.master.as_deref();
     match cli.command {
+        Some(Command::Setup { .. } | Command::Profiles(ProfilesCommand::Setup)) => {
+            Err(cli_err!(Usage, "setup requires an interactive terminal"))
+        }
         None => turns::follow_default(settings, wanted, cli.session, json).await,
         Some(Command::Masters(MastersCommand::Add(args))) => {
             masters::add(settings, args, json).await
