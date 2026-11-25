@@ -1,0 +1,23 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT list, slug FROM openrouter_profile_slugs WHERE profile_id = ?1\n         ORDER BY list, position",
+  "describe": {
+    "columns": [
+      {
+        "name": "list",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "slug",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false]
+  },
+  "hash": "17a3a0f34b7b1a12e79e60550704bd5122305e951b410d10c89fde41166a397e"
+}

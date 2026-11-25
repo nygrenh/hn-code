@@ -1,0 +1,63 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT allow_fallbacks, require_parameters, data_collection, zdr, sort_by,\n            sort_partition, max_price_prompt, max_price_completion, preferred_min_throughput,\n            preferred_max_latency\n         FROM openrouter_profiles WHERE profile_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "allow_fallbacks",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "require_parameters",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "data_collection",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "zdr",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "sort_by",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "sort_partition",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "max_price_prompt",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "max_price_completion",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "preferred_min_throughput",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "preferred_max_latency",
+        "ordinal": 9,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, false, true, true, true, true, true, true]
+  },
+  "hash": "12161e8bfe2d80637ecf2cc632ba63913385c36c15054025966caf9f3de70207"
+}

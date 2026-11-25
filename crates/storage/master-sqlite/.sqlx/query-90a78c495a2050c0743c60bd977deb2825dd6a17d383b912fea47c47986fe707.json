@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "PRAGMA ignore_check_constraints = ON",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "90a78c495a2050c0743c60bd977deb2825dd6a17d383b912fea47c47986fe707"
+}

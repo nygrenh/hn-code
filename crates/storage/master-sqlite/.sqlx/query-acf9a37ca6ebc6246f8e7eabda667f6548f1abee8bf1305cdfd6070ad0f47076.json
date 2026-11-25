@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT quantization FROM openrouter_profile_quantizations WHERE profile_id = ?1\n         ORDER BY position",
+  "describe": {
+    "columns": [
+      {
+        "name": "quantization",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "acf9a37ca6ebc6246f8e7eabda667f6548f1abee8bf1305cdfd6070ad0f47076"
+}

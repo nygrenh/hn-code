@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM openrouter_profiles",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "0eafb50484dce9e4f795a32f2d3a3687396ac11b990ac80ff1aa7a9ff3b6606d"
+}

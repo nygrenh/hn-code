@@ -4955,6 +4955,7 @@ dependencies = [
  "tau-catalog",
  "tau-error-base",
  "tau-id-base",
+ "tau-money-base",
  "tau-storage-base",
  "tau-time-base",
  "tempfile",

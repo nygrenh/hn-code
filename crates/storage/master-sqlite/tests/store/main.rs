@@ -7,6 +7,8 @@ mod feed;
 mod idempotency;
 mod invite;
 mod open;
+mod openrouter_profile;
+mod openrouter_schema;
 mod profile;
 mod project;
 mod schema;

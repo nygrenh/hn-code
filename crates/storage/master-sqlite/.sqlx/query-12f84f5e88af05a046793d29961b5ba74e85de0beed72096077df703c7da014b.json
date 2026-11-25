@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO openrouter_profiles (profile_id, provider_kind, allow_fallbacks,\n                require_parameters, data_collection, zdr, sort_by, sort_partition,\n                max_price_prompt, max_price_completion, preferred_min_throughput,\n                preferred_max_latency)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": []
+  },
+  "hash": "12f84f5e88af05a046793d29961b5ba74e85de0beed72096077df703c7da014b"
+}
