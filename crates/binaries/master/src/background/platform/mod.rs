@@ -1,9 +1,9 @@
 //! Safe platform process configuration for an intentionally independent daemon.
-use crate::prelude::*;
-#[expect(
+#![expect(
     unused_imports,
     reason = "every implementation module imports the crate prelude"
 )]
+use crate::prelude::*;
 
 use std::process::Command;
 
