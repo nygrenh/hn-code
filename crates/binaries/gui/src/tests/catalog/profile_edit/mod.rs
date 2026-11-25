@@ -54,6 +54,38 @@ fn an_unchanged_edit_sends_nothing() {
 }
 
 #[test]
+fn enter_saves_an_edit_and_keeps_the_full_editor_after_success() {
+    let (mut app, recorder, profile) = editing();
+    assert!(app.profiles.as_ref().unwrap().step.is_none());
+    pm(&mut app, ProfilesMsg::Name("renamed".into()));
+    // Text fields send Next on Enter; existing-profile edits submit directly.
+    pm(&mut app, ProfilesMsg::Next);
+    let (id, edit) = only_mutation(&recorder);
+    assert!(matches!(edit, Mutation::UpdateProfile { name: Some(name), .. } if name == "renamed"));
+    let saved = ProfileView {
+        name: "renamed".into(),
+        revision: 5,
+        ..profile
+    };
+    reply(&mut app, id, IntentReply::Profile(saved, Replayed::No));
+    assert!(app.profiles.as_ref().unwrap().step.is_none());
+    params(&mut app, ParamsMsg::Mode(ReasoningMode::Off));
+    pm(&mut app, ProfilesMsg::Next);
+    let (_, edit) = only_mutation(&recorder);
+    assert!(matches!(
+        edit,
+        Mutation::UpdateProfile {
+            expected_revision: 5,
+            params: Some(ProfileParams {
+                reasoning: ReasoningChoice::Off,
+                ..
+            }),
+            ..
+        }
+    ));
+}
+
+#[test]
 fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
     let (mut app, recorder, profile) = editing();
     let master = profile.id.master();
