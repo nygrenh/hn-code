@@ -4,7 +4,7 @@ use crate::prelude::*;
 use catalog::{
     AbortProfileCredentialReplacement, AddProfile, BaseUrl, BeginProfileCredentialReplacement,
     CredentialRef, IdempotentWrite, ModelProfile, ModelProfileParts, PageLimit, ProfileListing,
-    ProfileUsage, PublishProfileCredentialReplacement, RemoveProfile, RetiredCredential,
+    ProfileUsage, PublishProfileCredentialReplacement, RemoveProfile, RetiredCredential, Revision,
     SecretState, SetProfileCredential, Tombstone, TombstoneTarget, UpdateProfile,
 };
 use id_base::ProfileId;
@@ -61,7 +61,24 @@ impl SqliteMasterStore {
         }
         let mut tx = self.begin_write().await?;
         record_write(&mut tx, &write).await?;
-        let seq = take_seq(&mut tx).await?.get();
+        let change_seq = take_seq(&mut tx).await?;
+        // Rejects kind rules as Invalid before the row exists; dropping tx rolls back.
+        ModelProfile::from_parts(ModelProfileParts {
+            profile_id: command.profile_id,
+            name: command.name.clone(),
+            provider: command.provider.clone(),
+            model: command.model.clone(),
+            base_url: command.base_url.clone(),
+            params: command.params,
+            secret: command.secret.clone(),
+            created_by: command.by,
+            created_at: command.at,
+            updated_by: command.by,
+            updated_at: command.at,
+            revision: Revision::MIN,
+            change_seq,
+        })?;
+        let seq = change_seq.get();
         let by = ActorColumns::from(command.by);
         let at = command.at.unix_millis();
         let params = ParamColumns::from(command.params);

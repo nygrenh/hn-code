@@ -247,6 +247,46 @@ async fn invalid_profile_settings_name_the_wire_field() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn adds_breaking_a_kind_rule_are_invalid_requests() {
+    bounded(async {
+        let master = Master::start().await;
+        let mut client = Client::paired(&master, WireCodec::Json).await;
+        let mut cases: Vec<(AddProfile, &str)> = Vec::new();
+        let mut body = add(ProviderKindCode::OPENROUTER, Some(settings()));
+        body.model = String::from("openai/gpt-5");
+        cases.push((body, "fallback_models"));
+        for level in [ReasoningLevel::XHIGH, ReasoningLevel::MAX] {
+            let mut body = add(ProviderKindCode::OPENAI, None);
+            body.params = params(ReasoningModeCode::EFFORT, Some(level));
+            body.params.reasoning.visibility = ReasoningVisibilityCode::SHOWN;
+            cases.push((body, "reasoning"));
+        }
+        let mut body = add(ProviderKindCode::OPENAI, None);
+        body.params = params(ReasoningModeCode::EFFORT, Some(ReasoningLevel::HIGH));
+        cases.push((body, "reasoning"));
+        let mut body = add(ProviderKindCode::OPENAI, None);
+        body.params = params(ReasoningModeCode::BUDGET, None);
+        body.params.reasoning.budget_tokens = Some(4_096);
+        body.params.reasoning.visibility = ReasoningVisibilityCode::SHOWN;
+        cases.push((body, "reasoning"));
+        for (body, field) in cases {
+            let rejected = error(client.request(ClientBody::AddProfile(body)).await);
+            assert_eq!(invalid_field(&rejected), field);
+        }
+        let listed = match client
+            .request(ClientBody::ListProfiles(ListProfiles::default()))
+            .await
+        {
+            ServerBody::ProfileList(list) => list,
+            other => panic!("expected profiles, got {other:?}"),
+        };
+        assert!(listed.profiles.is_empty(), "{listed:?}");
+        master.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn master_info_lists_provider_kinds_with_labels() {
     bounded(async {
         let master = Master::start().await;

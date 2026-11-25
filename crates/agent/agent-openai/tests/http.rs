@@ -262,6 +262,7 @@ async fn unset_model_parameters_are_omitted() {
 #[tokio::test]
 async fn every_reasoning_effort_has_its_wire_name() {
     for (effort, wire) in [
+        (ReasoningEffort::None, "none"),
         (ReasoningEffort::Minimal, "minimal"),
         (ReasoningEffort::Low, "low"),
         (ReasoningEffort::Medium, "medium"),

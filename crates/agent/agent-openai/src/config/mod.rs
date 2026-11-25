@@ -14,6 +14,8 @@ const MAX_TEMPERATURE: f32 = 2.0;
 /// How hard a reasoning model thinks.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ReasoningEffort {
+    /// No reasoning.
+    None,
     /// Barely any reasoning.
     Minimal,
     /// Little reasoning.
@@ -27,6 +29,7 @@ pub enum ReasoningEffort {
 impl ReasoningEffort {
     pub(crate) const fn wire_name(self) -> &'static str {
         match self {
+            Self::None => "none",
             Self::Minimal => "minimal",
             Self::Low => "low",
             Self::Medium => "medium",
