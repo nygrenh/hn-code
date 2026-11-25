@@ -56,6 +56,16 @@ def wizard(args, answers, expected):
 
 
 if len(sys.argv) > 3:
+    output = wizard(["profiles", "setup"], [
+        (b"Provider: 1. OpenAI  2. OpenRouter [1/2]: ", b"1"),
+        (b"Profile name: ", b"reasoning-off"),
+        (b"Base URL (Enter for provider default): ", b""),
+        (b"Model id: ", b"pty-model"),
+        (b"Choose reasoning", b"2"),
+        (b"Authentication: 1. API key  2. No key [1/2]: ", b"2"),
+        (b"Save profile? [y/N]: ", b"y"),
+    ], 0)
+    assert b"Reasoning: Off" in output
     master = [(b"Choose master [1-1]: ", b"1")]
     model = [(b"Choose model profile", b"1"), (b"Choose mode [1-3]: ", b"1")]
     output = wizard(["projects", "setup"], master + model + [
@@ -113,6 +123,7 @@ else:
         (b"Profile name: ", b"pty-profile"),
         (b"Base URL (Enter for provider default): ", b""),
         (b"Model id: ", b"pty-model"),
+        (b"Choose reasoning", b"2"),
         (b"Authentication: 1. API key  2. No key [1/2]: ", b"1"),
         (b"API key (hidden): ", secret),
         (b"Save profile? [y/N]: ", b"n"),

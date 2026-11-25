@@ -77,6 +77,11 @@ pub(super) fn form<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
                 .push(l.label(format!("Provider: {provider}"), 12.0, p.muted))
                 .push(l.label(format!("Base URL: {base_url}"), 12.0, p.muted))
                 .push(l.label(
+                    format!("Reasoning: {}", form.params.reasoning_label()),
+                    12.0,
+                    p.muted,
+                ))
+                .push(l.label(
                     if form.secret.is_blank() {
                         "No API key will be stored."
                     } else {

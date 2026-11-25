@@ -125,6 +125,16 @@ fn count(text: &str, why: &'static str) -> Result<Option<u32>, &'static str> {
 }
 
 impl ParamsDraft {
+    /// The reasoning selection shown before the profile is submitted.
+    pub(super) fn reasoning_label(&self) -> String {
+        match self.mode {
+            ReasoningMode::Default => "Provider default".into(),
+            ReasoningMode::Off => "Off".into(),
+            ReasoningMode::Effort => format!("Effort: {}", self.effort),
+            ReasoningMode::Budget => format!("Token budget: {}", self.budget.trim()),
+        }
+    }
+
     /// Applies an edit.
     pub(crate) fn apply(&mut self, message: ParamsMsg) {
         match message {

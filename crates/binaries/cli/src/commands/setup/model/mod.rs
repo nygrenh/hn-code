@@ -13,6 +13,8 @@ use super::prompt::{
     InputVisibility::{Secret, Visible},
 };
 
+mod reasoning;
+
 pub(in crate::commands) async fn profile(settings: &Settings) -> Result<Exit, Error> {
     let mut prompts = prompt::Session::new(settings.json())?;
     profile_with(settings, &mut prompts).await
@@ -77,6 +79,7 @@ pub(super) async fn profile_with(
     if model.trim().is_empty() {
         return Err(cli_err!(Usage, "model id cannot be empty"));
     }
+    let (reasoning, reasoning_label) = reasoning::read(prompts, provider_arg).await?;
     let authentication = prompts
         .read("Authentication: 1. API key  2. No key [1/2]: ", Visible)
         .await?;
@@ -92,7 +95,7 @@ pub(super) async fn profile_with(
         _ => return Err(cli_err!(Usage, "choose 1 or 2")),
     };
     output::line(&format!(
-        "Profile: {}\nProvider: {}\nModel: {}\nBase URL: {}\nAPI key: {}",
+        "Profile: {}\nProvider: {}\nModel: {}\nReasoning: {reasoning_label}\nBase URL: {}\nAPI key: {}",
         name.trim(),
         if provider_arg == ProviderArg::OpenAi {
             "OpenAI"
@@ -125,7 +128,7 @@ pub(super) async fn profile_with(
                 client.request(Intent::Mutate(Mutation::AddProfile {
                     master, name: name.trim().to_owned(), provider, model: model.trim().to_owned(),
                     base_url: (!base.trim().is_empty()).then(|| base.trim().to_owned()),
-                    params: ProfileParams::default(), secret,
+                    params: ProfileParams { reasoning, ..ProfileParams::default() }, secret,
                 })).await
             } => result,
             () = super::super::interrupted() => Err(cli_err!(Interrupted, "profile setup interrupted; a submitted profile may still be saved")),

@@ -125,7 +125,10 @@ tau profiles ls
 ```
 
 `profiles setup` is an interactive wizard for provider, profile name, endpoint,
-model and authentication. OpenRouter models can be browsed through the master's
+model, reasoning and authentication. Reasoning offers the provider default,
+Off and supported effort levels; OpenRouter also offers its higher efforts.
+Off explicitly requests disabled reasoning on OpenAI-compatible endpoints.
+OpenRouter models can be browsed through the master's
 catalogue; a model id can also be entered manually. The API key is hidden while
 typing and travels through the normal encrypted profile mutation. Use
 `--master` when more than one master is registered. The wizard refuses

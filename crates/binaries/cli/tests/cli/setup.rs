@@ -108,8 +108,21 @@ async fn guided_wizards_review_mutations_and_drain_on_cancel() {
         .expect("guided PTY fixture finished within bound")
         .expect("Python started");
     assert!(output.status.success(), "{output:?}");
+    let mut seen = fake.seen();
+    assert_eq!(seen.len(), 3);
+    let Seen::AddProfile {
+        kind,
+        params,
+        openrouter,
+    } = seen.remove(0)
+    else {
+        panic!("the model wizard must add a profile first");
+    };
+    assert_eq!(kind, protocol::ProviderKindCode::OPENAI);
+    assert_eq!(params.reasoning.mode, protocol::ReasoningModeCode::OFF);
+    assert!(openrouter.is_none());
     assert_eq!(
-        fake.seen(),
+        seen,
         [
             Seen::CreateInvite {
                 label: "new-device".to_owned(),

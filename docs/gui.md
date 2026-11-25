@@ -141,6 +141,10 @@ revealing the API key. **Advanced settings** opens limits, reasoning and
 OpenRouter routing before creation. Editing an existing profile retains the
 full edit form.
 
+The review includes the reasoning choice. **Off** explicitly requests disabled
+reasoning for OpenAI-compatible endpoints; higher efforts, token budgets and
+hidden reasoning text are offered only where the provider supports them.
+
 The form takes a master (when more than one is paired), a name, a provider, the model id, an optional base URL (blank means the provider default) and the API key. The provider picker offers the kinds the master reports and this build knows: **OpenAI-compatible** for any chat-completions endpoint, or **OpenRouter**. The key field is masked; the key is sent once with the profile and cleared from the form when you submit, whether or not the master accepts it, and is never shown again or logged. Leave it blank for a provider that needs none. A refused profile keeps the other fields for a fix and shows why.
 
 **Replace key** on a listed profile replaces its stored API key. It needs the master connected; the new key is masked, sent once, and cleared from the form on every submit, whether or not the master accepts it.

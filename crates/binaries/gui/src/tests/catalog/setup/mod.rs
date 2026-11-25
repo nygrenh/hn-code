@@ -116,3 +116,52 @@ fn invalid_provider_url_stays_on_provider_without_sending_or_dropping_key() {
     assert!(app.profiles.as_ref().unwrap().secret.is_blank());
     assert!(recorder.take().is_empty());
 }
+
+#[test]
+fn guided_openai_reasoning_off_is_explicit_and_invalid_kind_settings_are_not_sent() {
+    use crate::profiles::{ParamsMsg, ReasoningMode};
+    use client_state::view::{Intent, Mutation, ProviderView, ReasoningChoice, ReasoningLevel};
+
+    let (mut app, recorder) = demo();
+    send(&mut app, ProfilesMsg::Open);
+    send(&mut app, ProfilesMsg::Kind(openai()));
+    send(&mut app, ProfilesMsg::Next);
+    send(&mut app, ProfilesMsg::Model("gpt-test".into()));
+    send(&mut app, ProfilesMsg::Next);
+    for changes in [
+        vec![
+            ParamsMsg::Mode(ReasoningMode::Budget),
+            ParamsMsg::Budget("2048".into()),
+        ],
+        vec![
+            ParamsMsg::Mode(ReasoningMode::Effort),
+            ParamsMsg::Effort(ReasoningLevel::XHigh),
+        ],
+        vec![
+            ParamsMsg::Mode(ReasoningMode::Default),
+            ParamsMsg::Hidden(true),
+        ],
+    ] {
+        for change in changes {
+            send(&mut app, ProfilesMsg::Params(change));
+        }
+        send(&mut app, ProfilesMsg::Submit);
+        assert!(recorder.take().is_empty());
+        assert!(!app.profiles.as_ref().unwrap().adding);
+        assert!(app.profiles.as_ref().unwrap().note.is_some());
+    }
+    send(&mut app, ProfilesMsg::Params(ParamsMsg::Hidden(false)));
+    send(
+        &mut app,
+        ProfilesMsg::Params(ParamsMsg::Mode(ReasoningMode::Off)),
+    );
+    drop(app.view());
+    send(&mut app, ProfilesMsg::Submit);
+    let sent = recorder.take();
+    assert_eq!(sent.len(), 1);
+    assert!(matches!(
+        &sent[0].1,
+        Intent::Mutate(Mutation::AddProfile { provider: ProviderView::OpenAi, params, .. })
+            if params.reasoning == ReasoningChoice::Off
+    ));
+}
