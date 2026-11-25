@@ -40,8 +40,8 @@ tau masters rm <master> [--revoke]
 
 The setup wizard offers a background local master or an invite from an existing
 one. A bare `tau` opens it automatically when the registry is empty and the
-terminal is interactive. Setup finishes after pairing and offers model setup;
-register a project before opening your first session. `tau setup` can also add
+terminal is interactive. After pairing, setup offers model setup and guided
+project registration and first-session creation. `tau setup` can also add
 another master later. It requires a terminal and refuses `--json`; scripted
 commands never open the wizard.
 
@@ -72,6 +72,7 @@ tau devices ls
 tau devices rename <device> <name>
 tau devices revoke <device>
 tau invites create [--label <label>] [--ttl <seconds>]
+tau invites setup
 tau invites ls
 tau invites revoke <invite>
 ```
@@ -85,10 +86,16 @@ connection URL for the setup wizard on another device. The URL includes the
 master's identity and a temporary pairing credential; an endpoint address
 alone is insufficient.
 
+`invites setup` guides you through selecting a master, naming the new device's
+invite and choosing its lifetime. Review the choice before creating the link;
+redeem it with `tau setup` on the other device. The printed link is a temporary
+credential and follows the same single-use rules as `invites create`.
+
 ## Projects
 
 ```text
 tau projects add <name> <absolute repo path> [--branch <branch>]
+tau projects setup
 tau projects ls [--archived]
 tau projects rename <project> <name>
 tau projects archive <project>
@@ -96,6 +103,14 @@ tau projects unarchive <project>
 ```
 
 `<project>` is a project id. `rename` reads the project's revision and renames against it; an edit made meanwhile by another client exits 12; rerun to rename the current revision. `archive` exits 12 (`active_sessions`) while any of the project's sessions is not archived. Archived projects are listed only with `--archived`. `unarchive` reads the project's revision and unarchives against it; it exits 12 when the project changed meanwhile or is not archived; rerun.
+
+`projects setup` registers a repository and creates its first session through a
+guided flow. Choose the master, repository name and absolute path, model
+profile, mode and optional session title. Paths refer to the master's machine,
+including when the client runs elsewhere. Review each mutation before it is
+sent. Project registration and session creation are separate operations: if
+registration succeeds and session creation fails or is cancelled, the project
+remains registered and `sessions setup` can continue from it.
 
 ## Model profiles
 
@@ -156,6 +171,7 @@ The text output is `id  <n>k ctx  in $<price>  out $<price>` per million tokens 
 ```text
 tau sessions ls [--project <id>] [--archived] [--limit <n>]
 tau sessions new [--project <id>] [--title <title>] [--mode ask|plan|agent [--profile <id>]]
+tau sessions setup
 tau sessions show <session>
 tau sessions rename <session> <title>
 tau sessions archive <session>
@@ -166,6 +182,11 @@ tau title generate <session>
 ```
 
 With several masters registered and no `--master`, `sessions ls` lists every master, grouped by master and then by project; `--json` prints `{"masters": [{"id", "label", "source", "projects": [{"id", "name", "sessions": […]}]}]}`, and a master that cannot be listed carries an `error` instead.
+
+`sessions setup` chooses a registered project and model profile by name, then a
+mode and optional title. Ask and Plan use read-only tools; Agent can edit files
+and run commands under session approval rules. The wizard prints the created
+session and how to open it. It does not send a model request.
 
 When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master. When a connection attempt fails and no cached list can stand in, the command exits 4 at once instead of waiting for `--timeout`.
 
@@ -203,6 +224,7 @@ tau retry <session> <item> [--profile <id>] [--mode <mode>]
 tau branch list <session>
 tau branch switch <session> <turn> [--exact]
 tau policy show <session>
+tau policy setup [<session>]
 tau policy set <session> [--mode <mode>] [--profile <id>|--clear-profile]
                [--approval-timeout <s>|--no-approval-timeout]
                [--allow TOOL:EFFECT[:MATCHER]]... [--remove-rule <rule id>]...
@@ -212,6 +234,16 @@ tau policy set <session> [--mode <mode>] [--profile <id>|--clear-profile]
 - `retry` retries a failed, interrupted or stopped item, with the original profile and mode unless overridden.
 - `branch list` prints the turn tree with sibling positions and the active path; `branch switch` activates the branch through a turn, at its newest leaf unless `--exact`.
 - `policy set` is queued in the turn lane, so later sends see it. Rule ids for `--remove-rule` come from `policy show`.
+
+`policy setup` chooses a session when none is supplied and guides changes to
+its default model, mode and approval timeout. Keep an existing setting or
+review a replacement before queueing the change. Approval timeouts can be kept,
+set to a supported duration or made unlimited; the current timeout is not
+reported by the session-detail API. Existing allow-rules are preserved. A
+successful submission means the change is queued behind current session work.
+
+All setup commands require an interactive terminal and refuse `--json`.
+Scripted commands retain their existing argument-based flows.
 
 ## Following a session
 

@@ -202,9 +202,18 @@ background master is a process operation shared through `tau-process-base`;
 connecting to it still redeems a normal invite through the client runtime. A
 remote master uses exactly the same pairing flow. Model setup reads the master's
 provider capabilities and model catalogue and creates a profile through the
-existing client intents (`ListModels` and `AddProfile` on the wire). Neither
-wizard writes master storage directly or introduces domain dependencies into
-the client crates.
+existing client intents (`ListModels` and `AddProfile` on the wire). Client
+wizards never write master storage directly or introduce domain dependencies
+into the client crates.
+
+Project and session setup compose `RegisterProject` and `CreateSession`; the
+review covers the requested changes, and each operation has its own outcome. Registration remains committed
+if the subsequent session operation fails or is cancelled. Session settings
+compose `GetSession`, model/mode offers and `SetPolicy`, preserving allow-rules.
+Policy changes execute through the existing turn lane, so enqueue acceptance is
+reported separately from application. Since session details do not expose the
+current approval timeout, the wizard offers keep/set/unlimited without
+inventing a current value.
 
 Sharing a connection means creating a fresh `CreateInvite` through the connected
 master, from either client. The resulting link retains the normal expiry,

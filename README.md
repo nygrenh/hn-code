@@ -64,7 +64,14 @@ To pair another device, create an invite from an already paired one with `tau in
 
 `tau profiles setup` guides you through adding a model profile, including the
 provider, model, endpoint and API key. The desktop client's **Model profiles**
-screen offers the same guided setup. Scripts can keep using `profiles add`:
+screen offers the same guided setup.
+
+For a guided start, run `tau projects setup` to register a repository and create
+its first session, or `tau sessions setup` for an existing project. Use
+`tau policy setup` to change session defaults and `tau invites setup` to connect
+another device. These flows are also available from the desktop client.
+
+Scripts can keep using the existing commands:
 
 ```text
 tau projects add <name> <absolute repo path>

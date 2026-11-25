@@ -59,7 +59,12 @@ For a selected master the pane offers:
 - **Connect when Tau starts**: auto-connect; the change applies at the next start.
 - **Remove…**: forgets the master here, with its device key, cached sessions and unsent changes. Optionally revoke this device on the master first (the master must be connected); if the revoke fails nothing is forgotten.
 - **Devices**: every device paired with the master. Rename one, or revoke it; a revoked device disconnects at once. The master refuses to revoke its last active device.
-- **Connection links**: create a single-use invite with a label and a short lifetime from any connected master. The new link is hidden until **Show link** and can be copied into setup on another device; it is dropped when the pane closes. Open invites can be revoked.
+- **Connection links**: enter a label and lifetime, choose **Review connection link**, then **Create connection link**. The new link is hidden until **Show link** and can be copied into setup on another device; it is dropped when the pane closes. Open invites can be revoked.
+
+**Connect another device** in the sidebar or command palette opens this flow.
+Select a connected master and create the link there, then run `tau setup` or
+choose **Connect to an existing master** on the other device. The link is a
+temporary credential for one new device.
 
 When a master no longer knows this device, the GUI says so and asks you to pair again from the masters pane.
 
@@ -67,9 +72,38 @@ When a master no longer knows this device, the GUI says so and asks you to pair 
 
 **Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine and an optional default branch (empty means detect). Each project can be renamed, or archived once all its sessions are archived or deleted: while it has live sessions, **Archive** is disabled and says why. An archived project shows **Unarchive**, sent against the revision shown; if another client changed the project first, the dialog says so and you can try again once the list refreshes. A rename is refused when another client changed the project first.
 
-**New session** on a project creates a session with the master's default mode and profile and opens it. Each session row has a menu to rename, archive, unarchive or delete it; deleting asks for confirmation and also removes the session's worktree, branch, log and blobs on the master. **Show archived** lists archived sessions. The search field filters the loaded sessions as you type; `Enter` searches every connected master.
+**Project and first session** in the sidebar or command palette guides
+registration and session creation. Choose the master, name and repository path,
+then a configured model and mode. Review the destination and choices before
+confirming. The repository path belongs to the master's machine. If the
+project is registered but session creation fails, it remains registered and
+the wizard offers a retry.
+
+**New session** on a project, in the sidebar or in the command palette opens a
+wizard for an existing project, model and mode. Ask and Plan use read-only
+tools; Agent can make changes under tool approval rules. Confirmation creates
+the session and opens its conversation without sending a message to the model.
+
+After first-launch model setup succeeds, **Set up first session** offers the
+project and session flow.
+
+Each session row has a menu to rename, archive, unarchive or delete it;
+deleting asks for confirmation and also removes the session's worktree, log
+and blobs on the master. **Show archived** lists archived sessions. The search
+field filters the loaded sessions as you type; `Enter` searches every
+connected master.
 
 A master that cannot be reached shows its cached sessions and marks them `offline · cached`.
+
+### Session settings
+
+Open a session, then choose **Session settings** in the sidebar or command
+palette. Change its default model, mode and approval timeout, or keep existing
+settings. Review before choosing **Queue settings**. Existing tool allow-rules
+are preserved, and the change waits behind work already in the session's turn
+lane. The session-detail API does not report the current approval timeout;
+blank keeps it, `unlimited` removes the deadline, and a supported duration
+sets a new one. Composer overrides remain in effect until you change them.
 
 ### Composer and turns
 
