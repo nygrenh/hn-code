@@ -1,0 +1,4 @@
+data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","summary":"Sum","index":0},{"type":"reasoning.encrypted","data":"ab","index":1}]}}]}
+
+data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.encrypted","data":"cd","index":1}]},"finish_reason":"stop"}]}
+
