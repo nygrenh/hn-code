@@ -75,13 +75,48 @@ tau projects unarchive <project>
 ## Model profiles
 
 ```text
-tau profiles add <name> --provider openai --model <model> [--base-url <url>]
-                 [--max-output-tokens <n>] [--temperature-milli <n>]
-                 [--reasoning low|medium|high] [--no-secret]
+tau profiles add <name> --provider openai|openrouter --model <model> [--base-url <url>]
+                 [<parameter flags>] [<routing flags>] [--no-secret]
+tau profiles update <profile> [--name <name>] [--model <model>]
+                 [--base-url <url>|--clear-base-url]
+                 [<parameter flags>] [--clear-routing] [<routing flags>]
 tau profiles ls
 ```
 
-`profiles add` reads the API key from stdin without echo; `--no-secret` stores none, for a provider that needs none. The key is stored in the master's key store and never shown again. `openai` covers any OpenAI-compatible chat-completions endpoint given by `--base-url`.
+`profiles add` reads the API key from stdin without echo; `--no-secret` stores none, for a provider that needs none. The key is stored in the master's key store and never shown again. `openai` covers any OpenAI-compatible chat-completions endpoint given by `--base-url`; `openrouter` talks to OpenRouter, with its default endpoint unless `--base-url` overrides it.
+
+`profiles update` takes a profile id and edits the profile against its current revision; flags left out keep their value, and an edit made meanwhile by another client exits 12. It does not change the key or the provider kind.
+
+Parameter flags, for both commands:
+
+- `--context-window <tokens>`, `--max-output-tokens <n>`, `--temperature-milli <n>` (temperature × 1000).
+- `--reasoning default|off|minimal|low|medium|high|xhigh|max`: `default` leaves the choice to the provider, `off` asks for no reasoning, the rest are efforts.
+- `--reasoning-budget <tokens>`: a reasoning token budget instead of an effort; conflicts with `--reasoning`.
+- `--hide-reasoning` asks the provider to reason without returning the text; `--show-reasoning` returns it again (the default).
+
+Routing flags apply only to `openrouter` profiles and are refused for `openai`. A list flag is repeatable, keeps the order given, and replaces the stored list; on `update`, `--clear-routing` resets every routing setting before the flags apply.
+
+- `--fallback <model>`: fallback models, tried in order after `--model`.
+- `--provider-order <slug>`, `--only <slug>`, `--ignore <slug>`: preferred, allowed and excluded upstream providers. A slug may not be both allowed and ignored.
+- `--no-fallbacks`: do not fall back to other upstream providers.
+- `--require-parameters`: only upstream providers that support every request parameter.
+- `--deny-data-collection`, `--zdr`: exclude providers that store or train on prompts; only zero-data-retention endpoints.
+- `--quantization int4|int8|fp4|fp6|fp8|fp16|bf16|fp32|unknown`: allowed quantizations.
+- `--sort price|throughput|latency` and `--sort-partition model|none` (needs `--sort`).
+- `--max-prompt-price <usd>`, `--max-completion-price <usd>`: the most to pay per million tokens, as a decimal such as `0.15`.
+
+`profiles ls` prints `id  name  kind/model  (key set|no key)`, plus the fallbacks of an OpenRouter profile. With `--json`, `ls`, `add` and `update` print each profile as `{"id", "name", "provider_kind", "model", "base_url", "context_window_tokens", "max_output_tokens", "temperature_milli", "reasoning", "reasoning_budget_tokens", "reasoning_visibility", "openrouter", "has_secret", "revision"}`. `reasoning` is `default`, `off`, an effort or `budget`; `reasoning_visibility` is `shown` or `hidden`. `openrouter` is `null` for other kinds, else the routing settings: `fallback_models`, `order`, `only`, `ignore`, `allow_fallbacks`, `require_parameters`, `data_collection`, `zdr`, `quantizations`, `sort`, `sort_partition`, `max_prompt_usd_per_mtok`, `max_completion_usd_per_mtok`, `min_throughput_tps`, `max_latency_ms` (unset settings are `null` or empty).
+
+## Models
+
+```text
+tau models ls [--provider openai|openrouter] [--query <text>] [--tools] [--reasoning]
+              [--refresh] [--limit <n>]
+```
+
+`models ls` lists a provider's model catalogue as cached by the master (`openrouter` by default; a kind without a catalogue is refused). `--query` keeps models whose id or name contains the text, case-insensitively; `--tools` and `--reasoning` keep models that support tool calls or reasoning. `--refresh` asks the master to fetch the catalogue again first; the master rate-limits fetches and serves its last snapshot, marked stale, when a fetch fails. `--limit` caps the models listed; the CLI reads as many pages as that takes.
+
+The text output is `id  <n>k ctx  in $<price>  out $<price>` per million tokens (`dynamic` when the router decides the price). With `--json` it prints `{"models": […], "total", "generation", "fetched_at", "freshness"}` with `freshness` `fresh` or `stale`; each model has `id`, `name`, `context_length`, `max_completion_tokens`, `prompt_usd_per_mtok`, `completion_usd_per_mtok`, `cache_read_usd_per_mtok`, `params`, `reasoning` (`{"mandatory", "efforts", "budget"}` or `null`), `input` and `expires_on`. Prices are exact decimal strings in USD per million tokens, `"0"` when free and `"dynamic"` when the router decides.
 
 ## Sessions
 
@@ -152,6 +187,8 @@ tau follow --session <id> [--replay-only | --stream]
 ```
 
 `follow` prints the transcript as it commits. `--stream` also prints live records once each, in arrival order: text deltas, tool and workspace-action output (`output`, UTF-8 text with byte offsets), tool-argument text (`tool_args_delta`) and gaps; it implies NDJSON.
+
+With `--json`, each finished turn prints a `turn_finished` record with its `outcome`, `failure_class`, `message` and `rounds`, and its usage summed over the rounds: `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` (what the provider billed, an exact USD decimal string, `null` when unreported), `upstream_cost_usd` (what the upstream provider charged, when a router reports it) and `served_model` (set only when the model that served the last round differs from the requested one, for example an OpenRouter fallback). The inline TUI shows the same usage as a dim line under the finished turn.
 
 ## Retrying a change safely
 

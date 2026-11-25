@@ -56,12 +56,14 @@ To pair another device, create an invite from an already paired one with `tau in
 
 ```text
 tau projects add <name> <absolute repo path>
-tau profiles add <name> --provider openai --model <model> [--base-url <url>]   # API key on stdin
+tau profiles add <name> --provider openrouter --model <model>   # API key on stdin
 tau sessions new --mode agent --profile <profile id>
 tau                                                    # inline TUI on the latest session
 ```
 
-Profiles use any OpenAI-compatible chat-completions endpoint. Modes: `ask` and `plan` give the model read-only tools; `agent` also lets it edit files and run commands, each gated by session allow-rules or your approval. The session works in its own worktree under the master's data directory on branch `tau/<project-slug>/<session-id>`; `tau commit` and `tau apply` bring the work back into the repository.
+A profile's provider is `openrouter` (with optional fallback models and upstream routing) or `openai` for any OpenAI-compatible chat-completions endpoint given by `--base-url`; `--reasoning` and `--reasoning-budget` set the reasoning effort or budget, and `tau profiles update` edits a profile later. `tau models ls --query <text>` searches OpenRouter's model catalogue, which the master caches. Finished turns report token usage and, where the provider bills it, cost.
+
+Modes: `ask` and `plan` give the model read-only tools; `agent` also lets it edit files and run commands, each gated by session allow-rules or your approval. The session works in its own worktree under the master's data directory on branch `tau/<project-slug>/<session-id>`; `tau commit` and `tau apply` bring the work back into the repository.
 
 A few everyday commands:
 
