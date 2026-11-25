@@ -4,12 +4,12 @@ use crate::prelude::*;
 use std::collections::BTreeSet;
 
 use agent::{
-    ChatBlock, ChatMessage, ProviderCallId, ProviderCaps, ReasoningReplay, ToolArgs,
-    ToolCallRequest, ToolName,
+    ChatBlock, ChatMessage, ProviderCallId, ProviderCaps, ReasoningReplay, ReplayFormat,
+    ReplayState, ToolArgs, ToolCallRequest, ToolName,
 };
 use session::{
     BlockRecord, BlockState, BranchTurn, MessageRecord, ToolCallRecord,
-    re_exports::{ArgsContent, Content, ToolStatus},
+    re_exports::{ArgsContent, Content, ReplayBody, ReplayContent, ToolStatus},
 };
 
 use super::BlobTexts;
@@ -66,6 +66,7 @@ pub(super) fn render_turn(
         messages.push(ChatMessage::Assistant {
             blocks,
             tool_calls: requests,
+            replay: round_replay(turn, round, caps.replay_format, texts)?,
         });
         messages.extend(results);
     }
@@ -76,8 +77,13 @@ pub(super) fn render_turn(
 pub(super) fn message_bytes(message: &ChatMessage) -> usize {
     match message {
         ChatMessage::User { text } => text.len(),
-        ChatMessage::Assistant { blocks, tool_calls } => {
+        ChatMessage::Assistant {
+            blocks,
+            tool_calls,
+            replay,
+        } => {
             let blocks: usize = blocks.iter().map(|block| block.text.len()).sum();
+            let replay = replay.as_ref().map_or(0, |state| state.json().len());
             let calls: usize = tool_calls
                 .iter()
                 .map(|call| {
@@ -86,7 +92,7 @@ pub(super) fn message_bytes(message: &ChatMessage) -> usize {
                         + call.arguments().as_str().len()
                 })
                 .sum();
-            blocks + calls
+            blocks + calls + replay
         }
         ChatMessage::ToolResult { call_id, content } => call_id.as_str().len() + content.len(),
     }
@@ -141,6 +147,44 @@ fn chat_block(block: &BlockRecord, caps: ProviderCaps) -> Option<ChatBlock> {
     }
     let text = content_text(block.content.as_ref()?);
     (!text.is_empty()).then_some(ChatBlock { kind, text })
+}
+
+/// The round's replay state when its format is the provider's; a blob needs its
+/// whole text loaded, else the state is left out.
+fn round_replay(
+    turn: &BranchTurn,
+    round: u32,
+    format: Option<ReplayFormat>,
+    texts: &BlobTexts,
+) -> Result<Option<ReplayState>, Error> {
+    let Some(format) = format else {
+        return Ok(None);
+    };
+    let Some(ReplayContent { body, .. }) = turn
+        .rounds
+        .iter()
+        .find(|record| record.round == round)
+        .and_then(|record| record.replay.as_ref())
+        .filter(|replay| replay.format.as_str() == format.as_str())
+    else {
+        return Ok(None);
+    };
+    let json = match body {
+        ReplayBody::Inline(text) => text.as_str(),
+        ReplayBody::Blob(blob) => match texts.get(blob.digest) {
+            Some((text, true)) => text,
+            Some((_, false)) | None => return Ok(None),
+        },
+    };
+    ReplayState::try_new(format, json)
+        .map(Some)
+        .map_err(|source| {
+            turn_engine_err!(
+                CorruptView { field: "replay" },
+                "stored replay state is unusable",
+                source
+            )
+        })
 }
 
 fn tool_call(call: &ToolCallRecord) -> Result<ToolCallRequest, Error> {

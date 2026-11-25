@@ -18,6 +18,7 @@ mod live;
 mod locks;
 mod queue;
 mod recovery;
+mod replay;
 mod requeue;
 mod retry;
 mod spill;

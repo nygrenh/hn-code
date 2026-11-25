@@ -32,6 +32,7 @@ pub fn disposition(kind: &AgentKind) -> Disposition {
     };
     match kind {
         AgentKind::Authentication => failed(FailureClass::ProviderAuth),
+        AgentKind::Billing => failed(FailureClass::ProviderBilling),
         AgentKind::RateLimited { retry_after } => Disposition::Failed {
             class: FailureClass::ProviderRateLimited,
             retry_after: *retry_after,

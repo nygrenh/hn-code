@@ -14,7 +14,7 @@ use std::{
 
 use agent::{
     BlockIndex, BlockKind as ModelBlockKind, ChatRequest, FinishReason, ModelEvent, ModelProvider,
-    ProviderCaps, ReasoningReplay, StaticToolRegistry, TokenUsage,
+    ProviderCaps, ReasoningReplay, ReplayFormat, StaticToolRegistry, TokenUsage,
     re_exports::{BoxFuture, BoxStream, CancellationToken},
 };
 use blobs_fs::{FileBlobStore, FsLimits};
@@ -179,6 +179,7 @@ impl ModelProvider for FakeProvider {
             tool_calls: true,
             thinking: true,
             reasoning_replay: ReasoningReplay::NotRequired,
+            replay_format: Some(ReplayFormat::OpenRouterReasoningDetailsV1),
         }
     }
 }

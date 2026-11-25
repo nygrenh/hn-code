@@ -7,7 +7,9 @@ use crate::prelude::*;
 
 use std::{fmt, time::Duration};
 
-use agent::{ProviderCallId, ToolArgs, ToolName, ToolOutcome};
+use agent::{
+    ProviderCallId, ReplayState, ServedModel, ServedProvider, ToolArgs, ToolName, ToolOutcome,
+};
 use session::{
     ToolDecision,
     re_exports::{
@@ -122,6 +124,13 @@ pub enum TurnFact {
         latency: Duration,
         /// The time to the first stream event.
         first_event: Option<Duration>,
+        /// The model that served the call, when the provider reported it.
+        served_model: Option<ServedModel>,
+        /// The upstream provider that served the call, when a router reported it.
+        served_provider: Option<ServedProvider>,
+        /// The round's opaque provider state; only on an `Ok` call. The actor
+        /// makes a blob when it does not fit inline.
+        replay: Option<ReplayState>,
     },
 }
 

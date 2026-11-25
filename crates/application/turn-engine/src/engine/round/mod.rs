@@ -3,7 +3,10 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
-use agent::{ChatRequest, MAX_TOOL_ARGS_BYTES, ModelEvent, ProviderCallId, ToolArgs, ToolName};
+use agent::{
+    ChatRequest, MAX_TOOL_ARGS_BYTES, ModelEvent, ProviderCallId, ReplayState, ServedModel,
+    ServedProvider, ToolArgs, ToolName,
+};
 use futures_util::StreamExt;
 use session::re_exports::{FailureClass, FinishReason, ModelCallStatus, ToolCallId, Usage};
 use tokio::time::{Instant, sleep_until};
@@ -50,6 +53,21 @@ struct Stream {
     calls: Vec<PendingCall>,
     args_bytes: usize,
     usage: Usage,
+    usage_seen: bool,
+    served: Option<(ServedModel, Option<ServedProvider>)>,
+    replay: Option<ReplayState>,
+}
+
+impl Stream {
+    fn served_model(&self) -> Option<ServedModel> {
+        self.served.as_ref().map(|(model, _)| model.clone())
+    }
+
+    fn served_provider(&self) -> Option<ServedProvider> {
+        self.served
+            .as_ref()
+            .and_then(|(_, provider)| provider.clone())
+    }
 }
 
 /// How one stream poll ended.
@@ -75,6 +93,9 @@ impl Run<'_> {
             calls: Vec::new(),
             args_bytes: 0,
             usage: Usage::default(),
+            usage_seen: false,
+            served: None,
+            replay: None,
         };
         self.phase(round, TurnPhase::WaitingForModel);
         let mut stream = provider.stream(request, self.cancel.clone());
@@ -129,6 +150,9 @@ impl Run<'_> {
             usage: state.usage,
             latency: started.elapsed(),
             first_event: state.first_event,
+            served_model: state.served_model(),
+            served_provider: state.served_provider(),
+            replay: state.replay.take(),
         })
         .await?;
         Ok(RoundEnd {
@@ -163,6 +187,9 @@ impl Run<'_> {
             usage: state.usage,
             latency: state.started.elapsed(),
             first_event: state.first_event,
+            served_model: state.served_model(),
+            served_provider: state.served_provider(),
+            replay: None,
         })
         .await;
         halt
@@ -209,8 +236,33 @@ impl Run<'_> {
                 }
             }
             ModelEvent::ToolCallEnd { call_id } => open_call(state, &call_id)?.ended = true,
+            ModelEvent::Served { model, provider } => {
+                if state.served.is_some() || state.usage_seen {
+                    return Err(Halt::invalid_response(
+                        "provider reported the served model out of order",
+                    ));
+                }
+                state.served = Some((model, provider));
+            }
+            ModelEvent::ReplayState(replay) => {
+                if state.replay.is_some() || state.usage_seen {
+                    return Err(Halt::invalid_response(
+                        "provider sent replay state out of order",
+                    ));
+                }
+                if self.ports.provider.capabilities().replay_format != Some(replay.format()) {
+                    return Err(Halt::invalid_response(
+                        "provider sent replay state in an undeclared format",
+                    ));
+                }
+                state.replay = Some(replay);
+            }
             ModelEvent::Usage(usage) => {
+                if state.usage_seen {
+                    return Err(Halt::invalid_response("provider repeated the usage"));
+                }
                 self.close_block().await?;
+                state.usage_seen = true;
                 state.usage = usage_to_record(usage);
             }
             ModelEvent::Finish { reason } => {

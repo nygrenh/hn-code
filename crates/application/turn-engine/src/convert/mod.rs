@@ -35,7 +35,7 @@ pub const fn effect_set_to_record(effects: agent::EffectSet) -> EffectSet {
     EffectSet::from_bits(effects.bits())
 }
 
-/// Converts provider token counts to the stored form.
+/// Converts provider token counts and cost to the stored form.
 pub const fn usage_to_record(usage: agent::TokenUsage) -> Usage {
     Usage {
         input: usage.input,
@@ -43,6 +43,8 @@ pub const fn usage_to_record(usage: agent::TokenUsage) -> Usage {
         reasoning: usage.reasoning,
         cache_read: usage.cache_read,
         cache_write: usage.cache_write,
+        cost: usage.cost,
+        upstream_cost: usage.upstream_cost,
     }
 }
 

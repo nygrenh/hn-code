@@ -214,7 +214,9 @@ impl<'a> Run<'a> {
             current: Some(self.spec.turn_id),
         };
         let view = self.guard(self.ports.port.read_branch(limits)).await?;
-        let blob_texts = self.blob_texts(&view, budget.effective_bytes()).await?;
+        let blob_texts = self
+            .blob_texts(&view, budget.effective_bytes(), caps.replay_format)
+            .await?;
         let tools = self.offered_tools(caps);
         self.offered = tools.iter().map(|tool| tool.name().clone()).collect();
         let assembled = assemble(ContextInput {
