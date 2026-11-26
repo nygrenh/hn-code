@@ -4,9 +4,12 @@ use crate::prelude::*;
 use std::path::PathBuf;
 
 /// Help text.
-pub(crate) const USAGE: &str = "usage: tau-gui [--demo] [--config-dir <dir>]
+pub(crate) const USAGE: &str = "usage: tau-gui [--demo | --reset-db] [--config-dir <dir>]
 
   --demo               show built-in sample sessions
+  --reset-db           delete paired master registry, outbox and offline cache,
+                       then exit without opening a window (no confirmation)
+                       device keys and preferences are preserved
   --config-dir <dir>   client config: paired masters, device keys, UI state
                        (default: TAU_CONFIG_DIR, then the platform dir)
   -h, --help           print this help";
@@ -16,6 +19,8 @@ pub(crate) const USAGE: &str = "usage: tau-gui [--demo] [--config-dir <dir>]
 pub(crate) enum Parsed {
     /// Print [`USAGE`] and exit.
     Help,
+    /// Reset the client database and exit without opening a window.
+    ResetDb(Option<PathBuf>),
     /// Open the window.
     Run(Options),
 }
@@ -45,11 +50,13 @@ pub(crate) struct Options {
 /// [`ErrorKind::Usage`] for an unknown argument or a missing value.
 pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, Error> {
     let mut options = Options::default();
+    let mut reset_db = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Parsed::Help),
             "--demo" => options.content = Content::Demo,
+            "--reset-db" => reset_db = true,
             "--config-dir" => {
                 let dir = args
                     .next()
@@ -58,6 +65,12 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, Er
             }
             other => return Err(gui_err!(Usage, format!("unknown argument {other:?}"))),
         }
+    }
+    if reset_db {
+        if options.content == Content::Demo {
+            return Err(gui_err!(Usage, "--reset-db cannot be combined with --demo"));
+        }
+        return Ok(Parsed::ResetDb(options.config_dir));
     }
     Ok(Parsed::Run(options))
 }

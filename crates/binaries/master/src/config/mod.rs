@@ -91,14 +91,7 @@ impl Settings {
         overrides: Overrides,
         env: &dyn Fn(&str) -> Option<OsString>,
     ) -> Result<Self, Error> {
-        let data_dir = match &overrides.data_dir {
-            Some(dir) => dir.clone(),
-            None => default_data_dir(env).ok_or_else(|| {
-                master_err!(Config, "no data directory: set TAU_DATA_DIR or --data-dir")
-            })?,
-        };
-        let data_dir = std::path::absolute(&data_dir)
-            .map_err(|error| master_err!(Config, "data directory path is invalid", error))?;
+        let data_dir = resolve_data_dir(overrides.data_dir.clone(), env)?;
         let file = read_file(&data_dir.join(CONFIG_FILE))?;
         Self::resolve(data_dir, overrides, file.unwrap_or_default())
     }
@@ -224,6 +217,18 @@ impl Settings {
         };
         Ok(vec![format!("ws://{}", SocketAddr::new(ip, bound.port()))])
     }
+}
+
+/// Resolves only the directory path, without reading configuration or opening stores.
+pub(crate) fn resolve_data_dir(
+    explicit: Option<PathBuf>,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf, Error> {
+    let path = explicit
+        .or_else(|| default_data_dir(env))
+        .ok_or_else(|| master_err!(Config, "no data directory: set TAU_DATA_DIR or --data-dir"))?;
+    std::path::absolute(path)
+        .map_err(|error| master_err!(Config, "data directory path is invalid", error))
 }
 
 /// `$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`; on Windows

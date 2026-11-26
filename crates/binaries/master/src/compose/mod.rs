@@ -43,7 +43,7 @@ impl Pool {
     }
 
     /// Runs blocking filesystem work, bounded by [`OPEN_DEADLINE`].
-    async fn run<T, F>(&self, task: &'static str, work: F) -> Result<T, Error>
+    pub(crate) async fn run<T, F>(&self, task: &'static str, work: F) -> Result<T, Error>
     where
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,

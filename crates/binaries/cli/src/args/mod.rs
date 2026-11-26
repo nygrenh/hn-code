@@ -42,6 +42,10 @@ pub(crate) struct Cli {
     /// Directory holding `client.db` (master registry, outbox, offline cache) and device keys.
     #[arg(long, global = true, env = "TAU_CONFIG_DIR")]
     pub(crate) config_dir: Option<PathBuf>,
+    /// Delete the paired master registry, outbox and offline cache, then exit.
+    /// Device keys and preferences are preserved. No confirmation is requested.
+    #[arg(long, global = true)]
+    pub(crate) reset_db: bool,
     /// Seconds to wait for the master and each request.
     #[arg(long, global = true, env = "TAU_TIMEOUT", default_value = "30", value_parser = seconds)]
     pub(crate) timeout: Duration,
@@ -126,7 +130,23 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    Cli::try_parse_from(args).map_err(ParseExit)
+    let cli = Cli::try_parse_from(args).map_err(ParseExit)?;
+    if cli.reset_db
+        && (cli.command.is_some()
+            || cli.master.is_some()
+            || cli.session.is_some()
+            || cli.plain
+            || cli.reflow
+            || cli.no_bell
+            || cli.rebase
+            || cli.idempotency_key.is_some())
+    {
+        return Err(ParseExit(clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--reset-db cannot be combined with a subcommand, master/session selection, or UI/mutation options",
+        )));
+    }
+    Ok(cli)
 }
 
 fn idempotency_key(text: &str) -> Result<IdempotencyKey, String> {

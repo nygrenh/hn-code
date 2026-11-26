@@ -54,6 +54,15 @@ mod tests;
 fn main() -> ExitCode {
     let options = match args::parse(std::env::args().skip(1)) {
         Ok(args::Parsed::Run(options)) => options,
+        Ok(args::Parsed::ResetDb(dir)) => {
+            return match config::reset_db(dir.as_deref()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    process_base::report_error(&error);
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Ok(args::Parsed::Help) => {
             println!("{}", args::USAGE);
             return ExitCode::SUCCESS;

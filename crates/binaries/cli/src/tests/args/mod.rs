@@ -23,6 +23,23 @@ enum Expect {
 fn table() -> Vec<(Vec<&'static str>, Expect)> {
     use Expect::{Fails, FailsAny, Parses};
     vec![
+        (vec!["--reset-db"], Parses(|cli| cli.reset_db)),
+        (
+            vec!["--reset-db", "masters", "ls"],
+            Fails(ClapKind::ArgumentConflict),
+        ),
+        (
+            vec!["masters", "ls", "--reset-db"],
+            Fails(ClapKind::ArgumentConflict),
+        ),
+        (
+            vec!["--reset-db", "--plain"],
+            Fails(ClapKind::ArgumentConflict),
+        ),
+        (
+            vec!["--reset-db", "--master", "lab"],
+            Fails(ClapKind::ArgumentConflict),
+        ),
         (
             vec![],
             Parses(|cli| {

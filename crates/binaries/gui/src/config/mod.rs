@@ -1,11 +1,35 @@
 //! Where the GUI keeps its local state.
-#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use std::path::{Path, PathBuf};
 
 /// UI state file inside the config directory.
 const STATE_FILE: &str = "gui-state.json";
+
+/// Deletes the client database before starting the window or opening device keys.
+/// Blocks on filesystem calls; keys and UI state are preserved.
+///
+/// # Errors
+///
+/// [`ErrorKind::LocalState`] when no config directory can be resolved, or
+/// [`ErrorKind::LocalStore`] when the database is in use or cannot be deleted.
+/// A deletion failure may leave a partially removed database; retry the reset.
+pub(crate) fn reset_db(explicit: Option<&Path>) -> Result<(), Error> {
+    let dir = config_dir(explicit).ok_or_else(|| {
+        gui_err!(
+            LocalState,
+            "no config directory: set TAU_CONFIG_DIR or --config-dir"
+        )
+    })?;
+    let path = dir.join("client.db");
+    client_cache_sqlite::SqliteClientCache::reset(&path).map_err(|error| {
+        gui_err!(
+            LocalStore,
+            format!("client database {} cannot be reset", path.display()),
+            error
+        )
+    })
+}
 
 /// The client config directory: explicit, `TAU_CONFIG_DIR`, then the platform default.
 pub(crate) fn config_dir(explicit: Option<&Path>) -> Option<PathBuf> {

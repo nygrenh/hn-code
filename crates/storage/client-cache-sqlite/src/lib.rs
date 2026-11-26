@@ -6,10 +6,11 @@
 //! verified event records). One file holds every master of the device; the CLI
 //! and the GUI may open it at the same time.
 //!
-//! Every call blocks the calling thread until the cache thread answers. The cache
-//! thread owns a current-thread Tokio runtime and the single SQLite connection,
-//! so callers need no runtime; async callers must call from their blocking pool.
-//! Row types are private and validated on read and write.
+//! Operations block the calling thread; async callers must use their blocking
+//! pool. Handle calls wait for a cache thread, which owns a current-thread Tokio
+//! runtime and the single SQLite connection, so callers need no runtime.
+//! [`SqliteClientCache::reset`] removes database files directly under the sidecar
+//! lock. Row types are private and validated on read and write.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -41,6 +42,7 @@ mod outbox;
 mod ports;
 mod recovery;
 mod registry;
+mod reset;
 mod store;
 mod worker;
 

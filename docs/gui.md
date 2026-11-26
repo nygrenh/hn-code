@@ -4,10 +4,12 @@
 
 ```text
 tau-gui [--demo] [--config-dir <dir>]
+tau-gui --reset-db [--config-dir <dir>]
 ```
 
 - `--demo` shows built-in sample sessions and sends nothing.
 - `--config-dir` sets the config directory; otherwise `TAU_CONFIG_DIR`, then the platform default, as for the CLI.
+- `--reset-db` deletes the shared client database and its SQLite sidecars, then exits without opening a window. Close both clients first. This permanently removes saved master connections, pending commands and cached sessions without prompting; keys and `gui-state.json` remain. Pair again after resetting. A missing database is harmless, and an open database is refused. See [database resets](cli.md#config-directory-and-clientdb).
 
 Layout, panes, saved layouts and settings are kept in `gui-state.json` in the config directory. A damaged file is not fatal: the GUI starts with defaults and shows a notice. On Linux, run it from the Nix dev shell, which provides the windowing and graphics libraries.
 

@@ -15,10 +15,23 @@ use crate::config::{Overrides, Settings};
 
 /// The Tau master.
 #[derive(Debug, Parser)]
-#[command(name = "tau-master", version, about, propagate_version = true)]
+#[command(
+    name = "tau-master",
+    version,
+    about,
+    propagate_version = true,
+    args_conflicts_with_subcommands = true
+)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Command>,
+    /// Delete master.db and its WAL/SHM sidecars, then exit. Loses registered devices,
+    /// projects, profiles and the session index. Identity keys, master.toml and session
+    /// files remain; retained sessions are no longer indexed and may be quarantined
+    /// at next start. Refuses a running master's locked directory. Deletion can be
+    /// partial on I/O failure; rerun to finish. Cannot be combined with subcommands.
+    #[arg(long, conflicts_with_all = ["listen", "endpoints", "name"])]
+    pub(crate) reset_db: bool,
     /// Data directory; created with mode 0700 when missing.
     #[arg(long, global = true, env = "TAU_DATA_DIR")]
     pub(crate) data_dir: Option<PathBuf>,
@@ -170,7 +183,7 @@ pub(crate) async fn run(command: Option<Command>, settings: Settings) -> Result<
     }
 }
 
-fn write_output(text: &str) -> Result<(), Error> {
+pub(crate) fn write_output(text: &str) -> Result<(), Error> {
     let mut output = io::stdout().lock();
     match output
         .write_all(text.as_bytes())

@@ -40,6 +40,7 @@ mod error;
 mod invite;
 mod prelude;
 mod providers;
+mod reset;
 mod serve;
 mod spools;
 
@@ -52,6 +53,21 @@ fn main() -> ExitCode {
         Err(parsed) => return parsed.report(),
     };
     process_base::init_tracing(cli.verbose);
+    if cli.reset_db {
+        let path = match config::resolve_data_dir(cli.data_dir, &|name| std::env::var_os(name)) {
+            Ok(path) => path,
+            Err(error) => return error::report(&error),
+        };
+        return match process_base::block_on(reset::run(path)) {
+            Ok(Ok(())) => ExitCode::SUCCESS,
+            Ok(Err(error)) => error::report(&error),
+            Err(error) => error::report(&master_err!(
+                Runtime,
+                "async runtime could not start",
+                error
+            )),
+        };
+    }
     let settings = match cli.settings() {
         Ok(settings) => settings,
         Err(error) => return error::report(&error),

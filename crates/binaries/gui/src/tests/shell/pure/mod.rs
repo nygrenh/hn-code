@@ -6,6 +6,19 @@ use crate::conversation::inline::{Mark, runs};
 use crate::session_ui::{NEAR, SessionUi, follow_after};
 
 #[test]
+fn reset_arguments_select_maintenance_and_reject_demo() {
+    let args = |values: &[&str]| parse(values.iter().map(|value| (*value).to_owned()));
+    assert_eq!(args(&["--reset-db"]).unwrap(), Parsed::ResetDb(None));
+    assert_eq!(
+        args(&["--config-dir", "/x", "--reset-db"]).unwrap(),
+        Parsed::ResetDb(Some("/x".into()))
+    );
+    for values in [["--reset-db", "--demo"], ["--demo", "--reset-db"]] {
+        assert_eq!(args(&values).unwrap_err().kind(), ErrorKind::Usage);
+    }
+}
+
+#[test]
 fn growing_content_keeps_following() {
     assert!(follow_after(true, 500.0, 500.0, 620.0));
 }

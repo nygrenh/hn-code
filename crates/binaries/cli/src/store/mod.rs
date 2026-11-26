@@ -12,6 +12,24 @@ use client_runtime::re_exports::{ClientRegistry, MasterId, RegistryRecord, Times
 
 use crate::config::Settings;
 
+/// Deletes the client database under its exclusive lifecycle lock, without opening it.
+/// Keys and other config files are preserved. Blocks until the filesystem calls return.
+///
+/// # Errors
+///
+/// [`ErrorKind::LocalStore`] if another client holds the database open or deletion
+/// fails. A deletion failure can leave a partially removed database; retry the reset.
+pub(crate) fn reset(settings: &Settings) -> Result<(), Error> {
+    let path = settings.client_db_path();
+    SqliteClientCache::reset(&path).map_err(|error| {
+        cli_err!(
+            LocalStore,
+            format!("client database {} cannot be reset", path.display()),
+            error
+        )
+    })
+}
+
 /// The opened `client.db`. Clones share one connection.
 #[derive(Clone, Debug)]
 pub(crate) struct Store {

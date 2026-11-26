@@ -20,6 +20,7 @@ mod profiles;
 mod profiles_script;
 mod projects;
 mod queue_script;
+mod reset;
 mod script;
 mod secrets;
 mod setup;

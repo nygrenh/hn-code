@@ -6,6 +6,7 @@ mod outbox;
 mod rebuild;
 mod records;
 mod registry;
+mod reset;
 mod revoke;
 mod schema;
 mod support;

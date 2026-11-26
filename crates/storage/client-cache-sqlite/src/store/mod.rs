@@ -94,6 +94,33 @@ struct Inner {
 }
 
 impl SqliteClientCache {
+    /// Removes `path` and its `-wal` and `-shm` sidecars without opening SQLite.
+    ///
+    /// This discards the registry, outbox and cache even for an incompatible or
+    /// corrupt database. Missing files or parents succeed. The `.lock` sidecar
+    /// remains in place, preserving its inode; keys and other files are untouched.
+    /// An exclusive sidecar lock excludes cooperating opens and rebuilds.
+    ///
+    /// Blocks on filesystem operations, but never waits for an occupied lock;
+    /// async callers must use a blocking boundary. Callers must prevent other
+    /// actors from replacing directory entries during this operation. Symlinks,
+    /// non-regular target/lock files and parent-directory traversal are rejected.
+    ///
+    /// # Errors
+    ///
+    /// `Busy` if another handle holds the lock, `Invalid { field: "path" }` for
+    /// unsafe paths, and `Io` for filesystem or lock failures. Unsafe targets are
+    /// checked before deletion. A later I/O failure can leave some files removed;
+    /// retrying is safe. The lock may have been created even on failure and is
+    /// released before returning.
+    ///
+    /// # Panics
+    ///
+    /// Does not panic.
+    pub fn reset(path: &Path) -> Result<(), Error> {
+        crate::reset::reset(path)
+    }
+
     /// Opens or creates `path` with [`CacheLimits::default`].
     ///
     /// # Errors

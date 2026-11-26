@@ -52,6 +52,15 @@ fn main() -> ExitCode {
     };
     process_base::init_tracing(cli.verbose);
     let json = cli.json;
+    if cli.reset_db {
+        // Reset runs synchronously before creating an async runtime or opening keys.
+        return match config::Settings::resolve(cli.config_dir, cli.timeout)
+            .and_then(|settings| store::reset(&settings))
+        {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => ExitCode::from(error::report(&error, json).code()),
+        };
+    }
     let result = process_base::block_on(commands::run(cli));
     let exit = match result {
         Ok(Ok(exit)) => exit,

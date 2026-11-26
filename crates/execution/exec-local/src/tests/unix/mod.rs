@@ -525,44 +525,63 @@ async fn process_slots_bound_concurrent_executions() {
 #[tokio::test]
 async fn environment_does_not_inherit_a_planted_secret() {
     let fixture = Fixture::new();
-    let path = std::env::var_os("PATH").unwrap_or_else(|| OsString::from("/usr/bin:/bin"));
-    let executor = executor(fast()).with_parent_environment([
-        (OsString::from("PATH"), path),
-        (
-            OsString::from("TAU_PLANTED_SECRET"),
-            OsString::from("planted-secret-value"),
-        ),
-    ]);
-    let standard = run_simple(&executor, fixture.path(), shell("env", BOUND))
-        .await
-        .expect("result");
-    let text = String::from_utf8_lossy(standard.output().preview()).into_owned();
-    assert!(!text.contains("planted-secret-value"), "{text}");
-    assert!(text.contains("PATH="), "{text}");
+    let inherited_path =
+        std::env::var_os("PATH").unwrap_or_else(|| OsString::from("/usr/bin:/bin"));
+    // A full environment dump would overflow the bounded output preview with this
+    // PATH. Emit only the facts under test, using shell builtins exclusively.
+    let long_path = OsString::from("/nonexistent:".repeat(2048));
+    let script = "printf 'PATH_PRESENT=%s\\nPATH_LENGTH=%s\\nSECRET_PRESENT=%s\\nSECRET_VALUE=%s\\nEXPLICIT=%s\\n' \
+        \"${PATH+yes}\" \"${#PATH}\" \"${TAU_PLANTED_SECRET+yes}\" \
+        \"${TAU_PLANTED_SECRET-}\" \"${EXPLICIT-}\"";
+    for path in [inherited_path, long_path] {
+        let path_length = path.len();
+        let executor = executor(fast()).with_parent_environment([
+            (OsString::from("PATH"), path),
+            (
+                OsString::from("TAU_PLANTED_SECRET"),
+                OsString::from("planted-secret-value"),
+            ),
+        ]);
+        let standard = run_simple(&executor, fixture.path(), shell(script, BOUND))
+            .await
+            .expect("result");
+        assert_eq!(standard.status(), CommandStatus::Exited { code: 0 });
+        assert_eq!(
+            standard.output().preview(),
+            format!(
+                "PATH_PRESENT=yes\nPATH_LENGTH={path_length}\nSECRET_PRESENT=\nSECRET_VALUE=\nEXPLICIT=\n"
+            ).as_bytes(),
+        );
 
-    let environment = Environment::empty()
-        .set("EXPLICIT", "visible")
-        .expect("environment");
-    let request = shell("env", BOUND).with_environment(environment);
-    let explicit = run_simple(&executor, fixture.path(), request)
-        .await
-        .expect("result");
-    let text = String::from_utf8_lossy(explicit.output().preview()).into_owned();
-    assert!(text.contains("EXPLICIT=visible"), "{text}");
+        let environment = Environment::empty()
+            .set("EXPLICIT", "visible")
+            .expect("environment");
+        let request = shell(script, BOUND).with_environment(environment);
+        let explicit = run_simple(&executor, fixture.path(), request)
+            .await
+            .expect("result");
+        assert_eq!(explicit.status(), CommandStatus::Exited { code: 0 });
+        let text = String::from_utf8_lossy(explicit.output().preview()).into_owned();
+        assert!(
+            text.ends_with("SECRET_PRESENT=\nSECRET_VALUE=\nEXPLICIT=visible\n"),
+            "{text}"
+        );
 
-    // The planted variable is real: an explicit allowlist entry passes it through.
-    let environment = Environment::empty()
-        .inherit("TAU_PLANTED_SECRET")
-        .expect("environment");
-    let request = shell("env", BOUND).with_environment(environment);
-    let opted_in = run_simple(&executor, fixture.path(), request)
-        .await
-        .expect("result");
-    let text = String::from_utf8_lossy(opted_in.output().preview()).into_owned();
-    assert!(
-        text.contains("TAU_PLANTED_SECRET=planted-secret-value"),
-        "{text}"
-    );
+        // The planted variable is real: an explicit allowlist entry passes it through.
+        let environment = Environment::empty()
+            .inherit("TAU_PLANTED_SECRET")
+            .expect("environment");
+        let request = shell(script, BOUND).with_environment(environment);
+        let opted_in = run_simple(&executor, fixture.path(), request)
+            .await
+            .expect("result");
+        assert_eq!(opted_in.status(), CommandStatus::Exited { code: 0 });
+        let text = String::from_utf8_lossy(opted_in.output().preview()).into_owned();
+        assert!(
+            text.ends_with("SECRET_PRESENT=yes\nSECRET_VALUE=planted-secret-value\nEXPLICIT=\n"),
+            "{text}"
+        );
+    }
 }
 
 #[test]

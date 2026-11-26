@@ -11,6 +11,10 @@ The CLI and `tau-gui` share one config directory: `--config-dir` or `TAU_CONFIG_
 
 A `client.db` that SQLite cannot read, or whose schema this build does not know, is replaced by a fresh one. The registered masters are kept when they can still be read; unconfirmed changes and the cache are dropped. A file of another database kind is a local store failure and is left alone.
 
+To delete the shared client database explicitly, close both clients and run `tau --reset-db` (or `tau-gui --reset-db`). This deletes `client.db` and its SQLite sidecars, then exits without connecting. It permanently forgets registered masters, unconfirmed changes and cached sessions, with no confirmation prompt. Keys and GUI preferences remain; pair again on the next launch. The usual config-directory selection applies, and a missing database is harmless. Reset refuses while another Tau client holds the database open.
+
+To reset the master's catalog, stop the master and run `tau-master --reset-db`, optionally with `--data-dir <dir>`. It deletes `master.db` and its SQLite sidecars, then exits. Devices, projects, profiles and the session index are lost. Keys, configuration and session files remain; startup may quarantine retained sessions whose projects are no longer registered. Reset uses the data-directory lock and refuses while the master is running.
+
 ## Global options
 
 | option                     | variable         | meaning                                                      |
@@ -18,6 +22,7 @@ A `client.db` that SQLite cannot read, or whose schema this build does not know,
 | `--master <master>`        | `TAU_MASTER`     | the master to use; needed when several are registered        |
 | `--json`                   |                  | machine-readable output (NDJSON for `follow`)                |
 | `--config-dir <dir>`       | `TAU_CONFIG_DIR` | the config directory                                         |
+| `--reset-db`               |                  | delete the shared client database and exit                   |
 | `--timeout <s>`            | `TAU_TIMEOUT`    | seconds to wait for the master and each request              |
 | `--idempotency-key <uuid>` |                  | see [Retrying a change safely](#retrying-a-change-safely)    |
 | `--rebase`                 |                  | re-issue a queue edit that lost a revision race              |

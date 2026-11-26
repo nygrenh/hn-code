@@ -161,7 +161,7 @@ impl MasterProcess {
     }
 }
 
-async fn run(mut command: tokio::process::Command, stdin: &str) -> Run {
+pub(crate) async fn run(mut command: tokio::process::Command, stdin: &str) -> Run {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
