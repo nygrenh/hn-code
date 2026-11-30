@@ -154,10 +154,17 @@ fn check_private_dir(path: &Path, owner: private::Owner) -> Result<(), Error> {
         || !metadata.is_dir()
         || !private::is_private(&metadata, owner)
     {
-        return Err(master_runtime_err!(
-            InsecurePermissions,
-            "data directory is not a private directory owned by this user"
-        ));
+        let shown = path.display();
+        let message = if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            format!("{shown} is not a plain directory; choose another data directory")
+        } else {
+            format!(
+                "{shown} is not private to you{}; run `chmod 700 {shown}` or choose another \
+                 data directory",
+                private::mode_note(&metadata)
+            )
+        };
+        return Err(master_runtime_err!(InsecurePermissions, message));
     }
     Ok(())
 }

@@ -68,8 +68,14 @@ impl Error {
                 error
             ),
             master_runtime::ErrorKind::InsecurePermissions
-            | master_runtime::ErrorKind::Invalid { field: "data_dir" }
-            | master_runtime::ErrorKind::Io => master_err!(DataDir, message, error),
+            | master_runtime::ErrorKind::Invalid { field: "data_dir" } => {
+                let reason = error.message().to_string();
+                master_err!(DataDir, reason, error)
+            }
+            master_runtime::ErrorKind::Io => {
+                let reason = format!("{message}: {}", root_cause(&error));
+                master_err!(DataDir, reason, error)
+            }
             master_runtime::ErrorKind::Timeout => master_err!(Timeout, message, error),
             _ => master_err!(Runtime, message, error),
         }
@@ -82,4 +88,13 @@ impl Error {
             _ => master_err!(Endpoint, message, error),
         }
     }
+}
+
+/// The innermost source's text, such as the operating system's reason.
+fn root_cause(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut cause = error;
+    while let Some(next) = cause.source() {
+        cause = next;
+    }
+    cause.to_string()
 }

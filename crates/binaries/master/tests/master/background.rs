@@ -177,3 +177,37 @@ async fn a_foreground_master_with_a_too_long_data_directory_fails_with_a_human_m
         "{run:?}"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_data_directory_is_refused_with_the_reason_and_never_chmodded() {
+    use std::os::unix::fs::PermissionsExt;
+    let dirs = Dirs::new();
+    let data = dirs.data();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run = dirs.master(&["serve"]).await;
+    assert_eq!(run.code, 4, "{run:?}");
+    assert!(run.stderr.contains("mode 0755"), "{run:?}");
+    assert!(run.stderr.contains("chmod 700"), "{run:?}");
+
+    let message = start(&data).await.unwrap_err().to_string();
+    assert!(
+        message.contains("mode 0755") && message.contains("chmod 700"),
+        "{message}"
+    );
+    let mode = std::fs::metadata(&data).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o755, "an existing directory must not be repaired");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_data_directory_is_created_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dirs = Dirs::new();
+    let _stop = Stop(dirs.data());
+    start(&dirs.data()).await.unwrap();
+    let mode = std::fs::metadata(dirs.data()).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+}
