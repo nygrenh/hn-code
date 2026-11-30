@@ -35,7 +35,7 @@ impl App {
             form.search.next = None;
             return;
         }
-        let query = form.search.query(kind, &form.model, refresh, more);
+        let query = form.search.query(kind, form.search_text(), refresh, more);
         let seq = form.search.sent.wrapping_add(1);
         form.search.sent = seq;
         let read = Intent::Read(ReadRequest::ListModels(master, query));
@@ -43,7 +43,7 @@ impl App {
         if let Some(form) = &mut self.profiles {
             form.search.asked = sent.then_some(Asked { seq, more });
             if !sent {
-                form.search.failed = Some("Not connected".into());
+                form.search.failed = Some("Tau is not connected to the master".into());
             }
         }
     }
@@ -74,7 +74,7 @@ impl App {
         };
         if search.asked.is_some_and(|a| a.seq == seq) {
             search.asked = None;
-            search.failed = Some(failure.to_string());
+            search.failed = Some(crate::errors::human_failure(failure));
         }
     }
 }

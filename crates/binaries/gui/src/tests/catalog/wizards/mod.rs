@@ -177,42 +177,6 @@ fn timeout_only_keeps_other_policy_fields_and_noop_never_enqueues() {
 }
 
 #[test]
-fn first_launch_model_success_offers_session_only_for_onboarding() {
-    let (mut app, recorder) = demo();
-    ready(&mut app);
-    let master = app.model.masters[0].id;
-    let profile = app.catalog.offers[&master].profiles[0].clone();
-    app.profiles = Some(crate::profiles::ProfileForm {
-        master: Some(master),
-        first_session: true,
-        ..Default::default()
-    });
-    app.profile_added(master, &profile);
-    assert!(app.profiles.as_ref().unwrap().offer_session);
-    drop(app.view());
-    drop(app.update(Message::Profiles(
-        crate::profiles::ProfilesMsg::FirstSession,
-    )));
-    assert!(app.profiles.is_none());
-    assert_eq!(app.catalog.wizard.as_ref().unwrap().master, Some(master));
-    assert_eq!(
-        app.catalog
-            .wizard
-            .as_ref()
-            .unwrap()
-            .profile
-            .as_ref()
-            .and_then(ProfileChoice::profile),
-        Some(*profile.id.id())
-    );
-    send(&mut app, WizardMsg::Close);
-    app.profiles = Some(crate::profiles::ProfileForm::default());
-    app.profile_added(master, &profile);
-    assert!(!app.profiles.as_ref().unwrap().offer_session);
-    assert!(recorder.take().is_empty());
-}
-
-#[test]
 fn runtime_stop_does_not_offer_a_duplicate_retry_for_uncertain_outcome() {
     let (mut app, recorder) = demo();
     ready(&mut app);

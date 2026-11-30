@@ -1,0 +1,122 @@
+//! Step 3: the model, from the catalogue or typed, and its token limits.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use client_state::view::{ModelParam, ModelView};
+use iced::widget::{Space, button, checkbox, column, container, row, scrollable};
+use iced::{Center, Element, Fill};
+
+use crate::app::{App, Message};
+use crate::icons::Icon;
+use crate::theme;
+use crate::ui::{Look, MONO};
+use crate::units::{per_mtok, tokens};
+use crate::wizard::field;
+
+use super::super::super::{Field, ProfileForm, ProfilesMsg, Step};
+use super::super::page::shown;
+use super::super::{input, msg, small};
+use super::{disclosure, intro, stack};
+
+pub(super) use list::model_facts;
+
+pub(super) mod list;
+
+pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+    let p = l.pal;
+    let mut items = Vec::new();
+    let model_error = shown(app, form, Step::Model, Field::Model);
+    if form.is_openrouter() {
+        items.push(intro(
+            l,
+            "Pick the model that answers your requests. Search by name or maker.",
+        ));
+        items.push(list::catalogue(
+            l,
+            form,
+            &form.query,
+            ProfilesMsg::Query,
+            ProfilesMsg::PickModel,
+            "Use",
+            &[form.model.trim()],
+        ));
+        if let Some(picked) = form.picked_model() {
+            let text = format!("Selected: {} · {}", picked.id, model_facts(picked));
+            items.push(l.label(text, 12.5, p.accent).into());
+        }
+        items.push(disclosure(
+            l,
+            "Use a model id that is not listed",
+            form.manual,
+            ProfilesMsg::Manual(!form.manual),
+        ));
+        if form.manual || !form.model.trim().is_empty() && form.picked_model().is_none() {
+            items.push(field(
+                l,
+                "Model id",
+                Some("The exact id from the provider, for example anthropic/claude-sonnet-4."),
+                model_error,
+                input(l, "provider/model-name", &form.model, ProfilesMsg::Model),
+            ));
+        } else if let Some(why) = model_error {
+            items.push(l.label(why, 12.0, p.red).into());
+        }
+    } else {
+        items.push(intro(l, "Which model should this server run?"));
+        items.push(field(
+            l,
+            "Model id",
+            Some("The model name your server expects. Examples: gpt-4o, llama3."),
+            model_error,
+            input(l, "gpt-4o", &form.model, ProfilesMsg::Model),
+        ));
+    }
+    items.push(limits(app, l, form));
+    stack(items)
+}
+
+fn limits<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+    let p = l.pal;
+    let head = disclosure(
+        l,
+        "Token limits (optional)",
+        form.limits_open,
+        ProfilesMsg::Limits(!form.limits_open),
+    );
+    if !form.limits_open {
+        return head;
+    }
+    let source = if form.limits_from_catalogue {
+        "Filled in from the catalogue. Change them only if you need to."
+    } else {
+        "Leave empty to use the provider's own limits."
+    };
+    let error = shown(app, form, Step::Model, Field::Limits);
+    let d = &form.params;
+    let fields = row![
+        field(
+            l,
+            "Context window",
+            Some("How much text the model can read at once, in tokens."),
+            None,
+            input(l, "tokens", &d.context_window, |s| {
+                ProfilesMsg::Params(crate::profiles::ParamsMsg::ContextWindow(s))
+            }),
+        ),
+        field(
+            l,
+            "Longest answer",
+            Some("The most the model may write in one reply, in tokens."),
+            None,
+            input(l, "tokens", &d.max_output, |s| {
+                ProfilesMsg::Params(crate::profiles::ParamsMsg::MaxOutput(s))
+            }),
+        ),
+    ]
+    .spacing(10);
+    let mut col = column![head, l.label(source, 11.5, p.muted), fields].spacing(8);
+    if let Some(why) = error {
+        col = col.push(l.label(why, 12.0, p.red));
+    }
+    col.into()
+}

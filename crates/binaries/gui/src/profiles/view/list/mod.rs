@@ -23,9 +23,9 @@ fn profile_line<'a>(
 ) -> Element<'a, Message> {
     let p = l.pal;
     let key = if profile.has_secret {
-        "key stored"
+        "API key stored"
     } else {
-        "no key"
+        "no API key"
     };
     let rekey = app
         .profiles
@@ -87,9 +87,13 @@ pub(super) fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         let offers = app.catalog.offers.get(&master.id);
         let profiles = offers.map(|o| o.profiles.as_slice()).unwrap_or_default();
         if app.catalog.offers_failed.contains(&master.id) {
-            col = col.push(l.label("Could not be listed; refresh to retry", 12.0, p.red));
+            col = col.push(l.label(
+                "Could not read the profiles; refresh to try again",
+                12.0,
+                p.red,
+            ));
         } else if profiles.is_empty() {
-            col = col.push(l.label("No profiles listed", 12.0, p.faint));
+            col = col.push(l.label("No model profiles yet", 12.0, p.faint));
         }
         for profile in profiles {
             col = col.push(profile_line(app, l, master.id, profile));

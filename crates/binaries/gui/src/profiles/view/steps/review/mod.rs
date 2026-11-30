@@ -1,0 +1,155 @@
+//! The last step: everything chosen, each section editable.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use iced::Element;
+use iced::widget::column;
+
+use crate::app::{App, Message};
+use crate::profiles::kind;
+use crate::ui::Look;
+use crate::wizard::{Nav, review_section};
+
+use super::super::super::{ProfileForm, ProfilesMsg, ReasoningMode, Step};
+use super::super::msg;
+use super::{intro, stack};
+
+fn section<'a>(
+    l: Look,
+    form: &'a ProfileForm,
+    step: Step,
+    lines: &[(&'a str, String)],
+) -> Option<Element<'a, Message>> {
+    let index = form.steps.iter().position(|s| *s == step)?;
+    Some(review_section(
+        l,
+        step.title(),
+        lines,
+        msg(ProfilesMsg::Nav(Nav::Edit(index))),
+    ))
+}
+
+fn or(text: &str, empty: &str) -> String {
+    if text.trim().is_empty() {
+        empty.to_owned()
+    } else {
+        text.trim().to_owned()
+    }
+}
+
+pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+    let p = l.pal;
+    let master = form.target(&app.model);
+    let offers = master.and_then(|m| app.catalog.offers.get(&m));
+    let provider = form
+        .kind
+        .map(|k| kind::label(offers, k))
+        .unwrap_or_default();
+    let key = if form.editing.is_some() && !form.replace_key {
+        "Unchanged".to_owned()
+    } else if form.secret.is_blank() {
+        "None stored".to_owned()
+    } else {
+        "Stored securely on the master".to_owned()
+    };
+    let params = form.effective_params();
+    let from = if form.limits_from_catalogue {
+        " (from the catalogue)"
+    } else {
+        ""
+    };
+    let mut items = vec![intro(l, "Check everything, then create the profile.")];
+    let sections = [
+        section(
+            l,
+            form,
+            Step::Provider,
+            &[
+                ("Provider", provider.clone()),
+                ("Master", app.profile_master_label(master)),
+            ],
+        ),
+        section(
+            l,
+            form,
+            Step::Connection,
+            &[
+                ("API key", key),
+                ("Server address", or(&form.base_url, "Provider default")),
+            ],
+        ),
+        section(
+            l,
+            form,
+            Step::Model,
+            &[
+                ("Model", form.model.trim().to_owned()),
+                (
+                    "Context window",
+                    format!("{}{from}", or(&params.context_window, "Provider default")),
+                ),
+                (
+                    "Longest answer",
+                    format!("{}{from}", or(&params.max_output, "Provider default")),
+                ),
+            ],
+        ),
+        section(
+            l,
+            form,
+            Step::Reasoning,
+            &[("Thinking", reasoning(&params))],
+        ),
+        section(
+            l,
+            form,
+            Step::Routing,
+            &[
+                ("Provider choice", routing(form)),
+                (
+                    "Fallbacks",
+                    or(&form.routing.fallback_models().join(", "), "None"),
+                ),
+            ],
+        ),
+        section(
+            l,
+            form,
+            Step::Name,
+            &[("Name", form.name.trim().to_owned())],
+        ),
+    ];
+    items.extend(sections.into_iter().flatten());
+    if let Some(note) = &form.note {
+        items.push(l.label(note.as_str(), 12.5, p.amber).into());
+    }
+    stack(items)
+}
+
+fn reasoning(params: &crate::profiles::ParamsDraft) -> String {
+    let mut text = match params.mode {
+        ReasoningMode::Default => "Provider decides".to_owned(),
+        ReasoningMode::Off => "Does not think".to_owned(),
+        ReasoningMode::Effort => format!("Thinks at {} effort", params.effort),
+        ReasoningMode::Budget => format!("Up to {} tokens", params.budget.trim()),
+    };
+    if params.hidden {
+        text.push_str(", thinking text hidden");
+    }
+    text
+}
+
+fn routing(form: &ProfileForm) -> String {
+    let d = &form.routing;
+    let mut text = match d.sort.0 {
+        None => "OpenRouter chooses".to_owned(),
+        Some(by) => format!("By {by}"),
+    };
+    if d.data_collection == crate::profiles::Tri::Deny {
+        text.push_str(", no data collection");
+    }
+    if d.has_advanced() {
+        text.push_str(", plus advanced settings");
+    }
+    text
+}
