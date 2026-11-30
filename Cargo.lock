@@ -5216,6 +5216,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tau-tui-wizard"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "tau-error-base",
+ "unicode-width 0.2.0",
+ "vt100",
+ "zeroize",
+]
+
+[[package]]
 name = "tau-turn-engine"
 version = "0.1.0"
 dependencies = [
