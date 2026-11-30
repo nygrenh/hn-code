@@ -1,9 +1,9 @@
 //! The draft a wizard collects and the progress of its submission.
 use crate::prelude::*;
 
-use client_state::re_exports::{MasterId, ProfileId, ProjectId, SessionId};
+use client_state::re_exports::{MasterId, ProfileId, ProjectId, RuleId, SessionId};
 use client_state::view::{
-    AllowRule, ApprovalTimeoutChange, IntentId, Mode, Q, RuleMatcher, ToolEffect,
+    AllowRule, ApprovalTimeoutChange, IntentId, Mode, Q, RuleMatcher, SessionRuleView, ToolEffect,
 };
 
 use crate::projects::ProfileChoice;
@@ -92,6 +92,15 @@ pub(crate) struct Wizard {
     pub(crate) folder_ok: Option<String>,
     /// Why the typed rule cannot be added.
     pub(crate) rule_error: Option<String>,
+    /// The read that looks for what an unsure request may have made.
+    pub(crate) looking: Option<IntentId>,
+    /// The session's live allow-rules, once read.
+    pub(crate) existing: Option<Vec<SessionRuleView>>,
+    /// The read of those rules in flight.
+    pub(crate) rules_read: Option<IntentId>,
+    pub(crate) rules_failed: bool,
+    /// Existing rules the user marked for removal.
+    pub(crate) remove: Vec<RuleId>,
 }
 
 impl Wizard {
@@ -130,6 +139,11 @@ impl Wizard {
             folder_error: None,
             folder_ok: None,
             rule_error: None,
+            looking: None,
+            existing: None,
+            rules_read: None,
+            rules_failed: false,
+            remove: Vec::new(),
         }
     }
 
@@ -184,7 +198,37 @@ impl Wizard {
 
     /// Whether the permissions step changes anything.
     pub(crate) fn policy_changes(&self) -> bool {
-        !self.rules_chosen().is_empty() || self.wait != Wait::Keep
+        !self.rules_chosen().is_empty() || !self.remove.is_empty() || self.wait != Wait::Keep
+    }
+
+    /// The chosen rules the session does not already have.
+    pub(crate) fn rules_missing(&self) -> Vec<AllowRule> {
+        let have = self.existing.as_deref().unwrap_or_default();
+        let mut out: Vec<AllowRule> = Vec::new();
+        for rule in self.rules_chosen() {
+            let known = have.iter().any(|r| {
+                r.tool == rule.tool
+                    && r.effect == rule.effect
+                    && r.matcher.as_ref() == Some(&rule.matcher)
+            });
+            if !known && !out.contains(&rule) {
+                out.push(rule);
+            }
+        }
+        out
+    }
+
+    /// The rules to remove that the session still has.
+    pub(crate) fn removals(&self) -> Vec<RuleId> {
+        match &self.existing {
+            Some(have) => self
+                .remove
+                .iter()
+                .copied()
+                .filter(|id| have.iter().any(|r| r.id == *id))
+                .collect(),
+            None => Vec::new(),
+        }
     }
 
     /// Whether a request is in flight.

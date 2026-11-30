@@ -50,7 +50,11 @@ fn permission_lines(w: &Wizard) -> Vec<(&'static str, String)> {
         (Preset::Ask, _) | (_, true) => "Nothing; Tau asks first".to_owned(),
         _ => rules.iter().map(describe).collect::<Vec<_>>().join("; "),
     };
-    vec![("Without asking", allowed), ("Waits for you", wait_text(w))]
+    let mut lines = vec![("Without asking", allowed), ("Waits for you", wait_text(w))];
+    if !w.remove.is_empty() {
+        lines.push(("Removing", format!("{} existing rule(s)", w.remove.len())));
+    }
+    lines
 }
 
 fn model_text(app: &App, w: &Wizard) -> String {

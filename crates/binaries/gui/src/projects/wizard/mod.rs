@@ -3,7 +3,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::re_exports::{MasterId, ProjectId};
+use client_state::re_exports::{MasterId, ProjectId, RuleId};
 use client_state::view::{Mode, Q, ToolEffect};
 
 use super::ProfileChoice;
@@ -65,6 +65,10 @@ pub(crate) enum WizardMsg {
     RuleText(String),
     RuleAdd,
     RuleRemove(usize),
+    /// Marks an existing rule for removal, or keeps it again.
+    RuleToggle(RuleId),
+    /// Reads the session's current rules again.
+    ReloadRules,
     /// The answer of a folder check; stale ones are ignored.
     FolderChecked(u64, Result<(), String>),
     Leave(Leave),

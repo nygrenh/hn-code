@@ -18,7 +18,9 @@ fn new_session_button_opens_a_draft_without_mutation() {
     let project = app.model.list.projects[1].id;
     cat(&mut app, CatalogMsg::NewSession(project));
     assert!(recorder.take().is_empty());
-    assert_eq!(app.catalog.wizard.as_ref().unwrap().project, Some(project));
+    let wizard = app.catalog.wizard.as_ref().unwrap();
+    assert_eq!(wizard.project, Some(project));
+    assert_eq!(wizard.flow.current(), 1, "starts at the model step");
     drop(app.view());
 }
 

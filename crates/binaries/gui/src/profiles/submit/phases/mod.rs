@@ -8,7 +8,7 @@ use client_state::view::{Intent, IntentFailure, Mutation, ProfileView, SecretByt
 use crate::app::App;
 use crate::errors::human_failure;
 use crate::projects::Tracked;
-use crate::wizard::{Effect, PhaseState};
+use crate::wizard::{Effect, PhaseState, Submission};
 
 use super::super::{Editing, ProfileForm, Task};
 
@@ -96,8 +96,8 @@ impl App {
         let Some(task) = form.tasks.get(index).copied() else {
             return;
         };
-        if task == Task::Create && form.unsure && self.profile_adopt() {
-            return;
+        if task == Task::Create && form.unsure {
+            return self.profile_check(index);
         }
         let Some(form) = &self.profiles else { return };
         let built = match task {
@@ -143,6 +143,53 @@ impl App {
             Ok(None) => self.profile_phase_done(),
             Err(why) => self.profile_phase_failed(why.into()),
         }
+    }
+
+    /// Asks the master for its profiles and waits for them before a retry decides.
+    fn profile_check(&mut self, index: usize) {
+        self.profile_refresh_offers();
+        let master = self.profiles.as_ref().and_then(|f| f.target(&self.model));
+        let reading = master.is_some_and(|m| {
+            (self.catalog.tracked.values()).any(|t| matches!(t, Tracked::Profiles(id) if *id == m))
+        });
+        let Some(form) = &mut self.profiles else {
+            return;
+        };
+        if !reading {
+            return self.profile_phase_failed(OFFLINE.into());
+        }
+        form.checking = true;
+        if let Submission::Running(phases) = &mut form.flow.submission
+            && let Some(phase) = phases.get_mut(index)
+        {
+            phase.label = "Checking whether it was created…".into();
+        }
+    }
+
+    /// The profile list answered (or failed) while a retry waited for it.
+    pub(crate) fn profile_checked(&mut self, ok: bool) {
+        let Some(form) = self.profiles.as_mut().filter(|f| f.checking) else {
+            return;
+        };
+        form.checking = false;
+        let Some(index) = form.running() else { return };
+        let task = form.tasks.get(index).copied();
+        if let (Submission::Running(phases), Some(task)) = (&mut form.flow.submission, task)
+            && let Some(phase) = phases.get_mut(index)
+        {
+            phase.label = task.label().into();
+        }
+        if !ok {
+            let text = "Tau could not check whether it was created. Retry to check again.";
+            return self.profile_phase_failed(text.into());
+        }
+        if self.profile_adopt() {
+            return;
+        }
+        if let Some(form) = &mut self.profiles {
+            form.unsure = false;
+        }
+        self.profile_send(index);
     }
 
     fn profile_refresh_offers(&mut self) {

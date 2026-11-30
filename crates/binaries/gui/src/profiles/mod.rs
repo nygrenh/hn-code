@@ -79,6 +79,8 @@ pub(crate) struct ProfileForm {
     pub(crate) fresh: bool,
     /// The last create may have reached the master without an answer.
     pub(crate) unsure: bool,
+    /// A retry waits for the master's profile list before it decides.
+    pub(crate) checking: bool,
     /// The master to add to; `None` picks the only one.
     pub(crate) master: Option<MasterId>,
     /// The profile being edited; `None` adds one.
@@ -131,6 +133,7 @@ impl Default for ProfileForm {
             tasks: Vec::new(),
             fresh: false,
             unsure: false,
+            checking: false,
             master: None,
             editing: None,
             name: String::new(),

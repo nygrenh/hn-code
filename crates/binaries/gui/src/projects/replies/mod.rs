@@ -63,6 +63,7 @@ impl App {
         match (tracked, reply) {
             (Tracked::Profiles(master), IntentReply::Profiles { profiles, .. }) => {
                 self.catalog.offers.entry(master).or_default().profiles = profiles.clone();
+                self.profile_checked(true);
             }
             (Tracked::Info(master), IntentReply::MasterInfo(info)) => {
                 let offers = self.catalog.offers.entry(master).or_default();
@@ -109,6 +110,9 @@ impl App {
             // Shown once; asked again on reconnect or an explicit refresh.
             Tracked::Profiles(master) | Tracked::Info(master) => {
                 tracing::warn!(%failure, "{what}");
+                if matches!(tracked, Tracked::Profiles(_)) {
+                    self.profile_checked(false);
+                }
                 if self.catalog.offers_failed.insert(master) {
                     self.notice = Some(format!(
                         "{what}: {failure}. Refresh them from Model profiles"

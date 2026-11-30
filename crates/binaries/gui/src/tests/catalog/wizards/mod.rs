@@ -7,11 +7,13 @@ use crate::app::{App, Message};
 use crate::projects::wizard::{Kind, Wait, WizardMsg};
 use crate::projects::{CatalogMsg, ProfileChoice};
 use crate::wizard::Nav;
-use client_state::re_exports::ProfileId;
+use client_state::re_exports::{ProfileId, RuleId};
 use client_state::view::{
     ApprovalTimeoutChange, ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus,
     Mode, Mutation, ProfileChange, ProfileParams, ProfileView, ProviderView, Q, Replayed,
 };
+
+use client_state::view::{RuleMatcher, SessionDetailView, SessionRuleView, ToolEffect};
 
 mod session;
 mod states;
@@ -114,6 +116,7 @@ fn settings_wizard_blocks_a_no_op_and_sends_only_the_changed_fields() {
     ready(&mut app);
     let session = app.active.unwrap();
     send(&mut app, WizardMsg::Open(Kind::Settings(session)));
+    recorder.take();
     for _ in 0..3 {
         go(&mut app, Nav::Primary);
     }
@@ -144,4 +147,72 @@ fn settings_wizard_blocks_a_no_op_and_sends_only_the_changed_fields() {
             approval_timeout: ApprovalTimeoutChange::Seconds(60),
         })
     );
+}
+
+fn detail_with(
+    app: &App,
+    session: Q<client_state::re_exports::SessionId>,
+    rules: Vec<SessionRuleView>,
+) -> IntentReply {
+    IntentReply::SessionDetail(Box::new(SessionDetailView {
+        row: app.model.row(session).unwrap().clone(),
+        mode: Mode::Ask,
+        default_profile: None,
+        active_leaf: None,
+        allow_rules: rules,
+    }))
+}
+
+fn read_id(recorder: &super::Recorder) -> IntentId {
+    let sent = recorder.take();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(matches!(sent[0].1, Intent::Read(_)));
+    sent[0].0
+}
+
+#[test]
+fn settings_wizard_lists_existing_rules_and_removes_the_marked_ones() {
+    let (mut app, recorder) = demo();
+    ready(&mut app);
+    let session = app.active.unwrap();
+    send(&mut app, WizardMsg::Open(Kind::Settings(session)));
+    let id = read_id(&recorder);
+    let keep = RuleId::from_bytes([1; 16]);
+    let drop_it = RuleId::from_bytes([2; 16]);
+    let rule = |id| SessionRuleView {
+        id,
+        tool: "*".into(),
+        effect: ToolEffect::RunProcess,
+        matcher: Some(RuleMatcher::Any),
+    };
+    let detail = detail_with(&app, session, vec![rule(keep), rule(drop_it)]);
+    reply(&mut app, id, detail);
+    for _ in 0..2 {
+        go(&mut app, Nav::Primary);
+    }
+    drop(app.view());
+    send(&mut app, WizardMsg::RuleToggle(drop_it));
+    drop(app.view());
+    go(&mut app, Nav::Primary);
+    drop(app.view());
+    go(&mut app, Nav::Primary);
+    let sent = recorder.take();
+    assert_eq!(sent.len(), 1);
+    assert!(matches!(
+        &sent[0].1,
+        Intent::Mutate(Mutation::SetPolicy { remove_rules, .. }) if *remove_rules == vec![drop_it]
+    ));
+}
+
+#[test]
+fn a_failed_rules_read_shows_and_can_be_retried() {
+    let (mut app, recorder) = demo();
+    let session = app.active.unwrap();
+    send(&mut app, WizardMsg::Open(Kind::Settings(session)));
+    let id = read_id(&recorder);
+    fail(&mut app, id, IntentFailure::Timeout);
+    assert!(app.catalog.wizard.as_ref().unwrap().rules_failed);
+    send(&mut app, WizardMsg::ReloadRules);
+    assert!(!app.catalog.wizard.as_ref().unwrap().rules_failed);
+    assert_eq!(recorder.take().len(), 1);
 }

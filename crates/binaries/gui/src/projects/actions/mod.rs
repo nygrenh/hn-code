@@ -55,6 +55,14 @@ impl App {
             CatalogMsg::NewSession(project) => {
                 let open = self.wizard_open(super::wizard::Kind::Session, Some(project.master()));
                 self.wizard_update(super::wizard::WizardMsg::Project(project));
+                if let Some(w) = self
+                    .catalog
+                    .wizard
+                    .as_mut()
+                    .filter(|w| w.project == Some(project))
+                {
+                    w.flow.show(1);
+                }
                 return open;
             }
             CatalogMsg::Menu(session) => {
