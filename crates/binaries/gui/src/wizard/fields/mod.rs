@@ -7,6 +7,8 @@ use iced::{Center, Element, Fill};
 use crate::theme;
 use crate::ui::{Look, MEDIUM, SEMIBOLD};
 
+use super::focus_card;
+
 /// "Step N of M · Title" with a bar of one segment per step.
 pub(crate) fn stepper<'a, M: 'a>(
     l: Look,
@@ -79,22 +81,26 @@ pub(crate) fn choice_card<'a, M: Clone + 'a>(
         l.label(detail.into(), 12.0, p.muted),
     ]
     .spacing(3);
-    let border = if selected { p.accent } else { p.border };
-    button(body)
+    let (border, bg, width) = if selected {
+        (p.accent, theme::alpha(p.accent, 0.12), 2.0)
+    } else {
+        (p.border, p.raised, 1.0)
+    };
+    let card = button(body)
         .width(Fill)
         .padding([10, 14])
         .style(move |_, _| button::Style {
-            background: Some(p.raised.into()),
+            background: Some(bg.into()),
             text_color: p.text,
             border: iced::Border {
                 color: border,
-                width: 1.0,
+                width,
                 radius: theme::R_MD.into(),
             },
             ..Default::default()
         })
-        .on_press(on_press)
-        .into()
+        .on_press(on_press.clone());
+    focus_card(card, on_press, p.text).into()
 }
 
 /// A review block: a heading, its choices and an Edit button.
@@ -135,4 +141,33 @@ pub(crate) fn review_section<'a, M: Clone + 'a>(
     .width(Fill)
     .style(theme::bordered(p, p.raised, theme::R_MD))
     .into()
+}
+
+/// A compact selectable chip: a selected one has an accent border and tint.
+pub(crate) fn choice_chip<'a, M: Clone + 'a>(
+    l: Look,
+    label: String,
+    selected: bool,
+    on_press: M,
+) -> Element<'a, M> {
+    let p = l.pal;
+    let (border, bg, width) = if selected {
+        (p.accent, theme::alpha(p.accent, 0.14), 2.0)
+    } else {
+        (p.border, p.raised, 1.0)
+    };
+    let chip = button(l.label(label, 12.5, p.text))
+        .padding([6, 12])
+        .style(move |_, _| button::Style {
+            background: Some(bg.into()),
+            text_color: p.text,
+            border: iced::Border {
+                color: border,
+                width,
+                radius: theme::R_MD.into(),
+            },
+            ..Default::default()
+        })
+        .on_press(on_press.clone());
+    focus_card(chip, on_press, p.text).into()
 }

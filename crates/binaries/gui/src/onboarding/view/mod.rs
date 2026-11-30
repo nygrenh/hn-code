@@ -5,7 +5,9 @@ use iced::widget::{Space, column, container, row, scrollable, text_input};
 use iced::{Element, Fill};
 
 use crate::app::{App, Message};
-use crate::connection::{ConnMsg, Opts, connect_form, connect_primary};
+use crate::connection::{
+    ConnMsg, Opts, connect_form, connect_primary, master_place, master_subject,
+};
 use crate::theme;
 use crate::ui::{Look, SEMIBOLD};
 use crate::wizard::{Chrome, Nav, done_screen, field, frame, outline};
@@ -52,7 +54,10 @@ fn done_page<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         .onboarding_facts()
         .primary
         .map_or_else(String::new, |m| m.label);
-    let detail = format!("{master} is connected, a model is ready and your first session exists.");
+    let detail = format!(
+        "{} is connected, a model is ready and your first session exists.",
+        master_subject(&master)
+    );
     done_screen(
         l,
         "You are ready to chat".into(),
@@ -124,8 +129,8 @@ fn device_body<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         .padding([7, 10])
         .style(theme::field(p));
     let intro = match shown {
-        Some(label) => format!("This computer is now connected to {label}."),
-        None => String::from("This computer is now connected."),
+        Some(label) => format!("This device is now connected to {}.", master_place(&label)),
+        None => String::from("This device is now connected."),
     };
     column![
         l.label(intro, 13.0, p.muted),
@@ -166,9 +171,9 @@ fn handoff_body<'a>(app: &'a App, l: Look, step: Step, hold: Option<Hold>) -> El
     ]
     .spacing(10);
     let status = match hold {
-        Some(Hold::Offline) => Some(format!("Waiting for {label} to connect…")),
-        Some(Hold::Loading) => Some(format!("Reading from {label}…")),
-        Some(Hold::Failed) => Some(format!("Could not read from {label}.")),
+        Some(Hold::Offline) => Some(format!("Waiting for {} to connect…", master_place(label))),
+        Some(Hold::Loading) => Some(format!("Reading from {}…", master_place(label))),
+        Some(Hold::Failed) => Some(format!("Could not read from {}.", master_place(label))),
         None => None,
     };
     if let Some(status) = status {

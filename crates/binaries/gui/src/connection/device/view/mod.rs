@@ -8,7 +8,8 @@ use crate::app::{App, Message};
 use crate::theme;
 use crate::ui::{Look, SEMIBOLD};
 use crate::wizard::{
-    Chrome, choice_card, done_screen, field, frame, modal, outline, review_section, solid,
+    Chrome, choice_card, choice_chip, done_screen, field, frame, modal, outline, review_section,
+    solid,
 };
 
 use super::{DeviceMsg, DeviceWizard, TTL_CHOICES};
@@ -62,16 +63,12 @@ fn name_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Mess
     let mut ttl = row![].spacing(6);
     for minutes in TTL_CHOICES {
         let on = w.ttl_minutes == minutes;
-        ttl = ttl.push(
-            button(l.label(
-                format!("{minutes} minutes"),
-                12.5,
-                if on { p.text } else { p.muted },
-            ))
-            .padding([6, 12])
-            .style(theme::outline(p))
-            .on_press(DeviceMsg::Ttl(minutes).into()),
-        );
+        ttl = ttl.push(choice_chip(
+            l,
+            format!("{minutes} minutes"),
+            on,
+            DeviceMsg::Ttl(minutes).into(),
+        ));
     }
     col.push(field(
         l,
@@ -120,7 +117,10 @@ fn link_screen<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Me
     let expires = detail
         .and_then(|d| d.created.as_ref())
         .map_or_else(String::new, |c| {
-            format!("It works once and expires {}.", c.expires_at)
+            format!(
+                "It works once. {}.",
+                crate::connection::expiry(c.expires_at)
+            )
         });
     let mut buttons = row![].spacing(8);
     if !w.revealed {

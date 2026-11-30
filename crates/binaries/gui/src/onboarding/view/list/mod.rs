@@ -19,6 +19,7 @@ const fn describe(step: Step) -> (&'static str, &'static str) {
             "Connect a master",
             "The program that runs your sessions and keeps your model keys.",
         ),
+        Step::Device => ("Name this device", "Shown in the master's list of devices."),
         Step::Model => ("Add a model", "The AI provider and key sessions use."),
         Step::Project => ("Add a project", "A Git repository sessions work in."),
         _ => (

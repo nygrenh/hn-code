@@ -11,7 +11,7 @@ use crate::theme;
 use crate::ui::{Look, MEDIUM};
 
 use super::super::update::msg;
-use super::super::{ConnMsg, Detail, MasterEntry};
+use super::super::{ConnMsg, Detail, MasterEntry, when};
 use super::{action, danger, heading};
 
 fn device_row<'a>(l: Look, d: &'a Detail, row_: &'a DeviceInfoView) -> Element<'a, Message> {
@@ -23,8 +23,8 @@ fn device_row<'a>(l: Look, d: &'a Detail, row_: &'a DeviceInfoView) -> Element<'
         name = name.push(l.label("this device", 11.0, p.accent));
     }
     let state = row_.revoked_at.map_or_else(
-        || format!("{}  ·  last seen {}", row_.kind, row_.last_seen),
-        |at| format!("{}  ·  revoked {at}", row_.kind),
+        || format!("{}  ·  last seen {}", row_.kind, when::ago(row_.last_seen)),
+        |at| format!("{}  ·  revoked {}", row_.kind, when::ago(at)),
     );
     let info = column![name, l.label(state, 11.0, p.faint)].spacing(2);
     let mut line = row![info.width(Fill)].spacing(6).align_y(Center);
@@ -79,12 +79,13 @@ fn invite_row<'a>(l: Look, d: &'a Detail, row_: &'a InviteInfoView) -> Element<'
                 .flatten()
                 .find(|row| row.id == device)
                 .map_or("a device", |row| row.name.as_str());
-            format!("used {at} by {name}")
+            format!("used {} by {name}", when::ago(at))
         }
-        (Some(at), None) => format!("used {at}"),
+        (Some(at), None) => format!("used {}", when::ago(at)),
         _ => format!(
-            "expires {}  ·  {} attempts left",
-            row_.expires_at, row_.attempts_left
+            "{}  ·  {} attempts left",
+            when::expiry(row_.expires_at),
+            row_.attempts_left
         ),
     };
     let info = column![l.label(label, 12.5, p.text), l.label(state, 11.0, p.faint)].spacing(2);

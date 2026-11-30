@@ -17,6 +17,8 @@ pub(crate) fn nav_key(event: &iced::Event) -> Option<Nav> {
     match key.as_ref() {
         Key::Named(Named::Escape) => Some(Nav::Esc),
         Key::Named(Named::Enter) => Some(Nav::Primary),
+        Key::Named(Named::ArrowUp) => Some(Nav::Previous),
+        Key::Named(Named::ArrowDown) => Some(Nav::Next),
         Key::Named(Named::Tab) if modifiers.shift() => Some(Nav::Previous),
         Key::Named(Named::Tab) => Some(Nav::Next),
         _ => None,

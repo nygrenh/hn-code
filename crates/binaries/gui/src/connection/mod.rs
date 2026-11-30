@@ -15,9 +15,11 @@ pub(crate) use control::{Busy, LocalAction, LocalControl, LocalState, Locality};
 pub(crate) use device::{DeviceMsg, DeviceWizard, view as device_view};
 pub(crate) use entries::MasterEntry;
 pub(crate) use invite::SecretText;
+pub(crate) use place::{LOCAL_LABEL, master_place, master_subject};
 pub(crate) use requests::Request;
 pub(crate) use update::Routed;
 pub(crate) use view::view;
+pub(crate) use when::{ago, expiry};
 
 mod connect;
 mod control;
@@ -25,10 +27,12 @@ mod device;
 mod entries;
 mod invite;
 mod local;
+mod place;
 mod requests;
 mod store;
 mod update;
 mod view;
+mod when;
 
 #[cfg(test)]
 mod tests;
