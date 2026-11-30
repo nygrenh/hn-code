@@ -11,6 +11,7 @@ use client_state::re_exports::{DeviceId, InviteId};
 use client_state::view::{CreatedInvite, DeviceInfoView, IntentId, InviteInfoView};
 
 pub(crate) use connect::{ConnectMode, Opts, connect_blocked, connect_form, connect_primary};
+pub(crate) use control::{Busy, LocalAction, LocalControl, LocalState, Locality};
 pub(crate) use device::{DeviceMsg, DeviceWizard, view as device_view};
 pub(crate) use entries::MasterEntry;
 pub(crate) use invite::SecretText;
@@ -19,6 +20,7 @@ pub(crate) use update::Routed;
 pub(crate) use view::view;
 
 mod connect;
+mod control;
 mod device;
 mod entries;
 mod invite;
@@ -50,6 +52,14 @@ pub(crate) enum ConnMsg {
     ConnectMode(ConnectMode),
     ToggleReveal,
     LocalStarted(Result<SecretText, String>),
+    /// Start, stop or restart the local master shown for this entry.
+    LocalDo(MasterId, LocalAction),
+    /// Re-reads the local master's status.
+    LocalRefresh(MasterId),
+    /// A local status check (no action) or action finished.
+    LocalDone(Option<LocalAction>, Result<LocalState, String>),
+    OpenLog,
+    LogOpened(Result<(), String>),
     Close,
     /// Opens the pane on one master.
     Show(MasterId),
@@ -199,6 +209,7 @@ pub(crate) struct Connections {
     pub(crate) starting_local: bool,
     pub(crate) close_after_start: Option<iced::window::Id>,
     pub(crate) local_data_dir: Option<std::path::PathBuf>,
+    pub(crate) local: LocalControl,
     /// Registered masters from the latest snapshot.
     pub(crate) masters: Vec<MasterEntry>,
     pub(crate) auto_connect: BTreeMap<MasterId, Toggle>,

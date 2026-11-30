@@ -28,6 +28,7 @@ use crate::wizard::Nav;
 
 use super::{ConnMsg, ConnectMode, DeviceMsg, MasterEntry, NewInvite, SecretText, invite, store};
 
+mod control;
 mod manage;
 mod pairing;
 mod setup;
