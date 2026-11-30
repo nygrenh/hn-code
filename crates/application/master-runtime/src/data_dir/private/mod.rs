@@ -48,6 +48,18 @@ pub(super) fn is_private(_metadata: &Metadata, _owner: Owner) -> bool {
     true
 }
 
+/// ` (mode 0755)` on unix, empty elsewhere.
+#[cfg(unix)]
+pub(super) fn mode_note(metadata: &Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    format!(" (mode {:04o})", metadata.mode() & 0o7777)
+}
+
+#[cfg(not(unix))]
+pub(super) fn mode_note(_metadata: &Metadata) -> String {
+    String::new()
+}
+
 /// Learns the effective uid from a probe file, since std exposes no `geteuid`.
 #[cfg(unix)]
 pub(super) fn owner(root: &Path) -> Result<Owner, Error> {
