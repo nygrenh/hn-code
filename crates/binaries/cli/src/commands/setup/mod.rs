@@ -1,126 +1,234 @@
-//! First-launch and explicit setup; persistence is owned by the existing pairing and profile flows.
+//! Guided setup: full-screen wizards on `tau-tui-wizard`, plus the scripted `--non-interactive` mode.
 use crate::prelude::*;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use crate::args::MastersAdd;
-use crate::client::blocking;
-use crate::config::Settings;
-use crate::{invite, output};
+use client_state::re_exports::SessionId;
+use tui_wizard::Outcome;
+use zeroize::Zeroizing;
 
-pub(super) use model::profile;
-use prompt::InputVisibility::{Secret, Visible};
-pub(super) use prompt::interactive;
+use crate::args::SetupArgs;
+use crate::client::{blocking, is_loopback};
+use crate::commands::masters;
+use crate::config::{Settings, default_device_name};
+use crate::output;
+use crate::secret::read_secret;
+use driver::run_on_terminal;
+use flow::{Inputs, Kind, MasterChoice, Shared};
+use host::SetupHost;
+use ops::{ClientOps, Ops};
 
-mod choices;
-mod device;
-mod guided;
-mod model;
-mod policy;
-mod prompt;
+pub(super) use driver::interactive;
 
-pub(super) async fn master(settings: &Settings, data_dir: Option<PathBuf>) -> Result<Exit, Error> {
-    let mut prompts = prompt::Session::new(settings.json())?;
-    output::line("Set up Tau (Esc or Ctrl-C cancels).")?;
-    output::line("1. Start a local master in the background\n2. Connect to an existing master")?;
-    let choice = prompts.read("Choice [1/2]: ", Visible).await?;
-    if !matches!(choice.trim(), "1" | "2") {
-        return Err(cli_err!(Usage, "choose 1 or 2"));
-    }
-    let label = prompts
-        .read("Master label (Enter for default): ", Visible)
-        .await?;
-    let parts = match choice.trim() {
-        "1" => {
-            let data_dir = data_dir
-                .filter(|path| !path.as_os_str().is_empty())
-                .unwrap_or_else(|| settings.dir().join("master"));
-            let timeout = settings.timeout();
-            let uri = blocking(move || {
-                process_base::start_background_master(&data_dir, timeout)
-                    .map_err(|error| cli_err!(Runtime, "local master could not start", error))
-            })
-            .await?;
-            let uri = zeroize::Zeroizing::new(uri);
-            invite::from_uri(&uri)?
-        }
-        "2" => {
-            output::line(
-                "On a connected device run `tau invites create` to get a single-use connection URL.",
-            )?;
-            let uri = prompts.read("Invite URI (hidden): ", Secret).await?;
-            invite::from_uri(&uri)?
-        }
-        _ => return Err(cli_err!(Usage, "choose 1 or 2")),
-    };
-    let master_id = parts.master().to_string();
-    let args = MastersAdd {
-        label: (!label.trim().is_empty()).then(|| label.trim().to_owned()),
-        device_name: None,
-        master_key: None,
-        endpoint: Vec::new(),
-        invite_id: None,
-    };
-    // Pairing drains the client and stores credentials only after the master accepts.
-    super::masters::add_parts(settings, args, parts, false).await?;
-    output::line(
-        "Master connected. Add a model with `tau profiles setup`; create a connection URL with `tau invites create`.",
-    )?;
-    let models = prompts
-        .read("Set up a model profile now? [y/N]: ", Visible)
-        .await?;
-    if models.trim().eq_ignore_ascii_case("y") {
-        model::profile_with(
-            &settings.clone().with_master(Some(master_id.clone())),
-            &mut prompts,
-        )
-        .await?;
-    }
-    let focused = settings.clone().with_master(Some(master_id));
-    if choices::confirm(
-        &mut prompts,
-        "Register a project and create your first session now? [y/N]: ",
-    )
-    .await?
-    {
-        wizard_with(&focused, Wizard::Project, &mut prompts).await?;
-    }
-    Ok(Exit::Success)
-}
+mod driver;
+mod facts;
+mod flow;
+mod headless;
+mod host;
+mod ops;
 
-/// Every guided flow owns one client and drains it on success, error and interruption.
+#[cfg(test)]
+mod tests;
+
+/// The wizards besides `tau setup` and `tau profiles setup`.
+#[derive(Clone, Copy, Debug)]
 pub(super) enum Wizard {
     Project,
     Session,
     Invite,
-    Policy(Option<client_state::re_exports::SessionId>),
+    Policy(Option<SessionId>),
 }
 
-pub(super) async fn wizard(settings: &Settings, wizard: Wizard) -> Result<Exit, Error> {
-    let mut prompts = prompt::Session::new(settings.json())?;
-    wizard_with(settings, wizard, &mut prompts).await
+/// `tau setup`: the guided first run, or the scripted run with `--non-interactive`.
+///
+/// # Errors
+///
+/// [`ErrorKind::Usage`] without a terminal or for flags that do not add up;
+/// [`ErrorKind::Interrupted`] when the user cancels; connection and request failures.
+pub(super) async fn run(settings: &Settings, args: SetupArgs) -> Result<Exit, Error> {
+    if args.non_interactive {
+        return scripted(settings, args).await;
+    }
+    launch(settings, Kind::FirstRun, args.data_dir, None).await
 }
 
-async fn wizard_with(
+/// The first run of bare `tau` on a machine with nothing set up.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(super) async fn first_run(
     settings: &Settings,
-    wizard: Wizard,
-    prompts: &mut prompt::Session,
+    data_dir: Option<PathBuf>,
 ) -> Result<Exit, Error> {
-    let focused = choices::master(settings, prompts).await?;
-    let mut client = crate::client::Client::start(&focused).await?;
-    let result = tokio::select! {
-        result = async {
-            let master = client.select_master(focused.master())?;
-            client.ready(master).await?;
-            match wizard {
-                Wizard::Project => guided::project(&mut client, master, prompts).await,
-                Wizard::Session => guided::session(&mut client, master, prompts, None, None).await,
-                Wizard::Invite => device::invite(&mut client, master, prompts).await,
-                Wizard::Policy(session) => policy::run(&mut client, master, prompts, session).await,
-            }
-        } => result,
-        () = super::interrupted() => Err(cli_err!(Interrupted, "setup interrupted; submitted changes may still complete")),
+    launch(settings, Kind::FirstRun, data_dir, None).await
+}
+
+/// `tau profiles setup`.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(super) async fn profile(settings: &Settings) -> Result<Exit, Error> {
+    launch(settings, Kind::Profile, None, None).await
+}
+
+/// The project, session, invite and policy wizards.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(super) async fn wizard(settings: &Settings, wizard: Wizard) -> Result<Exit, Error> {
+    let (kind, session) = match wizard {
+        Wizard::Project => (Kind::Project, None),
+        Wizard::Session => (Kind::Session, None),
+        Wizard::Invite => (Kind::Invite, None),
+        Wizard::Policy(session) => (Kind::Policy, session),
     };
-    client.shutdown().await;
-    result
+    launch(settings, kind, None, session).await
+}
+
+/// The local master's data directory: `--data-dir`, else the master's own default.
+fn local_data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, Error> {
+    match explicit.filter(|path| !path.as_os_str().is_empty()) {
+        Some(path) => std::path::absolute(path)
+            .map_err(|error| cli_err!(Config, "data directory path is invalid", error)),
+        None => process_base::default_master_data_dir().map_err(|error| {
+            let message = error.message().to_owned();
+            cli_err!(Config, message, error)
+        }),
+    }
+}
+
+/// The registered masters, each marked when it runs here and is stopped.
+async fn master_choices(settings: &Settings, data_dir: &Path) -> Result<Vec<MasterChoice>, Error> {
+    let records = masters::registry(settings).await?;
+    let mut choices = Vec::new();
+    for record in &records {
+        let local = record
+            .endpoints
+            .first()
+            .is_some_and(|endpoint| is_loopback(endpoint));
+        let local_down = local && {
+            let dir = data_dir.to_path_buf();
+            // An unreadable status is not "down": connecting reports the real problem.
+            blocking(move || {
+                Ok(matches!(
+                    process_base::local_master_status(&dir),
+                    Ok(process_base::LocalMasterStatus::Stopped)
+                ))
+            })
+            .await?
+        };
+        choices.push(MasterChoice {
+            key: record.master_id().to_string(),
+            label: record.label.clone(),
+            local,
+            local_down,
+        });
+    }
+    Ok(choices)
+}
+
+async fn launch(
+    settings: &Settings,
+    kind: Kind,
+    data_dir: Option<PathBuf>,
+    session: Option<SessionId>,
+) -> Result<Exit, Error> {
+    if settings.json() || !interactive() {
+        return Err(cli_err!(
+            Usage,
+            "setup needs an interactive terminal; for scripts use `tau setup --non-interactive` (see `tau setup --help`), `tau profiles add`, `tau projects add`, `tau sessions new` or `tau invites create`"
+        ));
+    }
+    let data_dir = local_data_dir(data_dir)?;
+    let masters = master_choices(settings, &data_dir).await?;
+    if kind != Kind::FirstRun && masters.is_empty() {
+        return Err(cli_err!(
+            Usage,
+            "no Tau server is set up yet; run `tau setup` first"
+        ));
+    }
+    let shared = Arc::new(Shared::default());
+    let device_default = default_device_name();
+    let inputs = Inputs {
+        kind,
+        masters: masters.clone(),
+        wanted: settings.master().map(str::to_owned),
+        device_default: device_default.clone(),
+        shared: Arc::clone(&shared),
+    };
+    let mut wizard = flow::build(&inputs);
+    let ops = ClientOps::new(settings.clone(), data_dir);
+    let mut host = SetupHost::new(ops, kind, masters, shared, device_default);
+    host.preselect_session(session.map(|id| id.to_string()));
+    let outcome = run_on_terminal(&mut wizard, &mut host).await;
+    host.ops.shutdown().await;
+    match outcome? {
+        Outcome::Completed => {
+            if let Some(link) = host.invite_link() {
+                output::line(link)?;
+            }
+            Ok(Exit::Success)
+        }
+        _ => Err(cli_err!(
+            Interrupted,
+            format!("setup cancelled. {}", host.note())
+        )),
+    }
+}
+
+async fn scripted(settings: &Settings, args: SetupArgs) -> Result<Exit, Error> {
+    let data_dir = local_data_dir(args.data_dir.clone())?;
+    let mut link = None;
+    if args.master_link_stdin {
+        link = Some(read_stdin_line("Connection link: ").await?);
+    }
+    let key = if args.api_key_stdin {
+        Some(read_stdin_line("API key: ").await?)
+    } else {
+        None
+    };
+    let masters = master_choices(settings, &data_dir).await?;
+    let request = headless::Request {
+        wanted_master: settings.master().map(str::to_owned),
+        local_master: args.local_master,
+        link,
+        device_name: args.device_name,
+        provider: args.provider,
+        model: args.model,
+        base_url: args.base_url,
+        profile_name: args.profile_name,
+        key,
+        no_key: args.no_api_key,
+        reasoning: args.reasoning,
+        fallbacks: args.fallbacks,
+        project_path: args.project_path,
+        project_name: args.project_name,
+        branch: args.branch,
+        session_title: args.session_title,
+        mode: args.mode,
+    };
+    let mut ops = ClientOps::new(settings.clone(), data_dir);
+    let result = headless::run_with(&mut ops, request, &masters).await;
+    ops.shutdown().await;
+    let report = result?;
+    if settings.json() {
+        output::json_line(&report.json())?;
+    } else {
+        for line in report.lines() {
+            output::line(&line)?;
+        }
+    }
+    Ok(Exit::Success)
+}
+
+async fn read_stdin_line(prompt: &'static str) -> Result<Zeroizing<String>, Error> {
+    blocking(move || {
+        let secret = read_secret(prompt)?;
+        Ok(Zeroizing::new(secret.as_str()?.trim().to_owned()))
+    })
+    .await
 }

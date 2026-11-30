@@ -31,6 +31,29 @@ pub enum Effect {
     Answered(StepId),
 }
 
+/// A change a skip rule makes to later steps.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Adjust {
+    /// Skip or unskip the step.
+    Skip(String, bool),
+    /// Replace the items of a select step.
+    Items(String, Vec<crate::SelectItem>),
+    /// Replace the text of a text step.
+    Text(String, String),
+}
+
+/// See [`Wizard::set_rule`].
+type RuleFn = Box<dyn Fn(&Answers) -> Vec<Adjust> + Send>;
+
+pub(crate) struct Rule(pub(crate) RuleFn);
+
+impl std::fmt::Debug for Rule {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Rule")
+    }
+}
+
 /// How a finished wizard ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -66,6 +89,7 @@ pub struct Wizard {
     pub(crate) effects: Vec<Effect>,
     pub(crate) frame: usize,
     pub(crate) cancel_note: String,
+    pub(crate) rule: Option<Rule>,
 }
 
 /// One row of the review screen.
@@ -82,6 +106,19 @@ impl Wizard {
     /// Read [`take_effects`](Self::take_effects) once before the first input:
     /// the first step may already ask for work.
     pub fn new(title: &str, steps: Vec<Step>) -> Self {
+        Self::start(title, steps, None)
+    }
+
+    /// As [`new`](Self::new), with a [skip rule](Self::set_rule) already in
+    /// force, so the first step shown is the right one.
+    pub fn with_rule<F>(title: &str, steps: Vec<Step>, rule: F) -> Self
+    where
+        F: Fn(&Answers) -> Vec<Adjust> + Send + 'static,
+    {
+        Self::start(title, steps, Some(Rule(Box::new(rule))))
+    }
+
+    fn start(title: &str, steps: Vec<Step>, rule: Option<Rule>) -> Self {
         let mut wizard = Self {
             title: title.to_owned(),
             steps,
@@ -94,7 +131,9 @@ impl Wizard {
             effects: Vec::new(),
             frame: 0,
             cancel_note: String::new(),
+            rule,
         };
+        wizard.apply_rule();
         wizard.advance_from(None);
         wizard
     }

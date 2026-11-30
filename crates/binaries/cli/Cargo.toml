@@ -15,6 +15,7 @@ client-cache-sqlite = { workspace = true }
 client-runtime = { workspace = true }
 client-state = { workspace = true }
 tui-inline = { workspace = true }
+tui-wizard = { workspace = true }
 key-store = { workspace = true }
 error-base = { workspace = true }
 observe-base = { workspace = true }

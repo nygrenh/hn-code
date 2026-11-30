@@ -36,6 +36,42 @@ pub(super) async fn add_parts(
     parts: InviteParts,
     json: bool,
 ) -> Result<Exit, Error> {
+    let paired = pair_parts(settings, args, parts).await?;
+    if json {
+        output::json_line(&json!({
+            "master": paired.record.as_ref().map(output::master),
+            "device": { "id": paired.device.id.to_string(), "name": paired.device.name },
+            "updated": paired.known,
+        }))?;
+    } else {
+        let verb = if paired.known {
+            "updated"
+        } else {
+            "paired with"
+        };
+        output::line(&format!(
+            "{verb} {} as {}",
+            paired.label, paired.device.name
+        ))?;
+    }
+    Ok(Exit::Success)
+}
+
+/// What a finished pairing stored.
+pub(super) struct Paired {
+    pub(super) record: Option<RegistryRecord>,
+    pub(super) device: DeviceView,
+    pub(super) label: String,
+    /// The master was already registered; its entry was updated.
+    pub(super) known: bool,
+}
+
+/// Pairs with the master `parts` names and prints nothing.
+pub(super) async fn pair_parts(
+    settings: &Settings,
+    args: MastersAdd,
+    parts: InviteParts,
+) -> Result<Paired, Error> {
     let device_name = args.device_name.clone().unwrap_or_else(default_device_name);
     let mut client = Client::start(settings).await?;
     let existing = client
@@ -65,17 +101,12 @@ pub(super) async fn add_parts(
     });
     client.shutdown().await;
     let (_, device) = result?;
-    if json {
-        output::json_line(&json!({
-            "master": record.as_ref().map(output::master),
-            "device": { "id": device.id.to_string(), "name": device.name },
-            "updated": known,
-        }))?;
-    } else {
-        let verb = if known { "updated" } else { "paired with" };
-        output::line(&format!("{verb} {label} as {}", device.name))?;
-    }
-    Ok(Exit::Success)
+    Ok(Paired {
+        record,
+        device,
+        label,
+        known,
+    })
 }
 
 async fn read_invite(args: &MastersAdd) -> Result<InviteParts, Error> {
