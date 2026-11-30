@@ -28,12 +28,24 @@ use crate::{exec, local::LocalMaster};
 ///
 /// Does not intentionally panic.
 pub fn start_background_master(data_dir: &Path, timeout: Duration) -> Result<String, Error> {
-    LocalMaster::locate().start_background(data_dir, timeout)
+    LocalMaster::locate()
+        .start_background(data_dir, timeout, InviteRequest::Mint)?
+        .ok_or_else(|| process_err!(Startup, "master pairing output is invalid"))
+}
+
+/// Whether a background start also mints a pairing invite.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InviteRequest {
+    /// Mint a single-use pairing URI and return it.
+    Mint,
+    /// Mint nothing; the start returns no URI.
+    None,
 }
 
 impl LocalMaster {
-    /// Starts or reuses the local master of `data_dir` and returns a pairing URI; see
-    /// [`start_background_master`], whose contract applies unchanged.
+    /// Starts or reuses the local master of `data_dir`; see [`start_background_master`],
+    /// whose contract applies unchanged. Returns a pairing URI exactly when `invite` is
+    /// [`InviteRequest::Mint`].
     ///
     /// # Errors
     ///
@@ -42,13 +54,18 @@ impl LocalMaster {
     /// # Panics
     ///
     /// Does not intentionally panic.
-    pub fn start_background(&self, data_dir: &Path, timeout: Duration) -> Result<String, Error> {
+    pub fn start_background(
+        &self,
+        data_dir: &Path,
+        timeout: Duration,
+        invite: InviteRequest,
+    ) -> Result<Option<String>, Error> {
         let mut command = Command::new(self.executable());
+        command.arg("--data-dir").arg(data_dir).arg("background");
+        if invite == InviteRequest::Mint {
+            command.arg("--invite");
+        }
         command
-            .arg("--data-dir")
-            .arg(data_dir)
-            .arg("background")
-            .arg("--invite")
             .arg("--timeout-ms")
             .arg(timeout.as_millis().to_string());
         let finished = exec::run(&mut command, timeout)?;
@@ -62,10 +79,13 @@ impl LocalMaster {
             return Err(process_err!(Startup, message));
         }
         let uri = finished.stdout.trim();
+        if invite == InviteRequest::None {
+            return Ok(None);
+        }
         if !uri.starts_with("tau://pair?") || uri.lines().count() != 1 {
             return Err(process_err!(Startup, "master pairing output is invalid"));
         }
-        Ok(uri.to_owned())
+        Ok(Some(uri.to_owned()))
     }
 }
 
@@ -85,7 +105,11 @@ mod tests {
     #[test]
     fn missing_executable_preserves_io_source() {
         let error = LocalMaster::at("missing-tau-master-executable")
-            .start_background(Path::new("data"), Duration::from_secs(1))
+            .start_background(
+                Path::new("data"),
+                Duration::from_secs(1),
+                InviteRequest::Mint,
+            )
             .unwrap_err();
         assert_eq!(error.kind(), crate::ErrorKind::Io);
         assert!(std::error::Error::source(&error).is_some());
@@ -105,10 +129,40 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let error = LocalMaster::at(&script)
-            .start_background(&dir, Duration::from_secs(5))
+            .start_background(&dir, Duration::from_secs(5), InviteRequest::Mint)
             .unwrap_err();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(error.kind(), crate::ErrorKind::Startup);
         assert_eq!(error.to_string(), "port 9 is already in use");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_invite_request_passes_no_flag_and_returns_no_uri() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("tau-process-base-noinv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("fake-master");
+        // Fails when `--invite` is passed.
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = --invite ] && exit 2; done\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let none = LocalMaster::at(&script).start_background(
+            &dir,
+            Duration::from_secs(5),
+            InviteRequest::None,
+        );
+        let mint = LocalMaster::at(&script).start_background(
+            &dir,
+            Duration::from_secs(5),
+            InviteRequest::Mint,
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(none.unwrap(), None);
+        assert_eq!(mint.unwrap_err().kind(), crate::ErrorKind::Startup);
     }
 }

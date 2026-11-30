@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use process_base::{LocalMaster, LocalMasterStatus, StopOutcome};
+use process_base::{InviteRequest, LocalMaster, LocalMasterStatus, StopOutcome};
 
 use crate::common::{Dirs, MASTER_EXE};
 
@@ -40,7 +40,9 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 
 async fn start(data: &Path) -> Result<String, process_base::Error> {
     let data = data.to_path_buf();
-    blocking(move || master().start_background(&data, START_BOUND)).await
+    blocking(move || master().start_background(&data, START_BOUND, InviteRequest::Mint))
+        .await
+        .map(|uri| uri.unwrap())
 }
 
 async fn status(data: &Path) -> LocalMasterStatus {

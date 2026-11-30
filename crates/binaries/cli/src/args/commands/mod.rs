@@ -26,12 +26,14 @@ pub(crate) use history::{
     BranchCommand, BranchList, BranchSwitch, EditResendArgs, OverrideArgs, PolicyCommand,
     PolicySet, RegenerateArgs, RetryArgs, SessionArg, TitleCommand,
 };
+pub(crate) use master::{MasterCommand, MasterStart, MasterTarget};
 pub(crate) use queue::{
     QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer,
 };
 pub(crate) use work::{ApplyArgs, ApprovalsArgs, ApproveArgs, CommitArgs, DenyArgs, ExecArgs};
 
 mod history;
+mod master;
 mod pairing;
 mod profiles;
 mod queue;
@@ -45,6 +47,9 @@ pub(crate) enum Command {
         #[arg(long, env = "TAU_DATA_DIR")]
         data_dir: Option<std::path::PathBuf>,
     },
+    /// The local master process: start, stop or show it.
+    #[command(subcommand)]
+    Master(MasterCommand),
     /// Registered masters.
     #[command(subcommand)]
     Masters(MastersCommand),
@@ -109,6 +114,7 @@ impl Command {
     pub(crate) const fn mutates(&self) -> bool {
         match self {
             Self::Setup { .. }
+            | Self::Master(_)
             | Self::Masters(_)
             | Self::Models(_)
             | Self::Follow(_)

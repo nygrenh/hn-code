@@ -13,7 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use background::start_background_master;
+pub use background::{InviteRequest, start_background_master};
+pub use data_dir::{default_master_data_dir, default_master_data_dir_from};
 pub use local::{
     LocalMaster, LocalMasterStatus, RunningMaster, StopOutcome, local_master_status,
     master_log_path, stop_local_master,
@@ -117,11 +118,13 @@ error_base::define_error!(
         Io,
         Startup,
         Control,
-        Timeout
+        Timeout,
+        Config
     }
 );
 
 mod background;
+mod data_dir;
 mod exec;
 mod local;
 mod platform;
