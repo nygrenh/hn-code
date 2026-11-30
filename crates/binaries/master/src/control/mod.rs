@@ -8,12 +8,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use master_endpoint::{admin_socket_path, request_revoke};
+
 use crate::config::Settings;
 
 /// The lock file the running master holds; it contains the master's pid.
 const LOCK_FILE: &str = "master.lock";
 /// Created by `stop`; the running master shuts down when it sees it.
 const STOP_FILE: &str = "stop.request";
+/// The address the running master bound; written at start, removed at exit.
+const ADDR_FILE: &str = "master.addr";
 /// Pause between lock checks and stop-request polls.
 const POLL: Duration = Duration::from_millis(100);
 
@@ -74,6 +78,29 @@ pub(crate) fn locked_message(data_dir: &Path, reset: bool) -> String {
     }
 }
 
+/// Records the address the master bound. Blocking.
+pub(crate) fn write_listen(data_dir: &Path, address: std::net::SocketAddr) {
+    // Status falls back to the configured address when this cannot be written.
+    match std::fs::write(data_dir.join(ADDR_FILE), address.to_string()) {
+        Ok(()) | Err(_) => {}
+    }
+}
+
+/// Removes the recorded address. Blocking.
+pub(crate) fn clear_listen(data_dir: &Path) {
+    match std::fs::remove_file(data_dir.join(ADDR_FILE)) {
+        Ok(()) | Err(_) => {}
+    }
+}
+
+fn read_listen(data_dir: &Path) -> Option<std::net::SocketAddr> {
+    std::fs::read_to_string(data_dir.join(ADDR_FILE))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// Removes a leftover stop request. Blocking.
 pub(crate) fn clear_stop_request(data_dir: &Path) {
     // Absent is the normal case; a stuck file only delays the next stop request.
@@ -105,12 +132,13 @@ pub(crate) async fn stop_requested(data_dir: &Path) {
 /// `DataDir` when the lock cannot be checked, `Runtime` when the check task fails.
 pub(crate) async fn status(settings: &Settings, porcelain: bool) -> Result<String, Error> {
     let dir = settings.data_dir().to_path_buf();
-    let found = tokio::task::spawn_blocking(move || holder(&dir))
-        .await
-        .map_err(|error| master_err!(Runtime, "status task failed", error))??;
+    let (found, bound) =
+        tokio::task::spawn_blocking(move || holder(&dir).map(|found| (found, read_listen(&dir))))
+            .await
+            .map_err(|error| master_err!(Runtime, "status task failed", error))??;
     let data = settings.data_dir().display();
     let log = log_path(settings.data_dir());
-    let listen = settings.listen();
+    let listen = bound.unwrap_or_else(|| settings.listen());
     let version = env!("CARGO_PKG_VERSION");
     Ok(match (found, porcelain) {
         (Holder::Free, true) => String::from("state=stopped\n"),
@@ -184,4 +212,36 @@ fn stop_blocking(data_dir: &Path, timeout: Duration) -> Result<Option<Option<u32
         std::thread::sleep(POLL);
     }
     Ok(Some(pid))
+}
+
+/// Refuses a data directory whose admin socket path the platform cannot bind.
+pub(crate) async fn check_admin_path(data_dir: &Path) -> Result<(), Error> {
+    let socket = admin_socket_path(data_dir);
+    match request_revoke(&socket, probe_device()?, Instant::now()).await {
+        Err(error)
+            if error.kind()
+                == (master_endpoint::ErrorKind::Invalid {
+                    field: "admin_socket",
+                }) =>
+        {
+            Err(master_err!(
+                Config,
+                format!(
+                    "the data directory path is too long for the master's admin socket; \
+                     use a shorter one (now {}): {}",
+                    socket.as_os_str().len(),
+                    data_dir.display()
+                ),
+                error
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A device id that no master knows; asking for it proves the admin socket answers.
+pub(crate) fn probe_device() -> Result<id_base::DeviceId, Error> {
+    "0".repeat(64)
+        .parse()
+        .map_err(|error| master_err!(Runtime, "readiness probe id is invalid", error))
 }
