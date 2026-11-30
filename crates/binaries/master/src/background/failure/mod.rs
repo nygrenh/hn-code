@@ -35,9 +35,13 @@ pub(super) fn exited(mark: &LogMark, log: &Path) -> String {
 /// The last `tau-master: …` line written after `mark`, without its kind suffix.
 fn last_error(mark: &LogMark, log: &Path) -> Option<String> {
     let mut file = std::fs::File::open(log).ok()?;
-    file.seek(SeekFrom::Start(mark.0)).ok()?;
-    let mut text = String::new();
-    file.take(MAX_TAIL).read_to_string(&mut text).ok()?;
+    // The newest lines matter: debug logging can exceed the window before the error.
+    let end = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(mark.0.max(end.saturating_sub(MAX_TAIL))))
+        .ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
     let line = text
         .lines()
         .rev()
@@ -85,5 +89,15 @@ mod tests {
             message.starts_with("the master exited during startup; see "),
             "{message}"
         );
+    }
+
+    #[test]
+    fn finds_the_error_behind_a_long_debug_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("master.log");
+        let mark = LogMark::new(&log);
+        let noise = "DEBUG filler line\n".repeat(5_000);
+        std::fs::write(&log, format!("{noise}tau-master: boom (config)\n")).unwrap();
+        assert!(exited(&mark, &log).contains(": boom;"));
     }
 }

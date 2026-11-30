@@ -20,6 +20,9 @@ mod failure;
 mod listen;
 mod platform;
 
+/// Launches with a freshly picked port before giving up on a bind race.
+const MAX_PORT_ATTEMPTS: u32 = 3;
+
 /// What `start` found or did.
 #[derive(Debug)]
 pub(crate) struct Started {
@@ -75,34 +78,47 @@ pub(crate) async fn start(
         .checked_add(timeout)
         .filter(|_| !timeout.is_zero())
         .ok_or_else(|| master_err!(Usage, "background startup timeout is invalid"))?;
-    check_admin_path(settings.data_dir()).await?;
+    control::check_admin_path(settings.data_dir()).await?;
     let pool = Pool::new();
     let opened = compose::open_data_dir(&pool, settings.data_dir()).await;
     pool.close().await;
-    let (mut child, listen, mark) = match opened {
+    let running = match opened {
         Ok(dir) => {
             drop(dir);
+            false
+        }
+        Err(error) if matches!(error.kind(), ErrorKind::DataDirLocked) => true,
+        Err(error) => return Err(error),
+    };
+    let already_running = running;
+    let mut attempt = 0;
+    let (child, listen, result) = loop {
+        attempt += 1;
+        let (mut child, listen, fresh, mark) = if running {
+            let mark = failure::LogMark::new(&control::log_path(settings.data_dir()));
+            (None, settings.listen(), false, mark)
+        } else {
             let owned = settings.clone();
-            let (child, listen, mark) = tokio::task::spawn_blocking(move || {
-                let listen = listen::choose(&owned)?;
+            let (child, listen, fresh, mark) = tokio::task::spawn_blocking(move || {
+                let (listen, fresh) = listen::choose(&owned)?;
                 let mark = failure::LogMark::new(&control::log_path(owned.data_dir()));
-                spawn(&owned, listen).map(|child| (child, listen, mark))
+                spawn(&owned, listen).map(|child| (child, listen, fresh, mark))
             })
             .await
             .map_err(|error| master_err!(Runtime, "background launch task failed", error))??;
-            (Some(child), listen, mark)
+            (Some(child), listen, fresh, mark)
+        };
+        let mut exited = false;
+        let result = tokio::select! {
+            result = ready(settings, deadline, &mut child, &mark, &mut exited) => result,
+            () = signals.wait() => Err(master_err!(Runtime, "background startup interrupted")),
+        };
+        // A port picked just now can be taken between the probe and the bind: pick again.
+        // A persisted or explicit port is never replaced.
+        if result.is_err() && exited && fresh && attempt < MAX_PORT_ATTEMPTS {
+            continue;
         }
-        Err(error) if matches!(error.kind(), ErrorKind::DataDirLocked) => (
-            None,
-            settings.listen(),
-            failure::LogMark::new(&control::log_path(settings.data_dir())),
-        ),
-        Err(error) => return Err(error),
-    };
-    let already_running = child.is_none();
-    let result = tokio::select! {
-        result = ready(settings, deadline, &mut child, &mark) => result,
-        () = signals.wait() => Err(master_err!(Runtime, "background startup interrupted")),
+        break (child, listen, result);
     };
     let link = match result {
         Ok(()) if invite => request_link(settings.data_dir(), deadline).await.map(Some),
@@ -156,38 +172,6 @@ async fn reap(mut child: Child) -> Result<(), Error> {
     .map_err(|error| master_err!(Runtime, "background cleanup task failed", error))?
 }
 
-/// Refuses a data directory whose admin socket path the platform cannot bind.
-async fn check_admin_path(data_dir: &Path) -> Result<(), Error> {
-    let socket = admin_socket_path(data_dir);
-    match request_revoke(&socket, probe_device()?, Instant::now()).await {
-        Err(error)
-            if error.kind()
-                == (master_endpoint::ErrorKind::Invalid {
-                    field: "admin_socket",
-                }) =>
-        {
-            Err(master_err!(
-                Config,
-                format!(
-                    "the data directory path is too long for the master's admin socket; \
-                     use a shorter one (now {}): {}",
-                    socket.as_os_str().len(),
-                    data_dir.display()
-                ),
-                error
-            ))
-        }
-        _ => Ok(()),
-    }
-}
-
-/// A device id that no master knows; asking for it proves the admin socket answers.
-fn probe_device() -> Result<id_base::DeviceId, Error> {
-    "0".repeat(64)
-        .parse()
-        .map_err(|error| master_err!(Runtime, "readiness probe id is invalid", error))
-}
-
 async fn request_link(data_dir: &Path, deadline: Instant) -> Result<String, Error> {
     let socket = admin_socket_path(data_dir);
     request_invite(&socket, "local setup", Duration::from_secs(600), deadline)
@@ -202,10 +186,11 @@ async fn ready(
     deadline: Instant,
     child: &mut Option<Child>,
     mark: &failure::LogMark,
+    exited: &mut bool,
 ) -> Result<(), Error> {
     let socket = admin_socket_path(settings.data_dir());
     let log = control::log_path(settings.data_dir());
-    let probe = probe_device()?;
+    let probe = control::probe_device()?;
     loop {
         let now = Instant::now();
         if now >= deadline {
@@ -235,6 +220,7 @@ async fn ready(
                 // A concurrent starter won the directory lock; wait for its admin socket.
                 *child = None;
             } else {
+                *exited = true;
                 return Err(master_err!(Runtime, failure::exited(mark, &log)));
             }
         }
