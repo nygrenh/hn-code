@@ -22,49 +22,22 @@ tau() {
 	cargo run --quiet -p tau-cli --bin tau -- "$@"
 }
 
-# The first `"id"` of a one-line JSON answer: the listed or created entity.
-json_id() {
-	local id
-	id="$(grep -o '"id":"[^"]*"' || true)"
-	id="${id%%$'\n'*}"
-	id="${id#\"id\":\"}"
-	printf '%s' "${id%\"}"
-}
-
-# Pairs the CLI with the running master once, then makes sure a project, a
-# profile and a session exist. Runs inside the Nix environment.
+# Waits for the master pane's server, then makes sure a connection, a model, a
+# project and a session exist. Rerunning changes nothing that exists.
 ensure_client() {
-	local deadline output project profile
+	local deadline
 	deadline=$((SECONDS + 300))
 	# admin.sock appears once the master accepts connections.
 	while [[ ! -S "${TAU_DATA_DIR}/admin.sock" ]]; do
 		((SECONDS < deadline)) || die "master did not start within 300 seconds"
 		sleep 1
 	done
-	output="$(tau --json masters ls)" || die "masters ls failed: ${output}"
-	if [[ "${output}" == *'"masters":[]'* ]]; then
-		cargo run --quiet -p tau-master -- invite --label dev | tau masters add --label dev ||
-			die "pairing failed"
-	fi
-	output="$(tau --json projects ls)" || die "projects ls failed: ${output}"
-	project="$(printf '%s' "${output}" | json_id)"
-	if [[ -z "${project}" ]]; then
-		output="$(tau --json projects add tau "${repo_root}")" || die "projects add failed: ${output}"
-		project="$(printf '%s' "${output}" | json_id)"
-	fi
-	output="$(tau --json profiles ls)" || die "profiles ls failed: ${output}"
-	profile="$(printf '%s' "${output}" | json_id)"
-	if [[ -z "${profile}" ]]; then
-		output="$(printf '%s\n' "${TAU_OPENAI_API_KEY}" | tau --json profiles add dev \
-			--provider openai --model "${TAU_OPENAI_MODEL}" --base-url "${TAU_OPENAI_BASE_URL}")" ||
-			die "profiles add failed: ${output}"
-		profile="$(printf '%s' "${output}" | json_id)"
-	fi
-	output="$(tau --json sessions ls --limit 1)" || die "sessions ls failed: ${output}"
-	if [[ "${output}" == *'"sessions":[]'* ]]; then
-		tau sessions new --project "${project}" --mode agent --profile "${profile}" >/dev/null ||
-			die "sessions new failed"
-	fi
+	printf '%s\n' "${TAU_OPENAI_API_KEY}" | tau setup --non-interactive --local-master \
+		--device-name dev \
+		--provider openai --model "${TAU_OPENAI_MODEL}" --base-url "${TAU_OPENAI_BASE_URL}" \
+		--profile-name dev --api-key-stdin \
+		--project-path "${repo_root}" --project-name tau --mode agent ||
+		die "tau setup failed"
 }
 
 master_pane() {
