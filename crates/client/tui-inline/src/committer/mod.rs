@@ -1,13 +1,15 @@
 //! Moves final transcript rows into scrollback exactly once.
 use crate::prelude::*;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use client_state::re_exports::{BlockId, ItemId, MessageId, SessionId, ToolCallId, TurnId};
+use client_state::re_exports::{
+    BlockId, ItemId, MessageId, ProfileId, SessionId, ToolCallId, TurnId,
+};
 use client_state::view::{
-    BlockKind, BlockState, BlockView, BranchPosition, ContentView, MessageOrigin, OpenBlock, Q,
-    SessionView, ToolCallState, ToolCallView, TranscriptEntry, TurnFinish, TurnState, TurnView,
-    UserMessageView, WorkspaceActionState,
+    BlockKind, BlockState, BlockView, BranchPosition, ContentView, FailureClass, MessageOrigin,
+    OpenBlock, Q, SessionView, ToolCallState, ToolCallView, TranscriptEntry, TurnFinish, TurnState,
+    TurnView, UserMessageView, WorkspaceActionState,
 };
 
 use crate::spill::stable_cut;
@@ -116,6 +118,8 @@ pub struct Committer {
     actions: HashSet<ItemId>,
     spill: Option<Spill>,
     force_replay: bool,
+    /// Profile names, to say which profile's key a provider rejected.
+    profile_names: HashMap<ProfileId, String>,
 }
 
 impl Committer {
@@ -127,6 +131,11 @@ impl Committer {
     /// Units committed so far for the shown session.
     pub fn committed_len(&self) -> usize {
         self.committed.len()
+    }
+
+    /// Sets the profile names a rejected-key footer can mention.
+    pub fn set_profile_names(&mut self, names: HashMap<ProfileId, String>) {
+        self.profile_names = names;
     }
 
     /// Makes the next advance replay the whole transcript, for a reflow.
@@ -238,7 +247,7 @@ impl Committer {
             Item::User(message, branch) => user_rows(message, *branch, width),
             Item::Block(block) => self.block_rows(block, width),
             Item::Tool(call) => tool_rows(call, width),
-            Item::TurnEnd(turn, finish) => footer_rows(turn, finish, width),
+            Item::TurnEnd(turn, finish) => footer_rows(turn, finish, width, &self.profile_names),
         };
         rows.push(Row::blank());
         rows
@@ -304,7 +313,9 @@ impl Committer {
                     rows.extend(tool_rows(call, width));
                     rows.push(Row::blank());
                 }
-                Item::TurnEnd(turn, finish) => rows.extend(footer_rows(turn, finish, width)),
+                Item::TurnEnd(turn, finish) => {
+                    rows.extend(footer_rows(turn, finish, width, &self.profile_names));
+                }
             }
         }
         rows
@@ -393,14 +404,39 @@ fn user_rows(
     prefixed_rows(&text, width, RowStyle::Accent, USER_PREFIX)
 }
 
-fn footer_rows(turn: &TurnView, finish: &TurnFinish, width: WrapWidth) -> Vec<Row> {
+fn footer_rows(
+    turn: &TurnView,
+    finish: &TurnFinish,
+    width: WrapWidth,
+    names: &HashMap<ProfileId, String>,
+) -> Vec<Row> {
     let text = match &finish.message {
         Some(message) => format!("─ {}: {message}", finish.outcome),
         None => format!("─ {}", finish.outcome),
     };
     let mut rows = wrap_rows(&text, width, RowStyle::Dim);
+    if finish.failure_class == Some(FailureClass::ProviderAuth) {
+        let name = turn.profile.and_then(|id| names.get(&id));
+        rows.extend(wrap_rows(
+            &auth_hint(name.map(String::as_str)),
+            width,
+            RowStyle::Dim,
+        ));
+    }
     rows.extend(usage_rows(turn, width));
     rows
+}
+
+/// What to do about a rejected API key.
+fn auth_hint(profile: Option<&str>) -> String {
+    match profile {
+        Some(name) => format!(
+            "the provider rejected the API key of profile \"{name}\"; replace it with `tau profiles update \"{name}\" --set-key`"
+        ),
+        None => String::from(
+            "the provider rejected the API key; replace it with `tau profiles update <profile> --set-key`",
+        ),
+    }
 }
 
 fn marker(width: WrapWidth, text: &str) -> Vec<Row> {

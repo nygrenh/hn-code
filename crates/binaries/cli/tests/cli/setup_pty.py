@@ -90,6 +90,13 @@ if mode == "cancel":
     text = session.finish(130)
     assert b"Nothing has been changed yet." in text, text[-600:]
     assert not os.path.exists(data_dir), "cancelling started a server"
+elif mode == "resume":
+    # A registered master with no model, project or session: bare `tau` offers setup.
+    session = Session([])
+    session.step(b"Which Tau server", [CTRL_C])
+    session.step(b"Cancel this setup?", [b"y"])
+    text = session.finish(130)
+    assert b"Set up Tau" in text, text[-600:]
 elif mode == "local":
     session = Session(["setup"])
     session.step(b"Which Tau server", [ENTER])
@@ -97,6 +104,7 @@ elif mode == "local":
     session.step(b"Where do the models come from", [DOWN, ENTER])
     session.step(b"Server address", [b"http://127.0.0.1:9/v1", ENTER])
     session.step(b"Model id", [b"test-model", ENTER])
+    session.step(b"How much should the model think?", [ENTER])
     session.step(b"Name this model setup", [ENTER])
     session.step(b"API key", [ENTER])
     session.step(b"Where is the project?", [repo.encode(), ENTER])

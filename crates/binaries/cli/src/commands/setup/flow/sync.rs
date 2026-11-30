@@ -54,7 +54,7 @@ pub(in crate::commands::setup) fn reasoning_offer(
         .or_else(|| answers.text("model_id"))?
         .trim();
     if is_openai(answers) {
-        openai_reasoning_items(id)
+        Some(openai_reasoning_items())
     } else {
         models
             .iter()

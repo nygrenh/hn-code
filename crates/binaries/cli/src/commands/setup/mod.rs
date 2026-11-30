@@ -65,6 +65,34 @@ pub(super) async fn first_run(
     launch(settings, Kind::FirstRun, data_dir, None).await
 }
 
+/// Whether the registered master that bare `tau` would use lacks a model, a
+/// project or a session. An unreachable or ambiguous master is not "missing":
+/// the chat UI reports that itself.
+pub(super) async fn missing(settings: &Settings, data_dir: Option<PathBuf>) -> bool {
+    let Ok(data_dir) = local_data_dir(data_dir) else {
+        return false;
+    };
+    let Ok(masters) = master_choices(settings, &data_dir).await else {
+        return false;
+    };
+    let chosen = match (settings.master(), masters.as_slice()) {
+        (Some(wanted), _) => masters
+            .iter()
+            .find(|master| master.label == wanted || master.key.starts_with(wanted)),
+        (None, [only]) => Some(only),
+        _ => None,
+    };
+    let Some(chosen) = chosen.filter(|master| !master.local_down) else {
+        return false;
+    };
+    let mut ops = ClientOps::new(settings.clone(), data_dir);
+    let facts = ops.open(&chosen.key).await;
+    ops.shutdown().await;
+    facts.is_ok_and(|facts| {
+        facts.profiles.is_empty() || facts.projects.is_empty() || facts.sessions.is_empty()
+    })
+}
+
 /// `tau profiles setup`.
 ///
 /// # Errors

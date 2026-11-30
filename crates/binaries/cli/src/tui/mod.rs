@@ -84,6 +84,21 @@ pub(crate) async fn run(settings: &Settings, cli: &Cli) -> Result<Exit, Error> {
     result.map(|()| Exit::Success)
 }
 
+/// Profile names by id, for the rejected-key footer; empty when the list cannot be read.
+async fn profile_names(
+    client: &mut Client,
+    master: MasterId,
+) -> HashMap<client_state::re_exports::ProfileId, String> {
+    let read = Intent::Read(client_state::view::ReadRequest::ListProfiles(master));
+    match client.request(read).await {
+        Ok(client_state::view::IntentReply::Profiles { profiles, .. }) => profiles
+            .into_iter()
+            .map(|view| (*view.id.id(), view.name))
+            .collect(),
+        _ => HashMap::new(),
+    }
+}
+
 async fn interactive(
     client: &mut Client,
     master: MasterId,
@@ -101,6 +116,7 @@ async fn interactive(
         include_terminal: 0,
     };
     client.handle().intent(queue).map_err(Error::runtime)?;
+    let names = profile_names(client, master).await;
     hook::install(hook::restore_terminal);
     let guard = enter()?;
     let (render, messages) = mpsc::channel(RENDER_QUEUE);
@@ -108,8 +124,9 @@ async fn interactive(
     let thread = std::thread::Builder::new()
         .name(String::from("tau-render"))
         .spawn(move || {
-            let terminal = InlineTerminal::new(StdoutBackend::new(), options)
+            let mut terminal = InlineTerminal::new(StdoutBackend::new(), options)
                 .map_err(|error| Error::terminal("the terminal size cannot be read", error))?;
+            terminal.committer_mut().set_profile_names(names);
             render_loop(terminal, messages, &events)
         })
         .map_err(|error| cli_err!(Terminal, "the render thread cannot start", error))?;

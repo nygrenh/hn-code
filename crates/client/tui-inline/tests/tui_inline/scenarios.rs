@@ -472,3 +472,32 @@ fn notices_print_above_the_live_region_and_are_not_replayed() {
     ui.draw(None).unwrap();
     assert_once_in_order(&vt.all(), &["$ tau", "connection lost", "idle", "›"]);
 }
+
+#[test]
+fn a_rejected_key_names_the_profile_and_the_fix() {
+    use client_state::re_exports::ProfileId;
+    use client_state::view::{FailureClass, TurnState};
+    for named in [true, false] {
+        let (vt, mut ui) = started(14, 120);
+        let id = ProfileId::from_bytes([5; 16]);
+        if named {
+            let names = std::collections::HashMap::from([(id, "work".to_owned())]);
+            ui.committer_mut().set_profile_names(names);
+        }
+        let mut failed = turn(1, vec![user(1, "hi")], Some(TurnOutcome::Failed));
+        failed.profile = Some(id);
+        if let TurnState::Finished(finish) = &mut failed.state {
+            finish.failure_class = Some(FailureClass::ProviderAuth);
+            finish.message = Some("provider authentication failed".to_owned());
+        }
+        ui.draw(Some(&view(1, vec![failed]))).unwrap();
+        let text = vt.all().join("\n");
+        assert!(text.contains("provider authentication failed"), "{text}");
+        let fix = if named {
+            "profile \"work\"; replace it with `tau profiles update \"work\" --set-key`"
+        } else {
+            "`tau profiles update <profile> --set-key`"
+        };
+        assert!(text.contains(fix), "{text}");
+    }
+}
