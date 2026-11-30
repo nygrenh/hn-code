@@ -1,15 +1,13 @@
 //! `tau master start|stop|status`: the local master process of one data directory.
 use crate::prelude::*;
 
-use process_base::{LocalMaster, LocalMasterStatus, RunningMaster, StopOutcome};
+use process_base::{InviteRequest, LocalMaster, LocalMasterStatus, RunningMaster, StopOutcome};
 use serde_json::{Value, json};
 
 use crate::args::{MasterCommand, MasterStart, MasterTarget};
 use crate::client::{blocking, is_loopback};
 use crate::config::Settings;
 use crate::output;
-
-mod dir;
 
 /// Runs one `tau master` subcommand.
 ///
@@ -25,13 +23,13 @@ pub(super) async fn run(
 ) -> Result<Exit, Error> {
     match command {
         MasterCommand::Start(args) => start(settings, args, json).await,
-        MasterCommand::Stop(target) => stop(settings, target, json).await,
+        MasterCommand::Stop(target) => stop(target, json).await,
         MasterCommand::Status(target) => status(settings, target, json).await,
     }
 }
 
 async fn status(settings: &Settings, target: MasterTarget, json: bool) -> Result<Exit, Error> {
-    let data_dir = dir::resolve(settings, target.data_dir)?;
+    let data_dir = resolve_dir(target.data_dir)?;
     let state = {
         let data_dir = data_dir.clone();
         blocking(move || {
@@ -65,7 +63,7 @@ async fn status(settings: &Settings, target: MasterTarget, json: bool) -> Result
 }
 
 async fn start(settings: &Settings, args: MasterStart, json: bool) -> Result<Exit, Error> {
-    let data_dir = dir::resolve(settings, args.target.data_dir)?;
+    let data_dir = resolve_dir(args.target.data_dir)?;
     let timeout = settings.timeout();
     let invite = args.invite;
     let (master, started, link) = {
@@ -76,15 +74,19 @@ async fn start(settings: &Settings, args: MasterStart, json: bool) -> Result<Exi
             if let (LocalMasterStatus::Running(master), false) = (&before, invite) {
                 return Ok((master.clone(), false, None));
             }
-            let link = zeroize::Zeroizing::new(
-                local
-                    .start_background(&data_dir, timeout)
-                    .map_err(control_error)?,
-            );
+            let request = if invite {
+                InviteRequest::Mint
+            } else {
+                InviteRequest::None
+            };
+            let link = local
+                .start_background(&data_dir, timeout, request)
+                .map_err(control_error)?
+                .map(zeroize::Zeroizing::new);
             let started = matches!(before, LocalMasterStatus::Stopped);
             match local.status(&data_dir).map_err(control_error)? {
                 LocalMasterStatus::Running(master) => {
-                    Ok((master, started, invite.then(|| link.to_string())))
+                    Ok((master, started, link.map(|link| link.to_string())))
                 }
                 LocalMasterStatus::Stopped => Err(cli_err!(
                     Runtime,
@@ -108,8 +110,8 @@ async fn start(settings: &Settings, args: MasterStart, json: bool) -> Result<Exi
     Ok(Exit::Success)
 }
 
-async fn stop(settings: &Settings, target: MasterTarget, json: bool) -> Result<Exit, Error> {
-    let data_dir = dir::resolve(settings, target.data_dir)?;
+async fn stop(target: MasterTarget, json: bool) -> Result<Exit, Error> {
+    let data_dir = resolve_dir(target.data_dir)?;
     let outcome =
         blocking(move || LocalMaster::locate().stop(&data_dir).map_err(control_error)).await?;
     match outcome {
@@ -223,5 +225,17 @@ fn control_error(error: process_base::Error) -> Error {
             let message = error.message().to_owned();
             cli_err!(Runtime, message, error)
         }
+    }
+}
+
+/// `--data-dir` or `TAU_DATA_DIR`, else the master's default directory.
+fn resolve_dir(explicit: Option<std::path::PathBuf>) -> Result<std::path::PathBuf, Error> {
+    match explicit.filter(|path| !path.as_os_str().is_empty()) {
+        Some(path) => std::path::absolute(path)
+            .map_err(|error| cli_err!(Config, "data directory path is invalid", error)),
+        None => process_base::default_master_data_dir().map_err(|error| {
+            let message = error.message().to_owned();
+            cli_err!(Config, message, error)
+        }),
     }
 }

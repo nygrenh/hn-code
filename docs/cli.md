@@ -83,9 +83,7 @@ it as a client. `tau-master` is found beside the `tau` executable, then on
 `PATH`; when it is missing the command says to install it there (exit 3).
 
 The data directory is `--data-dir`, then `TAU_DATA_DIR`, then the master's own
-default (`$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`). When
-that directory does not exist but the `master/` directory `tau setup` uses
-inside the client config directory does, that one is used.
+default (`$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`).
 
 - `start` starts the master in the background and prints its address and log
   file. A master that already runs is reported, not restarted. The first start
