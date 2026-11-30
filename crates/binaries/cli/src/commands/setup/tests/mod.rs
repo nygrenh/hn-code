@@ -194,7 +194,10 @@ impl Ops for FakeOps {
             self.fail_session -= 1;
             return Err(cli_err!(Unreachable, "the master could not be reached"));
         }
-        Ok(session_row())
+        Ok(SessionLite {
+            title: session.title.clone().unwrap_or_default(),
+            ..session_row()
+        })
     }
 
     async fn create_invite(&mut self, label: &str, ttl_s: u32) -> Result<Zeroizing<String>, Error> {

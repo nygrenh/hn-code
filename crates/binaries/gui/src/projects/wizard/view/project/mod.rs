@@ -7,10 +7,10 @@ use iced::widget::column;
 
 use crate::app::{App, Message};
 use crate::ui::{Look, SEMIBOLD};
+use crate::wizard::{choice_card, field};
 
 use super::super::{Page, Wizard, WizardMsg};
 use super::input;
-use super::parts::{card, labelled};
 
 pub(super) fn page<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
     match w.page() {
@@ -33,7 +33,7 @@ fn masters<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Option<Element<'a, Messa
     }
     let mut cards = column![].spacing(6);
     for master in ready {
-        cards = cards.push(card(
+        cards = cards.push(choice_card(
             l,
             master.label.as_str(),
             "The repository is on this master's computer.",
@@ -41,7 +41,13 @@ fn masters<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Option<Element<'a, Messa
             super::m(WizardMsg::Master(master.id)),
         ));
     }
-    Some(labelled(l, "Where is the repository?", None, None, cards))
+    Some(field(
+        l,
+        "Where is the repository?",
+        None::<&str>,
+        None,
+        cards,
+    ))
 }
 
 fn folder_field<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
@@ -54,7 +60,7 @@ fn folder_field<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message
     let help = format!("The folder on {label}'s computer that holds your Git repository. {check}");
     let shown = w.flow.attempted() || !w.folder.trim().is_empty();
     let error = app.wizard_folder_issue(w).filter(|_| shown);
-    labelled(
+    field(
         l,
         "Repository folder",
         Some(help),
@@ -104,10 +110,10 @@ pub(super) fn adding<'a>(
 
 fn name_field<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
     let shown = w.flow.attempted() || w.name.is_some();
-    labelled(
+    field(
         l,
         "Project name",
-        Some("Shown in the sidebar. It starts as the folder's name.".into()),
+        Some("Shown in the sidebar. It starts as the folder's name."),
         app.wizard_name_issue(w).filter(|_| shown),
         input(l, "my-project", name_text(w), WizardMsg::Name),
     )
@@ -130,10 +136,10 @@ fn name<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
             l.pal.muted,
         ));
     }
-    col.push(labelled(
+    col.push(field(
         l,
         "Default branch (optional)",
-        Some("Leave it empty to use the branch the repository is on.".into()),
+        Some("Leave it empty to use the branch the repository is on."),
         None,
         input(l, "main", &w.branch, WizardMsg::Branch),
     ))
@@ -168,7 +174,7 @@ fn pick<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
             } else {
                 project.repo_path.clone()
             };
-            cards = cards.push(card(
+            cards = cards.push(choice_card(
                 l,
                 project.name.as_str(),
                 detail,
@@ -176,14 +182,14 @@ fn pick<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
                 super::m(WizardMsg::Project(project.id)),
             ));
         }
-        cards = cards.push(card(
+        cards = cards.push(choice_card(
             l,
             "Add another project",
             "Register a different repository folder.",
             adds,
             super::m(WizardMsg::AddProject),
         ));
-        col = col.push(labelled(l, "Which project?", None, None, cards));
+        col = col.push(field(l, "Which project?", None::<&str>, None, cards));
     }
     if adds {
         if let Some(master) = masters(app, l, w) {

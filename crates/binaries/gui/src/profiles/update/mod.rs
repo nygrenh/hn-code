@@ -5,120 +5,129 @@ use crate::prelude::*;
 use std::time::Instant;
 
 use client_state::view::CatalogRefresh;
+use iced::Task;
 
-use crate::app::App;
+use crate::app::{App, Message};
 use crate::connection::SecretText;
 
-use super::{ProfileForm, ProfilesMsg};
+use super::{ProfileForm, ProfilesMsg, Step};
 
 impl App {
     /// Applies a profile screen event.
-    pub(crate) fn profiles_update(&mut self, message: ProfilesMsg) {
+    pub(crate) fn profiles_update(&mut self, message: ProfilesMsg) -> Task<Message> {
         match message {
-            ProfilesMsg::FirstSession => {
-                if self.profiles.as_ref().is_some_and(|f| f.offer_session) {
-                    let master = self.profiles.as_ref().and_then(|f| f.master);
-                    self.profiles = None;
-                    self.wizard_update(crate::projects::wizard::WizardMsg::Open(
-                        crate::projects::wizard::Kind::Project,
-                    ));
-                    if let Some(w) = &mut self.catalog.wizard {
-                        w.master = master;
-                        w.profile = master
-                            .and_then(|m| self.catalog.offers.get(&m))
-                            .and_then(|o| o.profiles.first())
-                            .map(|p| {
-                                crate::projects::ProfileChoice::Profile(*p.id.id(), p.name.clone())
-                            });
-                    }
-                }
-                return;
-            }
             ProfilesMsg::Open => {
-                self.profiles.get_or_insert_with(|| ProfileForm {
-                    step: Some(super::SetupStep::Provider),
-                    ..Default::default()
-                });
-                return;
+                self.profiles_open();
+                return Task::none();
             }
-            ProfilesMsg::Refresh(master) => return self.refresh_offers(master),
-            ProfilesMsg::Tick(now) => return self.models_tick(now),
+            ProfilesMsg::Add => {
+                let master = self.profiles.as_ref().and_then(|f| f.master);
+                return self.profile_wizard_open(master);
+            }
+            ProfilesMsg::Close => {
+                self.profiles = None;
+                return Task::none();
+            }
+            ProfilesMsg::Nav(nav) => return self.profiles_nav(nav),
+            ProfilesMsg::Refresh(master) => {
+                self.refresh_offers(master);
+                return Task::none();
+            }
+            ProfilesMsg::Tick(now) => {
+                self.models_tick(now);
+                return Task::none();
+            }
             ProfilesMsg::RefreshModels => {
-                return self.models_request(CatalogRefresh::Refresh, false);
+                self.models_request(CatalogRefresh::Refresh, false);
+                return Task::none();
             }
-            ProfilesMsg::MoreModels => return self.models_request(CatalogRefresh::Cached, true),
-            ProfilesMsg::Submit => return self.profile_submit(),
-            ProfilesMsg::Next
-                if self
-                    .profiles
-                    .as_ref()
-                    .is_some_and(|form| form.step.is_none()) =>
-            {
-                return self.profile_submit();
+            ProfilesMsg::MoreModels => {
+                self.models_request(CatalogRefresh::Cached, true);
+                return Task::none();
             }
-            ProfilesMsg::RekeySubmit => return self.rekey_submit(),
+            ProfilesMsg::RekeySubmit => {
+                self.rekey_submit();
+                return Task::none();
+            }
             ProfilesMsg::EditStart(master, profile) => {
                 return self.profile_edit_start(master, profile);
             }
             _ => {}
         }
-        let Some(form) = &mut self.profiles else {
-            return;
-        };
-        // Edits that change what the catalogue is searched for.
+        let search = self.profiles.as_mut().is_some_and(|f| f.apply(message));
+        self.profile_defaults();
+        if search
+            && let Some(form) = &mut self.profiles
+            && form.is_openrouter()
+        {
+            form.search.schedule(Instant::now());
+        }
+        Task::none()
+    }
+}
+
+impl ProfileForm {
+    /// Applies an edit to the draft; true when the catalogue must be searched again.
+    fn apply(&mut self, message: ProfilesMsg) -> bool {
+        let editing = self.editing.is_some();
+        // The draft changed, so closing it asks first.
+        let draft = !matches!(
+            message,
+            ProfilesMsg::Close
+                | ProfilesMsg::RekeyStart(..)
+                | ProfilesMsg::RekeySecret(_)
+                | ProfilesMsg::RekeyCancel
+        );
+        if self.wizard && draft {
+            self.flow.touch();
+        }
         let mut search = false;
         match message {
-            ProfilesMsg::Close => self.profiles = None,
-            ProfilesMsg::Master(choice) => {
-                form.master = Some(choice.0);
-                search = true;
+            ProfilesMsg::Master(choice) => self.master = Some(choice.0),
+            ProfilesMsg::Name(text) => {
+                self.name_typed = !text.trim().is_empty();
+                self.name = text;
             }
-            ProfilesMsg::Next => form.next(&self.model),
-            ProfilesMsg::Back => form.back(),
-            ProfilesMsg::Advanced(open) => form.advanced = open,
-            ProfilesMsg::Name(text) => form.name = text,
-            ProfilesMsg::Kind(choice) if form.editing.is_none() => {
-                form.kind = Some(choice.0);
-                form.params.fit(choice.0);
+            ProfilesMsg::Kind(choice) if !editing => {
+                self.kind = Some(choice.0);
+                self.params.fit(choice.0);
                 search = true;
             }
             ProfilesMsg::Model(text) => {
-                form.model = text;
+                self.model = text;
+                self.rename();
+            }
+            ProfilesMsg::Query(text) => {
+                self.query = text;
                 search = true;
             }
-            ProfilesMsg::BaseUrl(text) => form.base_url = text,
-            ProfilesMsg::Secret(text) if form.editing.is_none() => form.secret = text,
-            ProfilesMsg::Params(m) => form.params.apply(m),
-            ProfilesMsg::Routing(m) => form.routing.apply(m),
-            ProfilesMsg::RoutingOpen(open) => form.routing_open = open,
-            ProfilesMsg::Browse(open) => {
-                form.search.open = open;
-                search = open && form.search.models.is_empty() && form.search.asked.is_none();
-            }
-            ProfilesMsg::AllModels(on) => {
-                form.search.all_models = on;
+            ProfilesMsg::FallbackQuery(text) => {
+                self.fallback_query = text;
                 search = true;
             }
-            ProfilesMsg::PickModel(id) => {
-                if let Some(picked) = form.search.model(&id) {
-                    form.params
-                        .prefill(picked.context_length, picked.max_completion_tokens);
+            ProfilesMsg::Manual(open) => self.manual = open,
+            ProfilesMsg::BaseUrl(text) => self.base_url = text,
+            ProfilesMsg::Secret(text) => self.secret = text,
+            ProfilesMsg::ShowKey(on) => self.show_key = on,
+            ProfilesMsg::ReplaceKey(on) => {
+                self.replace_key = on;
+                if !on {
+                    drop(self.secret.take());
                 }
-                form.model = id;
-                form.search.open = false;
-                form.search.due = None;
             }
-            ProfilesMsg::AddFallback(id) => form.routing.add_fallback(&id),
-            ProfilesMsg::EditCancel => {
-                *form = ProfileForm {
-                    step: Some(super::SetupStep::Provider),
-                    master: form.master,
-                    rekey: form.rekey.take(),
-                    ..ProfileForm::default()
-                };
+            ProfilesMsg::Params(m) => self.params.apply(m),
+            ProfilesMsg::Routing(m) => self.routing.apply(m),
+            ProfilesMsg::Limits(open) => self.limits_open = open,
+            ProfilesMsg::Advanced(open) => self.advanced = open,
+            ProfilesMsg::AllModels(on) => {
+                self.search.all_models = on;
+                search = true;
             }
+            ProfilesMsg::PickModel(id) => self.pick(&id),
+            ProfilesMsg::AddFallback(id) => self.routing.add_fallback(&id),
+            ProfilesMsg::RemoveFallback(id) => self.routing.remove_fallback(&id),
             ProfilesMsg::RekeyStart(master, profile) => {
-                form.rekey = Some(super::Rekey {
+                self.rekey = Some(super::Rekey {
                     master,
                     profile,
                     secret: SecretText::default(),
@@ -126,18 +135,34 @@ impl App {
                 });
             }
             ProfilesMsg::RekeySecret(text) => {
-                if let Some(rekey) = form.rekey.as_mut().filter(|r| !r.sending) {
+                if let Some(rekey) = self.rekey.as_mut().filter(|r| !r.sending) {
                     rekey.secret = text;
                 }
             }
-            ProfilesMsg::RekeyCancel => form.rekey = None,
+            ProfilesMsg::RekeyCancel => self.rekey = None,
             _ => {}
         }
-        if search
-            && let Some(form) = &mut self.profiles
-            && form.is_openrouter()
-        {
-            form.search.schedule(Instant::now());
+        self.sync();
+        search
+    }
+
+    /// Uses a catalogue model: fills its limits and reasoning choices.
+    fn pick(&mut self, id: &str) {
+        let Some(picked) = self.search.model(id).cloned() else {
+            return;
+        };
+        self.params
+            .prefill(picked.context_length, picked.max_completion_tokens);
+        self.limits_from_catalogue = picked.context_length.is_some();
+        self.model = picked.id.clone();
+        self.picked = Some(picked);
+        self.rename();
+    }
+
+    /// Names the profile after the model until the user types a name.
+    fn rename(&mut self) {
+        if !self.name_typed {
+            self.name = self.derived_name();
         }
     }
 }

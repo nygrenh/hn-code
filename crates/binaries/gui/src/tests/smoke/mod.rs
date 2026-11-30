@@ -192,22 +192,22 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     let project = h.app.model.list.projects[0].id;
     // A model profile pointing at the fake provider, from the profile screen.
     for m in [
-        ProfilesMsg::Open,
+        ProfilesMsg::Add,
         ProfilesMsg::Name("mock".into()),
         ProfilesMsg::Kind(KindChoice(ProviderKind::OpenRouter, "OpenRouter".into())),
         ProfilesMsg::Model("mock-model".into()),
         ProfilesMsg::BaseUrl(provider.base_url()),
         ProfilesMsg::Secret(SecretText::new(API_KEY.into())),
-        ProfilesMsg::Submit,
     ] {
         h.send(Message::Profiles(m));
     }
-    h.until("the profile", |h| {
+    h.app.profile_submit();
+    h.until("the profile and its key", |h| {
         h.app
             .catalog
             .offers
             .get(&row.id)
-            .is_some_and(|o| o.profiles.iter().any(|p| p.name == "mock"))
+            .is_some_and(|o| o.profiles.iter().any(|p| p.name == "mock" && p.has_secret))
     })
     .await;
     let form = h.app.profiles.take().unwrap();

@@ -45,7 +45,7 @@ fn name_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Mess
                 DeviceMsg::Master(m.id).into(),
             ));
         }
-        col = col.push(field(l, "Master", None, None, cards));
+        col = col.push(field(l, "Master", None::<&str>, None, cards));
     }
     let label = text_input("e.g. Phone", &w.label)
         .on_input(|s| DeviceMsg::Label(s).into())

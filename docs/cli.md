@@ -36,6 +36,7 @@ A failed local write (cache, outbox, registry) does not stop a command: it print
 
 ```text
 tau setup [--data-dir <dir>]
+tau setup --non-interactive [flags]                       # scripted, see below
 tau masters add [--label <label>] [--device-name <name>]    # invite URI on stdin
 tau masters add --master-key <hex> --endpoint <url>... --invite-id <id>   # code on stdin
 tau masters ls
@@ -43,24 +44,84 @@ tau masters set <master> --auto-connect on|off
 tau masters rm <master> [--revoke]
 ```
 
-The setup wizard offers a background local master or an invite from an existing
-one. A bare `tau` opens it automatically when the registry is empty and the
-terminal is interactive. After pairing, setup offers model setup and guided
-project registration and first-session creation. `tau setup` can also add
-another master later. It requires a terminal and refuses `--json`; scripted
-commands never open the wizard.
+### Setup wizards
+
+`tau setup` is the first-run wizard. A bare `tau` opens it when no master is
+registered, and offers it when the registered master still lacks a model, a
+project or a session. It needs an interactive terminal and refuses `--json`.
+
+The wizards are full-screen. A header shows the title and "Step N of M";
+Enter continues, Esc goes back, Ctrl-C asks before cancelling, and a wrong
+answer shows an inline message without losing what you typed. `tau setup` walks
+through these steps, skipping those already done:
+
+1. **Server**: use the one on this computer (started in the background if it is
+   stopped) or connect to another with a connection link.
+2. **Device**: the name this computer shows in the server's device list.
+3. **Model**: provider, model (searchable catalogue for OpenRouter), API key,
+   reasoning where the model supports it, fallbacks, then a review.
+4. **Project**: a Git repository on the server's computer.
+5. **Session**: mode, title and the model to use. It ends by opening the chat.
+
+The same flows run on their own as `tau profiles setup`, `tau projects setup`,
+`tau sessions setup`, `tau policy setup` and `tau invites setup`; each adds the
+earlier steps only when something is missing.
+
+### Scripted setup
+
+`tau setup --non-interactive` does the same from flags, prints what it created
+or reused, and changes nothing that already exists, so it is safe to rerun.
+With `--json` it prints `{"master", "device", "profile", "project", "session"}`,
+each `{"id", "name", "created"}` (the device is a name). Anything created before a
+failure stays; a rerun continues. Every flag except `--data-dir` needs
+`--non-interactive`.
+
+| flag                            | meaning                                                                                       |
+| ------------------------------- | --------------------------------------------------------------------------------------------- |
+| `--data-dir <dir>`              | the local master's data directory (`TAU_DATA_DIR`); default as for `tau master`               |
+| `--local-master`                | use the server on this computer, starting it if needed; conflicts with `--master-link-stdin`  |
+| `--master-link-stdin`           | read a connection link from stdin (first line) and pair with that server                      |
+| `--device-name <name>`          | this device's name (`TAU_DEVICE_NAME`); default the host name                                 |
+| `--provider openai\|openrouter` | provider of the profile to create; default `openrouter`                                       |
+| `--model <id>`                  | creates a profile; without it an existing profile is used                                     |
+| `--base-url <url>`              | OpenAI-compatible server; only with `--provider openai`                                       |
+| `--profile-name <name>`         | profile name, default the model id's last segment; an existing profile of that name is reused |
+| `--api-key-stdin`               | read the API key from stdin (after the link line, if both are read)                           |
+| `--no-api-key`                  | create the profile without a key; conflicts with `--api-key-stdin`                            |
+| `--reasoning <level>`           | `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`                        |
+| `--fallback <model>`            | OpenRouter fallback model; repeatable                                                         |
+| `--project-path <path>`         | repository to register; an existing project of that path is reused                            |
+| `--project-name <name>`         | project name, default the folder name                                                         |
+| `--branch <branch>`             | default branch, detected when omitted                                                         |
+| `--session-title <title>`       | session title; an existing session of that title is reused                                    |
+| `--mode ask\|plan\|agent`       | session mode, default `agent`                                                                 |
+
+With `--model`, a key is required unless `--no-api-key` is given or `--provider
+openai` has a `--base-url`. With no server registered, `--local-master` or
+`--master-link-stdin` is required; with several registered, choose one with
+`--master`. Without `--project-path` or `--model`, a lone existing project or
+profile is used. Example, a local OpenAI-compatible server:
+
+```text
+echo local | tau setup --non-interactive --local-master \
+    --provider openai --model qwen --base-url http://127.0.0.1:30000 \
+    --api-key-stdin --project-path "$PWD"
+```
+
+### Pairing
 
 Local setup finds `tau-master` beside the client executable or on `PATH`. Its
-data directory is `--data-dir`, then `TAU_DATA_DIR`, then `master/` inside the
-client config directory. A master already using that directory is reused;
+data directory is `--data-dir`, then `TAU_DATA_DIR`, then the master's default
+(see [Local master](#local-master)). A master already running there is reused;
 otherwise a background master starts and survives client exit. Startup has a
-deadline and writes diagnostics to `logs/master.log` in the data directory.
-Without a configured listener, background startup selects an available loopback
-port; explicit listener and advertised endpoint settings still apply. The log
-records the master process id for host process management. Sending that process
-a termination signal drains it using the normal master shutdown path.
-Pairing failure can leave the successfully started master running, ready for a
-new invite.
+deadline and writes diagnostics to `logs/master.log` in the data directory. The
+first background start picks a free loopback port and stores it in
+`master.toml`; explicit listener and advertised endpoint settings still apply.
+Pairing failure can leave the started master running, ready for a new invite.
+
+Pairing a master that is already registered (same master id) is a re-pair: the
+stored address, label and credential are replaced once the master answers, the
+cache is kept, and a failed pairing changes nothing. Use it to point a registered master at a new address.
 
 `masters add` reads the `tau://pair?…` URI from stdin without echo, so the code never appears in the shell history. With `--master-key` it reads only the code and takes the master's key, endpoints and invite id from the flags. `--device-name` (or `TAU_DEVICE_NAME`) names this device on the master.
 
@@ -122,8 +183,8 @@ master's identity and a temporary pairing credential; an endpoint address
 alone is insufficient.
 
 `invites setup` guides you through selecting a master, naming the new device's
-invite and choosing its lifetime. Review the choice before creating the link;
-redeem it with `tau setup` on the other device. The printed link is a temporary
+invite and choosing its lifetime, then prints the link; redeem it with `tau setup`
+on the other device. The printed link is a temporary
 credential and follows the same single-use rules as `invites create`.
 
 ## Projects
@@ -139,13 +200,14 @@ tau projects unarchive <project>
 
 `<project>` is a project id. `rename` reads the project's revision and renames against it; an edit made meanwhile by another client exits 12; rerun to rename the current revision. `archive` exits 12 (`active_sessions`) while any of the project's sessions is not archived. Archived projects are listed only with `--archived`. `unarchive` reads the project's revision and unarchives against it; it exits 12 when the project changed meanwhile or is not archived; rerun.
 
-`projects setup` registers a repository and creates its first session through a
-guided flow. Choose the master, repository name and absolute path, model
-profile, mode and optional session title. Paths refer to the master's machine,
-including when the client runs elsewhere. Review each mutation before it is
-sent. Project registration and session creation are separate operations: if
+`projects setup` is the project wizard: name and absolute path first (checked
+for being a Git repository), then a model and session when none exist yet. Paths
+refer to the master's machine, including when the client runs elsewhere.
+Project registration and session creation are separate operations: if
 registration succeeds and session creation fails or is cancelled, the project
-remains registered and `sessions setup` can continue from it.
+stays registered and the wizard offers a retry, or `sessions setup` continues
+from it. `projects add` also takes a relative path and resolves it on this
+machine.
 
 ## Model profiles
 
@@ -153,25 +215,23 @@ remains registered and `sessions setup` can continue from it.
 tau profiles setup
 tau profiles add <name> --provider openai|openrouter --model <model> [--base-url <url>]
                  [<parameter flags>] [<routing flags>] [--no-secret]
-tau profiles update <profile> [--name <name>] [--model <model>]
+tau profiles update <profile> [--set-key] [--name <name>] [--model <model>]
                  [--base-url <url>|--clear-base-url]
                  [<parameter flags>] [--clear-routing] [<routing flags>]
 tau profiles ls
 ```
 
-`profiles setup` is an interactive wizard for provider, profile name, endpoint,
-model, reasoning and authentication. Reasoning offers the provider default,
-Off and supported effort levels; OpenRouter also offers its higher efforts.
-Off explicitly requests disabled reasoning on OpenAI-compatible endpoints.
-OpenRouter models can be browsed through the master's
-catalogue; a model id can also be entered manually. The API key is hidden while
+`profiles setup` is the model wizard: provider, key, model (OpenRouter models
+come from the master's searchable catalogue with tools, reasoning, context and
+price; a model id can also be typed), reasoning when the model supports it,
+fallbacks and routing for OpenRouter, then a review. The key is hidden while
 typing and travels through the normal encrypted profile mutation. Use
-`--master` when more than one master is registered. The wizard refuses
-nonterminal input and `--json`; use `profiles add` for scripting.
+`--master` when more than one master is registered. It refuses nonterminal input
+and `--json`; use `profiles add` or `tau setup --non-interactive` for scripts.
 
 `profiles add` reads the API key from stdin without echo; `--no-secret` stores none, for a provider that needs none. The key is stored in the master's key store and never shown again. `openai` covers any OpenAI-compatible chat-completions endpoint given by `--base-url`; `openrouter` talks to OpenRouter, with its default endpoint unless `--base-url` overrides it.
 
-`profiles update` takes a profile id and edits the profile against its current revision; flags left out keep their value, and an edit made meanwhile by another client exits 12. It does not change the key or the provider kind.
+`profiles update` takes a profile id and edits the profile against its current revision; flags left out keep their value, and an edit made meanwhile by another client exits 12. `--set-key` replaces the API key, read from stdin without echo, alone or with other flags; the old key is kept when the edit fails. The provider kind cannot change.
 
 Parameter flags, for both commands:
 
@@ -221,10 +281,11 @@ tau title generate <session>
 
 With several masters registered and no `--master`, `sessions ls` lists every master, grouped by master and then by project; `--json` prints `{"masters": [{"id", "label", "source", "projects": [{"id", "name", "sessions": […]}]}]}`, and a master that cannot be listed carries an `error` instead.
 
-`sessions setup` chooses a registered project and model profile by name, then a
-mode and optional title. Ask and Plan use read-only tools; Agent can edit files
-and run commands under session approval rules. The wizard prints the created
-session and how to open it. It does not send a model request.
+`sessions setup` chooses a registered project and model profile, then a
+mode and optional title, adding a missing model or project first. Ask and Plan
+use read-only tools; Agent can edit files and run commands under session
+approval rules. The wizard prints the created session and how to open it. It
+does not send a model request.
 
 When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master. When a connection attempt fails and no cached list can stand in, the command exits 4 at once instead of waiting for `--timeout`.
 
@@ -280,8 +341,8 @@ set to a supported duration or made unlimited; the current timeout is not
 reported by the session-detail API. Existing allow-rules are preserved. A
 successful submission means the change is queued behind current session work.
 
-All setup commands require an interactive terminal and refuse `--json`.
-Scripted commands retain their existing argument-based flows.
+All setup wizards require an interactive terminal and refuse `--json`; use the
+plain commands or `tau setup --non-interactive` in scripts.
 
 ## Following a session
 

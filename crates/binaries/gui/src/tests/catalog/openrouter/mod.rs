@@ -52,7 +52,7 @@ pub(super) fn only_mutation(recorder: &Recorder) -> (IntentId, Mutation) {
 /// The demo with the form filled for an OpenRouter profile with full routing.
 fn filled() -> (App, std::sync::Arc<Recorder>) {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Open);
+    pm(&mut app, ProfilesMsg::Add);
     pm(&mut app, ProfilesMsg::Name("routed".into()));
     pm(&mut app, ProfilesMsg::Kind(openrouter()));
     pm(&mut app, ProfilesMsg::Model("anthropic/claude-x".into()));
@@ -60,8 +60,9 @@ fn filled() -> (App, std::sync::Arc<Recorder>) {
     params(&mut app, ParamsMsg::Mode(ReasoningMode::Budget));
     params(&mut app, ParamsMsg::Budget("2048".into()));
     params(&mut app, ParamsMsg::Hidden(true));
+    pm(&mut app, ProfilesMsg::AddFallback("openai/gpt-x".into()));
+    pm(&mut app, ProfilesMsg::AddFallback("google/gemini-x".into()));
     for m in [
-        RoutingMsg::Fallbacks("openai/gpt-x, google/gemini-x".into()),
         RoutingMsg::Order("anthropic, amazon-bedrock".into()),
         RoutingMsg::Ignore("deepinfra".into()),
         RoutingMsg::AllowFallbacks(Tri::Deny),
@@ -118,7 +119,7 @@ fn an_openrouter_profile_sends_its_routing_and_reasoning() {
     let (mut app, recorder) = filled();
     let master = app.model.masters[0].id;
     drop(app.view());
-    pm(&mut app, ProfilesMsg::Submit);
+    app.profile_submit();
     let (_, add) = only_mutation(&recorder);
     assert_eq!(
         add,
@@ -137,7 +138,7 @@ fn an_openrouter_profile_sends_its_routing_and_reasoning() {
 #[test]
 fn an_openai_profile_sends_no_routing_and_effort_reasoning() {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Open);
+    pm(&mut app, ProfilesMsg::Add);
     pm(&mut app, ProfilesMsg::Name("plain".into()));
     pm(&mut app, ProfilesMsg::Kind(openai()));
     pm(&mut app, ProfilesMsg::Model("gpt-x".into()));
@@ -145,7 +146,7 @@ fn an_openai_profile_sends_no_routing_and_effort_reasoning() {
     params(&mut app, ParamsMsg::Mode(ReasoningMode::Effort));
     params(&mut app, ParamsMsg::Effort(ReasoningLevel::Low));
     params(&mut app, ParamsMsg::MaxOutput("4096".into()));
-    pm(&mut app, ProfilesMsg::Submit);
+    app.profile_submit();
     let (_, add) = only_mutation(&recorder);
     let Mutation::AddProfile {
         provider, params, ..
@@ -179,15 +180,12 @@ type Breakage = (&'static str, fn(&mut App));
 
 #[test]
 fn invalid_routing_and_reasoning_are_refused_locally() {
-    let cases: [Breakage; 9] = [
+    let cases: [Breakage; 8] = [
         ("only and ignore overlap", |app| {
             routing(app, RoutingMsg::Only("deepinfra".into()));
         }),
         ("fallback equals the model", |app| {
-            routing(app, RoutingMsg::Fallbacks("anthropic/claude-x".into()));
-        }),
-        ("duplicate fallback", |app| {
-            routing(app, RoutingMsg::Fallbacks("a/b, a/b".into()));
+            pm(app, ProfilesMsg::AddFallback("anthropic/claude-x".into()));
         }),
         ("bad slug", |app| {
             routing(app, RoutingMsg::Order("Bad Slug".into()))
@@ -211,10 +209,10 @@ fn invalid_routing_and_reasoning_are_refused_locally() {
     for (what, break_it) in cases {
         let (mut app, recorder) = filled();
         break_it(&mut app);
-        pm(&mut app, ProfilesMsg::Submit);
+        app.profile_submit();
         assert!(recorder.take().is_empty(), "{what}");
         let form = app.profiles.as_ref().unwrap();
-        assert!(form.note.is_some() && !form.adding, "{what}");
+        assert!(form.note.is_some(), "{what}");
     }
 }
 
@@ -225,13 +223,13 @@ fn an_openai_profile_refuses_budget_and_hidden_reasoning() {
         ParamsMsg::Hidden(true),
     ] {
         let (mut app, recorder) = demo();
-        pm(&mut app, ProfilesMsg::Open);
+        pm(&mut app, ProfilesMsg::Add);
         pm(&mut app, ProfilesMsg::Name("plain".into()));
         pm(&mut app, ProfilesMsg::Kind(openai()));
         pm(&mut app, ProfilesMsg::Model("gpt-x".into()));
         params(&mut app, ParamsMsg::Budget("100".into()));
         params(&mut app, m.clone());
-        pm(&mut app, ProfilesMsg::Submit);
+        app.profile_submit();
         assert!(recorder.take().is_empty(), "{m:?}");
     }
 }
@@ -239,10 +237,10 @@ fn an_openai_profile_refuses_budget_and_hidden_reasoning() {
 #[test]
 fn a_form_without_a_provider_is_refused() {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Open);
+    pm(&mut app, ProfilesMsg::Add);
     pm(&mut app, ProfilesMsg::Name("x".into()));
     pm(&mut app, ProfilesMsg::Model("m".into()));
-    pm(&mut app, ProfilesMsg::Submit);
+    app.profile_submit();
     assert!(recorder.take().is_empty());
     let note = app.profiles.as_ref().unwrap().note.clone().unwrap();
     assert!(note.starts_with("Choose a provider"), "{note}");

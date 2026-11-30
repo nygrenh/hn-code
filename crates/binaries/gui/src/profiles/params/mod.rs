@@ -33,17 +33,6 @@ impl fmt::Display for ReasoningMode {
     }
 }
 
-impl ReasoningMode {
-    /// Modes `kind` accepts.
-    pub(crate) fn choices(kind: Option<ProviderKind>) -> Vec<Self> {
-        let mut modes = vec![Self::Default, Self::Off, Self::Effort];
-        if kind == Some(ProviderKind::OpenRouter) {
-            modes.push(Self::Budget);
-        }
-        modes
-    }
-}
-
 /// Effort levels `kind` accepts; OpenAI-compatible endpoints stop at `high`.
 pub(crate) fn efforts(kind: Option<ProviderKind>) -> Vec<ReasoningLevel> {
     let mut levels = vec![
@@ -125,16 +114,6 @@ fn count(text: &str, why: &'static str) -> Result<Option<u32>, &'static str> {
 }
 
 impl ParamsDraft {
-    /// The reasoning selection shown before the profile is submitted.
-    pub(super) fn reasoning_label(&self) -> String {
-        match self.mode {
-            ReasoningMode::Default => "Provider default".into(),
-            ReasoningMode::Off => "Off".into(),
-            ReasoningMode::Effort => format!("Effort: {}", self.effort),
-            ReasoningMode::Budget => format!("Token budget: {}", self.budget.trim()),
-        }
-    }
-
     /// Applies an edit.
     pub(crate) fn apply(&mut self, message: ParamsMsg) {
         match message {
@@ -147,10 +126,24 @@ impl ParamsDraft {
         }
     }
 
-    /// The parameters to send for `kind`, or why they cannot be sent.
-    pub(crate) fn to_params(&self, kind: ProviderKind) -> Result<ProfileParams, &'static str> {
+    /// The context window and max output, or why they cannot be sent.
+    pub(crate) fn limits(&self) -> Result<(Option<u32>, Option<u32>), &'static str> {
+        Ok((
+            count(
+                &self.context_window,
+                "The context window must be a whole number of tokens",
+            )?,
+            count(
+                &self.max_output,
+                "The longest answer must be a whole number of tokens",
+            )?,
+        ))
+    }
+
+    /// The reasoning choice for `kind`, or why it cannot be sent.
+    pub(crate) fn reasoning(&self, kind: ProviderKind) -> Result<ReasoningChoice, &'static str> {
         let openrouter = kind == ProviderKind::OpenRouter;
-        let reasoning = match self.mode {
+        let choice = match self.mode {
             ReasoningMode::Default => ReasoningChoice::Default,
             ReasoningMode::Off => ReasoningChoice::Off,
             ReasoningMode::Effort if efforts(Some(kind)).contains(&self.effort) => {
@@ -158,25 +151,25 @@ impl ParamsDraft {
             }
             ReasoningMode::Effort => return Err("This provider does not offer that effort"),
             ReasoningMode::Budget if openrouter => {
-                let why = "The reasoning budget must be a positive token count";
+                let why = "The thinking budget must be a whole number of tokens";
                 ReasoningChoice::Budget(count(&self.budget, why)?.ok_or(why)?)
             }
-            ReasoningMode::Budget => return Err("Only OpenRouter takes a reasoning budget"),
+            ReasoningMode::Budget => return Err("Only OpenRouter takes a thinking budget"),
         };
         if self.hidden && !openrouter {
             return Err("Only OpenRouter can hide reasoning text");
         }
+        Ok(choice)
+    }
+
+    /// The parameters to send for `kind`, or why they cannot be sent.
+    pub(crate) fn to_params(&self, kind: ProviderKind) -> Result<ProfileParams, &'static str> {
+        let (context_window_tokens, max_output_tokens) = self.limits()?;
         Ok(ProfileParams {
-            context_window_tokens: count(
-                &self.context_window,
-                "The context window must be a positive token count",
-            )?,
-            max_output_tokens: count(
-                &self.max_output,
-                "Max output must be a positive token count",
-            )?,
+            context_window_tokens,
+            max_output_tokens,
             temperature_milli: self.temperature_milli,
-            reasoning,
+            reasoning: self.reasoning(kind)?,
             reasoning_visibility: if self.hidden {
                 ReasoningVisibility::Hidden
             } else {
