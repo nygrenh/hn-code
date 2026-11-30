@@ -88,10 +88,6 @@ fn escape_respects_wizard_overlay_and_keeps_inflight_confirmation_visible() {
     escape(&mut app);
     assert!(!app.settings_open());
     assert!(app.catalog.wizard.is_some() && app.profiles.is_some());
-    app.catalog.wizard.as_mut().unwrap().pending = Some(client_state::view::IntentId::new(42));
-    escape(&mut app);
-    assert!(app.catalog.wizard.is_some());
-    app.catalog.wizard.as_mut().unwrap().pending = None;
     escape(&mut app);
     assert!(app.catalog.wizard.is_none() && app.profiles.is_some());
     escape(&mut app);

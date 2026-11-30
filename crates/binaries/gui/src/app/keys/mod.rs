@@ -74,7 +74,7 @@ impl App {
         if self.settings_open() {
             self.settings_update(SettingsMsg::Close);
             Some(Task::none())
-        } else if self.catalog.wizard.is_some() {
+        } else if self.catalog.wizard.as_ref().is_some_and(|w| !w.away) {
             self.wizard_update(crate::projects::wizard::WizardMsg::Close);
             Some(Task::none())
         } else if self.profiles.is_some() {

@@ -80,12 +80,7 @@ impl App {
             Message::Onboarding(m) => return self.onboarding_update(m),
             Message::WizardKey(nav) => return self.wizard_key(nav),
             Message::RuntimeStopped => {
-                if let Some(w) = &mut self.catalog.wizard
-                    && w.pending.take().is_some()
-                {
-                    w.uncertain = true;
-                    w.note = Some("Runtime stopped before confirmation. Close and reconnect, then inspect projects, sessions and the queue; the request may have committed".into());
-                }
+                self.wizard_runtime_stopped();
                 self.live_update(Message::RuntimeStopped);
             }
             Message::Connection(m) => return self.connection_update(m),

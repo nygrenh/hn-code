@@ -1,102 +1,71 @@
-//! Guided project/session creation and queued session policy changes.
+//! Guided project and session creation, and session settings, on the shared
+//! wizard component. A submission runs as phases and resumes at the failed one.
+#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::re_exports::{MasterId, ProjectId, SessionId};
-use client_state::view::{ApprovalTimeoutChange, IntentId, Mode, Q};
+use client_state::re_exports::{MasterId, ProjectId};
+use client_state::view::{Mode, Q, ToolEffect};
 
-use super::{MasterChoice, ProfileChoice};
+use super::ProfileChoice;
 
+pub(crate) use draft::{EFFECTS, Preset, RuleKind, Wait, Wizard, describe, effect_label};
+pub(crate) use pages::{Kind, Page};
+pub(crate) use run::Job;
 pub(crate) use view::view;
+
+mod check;
+mod draft;
+mod folder;
+mod leave;
+mod pages;
 mod replies;
-mod submit;
+mod run;
 mod update;
 mod view;
 
+/// What the leave question was answered with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Kind {
-    Project,
-    Session,
-    Settings(Q<SessionId>),
+pub(crate) enum Leave {
+    /// Stay in the wizard.
+    Stay,
+    /// Close; what exists stays.
+    Keep,
+    /// Close and remove what this wizard created.
+    Remove,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Step {
-    Project,
-    Options,
-    Review,
-}
-
+/// Wizard events.
 #[derive(Clone, Debug)]
 pub(crate) enum WizardMsg {
     Open(Kind),
+    /// Closes the wizard, asking first when needed.
     Close,
-    Master(MasterChoice),
+    Nav(crate::wizard::Nav),
+    Master(MasterId),
+    /// Picks an existing project.
     Project(Q<ProjectId>),
+    /// Switches the session wizard to adding a project.
+    AddProject,
+    Folder(String),
     Name(String),
-    Path(String),
     Branch(String),
     Profile(ProfileChoice),
+    /// Leaves for the model page, keeping this draft.
+    AddModel,
+    /// Reads the master's offers again.
+    Reload(MasterId),
     Mode(Mode),
-    Timeout(String),
-    Next,
-    Back,
-    Confirm,
-}
-
-#[derive(Debug)]
-pub(crate) struct Wizard {
-    pub(crate) kind: Kind,
-    pub(crate) step: Step,
-    pub(crate) master: Option<MasterId>,
-    pub(crate) project: Option<Q<ProjectId>>,
-    pub(crate) name: String,
-    pub(crate) path: String,
-    pub(crate) branch: String,
-    pub(crate) profile: Option<ProfileChoice>,
-    pub(crate) mode: Mode,
-    pub(crate) original_mode: Mode,
-    pub(crate) original_profile: Option<super::ProfileChoice>,
-    /// Empty keeps current; "unlimited" disables the deadline.
-    pub(crate) timeout: String,
-    pub(crate) pending: Option<IntentId>,
-    pub(crate) uncertain: bool,
-    pub(crate) note: Option<String>,
-}
-
-impl Wizard {
-    pub(crate) fn new(kind: Kind, master: Option<MasterId>) -> Self {
-        Self {
-            kind,
-            master,
-            step: if matches!(kind, Kind::Settings(_)) {
-                Step::Options
-            } else {
-                Step::Project
-            },
-            project: None,
-            name: String::new(),
-            path: String::new(),
-            branch: String::new(),
-            profile: None,
-            mode: Mode::Ask,
-            original_mode: Mode::Ask,
-            original_profile: None,
-            timeout: String::new(),
-            pending: None,
-            uncertain: false,
-            note: None,
-        }
-    }
-
-    pub(crate) fn timeout_change(&self) -> Option<ApprovalTimeoutChange> {
-        match self.timeout.trim() {
-            "" => Some(ApprovalTimeoutChange::Keep),
-            "unlimited" => Some(ApprovalTimeoutChange::Unlimited),
-            value => value
-                .parse::<u32>()
-                .ok()
-                .filter(|s| (30..=86_400).contains(s))
-                .map(ApprovalTimeoutChange::Seconds),
-        }
-    }
+    Preset(Preset),
+    Wait(Wait),
+    WaitSeconds(String),
+    Title(String),
+    RuleTool(String),
+    RuleEffect(ToolEffect),
+    RuleKind(RuleKind),
+    RuleText(String),
+    RuleAdd,
+    RuleRemove(usize),
+    /// The answer of a folder check; stale ones are ignored.
+    FolderChecked(u64, Result<(), String>),
+    Leave(Leave),
 }
