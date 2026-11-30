@@ -169,7 +169,8 @@ async fn pair_project_session_streamed_turn_follow_stop_and_shutdown() {
     // A second master on the same data directory is refused while the first runs.
     let second = dirs.master(&["serve", "--listen", "127.0.0.1:0"]).await;
     assert_eq!(second.code, 3, "{second:?}");
-    assert!(second.stderr.contains("data_dir_locked"), "{second:?}");
+    assert!(second.stderr.contains("stop it first"), "{second:?}");
+    assert!(second.stderr.contains("(pid "), "{second:?}");
 
     let status = master.terminate().await;
     assert!(status.success(), "{status}: {}", dirs.logs());
@@ -186,7 +187,7 @@ async fn pair_project_session_streamed_turn_follow_stop_and_shutdown() {
     );
     let third = dirs.master(&["serve", "--listen", "127.0.0.1:0"]).await;
     assert_eq!(third.code, 3, "{third:?}");
-    assert!(third.stderr.contains("data_dir_locked"), "{third:?}");
+    assert!(third.stderr.contains("stop it first"), "{third:?}");
     let status = restarted.terminate().await;
     assert!(status.success(), "{status}: {}", dirs.logs());
 

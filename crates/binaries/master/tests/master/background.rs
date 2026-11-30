@@ -1,0 +1,150 @@
+//! The real `tau-master` binary started, inspected and stopped through `process_base`.
+
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use process_base::{LocalMaster, LocalMasterStatus, StopOutcome};
+
+use crate::common::{Dirs, MASTER_EXE};
+
+const START_BOUND: Duration = Duration::from_secs(60);
+
+fn master() -> LocalMaster {
+    LocalMaster::at(MASTER_EXE)
+}
+
+/// Stops the master of a data directory when the test ends, even on failure.
+struct Stop(PathBuf);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        let _stopped = master().stop(&self.0);
+    }
+}
+
+/// A data directory the master accepts: private to the owner.
+fn private_dir(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(work).await.unwrap()
+}
+
+async fn start(data: &Path) -> Result<String, process_base::Error> {
+    let data = data.to_path_buf();
+    blocking(move || master().start_background(&data, START_BOUND)).await
+}
+
+async fn status(data: &Path) -> LocalMasterStatus {
+    let data = data.to_path_buf();
+    blocking(move || master().status(&data).unwrap()).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_start_status_restart_and_stop_reuse_one_port() {
+    let dirs = Dirs::new();
+    let data = dirs.data();
+    let _stop = Stop(data.clone());
+    assert_eq!(status(&data).await, LocalMasterStatus::Stopped);
+
+    let link = start(&data).await.unwrap();
+    assert!(link.starts_with("tau://pair?"), "{link}");
+    let LocalMasterStatus::Running(first) = status(&data).await else {
+        panic!("master not running after start");
+    };
+    assert!(first.pid().is_some());
+    assert!(first.listen().ip().is_loopback());
+    let config = std::fs::read_to_string(data.join("master.toml")).unwrap();
+    assert!(
+        config.contains(&format!("listen = \"{}\"", first.listen())),
+        "{config}"
+    );
+
+    // Already running: a second start reuses the master and mints a fresh invite.
+    let again = start(&data).await.unwrap();
+    assert_ne!(again, link);
+    let LocalMasterStatus::Running(second) = status(&data).await else {
+        panic!("master stopped by a second start");
+    };
+    assert_eq!(second.pid(), first.pid());
+
+    let stopping = data.clone();
+    let outcome = blocking(move || master().stop(&stopping).unwrap()).await;
+    assert_eq!(outcome, StopOutcome::Stopped { pid: first.pid() });
+    assert_eq!(status(&data).await, LocalMasterStatus::Stopped);
+    let stopping = data.clone();
+    let outcome = blocking(move || master().stop(&stopping).unwrap()).await;
+    assert_eq!(outcome, StopOutcome::NotRunning);
+
+    // The persisted port survives a restart, so a paired client still finds the master.
+    start(&data).await.unwrap();
+    let LocalMasterStatus::Running(restarted) = status(&data).await else {
+        panic!("master not running after restart");
+    };
+    assert_eq!(restarted.listen(), first.listen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_without_invite_reports_status_and_prints_no_link() {
+    let dirs = Dirs::new();
+    let _stop = Stop(dirs.data());
+    for round in 0..2 {
+        let run = dirs.master(&["background"]).await;
+        assert_eq!(run.code, 0, "{run:?}");
+        assert!(run.stdout.is_empty(), "{run:?}");
+        let expected = if round == 0 {
+            "started"
+        } else {
+            "already running"
+        };
+        assert!(run.stderr.contains(expected), "{run:?}");
+        assert!(run.stderr.contains("tau-master invite"), "{run:?}");
+    }
+    let locked = dirs.master(&["serve"]).await;
+    assert_eq!(locked.code, 3, "{locked:?}");
+    assert!(locked.stderr.contains("(pid "), "{locked:?}");
+    assert!(locked.stderr.contains("tau-master stop"), "{locked:?}");
+    let status = dirs.master(&["status"]).await;
+    assert!(status.stdout.contains("master running"), "{status:?}");
+    let stopped = dirs.master(&["stop"]).await;
+    assert!(stopped.stdout.contains("master stopped"), "{stopped:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taken_port_fails_fast_naming_the_port_and_the_fix() {
+    let dirs = Dirs::new();
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    private_dir(&dirs.data());
+    std::fs::write(
+        dirs.data().join("master.toml"),
+        format!("listen = \"127.0.0.1:{port}\"\n"),
+    )
+    .unwrap();
+    let begun = Instant::now();
+    let error = start(&dirs.data()).await.unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains(&port.to_string()), "{message}");
+    assert!(message.contains("master.toml"), "{message}");
+    assert!(begun.elapsed() < Duration::from_secs(20), "{message}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_too_long_data_directory_fails_fast_with_a_human_message() {
+    let dirs = Dirs::new();
+    let data = dirs.path().join("x".repeat(60)).join("y".repeat(60));
+    let begun = Instant::now();
+    let error = start(&data).await.unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("too long"), "{message}");
+    assert!(message.contains("shorter"), "{message}");
+    assert!(begun.elapsed() < Duration::from_secs(20), "{message}");
+}

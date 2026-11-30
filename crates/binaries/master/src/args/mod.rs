@@ -15,13 +15,7 @@ use crate::config::{Overrides, Settings};
 
 /// The Tau master.
 #[derive(Debug, Parser)]
-#[command(
-    name = "tau-master",
-    version,
-    about,
-    propagate_version = true,
-    args_conflicts_with_subcommands = true
-)]
+#[command(name = "tau-master", version, about, propagate_version = true)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Command>,
@@ -63,6 +57,24 @@ pub(crate) enum Command {
         /// Maximum readiness wait in milliseconds.
         #[arg(long, default_value = "30000")]
         timeout_ms: u64,
+        /// Also print a single-use pairing link on stdout.
+        #[arg(long)]
+        invite: bool,
+    },
+    /// Show whether a master runs on the data directory.
+    Status {
+        /// Machine-readable `key=value` lines.
+        #[arg(long)]
+        porcelain: bool,
+    },
+    /// Ask the running master to shut down and wait for it.
+    Stop {
+        /// Maximum wait in milliseconds.
+        #[arg(long, default_value = "15000")]
+        timeout_ms: u64,
+        /// Machine-readable `key=value` lines.
+        #[arg(long)]
+        porcelain: bool,
     },
     /// Print a single-use pairing link for `tau masters add`.
     Invite(InviteArgs),
@@ -149,7 +161,15 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    Cli::try_parse_from(args).map_err(ParseExit)
+    let cli = Cli::try_parse_from(args).map_err(ParseExit)?;
+    if cli.reset_db && cli.command.is_some() {
+        let error = <Cli as clap::CommandFactory>::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--reset-db cannot be combined with a subcommand",
+        );
+        return Err(ParseExit(error));
+    }
+    Ok(cli)
 }
 
 /// Runs the chosen subcommand.
@@ -160,10 +180,22 @@ where
 pub(crate) async fn run(command: Option<Command>, settings: Settings) -> Result<(), Error> {
     match command {
         None | Some(Command::Serve) => crate::serve::serve(settings).await,
-        Some(Command::Background { timeout_ms }) => {
-            let link =
-                crate::background::start(settings, Duration::from_millis(timeout_ms)).await?;
-            write_invite(&link)
+        Some(Command::Background { timeout_ms, invite }) => {
+            let started =
+                crate::background::start(&settings, Duration::from_millis(timeout_ms), invite)
+                    .await?;
+            eprintln!("{}", started.summary(&settings));
+            started.link.map_or(Ok(()), |link| write_invite(&link))
+        }
+        Some(Command::Status { porcelain }) => {
+            write_output(&crate::control::status(&settings, porcelain).await?)
+        }
+        Some(Command::Stop {
+            timeout_ms,
+            porcelain,
+        }) => {
+            let timeout = Duration::from_millis(timeout_ms);
+            write_output(&crate::control::stop(&settings, timeout, porcelain).await?)
         }
         Some(Command::Invite(args)) => {
             let link = crate::invite::invite(&settings, &args.label, args.ttl).await?;

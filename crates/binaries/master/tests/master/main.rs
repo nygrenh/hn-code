@@ -6,6 +6,7 @@
     reason = "test fixtures assert their setup invariants by panicking"
 )]
 
+mod background;
 mod common;
 mod devices;
 mod e2e;

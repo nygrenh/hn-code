@@ -3,7 +3,9 @@
 //! `tau-master` (or `tau-master serve`) opens the data directory, starts the master
 //! runtime, the protocol endpoint and the local admin socket, and drains them on SIGINT
 //! or SIGTERM (Ctrl-C, console close or shutdown on Windows). `tau-master invite` prints one `tau://pair?…` link on stdout, asking a
-//! running master over `admin.sock` or creating it offline. `tau-master devices list`
+//! running master over `admin.sock` or creating it offline. `tau-master status` and
+//! `tau-master stop` inspect and stop the master of the data directory; `background`
+//! starts a detached one on a persisted loopback port. `tau-master devices list`
 //! prints the paired devices; `tau-master devices revoke <id>` revokes one, the last
 //! included, through the running master's admin socket or offline. Configuration comes from flags, then `TAU_*`
 //! variables, then `master.toml` in the data directory.
@@ -35,6 +37,7 @@ mod args;
 mod background;
 mod compose;
 mod config;
+mod control;
 mod devices;
 mod error;
 mod invite;
@@ -58,9 +61,9 @@ fn main() -> ExitCode {
             Ok(path) => path,
             Err(error) => return error::report(&error),
         };
-        return match process_base::block_on(reset::run(path)) {
+        return match process_base::block_on(reset::run(path.clone())) {
             Ok(Ok(())) => ExitCode::SUCCESS,
-            Ok(Err(error)) => error::report(&error),
+            Ok(Err(error)) => error::report_in(&error, &path, true),
             Err(error) => error::report(&master_err!(
                 Runtime,
                 "async runtime could not start",
@@ -72,9 +75,10 @@ fn main() -> ExitCode {
         Ok(settings) => settings,
         Err(error) => return error::report(&error),
     };
+    let data_dir = settings.data_dir().to_path_buf();
     match process_base::block_on(args::run(cli.command, settings)) {
         Ok(Ok(())) => ExitCode::SUCCESS,
-        Ok(Err(error)) => error::report(&error),
+        Ok(Err(error)) => error::report_in(&error, &data_dir, false),
         Err(error) => error::report(&master_err!(
             Runtime,
             "async runtime could not start",

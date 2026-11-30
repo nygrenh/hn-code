@@ -14,6 +14,10 @@ use std::{
 };
 
 pub use background::start_background_master;
+pub use local::{
+    LocalMaster, LocalMasterStatus, RunningMaster, StopOutcome, local_master_status,
+    master_log_path, stop_local_master,
+};
 
 /// The default upper bound for one executable operation.
 pub const DEFAULT_OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -112,9 +116,13 @@ error_base::define_error!(
         InvalidTimeout,
         Io,
         Startup,
+        Control,
         Timeout
     }
 );
 
 mod background;
+mod exec;
+mod local;
+mod platform;
 mod prelude;
