@@ -12,7 +12,8 @@ use crate::ui::{Look, SEMIBOLD};
 
 use super::super::update::msg;
 use super::super::{
-    ConnMsg, Connections, MasterEntry, Opts, connect_blocked, connect_form, connect_primary,
+    Busy, ConnMsg, Connections, LocalAction, LocalState, MasterEntry, Opts, connect_blocked,
+    connect_form, connect_primary,
 };
 use super::{action, danger, detail, heading};
 use crate::wizard::{outline, solid};
@@ -79,6 +80,9 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
         col = col.push(l.label(hint, 12.0, p.amber));
     }
     col = col.push(actions);
+    if c.is_local(m) {
+        col = col.push(local_section(l, c, m));
+    }
     if let Some(ask) = c.remove.filter(|ask| ask.master == m.id) {
         col = col.push(remove_confirm(l, m, ask.revoke));
     }
@@ -122,4 +126,70 @@ fn remove_confirm(l: Look, m: &MasterEntry, revoke: bool) -> Element<'_, Message
         .padding(10)
         .style(theme::bordered(p, p.raised, theme::R_MD))
         .into()
+}
+
+/// Status and controls of the master running on this computer.
+fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element<'a, Message> {
+    let p = l.pal;
+    let busy = c.local.busy;
+    let idle = busy.is_none() && !c.starting_local;
+    let status = match (&c.local.state, busy) {
+        (_, Some(Busy::Doing(action))) => action.progress().to_owned(),
+        (_, Some(Busy::Checking)) => "Checking…".to_owned(),
+        (LocalState::Running { address, version }, None) => {
+            format!("Running at {address}  ·  version {version}")
+        }
+        (LocalState::Stopped, None) => "Not running".to_owned(),
+        (LocalState::Unknown, None) => "Status unknown".to_owned(),
+    };
+    let tone = match (&c.local.state, busy) {
+        (LocalState::Running { .. }, None) => p.green,
+        (LocalState::Stopped, None) => p.red,
+        _ => p.amber,
+    };
+    let running = matches!(c.local.state, LocalState::Running { .. });
+    let go = |label, action, on| action_if(l, label, on, ConnMsg::LocalDo(m.id, action));
+    let buttons = row![
+        go("Start", LocalAction::Start, idle && !running),
+        go("Stop", LocalAction::Stop, idle && running),
+        go("Restart", LocalAction::Restart, idle && running),
+        action(l, "Refresh", idle.then_some(ConnMsg::LocalRefresh(m.id))),
+        Space::new().width(Fill),
+        action(l, "Open log folder", Some(ConnMsg::OpenLog)),
+    ]
+    .spacing(8)
+    .align_y(Center);
+    let mut col = column![
+        heading(l, "ON THIS COMPUTER"),
+        row![
+            l.status_dot(tone, 7.0, busy.is_some()),
+            l.label(status, 12.5, p.text)
+        ]
+        .spacing(8)
+        .align_y(Center),
+    ]
+    .spacing(6);
+    if c.local.offers_start(c, m) {
+        col = col.push(
+            row![
+                l.label(
+                    "This master is not running, so Tau cannot reach it.",
+                    12.0,
+                    p.amber
+                ),
+                Space::new().width(Fill),
+                action(
+                    l,
+                    "Start it",
+                    Some(ConnMsg::LocalDo(m.id, LocalAction::Start))
+                ),
+            ]
+            .align_y(Center),
+        );
+    }
+    col.push(buttons).into()
+}
+
+fn action_if<'a>(l: Look, label: &'a str, on: bool, msg_: ConnMsg) -> Element<'a, Message> {
+    action(l, label, on.then_some(msg_))
 }

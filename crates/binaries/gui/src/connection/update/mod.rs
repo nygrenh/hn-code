@@ -58,6 +58,11 @@ impl App {
             ConnMsg::ToggleReveal => c.add.reveal = !c.add.reveal,
             ConnMsg::Device(message) => return self.device_update(message),
             ConnMsg::LocalStarted(result) => return self.local_master_started(result),
+            ConnMsg::LocalDo(master, action) => return self.local_do(master, action),
+            ConnMsg::LocalRefresh(master) => return self.local_refresh_for(master),
+            ConnMsg::LocalDone(action, result) => return self.local_done(action, result),
+            ConnMsg::OpenLog => return self.open_log_folder(),
+            ConnMsg::LogOpened(result) => self.log_opened(result),
             ConnMsg::Open => c.open = true,
             ConnMsg::ConnectDevice => {
                 self.device_open();
@@ -75,8 +80,12 @@ impl App {
             ConnMsg::Show(master) => {
                 self.connection.open = true;
                 self.select(master);
+                return self.local_refresh_for(master);
             }
-            ConnMsg::Select(master) => self.select(master),
+            ConnMsg::Select(master) => {
+                self.select(master);
+                return self.local_refresh_for(master);
+            }
             ConnMsg::AddOpen => {
                 c.open = true;
                 c.add.open = true;
@@ -258,7 +267,7 @@ impl App {
     }
 
     /// Submits an intent nobody waits on; a refusal becomes the status.
-    fn plain_intent(&mut self, intent: Intent) {
+    pub(super) fn plain_intent(&mut self, intent: Intent) {
         let Some(sink) = &self.sink else {
             self.connection
                 .fail("Tau is not connected to its background service. Restart Tau.");
