@@ -1,0 +1,409 @@
+//! Does the work behind the wizard's effects: connecting, the catalogue, the final changes.
+use crate::prelude::*;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use std::sync::PoisonError;
+
+use tokio::sync::mpsc::UnboundedSender;
+use tui_wizard::{Answers, Effect, PhaseState, SelectItem};
+use zeroize::Zeroizing;
+
+use super::driver::{Host, Update};
+use super::facts::{Facts, PolicyFacts, ProfileRow, ProjectRow, SessionLite};
+use super::flow::model;
+use super::flow::{ApplyPhase, ConnectPhase, Context, Kind, MasterChoice, Shared, plan};
+use super::ops::Ops;
+use crate::args::ProviderArg;
+
+mod apply;
+
+/// Pages read from a catalogue at most.
+const MAX_PAGES: usize = 30;
+
+/// What the wizard has created on the master so far.
+#[derive(Debug, Default)]
+pub(super) struct Created {
+    pub(super) device: Option<String>,
+    pub(super) profile: Option<ProfileRow>,
+    pub(super) project: Option<ProjectRow>,
+    pub(super) session: Option<SessionLite>,
+    pub(super) invite: Option<Zeroizing<String>>,
+    pub(super) policy: bool,
+}
+
+/// The host of every interactive wizard.
+pub(super) struct SetupHost<O: Ops> {
+    pub(super) ops: O,
+    pub(super) kind: Kind,
+    masters: Vec<MasterChoice>,
+    shared: Arc<Shared>,
+    device_default: String,
+    pub(super) facts: Option<Facts>,
+    link: Option<Zeroizing<String>>,
+    master_key: Option<String>,
+    connect: Vec<ConnectPhase>,
+    pub(super) apply: Vec<ApplyPhase>,
+    pub(super) policy: Option<PolicyFacts>,
+    pub(super) created: Created,
+    preselect: Option<String>,
+}
+
+impl<O: Ops> SetupHost<O> {
+    pub(super) fn new(
+        ops: O,
+        kind: Kind,
+        masters: Vec<MasterChoice>,
+        shared: Arc<Shared>,
+        device_default: String,
+    ) -> Self {
+        Self {
+            ops,
+            kind,
+            masters,
+            shared,
+            device_default,
+            facts: None,
+            link: None,
+            master_key: None,
+            connect: vec![ConnectPhase::Check],
+            apply: Vec::new(),
+            policy: None,
+            created: Created::default(),
+            preselect: None,
+        }
+    }
+
+    /// Starts the policy wizard on this session.
+    pub(super) fn preselect_session(&mut self, session: Option<String>) {
+        self.preselect = session;
+    }
+
+    /// The link a finished invite wizard created.
+    pub(super) fn invite_link(&self) -> Option<&str> {
+        self.created.invite.as_deref().map(String::as_str)
+    }
+
+    /// Phase lists for the current answers.
+    fn sync(&mut self, answers: &Answers, tx: &UnboundedSender<Update>, with_connect: bool) {
+        let models = self
+            .shared
+            .models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let context = Context {
+            kind: self.kind,
+            masters: &self.masters,
+            facts: self.facts.as_ref(),
+            models: &models,
+        };
+        let result = plan(&context, answers);
+        let has_key = answers.secret("key").is_some_and(|key| !key.is_empty());
+        self.apply = result.apply;
+        let labels = self
+            .apply
+            .iter()
+            .map(|phase| phase.label(has_key))
+            .collect();
+        send(tx, Update::Phases("apply", labels));
+        if self.apply.is_empty() {
+            send(tx, Update::Finish("done", self.done()));
+        }
+        if with_connect {
+            let labels = result.connect.iter().map(|phase| phase.label().to_owned());
+            send(tx, Update::Phases("connect", labels.collect()));
+            self.connect = result.connect;
+        }
+    }
+
+    async fn connect(&mut self, from: usize, answers: &Answers, tx: &UnboundedSender<Update>) {
+        for (index, phase) in self.connect.clone().into_iter().enumerate().skip(from) {
+            send(tx, Update::Phase("connect", index, PhaseState::Running));
+            let result = match phase {
+                ConnectPhase::Start => self.start().await,
+                ConnectPhase::Pair => self.pair(answers).await,
+                ConnectPhase::Check => self.check(answers, tx).await,
+            };
+            let state = match result {
+                Ok(()) => PhaseState::Done,
+                Err(error) => PhaseState::Failed(error.message().to_owned()),
+            };
+            let failed = matches!(state, PhaseState::Failed(_));
+            send(tx, Update::Phase("connect", index, state));
+            if failed {
+                return;
+            }
+        }
+    }
+
+    async fn start(&mut self) -> Result<(), Error> {
+        let invite = self.connect.contains(&ConnectPhase::Pair);
+        self.link = self.ops.start_local(invite).await?;
+        Ok(())
+    }
+
+    async fn pair(&mut self, answers: &Answers) -> Result<(), Error> {
+        let link = match answers.secret("link") {
+            Some(link) if answers.choice("master") == Some("new-remote") => {
+                Zeroizing::new(link.expose().trim().to_owned())
+            }
+            _ => self
+                .link
+                .clone()
+                .ok_or_else(|| cli_err!(Runtime, "there is no connection link to pair with"))?,
+        };
+        let name = self.device_default.clone();
+        self.master_key = Some(self.ops.pair(&link, &name).await?);
+        Ok(())
+    }
+
+    async fn check(
+        &mut self,
+        answers: &Answers,
+        tx: &UnboundedSender<Update>,
+    ) -> Result<(), Error> {
+        let key = match (&self.master_key, answers.choice("master")) {
+            (Some(key), _) => key.clone(),
+            (None, Some(key)) => key.to_owned(),
+            (None, None) => return Err(cli_err!(Usage, "no Tau server is chosen")),
+        };
+        let facts = self.ops.open(&key).await?;
+        if self.kind == Kind::Policy && facts.sessions.is_empty() {
+            return Err(cli_err!(
+                Usage,
+                "there are no sessions yet; run `tau setup` first"
+            ));
+        }
+        self.shared.local.store(facts.local, Ordering::Relaxed);
+        *self
+            .shared
+            .profile_names
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            facts.profiles.iter().map(|row| row.name.clone()).collect();
+        send(tx, Update::Items("session_project", project_items(&facts)));
+        send(
+            tx,
+            Update::Items("session_profile", profile_items(&facts, false)),
+        );
+        if let Some(first) = facts.profiles.first() {
+            send(tx, Update::Default("session_profile", first.id.to_string()));
+        }
+        send(
+            tx,
+            Update::Items("policy_model", profile_items(&facts, true)),
+        );
+        send(tx, Update::Items("policy_session", session_items(&facts)));
+        if let Some(session) = &self.preselect {
+            send(tx, Update::Default("policy_session", session.clone()));
+        }
+        if !facts.device_name.is_empty() {
+            send(tx, Update::Text("device", facts.device_name.clone()));
+        }
+        *self
+            .shared
+            .facts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(facts.clone());
+        let only = match facts.sessions.as_slice() {
+            [only] => Some(only.id.to_string()),
+            _ => None,
+        };
+        self.facts = Some(facts);
+        if self.kind == Kind::Policy
+            && let Some(key) = self.preselect.clone().or(only)
+        {
+            self.policy_chosen(&key, tx).await;
+        }
+        self.sync(answers, tx, false);
+        Ok(())
+    }
+
+    async fn load(&mut self, tx: &UnboundedSender<Update>) {
+        let mut after = None;
+        self.shared
+            .models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        for page_number in 0..MAX_PAGES {
+            let page = match self
+                .ops
+                .catalogue(ProviderArg::OpenRouter, after.take())
+                .await
+            {
+                Ok(page) => page,
+                Err(error) => {
+                    send(
+                        tx,
+                        Update::LoadFailed(
+                            "model",
+                            format!(
+                                "The model list could not be loaded ({}). You can still type a model id.",
+                                error.message()
+                            ),
+                        ),
+                    );
+                    return;
+                }
+            };
+            let rows = model::rows(&page.models);
+            {
+                let mut models = self
+                    .shared
+                    .models
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if page.reset {
+                    models.clear();
+                    send(tx, Update::ResetList("model"));
+                }
+                models.extend(page.models);
+            }
+            let more = page.next.is_some() && page_number + 1 < MAX_PAGES;
+            send(tx, Update::MoreRows("model", rows, more));
+            if !more {
+                break;
+            }
+            after = page.next;
+        }
+    }
+
+    async fn answered(&mut self, id: &str, answers: &Answers, tx: &UnboundedSender<Update>) {
+        if id == "policy_session"
+            && let Some(key) = answers.choice("policy_session")
+        {
+            self.policy_chosen(key, tx).await;
+        }
+        self.sync(answers, tx, id == "master");
+    }
+
+    async fn policy_chosen(&mut self, key: &str, tx: &UnboundedSender<Update>) {
+        let Some(facts) = &self.facts else { return };
+        let Some(session) = facts
+            .sessions
+            .iter()
+            .find(|row| row.id.to_string() == key)
+            .cloned()
+        else {
+            return;
+        };
+        match self.ops.policy_facts(&session).await {
+            Ok(current) => {
+                let mode = current.mode.to_string();
+                let mut items = vec![SelectItem::new("keep", &format!("Keep as it is ({mode})"))];
+                items.extend(
+                    [
+                        ("agent", "Do the work"),
+                        ("plan", "Plan first"),
+                        ("ask", "Answer questions"),
+                    ]
+                    .map(|(key, label)| SelectItem::new(key, label)),
+                );
+                send(tx, Update::Items("policy_mode", items));
+                send(tx, Update::Default("policy_mode", "keep".to_owned()));
+                let facts = self.facts.as_ref();
+                let current_model = current
+                    .profile
+                    .and_then(|id| facts?.profiles.iter().find(|row| row.id == id))
+                    .map_or("none", |row| row.name.as_str());
+                let mut models = vec![SelectItem::new(
+                    "keep",
+                    &format!("Keep as it is ({current_model})"),
+                )];
+                models.extend(
+                    facts
+                        .into_iter()
+                        .flat_map(|facts| profile_items(facts, false)),
+                );
+                send(tx, Update::Items("policy_model", models));
+                self.policy = Some(current);
+            }
+            Err(error) => send(
+                tx,
+                Update::Reject("policy_session", error.message().to_owned()),
+            ),
+        }
+    }
+
+    /// Words for the cancel prompt.
+    pub(super) fn note(&self) -> String {
+        let made = self.made();
+        if made.is_empty() {
+            "Nothing has been changed yet.".to_owned()
+        } else {
+            format!("Already done: {}. That stays as it is.", made.join(", "))
+        }
+    }
+}
+
+impl<O: Ops> Host for SetupHost<O> {
+    async fn run(&mut self, effect: Effect, answers: Answers, tx: &UnboundedSender<Update>) {
+        match effect {
+            Effect::Run { step, from } if step.as_str() == "connect" => {
+                self.connect(from, &answers, tx).await;
+            }
+            Effect::Run { step, from } if step.as_str() == "apply" => {
+                self.apply(from, &answers, tx).await;
+            }
+            Effect::Load(_) => self.load(tx).await,
+            Effect::Answered(id) => self.answered(id.as_str(), &answers, tx).await,
+            _ => {}
+        }
+    }
+
+    fn cancel_note(&self) -> String {
+        self.note()
+    }
+}
+
+pub(super) fn send(tx: &UnboundedSender<Update>, update: Update) {
+    // The receiver lives as long as the work; a closed channel means the wizard ended.
+    match tx.send(update) {
+        Ok(()) | Err(_) => {}
+    }
+}
+
+fn project_items(facts: &Facts) -> Vec<SelectItem> {
+    facts
+        .projects
+        .iter()
+        .map(|row| SelectItem::new(&row.id.to_string(), &row.name).describe(&row.path))
+        .collect()
+}
+
+fn profile_items(facts: &Facts, keep: bool) -> Vec<SelectItem> {
+    let mut items = Vec::new();
+    if keep {
+        items.push(SelectItem::new("keep", "Keep as it is"));
+    }
+    items.extend(
+        facts
+            .profiles
+            .iter()
+            .map(|row| SelectItem::new(&row.id.to_string(), &row.name).describe(&row.model)),
+    );
+    items
+}
+
+fn session_items(facts: &Facts) -> Vec<SelectItem> {
+    facts
+        .sessions
+        .iter()
+        .map(|row| {
+            let title = if row.title.trim().is_empty() {
+                "Untitled session"
+            } else {
+                row.title.trim()
+            };
+            let project = facts
+                .projects
+                .iter()
+                .find(|project| project.id == row.project)
+                .map_or("", |project| project.name.as_str());
+            SelectItem::new(&row.id.to_string(), title).describe(project)
+        })
+        .collect()
+}

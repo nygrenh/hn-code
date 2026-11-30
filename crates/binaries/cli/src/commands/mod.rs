@@ -58,8 +58,8 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
         .with_json(cli.json)
         .with_master(cli.master.clone());
     debug!(?cli, config = %settings.dir().display(), "running");
-    if let Some(Command::Setup { data_dir }) = &cli.command {
-        return setup::master(&settings, data_dir.clone()).await;
+    if let Some(Command::Setup(args)) = &cli.command {
+        return setup::run(&settings, args.clone()).await;
     }
     if matches!(cli.command, Some(Command::Profiles(ProfilesCommand::Setup))) {
         return setup::profile(&settings).await;
@@ -81,7 +81,7 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
         && setup::interactive()
         && masters::registry(&settings).await?.is_empty()
     {
-        return setup::master(&settings, std::env::var_os("TAU_DATA_DIR").map(Into::into)).await;
+        setup::first_run(&settings, std::env::var_os("TAU_DATA_DIR").map(Into::into)).await?;
     }
     if cli.command.is_none() && !cli.json && interactive(cli.plain) {
         let settings = settings
@@ -100,7 +100,7 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
     let wanted = cli.master.as_deref();
     match cli.command {
         Some(
-            Command::Setup { .. }
+            Command::Setup(_)
             | Command::Profiles(ProfilesCommand::Setup)
             | Command::Projects(ProjectsCommand::Setup)
             | Command::Sessions(SessionsCommand::Setup)

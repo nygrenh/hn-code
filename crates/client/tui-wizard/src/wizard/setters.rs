@@ -2,9 +2,9 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use super::{Mode, Wizard};
+use super::{Adjust, Mode, Wizard};
 use crate::widget::Widget;
-use crate::{PhaseState, SearchRow, SearchStatus, SelectItem, Step};
+use crate::{Answers, Done, PhaseState, SearchRow, SearchStatus, SelectItem, Step};
 
 impl Wizard {
     fn step_mut(&mut self, id: &str) -> Option<(usize, &mut Step)> {
@@ -12,6 +12,37 @@ impl Wizard {
             .iter_mut()
             .enumerate()
             .find(|(_, step)| step.id.as_str() == id)
+    }
+
+    /// Installs a rule that adjusts later steps from the answers. It runs now,
+    /// right after every accepted step and when a progress step finishes, so
+    /// the next step is already right when the wizard enters it.
+    pub fn set_rule<F>(&mut self, rule: F)
+    where
+        F: Fn(&Answers) -> Vec<Adjust> + Send + 'static,
+    {
+        self.rule = Some(super::Rule(Box::new(rule)));
+        self.apply_rule();
+    }
+
+    pub(super) fn apply_rule(&mut self) {
+        let Some(rule) = self.rule.take() else {
+            return;
+        };
+        for adjust in (rule.0)(&self.answers) {
+            match adjust {
+                Adjust::Skip(id, skipped) => {
+                    self.set_skipped(&id, skipped);
+                }
+                Adjust::Items(id, items) => {
+                    self.set_select_items(&id, items);
+                }
+                Adjust::Text(id, text) => {
+                    self.set_text(&id, &text);
+                }
+            }
+        }
+        self.rule = Some(rule);
     }
 
     /// Skips or unskips step `id`; false when no step has that id.
@@ -71,6 +102,54 @@ impl Wizard {
             }
             _ => false,
         }
+    }
+
+    /// Replaces the explanation under step `id`'s title.
+    pub fn set_help(&mut self, id: &str, help: &str) -> bool {
+        self.step_mut(id).is_some_and(|(_, step)| {
+            help.clone_into(&mut step.help);
+            true
+        })
+    }
+
+    /// Replaces the final screen `id`, for text that depends on earlier work.
+    pub fn set_done(&mut self, id: &str, done: Done) -> bool {
+        match self.step_mut(id) {
+            Some((
+                _,
+                Step {
+                    widget: Widget::Done(widget),
+                    ..
+                },
+            )) => {
+                *widget = done;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Replaces the phases of progress step `id` with pending ones; false
+    /// when `id` is not a progress step.
+    pub fn set_phases(&mut self, id: &str, labels: &[&str]) -> bool {
+        match self.step_mut(id) {
+            Some((
+                _,
+                Step {
+                    widget: Widget::Progress(progress),
+                    ..
+                },
+            )) => {
+                *progress = crate::Progress::new(labels);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Forgets the rows of list step `id`; the next entry loads them again.
+    pub fn reset_list(&mut self, id: &str) -> bool {
+        self.with_list(id, crate::SearchList::forget_rows)
     }
 
     /// Replaces all rows of list step `id` and marks it ready.

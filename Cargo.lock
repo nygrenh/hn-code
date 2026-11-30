@@ -4651,6 +4651,7 @@ dependencies = [
  "tau-serde-base",
  "tau-transport-server",
  "tau-tui-inline",
+ "tau-tui-wizard",
  "tempfile",
  "tokio",
  "zeroize",
