@@ -12,8 +12,8 @@ use crate::ui::{Look, SEMIBOLD};
 
 use super::super::update::msg;
 use super::super::{
-    Busy, ConnMsg, Connections, LocalAction, LocalState, MasterEntry, Opts, connect_blocked,
-    connect_form, connect_primary,
+    Busy, ConnMsg, Connections, LocalAction, LocalState, Locality, MasterEntry, Opts,
+    connect_blocked, connect_form, connect_primary,
 };
 use super::{action, danger, detail, heading};
 use crate::wizard::{outline, solid};
@@ -80,7 +80,7 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
         col = col.push(l.label(hint, 12.0, p.amber));
     }
     col = col.push(actions);
-    if c.is_local(m) {
+    if c.local_data_dir.is_some() && c.local.locality(c, m) != Locality::Remote {
         col = col.push(local_section(l, c, m));
     }
     if let Some(ask) = c.remove.filter(|ask| ask.master == m.id) {
@@ -147,6 +147,23 @@ fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element
         (LocalState::Stopped, None) => p.red,
         _ => p.amber,
     };
+    let locality = c.local.locality(c, m);
+    if locality == Locality::Other && busy.is_none() {
+        return column![
+            heading(l, "ON THIS COMPUTER"),
+            l.label(
+                format!("A different master runs on this computer ({status}), not this one."),
+                12.5,
+                p.text
+            ),
+            row![
+                Space::new().width(Fill),
+                action(l, "Open log folder", Some(ConnMsg::OpenLog))
+            ],
+        ]
+        .spacing(6)
+        .into();
+    }
     let running = matches!(c.local.state, LocalState::Running { .. });
     let go = |label, action, on| action_if(l, label, on, ConnMsg::LocalDo(m.id, action));
     let buttons = row![
@@ -160,7 +177,14 @@ fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element
     .spacing(8)
     .align_y(Center);
     let mut col = column![
-        heading(l, "ON THIS COMPUTER"),
+        heading(
+            l,
+            if locality == Locality::This {
+                "ON THIS COMPUTER"
+            } else {
+                "MAY BE ON THIS COMPUTER"
+            }
+        ),
         row![
             l.status_dot(tone, 7.0, busy.is_some()),
             l.label(status, 12.5, p.text)

@@ -64,6 +64,25 @@ pub(crate) enum LocalState {
     },
 }
 
+/// How a master entry relates to the master of this computer's data dir.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Locality {
+    /// Not a loopback master, or no data dir is known.
+    Remote,
+    /// Loopback, but the running master listens on another port.
+    Other,
+    /// Loopback and not running, so it cannot be confirmed.
+    Maybe,
+    /// The running master listens on this entry's port.
+    This,
+}
+
+/// The port of an endpoint such as `ws://127.0.0.1:7000`.
+fn endpoint_port(endpoint: &str) -> Option<u16> {
+    let host = endpoint.split("://").last()?.split('/').next()?;
+    host.rsplit(':').next()?.parse().ok()
+}
+
 /// What the control is waiting for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Busy {
@@ -81,12 +100,30 @@ pub(crate) struct LocalControl {
 }
 
 impl LocalControl {
+    /// Whether `entry` is the master of this computer, judged by the bound port once known.
+    pub(crate) fn locality(&self, c: &Connections, entry: &MasterEntry) -> Locality {
+        if !c.is_local(entry) {
+            return Locality::Remote;
+        }
+        match &self.state {
+            LocalState::Running { address, .. } => {
+                let bound = endpoint_port(address);
+                if bound.is_some() && entry.endpoints.iter().any(|e| endpoint_port(e) == bound) {
+                    Locality::This
+                } else {
+                    Locality::Other
+                }
+            }
+            _ => Locality::Maybe,
+        }
+    }
+
     /// Whether to offer "Start it": the local master is not running and Tau cannot reach it.
     pub(crate) fn offers_start(&self, c: &Connections, entry: &MasterEntry) -> bool {
         self.busy.is_none()
             && !c.starting_local
             && !matches!(self.state, LocalState::Running { .. })
-            && c.is_local(entry)
+            && self.locality(c, entry) == Locality::Maybe
             && entry.can_connect()
     }
 }
@@ -207,6 +244,8 @@ impl App {
             (Some(action), Err(reason)) => {
                 c.fail(with_reason(action.failure(), &reason));
                 c.local.state = LocalState::Unknown;
+                // The real state after a failure is unknown; read it again.
+                return target.map_or_else(Task::none, |master| self.local_refresh_for(master));
             }
             (None, Ok(state)) => c.local.state = state,
             (None, Err(_)) => c.local.state = LocalState::Unknown,

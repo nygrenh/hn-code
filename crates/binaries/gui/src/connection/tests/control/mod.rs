@@ -1,7 +1,7 @@
 //! Local master control: start, stop, restart, and the unreachable-start offer.
 use crate::prelude::*;
 
-use crate::connection::{Busy, LocalAction, LocalState};
+use crate::connection::{Busy, LocalAction, LocalState, Locality};
 
 use super::*;
 
@@ -105,6 +105,10 @@ fn failures_show_plain_text_and_allow_a_retry() {
         assert!(app.connection.status.as_ref().unwrap().error);
         assert!(status(&app).contains("port 7000 is already in use"));
         assert_eq!(app.connection.local.state, LocalState::Unknown);
+        // The state is re-read after a failure.
+        assert_eq!(app.connection.local.busy, Some(Busy::Checking));
+        done(&mut app, None, Ok(LocalState::Stopped));
+        assert_eq!(app.connection.local.state, LocalState::Stopped);
         send(&mut app, ConnMsg::LocalDo(master(), action));
         assert_eq!(app.connection.local.busy, Some(Busy::Doing(action)));
     }
@@ -169,4 +173,41 @@ fn the_pane_renders_for_each_local_state() {
         app.connection.local.state = state;
         drop(app.view());
     }
+}
+
+#[test]
+fn locality_follows_the_bound_port() {
+    let mut app = local_app(MasterPhase::Ready);
+    let loc = |app: &App| {
+        app.connection
+            .local
+            .locality(&app.connection, &app.connection.masters[0])
+    };
+    assert_eq!(loc(&app), Locality::Maybe);
+    app.connection.local.state = LocalState::Stopped;
+    assert_eq!(loc(&app), Locality::Maybe);
+    app.connection.local.state = running();
+    assert_eq!(loc(&app), Locality::This);
+    app.connection.local.state = LocalState::Running {
+        address: "127.0.0.1:7001".into(),
+        version: "0.1.0".into(),
+    };
+    assert_eq!(loc(&app), Locality::Other);
+    app.connection.masters[0].endpoints = vec![String::from("wss://host:7000")];
+    assert_eq!(loc(&app), Locality::Remote);
+    drop(app.view());
+}
+
+#[test]
+fn a_different_running_master_gets_no_start_offer() {
+    let mut app = local_app(MasterPhase::Disconnected);
+    app.connection.local.state = LocalState::Running {
+        address: "127.0.0.1:7001".into(),
+        version: "0.1.0".into(),
+    };
+    app.connection.open = true;
+    send(&mut app, ConnMsg::Select(master()));
+    let c = &app.connection;
+    assert!(!c.local.offers_start(c, &c.masters[0]));
+    drop(app.view());
 }

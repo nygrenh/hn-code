@@ -11,7 +11,7 @@ use client_state::re_exports::{DeviceId, InviteId};
 use client_state::view::{CreatedInvite, DeviceInfoView, IntentId, InviteInfoView};
 
 pub(crate) use connect::{ConnectMode, Opts, connect_blocked, connect_form, connect_primary};
-pub(crate) use control::{Busy, LocalAction, LocalControl, LocalState};
+pub(crate) use control::{Busy, LocalAction, LocalControl, LocalState, Locality};
 pub(crate) use device::{DeviceMsg, DeviceWizard, view as device_view};
 pub(crate) use entries::MasterEntry;
 pub(crate) use invite::SecretText;
