@@ -1,0 +1,143 @@
+//! The model and mode pages.
+use crate::prelude::*;
+
+use client_state::view::Mode;
+use iced::widget::{Space, column, row};
+use iced::{Element, Fill};
+
+use crate::app::{App, Message};
+use crate::onboarding::Load;
+use crate::projects::ProfileChoice;
+use crate::ui::Look;
+use crate::wizard::{choice_card, field, outline, solid};
+
+use super::super::check::choice_of;
+use super::super::{Kind, Wizard, WizardMsg};
+use super::m;
+
+pub(super) fn model<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+    let p = l.pal;
+    let Some(master) = w.master else {
+        return l.label("Connect a master first.", 13.0, p.amber).into();
+    };
+    let label = app.wizard_master_label(Some(master));
+    let retry = |text: String| {
+        row![
+            l.label(text, 13.0, p.amber),
+            Space::new().width(Fill),
+            outline(l, "Try again", m(WizardMsg::Reload(master))),
+        ]
+    };
+    match app.wizard_load(master) {
+        Load::Loading => l
+            .label(format!("Reading your models from {label}…"), 13.0, p.amber)
+            .into(),
+        Load::Failed => retry(format!("Could not read the models from {label}.")).into(),
+        Load::Ready(0) => column![
+            l.label("You have no models yet.", 14.0, p.text),
+            l.label(
+                "A model is the AI service Tau talks to, such as OpenAI or OpenRouter, with your key for it.",
+                12.5,
+                p.muted
+            ),
+            row![solid(l, "Add a model", Some(m(WizardMsg::AddModel)))],
+        ]
+        .spacing(10)
+        .into(),
+        Load::Ready(_) => list(app, l, w, master),
+    }
+}
+
+fn list<'a>(
+    app: &'a App,
+    l: Look,
+    w: &'a Wizard,
+    master: client_state::re_exports::MasterId,
+) -> Element<'a, Message> {
+    let chosen = app
+        .wizard_profile(w)
+        .as_ref()
+        .and_then(ProfileChoice::profile);
+    let mut cards = column![].spacing(6);
+    for profile in app
+        .catalog
+        .offers
+        .get(&master)
+        .into_iter()
+        .flat_map(|o| &o.profiles)
+    {
+        let detail = if profile.has_secret {
+            profile.model.clone()
+        } else {
+            format!("{} · no key saved", profile.model)
+        };
+        cards = cards.push(choice_card(
+            l,
+            profile.name.as_str(),
+            detail,
+            chosen == Some(*profile.id.id()),
+            m(WizardMsg::Profile(choice_of(profile))),
+        ));
+    }
+    let help = match w.kind {
+        Kind::Settings(_) => "The session keeps its current model unless you pick another.",
+        _ => "Which model should answer in this session?",
+    };
+    column![
+        field(l, "Model", Some(help), None, cards),
+        row![outline(l, "Add another model", m(WizardMsg::AddModel))],
+    ]
+    .spacing(12)
+    .into()
+}
+
+const fn explain(mode: Mode) -> (&'static str, &'static str) {
+    match mode {
+        Mode::Ask => (
+            "Ask",
+            "Tau answers questions about your code. It only reads and never changes anything.",
+        ),
+        Mode::Plan => (
+            "Plan",
+            "Tau looks through the project and writes a plan, without changing anything.",
+        ),
+        Mode::Agent => (
+            "Agent",
+            "Tau edits files and runs commands to do the work, asking you before risky steps.",
+        ),
+        _ => ("Other", "Another way of working this master offers."),
+    }
+}
+
+pub(super) fn mode<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+    let p = l.pal;
+    let label = app.wizard_master_label(w.master);
+    let modes = w
+        .master
+        .and_then(|master| app.catalog.offers.get(&master))
+        .map(|o| o.modes.clone())
+        .unwrap_or_default();
+    if modes.is_empty() {
+        return l
+            .label(format!("Reading what {label} offers…"), 13.0, p.amber)
+            .into();
+    }
+    let mut cards = column![].spacing(6);
+    for mode in modes {
+        let (title, detail) = explain(mode);
+        cards = cards.push(choice_card(
+            l,
+            title,
+            detail,
+            w.mode == mode,
+            m(WizardMsg::Mode(mode)),
+        ));
+    }
+    field(
+        l,
+        "How should Tau work?",
+        Some("You can change this later in the session's settings."),
+        None,
+        cards,
+    )
+}

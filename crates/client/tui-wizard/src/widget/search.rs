@@ -71,6 +71,8 @@ pub struct SearchList {
     filter: LineEditor,
     cursor: usize,
     requested: bool,
+    custom: Option<String>,
+    custom_row: Option<SearchRow>,
 }
 
 impl SearchList {
@@ -83,7 +85,37 @@ impl SearchList {
             filter: LineEditor::new_empty(),
             cursor: 0,
             requested: false,
+            custom: None,
+            custom_row: None,
         }
+    }
+
+    /// Offers the typed filter itself as a last row labelled `label` plus the
+    /// text, for values missing from the rows; its key is the trimmed filter.
+    #[must_use]
+    pub fn allow_custom(mut self, label: &str) -> Self {
+        self.custom = Some(label.to_owned());
+        self
+    }
+
+    /// Recomputes the typed-value row after the filter or the rows changed.
+    fn refresh_custom(&mut self) {
+        let text = self.filter.text().trim().to_owned();
+        self.custom_row = match &self.custom {
+            Some(label)
+                if !text.is_empty()
+                    && !self
+                        .rows
+                        .iter()
+                        .any(|row| row.key.eq_ignore_ascii_case(&text)) =>
+            {
+                Some(SearchRow {
+                    key: text.clone(),
+                    cells: vec![format!("{label} {text}")],
+                })
+            }
+            _ => None,
+        };
     }
 
     pub(crate) fn columns(&self) -> &[Column] {
@@ -121,16 +153,25 @@ impl SearchList {
         self.status = SearchStatus::Loading;
         self.rows.clear();
         self.cursor = 0;
+        self.refresh_custom();
+    }
+
+    /// Forgets the rows and makes the next entry request a load.
+    pub(crate) fn forget_rows(&mut self) {
+        self.reset_for_reload();
+        self.requested = false;
     }
 
     pub(crate) fn replace_rows(&mut self, rows: Vec<SearchRow>) {
         self.rows = rows;
+        self.refresh_custom();
         self.status = SearchStatus::Ready;
         self.cursor = self.cursor.min(self.visible().len().saturating_sub(1));
     }
 
     pub(crate) fn append_rows(&mut self, rows: Vec<SearchRow>, more: bool) {
         self.rows.extend(rows);
+        self.refresh_custom();
         self.status = if more {
             SearchStatus::LoadingMore
         } else {
@@ -149,6 +190,7 @@ impl SearchList {
                     .split_whitespace()
                     .all(|word| haystack.contains(word) || row.key.to_lowercase().contains(word))
             })
+            .chain(self.custom_row.as_ref())
             .collect()
     }
 
@@ -166,6 +208,7 @@ impl SearchList {
 
     pub(crate) fn paste(&mut self, text: &str) {
         self.filter.paste(text);
+        self.refresh_custom();
         self.cursor = 0;
     }
 
@@ -180,6 +223,7 @@ impl SearchList {
             Key::F5 if matches!(self.status, SearchStatus::Failed(_)) => return Flow::Reload,
             key => {
                 if self.filter.key(key) {
+                    self.refresh_custom();
                     self.cursor = 0;
                 }
             }

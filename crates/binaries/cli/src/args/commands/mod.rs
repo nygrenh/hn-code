@@ -26,25 +26,28 @@ pub(crate) use history::{
     BranchCommand, BranchList, BranchSwitch, EditResendArgs, OverrideArgs, PolicyCommand,
     PolicySet, RegenerateArgs, RetryArgs, SessionArg, TitleCommand,
 };
+pub(crate) use master::{MasterCommand, MasterStart, MasterTarget};
 pub(crate) use queue::{
     QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer,
 };
+pub(crate) use setup::SetupArgs;
 pub(crate) use work::{ApplyArgs, ApprovalsArgs, ApproveArgs, CommitArgs, DenyArgs, ExecArgs};
 
 mod history;
+mod master;
 mod pairing;
 mod profiles;
 mod queue;
+mod setup;
 mod work;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Interactive master setup. Run again to connect another master.
-    Setup {
-        /// Local master's data directory; defaults to the client config directory's master subdirectory.
-        #[arg(long, env = "TAU_DATA_DIR")]
-        data_dir: Option<std::path::PathBuf>,
-    },
+    /// Guided setup: master, device, model, project and first session. `--non-interactive` for scripts.
+    Setup(SetupArgs),
+    /// The local master process: start, stop or show it.
+    #[command(subcommand)]
+    Master(MasterCommand),
     /// Registered masters.
     #[command(subcommand)]
     Masters(MastersCommand),
@@ -108,7 +111,8 @@ impl Command {
     /// `--idempotency-key` applies to it.
     pub(crate) const fn mutates(&self) -> bool {
         match self {
-            Self::Setup { .. }
+            Self::Setup(_)
+            | Self::Master(_)
             | Self::Masters(_)
             | Self::Models(_)
             | Self::Follow(_)

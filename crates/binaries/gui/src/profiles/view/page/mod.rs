@@ -76,6 +76,16 @@ fn done<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message
         );
         return done;
     }
+    if app.profile_returns() {
+        let detail = format!("{name} is stored on {master}. It is selected in your wizard.");
+        return done_screen(
+            l,
+            format!("{name} is ready"),
+            detail,
+            "Back to the wizard",
+            nav(Nav::Primary),
+        );
+    }
     let detail = format!(
         "{name} is stored on {master}. Next, point Tau at a project so you can start a conversation."
     );

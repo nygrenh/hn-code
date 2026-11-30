@@ -16,13 +16,14 @@ pub(crate) use commands::usd_per_mtok;
 pub(crate) use commands::{
     ApplyArgs, ApprovalsArgs, ApproveArgs, BranchCommand, BranchList, BranchSwitch, Command,
     CommitArgs, DenyArgs, DeviceArg, DevicesCommand, DevicesRename, EditResendArgs, ExecArgs,
-    FollowArgs, InvitesCommand, InvitesCreate, InvitesRevoke, MastersAdd, MastersCommand,
-    MastersRm, MastersSet, ModelsCommand, ModelsLs, OverrideArgs, ParamArgs, PolicyCommand,
-    PolicySet, ProfilesAdd, ProfilesCommand, ProfilesUpdate, ProjectArg, ProjectsAdd,
-    ProjectsCommand, ProjectsLs, ProjectsRename, ProviderArg, QueueArgs, QueueCancel, QueueCommand,
-    QueueEdit, QueueLs, QueueMoveArgs, QueueSteer, ReasoningArg, RegenerateArgs, RetryArgs,
-    RoutingArgs, SendArgs, SessionsCommand, SessionsDelete, SessionsLs, SessionsNew,
-    SessionsRename, SessionsSearch, StopArgs, Switch, TitleCommand,
+    FollowArgs, InvitesCommand, InvitesCreate, InvitesRevoke, MasterCommand, MasterStart,
+    MasterTarget, MastersAdd, MastersCommand, MastersRm, MastersSet, ModelsCommand, ModelsLs,
+    OverrideArgs, ParamArgs, PolicyCommand, PolicySet, ProfilesAdd, ProfilesCommand,
+    ProfilesUpdate, ProjectArg, ProjectsAdd, ProjectsCommand, ProjectsLs, ProjectsRename,
+    ProviderArg, QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs,
+    QueueSteer, ReasoningArg, RegenerateArgs, RetryArgs, RoutingArgs, SendArgs, SessionsCommand,
+    SessionsDelete, SessionsLs, SessionsNew, SessionsRename, SessionsSearch, SetupArgs, StopArgs,
+    Switch, TitleCommand,
 };
 
 mod commands;

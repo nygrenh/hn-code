@@ -92,6 +92,11 @@ impl App {
         }
     }
 
+    /// Whether a project or session wizard waits behind this page.
+    pub(crate) fn profile_returns(&self) -> bool {
+        self.catalog.wizard.as_ref().is_some_and(|w| w.away)
+    }
+
     /// The done screen's main action: a project for a new profile, else close.
     pub(crate) fn profile_finish(&mut self) -> Task<Message> {
         let created = self
@@ -101,6 +106,9 @@ impl App {
             .and_then(|f| f.editing.as_ref())
             .map(|e| e.original.id.master());
         self.profiles = None;
+        if self.profile_returns() {
+            return Task::none();
+        }
         match created {
             Some(master) => self.open_route(Route::Project(master)),
             None => Task::none(),

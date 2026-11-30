@@ -96,6 +96,10 @@ impl App {
         let Some(task) = form.tasks.get(index).copied() else {
             return;
         };
+        if task == Task::Create && form.unsure && self.profile_adopt() {
+            return;
+        }
+        let Some(form) = &self.profiles else { return };
         let built = match task {
             Task::Create => form.check(&self.model).map(|checked| {
                 let master = checked.master;
@@ -139,6 +143,34 @@ impl App {
             Ok(None) => self.profile_phase_done(),
             Err(why) => self.profile_phase_failed(why.into()),
         }
+    }
+
+    fn profile_refresh_offers(&mut self) {
+        let master = self.profiles.as_ref().and_then(|f| f.target(&self.model));
+        if let Some(master) = master {
+            self.refresh_offers(master);
+        }
+    }
+
+    /// Takes over a profile an unanswered create already made, found by name.
+    fn profile_adopt(&mut self) -> bool {
+        let Some(form) = &self.profiles else {
+            return false;
+        };
+        let name = form.name.trim();
+        let found = form
+            .target(&self.model)
+            .and_then(|master| self.catalog.offers.get(&master))
+            .and_then(|offers| offers.profiles.iter().find(|p| p.name == name))
+            .cloned();
+        let Some(found) = found else { return false };
+        if let Some(form) = &mut self.profiles {
+            form.unsure = false;
+            form.editing = Some(Editing { original: found });
+            form.replace_key = !form.secret.is_blank();
+        }
+        self.profile_phase_done();
+        true
     }
 
     /// Marks the running phase done and starts the next, if any.
@@ -185,6 +217,7 @@ impl App {
                 original: profile.clone(),
             });
             form.replace_key = !form.secret.is_blank();
+            form.unsure = false;
         }
         self.profile_phase_done();
     }
@@ -236,7 +269,23 @@ impl App {
             .as_ref()
             .is_some_and(|f| f.running().is_some());
         if waiting {
-            self.profile_phase_failed(human_failure(failure));
+            let unsure = matches!(
+                failure,
+                IntentFailure::Timeout | IntentFailure::ConnectionLost | IntentFailure::Abandoned
+            );
+            let creating = self
+                .profiles
+                .as_ref()
+                .is_some_and(|f| f.running_task() == Some(Task::Create));
+            let mut text = human_failure(failure);
+            if unsure && creating {
+                text.push_str(" The profile may have been created; retrying checks first.");
+                self.profile_refresh_offers();
+            }
+            if let Some(form) = &mut self.profiles {
+                form.unsure = unsure && creating;
+            }
+            self.profile_phase_failed(text);
         }
         waiting
     }

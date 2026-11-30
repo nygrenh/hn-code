@@ -350,3 +350,90 @@ fn crossterm_events_map_to_inputs() {
         Some(Input::Resize)
     );
 }
+
+#[test]
+fn rule_adjusts_the_next_step_before_it_is_entered() {
+    let mut wizard = profile_wizard();
+    wizard.set_rule(|answers| {
+        let skip = answers.choice("provider") == Some("openai");
+        vec![crate::Adjust::Skip("name".to_owned(), skip)]
+    });
+    keys(&mut wizard, &[Key::Up, Key::Enter]);
+    assert_eq!(id(&wizard), "key", "the name step was skipped on the spot");
+}
+
+#[test]
+fn rule_runs_when_a_progress_step_finishes() {
+    let mut wizard = custom_wizard();
+    wizard.set_rule(|_| vec![crate::Adjust::Skip("done".to_owned(), true)]);
+    wizard.set_rows("model", vec![row("a", &["a"])]);
+    key(&mut wizard, Key::Enter);
+    wizard.set_phase("run", 0, PhaseState::Done);
+    assert_eq!(wizard.outcome(), Some(Outcome::Completed));
+}
+
+fn custom_wizard() -> Wizard {
+    let list = SearchList::new(vec![Column::new("Model")]).allow_custom("Use this id:");
+    Wizard::new(
+        "Pick",
+        vec![
+            Step::search("model", "Pick a model", list).review_as("Model"),
+            Step::progress("run", "Working", Progress::new(&["one"])),
+            Step::done("done", "Done", Done::new("Old")),
+        ],
+    )
+}
+
+#[test]
+fn typed_text_is_offered_as_a_row_unless_it_matches_one() {
+    let mut wizard = custom_wizard();
+    wizard.set_rows("model", vec![row("a/one", &["a/one"])]);
+    typed(&mut wizard, "my/own");
+    assert!(screen(&wizard, 70, 14).contains("Use this id: my/own"));
+    key(&mut wizard, Key::Enter);
+    assert_eq!(wizard.answers().choice("model"), Some("my/own"));
+
+    let mut wizard = custom_wizard();
+    wizard.set_rows("model", vec![row("a/one", &["a/one"])]);
+    typed(&mut wizard, "A/ONE");
+    assert!(!screen(&wizard, 70, 14).contains("Use this id"));
+    key(&mut wizard, Key::Enter);
+    assert_eq!(wizard.answers().choice("model"), Some("a/one"));
+}
+
+#[test]
+fn typed_text_works_while_the_catalogue_failed() {
+    let mut wizard = custom_wizard();
+    wizard.set_load_failed("model", "The catalogue could not be reached.");
+    typed(&mut wizard, "x/y");
+    key(&mut wizard, Key::Enter);
+    assert_eq!(wizard.answers().choice("model"), Some("x/y"));
+}
+
+#[test]
+fn reset_list_requests_a_new_load_on_reentry() {
+    let mut wizard = custom_wizard();
+    wizard.set_rows("model", vec![row("a", &["a"])]);
+    key(&mut wizard, Key::Enter);
+    key(&mut wizard, Key::Esc);
+    assert!(wizard.reset_list("model"));
+    assert!(!wizard.reset_list("done"));
+    assert!(screen(&wizard, 70, 14).contains("Loading"));
+}
+
+#[test]
+fn caller_replaces_phases_help_and_the_done_screen() {
+    let mut wizard = custom_wizard();
+    assert!(wizard.set_help("model", "Pick carefully."));
+    assert!(screen(&wizard, 70, 14).contains("Pick carefully."));
+    assert!(wizard.set_phases("run", &["first", "second"]));
+    assert!(!wizard.set_phases("model", &["x"]));
+    assert!(wizard.set_done("done", Done::new("Fresh heading")));
+    assert!(!wizard.set_done("run", Done::new("x")));
+    wizard.set_rows("model", vec![row("a", &["a"])]);
+    key(&mut wizard, Key::Enter);
+    assert!(screen(&wizard, 70, 14).contains("second"));
+    wizard.set_phase("run", 0, PhaseState::Done);
+    wizard.set_phase("run", 1, PhaseState::Done);
+    assert!(screen(&wizard, 70, 14).contains("Fresh heading"));
+}

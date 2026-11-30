@@ -270,3 +270,63 @@ fn done_leads_to_a_project_and_close_leaves() {
         app.catalog.wizard = None;
     }
 }
+
+#[test]
+fn a_timed_out_create_adopts_the_profile_found_by_name_instead_of_adding_twice() {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    fill(&mut app, "gpt-test", "");
+    pm(&mut app, ProfilesMsg::Name("fast".into()));
+    app.profile_submit();
+    let (id, _) = sent_add(&recorder);
+    let status = IntentStatus::Failed(IntentFailure::Timeout);
+    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    assert!(app.profiles.as_ref().unwrap().unsure);
+    // The master's list (refreshed after the timeout) shows the profile.
+    recorder.take();
+    let made = profile(master);
+    app.catalog.offers.entry(master).or_default().profiles = vec![made.clone()];
+    drop(app.view());
+    nav(&mut app, Nav::Primary);
+    let (_, intent) = only_intent(&recorder);
+    assert!(
+        matches!(
+            intent,
+            Intent::Mutate(Mutation::SetProfileSecret { profile, .. }) if profile == *made.id.id()
+        ),
+        "only the key is sent"
+    );
+}
+
+#[test]
+fn leaving_the_model_page_returns_to_the_session_wizard() {
+    use crate::projects::wizard::{Kind, WizardMsg};
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    drop(
+        app.update(Message::Catalog(crate::projects::CatalogMsg::Wizard(
+            WizardMsg::Open(Kind::Session),
+        ))),
+    );
+    app.catalog.wizard.as_mut().unwrap().away = true;
+    drop(app.open_route(crate::onboarding::Route::Model(master)));
+    fill(&mut app, "gpt-test", "");
+    pm(&mut app, ProfilesMsg::Secret(SecretText::default()));
+    app.profile_submit();
+    let (id, _) = sent_add(&recorder);
+    reply(
+        &mut app,
+        id,
+        IntentReply::Profile(profile(master), Replayed::No),
+    );
+    drop(app.view());
+    nav(&mut app, Nav::Primary);
+    assert!(app.profiles.is_none());
+    let wizard = app.catalog.wizard.as_ref().unwrap();
+    assert_eq!(
+        wizard.kind,
+        Kind::Session,
+        "the session wizard is not replaced"
+    );
+    drop(app.view());
+}

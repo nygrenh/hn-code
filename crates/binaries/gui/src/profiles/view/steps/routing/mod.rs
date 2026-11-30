@@ -97,7 +97,7 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     items.push(field(
         l,
         "How should OpenRouter pick a provider for the model?",
-        None,
+        None::<&str>,
         None,
         cards,
     ));

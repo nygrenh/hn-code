@@ -221,29 +221,14 @@ pub(crate) fn resolve_data_dir(
     explicit: Option<PathBuf>,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<PathBuf, Error> {
-    let path = explicit
-        .or_else(|| default_data_dir(env))
-        .ok_or_else(|| master_err!(Config, "no data directory: set TAU_DATA_DIR or --data-dir"))?;
-    std::path::absolute(path)
-        .map_err(|error| master_err!(Config, "data directory path is invalid", error))
-}
-
-/// `$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`; on Windows
-/// `%LOCALAPPDATA%/tau/master` first.
-fn default_data_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let from = |name: &str| {
-        env(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    let local = if cfg!(windows) {
-        from("LOCALAPPDATA").map(|dir| dir.join("tau").join("master"))
-    } else {
-        None
-    };
-    local
-        .or_else(|| from("XDG_DATA_HOME").map(|dir| dir.join("tau").join("master")))
-        .or_else(|| from("HOME").map(|home| home.join(".local/share/tau/master")))
+    match explicit {
+        Some(path) => std::path::absolute(path)
+            .map_err(|error| master_err!(Config, "data directory path is invalid", error)),
+        None => process_base::default_master_data_dir_from(env).map_err(|error| {
+            let message = error.message().to_owned();
+            master_err!(Config, message, error)
+        }),
+    }
 }
 
 fn read_file(path: &Path) -> Result<Option<FileConfig>, Error> {

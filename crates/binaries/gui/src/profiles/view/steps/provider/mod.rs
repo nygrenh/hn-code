@@ -97,5 +97,5 @@ fn cards<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Messag
         ));
     }
     let error = shown(app, form, Step::Provider, Field::Provider);
-    field(l, "Provider", None, error, col)
+    field(l, "Provider", None::<&str>, error, col)
 }

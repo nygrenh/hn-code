@@ -127,7 +127,7 @@ fn stored_key<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, M
         col = col.push(field(
             l,
             "New API key",
-            None,
+            None::<&str>,
             error,
             key_input(l, form, "Paste the new key", ProfilesMsg::Secret),
         ));

@@ -1,4 +1,7 @@
-//! Setup never consumes script input or starts a daemon without a terminal.
+//! Setup never consumes script input or starts a daemon without a terminal,
+//! and the scripted and terminal paths work against a real `tau-master`.
+
+use std::path::{Path, PathBuf};
 
 use crate::common::Env;
 
@@ -24,6 +27,7 @@ async fn explicit_wizards_reject_piped_input_without_creating_configuration() {
             .await;
         assert_eq!(run.code, 2, "{run:?}");
         assert!(run.stderr.contains("interactive terminal"), "{run:?}");
+        assert!(run.stderr.contains("--non-interactive"), "{run:?}");
         assert!(!run.stderr.contains("must-not-be-printed"), "{run:?}");
         assert!(!env.config_dir().exists(), "wizard created configuration");
         assert!(run.stdout.is_empty(), "{run:?}");
@@ -37,7 +41,6 @@ async fn first_launch_in_a_pipe_prints_setup_guidance_without_prompting() {
         let run = env.run(args, "must-not-be-read\n").await;
         assert_eq!(run.code, 2, "{run:?}");
         assert!(run.stderr.contains("tau setup"), "{run:?}");
-        assert!(!run.stderr.contains("Choice"), "{run:?}");
         assert!(!run.stderr.contains("must-not-be-read"), "{run:?}");
         let masters = env.run(&["--json", "masters", "ls"], "").await.json();
         assert_eq!(masters["masters"], serde_json::json!([]));
@@ -45,13 +48,16 @@ async fn first_launch_in_a_pipe_prints_setup_guidance_without_prompting() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn help_exposes_setup_and_connection_url_commands() {
+async fn help_exposes_setup_and_the_scripted_flags() {
     let env = Env::new();
     for (args, expected) in [
         (&["--help"][..], "setup"),
         (&["profiles", "--help"][..], "setup"),
         (&["invites", "create", "--help"][..], "tau://pair"),
         (&["setup", "--help"][..], "--data-dir"),
+        (&["setup", "--help"][..], "--non-interactive"),
+        (&["setup", "--help"][..], "--api-key-stdin"),
+        (&["setup", "--help"][..], "--master-link-stdin"),
     ] {
         let run = env.run(args, "").await;
         assert_eq!(run.code, 0, "{run:?}");
@@ -59,76 +65,215 @@ async fn help_exposes_setup_and_connection_url_commands() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn scripted_flags_need_non_interactive_and_a_server_choice() {
+    let env = Env::new();
+    let run = env.run(&["setup", "--local-master"], "").await;
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("--non-interactive"), "{run:?}");
+    let run = env.run(&["setup", "--non-interactive"], "").await;
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("--local-master"), "{run:?}");
+}
+
+/// The `tau-master` built next to the `tau` under test.
+fn master_exe() -> PathBuf {
+    let tau = PathBuf::from(env!("CARGO_BIN_EXE_tau"));
+    let name = format!("tau-master{}", std::env::consts::EXE_SUFFIX);
+    let exe = tau.with_file_name(name);
+    assert!(
+        exe.is_file(),
+        "{} is missing; build the workspace first (cargo build --workspace)",
+        exe.display()
+    );
+    exe
+}
+
+/// A short-path data directory: the master's admin socket path has a length limit.
+fn short_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("tau-w2e")
+        .tempdir_in(if cfg!(unix) {
+            Path::new("/tmp")
+        } else {
+            Path::new(".")
+        })
+        .unwrap()
+}
+
+/// A git repository with one commit.
+fn git_repo(dir: &Path) -> PathBuf {
+    let repo = dir.join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("README"), "hi\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["add", "."][..],
+        &["commit", "-q", "-m", "init"][..],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+    repo
+}
+
+/// Stops the local master of `data_dir` when dropped, even if the test fails.
+struct StopMaster(PathBuf);
+
+impl Drop for StopMaster {
+    fn drop(&mut self) {
+        match process_base::LocalMaster::at(master_exe()).stop(&self.0) {
+            Ok(_) | Err(_) => {}
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scripted_setup_starts_a_real_master_and_a_rerun_changes_nothing() {
+    let env = Env::new();
+    let scratch = short_dir();
+    let data = scratch.path().join("m");
+    let repo = git_repo(scratch.path());
+    let _stop = StopMaster(data.clone());
+    let data_arg = data.to_str().unwrap();
+    let repo_arg = repo.to_str().unwrap();
+    let args = [
+        "--json",
+        "setup",
+        "--non-interactive",
+        "--local-master",
+        "--data-dir",
+        data_arg,
+        "--device-name",
+        "ci-box",
+        "--provider",
+        "openrouter",
+        "--model",
+        "vendor/model",
+        "--api-key-stdin",
+        "--fallback",
+        "vendor/backup",
+        "--project-path",
+        repo_arg,
+        "--session-title",
+        "first",
+        "--mode",
+        "plan",
+    ];
+    let first = env.run(&args, "sk-test-key\n").await.json();
+    assert_eq!(first["device"], "ci-box");
+    assert_eq!(first["master"]["created"], true);
+    assert_eq!(first["profile"]["name"], "model");
+    assert_eq!(first["profile"]["created"], true);
+    assert_eq!(first["project"]["created"], true);
+    assert_eq!(first["session"]["created"], true);
+
+    let again = env.run(&args, "sk-test-key\n").await.json();
+    for part in ["profile", "project", "session"] {
+        assert_eq!(again[part]["created"], false, "{part}: {again}");
+        assert_eq!(again[part]["id"], first[part]["id"], "{part}");
+    }
+
+    let profiles = env.run(&["--json", "profiles", "ls"], "").await.json();
+    let listed = profiles["profiles"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{profiles}");
+    assert_eq!(listed[0]["has_secret"], true);
+    assert!(!profiles.to_string().contains("sk-test-key"));
+    let sessions = env.run(&["--json", "sessions", "ls"], "").await.json();
+    assert_eq!(
+        sessions["sessions"].as_array().unwrap().len(),
+        1,
+        "{sessions}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scripted_setup_refuses_a_missing_key_before_changing_anything() {
+    let env = Env::new();
+    let scratch = short_dir();
+    let data = scratch.path().join("m");
+    let _stop = StopMaster(data.clone());
+    let run = env
+        .run(
+            &[
+                "setup",
+                "--non-interactive",
+                "--local-master",
+                "--data-dir",
+                data.to_str().unwrap(),
+                "--model",
+                "vendor/model",
+            ],
+            "",
+        )
+        .await;
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("API key"), "{run:?}");
+    let masters = env.run(&["--json", "masters", "ls"], "").await.json();
+    assert_eq!(
+        masters["masters"],
+        serde_json::json!([]),
+        "nothing was paired"
+    );
+    assert!(!data.exists(), "no server was started");
+}
+
 /// Python's standard-library PTY fixture is available in the canonical Nix shell.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
-async fn terminal_prompts_keep_the_reader_and_restore_echo_on_exit() {
-    let env = Env::new();
+async fn pty(mode: &str, env: &Env, data: &Path, repo: &Path) -> std::process::Output {
     let mut command = tokio::process::Command::new("python3");
     command
-        .args([
-            "-c",
-            include_str!("setup_pty.py"),
-            env!("CARGO_BIN_EXE_tau"),
-        ])
+        .args(["-c", include_str!("setup_pty.py"), mode])
+        .arg(env!("CARGO_BIN_EXE_tau"))
         .arg(env.config_dir())
+        .arg(data)
+        .arg(repo)
         .env_remove("TAU_MASTER")
         .env_remove("TAU_LOG_FILE")
         .kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(40), command.output())
+    tokio::time::timeout(std::time::Duration::from_secs(240), command.output())
         .await
         .expect("PTY fixture finished within its bound")
-        .expect("Python PTY fixture started");
+        .expect("Python PTY fixture started")
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_the_wizard_restores_the_terminal_and_starts_nothing() {
+    let env = Env::new();
+    let scratch = short_dir();
+    let data = scratch.path().join("m");
+    let output = pty("cancel", &env, &data, scratch.path()).await;
     assert!(output.status.success(), "{output:?}");
 }
 
-/// Exercise wizard prompt transitions over a terminal and real loopback secure channel.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn guided_wizards_review_mutations_and_drain_on_cancel() {
-    use crate::fake::{FakeMaster, Options, Seen};
-    let fake = FakeMaster::start(Options::default()).await;
+async fn the_wizard_starts_a_real_local_master_and_creates_the_first_session() {
     let env = Env::new();
-    env.pair(&fake).await;
-    let mut command = tokio::process::Command::new("python3");
-    command
-        .args([
-            "-c",
-            include_str!("setup_pty.py"),
-            env!("CARGO_BIN_EXE_tau"),
-        ])
-        .arg(env.config_dir())
-        .arg("guided")
-        .env_remove("TAU_MASTER")
-        .env_remove("TAU_SESSION")
-        .env_remove("TAU_LOG_FILE")
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(55), command.output())
-        .await
-        .expect("guided PTY fixture finished within bound")
-        .expect("Python started");
+    let scratch = short_dir();
+    let data = scratch.path().join("m");
+    let repo = git_repo(scratch.path());
+    let _stop = StopMaster(data.clone());
+    let output = pty("local", &env, &data, &repo).await;
     assert!(output.status.success(), "{output:?}");
-    let mut seen = fake.seen();
-    assert_eq!(seen.len(), 3);
-    let Seen::AddProfile {
-        kind,
-        params,
-        openrouter,
-    } = seen.remove(0)
-    else {
-        panic!("the model wizard must add a profile first");
-    };
-    assert_eq!(kind, protocol::ProviderKindCode::OPENAI);
-    assert_eq!(params.reasoning.mode, protocol::ReasoningModeCode::OFF);
-    assert!(openrouter.is_none());
+    let projects = env.run(&["--json", "projects", "ls"], "").await.json();
     assert_eq!(
-        seen,
-        [
-            Seen::CreateInvite {
-                label: "new-device".to_owned(),
-                ttl_s: 60,
-            },
-            Seen::SetPolicy { add: 0, remove: 0 }
-        ]
+        projects["projects"].as_array().unwrap().len(),
+        1,
+        "{projects}"
+    );
+    let profiles = env.run(&["--json", "profiles", "ls"], "").await.json();
+    assert_eq!(profiles["profiles"][0]["model"], "test-model", "{profiles}");
+    let sessions = env.run(&["--json", "sessions", "ls"], "").await.json();
+    assert_eq!(
+        sessions["sessions"].as_array().unwrap().len(),
+        1,
+        "{sessions}"
     );
 }

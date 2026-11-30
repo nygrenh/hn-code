@@ -22,7 +22,10 @@ impl Wizard {
                 break;
             }
             if let Some(answer) = step.auto_answer() {
-                self.answers.insert(&step.id.clone(), answer);
+                let id = step.id.clone();
+                self.answers.insert(&id, answer);
+                // An automatic answer can change which later steps apply.
+                self.apply_rule();
             }
             index += 1;
         }
@@ -91,6 +94,7 @@ impl Wizard {
             let id = step.id.clone();
             self.answers.insert(&id, answer);
             self.effects.push(Effect::Answered(id));
+            self.apply_rule();
         }
         if let Some(review) = self.editing_from.take() {
             self.history.pop();
@@ -136,6 +140,7 @@ impl Wizard {
 
     /// Finishes progress step `index`: its work is committed, so Back stops here.
     pub(super) fn finish_progress(&mut self, index: usize) {
+        self.apply_rule();
         self.history.clear();
         self.editing_from = None;
         self.advance_from(Some(index));

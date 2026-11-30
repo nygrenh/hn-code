@@ -26,6 +26,7 @@ use crate::persist::UiState;
 use crate::profiles::{KindChoice, ProfilesMsg};
 use crate::projects::wizard::{Kind, WizardMsg};
 use crate::projects::{CatalogMsg, DialogMsg, MasterChoice, ModeChoice, ProfileChoice};
+use crate::wizard::Nav;
 
 use master::Master;
 
@@ -219,14 +220,27 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         .id
         .id();
     h.send(Message::Catalog(CatalogMsg::NewSession(project)));
+    let next = || WizardMsg::Nav(Nav::Primary);
     for message in [
-        WizardMsg::Next,
+        next(),
         WizardMsg::Profile(ProfileChoice::Profile(profile, "mock".into())),
-        WizardMsg::Next,
-        WizardMsg::Confirm,
+        next(),
+        next(),
+        next(),
+        next(),
+        next(),
     ] {
         h.send(Message::Catalog(CatalogMsg::Wizard(message)));
     }
+    h.until("the session to be created", |h| {
+        h.app
+            .catalog
+            .wizard
+            .as_ref()
+            .is_some_and(|w| w.created.is_some())
+    })
+    .await;
+    h.send(Message::Catalog(CatalogMsg::Wizard(next())));
     h.until("the new session to be active", |h| {
         h.app.active.is_some_and(|s| h.app.model.row(s).is_some())
     })
@@ -259,16 +273,25 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     for message in [
         WizardMsg::Open(Kind::Settings(session)),
         WizardMsg::Mode(Mode::Plan),
-        WizardMsg::Timeout("60".into()),
-        WizardMsg::Next,
-        WizardMsg::Confirm,
+        WizardMsg::Wait(crate::projects::wizard::Wait::Seconds),
+        WizardMsg::WaitSeconds("60".into()),
+        next(),
+        next(),
+        next(),
+        next(),
     ] {
         h.send(Message::Catalog(CatalogMsg::Wizard(message)));
     }
-    h.until("settings queued", |h| h.app.catalog.wizard.is_none())
-        .await;
-    assert!(h.app.notice.as_ref().is_some_and(|s| s.contains("queued")));
-    h.send(Message::DismissNotice);
+    h.until("settings queued", |h| {
+        h.app
+            .catalog
+            .wizard
+            .as_ref()
+            .is_some_and(|w| w.flow.submission == crate::wizard::Submission::Done)
+    })
+    .await;
+    h.send(Message::Catalog(CatalogMsg::Wizard(next())));
+    assert!(h.app.catalog.wizard.is_none());
     h.until("the updated session policy", |h| {
         h.app
             .model

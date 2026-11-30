@@ -53,7 +53,7 @@ pub use widget::{
     Column, Confirm, Done, Phase, PhaseState, Progress, Review, SearchList, SearchRow,
     SearchStatus, SecretInput, Select, SelectItem, TextInput,
 };
-pub use wizard::{Effect, Outcome, Wizard};
+pub use wizard::{Adjust, Effect, Outcome, Wizard};
 
 mod answer;
 mod error;
