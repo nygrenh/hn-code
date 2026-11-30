@@ -8,6 +8,8 @@ use iced::Task;
 
 use crate::app::{App, Link, Message};
 
+use crate::errors::with_reason;
+
 use super::{ConnMsg, Detail, MAX_REQUESTS, RemoveAsk, Request, Toggle, entries};
 
 pub(crate) use events::Routed;
@@ -28,49 +30,38 @@ impl App {
         let c = &mut self.connection;
         match message {
             ConnMsg::CredentialSaved(master) => {
-                if c.pairing != Some(master) {
-                    return Task::none();
-                }
-                c.pairing = None;
-                if std::mem::take(&mut c.setup) {
-                    c.open = false;
-                    self.profiles = Some(crate::profiles::ProfileForm {
-                        master: Some(master),
-                        first_session: true,
-                        step: Some(crate::profiles::SetupStep::Provider),
-                        ..Default::default()
-                    });
+                if c.pairing == Some(master) {
+                    c.pairing = None;
                 }
             }
             ConnMsg::CredentialSaveFailed(master, reason) => {
-                self.notice = Some(format!("Connection could not be saved: {reason}"));
-                if c.setup && c.pairing == Some(master) {
+                if c.pairing == Some(master) {
                     c.pairing = None;
-                    c.fail(format!("Connection could not be saved: {reason}; fix local storage and paste a new connection link to pair again"));
+                }
+                let text = with_reason(
+                    "The connection could not be saved on this computer",
+                    &reason,
+                );
+                c.fail(format!(
+                    "{text} Fix that, then paste a new connection link."
+                ));
+                self.notice = Some(text);
+            }
+            ConnMsg::ConnectGo => return self.connect_go(),
+            ConnMsg::ConnectMode(mode) => {
+                c.add.mode = mode;
+                c.add.attempted = false;
+                if mode == super::ConnectMode::Remote {
+                    return iced::widget::operation::focus("connect-link");
                 }
             }
-            ConnMsg::SetupConnect if c.starting_local || c.pairing.is_some() => {}
-            ConnMsg::SetupConnect => {
-                c.add.open = true;
-            }
-            ConnMsg::StartLocal => return self.start_local_master(),
+            ConnMsg::ToggleReveal => c.add.reveal = !c.add.reveal,
+            ConnMsg::Device(message) => return self.device_update(message),
             ConnMsg::LocalStarted(result) => return self.local_master_started(result),
             ConnMsg::Open => c.open = true,
             ConnMsg::ConnectDevice => {
-                c.open = true;
-                c.add.open = false;
-                let master = c.masters.iter().find(|m| m.ready()).map(|m| m.id);
-                if let Some(master) = master {
-                    self.select(master);
-                    if let Some(detail) = &mut self.connection.detail {
-                        detail.created = None;
-                        detail.revealed = false;
-                        detail.invite_review = false;
-                    }
-                } else {
-                    self.connection
-                        .fail("Connect a master, then select it to create a new device link");
-                }
+                self.device_open();
+                return crate::wizard::focus_first();
             }
             ConnMsg::Close => {
                 c.open = false;
@@ -89,19 +80,26 @@ impl App {
             ConnMsg::AddOpen => {
                 c.open = true;
                 c.add.open = true;
+                if !c.masters.is_empty() {
+                    c.add.mode = super::ConnectMode::Remote;
+                }
             }
             ConnMsg::AddCancel => {
-                c.add.open = false;
-                drop(c.add.uri.take());
+                c.add = super::AddForm::default();
             }
-            ConnMsg::InviteText(text) => c.add.uri = text,
-            ConnMsg::LabelText(text) => c.add.label = text,
+            ConnMsg::InviteText(text) => {
+                c.add.uri = text;
+                self.onboarding.flow.touch();
+            }
+            ConnMsg::LabelText(text) => {
+                c.add.label = text;
+                self.onboarding.flow.touch();
+            }
             ConnMsg::DeviceNameText(text) => c.add.device_name = text,
-            ConnMsg::SubmitInvite => return self.submit_invite(),
             ConnMsg::Added(Ok(_)) => {}
             ConnMsg::Added(Err(reason)) => {
                 c.pairing = None;
-                c.fail(format!("The master was not added: {reason}"));
+                c.fail(with_reason("The master was not added", &reason));
             }
             ConnMsg::Connect(master) => self.plain_intent(Intent::Connect(master)),
             ConnMsg::Disconnect(master) => self.plain_intent(Intent::Disconnect(master)),
@@ -114,7 +112,7 @@ impl App {
             }
             ConnMsg::AutoConnectSaved(master, Err(reason)) => {
                 c.auto_connect.remove(&master);
-                c.fail(format!("Auto-connect was not saved: {reason}"));
+                c.fail(with_reason("The setting was not saved", &reason));
             }
             ConnMsg::RemoveAsk(master) => {
                 c.remove = Some(RemoveAsk {
@@ -131,7 +129,6 @@ impl App {
             ConnMsg::RemoveConfirm => return self.confirm_remove(),
             ConnMsg::Removed(master, result) => self.removed(master, result),
             ConnMsg::DismissStatus => c.status = None,
-            ConnMsg::CopyLink => return self.copy_invite_link(),
             other => self.detail_update(other),
         }
         Task::none()
@@ -141,22 +138,6 @@ impl App {
         let Some(master) = self.connection.selected() else {
             return;
         };
-        if self
-            .connection
-            .requests
-            .values()
-            .any(|request| *request == Request::CreateInvite(master))
-            && matches!(
-                message,
-                ConnMsg::InviteLabel(_)
-                    | ConnMsg::InviteTtl(_)
-                    | ConnMsg::ReviewInvite
-                    | ConnMsg::BackInvite
-                    | ConnMsg::CreateInvite
-            )
-        {
-            return;
-        }
         let Some(detail) = self.connection.detail.as_mut() else {
             return;
         };
@@ -187,44 +168,11 @@ impl App {
                     self.track(Intent::Mutate(revoke), Request::RevokeDevice(master));
                 }
             }
-            ConnMsg::InviteLabel(text) => {
-                detail.invite_review = false;
-                detail.invite_label = text;
-            }
-            ConnMsg::ReviewInvite => detail.invite_review = true,
-            ConnMsg::BackInvite => detail.invite_review = false,
-            ConnMsg::InviteTtl(minutes) => {
-                detail.invite_review = false;
-                detail.ttl_minutes = minutes;
-            }
-            ConnMsg::CreateInvite => self.create_invite(master),
-            ConnMsg::RevealLink => detail.revealed = true,
-            ConnMsg::DismissCreated => {
-                detail.created = None;
-                detail.revealed = false;
-            }
             ConnMsg::RevokeInvite(invite) => {
                 let revoke = Mutation::RevokeInvite { master, invite };
                 self.track(Intent::Mutate(revoke), Request::RevokeInvite(master));
             }
             _ => {}
-        }
-    }
-
-    /// The copy button's clipboard write; only an explicit press reaches here.
-    fn copy_invite_link(&mut self) -> Task<Message> {
-        let link = self
-            .connection
-            .detail
-            .as_ref()
-            .and_then(|detail| detail.created.as_ref())
-            .map(|created| created.link.expose().to_owned());
-        match link {
-            Some(link) => {
-                self.connection.ok("Invite link copied");
-                iced::clipboard::write(link)
-            }
-            None => Task::none(),
         }
     }
 
@@ -235,7 +183,7 @@ impl App {
         }
     }
 
-    fn select(&mut self, master: MasterId) {
+    pub(in crate::connection) fn select(&mut self, master: MasterId) {
         if self.connection.selected() == Some(master) {
             return;
         }
@@ -268,7 +216,7 @@ impl App {
         if name.is_empty() || name.len() > MAX_LABEL {
             detail.rename = Some((device, name));
             self.connection
-                .fail(format!("A device name is 1 to {MAX_LABEL} bytes"));
+                .fail(format!("A device name is 1 to {MAX_LABEL} characters."));
             return;
         }
         let rename = Mutation::RenameDevice {
@@ -279,26 +227,26 @@ impl App {
         self.track(Intent::Mutate(rename), Request::Rename(master));
     }
 
-    fn create_invite(&mut self, master: MasterId) {
+    /// Asks the master for a connection link; false when nothing was sent.
+    pub(in crate::connection) fn create_invite(&mut self, master: MasterId) -> bool {
         if self
             .connection
             .requests
             .values()
             .any(|request| *request == Request::CreateInvite(master))
         {
-            return;
+            return false;
         }
         let Some(detail) = self.connection.detail_of(master) else {
-            return;
+            return false;
         };
         let label = detail.invite_label.trim().to_owned();
         if label.len() > MAX_LABEL {
             self.connection
-                .fail(format!("An invite label is at most {MAX_LABEL} bytes"));
-            return;
+                .fail(format!("A name is at most {MAX_LABEL} bytes"));
+            return false;
         }
         let ttl_s = detail.ttl_minutes.clamp(1, 15) * 60;
-        detail.invite_review = false;
         detail.created = None;
         detail.revealed = false;
         let create = Mutation::CreateInvite {
@@ -306,24 +254,27 @@ impl App {
             label,
             ttl_s,
         };
-        self.track(Intent::Mutate(create), Request::CreateInvite(master));
+        self.track(Intent::Mutate(create), Request::CreateInvite(master))
     }
 
     /// Submits an intent nobody waits on; a refusal becomes the status.
     fn plain_intent(&mut self, intent: Intent) {
         let Some(sink) = &self.sink else {
-            self.connection.fail("The client is not running");
+            self.connection
+                .fail("Tau is not connected to its background service. Restart Tau.");
             return;
         };
         if let Err(error) = sink.submit(intent) {
-            self.connection.fail(error.to_string());
+            self.connection
+                .fail(with_reason("The request was not sent", &error.to_string()));
         }
     }
 
     /// Submits `intent` and tracks its outcome; false when it was refused.
-    pub(super) fn track(&mut self, intent: Intent, request: Request) -> bool {
+    pub(crate) fn track(&mut self, intent: Intent, request: Request) -> bool {
         let Some(sink) = &self.sink else {
-            self.connection.fail("The client is not running");
+            self.connection
+                .fail("Tau is not connected to its background service. Restart Tau.");
             return false;
         };
         match sink.submit(intent) {
@@ -336,7 +287,8 @@ impl App {
                 true
             }
             Err(error) => {
-                self.connection.fail(error.to_string());
+                self.connection
+                    .fail(with_reason("The request was not sent", &error.to_string()));
                 false
             }
         }

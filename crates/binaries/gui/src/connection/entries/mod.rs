@@ -26,13 +26,13 @@ impl MasterEntry {
     pub(crate) const fn hint(&self) -> Option<&'static str> {
         match (self.state, self.phase) {
             (MasterState::Revoked, _) | (_, MasterPhase::Revoked) => Some(
-                "This device was revoked. Remove the master, then pair again with a new invite.",
+                "This device was revoked. Remove the master, then connect again with a new connection link.",
             ),
             (_, MasterPhase::WrongMaster) => Some(
                 "The peer is not the master this entry pinned. Check the endpoint, or remove it.",
             ),
             (_, MasterPhase::PairingRequired) => Some(
-                "The master does not know this device. Remove it and pair again with a new invite.",
+                "The master does not know this device. Remove it and connect again with a new connection link.",
             ),
             (_, MasterPhase::VersionMismatch { .. }) => {
                 Some("The master speaks another protocol version. Upgrade Tau or the master.")

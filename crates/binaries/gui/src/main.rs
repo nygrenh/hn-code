@@ -30,11 +30,13 @@ mod conversation;
 mod demo;
 mod diff;
 mod dock;
+mod errors;
 mod icons;
 mod layouts;
 mod live;
 mod model;
 mod notify;
+mod onboarding;
 mod palette;
 mod persist;
 mod prelude;
@@ -47,6 +49,7 @@ mod sidebar;
 mod theme;
 mod ui;
 mod units;
+mod wizard;
 
 #[cfg(test)]
 mod tests;

@@ -30,13 +30,16 @@ impl App {
                 ..
             } => {
                 let label = self.connection.label(master);
-                if !self.connection.setup && self.connection.pairing == Some(master) {
+                if self.connection.pairing == Some(master) {
                     self.connection.pairing = None;
                 }
-                self.connection.ok(format!(
-                    "Paired with {label} as {device_name}; saving connection…"
-                ));
-                self.connection.open = true;
+                self.connection.add = super::super::AddForm::default();
+                self.connection
+                    .ok(format!("Connected to {label} as {device_name}."));
+                self.onboarding_paired(master);
+                if !self.onboarding_visible() {
+                    self.connection.open = true;
+                }
                 Routed::Handled(Task::done(super::msg(super::ConnMsg::Select(master))))
             }
             ClientEvent::PairingFailed { master, failure } => {
@@ -44,16 +47,20 @@ impl App {
                     self.connection.pairing = None;
                 }
                 let label = self.connection.label(master);
-                self.connection.fail(format!(
-                    "{label} refused the invite: {}; ask for a new one",
-                    failure.message
-                ));
+                let mut text = format!(
+                    "{label} did not accept the connection. {}",
+                    crate::errors::human_pairing(&failure)
+                );
+                if self.connection.add.mode == super::super::ConnectMode::Local {
+                    text.push_str(" Choose Start master and connect to try again.");
+                }
+                self.connection.fail(text);
                 Routed::Handled(Task::none())
             }
             ClientEvent::PairingRequired { master } => {
                 let label = self.connection.label(master);
                 self.notice = Some(format!(
-                    "{label} does not know this device; pair again from Masters"
+                    "{label} does not know this device. Open Masters and connect again with a new connection link."
                 ));
                 Routed::Handled(Task::none())
             }
@@ -71,7 +78,7 @@ impl App {
             let label = self.connection.label(master);
             let why = crate::model::phase_text(phase);
             self.connection
-                .fail(format!("Pairing with {label} stopped: {why}"));
+                .fail(format!("Connecting to {label} stopped: {why}."));
         }
         let unloaded = self
             .connection
@@ -109,6 +116,7 @@ impl App {
 
     fn request_failed(&mut self, request: Request, text: &str) {
         match request {
+            Request::CreateInvite(_) => self.device_failed(text.to_owned()),
             Request::Pair(master) | Request::RevokeSelf(master) => {
                 if self.connection.pairing == Some(master) {
                     self.connection.pairing = None;
@@ -130,17 +138,19 @@ impl App {
                 if let Some(detail) = c.detail_of(master) {
                     detail.devices = Some(rows);
                 }
+                self.device_check();
             }
             (Request::Invites(_), IntentReply::Invites(rows)) => {
                 if let Some(detail) = c.detail_of(master) {
                     detail.invites = Some(rows);
                 }
+                self.device_check();
             }
             (Request::Rename(_) | Request::RevokeDevice(_), IntentReply::Device(row, _)) => {
                 let text = if row.revoked_at.is_some() {
-                    format!("Revoked {}", row.name)
+                    format!("Revoked {}.", row.name)
                 } else {
-                    format!("Renamed the device to {}", row.name)
+                    format!("Renamed the device to {}.", row.name)
                 };
                 if let Some(detail) = c.detail_of(master)
                     && let Some(rows) = &mut detail.devices
@@ -154,23 +164,25 @@ impl App {
                 return self.remove_master(master);
             }
             (Request::CreateInvite(_), IntentReply::InviteCreated(created)) => {
-                if c.open
+                let id = created.id;
+                if (c.open || c.device.is_some())
                     && let Some(detail) = c.detail_of(master)
                 {
                     detail.created = Some((*created).into());
                     detail.revealed = false;
                 }
-                c.ok("Invite created; it works once, until it expires");
+                c.ok("Connection link created. It works once, until it expires.");
+                self.device_created(id);
                 self.refresh_invites(master);
             }
-            (Request::RevokeInvite(_), IntentReply::InviteRevoked(invite, _)) => {
-                c.ok(format!("Revoked invite {invite}"));
+            (Request::RevokeInvite(_), IntentReply::InviteRevoked(..)) => {
+                c.ok("Connection link revoked.");
                 self.refresh_invites(master);
             }
             (Request::Pair(_), _) => {}
             (request, _) => {
                 tracing::warn!(?request, "unexpected reply kind");
-                c.fail("The master sent an unexpected reply");
+                c.fail("The master answered in a way this version of Tau does not understand.");
             }
         }
         Task::none()

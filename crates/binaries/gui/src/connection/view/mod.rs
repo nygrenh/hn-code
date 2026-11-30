@@ -18,7 +18,6 @@ use super::{ConnMsg, Connections, MasterEntry, Status};
 
 mod detail;
 mod master;
-mod setup;
 
 const PANEL_W: f32 = 860.0;
 const LIST_W: f32 = 300.0;
@@ -106,7 +105,7 @@ fn list<'a>(l: Look, c: &'a Connections) -> Element<'a, Message> {
     let p = l.pal;
     let mut col = column![heading(l, "MASTERS")].spacing(4);
     if c.masters.is_empty() {
-        col = col.push(l.label("No master paired yet.", 12.5, p.muted));
+        col = col.push(l.label("No masters yet.", 12.5, p.muted));
     }
     for m in &c.masters {
         col = col.push(master_row(l, c, m));
@@ -118,13 +117,10 @@ fn list<'a>(l: Look, c: &'a Connections) -> Element<'a, Message> {
         .into()
 }
 
-fn right<'a>(l: Look, c: &'a Connections) -> Element<'a, Message> {
+fn right<'a>(l: Look, c: &'a Connections, live: bool) -> Element<'a, Message> {
     let p = l.pal;
-    if c.setup && !c.add.open {
-        return setup::choices(l, c);
-    }
     if c.add.open {
-        return master::add_form(l, c);
+        return master::add_form(l, c, live);
     }
     match c.selected().and_then(|id| c.entry(id)) {
         Some(m) => master::detail(l, c, m),
@@ -139,7 +135,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     let p = l.pal;
     let c = &app.connection;
     let header = row![
-        text(if c.setup { "Welcome to Tau" } else { "Masters" })
+        text("Masters")
             .size(l.ui(15.0))
             .font(SEMIBOLD)
             .color(p.text),
@@ -158,7 +154,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
                 .width(1)
                 .height(Fill)
                 .style(theme::flat(p.border)),
-            container(right(l, c)).width(Fill),
+            container(right(l, c, matches!(app.link, crate::app::Link::Live(_)))).width(Fill),
         ]
         .spacing(14)
         .height(Fill),

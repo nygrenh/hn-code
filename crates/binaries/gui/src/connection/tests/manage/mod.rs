@@ -61,7 +61,7 @@ fn rename_sends_rename_device_and_refuses_an_empty_name() {
     send(&mut app, ConnMsg::RenameText(String::from("  ")));
     send(&mut app, ConnMsg::RenameSubmit);
     assert!(recorder.take().is_empty());
-    assert!(status(&app).contains("1 to 64 bytes"));
+    assert!(status(&app).contains("1 to 64 characters"));
     send(&mut app, ConnMsg::RenameText(String::from("tablet")));
     send(&mut app, ConnMsg::RenameSubmit);
     assert_eq!(
@@ -109,11 +109,14 @@ fn revoking_the_last_device_shows_the_refusal() {
 }
 
 #[test]
-fn create_invite_sends_ttl_and_hides_the_link_until_asked() {
+fn device_wizard_sends_ttl_and_hides_the_link_until_asked() {
     let (mut app, recorder) = selected(vec![]);
-    send(&mut app, ConnMsg::InviteLabel(String::from("phone")));
-    send(&mut app, ConnMsg::InviteTtl(10));
-    send(&mut app, ConnMsg::CreateInvite);
+    send(&mut app, ConnMsg::ConnectDevice);
+    dev(&mut app, DeviceMsg::Label(String::from("phone")));
+    dev(&mut app, DeviceMsg::Ttl(10));
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    assert!(recorder.take().is_empty(), "review comes before sending");
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     assert_eq!(
         recorder.take(),
         vec![Intent::Mutate(Mutation::CreateInvite {
@@ -129,22 +132,23 @@ fn create_invite_sends_ttl_and_hides_the_link_until_asked() {
         expires_at: at(),
         link: secret(LINK),
     });
-    assert_eq!(detail.shown_link(), None);
+    app.device_created(invite_id());
+    assert_eq!(app.connection.detail.as_ref().unwrap().shown_link(), None);
     drop(app.view());
-    send(&mut app, ConnMsg::RevealLink);
-    assert_eq!(
-        app.connection.detail.as_ref().unwrap().shown_link(),
-        Some(LINK)
-    );
+    dev(&mut app, DeviceMsg::Reveal);
+    assert!(app.connection.device.as_ref().unwrap().revealed);
     drop(app.view());
-    send(&mut app, ConnMsg::Close);
+    dev(&mut app, DeviceMsg::Nav(Nav::Esc));
+    assert!(app.connection.device.is_none());
     assert!(app.connection.detail.as_ref().unwrap().created.is_none());
 }
 
 #[test]
-fn consumed_invite_failure_is_explained() {
+fn consumed_invite_failure_is_explained_and_retry_resends() {
     let (mut app, recorder) = selected(vec![]);
-    send(&mut app, ConnMsg::CreateInvite);
+    send(&mut app, ConnMsg::ConnectDevice);
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     assert_eq!(recorder.take().len(), 1);
     finish(
         &mut app,
@@ -152,6 +156,10 @@ fn consumed_invite_failure_is_explained() {
         IntentStatus::Failed(precondition(PreconditionView::InviteConsumed)),
     );
     assert!(status(&app).contains("used, expired or revoked"));
+    let wizard = app.connection.device.as_ref().unwrap();
+    assert_eq!(wizard.flow.submission.failed(), Some(0));
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    assert_eq!(recorder.take().len(), 1, "retry sends the request again");
 }
 
 #[test]
@@ -258,7 +266,7 @@ fn auto_connect_toggle_shows_the_saved_value_or_reverts() {
     let (mut app, _recorder) = app_with(Some(MasterPhase::Ready));
     send(&mut app, ConnMsg::AutoConnect(master(), false));
     assert!(
-        status(&app).contains("not running"),
+        status(&app).contains("Restart Tau"),
         "no store without a runtime"
     );
     let shown = |app: &App| app.connection.auto_connect_of(&app.connection.masters[0]);
@@ -333,23 +341,72 @@ fn a_failed_removal_keeps_the_master() {
 }
 
 #[test]
-fn invite_review_is_editable_and_submission_freezes_inputs_and_duplicates() {
+fn device_review_keeps_values_and_submission_freezes_duplicates() {
     let (mut app, recorder) = selected(vec![]);
-    send(&mut app, ConnMsg::InviteLabel("tablet".into()));
-    send(&mut app, ConnMsg::ReviewInvite);
-    assert!(app.connection.detail.as_ref().unwrap().invite_review);
-    assert!(recorder.take().is_empty());
-    drop(app.view());
-    send(&mut app, ConnMsg::InviteTtl(5));
-    assert!(!app.connection.detail.as_ref().unwrap().invite_review);
-    send(&mut app, ConnMsg::ReviewInvite);
-    send(&mut app, ConnMsg::CreateInvite);
-    send(&mut app, ConnMsg::CreateInvite);
-    send(&mut app, ConnMsg::InviteLabel("changed".into()));
+    send(&mut app, ConnMsg::ConnectDevice);
+    dev(&mut app, DeviceMsg::Label("tablet".into()));
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    assert!(app.connection.device.as_ref().unwrap().flow.is_last());
+    dev(&mut app, DeviceMsg::Nav(Nav::Back));
+    let wizard = app.connection.device.as_ref().unwrap();
+    assert_eq!(wizard.flow.current(), 0);
+    assert_eq!(wizard.label, "tablet", "going back keeps the draft");
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    dev(&mut app, DeviceMsg::Label("changed".into()));
     assert_eq!(recorder.take().len(), 1);
     assert_eq!(
         app.connection.detail.as_ref().unwrap().invite_label,
         "tablet"
     );
+    drop(app.view());
+}
+
+#[test]
+fn device_wizard_waits_for_the_link_to_be_used() {
+    let (mut app, recorder) = selected(vec![
+        device(own_device(), true),
+        device(other_device(), false),
+    ]);
+    send(&mut app, ConnMsg::ConnectDevice);
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    recorder.take();
+    app.connection.detail.as_mut().unwrap().created = Some(NewInvite {
+        id: invite_id(),
+        expires_at: at(),
+        link: secret(LINK),
+    });
+    app.device_created(invite_id());
+    assert!(app.connection.device.as_ref().unwrap().waiting());
+    dev(&mut app, DeviceMsg::Poll);
+    assert_eq!(recorder.take().len(), 2, "devices and links are re-read");
+    let mut used = InviteInfoView {
+        id: invite_id(),
+        label: String::new(),
+        created_by: client_state::view::Actor::Master,
+        expires_at: at(),
+        used_at: None,
+        used_by: None,
+        attempts_left: 5,
+    };
+    finish(
+        &mut app,
+        5,
+        IntentStatus::Completed(IntentReply::Invites(vec![used.clone()])),
+    );
+    assert!(app.connection.device.as_ref().unwrap().waiting());
+    dev(&mut app, DeviceMsg::Poll);
+    recorder.take();
+    used.used_at = Some(at());
+    used.used_by = Some(other_device());
+    finish(
+        &mut app,
+        7,
+        IntentStatus::Completed(IntentReply::Invites(vec![used])),
+    );
+    let wizard = app.connection.device.as_ref().unwrap();
+    assert_eq!(wizard.paired.as_deref(), Some("phone"));
     drop(app.view());
 }

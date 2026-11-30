@@ -53,17 +53,51 @@ impl App {
                 "",
             ));
         }
-        for (cmd, title) in [
-            (Cmd::ProjectWizard, "Project and first session"),
-            (Cmd::SessionWizard, "New session"),
-            (Cmd::ConnectDevice, "Connect another device"),
+        for (cmd, title, detail) in [
+            (
+                Cmd::Setup,
+                "Setup",
+                "Checklist: master, model, project, session",
+            ),
+            (Cmd::AddMaster, "Add master", "Connect to another master"),
+            (
+                Cmd::Profiles,
+                "Model profiles",
+                "Add or edit the models sessions use",
+            ),
+            (
+                Cmd::ConnectDevice,
+                "Connect another device",
+                "Create a connection link",
+            ),
+        ] {
+            v.push(entry(
+                cmd,
+                Section::Setup,
+                Lead::Icon(Icon::Sparkles),
+                title.into(),
+                detail,
+                "",
+            ));
+        }
+        for (cmd, title, detail) in [
+            (
+                Cmd::ProjectWizard,
+                "Project and first session",
+                "Register a repository and start a session",
+            ),
+            (
+                Cmd::SessionWizard,
+                "New session",
+                "Start a session in a project",
+            ),
         ] {
             v.push(entry(
                 cmd,
                 Section::Sessions,
                 Lead::Icon(Icon::Plus),
                 title.into(),
-                "Guided setup",
+                detail,
                 "",
             ));
         }
@@ -220,15 +254,6 @@ impl App {
             "Open settings".into(),
             "",
             "Ctrl ,",
-        ));
-        let lead = Lead::Icon(Icon::Sparkles);
-        v.push(entry(
-            Cmd::Profiles,
-            Section::Appearance,
-            lead,
-            "Model profiles".into(),
-            "",
-            "",
         ));
         v
     }

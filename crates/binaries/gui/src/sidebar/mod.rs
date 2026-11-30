@@ -44,7 +44,16 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     };
     let groups = groups(&app.model, filter, app.catalog.results_for(query));
     let mut list = column![].spacing(1);
+    let incomplete = app.onboarding_incomplete();
     for (cmd, label) in [
+        (
+            crate::palette::Cmd::Setup,
+            if incomplete {
+                "Setup · finish"
+            } else {
+                "Setup"
+            },
+        ),
         (
             crate::palette::Cmd::ProjectWizard,
             "Project and first session",

@@ -7,36 +7,41 @@ use iced::Task;
 
 use crate::app::{App, Link, Message};
 
-use super::super::{AddForm, ConnMsg, Request, Toggle, invite, store};
+use crate::errors::with_reason;
+
+use super::super::connect::link_error;
+use super::super::{ConnMsg, Request, Toggle, invite, store};
 use super::msg;
 
 impl App {
-    /// Parses the pasted invite, clears the field, and pairs: through the
-    /// runtime for a new master, by `Intent::Pair` for a registered one.
+    /// Parses the pasted connection link and pairs: through the runtime for a
+    /// new master, by `Intent::Pair` for a registered one. A link that cannot
+    /// be used stays in the field for correction; a sent one is cleared.
     pub(in crate::connection) fn submit_invite(&mut self) -> Task<Message> {
         let c = &mut self.connection;
         if c.pairing.is_some() || c.starting_local {
             return Task::none();
         }
         if c.add.uri.is_blank() {
-            c.fail("Paste an invite link first");
+            c.add.attempted = true;
+            c.fail("Paste a connection link first.");
             return Task::none();
         }
-        let uri = c.add.uri.take();
-        let invite = match invite::parse(&uri, &c.add.label, &c.add.device_name) {
+        let invite = match invite::parse(&c.add.uri, &c.add.label, &c.add.device_name) {
             Ok(invite) => invite,
             Err(error) => {
-                c.fail(format!("The invite cannot be used: {error}"));
+                c.add.attempted = true;
+                let why = link_error(&c.add.uri).map_or_else(|| error.to_string(), String::from);
+                c.fail(format!("This connection link cannot be used. {why}"));
                 return Task::none();
             }
         };
-        drop(uri);
+        drop(c.add.uri.take());
         let master = invite.master_key.master_id();
         if c.entry(master).is_some() {
             c.pairing = Some(master);
-            c.add = AddForm::default();
             let label = c.label(master);
-            c.ok(format!("Pairing with {label}…"));
+            c.ok(format!("Connecting to {label}…"));
             let pair = Intent::Pair {
                 master,
                 ticket: invite.ticket,
@@ -47,12 +52,11 @@ impl App {
             return Task::none();
         }
         let Link::Live(live) = &self.link else {
-            c.fail("The client is not running, so nothing can be paired");
+            c.fail("Tau is not connected to its background service. Restart Tau.");
             return Task::none();
         };
         c.pairing = Some(master);
-        c.ok(format!("Pairing with {}…", invite.label));
-        c.add = AddForm::default();
+        c.ok(format!("Connecting to {}…", invite.label));
         let handle = live.handle().clone();
         Task::perform(
             async move {
@@ -69,7 +73,7 @@ impl App {
     pub(super) fn set_auto_connect(&mut self, master: MasterId, on: bool) -> Task<Message> {
         let Link::Live(live) = &self.link else {
             self.connection
-                .fail("The client is not running, so nothing can be saved");
+                .fail("Tau is not connected to its background service. Restart Tau.");
             return Task::none();
         };
         let registry = live.registry();
@@ -104,7 +108,7 @@ impl App {
             .map(|device| device.id);
         let Some(device) = own else {
             self.connection
-                .fail("Connect the master first to revoke this device; nothing was removed");
+                .fail("Connect the master first to revoke this device. Nothing was removed.");
             return Task::none();
         };
         let revoke = Mutation::RevokeDevice {
@@ -121,7 +125,7 @@ impl App {
     pub(in crate::connection) fn remove_master(&mut self, master: MasterId) -> Task<Message> {
         let Link::Live(live) = &self.link else {
             self.connection
-                .fail("The client is not running, so nothing can be removed");
+                .fail("Tau is not connected to its background service. Restart Tau.");
             return Task::none();
         };
         self.connection.removing = Some(master);
@@ -150,7 +154,7 @@ impl App {
                 c.ok(format!("Removed {label}"));
                 self.refresh_masters();
             }
-            Err(reason) => c.fail(format!("{label} was not removed: {reason}")),
+            Err(reason) => c.fail(with_reason(&format!("{label} was not removed"), &reason)),
         }
     }
 }

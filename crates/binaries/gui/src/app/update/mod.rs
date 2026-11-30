@@ -46,9 +46,13 @@ impl App {
                         | SettingsMsg::Reset
                 )
         );
+        let frame = matches!(message, Message::Frame(_));
         self.queue_observe(&message);
         let task = self.update_inner(message);
         self.queue_sync();
+        if !frame {
+            self.onboarding_sync();
+        }
         if persist {
             self.save();
         }
@@ -73,6 +77,8 @@ impl App {
             Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::Profiles(m) => self.profiles_update(m),
+            Message::Onboarding(m) => return self.onboarding_update(m),
+            Message::WizardKey(nav) => return self.wizard_key(nav),
             Message::RuntimeStopped => {
                 if let Some(w) = &mut self.catalog.wizard
                     && w.pending.take().is_some()

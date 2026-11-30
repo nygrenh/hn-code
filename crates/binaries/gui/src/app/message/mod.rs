@@ -18,11 +18,13 @@ use crate::layouts::Which;
 use crate::live::Live;
 use crate::model::Model;
 use crate::notify::NotifyMsg;
+use crate::onboarding::OnbMsg;
 use crate::palette::PaletteMsg;
 use crate::profiles::ProfilesMsg;
 use crate::projects::CatalogMsg;
 use crate::queue::QueueMsg;
 use crate::settings::SettingsMsg;
+use crate::wizard::Nav;
 
 /// A UI event or a message from the client runtime.
 #[derive(Clone, Debug)]
@@ -80,4 +82,8 @@ pub(crate) enum Message {
     Catalog(CatalogMsg),
     /// The model profile screen.
     Profiles(ProfilesMsg),
+    /// Setup and its checklist.
+    Onboarding(OnbMsg),
+    /// Tab, Enter or Escape for the open wizard.
+    WizardKey(Nav),
 }

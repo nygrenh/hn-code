@@ -20,6 +20,7 @@ use crate::layouts::Layout;
 use crate::live::{self, IntentSink};
 use crate::model::Model;
 use crate::notify::{self, Notifier};
+use crate::onboarding::Onboarding;
 use crate::palette::{Cmd, PaletteMsg, PaletteState};
 use crate::persist::{self, UiState};
 use crate::profiles::ProfileForm;
@@ -48,6 +49,8 @@ mod view;
 
 /// Main window title.
 pub(crate) const TITLE: &str = "Tau";
+/// How often a waiting connect-a-device wizard asks the master.
+const DEVICE_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 /// Most recently run palette commands remembered.
 const MAX_RECENT_CMDS: usize = 8;
 
@@ -108,6 +111,8 @@ pub(crate) struct App {
     pub(crate) catalog: Catalog,
     /// The model profile screen, when open.
     pub(crate) profiles: Option<ProfileForm>,
+    /// First-run setup and its checklist.
+    pub(crate) onboarding: Onboarding,
 }
 
 impl std::fmt::Debug for App {
@@ -176,6 +181,7 @@ impl App {
             queue: QueueUi::default(),
             catalog: Catalog::default(),
             profiles: None,
+            onboarding: Onboarding::default(),
         }
     }
 
@@ -234,9 +240,31 @@ impl App {
                     .map(|now| Message::Profiles(crate::profiles::ProfilesMsg::Tick(now))),
             );
         }
+        if self.wizard_keys_active() {
+            subs.push(iced::event::listen_raw(wizard_key));
+        }
+        if self
+            .connection
+            .device
+            .as_ref()
+            .is_some_and(crate::connection::DeviceWizard::waiting)
+        {
+            subs.push(
+                iced::time::every(DEVICE_POLL).map(|_| crate::connection::DeviceMsg::Poll.into()),
+            );
+        }
         if let Link::Live(live) = &self.link {
             subs.push(Subscription::run_with(live.clone(), live::feed));
         }
         Subscription::batch(subs)
     }
+}
+
+/// Maps a raw key event to wizard navigation; seen even when a field used it.
+fn wizard_key(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: window::Id,
+) -> Option<Message> {
+    crate::wizard::nav_key(&event).map(Message::WizardKey)
 }

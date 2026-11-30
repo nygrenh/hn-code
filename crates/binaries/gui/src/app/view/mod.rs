@@ -195,8 +195,11 @@ impl App {
                 .height(Fill)
                 .style(theme::flat(p.border)),
         ];
-        let content: Element<'_, Message> =
-            row![reveal(side, self.sidebar, l.reduce).horizontal(), main].into();
+        let content: Element<'_, Message> = if self.onboarding_visible() {
+            crate::onboarding::view(self, l)
+        } else {
+            row![reveal(side, self.sidebar, l.reduce).horizontal(), main].into()
+        };
         let mut layers = vec![content];
         if self.connection.open {
             layers.push(connection::view(self, l));
@@ -209,6 +212,9 @@ impl App {
         }
         if let Some(wizard) = crate::projects::wizard::view(self, l) {
             layers.push(wizard);
+        }
+        if let Some(device) = crate::connection::device_view(self, l) {
+            layers.push(device);
         }
         if let Some(modal) = &self.settings_ui {
             layers.push(settings::view(modal, self.settings, l));
