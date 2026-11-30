@@ -154,48 +154,27 @@ Every edit is checked against the item's revision, the one the editor loaded. Wh
 
 ## Model profiles
 
-**Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored), with a refresh button per master that lists its profiles and modes again. Under the list, a form adds a profile or edits a listed one.
+**Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored), with a refresh button per master. **Add a model profile** opens the wizard on its own page; **Edit** and **Replace key** on a listed profile open the edit flow and the key form. During first launch, **Add a model** in setup opens the same wizard, and once the model exists, **Set up first session** continues to the project wizard.
 
 ### Adding a profile
 
-New profiles use three steps: choose a master, provider and credentials; choose
-a model and profile name; then review and create. **Back** keeps the draft for
-corrections. The review shows the destination master and endpoint without
-revealing the API key. **Advanced settings** opens limits, reasoning and
-OpenRouter routing before creation. Editing an existing profile retains the
-full edit form. During first launch, **Add a model** opens this flow; once the
-model exists, **Set up first session** continues to the project wizard.
+A header shows the steps and your place; **Back**, **Cancel** and the primary button are always at the bottom, Enter continues and Esc goes back. Each step checks its own input and shows the problem next to the field without clearing anything. Steps that do not apply are left out:
 
-The review includes the reasoning choice. **Off** explicitly requests disabled
-reasoning for OpenAI-compatible endpoints; higher efforts, token budgets and
-hidden reasoning text are offered only where the provider supports them.
+1. **Provider**: the master that stores the profile (asked only when several are paired), then **OpenRouter (recommended)**, one key for many models, or **OpenAI-compatible**, for OpenAI or any server that speaks its API, including local ones. The choices are the kinds the master reports and this build knows.
+2. **Connection**: the API key and, optionally, an address. OpenRouter needs a key; an OpenAI-compatible server may leave it empty (a local server, for example) and takes a server address, empty meaning OpenAI. The key field is masked; it goes only to the master, is never shown again or logged, and is cleared from the form on submit whether or not the master accepts it.
+3. **Model**: for OpenRouter, a searchable catalogue of the master's cached copy: id, name, context window, prices per million tokens and a retirement date if announced. Only models that support tools are listed unless you tick **Also show models that cannot use tools**; **Show more** loads the next page, and the refresh button asks the master to fetch the catalogue again (an older copy is marked as possibly outdated; with no copy the list says it is unavailable). Picking a model fills in its context window and longest answer, shown under **Token limits (optional)**; change them only if needed. **Use a model id that is not listed** takes an id by hand. For an OpenAI-compatible server you type the model name it expects.
+4. **Reasoning**, only when the model can reason (or that is unknown): **Let the provider decide**, **Do not think** (explicitly requests no reasoning), **Think a set amount** (an effort level; OpenRouter offers more levels than OpenAI-compatible endpoints), or on OpenRouter **Limit the thinking** with a token budget. OpenRouter can also hide the thinking text while the model still thinks.
+5. **Routing and fallbacks**, OpenRouter only and optional: let OpenRouter choose, cheapest, fastest writing or quickest to start first; a switch for providers that do not store or train on prompts; and the fallback models tried in order when the main model is unavailable. **Advanced routing** adds preferred, allowed and ignored providers (a provider cannot be both allowed and ignored), whether other providers may be tried, zero data retention only, requiring support for every setting, allowed precision such as `fp8`, whether ordering applies within the model's providers or across all, and caps on prompt and answer price (dollars per million tokens), minimum speed and longest delay.
+6. **Name**: a short name, 1 to 64 characters, suggested from the model; you pick the profile by it when starting a session.
+7. **Review**: every choice, with the key shown only as stored securely on the master.
 
-The form takes a master (when more than one is paired), a name, a provider, the model id, an optional base URL (blank means the provider default) and the API key. The provider picker offers the kinds the master reports and this build knows: **OpenAI-compatible** for any chat-completions endpoint, or **OpenRouter**. The key field is masked; the key is sent once with the profile and cleared from the form when you submit, whether or not the master accepts it, and is never shown again or logged. Leave it blank for a provider that needs none. A refused profile keeps the other fields for a fix and shows why.
-
-**Replace key** on a listed profile replaces its stored API key. It needs the master connected; the new key is masked, sent once, and cleared from the form on every submit, whether or not the master accepts it.
-
-### OpenRouter model catalogue
-
-For OpenRouter, **Browse catalogue** under the model field lists the master's cached copy of OpenRouter's models. The list follows the model field once typing pauses, matching on that text. Each entry shows the model id and name, context window, prompt and completion price per million tokens, and a retirement date if one is announced. By default only models that support tools are listed; **Without tools too** lists every model. **More** loads the next page, and the refresh button asks the master to fetch the catalogue again. When that fetch fails the master's older copy is listed and marked as possibly outdated; when no copy can be read the list says the catalogue is unavailable.
-
-Pressing an entry uses it as the model and prefills the context window and max output from the catalogue. **+ fallback** appends it to the routing section's fallback models instead.
-
-### Limits and reasoning
-
-**Limits** set the context window and max output in tokens; blank means the provider default. **Reasoning** is the provider default, off, an effort level, or (OpenRouter only) a token budget. OpenAI-compatible endpoints offer efforts up to `high`; OpenRouter offers higher ones too. OpenRouter profiles can also **hide reasoning text**: the model still reasons but its text is not returned. Changing the provider drops choices the new one does not take.
-
-### Routing
-
-OpenRouter profiles have a collapsible **Routing** section; every blank field or `default` choice leaves OpenRouter's own default:
-
-- **Model fallbacks**: model ids tried in order when the model is unavailable; distinct and different from the model.
-- **Providers**: a preferred order, an allow list and an ignore list of provider slugs (a slug cannot be both allowed and ignored); whether other providers may serve when the preferred ones cannot; whether providers that collect data may serve; requiring support for every request parameter; zero data retention only; and allowed quantizations (such as `fp8` or `bf16`).
-- **Sort** by price, throughput or latency, optionally with a partition.
-- **Caps**: maximum prompt and completion price in dollars per million tokens, minimum throughput in tokens per second, and maximum latency in milliseconds.
+**Create profile** then runs as phases shown on screen: create the profile, then store the API key on the master. If a phase fails the page says why in plain words and offers **Back to the wizard** with the draft intact or a retry of just the failed phase. The done screen offers **Use it in a project**.
 
 ### Editing a profile
 
-**Edit** on a listed profile loads it into the form; **Cancel** returns to adding. The master and provider are fixed while editing, and the key is changed only with **Replace key**. **Save** sends only the fields that differ from the profile as listed, and says so when nothing changed. Each edit is checked against the profile's revision: if another client changed it first, the form says so and keeps your changes; refresh the list and edit again. After a save the form shows the saved profile for further edits.
+**Edit** loads a profile into the same wizard without the provider step; the master and provider stay fixed. **Save changes** sends only the fields that differ and says **Nothing changed** when nothing does. Each edit is checked against the profile's revision: if another client changed it first, the wizard says so and keeps your changes; refresh the list and edit again. The done screen reads **Saved** with the profile's name.
+
+**Replace key** on a listed profile asks for a new key. It needs the master connected; the key is masked, sent once and cleared from the form on every submit, and the form reports whether the key was replaced. The old key is never wiped by an edit.
 
 ## Approvals
 
