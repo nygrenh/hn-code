@@ -14,6 +14,7 @@ mod history;
 mod idempotency;
 mod json;
 mod live_script;
+mod master;
 mod pairing;
 mod pairing_script;
 mod profiles;

@@ -23,6 +23,7 @@ mod catalog;
 pub(crate) mod devices;
 mod history;
 pub(crate) mod listing;
+mod master;
 mod masters;
 mod models;
 pub(crate) mod profiles;
@@ -107,6 +108,7 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
             | Command::Policy(PolicyCommand::Setup { .. }),
         ) => Err(cli_err!(Usage, "setup requires an interactive terminal")),
         None => turns::follow_default(settings, wanted, cli.session, json).await,
+        Some(Command::Master(command)) => master::run(settings, command, json).await,
         Some(Command::Masters(MastersCommand::Add(args))) => {
             masters::add(settings, args, json).await
         }

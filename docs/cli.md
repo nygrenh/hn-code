@@ -70,6 +70,38 @@ new invite.
 - `masters set --auto-connect off` stops commands from connecting the master on start; a command that needs it still connects it.
 - `masters rm` forgets the master locally: its registry entry, cached data, stored outbox and this device's key. The master keeps the device until it is revoked there. `--revoke` revokes this device on the master first; when that fails nothing is forgotten.
 
+## Local master
+
+```text
+tau master start  [--data-dir <dir>] [--invite]
+tau master stop   [--data-dir <dir>]
+tau master status [--data-dir <dir>]
+```
+
+These control the `tau-master` process on this machine; they never connect to
+it as a client. `tau-master` is found beside the `tau` executable, then on
+`PATH`; when it is missing the command says to install it there (exit 3).
+
+The data directory is `--data-dir`, then `TAU_DATA_DIR`, then the master's own
+default (`$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`). When
+that directory does not exist but the `master/` directory `tau setup` uses
+inside the client config directory does, that one is used.
+
+- `start` starts the master in the background and prints its address and log
+  file. A master that already runs is reported, not restarted. The first start
+  picks a free loopback port and later starts reuse it. `--invite` also prints
+  a single-use pairing link; without it no link is shown.
+- `stop` asks the master to drain and waits until it has exited. A master that
+  is not running is not an error.
+- `status` prints running or stopped and, when running, the process id,
+  address, version, data directory and log file, plus the label of a registered
+  master that points at it.
+
+With `--json` each prints one object with `state` (`running`, `stopped` or
+`not_running`); a running master adds `pid`, `address`, `version`, `log`,
+`data_dir` and `registered_as`, and `start` adds `started` and, with
+`--invite`, `invite`.
+
 ## Devices and invites
 
 ```text
