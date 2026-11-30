@@ -17,7 +17,6 @@ error_base::define_error!(
         Invalid { field: &'static str },
         Busy,
         ShuttingDown,
-        AlreadyRegistered,
         UnknownMaster,
         Entropy,
         LocalStore,

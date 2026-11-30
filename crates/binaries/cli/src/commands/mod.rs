@@ -26,7 +26,7 @@ pub(crate) mod listing;
 mod masters;
 mod models;
 pub(crate) mod profiles;
-mod projects;
+pub(crate) mod projects;
 pub(crate) mod queue;
 mod sessions;
 mod setup;

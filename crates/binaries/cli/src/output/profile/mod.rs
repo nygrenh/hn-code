@@ -85,8 +85,7 @@ pub(crate) fn profile_text(profile: &ProfileView) -> String {
         .map(|settings| format!("  fallbacks {}", settings.fallback_models.join(",")))
         .unwrap_or_default();
     format!(
-        "{}  {}  {}/{}  ({key}){fallbacks}",
-        profile.id.id(),
+        "{}  {}/{}  ({key}){fallbacks}",
         profile.name,
         profile.provider.kind(),
         profile.model

@@ -123,3 +123,47 @@ fn revoked_state_round_trips() {
         Some(MasterState::Revoked)
     );
 }
+
+#[test]
+fn re_registering_a_master_replaces_its_address_and_keeps_its_cache() {
+    use client_state::{CacheWrite, ClientCache, CursorScope};
+    let mut fixture = Fixture::new();
+    let master = fixture.master(1);
+    fixture
+        .cache
+        .apply(CacheWrite::Cursor {
+            master,
+            scope: CursorScope::Sessions,
+            cursor: 7,
+        })
+        .expect("cursor");
+    let mut record = registry_record(1);
+    record.endpoints = vec![String::from("ws://127.0.0.1:9999")];
+    fixture.cache.upsert_master(&record).expect("re-register");
+    let masters = fixture.cache.masters().expect("masters");
+    assert_eq!(masters.len(), 1);
+    assert_eq!(
+        masters.first().map(|record| record.endpoints.clone()),
+        Some(vec![String::from("ws://127.0.0.1:9999")])
+    );
+    assert_eq!(
+        fixture.cache.load(master).expect("load").feed_cursor,
+        Some(7)
+    );
+
+    // An invalid replacement is refused and the stored address stays.
+    record.endpoints = Vec::new();
+    assert_eq!(
+        kind_of(fixture.cache.upsert_master(&record)),
+        ErrorKind::Invalid { field: "endpoints" }
+    );
+    assert_eq!(
+        fixture
+            .cache
+            .masters()
+            .expect("masters")
+            .first()
+            .map(|record| record.endpoints.clone()),
+        Some(vec![String::from("ws://127.0.0.1:9999")])
+    );
+}

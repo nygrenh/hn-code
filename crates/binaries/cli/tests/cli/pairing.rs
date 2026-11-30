@@ -231,12 +231,7 @@ async fn sessions_ls_groups_two_masters_by_master_and_project() {
     }
     let text = env.run(&["sessions", "ls"], "").await;
     assert_eq!(text.code, 0, "{text:?}");
-    assert!(
-        text.stdout
-            .lines()
-            .any(|line| line.starts_with("alpha (") && line.contains(&first.id().to_string())),
-        "{text:?}"
-    );
+    assert!(text.stdout.lines().any(|line| line == "alpha"), "{text:?}");
     assert!(text.stdout.contains("\n  tau\n    "), "{text:?}");
     // --master picks one and keeps the flat shape.
     let one = env
@@ -290,4 +285,67 @@ async fn an_offline_master_lists_its_cached_sessions_marked_as_cache() {
     // Reads that need the master still fail as unreachable.
     let projects = env.run(&["--master", "down", "projects", "ls"], "").await;
     assert_eq!(projects.code, 4, "{projects:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pairing_a_known_master_again_updates_its_endpoints_and_keeps_its_name() {
+    let fake = FakeMaster::start(Options::default()).await;
+    let env = Env::new();
+    // The first link also lists an endpoint nobody listens on.
+    let stale = format!("{}&endpoint=ws%3A%2F%2F127.0.0.1%3A1", fake.invite_uri());
+    let first = env
+        .run(
+            &["masters", "add", "--label", "home"],
+            &format!("{stale}\n"),
+        )
+        .await;
+    assert_eq!(first.code, 0, "{first:?}");
+    assert!(first.stdout.starts_with("paired with home"), "{first:?}");
+    let before = env.run(&["--json", "masters", "ls"], "").await.json();
+    assert_eq!(
+        before["masters"][0]["endpoints"].as_array().unwrap().len(),
+        2
+    );
+
+    let again = env
+        .run(&["masters", "add"], &format!("{}\n", fake.invite_uri()))
+        .await;
+    assert_eq!(again.code, 0, "{again:?}");
+    assert!(again.stdout.starts_with("updated home"), "{again:?}");
+    let after = env.run(&["--json", "masters", "ls"], "").await.json();
+    let masters = after["masters"].as_array().unwrap();
+    assert_eq!(masters.len(), 1, "{after}");
+    assert_eq!(masters[0]["endpoints"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        masters[0]["label"], "home",
+        "an unnamed re-pair keeps the name"
+    );
+    let json = env
+        .run(
+            &["--json", "masters", "add"],
+            &format!("{}\n", fake.invite_uri()),
+        )
+        .await
+        .json();
+    assert_eq!(json["updated"], true);
+    // The new credential works.
+    assert_eq!(env.run(&["projects", "ls"], "").await.code, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_re_pairing_keeps_the_stored_master() {
+    let fake = FakeMaster::start(Options::default()).await;
+    let env = Env::new();
+    let stale = format!("{}&endpoint=ws%3A%2F%2F127.0.0.1%3A1", fake.invite_uri());
+    env.run(&["masters", "add"], &format!("{stale}\n")).await;
+    let wrong = fake
+        .invite_uri()
+        .replace(&"c0".repeat(16), &"00".repeat(16));
+    let run = env.run(&["masters", "add"], &format!("{wrong}\n")).await;
+    assert_eq!(run.code, 6, "{run:?}");
+    let listed = env.run(&["--json", "masters", "ls"], "").await.json();
+    assert_eq!(
+        listed["masters"][0]["endpoints"].as_array().unwrap().len(),
+        2
+    );
 }

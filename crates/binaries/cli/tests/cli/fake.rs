@@ -120,6 +120,7 @@ pub(crate) enum Seen {
         openrouter: Option<protocol::OpenRouterSettingsW>,
     },
     UpdateProfile(Box<protocol::UpdateProfile>),
+    SetProfileSecret(client_state::re_exports::ProfileId),
     ListModels(protocol::ListModels),
 }
 

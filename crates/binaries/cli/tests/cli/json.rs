@@ -49,22 +49,22 @@ async fn masters_add_and_ls_print_the_paired_master() {
     assert_eq!(text.code, 0, "{text:?}");
     let line = text.stdout.trim();
     assert!(line.starts_with("fake  "), "{line}");
-    for part in [
-        fake.id().to_string().as_str(),
-        "active",
-        "ready ",
-        "auto-connect on",
-    ] {
+    assert!(
+        !line.contains(&fake.id().to_string()),
+        "ids stay out of text: {line}"
+    );
+    for part in ["active", "ready ", "auto-connect on"] {
         assert!(line.contains(part), "{part} in {line}");
     }
-    // A second pairing with the same master is a usage error.
+    // A second pairing with the same master updates it.
     let again = env
         .run(
             &["--json", "masters", "add"],
             &format!("{}\n", fake.invite_uri()),
         )
         .await;
-    assert_eq!(again.code, 2, "{again:?}");
+    assert_eq!(again.code, 0, "{again:?}");
+    assert_eq!(again.json()["updated"], true);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -90,12 +90,18 @@ async fn masters_add_with_a_wrong_code_exits_with_the_pairing_code() {
 #[tokio::test(flavor = "multi_thread")]
 async fn projects_add_and_ls_print_projects() {
     let (env, _fake) = paired().await;
+    let repo = env.path().join("mine");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let path = repo.canonicalize().unwrap();
     let added = env
-        .run(&["--json", "projects", "add", "mine", "/srv/mine"], "")
+        .run(
+            &["--json", "projects", "add", "mine", path.to_str().unwrap()],
+            "",
+        )
         .await
         .json();
     assert_eq!(added["project"]["name"], "mine");
-    assert_eq!(added["project"]["repo_path"], "/srv/mine");
+    assert_eq!(added["project"]["repo_path"], path.to_str().unwrap());
     assert_eq!(added["replayed"], false);
     let listed = env.run(&["--json", "projects", "ls"], "").await.json();
     let project = &listed["projects"][0];
@@ -315,4 +321,17 @@ async fn an_unreachable_master_exits_with_the_unreachable_code() {
     env.set("TAU_TIMEOUT", "2");
     let run = env.run(&["--json", "projects", "ls"], "").await;
     assert_eq!(run.code, 4, "{run:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_registry_prints_a_hint_in_text_and_stays_empty_in_json() {
+    let env = Env::new();
+    let text = env.run(&["masters", "ls"], "").await;
+    assert_eq!(text.code, 0, "{text:?}");
+    assert_eq!(text.stdout, "", "stdout stays machine-clean");
+    assert!(text.stderr.contains("No masters yet"), "{text:?}");
+    assert!(text.stderr.contains("tau setup"), "{text:?}");
+    let json = env.run(&["--json", "masters", "ls"], "").await;
+    assert_eq!(json.json()["masters"], serde_json::json!([]));
+    assert_eq!(json.stderr, "");
 }

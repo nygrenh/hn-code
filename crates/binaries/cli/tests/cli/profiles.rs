@@ -356,3 +356,66 @@ async fn models_ls_pages_the_catalogue_and_prints_prices() {
     let too_many = env.run(&["models", "ls", "--limit", "0"], "").await;
     assert_eq!(too_many.code, 2, "{too_many:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn profiles_update_set_key_replaces_the_key_by_name_without_other_changes() {
+    let (env, fake) = paired().await;
+    let run = env
+        .run(
+            &["profiles", "update", "routed", "--set-key"],
+            "sk-new-key\n",
+        )
+        .await;
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stdout
+            .starts_with("replaced the API key of profile routed"),
+        "{run:?}"
+    );
+    assert!(!run.stdout.contains("sk-new-key") && !run.stderr.contains("sk-new-key"));
+    assert_eq!(fake.secrets(), [b"sk-new-key".to_vec()]);
+    let seen = fake.seen();
+    assert!(seen.contains(&Seen::SetProfileSecret(ROUTED)), "{seen:?}");
+    assert!(
+        !seen
+            .iter()
+            .any(|seen| matches!(seen, Seen::UpdateProfile(_))),
+        "a key-only change sends no profile update: {seen:?}"
+    );
+    let with_field = env
+        .run(
+            &[
+                "--json",
+                "profiles",
+                "update",
+                "routed",
+                "--set-key",
+                "--model",
+                "m",
+            ],
+            "k2\n",
+        )
+        .await
+        .json();
+    assert_eq!(with_field["profile"]["name"], "routed");
+    assert_eq!(fake.secrets().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn profiles_update_set_key_refuses_an_empty_key_or_unknown_profile_before_changing_anything()
+{
+    let (env, fake) = paired().await;
+    let empty = env
+        .run(&["profiles", "update", "routed", "--set-key"], "\n")
+        .await;
+    assert_eq!(empty.code, 2, "{empty:?}");
+    let unknown = env
+        .run(&["profiles", "update", "nope", "--set-key"], "k\n")
+        .await;
+    assert_eq!(unknown.code, 2, "{unknown:?}");
+    assert!(
+        unknown.stderr.contains("no profile named nope"),
+        "{unknown:?}"
+    );
+    assert!(fake.secrets().is_empty());
+}

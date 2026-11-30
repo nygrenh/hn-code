@@ -5,11 +5,11 @@ use std::io::Read;
 
 use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
-use client_state::re_exports::SessionId;
+use client_state::re_exports::{ProfileId, SessionId};
 use client_state::view::{
-    BlockKind, BlockState, ClientEvent, ContentView, Delivery, DeltaPreference, FollowMode, Intent,
-    IntentReply, Mutation, Q, SessionView, StopRequest, SyncState, TranscriptEntry, TurnFinish,
-    TurnOverrides, TurnView,
+    BlockKind, BlockState, ClientEvent, ContentView, Delivery, DeltaPreference, FailureClass,
+    FollowMode, Intent, IntentReply, Mutation, Q, ReadRequest, SessionView, StopRequest, SyncState,
+    TranscriptEntry, TurnFinish, TurnOverrides, TurnView,
 };
 use serde_json::json;
 
@@ -97,7 +97,7 @@ pub(crate) async fn enqueue_turn(
     }
     let item_id = *item.id.id();
     let mut sink = PlainSink::new();
-    let (finish, turn) = client
+    let (finish, turn, profile) = client
         .watch_session(session, |view| {
             let own = only_item(view, item_id);
             if !json {
@@ -105,8 +105,13 @@ pub(crate) async fn enqueue_turn(
                     output::line(&line)?;
                 }
             }
-            Ok(finished_turn(view, item_id)
-                .map(|(turn, finish)| (finish.clone(), turn_json(turn, finish, &reply_text(&own)))))
+            Ok(finished_turn(view, item_id).map(|(turn, finish)| {
+                (
+                    finish.clone(),
+                    turn_json(turn, finish, &reply_text(&own)),
+                    turn.profile,
+                )
+            }))
         })
         .await?;
     if json {
@@ -116,7 +121,40 @@ pub(crate) async fn enqueue_turn(
             "turn": turn,
         }))?;
     }
+    if !json && finish.failure_class == Some(FailureClass::ProviderAuth) {
+        let name = auth_profile_name(client, session.master(), profile).await;
+        output::note(&auth_hint(name.as_deref()))?;
+    }
     Ok(Exit::of_turn(finish.outcome))
+}
+
+/// Names the profile whose key the provider rejected, when the master lists it.
+async fn auth_profile_name(
+    client: &mut Client,
+    master: MasterId,
+    profile: Option<ProfileId>,
+) -> Option<String> {
+    let id = profile?;
+    let read = Intent::Read(ReadRequest::ListProfiles(master));
+    let IntentReply::Profiles { profiles, .. } = client.request(read).await.ok()? else {
+        return None;
+    };
+    profiles
+        .into_iter()
+        .find(|view| *view.id.id() == id)
+        .map(|profile| profile.name)
+}
+
+/// What to do about a rejected API key.
+pub(crate) fn auth_hint(profile: Option<&str>) -> String {
+    match profile {
+        Some(name) => format!(
+            "the provider rejected the API key of profile \"{name}\"; replace it with `tau profiles update \"{name}\" --set-key`"
+        ),
+        None => String::from(
+            "the provider rejected the API key; replace it with `tau profiles update <profile> --set-key`",
+        ),
+    }
 }
 
 fn turn_json(turn: &TurnView, finish: &TurnFinish, text: &str) -> serde_json::Value {

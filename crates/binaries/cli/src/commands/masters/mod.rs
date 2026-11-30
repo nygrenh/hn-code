@@ -17,12 +17,13 @@ use crate::output;
 use crate::secret::read_secret;
 use crate::store::Store;
 
-/// Pairs with the master an invite names; the invite is read from stdin.
+/// Pairs with the master an invite names; the invite is read from stdin. A
+/// master that is already registered gets its endpoints, label and device
+/// credential replaced ("updated"); a refused invite changes nothing.
 ///
 /// # Errors
 ///
-/// [`ErrorKind::Usage`] for a malformed invite or an already registered
-/// master, [`ErrorKind::Pairing`] when the master refuses the invite, and
+/// [`ErrorKind::Usage`] for a malformed invite, [`ErrorKind::Pairing`] when the master refuses the invite, and
 /// [`ErrorKind::Unreachable`] when it cannot be reached or is not the pinned key.
 pub(crate) async fn add(settings: &Settings, args: MastersAdd, json: bool) -> Result<Exit, Error> {
     let parts = read_invite(&args).await?;
@@ -36,9 +37,21 @@ pub(super) async fn add_parts(
     json: bool,
 ) -> Result<Exit, Error> {
     let device_name = args.device_name.clone().unwrap_or_else(default_device_name);
-    let invite = invite::into_invite(&parts, args.label.clone(), device_name);
-    let label = invite.label.clone();
     let mut client = Client::start(settings).await?;
+    let existing = client
+        .records()
+        .iter()
+        .find(|record| record.master_id() == parts.master())
+        .map(|record| record.label.clone());
+    let known = existing.is_some();
+    // Re-pairing keeps the stored name unless `--label` gives a new one.
+    let label = args
+        .label
+        .clone()
+        .or(existing)
+        .or_else(|| parts.label().map(str::to_owned));
+    let invite = invite::into_invite(&parts, label, device_name);
+    let label = invite.label.clone();
     let result = tokio::select! {
         result = pair(&mut client, invite) => result,
         () = super::interrupted() => Err(cli_err!(Interrupted, "pairing interrupted")),
@@ -56,9 +69,11 @@ pub(super) async fn add_parts(
         output::json_line(&json!({
             "master": record.as_ref().map(output::master),
             "device": { "id": device.id.to_string(), "name": device.name },
+            "updated": known,
         }))?;
     } else {
-        output::line(&format!("paired with {label} as {}", device.name))?;
+        let verb = if known { "updated" } else { "paired with" };
+        output::line(&format!("{verb} {label} as {}", device.name))?;
     }
     Ok(Exit::Success)
 }
@@ -82,13 +97,7 @@ async fn pair(
 ) -> Result<(MasterId, DeviceView), Error> {
     debug!(?invite, "pairing");
     let handle: ClientHandle = client.handle().clone();
-    let master = handle.add_master(invite).await.map_err(|error| {
-        if error.kind() == client_runtime::ErrorKind::AlreadyRegistered {
-            cli_err!(Usage, "this master is already registered", error)
-        } else {
-            Error::runtime(error)
-        }
-    })?;
+    let master = handle.add_master(invite).await.map_err(Error::runtime)?;
     let deadline = client.deadline();
     let mut device = None;
     loop {
@@ -187,9 +196,8 @@ pub(crate) async fn list(settings: &Settings, json: bool) -> Result<Exit, Error>
         let masters: Vec<_> = records.iter().map(output::master).collect();
         output::json_line(&json!({ "masters": masters }))?;
     } else {
-        for record in &records {
-            output::line(&output::master_text(record))?;
-        }
+        let rows: Vec<_> = records.iter().map(output::master_text).collect();
+        output::lines_or_note(&rows, "No masters yet. Set one up with `tau setup`.")?;
     }
     Ok(Exit::Success)
 }
@@ -269,7 +277,7 @@ pub(crate) async fn remove(
             "revoked": args.revoke,
         }))?;
     } else {
-        output::line(&format!("removed {label} ({master})"))?;
+        output::line(&format!("removed {label}"))?;
     }
     Ok(Exit::Success)
 }

@@ -186,3 +186,23 @@ async fn unarchive_refuses_an_unknown_project_before_sending() {
     assert_eq!(error_json(&unknown.stderr)["error"]["kind"], "usage");
     assert!(fake.seen().is_empty(), "nothing reached the master");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn add_checks_a_local_path_before_contacting_the_master() {
+    let (env, fake) = paired().await;
+    let before = fake.accepted();
+    let missing = env.path().join("missing");
+    let run = env
+        .run(&["projects", "add", "x", missing.to_str().unwrap()], "")
+        .await;
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("does not exist"), "{run:?}");
+    let plain = env.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let run = env
+        .run(&["projects", "add", "x", plain.to_str().unwrap()], "")
+        .await;
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("not a git repository"), "{run:?}");
+    assert_eq!(fake.accepted(), before, "the master was not contacted");
+}

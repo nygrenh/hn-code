@@ -2,7 +2,6 @@
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
-use client_state::re_exports::ProfileId;
 use client_state::view::{
     BaseUrlChange, Intent, IntentReply, Mutation, OpenRouterView, ProfileParams, ProfileView,
     ProviderView, ReadRequest, SecretBytes,
@@ -75,20 +74,54 @@ pub(crate) async fn update_profile(
     args: ProfilesUpdate,
     json: bool,
 ) -> Result<Exit, Error> {
+    let set_key = args.set_key;
+    if !set_key && !args.changes_fields() {
+        return Err(cli_err!(Usage, "nothing to change"));
+    }
+    let secret = if set_key {
+        let input = blocking(|| read_secret("New API key: ")).await?;
+        if input.is_empty() {
+            return Err(cli_err!(Usage, "empty API key"));
+        }
+        Some(SecretBytes::new(input.take()))
+    } else {
+        None
+    };
     let (mut client, master) = connect(settings, wanted).await?;
-    let result = update_on(&mut client, master, args).await;
+    let result = update_on(&mut client, master, args, secret).await;
     client.shutdown().await;
-    print_profile(result?, json)
+    let reply = result?;
+    if set_key
+        && !json
+        && let IntentReply::Profile(profile, _) = &reply
+    {
+        output::line(&format!("replaced the API key of profile {}", profile.name))?;
+    }
+    print_profile(reply, json)
 }
 
 async fn update_on(
     client: &mut Client,
     master: MasterId,
     args: ProfilesUpdate,
+    secret: Option<SecretBytes>,
 ) -> Result<IntentReply, Error> {
-    let current = find_profile(client, master, args.profile).await?;
-    let update = update_of(&current, args)?;
-    client.request(Intent::Mutate(update)).await
+    let current = find_profile(client, master, &args.profile).await?;
+    let profile = *current.id.id();
+    let mut reply = None;
+    if args.changes_fields() {
+        let update = update_of(&current, args)?;
+        reply = Some(client.request(Intent::Mutate(update)).await?);
+    }
+    if let Some(secret) = secret {
+        let set = Mutation::SetProfileSecret {
+            master,
+            profile,
+            secret,
+        };
+        reply = Some(client.request(Intent::Mutate(set)).await?);
+    }
+    reply.ok_or_else(|| cli_err!(Usage, "nothing to change"))
 }
 
 /// The change `args` makes to `current`.
@@ -143,16 +176,13 @@ pub(crate) fn update_of(current: &ProfileView, args: ProfilesUpdate) -> Result<M
 async fn find_profile(
     client: &mut Client,
     master: MasterId,
-    profile: ProfileId,
+    wanted: &str,
 ) -> Result<ProfileView, Error> {
     let read = Intent::Read(ReadRequest::ListProfiles(master));
     let IntentReply::Profiles { profiles, .. } = client.request(read).await? else {
         return Err(unexpected());
     };
-    profiles
-        .into_iter()
-        .find(|view| *view.id.id() == profile)
-        .ok_or_else(|| cli_err!(Usage, format!("no profile {profile}")))
+    resolve_profile(profiles, wanted)
 }
 
 pub(super) fn print_profile(reply: IntentReply, json: bool) -> Result<Exit, Error> {
@@ -195,9 +225,39 @@ pub(crate) async fn list_profiles(
             "title_profile": title_profile.map(|profile| profile.to_string()),
         }))?;
     } else {
-        for profile in &profiles {
-            output::line(&output::profile_text(profile))?;
-        }
+        let rows: Vec<_> = profiles.iter().map(output::profile_text).collect();
+        output::lines_or_note(
+            &rows,
+            "No profiles yet. Create one with `tau setup` or `tau profiles add`.",
+        )?;
     }
     Ok(Exit::Success)
+}
+
+/// The profile whose name or id is `wanted`.
+///
+/// # Errors
+///
+/// [`ErrorKind::Usage`] when none or several match.
+pub(crate) fn resolve_profile(
+    profiles: Vec<ProfileView>,
+    wanted: &str,
+) -> Result<ProfileView, Error> {
+    let mut found: Vec<ProfileView> = profiles
+        .into_iter()
+        .filter(|view| view.name == wanted || view.id.id().to_string() == wanted)
+        .collect();
+    match found.len() {
+        1 => found
+            .pop()
+            .ok_or_else(|| cli_err!(Usage, "no such profile")),
+        0 => Err(cli_err!(
+            Usage,
+            format!("no profile named {wanted}; list them with `tau profiles ls`")
+        )),
+        _ => Err(cli_err!(
+            Usage,
+            format!("several profiles are named {wanted}; use the profile id")
+        )),
+    }
 }

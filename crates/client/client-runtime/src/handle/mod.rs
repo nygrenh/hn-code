@@ -171,9 +171,13 @@ impl ClientHandle {
     ///
     /// [`ErrorKind::Entropy`] when no keypair can be generated,
     /// [`ErrorKind::LocalStore`] when the wall clock is unreadable,
-    /// [`ErrorKind::AlreadyRegistered`] when the master is known (pair it with
-    /// [`Intent::Pair`] instead), [`ErrorKind::Busy`] at the master limit and
-    /// [`ErrorKind::ShuttingDown`]. Nothing is registered on error.
+    /// [`ErrorKind::Busy`] at the master limit and [`ErrorKind::ShuttingDown`].
+    /// Nothing is registered on error.
+    ///
+    /// A master that is already known is re-paired: its live connection state
+    /// is replaced, and its stored endpoints, label and credential are
+    /// overwritten once the master answers `Paired`. Its cache is kept; a
+    /// failed pairing leaves the stored entry unchanged.
     ///
     /// # Cancellation
     ///

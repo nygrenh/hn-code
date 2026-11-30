@@ -189,9 +189,11 @@ fn print_one(label: &str, rows: Rows, json: bool) -> Result<Exit, Error> {
         if rows.source == ViewSource::Cache {
             eprintln!("tau: {label} is offline; showing cached sessions");
         }
-        for row in &rows.sessions {
-            output::line(&output::session_text(row))?;
-        }
+        let lines: Vec<_> = rows.sessions.iter().map(output::session_text).collect();
+        output::lines_or_note(
+            &lines,
+            "No sessions yet. Create one with `tau sessions new` or `tau setup`.",
+        )?;
     }
     Ok(Exit::Success)
 }
@@ -247,7 +249,7 @@ pub(crate) fn listing_json(listing: &Listing) -> Value {
 
 /// One master's group as indented text lines.
 pub(crate) fn listing_text(listing: &Listing) -> Vec<String> {
-    let mut header = format!("{} ({})", listing.label, listing.master);
+    let mut header = listing.label.clone();
     let rows = match &listing.rows {
         Ok(rows) => rows,
         Err(error) => {

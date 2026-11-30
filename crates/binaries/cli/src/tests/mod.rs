@@ -15,6 +15,7 @@ mod exit;
 mod history;
 mod invite;
 mod live;
+mod local;
 mod plain;
 mod profiles;
 mod queue;

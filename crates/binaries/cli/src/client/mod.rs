@@ -153,6 +153,16 @@ impl Client {
         label_of(&self.records, master)
     }
 
+    /// The "could not be reached" message for `master`, with its address and a fix.
+    fn unreachable_text(&self, master: MasterId, timed_out: bool) -> String {
+        unreachable_message(
+            self.records
+                .iter()
+                .find(|record| record.master_id() == master),
+            timed_out,
+        )
+    }
+
     /// A deadline one timeout from now.
     pub(crate) fn deadline(&self) -> tokio::time::Instant {
         tokio::time::Instant::now() + self.timeout
@@ -178,10 +188,7 @@ impl Client {
     pub(crate) async fn ready(&mut self, master: MasterId) -> Result<(), Error> {
         match self.ready_or_cached(master, Offline::Refuse).await? {
             Reach::Online => Ok(()),
-            Reach::Cached => Err(cli_err!(
-                Unreachable,
-                "the master could not be reached in time"
-            )),
+            Reach::Cached => Err(cli_err!(Unreachable, self.unreachable_text(master, true))),
         }
     }
 
@@ -220,7 +227,7 @@ impl Client {
                 if cached {
                     return Ok(Reach::Cached);
                 }
-                return Err(cli_err!(Unreachable, "the master could not be reached"));
+                return Err(cli_err!(Unreachable, self.unreachable_text(master, false)));
             }
             match phase {
                 Some(MasterPhase::Ready) => return Ok(Reach::Online),
@@ -262,7 +269,7 @@ impl Client {
                     if cached {
                         return Ok(Reach::Cached);
                     }
-                    return Err(cli_err!(Unreachable, "the master could not be reached in time"));
+                    return Err(cli_err!(Unreachable, self.unreachable_text(master, true)));
                 }
             }
         }
@@ -528,6 +535,33 @@ pub(crate) const fn operation_name(operation: LocalStoreOperation) -> &'static s
         LocalStoreOperation::QueueFull => "queue_full",
         _ => "store_write",
     }
+}
+
+/// Names the master and its address and says what to do about it.
+pub(crate) fn unreachable_message(record: Option<&RegistryRecord>, timed_out: bool) -> String {
+    let when = if timed_out { " in time" } else { "" };
+    let Some(record) = record else {
+        return format!("the master could not be reached{when}");
+    };
+    let address = record.endpoints.first().map_or("", String::as_str);
+    let fix = if is_loopback(address) {
+        "it runs on this machine; start it with `tau master start`"
+    } else {
+        "check your network connection and that the master is running"
+    };
+    format!(
+        "the master \"{}\" could not be reached{when} at {address}; {fix}",
+        record.label
+    )
+}
+
+pub(crate) fn is_loopback(endpoint: &str) -> bool {
+    let host = endpoint
+        .split_once("://")
+        .map_or(endpoint, |(_, rest)| rest);
+    ["127.", "localhost", "[::1]"]
+        .iter()
+        .any(|prefix| host.starts_with(prefix))
 }
 
 fn label_of(records: &[RegistryRecord], master: MasterId) -> Option<String> {
