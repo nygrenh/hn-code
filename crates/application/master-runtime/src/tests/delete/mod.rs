@@ -286,12 +286,17 @@ async fn a_delete_drops_the_catalog_attention_state_of_the_session() {
         .await
         .parts()
         .session_id;
-    enqueue(&runtime, session_id, "hi").await;
-    wait_for("an idle session after a turn", || async {
+    let item = enqueue(&runtime, session_id, "hi").await;
+    // Delete checks the live actor status, so wait for the item and the actor, not the index.
+    wait_for("a finished turn and an idle actor", || async {
+        let state = env.item(session_id, item).await.state().clone();
+        let live = runtime.session_status(session_id).await.ok()?.status;
+        (state == ItemState::Succeeded && live == session::SessionStatus::Idle).then_some(())
+    })
+    .await;
+    wait_for("an idle catalog entry", || async {
         let entry = runtime.get_session(session_id).await.ok()?;
-        let summary = &entry.parts().summary;
-        (summary.status == catalog::SessionStatus::Idle && summary.indexed_through.get() > 1)
-            .then_some(())
+        (entry.parts().summary.status == catalog::SessionStatus::Idle).then_some(())
     })
     .await;
     assert_eq!(runtime.catalog_tracked().await, Some(1));
