@@ -3,7 +3,9 @@
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
-use client_state::view::{IntentFailure, PreconditionView, RpcFailureDetail};
+use client_state::view::IntentFailure;
+
+use crate::errors::{human_failure, human_pairing};
 
 /// What a tracked intent was for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,14 +37,14 @@ impl Request {
 
     const fn action(self) -> &'static str {
         match self {
-            Self::Pair(_) => "Pairing failed",
+            Self::Pair(_) => "Connecting failed",
             Self::Devices(_) => "Devices could not be listed",
-            Self::Invites(_) => "Invites could not be listed",
+            Self::Invites(_) => "Connection links could not be listed",
             Self::Rename(_) => "The device was not renamed",
             Self::RevokeDevice(_) => "The device was not revoked",
             Self::RevokeSelf(_) => "This device was not revoked, so the master was kept",
-            Self::CreateInvite(_) => "No invite was created",
-            Self::RevokeInvite(_) => "The invite was not revoked",
+            Self::CreateInvite(_) => "No connection link was created",
+            Self::RevokeInvite(_) => "The connection link was not revoked",
         }
     }
 }
@@ -50,20 +52,9 @@ impl Request {
 /// What the pane says when `request` fails with `failure`.
 pub(crate) fn failure_text(request: Request, failure: &IntentFailure) -> String {
     let action = request.action();
-    let reason = match failure {
-        IntentFailure::Conflict(rpc) | IntentFailure::Rejected(rpc) => match rpc.detail {
-            RpcFailureDetail::Precondition(PreconditionView::LastDevice) => String::from(
-                "it is the master's last active device; revoke it on the master itself",
-            ),
-            RpcFailureDetail::Precondition(PreconditionView::InviteConsumed) => {
-                String::from("the invite was used, expired or revoked; create a new one")
-            }
-            _ => rpc.message.clone(),
-        },
-        IntentFailure::NotConnected | IntentFailure::ConnectionLost => {
-            String::from("the master is not connected; connect it and try again")
-        }
-        other => other.to_string(),
+    let reason = match (request, failure) {
+        (Request::Pair(_), IntentFailure::Rejected(rpc)) => human_pairing(rpc),
+        _ => human_failure(failure),
     };
-    format!("{action}: {reason}")
+    format!("{action}. {reason}")
 }

@@ -1,0 +1,147 @@
+//! Every failure maps to plain text with no codes, wire words or Debug output.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use client_state::view::{
+    ApprovalState, IntentFailure, NotFoundEntity, PreconditionView, RpcCode, RpcFailure,
+    RpcFailureDetail,
+};
+
+use crate::errors::{human_failure, human_pairing, human_rpc, with_reason};
+
+const RAW: &str = "RAW_WIRE_TEXT E_42";
+const JARGON: [&str; 9] = [
+    "idempotency",
+    "malformed",
+    "expected",
+    "in flight",
+    "outbox",
+    "RAW_WIRE",
+    "E_42",
+    "{",
+    "Unknown",
+];
+
+fn rpc(code: RpcCode, detail: RpcFailureDetail) -> RpcFailure {
+    RpcFailure {
+        code,
+        message: RAW.into(),
+        retry_after_ms: Some(2500),
+        detail,
+    }
+}
+
+fn plain(text: &str) {
+    assert!(!text.trim().is_empty());
+    assert!(text.ends_with('.'), "{text}");
+    for word in JARGON {
+        assert!(!text.contains(word), "{word} in {text}");
+    }
+}
+
+fn every_failure() -> Vec<IntentFailure> {
+    let failure = rpc(RpcCode::Internal, RpcFailureDetail::None);
+    vec![
+        IntentFailure::UnknownMaster,
+        IntentFailure::NotConnected,
+        IntentFailure::Busy,
+        IntentFailure::OutboxFull,
+        IntentFailure::EntropyUnavailable,
+        IntentFailure::InvalidRequest {
+            field: "repo_path".into(),
+        },
+        IntentFailure::TooLarge,
+        IntentFailure::Timeout,
+        IntentFailure::ConnectionLost,
+        IntentFailure::UnexpectedResponse {
+            expected: "Projects".into(),
+            actual: "Sessions".into(),
+        },
+        IntentFailure::MalformedResponse,
+        IntentFailure::Rejected(failure.clone()),
+        IntentFailure::Conflict(failure.clone()),
+        IntentFailure::IdempotencyConflict(failure),
+        IntentFailure::Abandoned,
+        IntentFailure::Discarded,
+        IntentFailure::UploadFailed,
+        IntentFailure::MasterUnavailable,
+        IntentFailure::ApprovalResolved {
+            state: ApprovalState::Approved,
+            by: None,
+        },
+    ]
+}
+
+#[test]
+fn every_intent_failure_is_plain_text() {
+    for failure in every_failure() {
+        plain(&human_failure(&failure));
+    }
+}
+
+#[test]
+fn every_rpc_code_is_plain_and_never_echoes_the_wire_message() {
+    for code in (0..=20).map(RpcCode::from_code) {
+        let failure = rpc(code, RpcFailureDetail::None);
+        plain(&human_rpc(&failure));
+        plain(&human_pairing(&failure));
+    }
+}
+
+#[test]
+fn details_pick_the_specific_sentence() {
+    let precondition = |view| {
+        human_rpc(&rpc(
+            RpcCode::PreconditionFailed,
+            RpcFailureDetail::Precondition(view),
+        ))
+    };
+    for view in [
+        PreconditionView::Revision(3),
+        PreconditionView::Archived,
+        PreconditionView::ProjectArchived,
+        PreconditionView::NameTaken,
+        PreconditionView::InUse(2),
+        PreconditionView::ActiveSessions(2),
+        PreconditionView::LastDevice,
+        PreconditionView::InviteConsumed,
+        PreconditionView::UploadIncomplete,
+        PreconditionView::LaneMismatch,
+        PreconditionView::Other,
+    ] {
+        plain(&precondition(view));
+    }
+    assert!(precondition(PreconditionView::NameTaken).contains("taken"));
+    assert!(precondition(PreconditionView::InviteConsumed).contains("used, expired or revoked"));
+    let missing = human_rpc(&rpc(
+        RpcCode::NotFound,
+        RpcFailureDetail::NotFound(NotFoundEntity::Profile),
+    ));
+    assert!(missing.contains("model profile"));
+    let field = human_rpc(&rpc(
+        RpcCode::InvalidRequest,
+        RpcFailureDetail::Field("repo_path".into()),
+    ));
+    assert!(field.contains("repo path"), "{field}");
+}
+
+#[test]
+fn busy_says_how_long_to_wait() {
+    let text = human_rpc(&rpc(RpcCode::Busy, RpcFailureDetail::None));
+    assert!(text.contains("3 s"), "{text}");
+}
+
+#[test]
+fn a_refused_connection_link_says_what_to_do() {
+    let text = human_pairing(&rpc(RpcCode::Unauthorized, RpcFailureDetail::None));
+    assert!(text.contains("create a new one"), "{text}");
+}
+
+#[test]
+fn text_errors_keep_their_short_reason() {
+    assert_eq!(
+        with_reason("The master did not start", "timed out."),
+        "The master did not start: timed out."
+    );
+    assert_eq!(with_reason("It failed", "  "), "It failed.");
+}

@@ -24,7 +24,9 @@ use crate::live::IntentSink;
 use crate::model::Model;
 use crate::persist::UiState;
 
-use super::{ConnMsg, MasterEntry, NewInvite, SecretText, invite, store};
+use crate::wizard::Nav;
+
+use super::{ConnMsg, ConnectMode, DeviceMsg, MasterEntry, NewInvite, SecretText, invite, store};
 
 mod manage;
 mod pairing;
@@ -139,6 +141,16 @@ fn app_with(phase: Option<MasterPhase>) -> (App, Arc<Recorder>) {
 
 fn send(app: &mut App, m: ConnMsg) {
     drop(app.update(Message::Connection(m)));
+}
+
+/// Pastes nothing; presses Connect for a link already typed.
+fn submit(app: &mut App) {
+    app.connection.add.mode = ConnectMode::Remote;
+    send(app, ConnMsg::ConnectGo);
+}
+
+fn dev(app: &mut App, m: DeviceMsg) {
+    send(app, ConnMsg::Device(m));
 }
 
 fn event(app: &mut App, e: ClientEvent) {

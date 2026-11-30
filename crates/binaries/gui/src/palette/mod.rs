@@ -37,6 +37,7 @@ pub(crate) const MAX_RECENT: usize = 4;
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Section {
     Recent,
+    Setup,
     Sessions,
     Panes,
     Layout,
@@ -48,6 +49,7 @@ impl Section {
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Recent => "RECENT",
+            Self::Setup => "SETUP",
             Self::Sessions => "SESSIONS",
             Self::Panes => "PANES",
             Self::Layout => "LAYOUT",
@@ -71,6 +73,10 @@ pub(crate) enum Cmd {
     ToggleSidebar,
     Settings,
     Profiles,
+    /// The Setup checklist.
+    Setup,
+    /// Connect another master.
+    AddMaster,
     ProjectWizard,
     SessionWizard,
     SessionSettings(Q<SessionId>),

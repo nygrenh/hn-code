@@ -1,5 +1,5 @@
-//! The masters pane: pairing by pasted invite, connection state, auto-connect,
-//! removal, and each master's devices and invites (S3-1 §3.5, §7.3, §7.4).
+//! Masters: pairing by connection link, connection state, auto-connect,
+//! removal, each master's devices and links, and the connect-a-device wizard.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
@@ -10,16 +10,20 @@ use client_state::re_exports::Timestamp;
 use client_state::re_exports::{DeviceId, InviteId};
 use client_state::view::{CreatedInvite, DeviceInfoView, IntentId, InviteInfoView};
 
+pub(crate) use connect::{ConnectMode, Opts, connect_blocked, connect_form, connect_primary};
+pub(crate) use device::{DeviceMsg, DeviceWizard, view as device_view};
 pub(crate) use entries::MasterEntry;
 pub(crate) use invite::SecretText;
 pub(crate) use requests::Request;
 pub(crate) use update::Routed;
 pub(crate) use view::view;
 
+mod connect;
+mod device;
 mod entries;
 mod invite;
+mod local;
 mod requests;
-mod setup;
 mod store;
 mod update;
 mod view;
@@ -36,11 +40,15 @@ pub(crate) const MAX_REQUESTS: usize = 64;
 #[derive(Clone, Debug)]
 pub(crate) enum ConnMsg {
     Open,
+    /// Opens the connect-a-device wizard.
     ConnectDevice,
-    SetupConnect,
+    Device(DeviceMsg),
     CredentialSaved(MasterId),
     CredentialSaveFailed(MasterId, String),
-    StartLocal,
+    /// The connect form's primary action.
+    ConnectGo,
+    ConnectMode(ConnectMode),
+    ToggleReveal,
     LocalStarted(Result<SecretText, String>),
     Close,
     /// Opens the pane on one master.
@@ -51,7 +59,6 @@ pub(crate) enum ConnMsg {
     InviteText(SecretText),
     LabelText(String),
     DeviceNameText(String),
-    SubmitInvite,
     /// `add_master` returned.
     Added(Result<MasterId, String>),
     Connect(MasterId),
@@ -71,14 +78,6 @@ pub(crate) enum ConnMsg {
     RevokeAsk(DeviceId),
     RevokeConfirm,
     RevokeCancel,
-    InviteLabel(String),
-    InviteTtl(u32),
-    ReviewInvite,
-    BackInvite,
-    CreateInvite,
-    RevealLink,
-    CopyLink,
-    DismissCreated,
     RevokeInvite(InviteId),
     DismissStatus,
 }
@@ -90,10 +89,15 @@ pub(crate) struct Status {
     pub(crate) error: bool,
 }
 
-/// The "Add master" form. The pasted invite is cleared after every submit.
+/// The connect form. The pasted link is cleared once it is sent.
 #[derive(Clone, Debug)]
 pub(crate) struct AddForm {
     pub(crate) open: bool,
+    pub(crate) mode: ConnectMode,
+    /// Whether the link is shown in clear text.
+    pub(crate) reveal: bool,
+    /// Whether the primary action was pressed on an invalid form.
+    pub(crate) attempted: bool,
     pub(crate) uri: SecretText,
     pub(crate) label: String,
     pub(crate) device_name: String,
@@ -103,6 +107,9 @@ impl Default for AddForm {
     fn default() -> Self {
         Self {
             open: false,
+            mode: ConnectMode::Local,
+            reveal: false,
+            attempted: false,
             uri: SecretText::default(),
             label: String::new(),
             device_name: invite::default_device_name(),
@@ -153,7 +160,6 @@ pub(crate) struct Detail {
     pub(crate) confirm_revoke: Option<DeviceId>,
     pub(crate) invite_label: String,
     pub(crate) ttl_minutes: u32,
-    pub(crate) invite_review: bool,
     /// The invite just created; its code lives only here until dismissed.
     pub(crate) created: Option<NewInvite>,
     /// Whether the user asked to see the link.
@@ -170,7 +176,6 @@ impl Detail {
             confirm_revoke: None,
             invite_label: String::new(),
             ttl_minutes: 15,
-            invite_review: false,
             created: None,
             revealed: false,
         }
@@ -189,8 +194,8 @@ impl Detail {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Connections {
     pub(crate) open: bool,
-    /// First launch, enabled only after the registry has loaded successfully.
-    pub(crate) setup: bool,
+    /// The connect-a-device wizard, when open.
+    pub(crate) device: Option<DeviceWizard>,
     pub(crate) starting_local: bool,
     pub(crate) close_after_start: Option<iced::window::Id>,
     pub(crate) local_data_dir: Option<std::path::PathBuf>,

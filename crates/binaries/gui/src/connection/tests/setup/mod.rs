@@ -1,69 +1,102 @@
-//! First-launch transitions and failed startup leave recovery available.
+//! Connect flow states: choice, link validation, local start and failures.
 use crate::prelude::*;
+
+use crate::connection::{connect_blocked, connect_primary};
 
 use super::*;
 
 #[test]
-fn demo_and_runtime_failure_do_not_open_first_launch() {
+fn demo_and_runtime_failure_do_not_open_the_masters_pane_or_setup() {
     let mut app = App::new(Model::default(), UiState::default(), true, None);
-    assert!(!app.connection.setup);
     assert!(!app.connection.open);
+    assert!(!app.onboarding_visible());
     drop(app.update(Message::Started(Err("registry unavailable".into()))));
-    assert!(!app.connection.setup);
     assert!(!app.connection.open);
+    assert!(!app.onboarding_visible());
 }
 
 #[test]
-fn pairing_waits_for_persistence_before_opening_models() {
+fn the_local_choice_is_the_default_and_needs_no_link() {
     let (mut app, _) = app_with(None);
-    app.connection.setup = true;
-    app.connection.open = true;
-    app.connection.pairing = Some(master());
-    event(
-        &mut app,
-        ClientEvent::Paired {
-            master: master(),
-            device_name: "laptop".into(),
-            device: own_device(),
-        },
-    );
-    assert!(app.connection.setup);
-    assert_eq!(app.connection.pairing, Some(master()));
-    send(&mut app, ConnMsg::StartLocal);
-    send(&mut app, ConnMsg::SetupConnect);
-    assert!(!app.connection.starting_local);
-    assert!(!app.connection.add.open);
-    assert!(app.profiles.is_none());
-    drop(app.update(Message::RuntimeNotice(
-        "device key could not be saved".into(),
-    )));
-    assert!(app.connection.setup);
-    send(&mut app, ConnMsg::CredentialSaved(master()));
-    assert!(!app.connection.setup);
-    assert!(!app.connection.open);
-    assert_eq!(app.profiles.as_ref().unwrap().master, Some(master()));
+    app.connection.local_data_dir = Some("/data".into());
+    assert_eq!(app.connection.add.mode, ConnectMode::Local);
+    assert_eq!(connect_blocked(&app.connection, true), None);
+    assert_eq!(connect_primary(&app.connection), "Start master and connect");
+    assert!(connect_blocked(&app.connection, false).is_some());
+    app.connection.local_data_dir = None;
+    assert!(connect_blocked(&app.connection, true).is_some());
+}
+
+#[test]
+fn the_remote_choice_validates_the_link_before_connecting() {
+    let (mut app, recorder) = app_with(None);
+    send(&mut app, ConnMsg::ConnectMode(ConnectMode::Remote));
+    assert_eq!(connect_primary(&app.connection), "Connect");
+    let blocked = connect_blocked(&app.connection, true);
+    assert_eq!(blocked, Some("Paste a connection link to continue"));
+    send(&mut app, ConnMsg::InviteText(secret("https://example.com")));
+    let blocked = connect_blocked(&app.connection, true).unwrap();
+    assert!(blocked.contains("not a connection link"), "{blocked}");
+    send(&mut app, ConnMsg::InviteText(secret("tau://pair?key=zz")));
+    let blocked = connect_blocked(&app.connection, true).unwrap();
+    assert!(blocked.contains("incomplete or damaged"), "{blocked}");
+    assert!(!blocked.contains("zz"));
+    send(&mut app, ConnMsg::ConnectGo);
+    assert!(recorder.take().is_empty(), "a blocked press sends nothing");
+    assert!(app.connection.add.attempted);
+    send(&mut app, ConnMsg::InviteText(secret(&uri())));
+    assert_eq!(connect_blocked(&app.connection, true), None);
+    drop(app.view());
+}
+
+#[test]
+fn the_link_is_hidden_until_asked_and_the_field_view_builds() {
+    let (mut app, _) = app_with(None);
+    send(&mut app, ConnMsg::ConnectMode(ConnectMode::Remote));
+    assert!(!app.connection.add.reveal);
+    send(&mut app, ConnMsg::ToggleReveal);
+    assert!(app.connection.add.reveal);
+    send(&mut app, ConnMsg::AddOpen);
+    drop(app.view());
+}
+
+#[test]
+fn a_failed_pair_keeps_the_typed_names_for_another_try() {
+    let (mut app, _) = app_with(Some(MasterPhase::PairingRequired));
+    send(&mut app, ConnMsg::LabelText("Office".into()));
+    send(&mut app, ConnMsg::DeviceNameText("desk".into()));
+    send(&mut app, ConnMsg::InviteText(secret(&uri())));
+    submit(&mut app);
+    assert!(app.connection.add.uri.is_blank());
+    assert_eq!(app.connection.add.label, "Office");
+    assert_eq!(app.connection.add.device_name, "desk");
 }
 
 #[test]
 fn local_start_failure_allows_retry_and_stale_results_are_ignored() {
     let (mut app, _) = app_with(None);
-    app.connection.setup = true;
     app.connection.starting_local = true;
     send(&mut app, ConnMsg::LocalStarted(Err("timed out".into())));
     assert!(!app.connection.starting_local);
-    assert!(app.connection.setup);
+    assert!(status(&app).contains("did not start"));
     assert!(status(&app).contains("timed out"));
     send(&mut app, ConnMsg::LocalStarted(Ok(secret(&uri()))));
     assert!(app.connection.add.uri.is_blank());
     assert!(app.connection.pairing.is_none());
-    send(&mut app, ConnMsg::SetupConnect);
-    assert!(app.connection.add.open);
+}
+
+#[test]
+fn a_started_local_master_is_paired_under_a_friendly_name() {
+    let (mut app, _) = app_with(None);
+    app.connection.starting_local = true;
+    send(&mut app, ConnMsg::LocalStarted(Ok(secret(&uri()))));
+    assert_eq!(app.connection.add.label, "This computer");
+    assert!(!app.connection.starting_local);
 }
 
 #[test]
 fn closing_during_local_start_waits_for_the_startup_result() {
     let (mut app, _) = app_with(None);
-    app.connection.setup = true;
     app.connection.starting_local = true;
     let window = iced::window::Id::unique();
     drop(app.update(Message::CloseRequested(window)));
@@ -77,18 +110,39 @@ fn closing_during_local_start_waits_for_the_startup_result() {
 }
 
 #[test]
-fn failed_credential_save_keeps_setup_and_unlocks_pairing_retry() {
+fn failed_credential_save_unlocks_pairing_and_explains() {
     let (mut app, _) = app_with(None);
-    app.connection.setup = true;
     app.connection.pairing = Some(master());
     send(
         &mut app,
         ConnMsg::CredentialSaveFailed(master(), "disk full".into()),
     );
-    assert!(app.connection.setup);
     assert!(app.connection.pairing.is_none());
-    assert!(app.profiles.is_none());
     assert!(status(&app).contains("paste a new connection link"));
-    send(&mut app, ConnMsg::SetupConnect);
-    assert!(app.connection.add.open);
+    assert!(app.notice.as_deref().unwrap().contains("disk full"));
+}
+
+#[test]
+fn pairing_refusals_are_plain_text() {
+    let (mut app, _) = app_with(Some(MasterPhase::PairingRequired));
+    let failure = RpcFailure {
+        code: RpcCode::Unauthorized,
+        message: String::from("pairing code mismatch (E_PAIR_7)"),
+        retry_after_ms: None,
+        detail: RpcFailureDetail::None,
+    };
+    event(
+        &mut app,
+        ClientEvent::PairingFailed {
+            master: master(),
+            failure,
+        },
+    );
+    let text = status(&app);
+    assert!(
+        text.contains("Home did not accept the connection"),
+        "{text}"
+    );
+    assert!(text.contains("create a new one"), "{text}");
+    assert!(!text.contains("E_PAIR_7"));
 }

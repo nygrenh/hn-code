@@ -32,6 +32,10 @@ impl App {
             };
         }
         if let Key::Named(named) = key.as_ref() {
+            // An open wizard gets Escape through its own listener.
+            if named == Named::Escape && self.wizard_keys_active() {
+                return Task::none();
+            }
             if named == Named::Escape
                 && let Some(task) = self.close_top_overlay()
             {

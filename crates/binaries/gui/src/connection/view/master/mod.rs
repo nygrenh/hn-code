@@ -11,46 +11,38 @@ use crate::theme;
 use crate::ui::{Look, SEMIBOLD};
 
 use super::super::update::msg;
-use super::super::{ConnMsg, Connections, MasterEntry, SecretText};
+use super::super::{
+    ConnMsg, Connections, MasterEntry, Opts, connect_blocked, connect_form, connect_primary,
+};
 use super::{action, danger, detail, heading};
+use crate::wizard::{outline, solid};
 
-/// The paste dialog. The field is masked and emptied after every submit.
-pub(super) fn add_form(l: Look, c: &Connections) -> Element<'_, Message> {
+/// The connect form with its own Cancel and Connect buttons.
+pub(super) fn add_form(l: Look, c: &Connections, live: bool) -> Element<'_, Message> {
     let p = l.pal;
-    let busy = c.pairing.is_some();
-    let uri = text_input("tau://pair?…", c.add.uri.expose())
-        .secure(true)
-        .on_input(|s| msg(ConnMsg::InviteText(SecretText::new(s))))
-        .on_submit(msg(ConnMsg::SubmitInvite))
-        .padding([6, 10])
-        .style(theme::field(p));
-    let label = text_input("Label (optional)", &c.add.label)
-        .on_input(|s| msg(ConnMsg::LabelText(s)))
-        .padding([6, 10])
-        .style(theme::field(p));
-    let device = text_input("This device's name", &c.add.device_name)
-        .on_input(|s| msg(ConnMsg::DeviceNameText(s)))
-        .padding([6, 10])
-        .style(theme::field(p));
-    let submit = (!busy && !c.add.uri.is_blank()).then_some(ConnMsg::SubmitInvite);
-    column![
-        heading(l, "ADD MASTER"),
-        l.label(
-            "Paste an invite from `tau-master invite` or another device's Connection links.",
-            12.0,
-            p.muted
-        ),
-        uri,
-        label,
-        device,
-        row![
-            Space::new().width(Fill),
-            action(l, "Cancel", Some(ConnMsg::AddCancel)),
-            action(l, "Pair", submit),
+    let blocked = connect_blocked(c, live);
+    let opts = Opts {
+        device: true,
+        explain: false,
+        enter: true,
+    };
+    let go = blocked.is_none().then(|| msg(ConnMsg::ConnectGo));
+    let mut buttons = row![Space::new().width(Fill)].spacing(8).align_y(Center);
+    if let Some(reason) = blocked {
+        buttons = buttons.push(l.label(reason, 12.0, p.muted));
+    }
+    buttons = buttons
+        .push(outline(l, "Cancel", msg(ConnMsg::AddCancel)))
+        .push(solid(l, connect_primary(c), go));
+    scrollable(
+        column![
+            heading(l, "ADD A MASTER"),
+            connect_form(l, c, opts),
+            buttons
         ]
-        .spacing(8),
-    ]
-    .spacing(10)
+        .spacing(14),
+    )
+    .height(Fill)
     .into()
 }
 
@@ -80,7 +72,6 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
             l.label(phase_text(m.phase), 12.0, p.muted),
         ]
         .align_y(Center),
-        l.mono(m.id.to_short_string(), 11.0, p.faint),
         l.mono(m.endpoints.join("  "), 11.0, p.faint),
     ]
     .spacing(6);
@@ -95,14 +86,7 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
         col = col.push(l.label("Removing…", 12.0, p.muted));
     }
     if let Some(d) = c.detail.as_ref().filter(|d| d.master == m.id) {
-        col = col.push(detail::view(
-            l,
-            m,
-            d,
-            c.requests
-                .values()
-                .any(|request| *request == crate::connection::Request::CreateInvite(m.id)),
-        ));
+        col = col.push(detail::view(l, m, d));
     }
     scrollable(col.spacing(12)).height(Fill).into()
 }
@@ -116,7 +100,7 @@ fn remove_confirm(l: Look, m: &MasterEntry, revoke: bool) -> Element<'_, Message
         .on_toggle_maybe(can_revoke.then_some(|on| msg(ConnMsg::RemoveRevoke(on))));
     let mut col = column![
         l.label(
-            "Forget this master here: its device key, cached sessions and unsent changes.",
+            "Forget this master on this computer: its device key, cached sessions and unsent changes.",
             12.0,
             p.muted
         ),

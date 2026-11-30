@@ -8,11 +8,14 @@ use crate::prelude::*;
 
 mod catalog;
 mod dock;
+mod errors;
 mod live;
+mod onboarding;
 mod prefs;
 mod shell;
 mod smoke;
 mod units;
+mod wizard;
 
 #[test]
 fn window_title_is_tau() {

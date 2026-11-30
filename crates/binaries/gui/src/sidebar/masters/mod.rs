@@ -72,8 +72,8 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
             .style(theme::outline(p))
             .on_press(Message::Connection(ConnMsg::AddOpen));
         let hint = column![
-            l.label("No master paired", 12.5, p.muted),
-            l.label("Paste an invite to pair.", 11.5, p.faint),
+            l.label("No master connected", 12.5, p.muted),
+            l.label("Connect one to start.", 11.5, p.faint),
             add,
         ]
         .spacing(4);

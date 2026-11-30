@@ -59,7 +59,7 @@ fn submitting_for_a_registered_master_sends_pair_and_clears_the_field() {
     let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
     send(&mut app, ConnMsg::AddOpen);
     send(&mut app, ConnMsg::InviteText(secret(&uri())));
-    send(&mut app, ConnMsg::SubmitInvite);
+    submit(&mut app);
     let sent = recorder.take();
     let [Intent::Pair { master: to, ticket }] = sent.as_slice() else {
         panic!("expected one pair intent, got {sent:?}");
@@ -68,21 +68,22 @@ fn submitting_for_a_registered_master_sends_pair_and_clears_the_field() {
     assert_eq!(ticket.invite_id, invite_id());
     assert_eq!(ticket.device_kind, DeviceKind::Gui);
     assert!(app.connection.add.uri.is_blank());
-    assert!(!app.connection.add.open);
     assert_eq!(app.connection.pairing, Some(master()));
 }
 
 #[test]
-fn malformed_submit_sends_nothing_and_clears_the_field() {
+fn malformed_submit_sends_nothing_and_keeps_the_link_for_correction() {
     let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
     send(&mut app, ConnMsg::AddOpen);
     send(&mut app, ConnMsg::InviteText(secret(LINK)));
-    send(&mut app, ConnMsg::SubmitInvite);
+    submit(&mut app);
     assert!(recorder.take().is_empty());
-    assert!(app.connection.add.uri.is_blank());
+    assert!(!app.connection.add.uri.is_blank());
     assert!(app.connection.add.open, "the form stays for another paste");
-    assert!(status(&app).starts_with("The invite cannot be used"));
-    assert!(!status(&app).contains(CODE_HEX));
+    assert!(app.connection.add.attempted);
+    let why = crate::connection::connect_blocked(&app.connection, true).unwrap();
+    assert!(why.contains("incomplete or damaged"), "{why}");
+    assert!(!why.contains(CODE_HEX));
     assert_eq!(app.connection.pairing, None);
 }
 
@@ -90,10 +91,10 @@ fn malformed_submit_sends_nothing_and_clears_the_field() {
 fn a_new_master_without_a_running_client_is_refused() {
     let (mut app, recorder) = app_with(None);
     send(&mut app, ConnMsg::InviteText(secret(&uri())));
-    send(&mut app, ConnMsg::SubmitInvite);
+    submit(&mut app);
     assert!(recorder.take().is_empty());
     assert!(app.connection.add.uri.is_blank());
-    assert!(status(&app).contains("not running"));
+    assert!(status(&app).contains("Restart Tau"));
     assert_eq!(app.connection.pairing, None);
 }
 
@@ -121,7 +122,7 @@ fn secrets_never_appear_in_debug_output() {
 fn paired_event_finishes_pairing_and_selects_the_master() {
     let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
     send(&mut app, ConnMsg::InviteText(secret(&uri())));
-    send(&mut app, ConnMsg::SubmitInvite);
+    submit(&mut app);
     recorder.take();
     let paired = ClientEvent::Paired {
         master: master(),
@@ -131,10 +132,7 @@ fn paired_event_finishes_pairing_and_selects_the_master() {
     let task = app.connection_event(paired);
     assert!(matches!(task, crate::connection::Routed::Handled(_)));
     assert_eq!(app.connection.pairing, None);
-    assert_eq!(
-        status(&app),
-        "Paired with Home as laptop; saving connection…"
-    );
+    assert_eq!(status(&app), "Connected to Home as laptop.");
     send(&mut app, ConnMsg::Select(master()));
     assert_eq!(app.connection.selected(), Some(master()));
 }
@@ -157,7 +155,9 @@ fn refused_invite_is_reported() {
         },
     );
     assert_eq!(app.connection.pairing, None);
-    assert!(status(&app).contains("refused the invite: pairing rejected"));
+    let text = status(&app);
+    assert!(text.contains("did not accept the connection"), "{text}");
+    assert!(!text.contains("pairing rejected"), "{text}");
 }
 
 #[test]
@@ -179,5 +179,5 @@ fn terminal_phase_while_pairing_stops_it() {
 fn pairing_required_points_to_the_masters_pane() {
     let (mut app, _recorder) = app_with(Some(MasterPhase::PairingRequired));
     event(&mut app, ClientEvent::PairingRequired { master: master() });
-    assert!(app.notice.as_deref().unwrap().contains("from Masters"));
+    assert!(app.notice.as_deref().unwrap().contains("Open Masters"));
 }

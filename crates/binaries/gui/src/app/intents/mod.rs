@@ -50,13 +50,14 @@ impl App {
     pub(crate) fn live_update(&mut self, message: Message) {
         match message {
             Message::Started(Ok(live)) => {
-                self.connection.setup = live.registered() == 0;
-                self.connection.open = self.connection.setup;
                 self.sink = Some(Arc::new(live.clone()));
                 self.link = Link::Live(live);
+                self.onboarding.enabled = true;
+                self.refresh_masters();
                 self.open_active();
             }
             Message::Started(Err(reason)) => {
+                self.onboarding.enabled = false;
                 self.notice = Some(format!("The client did not start: {reason}"));
                 self.link = Link::Down(reason);
             }
@@ -65,6 +66,7 @@ impl App {
             Message::RuntimeNotice(text) => self.notice = Some(text),
             Message::RuntimeStopped => {
                 self.sink = None;
+                self.onboarding.enabled = false;
                 self.link = Link::Down("the client stopped".into());
                 self.notice = Some("The client stopped; reopen Tau to reconnect".into());
             }

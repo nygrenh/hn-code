@@ -81,6 +81,8 @@ impl Cmd {
                     crate::projects::wizard::Kind::Settings(session),
                 )),
             ),
+            Self::Setup => Message::Onboarding(crate::onboarding::OnbMsg::OpenChecklist),
+            Self::AddMaster => Message::Connection(crate::connection::ConnMsg::AddOpen),
             Self::ConnectDevice => Message::Connection(crate::connection::ConnMsg::ConnectDevice),
         }
     }

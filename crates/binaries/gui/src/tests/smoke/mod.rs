@@ -163,7 +163,8 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     h.send(Message::Connection(ConnMsg::InviteText(SecretText::new(
         link,
     ))));
-    h.send(Message::Connection(ConnMsg::SubmitInvite));
+    h.app.connection.add.mode = crate::connection::ConnectMode::Remote;
+    h.send(Message::Connection(ConnMsg::ConnectGo));
     h.until("the master to be ready", |h| {
         h.app
             .model
