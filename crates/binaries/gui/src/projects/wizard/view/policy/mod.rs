@@ -8,21 +8,20 @@ use iced::{Center, Element, Fill};
 use crate::app::{App, Message};
 use crate::theme;
 use crate::ui::Look;
-use crate::wizard::outline;
+use crate::wizard::{choice_card, field, outline};
 
 use super::super::{
     EFFECTS, Kind, Preset, RuleKind, Wait, Wizard, WizardMsg, describe, effect_label,
 };
-use super::parts::{card, labelled};
 use super::{input, m};
 
 pub(super) fn title<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
     let error =
         (w.title.trim().chars().count() > 120).then(|| "A title is at most 120 characters".into());
-    labelled(
+    field(
         l,
         "Session title (optional)",
-        Some("Leave it empty and Tau names the session after your first message.".into()),
+        Some("Leave it empty and Tau names the session after your first message."),
         error,
         input(l, "e.g. Fix the login bug", &w.title, WizardMsg::Title),
     )
@@ -61,7 +60,7 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<
             "Allow exactly the actions you list below.",
         ),
     ] {
-        presets = presets.push(card(
+        presets = presets.push(choice_card(
             l,
             title,
             detail,
@@ -69,10 +68,10 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<
             m(WizardMsg::Preset(preset)),
         ));
     }
-    col = col.push(labelled(
+    col = col.push(field(
         l,
         "What may Tau do without asking?",
-        Some("Rules apply to this session only.".into()),
+        Some("Rules apply to this session only."),
         None,
         presets,
     ));
@@ -113,15 +112,21 @@ fn rules<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
             WizardMsg::RuleKind(kind),
         ));
     }
-    col = col.push(labelled(
+    col = col.push(field(
         l,
         "Tool",
-        Some("A tool name, or * for any tool.".into()),
+        Some("A tool name, or * for any tool."),
         None,
         input(l, "*", &w.rule.tool, WizardMsg::RuleTool),
     ));
-    col = col.push(labelled(l, "What it may do", None, None, effects.wrap()));
-    col = col.push(labelled(l, "When", None, None, kinds.wrap()));
+    col = col.push(field(
+        l,
+        "What it may do",
+        None::<&str>,
+        None,
+        effects.wrap(),
+    ));
+    col = col.push(field(l, "When", None::<&str>, None, kinds.wrap()));
     if w.rule.kind != RuleKind::Any {
         let hint = if w.rule.kind == RuleKind::Command {
             "cargo test"
@@ -158,21 +163,21 @@ fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
         _ => "The usual wait",
     };
     let mut col = column![
-        card(
+        choice_card(
             l,
             keep,
             "Tau uses the master's setting.",
             w.wait == Wait::Keep,
             m(WizardMsg::Wait(Wait::Keep))
         ),
-        card(
+        choice_card(
             l,
             "Wait as long as it takes",
             "A question stays open until you answer.",
             w.wait == Wait::Never,
             m(WizardMsg::Wait(Wait::Never))
         ),
-        card(
+        choice_card(
             l,
             "Wait a set time",
             "After that Tau stops waiting and carries on without the permission.",
@@ -186,10 +191,10 @@ fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
             .wait_change()
             .is_none()
             .then(|| "Enter a number from 30 to 86400".to_owned());
-        col = col.push(labelled(
+        col = col.push(field(
             l,
             "Seconds",
-            None,
+            None::<&str>,
             error,
             text_input("300", &w.wait_text)
                 .on_input(|s| m(WizardMsg::WaitSeconds(s)))
@@ -197,10 +202,10 @@ fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
                 .style(theme::field(l.pal)),
         ));
     }
-    labelled(
+    field(
         l,
         "How long should Tau wait for your answer?",
-        None,
+        None::<&str>,
         None,
         col,
     )

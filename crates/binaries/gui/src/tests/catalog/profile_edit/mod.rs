@@ -5,16 +5,18 @@ use crate::prelude::*;
 
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
-    BaseUrlChange, ClientEvent, IntentFailure, IntentReply, IntentStatus, Mutation, OpenRouterView,
-    ProfileParams, ProfileView, ProviderView, Q, ReasoningChoice, Replayed, RpcCode, RpcFailure,
-    RpcFailureDetail,
+    BaseUrlChange, ClientEvent, Intent, IntentFailure, IntentReply, IntentStatus, Mutation,
+    OpenRouterView, ProfileParams, ProfileView, ProviderView, Q, ReasoningChoice, Replayed,
+    RpcCode, RpcFailure, RpcFailureDetail,
 };
 
 use crate::app::{App, Message};
-use crate::profiles::{ParamsMsg, ProfilesMsg, ReasoningMode, RoutingMsg};
+use crate::connection::SecretText;
+use crate::profiles::{ParamsMsg, ProfilesMsg, ReasoningMode, RoutingMsg, Step};
+use crate::wizard::{Nav, PhaseState, Submission};
 
 use super::openrouter::{expected_params, expected_routing, only_mutation, params, pm, routing};
-use super::profiles::openai;
+use super::profiles::{fail, key_kept, nav, only_intent, openai};
 use super::{Recorder, demo, reply};
 
 /// A listed OpenRouter profile on the demo master.
@@ -44,45 +46,34 @@ fn editing() -> (App, std::sync::Arc<Recorder>, ProfileView) {
 }
 
 #[test]
-fn an_unchanged_edit_sends_nothing() {
-    let (mut app, recorder, _) = editing();
-    pm(&mut app, ProfilesMsg::Submit);
-    assert!(recorder.take().is_empty());
+fn an_edit_starts_prefilled_without_the_provider_step() {
+    let (app, _, profile) = editing();
     let form = app.profiles.as_ref().unwrap();
-    assert_eq!(form.note.as_deref(), Some("Nothing changed"));
-    assert!(!form.adding);
+    assert!(form.wizard && form.from_list && !form.fresh);
+    assert_eq!(form.steps.first(), Some(&Step::Connection));
+    assert!(form.steps.contains(&Step::Reasoning) && form.steps.contains(&Step::Routing));
+    assert_eq!(form.name, profile.name);
+    assert_eq!(form.model, profile.model);
+    assert_eq!(form.base_url, "https://proxy.example/api");
+    assert_eq!(form.routing.order, "anthropic, amazon-bedrock");
+    drop(app.view());
 }
 
 #[test]
-fn enter_saves_an_edit_and_keeps_the_full_editor_after_success() {
-    let (mut app, recorder, profile) = editing();
-    assert!(app.profiles.as_ref().unwrap().step.is_none());
-    pm(&mut app, ProfilesMsg::Name("renamed".into()));
-    // Text fields send Next on Enter; existing-profile edits submit directly.
-    pm(&mut app, ProfilesMsg::Next);
-    let (id, edit) = only_mutation(&recorder);
-    assert!(matches!(edit, Mutation::UpdateProfile { name: Some(name), .. } if name == "renamed"));
-    let saved = ProfileView {
-        name: "renamed".into(),
-        revision: 5,
-        ..profile
-    };
-    reply(&mut app, id, IntentReply::Profile(saved, Replayed::No));
-    assert!(app.profiles.as_ref().unwrap().step.is_none());
-    params(&mut app, ParamsMsg::Mode(ReasoningMode::Off));
-    pm(&mut app, ProfilesMsg::Next);
-    let (_, edit) = only_mutation(&recorder);
-    assert!(matches!(
-        edit,
-        Mutation::UpdateProfile {
-            expected_revision: 5,
-            params: Some(ProfileParams {
-                reasoning: ReasoningChoice::Off,
-                ..
-            }),
-            ..
-        }
-    ));
+fn an_unchanged_edit_sends_nothing_and_says_why() {
+    let (mut app, recorder, _) = editing();
+    let form = app.profiles.as_ref().unwrap();
+    let mut probe = form.clone();
+    probe.flow.show(probe.steps.len() - 1);
+    assert_eq!(
+        app.profile_blocked(&probe).as_deref(),
+        Some("Change something first")
+    );
+    app.profile_submit();
+    assert!(recorder.take().is_empty());
+    let form = app.profiles.as_ref().unwrap();
+    assert_eq!(form.note.as_deref(), Some("Nothing changed"));
+    assert!(matches!(form.flow.submission, Submission::Idle));
 }
 
 #[test]
@@ -94,7 +85,7 @@ fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
     pm(&mut app, ProfilesMsg::Model("anthropic/claude-y".into()));
     pm(&mut app, ProfilesMsg::BaseUrl(String::new()));
     routing(&mut app, RoutingMsg::Zdr(false));
-    pm(&mut app, ProfilesMsg::Submit);
+    app.profile_submit();
     let (id, edit) = only_mutation(&recorder);
     let routing = OpenRouterView {
         zdr: None,
@@ -113,7 +104,7 @@ fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
             openrouter: Some(Box::new(routing.clone())),
         }
     );
-    assert!(app.profiles.as_ref().unwrap().adding);
+    assert!(app.profiles.as_ref().unwrap().flow.submission.is_busy());
 
     let saved = ProfileView {
         model: "anthropic/claude-y".into(),
@@ -129,16 +120,84 @@ fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
     );
     assert_eq!(app.catalog.offers[&master].profiles, vec![saved.clone()]);
     let form = app.profiles.as_ref().unwrap();
-    assert_eq!(form.note.as_deref(), Some("Saved routed"));
     assert_eq!(form.editing.as_ref().unwrap().original, saved);
-    assert!(!form.adding);
+    assert!(matches!(form.flow.submission, Submission::Done));
+    drop(app.view());
 }
 
 #[test]
-fn a_stale_edit_is_reported_and_keeps_the_changes() {
+fn replacing_the_key_keeps_it_until_the_master_stored_it() {
+    let (mut app, recorder, profile) = editing();
+    pm(&mut app, ProfilesMsg::ReplaceKey(true));
+    let blocked = app.profile_blocked(app.profiles.as_ref().unwrap());
+    assert!(blocked.unwrap().contains("new key"));
+    pm(
+        &mut app,
+        ProfilesMsg::Secret(SecretText::new(" sk-new ".into())),
+    );
+    // Only the key changed: one phase, no field update.
+    app.profile_submit();
+    let (id, intent) = only_intent(&recorder);
+    assert_eq!(
+        intent,
+        Intent::Mutate(Mutation::SetProfileSecret {
+            master: profile.id.master(),
+            profile: *profile.id.id(),
+            secret: client_state::view::SecretBytes::new(b"sk-new".to_vec()),
+        })
+    );
+    fail(&mut app, id, "storage offline");
+    assert!(key_kept(&app));
+    nav(&mut app, Nav::Primary);
+    let (id, _) = only_intent(&recorder);
+    let stored = ProfileView {
+        revision: 5,
+        ..profile
+    };
+    reply(&mut app, id, IntentReply::Profile(stored, Replayed::No));
+    let form = app.profiles.as_ref().unwrap();
+    assert!(matches!(form.flow.submission, Submission::Done));
+    assert!(form.secret.is_blank() && !form.replace_key);
+}
+
+#[test]
+fn a_saved_edit_then_a_failed_key_retries_only_the_key() {
+    let (mut app, recorder, profile) = editing();
+    pm(&mut app, ProfilesMsg::Name("renamed".into()));
+    pm(&mut app, ProfilesMsg::ReplaceKey(true));
+    pm(
+        &mut app,
+        ProfilesMsg::Secret(SecretText::new("sk-new".into())),
+    );
+    app.profile_submit();
+    let (id, edit) = only_mutation(&recorder);
+    assert!(matches!(edit, Mutation::UpdateProfile { .. }));
+    let saved = ProfileView {
+        name: "renamed".into(),
+        revision: 5,
+        ..profile
+    };
+    reply(&mut app, id, IntentReply::Profile(saved, Replayed::No));
+    let (id, intent) = only_intent(&recorder);
+    assert!(matches!(
+        intent,
+        Intent::Mutate(Mutation::SetProfileSecret { .. })
+    ));
+    fail(&mut app, id, "storage offline");
+    assert!(key_kept(&app));
+    nav(&mut app, Nav::Primary);
+    let (_, intent) = only_intent(&recorder);
+    assert!(matches!(
+        intent,
+        Intent::Mutate(Mutation::SetProfileSecret { .. })
+    ));
+}
+
+#[test]
+fn a_stale_edit_is_reported_keeps_the_changes_and_can_retry() {
     let (mut app, recorder, _) = editing();
     params(&mut app, ParamsMsg::Mode(ReasoningMode::Off));
-    pm(&mut app, ProfilesMsg::Submit);
+    app.profile_submit();
     let (id, edit) = only_mutation(&recorder);
     assert!(matches!(
         edit,
@@ -160,16 +219,24 @@ fn a_stale_edit_is_reported_and_keeps_the_changes() {
     let status = IntentStatus::Failed(failure);
     drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
     let form = app.profiles.as_ref().unwrap();
-    assert!(!form.adding);
-    assert!(
-        form.note
-            .as_deref()
-            .unwrap()
-            .starts_with("Changed elsewhere")
-    );
+    let PhaseState::Failed(text) = &form.flow.submission.phases()[0].state else {
+        panic!("a failed phase");
+    };
+    assert!(text.contains("changed on the master first"), "{text}");
+    assert!(!text.contains("revision mismatch"));
     assert_eq!(form.params.mode, ReasoningMode::Off);
     assert!(app.notice.is_none());
-    pm(&mut app, ProfilesMsg::EditCancel);
+    nav(&mut app, Nav::Primary);
+    assert!(matches!(
+        only_mutation(&recorder).1,
+        Mutation::UpdateProfile { .. }
+    ));
+}
+
+#[test]
+fn cancelling_an_edit_returns_to_the_list() {
+    let (mut app, _, _) = editing();
+    nav(&mut app, Nav::Cancel);
     let form = app.profiles.as_ref().unwrap();
-    assert!(form.editing.is_none() && form.name.is_empty());
+    assert!(!form.wizard && form.editing.is_none());
 }

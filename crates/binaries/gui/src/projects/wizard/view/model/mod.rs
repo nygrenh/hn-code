@@ -9,12 +9,11 @@ use crate::app::{App, Message};
 use crate::onboarding::Load;
 use crate::projects::ProfileChoice;
 use crate::ui::Look;
-use crate::wizard::{outline, solid};
+use crate::wizard::{choice_card, field, outline, solid};
 
 use super::super::check::choice_of;
 use super::super::{Kind, Wizard, WizardMsg};
 use super::m;
-use super::parts::{card, labelled};
 
 pub(super) fn model<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
@@ -72,7 +71,7 @@ fn list<'a>(
         } else {
             format!("{} · no key saved", profile.model)
         };
-        cards = cards.push(card(
+        cards = cards.push(choice_card(
             l,
             profile.name.as_str(),
             detail,
@@ -85,7 +84,7 @@ fn list<'a>(
         _ => "Which model should answer in this session?",
     };
     column![
-        labelled(l, "Model", Some(help.into()), None, cards),
+        field(l, "Model", Some(help), None, cards),
         row![outline(l, "Add another model", m(WizardMsg::AddModel))],
     ]
     .spacing(12)
@@ -126,7 +125,7 @@ pub(super) fn mode<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mess
     let mut cards = column![].spacing(6);
     for mode in modes {
         let (title, detail) = explain(mode);
-        cards = cards.push(card(
+        cards = cards.push(choice_card(
             l,
             title,
             detail,
@@ -134,10 +133,10 @@ pub(super) fn mode<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mess
             m(WizardMsg::Mode(mode)),
         ));
     }
-    labelled(
+    field(
         l,
         "How should Tau work?",
-        Some("You can change this later in the session's settings.".into()),
+        Some("You can change this later in the session's settings."),
         None,
         cards,
     )

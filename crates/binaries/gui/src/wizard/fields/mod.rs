@@ -42,15 +42,15 @@ pub(crate) fn stepper<'a, M: 'a>(
 /// A field with a persistent label, optional help and an inline error below.
 pub(crate) fn field<'a, M: 'a>(
     l: Look,
-    label: &'a str,
-    help: Option<&'a str>,
+    label: impl Into<String>,
+    help: Option<impl Into<String>>,
     error: Option<String>,
     input: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
     let p = l.pal;
-    let mut col = column![l.label(label, 12.5, p.text).font(MEDIUM)].spacing(4);
+    let mut col = column![l.label(label.into(), 12.5, p.text).font(MEDIUM)].spacing(4);
     if let Some(help) = help {
-        col = col.push(l.label(help, 11.5, p.muted));
+        col = col.push(l.label(help.into(), 11.5, p.muted));
     }
     col = col.push(input);
     if let Some(error) = error {
@@ -62,8 +62,8 @@ pub(crate) fn field<'a, M: 'a>(
 /// A selectable card with a one-line explanation.
 pub(crate) fn choice_card<'a, M: Clone + 'a>(
     l: Look,
-    title: &'a str,
-    detail: &'a str,
+    title: impl Into<String>,
+    detail: impl Into<String>,
     selected: bool,
     on_press: M,
 ) -> Element<'a, M> {
@@ -72,11 +72,11 @@ pub(crate) fn choice_card<'a, M: Clone + 'a>(
     let body = column![
         row![
             l.label(mark, 13.0, if selected { p.accent } else { p.faint }),
-            l.label(title, 13.5, p.text).font(SEMIBOLD),
+            l.label(title.into(), 13.5, p.text).font(SEMIBOLD),
         ]
         .spacing(8)
         .align_y(Center),
-        l.label(detail, 12.0, p.muted),
+        l.label(detail.into(), 12.0, p.muted),
     ]
     .spacing(3);
     let border = if selected { p.accent } else { p.border };

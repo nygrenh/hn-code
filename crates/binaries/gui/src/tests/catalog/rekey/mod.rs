@@ -1,4 +1,4 @@
-//! Replacing a stored profile's key: sent once, never kept in the form.
+//! Replacing a stored profile's key from the list: kept until stored, never shown.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
@@ -53,11 +53,14 @@ fn typed() -> (App, Arc<Recorder>, MasterId, ProfileView) {
     (app, recorder, master, listed)
 }
 
-/// The typed key is gone from the form and the shell's `Debug`.
-fn assert_key_dropped(app: &App) {
+/// The typed key is not in the shell's `Debug`.
+fn assert_key_hidden(app: &App) {
+    assert!(!format!("{app:?}").contains(KEY));
+}
+
+fn key_kept(app: &App) -> bool {
     let form = app.profiles.as_ref().unwrap();
-    assert!(form.rekey.as_ref().is_none_or(|r| r.secret.is_blank()));
-    assert!(!format!("{form:?} {app:?}").contains(KEY));
+    form.rekey.as_ref().is_some_and(|r| !r.secret.is_blank())
 }
 
 fn note(app: &App) -> String {
@@ -70,7 +73,7 @@ fn note(app: &App) -> String {
 }
 
 #[test]
-fn the_new_key_is_sent_once_and_not_kept() {
+fn the_new_key_is_sent_once_and_kept_only_until_stored() {
     let (mut app, recorder, master, listed) = typed();
     assert!(!format!("{app:?}").contains(KEY));
     pm(&mut app, ProfilesMsg::RekeySubmit);
@@ -89,12 +92,10 @@ fn the_new_key_is_sent_once_and_not_kept() {
         }
     );
     assert!(!format!("{set:?}").contains(KEY));
-    assert_key_dropped(&app);
-    // Typing and submitting while it is sent does nothing.
-    type_key(&mut app, KEY);
+    assert_key_hidden(&app);
+    // Submitting while it is sent does nothing.
     pm(&mut app, ProfilesMsg::RekeySubmit);
     assert!(recorder.take().is_empty());
-    assert_key_dropped(&app);
 
     let mut updated = listed;
     updated.has_secret = true;
@@ -107,10 +108,11 @@ fn the_new_key_is_sent_once_and_not_kept() {
     assert_eq!(app.catalog.offers[&master].profiles, vec![updated]);
     assert!(app.profiles.as_ref().unwrap().rekey.is_none());
     assert_eq!(note(&app), "Replaced the key of fast");
+    assert_key_hidden(&app);
 }
 
 #[test]
-fn a_disconnected_master_gets_nothing_and_the_key_is_dropped() {
+fn a_disconnected_master_gets_nothing_and_the_key_stays() {
     let (mut app, recorder, master, _) = typed();
     let mut model = (*app.model).clone();
     for row in model.masters.iter_mut().filter(|m| m.id == master) {
@@ -121,7 +123,7 @@ fn a_disconnected_master_gets_nothing_and_the_key_is_dropped() {
     pm(&mut app, ProfilesMsg::RekeySubmit);
     assert!(recorder.take().is_empty());
     assert!(note(&app).starts_with("Connect to the master first"));
-    assert_key_dropped(&app);
+    assert!(key_kept(&app));
 }
 
 #[test]
@@ -132,8 +134,8 @@ fn an_unlisted_profile_or_blank_key_is_refused_locally() {
     type_key(&mut app, KEY);
     pm(&mut app, ProfilesMsg::RekeySubmit);
     assert!(recorder.take().is_empty());
-    assert!(note(&app).starts_with("Unknown profile"));
-    assert_key_dropped(&app);
+    assert!(note(&app).starts_with("That profile is no longer listed"));
+    assert!(key_kept(&app));
     type_key(&mut app, "   ");
     pm(&mut app, ProfilesMsg::RekeySubmit);
     assert!(recorder.take().is_empty());
@@ -155,9 +157,12 @@ fn an_unknown_profile_on_the_master_is_reported() {
     drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
     let form = app.profiles.as_ref().unwrap();
     assert!(!form.rekey.as_ref().unwrap().sending);
-    assert!(note(&app).starts_with("Key not replaced: profile not found"));
+    let text = note(&app);
+    assert!(text.starts_with("The key was not replaced"), "{text}");
+    assert!(!text.contains("profile not found"), "{text}");
     assert!(app.notice.is_none());
-    assert_key_dropped(&app);
+    assert!(key_kept(&app));
+    assert_key_hidden(&app);
     pm(&mut app, ProfilesMsg::RekeyCancel);
     assert!(app.profiles.as_ref().unwrap().rekey.is_none());
 }

@@ -163,7 +163,7 @@ pub(crate) fn connect_form<'a>(l: Look, c: &'a Connections, opts: Opts) -> Eleme
         let name = field(
             l,
             "Name for this master (optional)",
-            None,
+            None::<&str>,
             None,
             input(
                 l,

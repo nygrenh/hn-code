@@ -13,7 +13,6 @@ use crate::wizard::{Chrome, Nav, Submission, done_screen, frame, modal, outline}
 use super::{Kind, Leave, Page, Wizard, WizardMsg};
 
 mod model;
-mod parts;
 mod policy;
 mod project;
 mod review;

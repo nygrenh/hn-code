@@ -1,167 +1,298 @@
-//! Guided model setup validates transitions without consuming credentials.
+//! The profile wizard's state machine: steps, skips, validation, back, keys.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use crate::app::Message;
-use crate::connection::SecretText;
-use crate::profiles::{ProfilesMsg, SetupStep};
+use client_state::view::{
+    Intent, ModelParam, ProviderKind, ReasoningBudgetSupport, ReasoningRequirement,
+    ReasoningSupportView,
+};
+
+use crate::app::App;
+use crate::profiles::{Field, ParamsMsg, ProfilesMsg, ReasoningMode, Step};
+use crate::wizard::Nav;
 
 use super::demo;
-use super::profiles::openai;
+use super::models::model;
+use super::openrouter::openrouter;
+use super::profiles::{fill, key_kept, nav, openai, pm, profile};
+
+fn offered(app: &mut App) {
+    let master = app.model.masters[0].id;
+    app.catalog.offers.entry(master).or_default().provider_kinds = vec![
+        (ProviderKind::OpenAi, "OpenAI-compatible".into()),
+        (ProviderKind::OpenRouter, "OpenRouter".into()),
+    ];
+}
+
+fn steps(app: &App) -> Vec<Step> {
+    app.profiles.as_ref().unwrap().steps.clone()
+}
+
+fn current(app: &App) -> Step {
+    app.profiles.as_ref().unwrap().current_step()
+}
+
+fn blocked(app: &App) -> Option<String> {
+    let form = app.profiles.as_ref()?;
+    app.profile_blocked(form)
+}
 
 #[test]
-fn guided_setup_rejects_missing_provider_and_model_and_preserves_key() {
-    let (mut app, recorder) = demo();
-    let mut send = |message| {
-        drop(app.update(Message::Profiles(message)));
-    };
-    send(ProfilesMsg::Open);
-    send(ProfilesMsg::Next);
+fn provider_kinds_show_loading_failed_then_a_recommended_default() {
+    let (mut app, _) = demo();
+    let master = app.model.masters[0].id;
+    pm(&mut app, ProfilesMsg::Add);
+    assert!(blocked(&app).unwrap().contains("Loading providers"));
+    drop(app.view());
+    app.catalog.offers_failed.insert(master);
+    assert!(blocked(&app).unwrap().contains("Could not read"));
+    drop(app.view());
+    app.catalog.offers_failed.remove(&master);
+    offered(&mut app);
+    pm(&mut app, ProfilesMsg::ShowKey(false));
     assert_eq!(
-        app.profiles.as_ref().unwrap().step,
-        Some(SetupStep::Provider)
+        app.profiles.as_ref().unwrap().kind,
+        Some(ProviderKind::OpenRouter)
     );
-    drop(app.update(Message::Profiles(ProfilesMsg::Kind(openai()))));
-    drop(
-        app.update(Message::Profiles(ProfilesMsg::Secret(SecretText::new(
-            "private-key".into(),
-        )))),
-    );
-    drop(app.update(Message::Profiles(ProfilesMsg::Next)));
-    assert_eq!(app.profiles.as_ref().unwrap().step, Some(SetupStep::Model));
-    drop(app.update(Message::Profiles(ProfilesMsg::Next)));
-    assert_eq!(app.profiles.as_ref().unwrap().step, Some(SetupStep::Model));
-    assert!(!app.profiles.as_ref().unwrap().secret.is_blank());
-    drop(app.update(Message::Profiles(ProfilesMsg::Model("gpt-test".into()))));
-    drop(app.update(Message::Profiles(ProfilesMsg::Next)));
-    assert_eq!(app.profiles.as_ref().unwrap().step, Some(SetupStep::Review));
-    assert!(recorder.take().is_empty());
-    drop(app.update(Message::Profiles(ProfilesMsg::Back)));
-    assert_eq!(app.profiles.as_ref().unwrap().step, Some(SetupStep::Model));
-    drop(app.update(Message::Profiles(ProfilesMsg::Close)));
-    assert!(app.profiles.is_none());
-    assert!(!format!("{app:?}").contains("private-key"));
-}
-
-fn send(app: &mut crate::app::App, message: ProfilesMsg) {
-    drop(app.update(Message::Profiles(message)));
+    assert_eq!(blocked(&app), None);
+    drop(app.view());
 }
 
 #[test]
-fn guided_submission_freezes_navigation_and_rejection_clears_credentials() {
-    use client_state::view::{
-        ClientEvent, IntentFailure, IntentStatus, RpcCode, RpcFailure, RpcFailureDetail,
-    };
-
-    let (mut app, recorder) = demo();
-    send(&mut app, ProfilesMsg::Open);
-    send(&mut app, ProfilesMsg::Kind(openai()));
-    send(
-        &mut app,
-        ProfilesMsg::Secret(SecretText::new("private-key".into())),
+fn steps_follow_the_provider_and_the_picked_model() {
+    let (mut app, _) = demo();
+    offered(&mut app);
+    pm(&mut app, ProfilesMsg::Add);
+    pm(&mut app, ProfilesMsg::Kind(openrouter()));
+    assert_eq!(
+        steps(&app),
+        [
+            Step::Provider,
+            Step::Connection,
+            Step::Model,
+            Step::Reasoning,
+            Step::Routing,
+            Step::Name,
+            Step::Review
+        ]
     );
-    send(&mut app, ProfilesMsg::Next);
-    send(&mut app, ProfilesMsg::Model("gpt-test".into()));
-    send(&mut app, ProfilesMsg::Next);
-    send(&mut app, ProfilesMsg::Submit);
-    let sent = recorder.take();
-    assert_eq!(sent.len(), 1);
-    let form = app.profiles.as_ref().unwrap();
-    assert!(form.adding);
-    assert!(form.secret.is_blank());
-    for message in [ProfilesMsg::Back, ProfilesMsg::Next, ProfilesMsg::Submit] {
-        send(&mut app, message);
-        assert_eq!(app.profiles.as_ref().unwrap().step, Some(SetupStep::Review));
-    }
-    assert!(recorder.take().is_empty());
-    drop(app.update(Message::Client(ClientEvent::Intent {
-        id: sent[0].0,
-        status: IntentStatus::Failed(IntentFailure::Rejected(RpcFailure {
-            code: RpcCode::InvalidRequest,
-            message: "model unavailable".into(),
-            retry_after_ms: None,
-            detail: RpcFailureDetail::None,
-        })),
-    })));
-    let form = app.profiles.as_ref().unwrap();
-    assert!(!form.adding);
-    assert!(form.secret.is_blank());
-    assert_eq!(form.model, "gpt-test");
-    assert!(form.note.as_ref().unwrap().contains("Profile not added"));
-    send(&mut app, ProfilesMsg::Back);
-    assert_eq!(app.profiles.as_ref().unwrap().step, Some(SetupStep::Model));
-    assert!(!format!("{app:?}").contains("private-key"));
-}
-
-#[test]
-fn invalid_provider_url_stays_on_provider_without_sending_or_dropping_key() {
-    let (mut app, recorder) = demo();
-    send(&mut app, ProfilesMsg::Open);
-    send(&mut app, ProfilesMsg::Kind(openai()));
-    send(
-        &mut app,
-        ProfilesMsg::Secret(SecretText::new("private-key".into())),
-    );
-    send(
-        &mut app,
-        ProfilesMsg::BaseUrl("ftp://provider.example".into()),
-    );
-    send(&mut app, ProfilesMsg::Next);
-    let form = app.profiles.as_ref().unwrap();
-    assert_eq!(form.step, Some(SetupStep::Provider));
-    assert!(!form.secret.is_blank());
-    assert!(form.note.as_ref().unwrap().contains("base URL"));
-    assert!(recorder.take().is_empty());
-    send(&mut app, ProfilesMsg::Submit);
-    assert!(app.profiles.as_ref().unwrap().secret.is_blank());
-    assert!(recorder.take().is_empty());
-}
-
-#[test]
-fn guided_openai_reasoning_off_is_explicit_and_invalid_kind_settings_are_not_sent() {
-    use crate::profiles::{ParamsMsg, ReasoningMode};
-    use client_state::view::{Intent, Mutation, ProviderView, ReasoningChoice, ReasoningLevel};
-
-    let (mut app, recorder) = demo();
-    send(&mut app, ProfilesMsg::Open);
-    send(&mut app, ProfilesMsg::Kind(openai()));
-    send(&mut app, ProfilesMsg::Next);
-    send(&mut app, ProfilesMsg::Model("gpt-test".into()));
-    send(&mut app, ProfilesMsg::Next);
-    for changes in [
-        vec![
-            ParamsMsg::Mode(ReasoningMode::Budget),
-            ParamsMsg::Budget("2048".into()),
-        ],
-        vec![
-            ParamsMsg::Mode(ReasoningMode::Effort),
-            ParamsMsg::Effort(ReasoningLevel::XHigh),
-        ],
-        vec![
-            ParamsMsg::Mode(ReasoningMode::Default),
-            ParamsMsg::Hidden(true),
-        ],
-    ] {
-        for change in changes {
-            send(&mut app, ProfilesMsg::Params(change));
-        }
-        send(&mut app, ProfilesMsg::Submit);
-        assert!(recorder.take().is_empty());
-        assert!(!app.profiles.as_ref().unwrap().adding);
-        assert!(app.profiles.as_ref().unwrap().note.is_some());
-    }
-    send(&mut app, ProfilesMsg::Params(ParamsMsg::Hidden(false)));
-    send(
+    pm(&mut app, ProfilesMsg::Kind(openai()));
+    assert!(!steps(&app).contains(&Step::Routing));
+    pm(&mut app, ProfilesMsg::Kind(openrouter()));
+    let form = app.profiles.as_mut().unwrap();
+    let mut plain = model("a/plain", 1000);
+    form.search.models = vec![plain.clone()];
+    plain.reasoning = Some(ReasoningSupportView {
+        mandatory: ReasoningRequirement::Optional,
+        efforts: vec![],
+        budget: ReasoningBudgetSupport::Unsupported,
+    });
+    plain.id = "a/thinker".into();
+    form.search.models.push(plain);
+    pm(&mut app, ProfilesMsg::PickModel("a/plain".into()));
+    assert!(!steps(&app).contains(&Step::Reasoning));
+    pm(&mut app, ProfilesMsg::PickModel("a/thinker".into()));
+    assert!(steps(&app).contains(&Step::Reasoning));
+    // A typed id the catalogue does not know keeps the step.
+    pm(&mut app, ProfilesMsg::Model("my/own".into()));
+    assert!(steps(&app).contains(&Step::Reasoning));
+    // Skipped reasoning is never sent.
+    pm(&mut app, ProfilesMsg::PickModel("a/plain".into()));
+    pm(
         &mut app,
         ProfilesMsg::Params(ParamsMsg::Mode(ReasoningMode::Off)),
     );
+    let form = app.profiles.as_ref().unwrap();
+    assert_eq!(form.effective_params().mode, ReasoningMode::Default);
+}
+
+#[test]
+fn a_blocked_primary_stays_and_shows_the_reason_and_the_field_error() {
+    let (mut app, recorder) = demo();
+    offered(&mut app);
+    pm(&mut app, ProfilesMsg::Add);
+    pm(&mut app, ProfilesMsg::Kind(openrouter()));
+    nav(&mut app, Nav::Primary);
+    assert_eq!(current(&app), Step::Connection);
+    // OpenRouter needs a key.
+    let why = blocked(&app).unwrap();
+    assert!(why.contains("OpenRouter API key"), "{why}");
+    nav(&mut app, Nav::Primary);
+    assert_eq!(current(&app), Step::Connection);
+    let form = app.profiles.as_ref().unwrap();
+    assert!(form.flow.attempted());
+    assert_eq!(
+        app.profile_issue(form, Step::Connection, Field::Key),
+        Some(why)
+    );
     drop(app.view());
-    send(&mut app, ProfilesMsg::Submit);
-    let sent = recorder.take();
-    assert_eq!(sent.len(), 1);
+    assert!(recorder.take().is_empty());
+}
+
+#[test]
+fn back_keeps_every_value_and_the_key() {
+    let (mut app, recorder) = demo();
+    offered(&mut app);
+    fill(&mut app, "gpt-test", "https://llm.example");
+    pm(
+        &mut app,
+        ProfilesMsg::Params(ParamsMsg::MaxOutput("512".into())),
+    );
+    for expected in [Step::Connection, Step::Model, Step::Reasoning, Step::Name] {
+        nav(&mut app, Nav::Primary);
+        assert_eq!(current(&app), expected);
+    }
+    nav(&mut app, Nav::Primary);
+    assert_eq!(current(&app), Step::Review);
+    for _ in 0..4 {
+        nav(&mut app, Nav::Back);
+    }
+    assert_eq!(current(&app), Step::Connection);
+    let form = app.profiles.as_ref().unwrap();
+    assert_eq!(form.model, "gpt-test");
+    assert_eq!(form.base_url, "https://llm.example");
+    assert_eq!(form.params.max_output, "512");
+    assert!(key_kept(&app));
+    assert!(recorder.take().is_empty());
+    assert!(!format!("{app:?}").contains(super::profiles::KEY));
+}
+
+#[test]
+fn enter_on_the_review_creates_the_profile() {
+    let (mut app, recorder) = demo();
+    offered(&mut app);
+    fill(&mut app, "gpt-test", "");
+    for _ in 0..5 {
+        nav(&mut app, Nav::Primary);
+    }
+    assert_eq!(current(&app), Step::Review);
+    drop(app.view());
+    assert_eq!(blocked(&app), None);
+    nav(&mut app, Nav::Primary);
+    let (_, intent) = super::profiles::only_intent(&recorder);
     assert!(matches!(
-        &sent[0].1,
-        Intent::Mutate(Mutation::AddProfile { provider: ProviderView::OpenAi, params, .. })
-            if params.reasoning == ReasoningChoice::Off
+        intent,
+        Intent::Mutate(client_state::view::Mutation::AddProfile { .. })
     ));
+}
+
+#[test]
+fn review_edit_jumps_back_and_the_review_shows_what_blocks() {
+    let (mut app, _) = demo();
+    offered(&mut app);
+    fill(&mut app, "gpt-test", "");
+    for _ in 0..5 {
+        nav(&mut app, Nav::Primary);
+    }
+    pm(&mut app, ProfilesMsg::Model(String::new()));
+    let why = blocked(&app).unwrap();
+    assert!(why.contains("model"), "{why}");
+    nav(&mut app, Nav::Edit(2));
+    assert_eq!(current(&app), Step::Model);
+    drop(app.view());
+}
+
+#[test]
+fn escape_asks_before_discarding_a_draft() {
+    let (mut app, _) = demo();
+    pm(&mut app, ProfilesMsg::Add);
+    nav(&mut app, Nav::Esc);
+    assert!(app.profiles.is_none(), "an empty draft closes at once");
+    pm(&mut app, ProfilesMsg::Add);
+    pm(&mut app, ProfilesMsg::Model("gpt".into()));
+    nav(&mut app, Nav::Esc);
+    assert!(app.profiles.as_ref().unwrap().flow.confirming());
+    nav(&mut app, Nav::KeepEditing);
+    assert!(app.profiles.is_some());
+    nav(&mut app, Nav::Cancel);
+    nav(&mut app, Nav::Discard);
+    assert!(app.profiles.is_none());
+}
+
+#[test]
+fn the_name_follows_the_model_until_typed() {
+    let (mut app, _) = demo();
+    pm(&mut app, ProfilesMsg::Add);
+    pm(&mut app, ProfilesMsg::Model("openai/gpt-4o".into()));
+    assert_eq!(app.profiles.as_ref().unwrap().name, "gpt-4o");
+    pm(&mut app, ProfilesMsg::Name("mine".into()));
+    pm(&mut app, ProfilesMsg::Model("openai/other".into()));
+    assert_eq!(app.profiles.as_ref().unwrap().name, "mine");
+    pm(&mut app, ProfilesMsg::Name(String::new()));
+    pm(&mut app, ProfilesMsg::Model("openai/third".into()));
+    assert_eq!(app.profiles.as_ref().unwrap().name, "third");
+}
+
+#[test]
+fn fields_have_their_own_messages() {
+    let (mut app, _) = demo();
+    offered(&mut app);
+    fill(&mut app, "gpt-test", "ftp://x");
+    let issue =
+        |app: &App, step, field| app.profile_issue(app.profiles.as_ref().unwrap(), step, field);
+    assert!(
+        issue(&app, Step::Connection, Field::BaseUrl)
+            .unwrap()
+            .contains("http")
+    );
+    pm(&mut app, ProfilesMsg::BaseUrl(String::new()));
+    pm(
+        &mut app,
+        ProfilesMsg::Params(ParamsMsg::ContextWindow("abc".into())),
+    );
+    assert!(
+        issue(&app, Step::Model, Field::Limits)
+            .unwrap()
+            .contains("number")
+    );
+    pm(
+        &mut app,
+        ProfilesMsg::Params(ParamsMsg::ContextWindow("8000".into())),
+    );
+    pm(
+        &mut app,
+        ProfilesMsg::Params(ParamsMsg::Mode(ReasoningMode::Budget)),
+    );
+    assert!(issue(&app, Step::Reasoning, Field::Reasoning).is_some());
+    pm(&mut app, ProfilesMsg::Name("   ".into()));
+    assert!(issue(&app, Step::Name, Field::Name).is_some());
+    // A name already listed on the master is refused.
+    let master = app.model.masters[0].id;
+    let listed = client_state::view::ProfileView {
+        name: "Taken".into(),
+        ..profile(master)
+    };
+    app.catalog.offers.entry(master).or_default().profiles = vec![listed];
+    pm(&mut app, ProfilesMsg::Name("taken".into()));
+    assert!(
+        issue(&app, Step::Name, Field::Name)
+            .unwrap()
+            .contains("already exists")
+    );
+}
+
+#[test]
+fn every_step_draws() {
+    let (mut app, _) = demo();
+    offered(&mut app);
+    pm(&mut app, ProfilesMsg::Add);
+    pm(&mut app, ProfilesMsg::Kind(openrouter()));
+    pm(&mut app, ProfilesMsg::Model("a/b".into()));
+    pm(
+        &mut app,
+        ProfilesMsg::Secret(crate::connection::SecretText::new("k".into())),
+    );
+    pm(&mut app, ProfilesMsg::Manual(true));
+    pm(&mut app, ProfilesMsg::Limits(true));
+    pm(&mut app, ProfilesMsg::Advanced(true));
+    pm(&mut app, ProfilesMsg::AddFallback("c/d".into()));
+    pm(&mut app, ProfilesMsg::ShowKey(true));
+    for _ in 0..steps(&app).len() {
+        drop(app.view());
+        nav(&mut app, Nav::Primary);
+        nav(&mut app, Nav::Primary);
+    }
+    drop(app.view());
+    pm(&mut app, ProfilesMsg::Kind(openai()));
+    drop(app.view());
 }
