@@ -23,7 +23,7 @@ fn pm(app: &mut App, m: ProfilesMsg) {
     drop(app.update(Message::Profiles(m)));
 }
 
-fn model(id: &str, context: u32) -> ModelView {
+pub(super) fn model(id: &str, context: u32) -> ModelView {
     ModelView {
         id: id.into(),
         name: format!("{id} name"),
@@ -75,9 +75,9 @@ fn reads(recorder: &Recorder) -> Vec<(IntentId, ModelsQuery)> {
 /// The demo with the form open on OpenRouter and the model field typed.
 fn typed(text: &str) -> (App, std::sync::Arc<Recorder>) {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Open);
+    pm(&mut app, ProfilesMsg::Add);
     pm(&mut app, ProfilesMsg::Kind(openrouter()));
-    pm(&mut app, ProfilesMsg::Model(text.into()));
+    pm(&mut app, ProfilesMsg::Query(text.into()));
     (app, recorder)
 }
 
@@ -127,7 +127,7 @@ fn an_answer_is_listed_and_a_pick_prefills_limits() {
     assert_eq!(form.params.context_window, "1000000");
     assert_eq!(form.params.max_output, "250000");
     assert_eq!(form.routing.fallbacks, "a/one");
-    assert!(!form.search.open && form.search.due.is_none());
+    assert!(form.search.due.is_none() && form.picked_model().is_some());
     drop(app.view());
 }
 
@@ -136,7 +136,7 @@ fn only_the_latest_read_is_applied() {
     let (mut app, recorder) = typed("first");
     pm(&mut app, ProfilesMsg::Tick(later()));
     let (old, _) = reads(&recorder).remove(0);
-    pm(&mut app, ProfilesMsg::Model("second".into()));
+    pm(&mut app, ProfilesMsg::Query("second".into()));
     pm(&mut app, ProfilesMsg::Tick(later()));
     let (new, query) = reads(&recorder).remove(0);
     assert_eq!(query.text.as_deref(), Some("second"));
@@ -190,9 +190,9 @@ fn refresh_and_all_models_change_the_query() {
 #[test]
 fn an_openai_form_never_reads_the_catalogue() {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Open);
+    pm(&mut app, ProfilesMsg::Add);
     pm(&mut app, ProfilesMsg::Kind(openai()));
-    pm(&mut app, ProfilesMsg::Model("gpt".into()));
+    pm(&mut app, ProfilesMsg::Query("gpt".into()));
     pm(&mut app, ProfilesMsg::Tick(later()));
     pm(&mut app, ProfilesMsg::RefreshModels);
     assert!(reads(&recorder).is_empty());

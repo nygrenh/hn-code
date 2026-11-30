@@ -1,4 +1,5 @@
-//! The model profile screen adds a profile with its key and never keeps the key.
+//! The profile wizard creates a profile, then stores its key; a typed key is
+//! never lost to a local or server failure.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
@@ -11,22 +12,28 @@ use client_state::view::{
 
 use crate::app::{App, Message};
 use crate::connection::SecretText;
-use crate::palette::Cmd;
 use crate::profiles::{KindChoice, ProfilesMsg};
+use crate::wizard::{Nav, PhaseState, Submission};
 
 use super::{Recorder, demo, reply, two_masters};
 
-const KEY: &str = "sk-very-secret-key";
+pub(super) const KEY: &str = "sk-very-secret-key";
 
-fn pm(app: &mut App, m: ProfilesMsg) {
+pub(super) fn pm(app: &mut App, m: ProfilesMsg) {
     drop(app.update(Message::Profiles(m)));
+}
+
+pub(super) fn nav(app: &mut App, nav: Nav) {
+    pm(app, ProfilesMsg::Nav(nav));
 }
 
 pub(super) fn openai() -> KindChoice {
     KindChoice(ProviderKind::OpenAi, "OpenAI-compatible".into())
 }
 
-fn fill(app: &mut App, model: &str, base_url: &str) {
+/// Opens the wizard and fills an OpenAI-compatible draft.
+pub(super) fn fill(app: &mut App, model: &str, base_url: &str) {
+    pm(app, ProfilesMsg::Add);
     pm(app, ProfilesMsg::Name(" fast ".into()));
     pm(app, ProfilesMsg::Kind(openai()));
     pm(app, ProfilesMsg::Model(model.into()));
@@ -37,36 +44,70 @@ fn fill(app: &mut App, model: &str, base_url: &str) {
     );
 }
 
-/// The key is gone from the form, its `Debug` and the shell's `Debug`.
+pub(super) fn key_kept(app: &App) -> bool {
+    !app.profiles.as_ref().unwrap().secret.is_blank()
+}
+
 fn assert_key_dropped(app: &App) {
     let form = app.profiles.as_ref().unwrap();
     assert!(form.secret.is_blank());
     assert!(!format!("{form:?} {app:?}").contains(KEY));
 }
 
-fn sent_add(recorder: &Recorder) -> (IntentId, Mutation) {
+pub(super) fn only_intent(recorder: &Recorder) -> (IntentId, Intent) {
     let mut sent = recorder.take();
     assert_eq!(sent.len(), 1, "{sent:?}");
-    match sent.remove(0) {
+    sent.remove(0)
+}
+
+fn sent_add(recorder: &Recorder) -> (IntentId, Mutation) {
+    match only_intent(recorder) {
         (id, Intent::Mutate(add @ Mutation::AddProfile { .. })) => (id, add),
         other => panic!("an add, got {other:?}"),
     }
 }
 
+pub(super) fn profile(master: client_state::re_exports::MasterId) -> ProfileView {
+    ProfileView {
+        id: Q::new(master, ProfileId::from_bytes([7; 16])),
+        name: "fast".into(),
+        provider: ProviderView::OpenAi,
+        model: "gpt-test".into(),
+        base_url: None,
+        params: ProfileParams::default(),
+        has_secret: false,
+        revision: 1,
+    }
+}
+
+pub(super) fn fail(app: &mut App, id: IntentId, message: &str) {
+    let failure = IntentFailure::Rejected(RpcFailure {
+        code: RpcCode::InvalidRequest,
+        message: message.into(),
+        retry_after_ms: None,
+        detail: RpcFailureDetail::None,
+    });
+    let status = IntentStatus::Failed(failure);
+    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+}
+
+fn phase_states(app: &App) -> Vec<PhaseState> {
+    let form = app.profiles.as_ref().unwrap();
+    form.flow
+        .submission
+        .phases()
+        .iter()
+        .map(|p| p.state.clone())
+        .collect()
+}
+
 #[test]
-fn a_profile_is_added_with_its_key_and_the_key_is_not_kept() {
+fn a_profile_is_created_then_its_key_is_stored_and_dropped() {
     let (mut app, recorder) = demo();
     let master = app.model.masters[0].id;
-    drop(app.update(Cmd::Profiles.message()));
-    assert!(app.profiles.is_some());
     fill(&mut app, "gpt-test", "");
-    let typed = format!(
-        "{:?}",
-        Message::Profiles(ProfilesMsg::Secret(SecretText::new(KEY.into())))
-    );
-    assert!(!typed.contains(KEY));
     drop(app.view());
-    pm(&mut app, ProfilesMsg::Submit);
+    app.profile_submit();
     let (id, add) = sent_add(&recorder);
     assert_eq!(
         add,
@@ -77,100 +118,215 @@ fn a_profile_is_added_with_its_key_and_the_key_is_not_kept() {
             model: "gpt-test".into(),
             base_url: None,
             params: ProfileParams::default(),
-            secret: Some(SecretBytes::new(KEY.as_bytes().to_vec())),
+            secret: None,
         }
     );
+    assert!(key_kept(&app), "the key waits until the master stored it");
     assert!(!format!("{add:?}").contains(KEY));
-    assert_key_dropped(&app);
-    // A second submit while adding sends nothing.
-    pm(&mut app, ProfilesMsg::Submit);
+    // A second submit while one runs sends nothing.
+    app.profile_submit();
     assert!(recorder.take().is_empty());
-
-    let profile = ProfileView {
-        id: Q::new(master, ProfileId::from_bytes([7; 16])),
-        name: "fast".into(),
-        provider: ProviderView::OpenAi,
-        model: "gpt-test".into(),
-        base_url: None,
-        params: ProfileParams::default(),
-        has_secret: true,
-        revision: 1,
-    };
+    let created = profile(master);
     reply(
         &mut app,
         id,
-        IntentReply::Profile(profile.clone(), Replayed::No),
+        IntentReply::Profile(created.clone(), Replayed::No),
     );
-    assert!(app.catalog.offers[&master].profiles.contains(&profile));
-    let form = app.profiles.as_ref().unwrap();
-    assert_eq!(form.note.as_deref(), Some("Added fast"));
-    assert!(form.name.is_empty() && !form.adding);
-    assert_eq!(form.step, Some(crate::profiles::SetupStep::Provider));
+    assert!(app.catalog.offers[&master].profiles.contains(&created));
+    let (id, set) = only_intent(&recorder);
+    assert_eq!(
+        set,
+        Intent::Mutate(Mutation::SetProfileSecret {
+            master,
+            profile: *created.id.id(),
+            secret: SecretBytes::new(KEY.as_bytes().to_vec()),
+        })
+    );
+    let stored = ProfileView {
+        has_secret: true,
+        revision: 2,
+        ..created
+    };
+    reply(&mut app, id, IntentReply::Profile(stored, Replayed::No));
+    assert!(matches!(
+        app.profiles.as_ref().unwrap().flow.submission,
+        Submission::Done
+    ));
+    assert_key_dropped(&app);
     drop(app.view());
 }
 
 #[test]
-fn invalid_input_is_refused_locally_and_the_key_is_dropped() {
+fn a_rejected_create_keeps_the_key_and_retry_sends_it_again() {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Open);
+    fill(&mut app, "gpt", "https://llm.example");
+    app.profile_submit();
+    let (id, _) = sent_add(&recorder);
+    fail(&mut app, id, "unknown provider");
+    assert!(key_kept(&app));
+    let states = phase_states(&app);
+    let PhaseState::Failed(text) = &states[0] else {
+        panic!("a failed phase, got {states:?}");
+    };
+    assert!(!text.contains("unknown provider"), "{text}");
+    assert_eq!(app.profiles.as_ref().unwrap().name, " fast ");
+    drop(app.view());
+    nav(&mut app, Nav::Primary);
+    let (_, add) = sent_add(&recorder);
+    assert!(matches!(add, Mutation::AddProfile { .. }));
+    assert!(key_kept(&app));
+}
+
+#[test]
+fn a_failed_key_store_retries_only_the_key_and_never_creates_twice() {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    fill(&mut app, "gpt-test", "");
+    app.profile_submit();
+    let (id, _) = sent_add(&recorder);
+    let created = profile(master);
+    reply(&mut app, id, IntentReply::Profile(created, Replayed::No));
+    let (id, _) = only_intent(&recorder);
+    fail(&mut app, id, "storage offline");
+    assert!(key_kept(&app));
+    assert_eq!(
+        phase_states(&app)[0],
+        PhaseState::Done,
+        "the profile exists"
+    );
+    // Retrying sends the key only.
+    nav(&mut app, Nav::Primary);
+    let (id, intent) = only_intent(&recorder);
+    assert!(matches!(
+        intent,
+        Intent::Mutate(Mutation::SetProfileSecret { .. })
+    ));
+    fail(&mut app, id, "storage offline");
+    // Going back and submitting again must not add a second profile.
+    nav(&mut app, Nav::Back);
+    assert!(key_kept(&app));
+    app.profile_submit();
+    let (_, intent) = only_intent(&recorder);
+    assert!(matches!(
+        intent,
+        Intent::Mutate(Mutation::SetProfileSecret { .. })
+    ));
+}
+
+#[test]
+fn invalid_input_is_refused_locally_and_the_key_stays() {
+    let (mut app, recorder) = demo();
     for (model, base_url) in [("", ""), ("gpt", "ftp://x"), ("gpt", "localhost")] {
         fill(&mut app, model, base_url);
-        pm(&mut app, ProfilesMsg::Submit);
+        app.profile_submit();
         assert!(recorder.take().is_empty(), "{model:?} {base_url:?}");
         assert!(app.profiles.as_ref().unwrap().note.is_some());
-        assert_key_dropped(&app);
+        assert!(key_kept(&app));
     }
     pm(&mut app, ProfilesMsg::Name("x".repeat(65)));
     pm(&mut app, ProfilesMsg::Model("gpt".into()));
     pm(&mut app, ProfilesMsg::BaseUrl(String::new()));
-    pm(&mut app, ProfilesMsg::Submit);
+    app.profile_submit();
     assert!(recorder.take().is_empty());
+    assert!(key_kept(&app));
 }
 
 #[test]
 fn several_masters_need_one_chosen() {
     let (model, _other) = two_masters();
     let (mut app, recorder) = super::app_with(model);
-    pm(&mut app, ProfilesMsg::Open);
     fill(&mut app, "gpt", "");
-    pm(&mut app, ProfilesMsg::Submit);
+    app.profile_submit();
     assert!(recorder.take().is_empty());
+    let note = app.profiles.as_ref().unwrap().note.clone().unwrap();
+    assert!(note.starts_with("Choose which master"), "{note}");
+    let form = app.profiles.as_ref().unwrap();
+    let why = app.profile_blocked(form).unwrap();
+    assert!(why.contains("master"), "{why}");
+}
+
+#[test]
+fn done_leads_to_a_project_and_close_leaves() {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    for use_it in [true, false] {
+        fill(&mut app, "gpt-test", "");
+        pm(&mut app, ProfilesMsg::Secret(SecretText::default()));
+        app.profile_submit();
+        let (id, _) = sent_add(&recorder);
+        let created = ProfileView {
+            id: Q::new(master, ProfileId::from_bytes([8; 16])),
+            ..profile(master)
+        };
+        reply(&mut app, id, IntentReply::Profile(created, Replayed::No));
+        assert!(matches!(
+            app.profiles.as_ref().unwrap().flow.submission,
+            Submission::Done
+        ));
+        drop(app.view());
+        nav(&mut app, if use_it { Nav::Primary } else { Nav::Esc });
+        assert!(app.profiles.is_none());
+        assert_eq!(app.catalog.wizard.is_some(), use_it);
+        app.catalog.wizard = None;
+    }
+}
+
+#[test]
+fn a_timed_out_create_adopts_the_profile_found_by_name_instead_of_adding_twice() {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    fill(&mut app, "gpt-test", "");
+    pm(&mut app, ProfilesMsg::Name("fast".into()));
+    app.profile_submit();
+    let (id, _) = sent_add(&recorder);
+    let status = IntentStatus::Failed(IntentFailure::Timeout);
+    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    assert!(app.profiles.as_ref().unwrap().unsure);
+    // The master's list (refreshed after the timeout) shows the profile.
+    recorder.take();
+    let made = profile(master);
+    app.catalog.offers.entry(master).or_default().profiles = vec![made.clone()];
+    drop(app.view());
+    nav(&mut app, Nav::Primary);
+    let (_, intent) = only_intent(&recorder);
     assert!(
-        app.profiles
-            .as_ref()
-            .unwrap()
-            .note
-            .as_deref()
-            .unwrap()
-            .starts_with("Choose a master")
+        matches!(
+            intent,
+            Intent::Mutate(Mutation::SetProfileSecret { profile, .. }) if profile == *made.id.id()
+        ),
+        "only the key is sent"
     );
 }
 
 #[test]
-fn a_rejected_profile_is_reported_and_the_key_is_not_kept() {
+fn leaving_the_model_page_returns_to_the_session_wizard() {
+    use crate::projects::wizard::{Kind, WizardMsg};
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Open);
-    fill(&mut app, "gpt", "https://llm.example");
-    pm(&mut app, ProfilesMsg::Submit);
-    let (id, _) = sent_add(&recorder);
-    let failure = IntentFailure::Rejected(RpcFailure {
-        code: RpcCode::InvalidRequest,
-        message: "unknown provider".into(),
-        retry_after_ms: None,
-        detail: RpcFailureDetail::None,
-    });
-    let status = IntentStatus::Failed(failure);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
-    let form = app.profiles.as_ref().unwrap();
-    assert!(!form.adding);
-    assert!(
-        form.note
-            .as_deref()
-            .unwrap()
-            .starts_with("Profile not added")
+    let master = app.model.masters[0].id;
+    drop(
+        app.update(Message::Catalog(crate::projects::CatalogMsg::Wizard(
+            WizardMsg::Open(Kind::Session),
+        ))),
     );
-    assert_eq!(form.name, " fast ", "the other fields stay for a fix");
-    assert_key_dropped(&app);
-    pm(&mut app, ProfilesMsg::Close);
+    app.catalog.wizard.as_mut().unwrap().away = true;
+    drop(app.open_route(crate::onboarding::Route::Model(master)));
+    fill(&mut app, "gpt-test", "");
+    pm(&mut app, ProfilesMsg::Secret(SecretText::default()));
+    app.profile_submit();
+    let (id, _) = sent_add(&recorder);
+    reply(
+        &mut app,
+        id,
+        IntentReply::Profile(profile(master), Replayed::No),
+    );
+    drop(app.view());
+    nav(&mut app, Nav::Primary);
     assert!(app.profiles.is_none());
+    let wizard = app.catalog.wizard.as_ref().unwrap();
+    assert_eq!(
+        wizard.kind,
+        Kind::Session,
+        "the session wizard is not replaced"
+    );
+    drop(app.view());
 }

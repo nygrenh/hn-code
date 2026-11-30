@@ -5,7 +5,6 @@ use client_state::re_exports::MasterId;
 use iced::Task;
 
 use crate::app::{App, Message};
-use crate::profiles::{ProfileForm, SetupStep};
 use crate::projects::wizard::Kind;
 
 /// A page setup hands over to. Each variant names the master it is for.
@@ -38,16 +37,9 @@ impl App {
     /// Opens the page of `route`.
     pub(crate) fn open_route(&mut self, route: Route) -> Task<Message> {
         match route {
-            Route::Model(master) => {
-                self.profiles.get_or_insert_with(|| ProfileForm {
-                    master: Some(master),
-                    step: Some(SetupStep::Provider),
-                    ..Default::default()
-                });
-            }
-            Route::Project(master) => return self.wizard_open(Kind::Project, Some(master)),
-            Route::Session(master) => return self.wizard_open(Kind::Session, Some(master)),
+            Route::Model(master) => self.profile_wizard_open(Some(master)),
+            Route::Project(master) => self.wizard_open(Kind::Project, Some(master)),
+            Route::Session(master) => self.wizard_open(Kind::Session, Some(master)),
         }
-        Task::none()
     }
 }

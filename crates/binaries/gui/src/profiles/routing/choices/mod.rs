@@ -33,15 +33,6 @@ impl fmt::Display for Tri {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct SortChoice(pub(crate) Option<SortBy>);
 
-impl SortChoice {
-    pub(crate) const ALL: [Self; 4] = [
-        Self(None),
-        Self(Some(SortBy::Price)),
-        Self(Some(SortBy::Throughput)),
-        Self(Some(SortBy::Latency)),
-    ];
-}
-
 impl fmt::Display for SortChoice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {

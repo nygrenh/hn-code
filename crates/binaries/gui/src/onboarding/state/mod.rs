@@ -122,6 +122,9 @@ impl App {
 
     /// Whether Tab, Enter and Escape drive a wizard right now.
     pub(crate) fn wizard_keys_active(&self) -> bool {
+        if self.profile_wizard_active() {
+            return !self.palette_open() && !self.settings_open();
+        }
         if self.palette_open()
             || self.settings_open()
             || self.profiles.is_some()
@@ -136,6 +139,9 @@ impl App {
 
     /// Routes a wizard key to the open wizard.
     pub(crate) fn wizard_key(&mut self, nav: Nav) -> Task<Message> {
+        if self.profile_wizard_active() {
+            return self.profiles_nav(nav);
+        }
         if self.catalog.wizard.is_some() {
             return self.wizard_msg(crate::projects::wizard::WizardMsg::Nav(nav));
         }

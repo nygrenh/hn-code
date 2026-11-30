@@ -117,9 +117,7 @@ impl App {
                 return;
             }
             Tracked::AddProfile(_) => {
-                if let Some(form) = &mut self.profiles {
-                    form.adding = false;
-                    form.note = Some(format!("{what}: {failure}"));
+                if self.add_failed(failure) {
                     return;
                 }
             }

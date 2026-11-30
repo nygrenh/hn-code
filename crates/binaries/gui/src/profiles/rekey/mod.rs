@@ -30,7 +30,7 @@ pub(crate) struct Rekey {
 }
 
 impl App {
-    /// Sends the typed key; the key leaves the form whether or not it is sent.
+    /// Sends the typed key; it stays in the field until the master stored it.
     pub(super) fn rekey_submit(&mut self) {
         let Some(form) = &mut self.profiles else {
             return;
@@ -38,10 +38,10 @@ impl App {
         let Some(rekey) = &mut form.rekey else {
             return;
         };
-        let typed = rekey.secret.take();
         if rekey.sending {
             return;
         }
+        let typed = rekey.secret.clone();
         let (master, profile) = (rekey.master, rekey.profile);
         let ready = self
             .model
@@ -56,9 +56,9 @@ impl App {
         let refused = if key.is_empty() {
             Some("Type the new API key")
         } else if !ready || self.sink.is_none() {
-            Some("Connect to the master first; type the key again")
+            Some("Connect to the master first")
         } else if !known {
-            Some("Unknown profile; refresh the list")
+            Some("That profile is no longer listed; refresh the list")
         } else {
             None
         };
@@ -67,7 +67,6 @@ impl App {
             return;
         }
         let secret = SecretBytes::new(key.as_bytes().to_vec());
-        drop(typed);
         let set = Mutation::SetProfileSecret {
             master,
             profile,
@@ -81,33 +80,45 @@ impl App {
             form.note = Some(if sent {
                 "Replacing the key…".into()
             } else {
-                "Key not sent; type it again".into()
+                "The key was not sent; try again".into()
             });
         }
     }
 
-    /// Lists the profile the master updated and closes the replacement.
+    /// Lists the profile the master updated; closes the replacement from the
+    /// list, or advances the wizard's key phase.
     pub(crate) fn profile_rekeyed(&mut self, master: MasterId, profile: &ProfileView) {
         let profiles = &mut self.catalog.offers.entry(master).or_default().profiles;
         if let Some(known) = profiles.iter_mut().find(|known| known.id == profile.id) {
             *known = profile.clone();
         }
-        if let Some(form) = &mut self.profiles {
+        let Some(form) = &mut self.profiles else {
+            return;
+        };
+        if form.rekey.as_ref().is_some_and(|r| r.sending) {
             form.rekey = None;
             form.note = Some(format!("Replaced the key of {}", profile.name));
+        } else {
+            self.profile_key_stored(profile);
         }
     }
 
-    /// Shows why the master refused; the key must be typed again.
+    /// Shows why the master refused; the typed key stays.
     pub(crate) fn rekey_failed(&mut self, failure: &IntentFailure) -> bool {
         let Some(form) = &mut self.profiles else {
             return false;
         };
-        if let Some(rekey) = &mut form.rekey {
-            rekey.sending = false;
+        match &mut form.rekey {
+            Some(rekey) if rekey.sending => {
+                rekey.sending = false;
+                form.note = Some(format!(
+                    "The key was not replaced. {}",
+                    crate::errors::human_failure(failure)
+                ));
+                true
+            }
+            _ => self.phase_failure(failure),
         }
-        form.note = Some(format!("Key not replaced: {failure}; type it again"));
-        true
     }
 }
 

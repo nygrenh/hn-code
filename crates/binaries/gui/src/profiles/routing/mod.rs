@@ -21,7 +21,6 @@ mod price;
 /// Routing edits.
 #[derive(Clone, Debug)]
 pub(crate) enum RoutingMsg {
-    Fallbacks(String),
     Order(String),
     Only(String),
     Ignore(String),
@@ -62,7 +61,6 @@ impl RoutingDraft {
     /// Applies an edit.
     pub(crate) fn apply(&mut self, message: RoutingMsg) {
         match message {
-            RoutingMsg::Fallbacks(text) => self.fallbacks = text,
             RoutingMsg::Order(text) => self.order = text,
             RoutingMsg::Only(text) => self.only = text,
             RoutingMsg::Ignore(text) => self.ignore = text,
@@ -94,29 +92,62 @@ impl RoutingDraft {
         self.fallbacks = joined(&models);
     }
 
+    /// The fallback models, in order.
+    pub(crate) fn fallback_models(&self) -> Vec<String> {
+        list(&self.fallbacks)
+    }
+
+    /// Drops a fallback model.
+    pub(crate) fn remove_fallback(&mut self, id: &str) {
+        let mut models = list(&self.fallbacks);
+        models.retain(|m| m != id);
+        self.fallbacks = joined(&models);
+    }
+
+    /// Whether any setting beyond fallbacks and the simple choices is set.
+    pub(crate) fn has_advanced(&self) -> bool {
+        let plain = Self {
+            fallbacks: self.fallbacks.clone(),
+            sort: self.sort,
+            data_collection: self.data_collection,
+            ..Self::default()
+        };
+        *self != plain
+    }
+
     /// The settings to send with primary model `model`, or why they cannot be sent.
     pub(crate) fn to_view(&self, model: &str) -> Result<OpenRouterView, &'static str> {
         let fallback_models = list(&self.fallbacks);
         let unique = fallback_models.iter().collect::<HashSet<_>>().len() == fallback_models.len();
         if !unique || fallback_models.iter().any(|m| m == model) {
-            return Err("Fallback models must be distinct and differ from the model");
+            return Err("Fallback models must differ from each other and from the main model");
         }
-        let only = slugs(&self.only, "Allowed providers must be distinct slugs")?;
-        let ignore = slugs(&self.ignore, "Ignored providers must be distinct slugs")?;
+        let only = slugs(
+            &self.only,
+            "List each allowed provider once, by its short name",
+        )?;
+        let ignore = slugs(
+            &self.ignore,
+            "List each blocked provider once, by its short name",
+        )?;
         if only.iter().any(|slug| ignore.contains(slug)) {
             return Err("A provider cannot be both allowed and ignored");
         }
         let mut quantizations = Vec::new();
         for name in list(&self.quantizations) {
-            let q = quantization(&name).ok_or("Unknown quantization")?;
+            let q = quantization(&name)
+                .ok_or("That precision is not known; use names like fp8 or bf16")?;
             if quantizations.contains(&q) {
-                return Err("Quantizations must be distinct");
+                return Err("List each precision once");
             }
             quantizations.push(q);
         }
         Ok(OpenRouterView {
             fallback_models,
-            order: slugs(&self.order, "Provider order must be distinct slugs")?,
+            order: slugs(
+                &self.order,
+                "List each preferred provider once, by its short name",
+            )?,
             only,
             ignore,
             allow_fallbacks: match self.allow_fallbacks {
@@ -136,19 +167,19 @@ impl RoutingDraft {
             sort_partition: self.sort.0.and(self.partition.0),
             max_prompt_price: price(
                 &self.max_prompt,
-                "The prompt price cap is dollars per million tokens",
+                "Enter the prompt price limit in dollars per million tokens",
             )?,
             max_completion_price: price(
                 &self.max_completion,
-                "The completion price cap is dollars per million tokens",
+                "Enter the answer price limit in dollars per million tokens",
             )?,
             min_throughput_tps: positive(
                 &self.min_throughput,
-                "Minimum throughput must be a positive tokens per second",
+                "Minimum speed must be a whole number of tokens per second",
             )?,
             max_latency_ms: positive(
                 &self.max_latency,
-                "Maximum latency must be positive milliseconds",
+                "Maximum delay must be a whole number of milliseconds",
             )?,
         })
     }

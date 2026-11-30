@@ -44,15 +44,17 @@ pub(crate) struct ModelSearch {
     pub(crate) stale: bool,
     /// Why the last read failed.
     pub(crate) failed: Option<String>,
-    /// Whether the result list is shown.
-    pub(crate) open: bool,
 }
 
 impl ModelSearch {
     /// Schedules a first-page read `DEBOUNCE` after `now`.
     pub(crate) fn schedule(&mut self, now: Instant) {
         self.due = Some(now + DEBOUNCE);
-        self.open = true;
+    }
+
+    /// Whether a read is waiting to go out or in flight.
+    pub(crate) fn loading(&self) -> bool {
+        self.due.is_some() || self.asked.is_some()
     }
 
     /// The first-page query for `text`, or the next page of the listed one.
