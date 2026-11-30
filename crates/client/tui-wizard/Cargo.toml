@@ -1,0 +1,23 @@
+[package]
+name = "tau-tui-wizard"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+error-base = { workspace = true }
+crossterm = { workspace = true, features = [
+  "events",
+  "bracketed-paste",
+  "windows",
+] }
+unicode-width = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+vt100 = { workspace = true }

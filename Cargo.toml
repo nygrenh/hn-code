@@ -274,3 +274,6 @@ package = "tau-client-cache-sqlite"
 [workspace.dependencies.tui-inline]
 path = "crates/client/tui-inline"
 package = "tau-tui-inline"
+[workspace.dependencies.tui-wizard]
+path = "crates/client/tui-wizard"
+package = "tau-tui-wizard"
