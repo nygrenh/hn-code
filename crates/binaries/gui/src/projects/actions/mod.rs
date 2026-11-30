@@ -51,10 +51,11 @@ impl App {
     /// Applies one catalog event.
     pub(crate) fn catalog_update(&mut self, message: CatalogMsg) -> Task<Message> {
         match message {
-            CatalogMsg::Wizard(message) => self.wizard_update(message),
+            CatalogMsg::Wizard(message) => return self.wizard_msg(message),
             CatalogMsg::NewSession(project) => {
-                self.wizard_update(super::wizard::WizardMsg::Open(super::wizard::Kind::Session));
+                let open = self.wizard_open(super::wizard::Kind::Session, Some(project.master()));
                 self.wizard_update(super::wizard::WizardMsg::Project(project));
+                return open;
             }
             CatalogMsg::Menu(session) => {
                 let open = self.catalog.menu == Some(session);

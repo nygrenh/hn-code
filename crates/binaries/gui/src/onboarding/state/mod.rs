@@ -125,17 +125,20 @@ impl App {
         if self.palette_open()
             || self.settings_open()
             || self.profiles.is_some()
-            || self.catalog.wizard.is_some()
             || self.catalog.dialog.is_some()
         {
             return false;
         }
-        self.connection.device.is_some()
+        self.catalog.wizard.is_some()
+            || self.connection.device.is_some()
             || (!self.connection.open && self.onboarding_screen() != Screen::Hidden)
     }
 
     /// Routes a wizard key to the open wizard.
     pub(crate) fn wizard_key(&mut self, nav: Nav) -> Task<Message> {
+        if self.catalog.wizard.is_some() {
+            return self.wizard_msg(crate::projects::wizard::WizardMsg::Nav(nav));
+        }
         if self.connection.device.is_some() {
             return self.device_update(crate::connection::DeviceMsg::Nav(nav));
         }

@@ -1,12 +1,15 @@
-//! Wizard actions and exactly matched mutation outcomes.
+//! Outcomes of the wizard's requests, matched by intent id; others are ignored.
 use crate::prelude::*;
 
-use super::{Kind, Step, Wizard, WizardMsg};
+use client_state::view::{ClientEvent, IntentFailure, IntentReply, IntentStatus};
+
 use crate::app::App;
-use client_state::view::{
-    ClientEvent, Intent, IntentReply, IntentStatus, MasterPhase, Mutation, ProfileChange,
-    SessionPolicyChoice,
-};
+use crate::errors::human_failure;
+use crate::wizard::PhaseState;
+
+use super::Job;
+
+const UNSURE: &str = "Tau cannot tell whether it went through. Retry looks for it first.";
 
 impl App {
     pub(crate) fn wizard_event(&mut self, event: &ClientEvent) {
@@ -21,100 +24,75 @@ impl App {
         else {
             return;
         };
-        match status {
-            IntentStatus::Completed(IntentReply::Project(project, _))
-                if w.kind == Kind::Project && w.project.is_none() =>
-            {
-                w.pending = None;
+        let Some(index) = w.running() else {
+            return;
+        };
+        let Some(job) = w.jobs.get(index).copied() else {
+            return;
+        };
+        match (status, job) {
+            (IntentStatus::Completed(IntentReply::Project(project, _)), Job::Register) => {
                 w.project = Some(project.id);
-                w.note = Some("Project registered; creating its first session…".into());
-                // Project rows can arrive after this reply; creation uses the
-                // confirmed project id rather than waiting for a snapshot.
-                let mutation = Mutation::CreateSession {
-                    project: project.id,
-                    title: None,
-                    policy: Some(SessionPolicyChoice {
-                        mode: w.mode,
-                        default_profile: w
-                            .profile
-                            .as_ref()
-                            .and_then(super::super::ProfileChoice::profile),
-                    }),
-                };
-                let result = self
-                    .sink
-                    .as_ref()
-                    .map(|sink| sink.submit(Intent::Mutate(mutation)));
-                match result {
-                    Some(Ok(id)) => w.pending = Some(id),
-                    Some(Err(error)) => {
-                        w.note = Some(format!(
-                            "Project registered; session not sent: {error}. Retry after the project appears, or close and use New session"
-                        ))
-                    }
-                    None => {
-                        w.note = Some("Project registered; reconnect and use New session".into())
-                    }
-                }
+                w.registered = Some(project.id);
+                w.folder_error = None;
+                self.wizard_phase_done(index);
             }
-            IntentStatus::Completed(IntentReply::Session(row, _))
-                if !matches!(w.kind, Kind::Settings(_)) =>
-            {
-                let session = row.id;
-                self.catalog.wizard = None;
-                self.switch_to(session);
-                self.open_active();
+            (IntentStatus::Completed(IntentReply::Session(row, _)), Job::Create) => {
+                w.created = Some(row.id);
+                self.wizard_phase_done(index);
             }
-            IntentStatus::Completed(IntentReply::Enqueued(..))
-                if matches!(w.kind, Kind::Settings(_)) =>
-            {
-                self.catalog.wizard = None;
-                self.notice = Some("Session settings queued. Existing composer overrides still apply to your next turns".into());
+            (IntentStatus::Completed(IntentReply::Enqueued(..)), Job::Policy) => {
+                self.wizard_phase_done(index);
             }
-            IntentStatus::Conflict(_) => {
-                let Some(master) = w.master else {
-                    return;
-                };
-                let intent = Intent::ResolveConflict {
-                    master,
-                    intent: *id,
-                    resolution: client_state::view::ConflictResolution::Discard,
-                };
-                if let Some(sink) = &self.sink {
-                    match sink.submit(intent) {
-                        Ok(_) => w.note = Some("Conflicting request discarded; waiting for its final outcome before retrying".into()),
-                        Err(error) => { w.pending = None; w.uncertain = true; w.note = Some(format!("Could not discard conflict: {error}. Close and inspect the session queue before continuing")); }
-                    }
-                }
-            }
-            IntentStatus::Failed(failure) => {
-                w.pending = None;
-                w.uncertain = matches!(
-                    failure,
-                    client_state::view::IntentFailure::Timeout
-                        | client_state::view::IntentFailure::ConnectionLost
-                );
-                if w.uncertain {
-                    w.note = Some("The connection stopped before the outcome was confirmed. Close and reconnect, then inspect projects, sessions and the queue before starting again; the request may have committed".into());
-                    return;
-                }
-                w.note = Some(format!(
-                    "Request failed: {failure}. {}",
-                    if w.kind == Kind::Project && w.project.is_some() {
-                        "The project remains registered; retry creating the session or close and use New session"
-                    } else {
-                        "Review your choices and retry"
-                    }
-                ));
-            }
-            IntentStatus::Completed(_) => {
-                w.pending = None;
+            (IntentStatus::Completed(_), _) => {
                 w.uncertain = true;
-                w.note = Some(
-                    "Unexpected reply; inspect the project/session list before retrying".into(),
-                );
+                let text = format!("The master answered unexpectedly. {UNSURE}");
+                self.wizard_phase_failed(index, text);
             }
+            (IntentStatus::Conflict(_), _) => {
+                w.conflict = true;
+                let text = "Something changed on the master first. Retry applies your choices on top of it, or go Back to drop them.";
+                w.flow
+                    .submission
+                    .set(index, PhaseState::Failed(text.to_owned()));
+            }
+            (IntentStatus::Failed(failure), job) => self.wizard_failed(index, job, failure),
             _ => {}
         }
+    }
+
+    fn wizard_failed(&mut self, index: usize, job: Job, failure: &IntentFailure) {
+        let unsure = matches!(
+            failure,
+            IntentFailure::Timeout | IntentFailure::ConnectionLost | IntentFailure::Abandoned
+        );
+        let mut text = human_failure(failure);
+        if unsure {
+            text = format!("{text} {UNSURE}");
+        }
+        if let Some(w) = self.catalog.wizard.as_mut() {
+            w.uncertain = unsure;
+            let refused = matches!(
+                failure,
+                IntentFailure::Rejected(_) | IntentFailure::InvalidRequest { .. }
+            );
+            if job == Job::Register && refused {
+                w.folder_error = Some(text.clone());
+            }
+        }
+        self.wizard_phase_failed(index, text);
+    }
+
+    /// The runtime stopped: what was in flight has no known outcome.
+    pub(crate) fn wizard_runtime_stopped(&mut self) {
+        let Some(w) = self.catalog.wizard.as_mut() else {
+            return;
+        };
+        let (Some(index), Some(_)) = (w.running(), w.pending) else {
+            return;
+        };
+        w.uncertain = true;
+        let text = format!("Tau stopped before the master answered. {UNSURE}");
+        self.wizard_phase_failed(index, text);
     }
 }

@@ -6,7 +6,7 @@ use iced::Task;
 
 use crate::app::{App, Message};
 use crate::profiles::{ProfileForm, SetupStep};
-use crate::projects::wizard::{Kind, WizardMsg};
+use crate::projects::wizard::Kind;
 
 /// A page setup hands over to. Each variant names the master it is for.
 ///
@@ -45,16 +45,9 @@ impl App {
                     ..Default::default()
                 });
             }
-            Route::Project(master) => self.open_wizard(Kind::Project, master),
-            Route::Session(master) => self.open_wizard(Kind::Session, master),
+            Route::Project(master) => return self.wizard_open(Kind::Project, Some(master)),
+            Route::Session(master) => return self.wizard_open(Kind::Session, Some(master)),
         }
         Task::none()
-    }
-
-    fn open_wizard(&mut self, kind: Kind, master: MasterId) {
-        self.wizard_update(WizardMsg::Open(kind));
-        if let Some(wizard) = &mut self.catalog.wizard {
-            wizard.master = Some(master);
-        }
     }
 }
