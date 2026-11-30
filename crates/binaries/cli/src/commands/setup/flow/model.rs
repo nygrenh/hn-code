@@ -82,7 +82,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
                 .item(SelectItem::new("default", "Let the model decide"))
                 .default_key("default"),
         )
-        .help("More thinking can give better answers on hard problems, but is slower and costs more.")
+        .help("Only models that think use this; if unsure, keep \"Let the model decide\". More thinking can help on hard problems but is slower and costs more.")
         .review_as("Thinking"),
         Step::text("name", "Name this model setup", TextInput::new())
             .help("A short name you will see in lists, such as \"work\" or \"fast\".")
@@ -216,27 +216,23 @@ pub(in crate::commands::setup) fn reasoning_items(
     items
 }
 
-/// The options offered for an OpenAI-style model id known to think.
-pub(in crate::commands::setup) fn openai_reasoning_items(model: &str) -> Option<Vec<SelectItem>> {
-    let thinks = ["o1", "o3", "o4", "gpt-5"]
-        .iter()
-        .any(|prefix| model.starts_with(prefix));
-    thinks.then(|| {
-        let mut items = vec![
-            SelectItem::new("default", "Let the model decide"),
-            SelectItem::new("off", "No extra thinking").describe("Fastest and cheapest."),
-        ];
-        items.extend(
-            [
-                ReasoningLevel::Minimal,
-                ReasoningLevel::Low,
-                ReasoningLevel::Medium,
-                ReasoningLevel::High,
-            ]
-            .map(effort_item),
-        );
-        items
-    })
+/// The thinking options offered for an OpenAI-compatible model. Ids do not say
+/// whether a model thinks, so the step is always offered with the default first.
+pub(in crate::commands::setup) fn openai_reasoning_items() -> Vec<SelectItem> {
+    let mut items = vec![
+        SelectItem::new("default", "Let the model decide"),
+        SelectItem::new("off", "No extra thinking").describe("Fastest and cheapest."),
+    ];
+    items.extend(
+        [
+            ReasoningLevel::Minimal,
+            ReasoningLevel::Low,
+            ReasoningLevel::Medium,
+            ReasoningLevel::High,
+        ]
+        .map(effort_item),
+    );
+    items
 }
 
 fn effort_item(level: ReasoningLevel) -> SelectItem {

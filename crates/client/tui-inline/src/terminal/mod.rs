@@ -197,6 +197,11 @@ impl<B: TerminalBackend> InlineTerminal<B> {
         &mut self.live
     }
 
+    /// The committer, to set what its footers mention.
+    pub const fn committer_mut(&mut self) -> &mut Committer {
+        &mut self.committer
+    }
+
     /// The committer.
     pub const fn committer(&self) -> &Committer {
         &self.committer

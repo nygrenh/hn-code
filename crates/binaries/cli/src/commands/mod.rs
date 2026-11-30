@@ -82,6 +82,14 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
         && masters::registry(&settings).await?.is_empty()
     {
         setup::first_run(&settings, std::env::var_os("TAU_DATA_DIR").map(Into::into)).await?;
+    } else if cli.command.is_none()
+        && !cli.json
+        && cli.session.is_none()
+        && setup::interactive()
+        && setup::missing(&settings, std::env::var_os("TAU_DATA_DIR").map(Into::into)).await
+    {
+        // A registered master that cannot chat yet: finish what is missing first.
+        setup::first_run(&settings, std::env::var_os("TAU_DATA_DIR").map(Into::into)).await?;
     }
     if cli.command.is_none() && !cli.json && interactive(cli.plain) {
         let settings = settings

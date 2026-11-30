@@ -9,7 +9,7 @@ use crate::common::{Env, Run};
 const TAU: &str = env!("CARGO_BIN_EXE_tau");
 
 /// `tau-master` beside `tau`, built once per test process so it is never stale.
-fn build_master() {
+pub(crate) fn build_master() {
     static BUILT: OnceLock<()> = OnceLock::new();
     BUILT.get_or_init(|| {
         let tau = Path::new(TAU);

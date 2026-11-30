@@ -78,14 +78,11 @@ async fn scripted_flags_need_non_interactive_and_a_server_choice() {
 
 /// The `tau-master` built next to the `tau` under test.
 fn master_exe() -> PathBuf {
+    crate::master::build_master();
     let tau = PathBuf::from(env!("CARGO_BIN_EXE_tau"));
     let name = format!("tau-master{}", std::env::consts::EXE_SUFFIX);
     let exe = tau.with_file_name(name);
-    assert!(
-        exe.is_file(),
-        "{} is missing; build the workspace first (cargo build --workspace)",
-        exe.display()
-    );
+    assert!(exe.is_file(), "{} was not built", exe.display());
     exe
 }
 
@@ -276,4 +273,28 @@ async fn the_wizard_starts_a_real_local_master_and_creates_the_first_session() {
         1,
         "{sessions}"
     );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_tau_offers_setup_when_the_registered_master_lacks_a_model_project_or_session() {
+    let env = Env::new();
+    let scratch = short_dir();
+    let data = scratch.path().join("m");
+    let _stop = StopMaster(data.clone());
+    let paired = env
+        .run(
+            &[
+                "setup",
+                "--non-interactive",
+                "--local-master",
+                "--data-dir",
+                data.to_str().unwrap(),
+            ],
+            "",
+        )
+        .await;
+    assert_eq!(paired.code, 0, "{paired:?}");
+    let output = pty("resume", &env, &data, scratch.path()).await;
+    assert!(output.status.success(), "{output:?}");
 }
