@@ -5,7 +5,7 @@ use client_state::re_exports::MasterId;
 use iced::Task;
 
 use crate::app::{App, Link, Message};
-use crate::connection::{MasterEntry, connect_blocked};
+use crate::connection::{MasterEntry, connect_blocked, master_place};
 use crate::projects::Tracked;
 use crate::wizard::Nav;
 
@@ -166,9 +166,15 @@ impl App {
                     .map(String::from)
             }
             (Step::Device, _) => self.device_blocked(),
-            (_, Some(super::Hold::Offline)) => Some(format!("Waiting for {label} to connect")),
-            (_, Some(super::Hold::Loading)) => Some(format!("Reading from {label}…")),
-            (_, Some(super::Hold::Failed)) => Some(format!("Could not read from {label}")),
+            (_, Some(super::Hold::Offline)) => {
+                Some(format!("Waiting for {} to connect", master_place(&label)))
+            }
+            (_, Some(super::Hold::Loading)) => {
+                Some(format!("Reading from {}…", master_place(&label)))
+            }
+            (_, Some(super::Hold::Failed)) => {
+                Some(format!("Could not read from {}", master_place(&label)))
+            }
             _ => None,
         }
     }
@@ -182,7 +188,10 @@ impl App {
         } else if name.trim().len() > MAX_NAME {
             Some("A name is at most 64 characters".into())
         } else if !entry.ready() {
-            Some(format!("Waiting for {} to connect", entry.label))
+            Some(format!(
+                "Waiting for {} to connect",
+                master_place(&entry.label)
+            ))
         } else {
             None
         }

@@ -194,22 +194,11 @@ fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element
     ]
     .spacing(6);
     if c.local.offers_start(c, m) {
-        col = col.push(
-            row![
-                l.label(
-                    "This master is not running, so Tau cannot reach it.",
-                    12.0,
-                    p.amber
-                ),
-                Space::new().width(Fill),
-                action(
-                    l,
-                    "Start it",
-                    Some(ConnMsg::LocalDo(m.id, LocalAction::Start))
-                ),
-            ]
-            .align_y(Center),
-        );
+        col = col.push(l.label(
+            "This master is not running, so Tau cannot reach it. Use Start below.",
+            12.0,
+            p.amber,
+        ));
     }
     col.push(buttons).into()
 }

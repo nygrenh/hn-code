@@ -140,8 +140,8 @@ pub(crate) enum Status {
     Unknown,
 }
 
-/// The four checklist lines: master, model, project, session.
-pub(crate) fn checklist(facts: &Facts) -> [(Step, Status); 4] {
+/// The checklist lines, one per setup step before chat.
+pub(crate) fn checklist(facts: &Facts) -> [(Step, Status); 5] {
     let master = facts.primary.as_ref().filter(|_| facts.masters > 0);
     let known = |done: bool, hold: bool| match (done, hold) {
         (true, _) => Status::Done,
@@ -151,6 +151,10 @@ pub(crate) fn checklist(facts: &Facts) -> [(Step, Status); 4] {
     let held = master.is_some_and(|m| m.hold().is_some());
     [
         (Step::Master, known(master.is_some(), false)),
+        (
+            Step::Device,
+            known(master.is_some() && !facts.device_pending, false),
+        ),
         (
             Step::Model,
             master.map_or(Status::Todo, |m| known(m.profile_count() > 0, held)),

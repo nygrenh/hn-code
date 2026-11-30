@@ -41,7 +41,10 @@ impl App {
         if c.entry(master).is_some() {
             c.pairing = Some(master);
             let label = c.label(master);
-            c.ok(format!("Connecting to {label}…"));
+            c.ok(format!(
+                "Connecting to {}…",
+                super::super::master_place(&label)
+            ));
             let pair = Intent::Pair {
                 master,
                 ticket: invite.ticket,
@@ -56,7 +59,10 @@ impl App {
             return Task::none();
         };
         c.pairing = Some(master);
-        c.ok(format!("Connecting to {}…", invite.label));
+        c.ok(format!(
+            "Connecting to {}…",
+            super::super::master_place(&invite.label)
+        ));
         let handle = live.handle().clone();
         Task::perform(
             async move {
@@ -154,7 +160,10 @@ impl App {
                 c.ok(format!("Removed {label}"));
                 self.refresh_masters();
             }
-            Err(reason) => c.fail(with_reason(&format!("{label} was not removed"), &reason)),
+            Err(reason) => c.fail(with_reason(
+                &format!("{} was not removed", super::super::master_subject(&label)),
+                &reason,
+            )),
         }
     }
 }

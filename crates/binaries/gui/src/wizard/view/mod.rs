@@ -6,9 +6,12 @@ use iced::{Center, Element, Fill};
 
 use crate::icons::{Icon, icon};
 use crate::theme;
-use crate::ui::{Look, MEDIUM, SEMIBOLD};
+use crate::ui::{Look, MEDIUM, SEMIBOLD, pad};
 
-use super::{Flow, Nav, PhaseState, stepper};
+use super::{Flow, Nav, PhaseState, anchored, stepper};
+
+/// Space kept right of the content so the scrollbar never covers it.
+const SCROLL_GAP: f32 = 16.0;
 
 /// Everything the frame needs from a wizard.
 pub(crate) struct Chrome<'a, M> {
@@ -150,7 +153,20 @@ pub(crate) fn frame<'a, M: Clone + 'a>(l: Look, c: Chrome<'a, M>) -> Element<'a,
     footer = footer.push(primary);
     let mut col = column![
         header,
-        scrollable(container(body).padding([4, 2]).width(Fill)).height(Fill),
+        anchored(
+            scrollable(
+                container(body)
+                    .padding(pad(2.0, SCROLL_GAP, 2.0, 2.0))
+                    .width(Fill)
+            )
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(6)
+                    .scroller_width(6)
+                    .margin(2),
+            ))
+            .height(Fill)
+        ),
     ]
     .spacing(18)
     .height(Fill);
