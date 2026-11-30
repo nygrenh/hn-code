@@ -73,7 +73,12 @@ impl Report {
         let line = |what: &str, item: &Option<Item>| {
             item.as_ref().map(|item| {
                 let verb = if item.created { "created" } else { "reused" };
-                format!("{what} {} ({verb})", item.name)
+                let name = if item.name.trim().is_empty() {
+                    format!("untitled {what}")
+                } else {
+                    item.name.clone()
+                };
+                format!("{what} {name} ({verb})")
             })
         };
         [
@@ -108,13 +113,12 @@ pub(super) async fn run_with<O: Ops>(
     let mut report = Report::default();
     let key = master(ops, &request, masters, &mut report).await?;
     let facts = ops.open(&key).await?;
-    if report.master.is_none() {
-        report.master = Some(Item {
-            id: facts.master.to_string(),
-            name: facts.label.clone(),
-            created: false,
-        });
-    }
+    let created = report.master.as_ref().is_some_and(|item| item.created);
+    report.master = Some(Item {
+        id: facts.master.to_string(),
+        name: facts.label.clone(),
+        created,
+    });
     if let Some(name) = request.device_name.as_deref()
         && name != facts.device_name
     {

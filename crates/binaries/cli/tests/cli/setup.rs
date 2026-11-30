@@ -165,6 +165,8 @@ async fn scripted_setup_starts_a_real_master_and_a_rerun_changes_nothing() {
     let first = env.run(&args, "sk-test-key\n").await.json();
     assert_eq!(first["device"], "ci-box");
     assert_eq!(first["master"]["created"], true);
+    let name = first["master"]["name"].as_str().unwrap();
+    assert!(name.ends_with("(this computer)"), "{name}");
     assert_eq!(first["profile"]["name"], "model");
     assert_eq!(first["profile"]["created"], true);
     assert_eq!(first["project"]["created"], true);

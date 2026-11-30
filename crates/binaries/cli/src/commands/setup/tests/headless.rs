@@ -134,3 +134,23 @@ async fn several_servers_need_a_choice() {
         .unwrap_err();
     assert!(error.message().contains("--master"));
 }
+
+#[tokio::test]
+async fn an_untitled_session_and_a_named_server_read_well_in_text_and_stay_empty_in_json() {
+    let dir = repo();
+    let path = dir.path().to_str().unwrap().to_owned();
+    let (mut ops, _log) = FakeOps::new(facts());
+    let mut untitled = request(&path);
+    untitled.session_title = None;
+    let report = run_with(&mut ops, untitled, &[]).await.unwrap();
+    let lines = report.lines();
+    assert!(
+        lines.contains(&"session untitled session (created)".to_owned()),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"server this computer (created)".to_owned()),
+        "{lines:?}"
+    );
+    assert_eq!(report.json()["session"]["name"], "");
+}

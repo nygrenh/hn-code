@@ -18,9 +18,9 @@ use super::super::facts::{
 };
 use super::{ModelPage, Ops, read};
 use crate::args::{MastersAdd, ProviderArg};
-use crate::client::{Client, Warnings, blocking};
+use crate::client::{Client, Warnings, blocking, is_loopback};
 use crate::commands::{masters, unexpected};
-use crate::config::Settings;
+use crate::config::{Settings, default_device_name};
 use crate::invite;
 
 /// Setup operations on a real master.
@@ -75,8 +75,13 @@ impl Ops for ClientOps {
         let parts = invite::from_uri(link)
             .map_err(|_error| cli_err!(Usage, "that is not a valid Tau connection link"))?;
         let master = parts.master().to_string();
+        // The server of this computer gets a name that says so, not its invite's label.
+        let local = parts
+            .endpoints()
+            .first()
+            .is_some_and(|endpoint| is_loopback(endpoint));
         let args = MastersAdd {
-            label: None,
+            label: local.then(|| format!("{} (this computer)", default_device_name())),
             device_name: Some(device_name.to_owned()),
             master_key: None,
             endpoint: Vec::new(),
