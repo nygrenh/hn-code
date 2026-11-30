@@ -100,7 +100,7 @@ async fn reset_refuses_a_held_lifetime_lock() {
     let lock = DataDir::open(dirs.data()).unwrap();
     let result = dirs.master(&["--reset-db"]).await;
     assert_eq!(result.code, 3, "{result:?}");
-    assert!(result.stderr.contains("data_dir_locked"));
+    assert!(result.stderr.contains("stop it first"), "{result:?}");
     for name in DATABASE_FILES {
         assert!(dirs.data().join(name).exists());
     }

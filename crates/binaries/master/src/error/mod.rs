@@ -43,6 +43,21 @@ pub(crate) fn report(error: &Error) -> ExitCode {
     ExitCode::from(exit_code(&kind))
 }
 
+/// Like [`report`], but a lock conflict names the holder of `data_dir` and what to do.
+/// `reset` words it for `--reset-db`.
+pub(crate) fn report_in(error: &Error, data_dir: &std::path::Path, reset: bool) -> ExitCode {
+    let kind = error.kind();
+    if !matches!(kind, ErrorKind::DataDirLocked) {
+        return report(error);
+    }
+    debug!(?error, "command failed");
+    eprintln!(
+        "tau-master: {}",
+        crate::control::locked_message(data_dir, reset)
+    );
+    ExitCode::from(exit_code(&kind))
+}
+
 impl Error {
     /// Translates a runtime failure, keeping the lock and data-directory kinds apart.
     pub(crate) fn runtime(error: master_runtime::Error, message: &'static str) -> Self {

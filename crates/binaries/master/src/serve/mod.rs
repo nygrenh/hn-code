@@ -46,12 +46,17 @@ pub(crate) async fn serve(settings: Settings) -> Result<(), Error> {
 async fn run(pool: &Pool, settings: &Settings) -> Result<(), Error> {
     // Installed first, so a signal during startup still stops the master.
     let mut signals = Signals::install()?;
+    let first_start = !settings.data_dir().join("master.db").exists();
     let dir = compose::open_data_dir(pool, settings.data_dir()).await?;
     let root = dir.root().to_path_buf();
+    crate::control::clear_stop_request(&root);
     let runtime = Arc::new(compose::start(pool, dir, settings).await?);
-    let served = match Services::start(pool, settings, &root, &runtime).await {
+    let served = match Services::start(pool, settings, &root, &runtime, first_start).await {
         Ok(services) => {
-            signals.wait().await;
+            tokio::select! {
+                () = signals.wait() => {}
+                () = crate::control::stop_requested(&root) => info!("stop requested"),
+            }
             info!("shutting down");
             services.stop().await
         }
@@ -84,12 +89,22 @@ impl Services {
         settings: &Settings,
         root: &Path,
         runtime: &Arc<MasterRuntime>,
+        first_start: bool,
     ) -> Result<Self, Error> {
         let address = settings.listen().to_string();
         let transport = tokio::time::timeout(BIND_DEADLINE, ServerTransport::bind(&address))
             .await
             .map_err(|_elapsed| master_err!(Timeout, "listener did not bind in time"))?
-            .map_err(|error| master_err!(Endpoint, "listener not bound", error))?;
+            .map_err(|error| {
+                master_err!(
+                    Endpoint,
+                    format!(
+                        "cannot listen on {address}; is the port in use? \
+                         change `listen` in master.toml or pass --listen"
+                    ),
+                    error
+                )
+            })?;
         let bound = transport
             .local_addr()
             .map_err(|error| master_err!(Endpoint, "listener address unknown", error))?;
@@ -129,6 +144,15 @@ impl Services {
                 return Err(Error::endpoint(error, "admin socket not started"));
             }
         };
+        eprintln!(
+            "tau-master listening on ws://{bound} (data: {})",
+            root.display()
+        );
+        if first_start {
+            eprintln!(
+                "to pair a client: run `tau-master invite`, then `tau masters add <link>`; or run `tau setup`"
+            );
+        }
         info!(address = %bound, admin = ?admin.as_ref().map(|admin| admin.path().display().to_string()), "master listening");
         Ok(Self {
             endpoint,

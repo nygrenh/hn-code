@@ -172,12 +172,9 @@ impl Settings {
         &self.data_dir
     }
 
-    pub(crate) fn background_listen(&self) -> SocketAddr {
-        if self.listen_explicit {
-            self.listen
-        } else {
-            SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
-        }
+    /// Whether a flag, variable or `master.toml` set the listener address.
+    pub(crate) const fn listen_explicit(&self) -> bool {
+        self.listen_explicit
     }
 
     pub(crate) fn advertised_for_background(&self) -> &[String] {

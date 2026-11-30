@@ -104,7 +104,9 @@ async fn invite_against_a_running_master_uses_its_admin_socket() {
 async fn background_reuses_running_master_without_changing_its_listener() {
     let dirs = Dirs::new();
     let master = dirs.start_master("background-reused").await;
-    let run = dirs.master(&["background", "--timeout-ms", "5000"]).await;
+    let run = dirs
+        .master(&["background", "--invite", "--timeout-ms", "5000"])
+        .await;
     assert_eq!(run.code, 0, "{run:?}");
     assert_eq!(run.stdout.lines().count(), 1);
     assert!(run.stdout.starts_with("tau://pair?"), "{run:?}");
@@ -128,8 +130,12 @@ async fn background_reports_listener_failure_and_releases_the_directory() {
     let run = dirs
         .master(&["background", "--listen", &address, "--timeout-ms", "5000"])
         .await;
-    assert_eq!(run.code, 1, "{run:?}");
+    assert_eq!(run.code, 2, "{run:?}");
     assert!(run.stdout.is_empty(), "{run:?}");
+    assert!(
+        run.stderr.contains(address.rsplit(':').next().unwrap()),
+        "{run:?}"
+    );
     let offline = dirs.master(&["invite"]).await;
     assert_eq!(offline.code, 0, "{offline:?}");
     assert!(!dirs.data().join("admin.sock").exists());
@@ -155,7 +161,7 @@ async fn background_starts_persistent_loopback_master_and_keeps_pairing_secret_o
     let output = tokio::time::timeout(
         crate::common::RUN_BOUND,
         command
-            .args(["background", "--timeout-ms", "5000"])
+            .args(["background", "--invite", "--timeout-ms", "5000"])
             .env("NO_COLOR", "1")
             .kill_on_drop(true)
             .output(),
@@ -180,7 +186,9 @@ async fn background_starts_persistent_loopback_master_and_keeps_pairing_secret_o
     assert!(endpoint.starts_with("ws%3A%2F%2F127.0.0.1%3A"), "{uri}");
     assert!(!endpoint.ends_with("%3A0"), "{uri}");
     assert!(!log.contains(param(uri.trim(), "code").unwrap()));
-    let reused = dirs.master(&["background", "--timeout-ms", "5000"]).await;
+    let reused = dirs
+        .master(&["background", "--invite", "--timeout-ms", "5000"])
+        .await;
     assert_eq!(reused.code, 0, "{reused:?}");
     assert_eq!(
         param(uri.trim(), "endpoint"),
