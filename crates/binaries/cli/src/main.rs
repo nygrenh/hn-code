@@ -56,7 +56,13 @@ fn main() -> ExitCode {
         // Reset runs synchronously before creating an async runtime or opening keys.
         return match config::Settings::resolve(cli.config_dir, cli.timeout)
             .and_then(|settings| store::reset(&settings))
-        {
+            .and_then(|report| {
+                if json {
+                    output::json_line(&report.json())
+                } else {
+                    output::line(&report.text())
+                }
+            }) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => ExitCode::from(error::report(&error, json).code()),
         };

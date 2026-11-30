@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use client_cache_sqlite::SqliteClientCache;
@@ -19,15 +19,59 @@ use crate::config::Settings;
 ///
 /// [`ErrorKind::LocalStore`] if another client holds the database open or deletion
 /// fails. A deletion failure can leave a partially removed database; retry the reset.
-pub(crate) fn reset(settings: &Settings) -> Result<(), Error> {
+pub(crate) fn reset(settings: &Settings) -> Result<ResetReport, Error> {
     let path = settings.client_db_path();
+    let existed = path.exists();
     SqliteClientCache::reset(&path).map_err(|error| {
         cli_err!(
             LocalStore,
             format!("client database {} cannot be reset", path.display()),
             error
         )
+    })?;
+    Ok(ResetReport {
+        existed,
+        database: path,
+        keys: settings.keys_path(),
     })
+}
+
+/// What [`reset`] did.
+#[derive(Debug)]
+pub(crate) struct ResetReport {
+    /// Whether a database was there to remove.
+    pub(crate) existed: bool,
+    /// The database path.
+    pub(crate) database: PathBuf,
+    /// The key store, which a reset keeps.
+    pub(crate) keys: PathBuf,
+}
+
+impl ResetReport {
+    /// The human line.
+    pub(crate) fn text(&self) -> String {
+        if self.existed {
+            format!(
+                "client database reset: masters, queued changes and cache removed ({}); device keys kept ({})",
+                self.database.display(),
+                self.keys.display()
+            )
+        } else {
+            format!(
+                "no client database at {}; nothing to reset",
+                self.database.display()
+            )
+        }
+    }
+
+    /// The JSON object.
+    pub(crate) fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "reset": self.existed,
+            "database": self.database.display().to_string(),
+            "keys_kept": self.keys.display().to_string(),
+        })
+    }
 }
 
 /// The opened `client.db`. Clones share one connection.

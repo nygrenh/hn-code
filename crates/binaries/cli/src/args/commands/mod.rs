@@ -249,7 +249,7 @@ pub(crate) enum ProjectsCommand {
 pub(crate) struct ProjectsAdd {
     /// Project name.
     pub(crate) name: String,
-    /// Absolute repository path on the master's machine.
+    /// Repository path; relative and `~` paths are resolved for a local master.
     pub(crate) path: String,
     /// Default branch; detected when omitted.
     #[arg(long)]

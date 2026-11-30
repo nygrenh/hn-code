@@ -70,5 +70,15 @@ async fn an_offline_master_without_a_usable_cache_fails_fast_as_unreachable() {
         assert_eq!(run.code, 4, "{run:?}");
         let error: Value = serde_json::from_str(run.stderr.lines().last().unwrap()).unwrap();
         assert_eq!(error["error"]["kind"], "unreachable", "{run:?}");
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(message.contains("\"fake\""), "names the master: {message}");
+        assert!(
+            message.contains("ws://127.0.0.1:"),
+            "names the address: {message}"
+        );
+        assert!(
+            message.contains("tau master start"),
+            "says what to do: {message}"
+        );
     }
 }

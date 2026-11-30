@@ -167,6 +167,24 @@ pub(crate) fn respond(shared: &Shared, corr: Corr, body: &ClientBody) -> Option<
                 replayed: Replayed::No,
             })
         }
+        ClientBody::SetProfileSecret(set) => {
+            shared
+                .secrets
+                .lock()
+                .unwrap()
+                .push(set.secret.expose().to_vec());
+            note(shared, Seen::SetProfileSecret(set.profile_id));
+            let mut current = if set.profile_id == ROUTED {
+                routed()
+            } else {
+                profile(true)
+            };
+            current.revision += 1;
+            ServerBody::ProfileUpdated(ProfileUpdated {
+                profile: current,
+                replayed: Replayed::No,
+            })
+        }
         ClientBody::ListProfiles(_) => ServerBody::ProfileList(ProfileList {
             profiles: vec![profile(true), routed()],
             title_profile: None,

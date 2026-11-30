@@ -67,8 +67,6 @@ async fn invite_pairs_persists_the_credential_and_reconnects_as_paired() {
         assert_eq!(stored.master_static_key(), fake.key().as_bytes());
         assert_eq!(fixture.registry.masters().unwrap().len(), 1);
 
-        let again = handle.add_master(invite(&fake)).await.unwrap_err();
-        assert_eq!(again.kind(), ErrorKind::AlreadyRegistered);
         runtime.shutdown(deadline()).await.unwrap();
         fake.drain();
 
@@ -119,6 +117,82 @@ async fn removing_an_unknown_master_fails_and_removing_a_known_one_forgets_it() 
             .get_device_credential(&KeyStoreCredentials::alias(fake.id()))
             .unwrap_err();
         assert_eq!(error.kind(), key_store::ErrorKind::NotFound);
+    })
+    .await;
+}
+
+/// A paired master whose stored endpoint is stale, as after a master restart.
+fn stale_fixture(fake: &FakeMaster) -> Fixture {
+    let fixture = Fixture::new();
+    fixture.paired_with(fake);
+    let mut stale = fixture.registry.masters().unwrap().remove(0);
+    stale.endpoints = vec![String::from("ws://127.0.0.1:1")];
+    stale.label = String::from("old label");
+    fixture.registry.upsert_master(&stale).unwrap();
+    fixture
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn re_pairing_a_known_master_updates_its_endpoint_and_credential() {
+    bounded(async {
+        let fake = FakeMaster::start(Options {
+            invite: Some((INVITE, CODE)),
+            ..Options::default()
+        })
+        .await;
+        let fixture = stale_fixture(&fake);
+        let alias = KeyStoreCredentials::alias(fake.id());
+        let old = fixture.keys.get_device_credential(&alias).unwrap();
+        let (runtime, mut events) = fixture.start(config()).await;
+        let handle = runtime.handle();
+        let master = handle.add_master(invite(&fake)).await.unwrap();
+        assert_eq!(master, fake.id());
+        wait_event(&mut events, |event| match event {
+            RuntimeEvent::CredentialSaved { master: saved } => (saved == master).then_some(()),
+            _ => None,
+        })
+        .await;
+        runtime.shutdown(deadline()).await.unwrap();
+        let records = fixture.registry.masters().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].endpoints, vec![fake.url()]);
+        assert_eq!(records[0].label, "fake");
+        let new = fixture.keys.get_device_credential(&alias).unwrap();
+        assert_ne!(
+            new.device_keypair().public_key().as_bytes(),
+            old.device_keypair().public_key().as_bytes()
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_re_pairing_keeps_the_stored_entry() {
+    bounded(async {
+        let mut fake = FakeMaster::start(Options {
+            invite: Some((INVITE, CODE)),
+            ..Options::default()
+        })
+        .await;
+        let fixture = stale_fixture(&fake);
+        let (runtime, _events) = fixture.start(config()).await;
+        let handle = runtime.handle();
+        let mut wrong = invite(&fake);
+        wrong.ticket.code = PairingSecret::from_bytes([0; 16]);
+        handle.add_master(wrong).await.unwrap();
+        // The master ignores a wrong code; wait until it saw the attempt.
+        fake.expect(|seen| match seen {
+            Seen::Frame {
+                body: ClientBody::Pair(_),
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+        runtime.shutdown(deadline()).await.unwrap();
+        let records = fixture.registry.masters().unwrap();
+        assert_eq!(records[0].endpoints, vec![String::from("ws://127.0.0.1:1")]);
+        assert_eq!(records[0].label, "old label");
     })
     .await;
 }

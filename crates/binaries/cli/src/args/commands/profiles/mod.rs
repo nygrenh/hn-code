@@ -6,7 +6,6 @@
 use crate::prelude::*;
 
 use clap::{Args, Subcommand};
-use client_state::re_exports::ProfileId;
 use client_state::view::CostView;
 
 pub(crate) use values::{
@@ -51,8 +50,11 @@ pub(crate) struct ProfilesAdd {
 
 #[derive(Debug, Args)]
 pub(crate) struct ProfilesUpdate {
-    /// The profile.
-    pub(crate) profile: ProfileId,
+    /// The profile, by name or id.
+    pub(crate) profile: String,
+    /// Replace the API key; the new key is read from stdin without echo.
+    #[arg(long)]
+    pub(crate) set_key: bool,
     /// New name.
     #[arg(long)]
     pub(crate) name: Option<String>,
@@ -72,6 +74,19 @@ pub(crate) struct ProfilesUpdate {
     pub(crate) clear_routing: bool,
     #[command(flatten)]
     pub(crate) routing: RoutingArgs,
+}
+
+impl ProfilesUpdate {
+    /// Whether any flag edits the profile itself rather than only its key.
+    pub(crate) const fn changes_fields(&self) -> bool {
+        self.name.is_some()
+            || self.model.is_some()
+            || self.base_url.is_some()
+            || self.clear_base_url
+            || self.clear_routing
+            || self.params.any()
+            || self.routing.any()
+    }
 }
 
 /// Model parameters; each flag left out keeps the current (or default) value.

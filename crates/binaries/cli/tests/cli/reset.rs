@@ -70,3 +70,24 @@ async fn reset_refuses_an_open_client_database_and_subcommands() {
     assert_eq!(run.code, 2, "{run:?}");
     assert_eq!(fs::read(path).unwrap(), before);
 }
+
+#[tokio::test]
+async fn reset_says_what_it_removed_and_where() {
+    let env = Env::new();
+    let dir = env.config_dir();
+    let none = env.run(&["--reset-db"], "").await;
+    assert!(none.stdout.contains("nothing to reset"), "{none:?}");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("client.db"), b"incompatible").unwrap();
+    let run = env.run(&["--reset-db"], "").await;
+    assert_eq!(run.code, 0, "{run:?}");
+    let db = dir.join("client.db");
+    assert!(run.stdout.contains("client database reset"), "{run:?}");
+    assert!(run.stdout.contains(db.to_str().unwrap()), "{run:?}");
+    assert!(run.stdout.contains("device keys kept"), "{run:?}");
+    fs::write(&db, b"incompatible").unwrap();
+    let json = env.run(&["--json", "--reset-db"], "").await.json();
+    assert_eq!(json["reset"], true);
+    assert_eq!(json["database"], db.to_str().unwrap());
+    assert!(json["keys_kept"].as_str().unwrap().ends_with("keys"));
+}

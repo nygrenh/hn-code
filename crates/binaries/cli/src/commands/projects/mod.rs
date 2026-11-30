@@ -6,30 +6,36 @@ use client_state::re_exports::ProjectId;
 use client_state::view::{
     IncludeArchived, Intent, IntentReply, Mutation, ProjectView, Q, ReadRequest,
 };
+use std::path::{Path, PathBuf};
+
 use serde_json::json;
 
 use super::catalog::{archived, ask};
+use super::masters::registry;
 use super::{connect, unexpected};
 use crate::args::{ProjectArg, ProjectsAdd, ProjectsLs, ProjectsRename};
-use crate::client::Client;
+use crate::client::{Client, blocking, is_loopback, select};
 use crate::config::Settings;
 use crate::output;
 
 /// # Errors
 ///
-/// Connection and request failures; a repository the master rejects is
-/// [`ErrorKind::Rejected`].
+/// [`ErrorKind::Usage`] for a path that is not absolute on a remote master, or
+/// for a local path that is missing or not a git repository, before the master
+/// is contacted; connection and request failures; a repository the master
+/// rejects is [`ErrorKind::Rejected`].
 pub(crate) async fn add(
     settings: &Settings,
     wanted: Option<&str>,
     args: ProjectsAdd,
     json: bool,
 ) -> Result<Exit, Error> {
+    let repo_path = repo_path(settings, wanted, &args.path).await?;
     let reply = ask(settings, wanted, |master| {
         Intent::Mutate(Mutation::RegisterProject {
             master,
             name: args.name,
-            repo_path: args.path,
+            repo_path,
             default_branch: args.branch,
         })
     })
@@ -60,9 +66,11 @@ pub(crate) async fn list(
         let projects: Vec<_> = projects.iter().map(output::project).collect();
         output::json_line(&json!({ "projects": projects }))?;
     } else {
-        for project in &projects {
-            output::line(&output::project_text(project))?;
-        }
+        let rows: Vec<_> = projects.iter().map(output::project_text).collect();
+        output::lines_or_note(
+            &rows,
+            "No projects yet. Add one with `tau projects add <name> <path>`.",
+        )?;
     }
     Ok(Exit::Success)
 }
@@ -182,4 +190,75 @@ fn text(project: &ProjectView, verb: Option<&str>) -> String {
         Some(verb) => format!("{verb} {}", output::project_text(project)),
         None => output::project_text(project),
     }
+}
+
+/// The repository path to register. A local master shares this machine, so a
+/// relative or `~` path is resolved here and checked; a remote path must
+/// already be absolute because it names a place on the other machine.
+async fn repo_path(settings: &Settings, wanted: Option<&str>, raw: &str) -> Result<String, Error> {
+    let records = registry(settings).await?;
+    let master = select(&records, wanted)?;
+    let local = records
+        .iter()
+        .find(|record| record.master_id() == master)
+        .and_then(|record| record.endpoints.first())
+        .is_some_and(|endpoint| is_loopback(endpoint));
+    let raw = raw.to_owned();
+    if !local {
+        if Path::new(&raw).is_absolute() {
+            return Ok(raw);
+        }
+        return Err(cli_err!(
+            Usage,
+            format!("the path {raw} must be absolute: the master runs on another machine")
+        ));
+    }
+    blocking(move || {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+        let cwd = std::env::current_dir()
+            .map_err(|error| cli_err!(Usage, "the current directory is unknown", error))?;
+        local_repo_path(&raw, home.as_deref().map(Path::new), &cwd)
+    })
+    .await
+}
+
+/// Resolves `raw` against `home` (`~`) and `cwd`, and checks it is a git repository.
+///
+/// # Errors
+///
+/// [`ErrorKind::Usage`] when the path does not exist, is not a directory, or
+/// holds no `.git`.
+pub(crate) fn local_repo_path(raw: &str, home: Option<&Path>, cwd: &Path) -> Result<String, Error> {
+    let expanded = match (raw.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            home.join(rest.trim_start_matches(['/', '\\']))
+        }
+        _ => PathBuf::from(raw),
+    };
+    let absolute = cwd.join(expanded);
+    let resolved = absolute.canonicalize().map_err(|_missing| {
+        cli_err!(
+            Usage,
+            format!("{} does not exist; check the path", absolute.display())
+        )
+    })?;
+    if !resolved.is_dir() {
+        return Err(cli_err!(
+            Usage,
+            format!("{} is not a directory", resolved.display())
+        ));
+    }
+    if !resolved.join(".git").exists() {
+        return Err(cli_err!(
+            Usage,
+            format!(
+                "{} is not a git repository; run `git init` there first",
+                resolved.display()
+            )
+        ));
+    }
+    resolved
+        .into_os_string()
+        .into_string()
+        .map_err(|_raw| cli_err!(Usage, "the path is not valid UTF-8"))
 }

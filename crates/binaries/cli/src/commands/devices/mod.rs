@@ -34,9 +34,8 @@ pub(crate) async fn list_devices(
         let devices: Vec<_> = devices.iter().map(device).collect();
         output::json_line(&json!({ "devices": devices }))?;
     } else {
-        for row in &devices {
-            output::line(&device_text(row))?;
-        }
+        let rows: Vec<_> = devices.iter().map(device_text).collect();
+        output::lines_or_note(&rows, "No devices yet.")?;
     }
     Ok(Exit::Success)
 }
@@ -202,9 +201,11 @@ pub(crate) async fn list_invites(
         let invites: Vec<_> = invites.iter().map(invite).collect();
         output::json_line(&json!({ "invites": invites }))?;
     } else {
-        for row in &invites {
-            output::line(&invite_text(row))?;
-        }
+        let rows: Vec<_> = invites.iter().map(invite_text).collect();
+        output::lines_or_note(
+            &rows,
+            "No open invites. Create one with `tau invites create`.",
+        )?;
     }
     Ok(Exit::Success)
 }

@@ -34,6 +34,33 @@ pub(crate) fn line(text: &str) -> Result<(), Error> {
     }
 }
 
+/// Writes a human-only note to stderr, keeping stdout machine-clean.
+///
+/// # Errors
+///
+/// [`ErrorKind::Runtime`] when stderr fails; a closed pipe is not an error.
+pub(crate) fn note(text: &str) -> Result<(), Error> {
+    let mut err = std::io::stderr().lock();
+    match writeln!(err, "{text}").and_then(|()| err.flush()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(cli_err!(Runtime, "stderr cannot be written", error))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Prints `rows` as lines, or `empty` as a note when there are none.
+///
+/// # Errors
+///
+/// As [`line`].
+pub(crate) fn lines_or_note(rows: &[String], empty: &str) -> Result<(), Error> {
+    if rows.is_empty() {
+        return note(empty);
+    }
+    rows.iter().try_for_each(|row| line(row))
+}
+
 /// Writes one compact JSON value as a line.
 ///
 /// # Errors
@@ -211,9 +238,8 @@ pub(crate) fn master_text(record: &RegistryRecord) -> String {
         "auto-connect off"
     };
     format!(
-        "{}  {}  {}  {ready}  {auto}",
+        "{}  {}  {ready}  {auto}",
         record.label,
-        record.master_id(),
         master_state(record.state),
     )
 }

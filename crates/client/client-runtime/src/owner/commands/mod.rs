@@ -55,11 +55,14 @@ impl Owner {
         ticket: PairingTicket,
     ) -> Result<MasterId, Error> {
         let id = record.master_id();
-        if self.slots.contains_key(&id) {
-            return Err(client_runtime_err!(
-                AlreadyRegistered,
-                "master is already registered"
-            ));
+        let mut record = record;
+        // Re-pairing a known master: keep its cache, drop only the live state.
+        if let Some(known) = self.slots.remove(&id) {
+            record.added_at = known.record.added_at;
+            self.sessions.retain(|session| session.master() != id);
+            self.queues.retain(|session| session.master() != id);
+            self.apply(Input::RemoveMaster(id));
+            self.live.remove(&id);
         }
         if self.slots.len() >= self.config.max_masters {
             return Err(client_runtime_err!(Busy, "too many masters"));

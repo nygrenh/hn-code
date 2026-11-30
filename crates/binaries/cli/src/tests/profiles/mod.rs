@@ -197,3 +197,41 @@ fn update_refuses_empty_conflicting_or_misplaced_routing() {
     assert_eq!(usage(&["--no-fallbacks"], &openai), ErrorKind::Usage);
     assert_eq!(usage(&["--clear-routing"], &openai), ErrorKind::Usage);
 }
+
+#[test]
+fn profiles_resolve_by_name_or_id_and_refuse_unknown_or_ambiguous() {
+    use crate::commands::profiles::resolve_profile;
+    let one = routed();
+    let mut twin = routed();
+    twin.id = Q::new(one.id.master(), ProfileId::from_bytes([2; 16]));
+    let id = one.id.id().to_string();
+    let both = || vec![one.clone(), twin.clone()];
+    assert_eq!(resolve_profile(both(), &id).unwrap().id, one.id);
+    assert_eq!(
+        resolve_profile(both(), "routed").unwrap_err().kind(),
+        ErrorKind::Usage
+    );
+    assert_eq!(
+        resolve_profile(both(), "nope").unwrap_err().kind(),
+        ErrorKind::Usage
+    );
+    assert_eq!(resolve_profile(vec![one], "routed").unwrap().name, "routed");
+}
+
+#[test]
+fn set_key_alone_counts_as_no_field_change() {
+    assert!(!update_args(&["--set-key"]).changes_fields());
+    assert!(update_args(&["--set-key", "--name", "n"]).changes_fields());
+    assert!(update_args(&["--clear-routing"]).changes_fields());
+}
+
+#[test]
+fn auth_hint_names_the_profile_and_the_fix() {
+    use crate::commands::turns::auth_hint;
+    let hint = auth_hint(Some("work"));
+    assert!(
+        hint.contains("\"work\"") && hint.contains("--set-key"),
+        "{hint}"
+    );
+    assert!(auth_hint(None).contains("--set-key"));
+}
