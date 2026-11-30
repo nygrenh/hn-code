@@ -150,3 +150,30 @@ async fn a_too_long_data_directory_fails_fast_with_a_human_message() {
     assert!(message.contains("shorter"), "{message}");
     assert!(begun.elapsed() < Duration::from_secs(20), "{message}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_reports_the_address_the_master_really_bound() {
+    let dirs = Dirs::new();
+    let address = crate::common::free_address();
+    let master = dirs.start_master_on("status-bound", &address).await;
+    let status = dirs.master(&["status", "--porcelain"]).await;
+    assert!(
+        status.stdout.contains(&format!("listen={address}")),
+        "{status:?}"
+    );
+    assert!(master.terminate().await.success());
+    assert!(!dirs.data().join("master.addr").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreground_master_with_a_too_long_data_directory_fails_with_a_human_message() {
+    let dirs = Dirs::new();
+    let data = dirs.path().join("x".repeat(60)).join("y".repeat(60));
+    let data = data.to_str().unwrap().to_owned();
+    let run = dirs.master(&["serve", "--data-dir", &data]).await;
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("too long") && run.stderr.contains("shorter"),
+        "{run:?}"
+    );
+}

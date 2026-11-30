@@ -31,6 +31,7 @@ impl App {
             WizardMsg::Leave(choice) => self.wizard_leave(choice),
             WizardMsg::AddModel => return self.wizard_add_model(),
             WizardMsg::Reload(master) => self.refresh_offers(master),
+            WizardMsg::ReloadRules => self.wizard_read_rules(),
             WizardMsg::FolderChecked(number, result) => return self.wizard_checked(number, result),
             edit => self.wizard_edit(edit),
         }
@@ -88,6 +89,7 @@ impl App {
             }
         }
         self.catalog.wizard = Some(wizard);
+        self.wizard_read_rules();
         focus_first()
     }
 
@@ -164,6 +166,12 @@ impl App {
             WizardMsg::RuleRemove(index) if index < w.rules.len() => {
                 w.rules.remove(index);
             }
+            WizardMsg::RuleToggle(id) => match w.remove.iter().position(|r| *r == id) {
+                Some(at) => {
+                    w.remove.remove(at);
+                }
+                None => w.remove.push(id),
+            },
             _ => {}
         }
     }

@@ -46,10 +46,12 @@ pub(crate) async fn serve(settings: Settings) -> Result<(), Error> {
 async fn run(pool: &Pool, settings: &Settings) -> Result<(), Error> {
     // Installed first, so a signal during startup still stops the master.
     let mut signals = Signals::install()?;
+    crate::control::check_admin_path(settings.data_dir()).await?;
     let first_start = !settings.data_dir().join("master.db").exists();
     let dir = compose::open_data_dir(pool, settings.data_dir()).await?;
     let root = dir.root().to_path_buf();
     crate::control::clear_stop_request(&root);
+    crate::control::clear_listen(&root);
     let runtime = Arc::new(compose::start(pool, dir, settings).await?);
     let served = match Services::start(pool, settings, &root, &runtime, first_start).await {
         Ok(services) => {
@@ -58,6 +60,7 @@ async fn run(pool: &Pool, settings: &Settings) -> Result<(), Error> {
                 () = crate::control::stop_requested(&root) => info!("stop requested"),
             }
             info!("shutting down");
+            crate::control::clear_listen(&root);
             services.stop().await
         }
         Err(error) => Err(error),
@@ -79,8 +82,7 @@ struct Services {
     endpoint: Endpoint,
     /// The configured drain deadline plus [`ENDPOINT_STOP_MARGIN`].
     stop_deadline: Duration,
-    /// Absent when the data directory path is too long for the admin socket.
-    admin: Option<AdminSocket>,
+    admin: AdminSocket,
 }
 
 impl Services {
@@ -129,21 +131,26 @@ impl Services {
             endpoint.connections(),
             endpoints,
         ) {
-            Ok(admin) => Some(admin),
+            Ok(admin) => admin,
             Err(error)
                 if error.kind()
                     == (master_endpoint::ErrorKind::Invalid {
                         field: "admin_socket",
                     }) =>
             {
-                warn!(error = %error, "admin socket disabled; `tau-master invite` and `devices revoke` need a shorter data directory");
-                None
+                stop_endpoint(endpoint, stop_deadline).await;
+                return Err(master_err!(
+                    Config,
+                    "the data directory path is too long for the master's admin socket; use a shorter one",
+                    error
+                ));
             }
             Err(error) => {
                 stop_endpoint(endpoint, stop_deadline).await;
                 return Err(Error::endpoint(error, "admin socket not started"));
             }
         };
+        crate::control::write_listen(root, bound);
         eprintln!(
             "tau-master listening on ws://{bound} (data: {})",
             root.display()
@@ -153,7 +160,7 @@ impl Services {
                 "to pair a client: run `tau-master invite`, then `tau masters add <link>`; or run `tau setup`"
             );
         }
-        info!(address = %bound, admin = ?admin.as_ref().map(|admin| admin.path().display().to_string()), "master listening");
+        info!(address = %bound, admin = %admin.path().display(), "master listening");
         Ok(Self {
             endpoint,
             stop_deadline,
@@ -168,10 +175,7 @@ impl Services {
             .shutdown(Instant::now() + self.stop_deadline)
             .await
             .map_err(|error| Error::endpoint(error, "endpoint did not stop cleanly"));
-        let Some(admin) = self.admin else {
-            return endpoint;
-        };
-        let admin = tokio::time::timeout(ADMIN_STOP_DEADLINE, admin.shutdown())
+        let admin = tokio::time::timeout(ADMIN_STOP_DEADLINE, self.admin.shutdown())
             .await
             .map_err(|_elapsed| master_err!(Timeout, "admin socket did not stop in time"))
             .and_then(|stopped| {

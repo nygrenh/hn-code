@@ -11,26 +11,26 @@ use crate::config::{CONFIG_FILE, Settings};
 
 /// The address the background master listens on. Without an explicit address a free
 /// loopback port is picked and written to `master.toml`, so later starts reuse it.
-/// Blocking.
+/// The flag says the port is new, not configured. Blocking.
 ///
 /// # Errors
 ///
 /// `Config` naming the port when it is taken, `DataDir` when `master.toml` cannot be
 /// written.
-pub(super) fn choose(settings: &Settings) -> Result<SocketAddr, Error> {
+pub(super) fn choose(settings: &Settings) -> Result<(SocketAddr, bool), Error> {
     let config = settings.data_dir().join(CONFIG_FILE);
     if settings.listen_explicit() {
         let address = settings.listen();
         if address.port() != 0 {
             check_free(address, &config)?;
         }
-        return Ok(address);
+        return Ok((address, false));
     }
     let address = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .and_then(|probe| probe.local_addr())
         .map_err(|error| master_err!(Endpoint, "no free local port is available", error))?;
     persist(&config, address)?;
-    Ok(address)
+    Ok((address, true))
 }
 
 fn check_free(address: SocketAddr, config: &Path) -> Result<(), Error> {
@@ -63,8 +63,12 @@ fn persist(config: &Path, address: SocketAddr) -> Result<(), Error> {
         Err(error) if error.kind() == IoKind::NotFound => String::new(),
         Err(error) => return Err(master_err!(DataDir, "master.toml cannot be read", error)),
     };
-    // A top-level key must precede any table.
-    let text = format!("listen = \"{address}\"\n{existing}");
+    // Replace the line a previous attempt wrote; a top-level key must precede any table.
+    let rest = match existing.split_once('\n') {
+        Some((first, rest)) if first.starts_with("listen = \"") => rest,
+        _ => existing.as_str(),
+    };
+    let text = format!("listen = \"{address}\"\n{rest}");
     let staged = config.with_extension("toml.tmp");
     std::fs::write(&staged, text)
         .and_then(|()| std::fs::rename(&staged, config))

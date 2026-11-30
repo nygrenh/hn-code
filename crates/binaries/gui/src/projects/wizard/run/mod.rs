@@ -2,15 +2,16 @@
 use crate::prelude::*;
 
 use client_state::view::{
-    ConflictResolution, Intent, Mutation, ProfileChange, SessionPolicyChoice,
+    ConflictResolution, IncludeArchived, Intent, IntentReply, IntentStatus, Mutation,
+    ProfileChange, ReadRequest, SessionPolicyChoice,
 };
 
 use crate::app::App;
-use crate::errors::with_reason;
+use crate::errors::{human_failure, with_reason};
 use crate::projects::ProfileChoice;
-use crate::wizard::PhaseState;
+use crate::wizard::{PhaseState, Submission};
 
-use super::{Kind, Wizard};
+use super::{Kind, Wait, Wizard};
 
 /// One request of a submission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -100,10 +101,19 @@ impl App {
         else {
             return;
         };
-        if self.wizard_adopt(job) {
-            self.wizard_phase_done(index);
-            return;
+        if self
+            .catalog
+            .wizard
+            .as_ref()
+            .is_some_and(|w| w.uncertain && !w.conflict)
+        {
+            return self.wizard_look(index, job);
         }
+        self.wizard_send(index, job);
+    }
+
+    /// Sends the request of phase `index`.
+    fn wizard_send(&mut self, index: usize, job: Job) {
         let intent = match self.wizard_intent(job) {
             Ok(intent) => intent,
             Err(text) => return self.wizard_phase_failed(index, text),
@@ -193,57 +203,129 @@ impl App {
                     session,
                     mode,
                     default_profile,
-                    add_rules: w.rules_chosen(),
-                    remove_rules: Vec::new(),
+                    add_rules: w.rules_missing(),
+                    remove_rules: w.removals(),
                     approval_timeout: wait,
                 }
             }
         }))
     }
 
-    /// Takes over what an attempt with an unknown outcome already made.
-    fn wizard_adopt(&mut self, job: Job) -> bool {
-        let Some(w) = self.catalog.wizard.as_ref().filter(|w| w.uncertain) else {
-            return false;
+    /// Reads what an attempt with an unknown outcome may have made, and waits
+    /// for the answer before anything is sent again.
+    fn wizard_look(&mut self, index: usize, job: Job) {
+        let Some(w) = self.catalog.wizard.as_ref() else {
+            return;
         };
-        let list = &self.model.list;
-        let project = match job {
-            Job::Register => list
-                .projects
-                .iter()
-                .find(|p| {
-                    Some(p.id.master()) == w.master && !p.archived && p.repo_path == w.folder.trim()
-                })
-                .map(|p| p.id),
+        let (master, kind) = (w.master, w.kind);
+        let session = match kind {
+            Kind::Settings(session) => Some(session),
+            _ => w.created,
+        };
+        let read = match (job, master) {
+            (Job::Register, Some(master)) => Some(ReadRequest::ListProjects {
+                master,
+                include_archived: IncludeArchived::No,
+            }),
+            (Job::Create, Some(_)) => w.project.map(|project| ReadRequest::ListSessions {
+                master: project.master(),
+                project: Some(*project.id()),
+                include_archived: IncludeArchived::No,
+                after: None,
+                limit: 200,
+            }),
+            (Job::Policy, _) => session.map(ReadRequest::GetSession),
             _ => None,
         };
-        let session = match (job, w.project) {
-            (Job::Create, Some(project)) => list
-                .sessions
-                .iter()
-                .find(|s| {
-                    s.id.master() == project.master()
-                        && s.project == *project.id()
-                        && !w.known_sessions.contains(&s.id)
-                })
-                .map(|s| s.id),
-            _ => None,
+        let sent = read.and_then(|read| self.sink.as_ref().map(|s| s.submit(Intent::Read(read))));
+        let Some(Ok(id)) = sent else {
+            let text = "Tau could not check whether it was made. Retry to check again.";
+            return self.wizard_phase_failed(index, text.into());
         };
+        if let Some(w) = self.catalog.wizard.as_mut() {
+            w.looking = Some(id);
+        }
+        self.wizard_label(index, Some("Checking whether it was made…"));
+    }
+
+    /// Shows `text` on phase `index`, or its usual name.
+    fn wizard_label(&mut self, index: usize, text: Option<&str>) {
+        let Some(w) = self.catalog.wizard.as_mut() else {
+            return;
+        };
+        let name = w.jobs.get(index).map(|job| job.label(w.kind));
+        if let Submission::Running(phases) = &mut w.flow.submission
+            && let Some(phase) = phases.get_mut(index)
+            && let Some(label) = text.or(name)
+        {
+            phase.label = label.to_owned();
+        }
+    }
+
+    /// The read of [`Self::wizard_look`] answered: adopt what exists, or send.
+    pub(super) fn wizard_looked(&mut self, status: &IntentStatus) {
+        let Some(w) = self.catalog.wizard.as_mut() else {
+            return;
+        };
+        let (Some(index), Some(job)) = (
+            w.running(),
+            w.running().and_then(|i| w.jobs.get(i).copied()),
+        ) else {
+            return;
+        };
+        match status {
+            IntentStatus::Completed(reply) => {
+                w.looking = None;
+                w.uncertain = false;
+                if self.wizard_adopt(index, job, reply) {
+                    self.wizard_label(index, None);
+                    self.wizard_phase_done(index);
+                } else {
+                    self.wizard_label(index, None);
+                    self.wizard_send(index, job);
+                }
+            }
+            IntentStatus::Failed(failure) => {
+                w.looking = None;
+                self.wizard_label(index, None);
+                let text = format!("{} Retry checks again.", human_failure(failure));
+                self.wizard_phase_failed(index, text);
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes over what the read found; true when the phase needs no request.
+    fn wizard_adopt(&mut self, _index: usize, job: Job, reply: &IntentReply) -> bool {
         let Some(w) = self.catalog.wizard.as_mut() else {
             return false;
         };
-        if let Some(project) = project {
-            w.project = Some(project);
-            w.registered = Some(project);
+        match (job, reply) {
+            (Job::Register, IntentReply::Projects(list)) => {
+                let found = list.iter().find(|p| {
+                    Some(p.id.master()) == w.master && !p.archived && p.repo_path == w.folder.trim()
+                });
+                found.is_some_and(|p| {
+                    w.project = Some(p.id);
+                    w.registered = Some(p.id);
+                    true
+                })
+            }
+            (Job::Create, IntentReply::Sessions { rows, .. }) => {
+                let found = rows.iter().find(|s| !w.known_sessions.contains(&s.id));
+                found.is_some_and(|s| {
+                    w.created = Some(s.id);
+                    true
+                })
+            }
+            (Job::Policy, IntentReply::SessionDetail(detail)) => {
+                w.existing = Some(detail.allow_rules.clone());
+                !matches!(w.kind, Kind::Settings(_))
+                    && w.rules_missing().is_empty()
+                    && w.wait == Wait::Keep
+            }
+            _ => false,
         }
-        if let Some(session) = session {
-            w.created = Some(session);
-        }
-        let found = project.is_some() || session.is_some();
-        if found {
-            w.uncertain = false;
-        }
-        found
     }
 
     /// Marks phase `index` done and starts the next one.

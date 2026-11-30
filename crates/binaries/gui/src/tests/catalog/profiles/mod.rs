@@ -282,12 +282,30 @@ fn a_timed_out_create_adopts_the_profile_found_by_name_instead_of_adding_twice()
     let status = IntentStatus::Failed(IntentFailure::Timeout);
     drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
     assert!(app.profiles.as_ref().unwrap().unsure);
-    // The master's list (refreshed after the timeout) shows the profile.
     recorder.take();
     let made = profile(master);
-    app.catalog.offers.entry(master).or_default().profiles = vec![made.clone()];
     drop(app.view());
     nav(&mut app, Nav::Primary);
+    // The retry waits for the refreshed list instead of sending anything.
+    let sent = recorder.take();
+    assert!(!sent.iter().any(|(_, i)| matches!(i, Intent::Mutate(_))));
+    let read = sent
+        .iter()
+        .find(|(_, i)| {
+            matches!(
+                i,
+                Intent::Read(client_state::view::ReadRequest::ListProfiles(_))
+            )
+        })
+        .expect("a refresh")
+        .0;
+    assert!(app.profiles.as_ref().unwrap().checking);
+    drop(app.view());
+    let listed = |profiles| IntentReply::Profiles {
+        profiles,
+        title_profile: None,
+    };
+    reply(&mut app, read, listed(vec![made.clone()]));
     let (_, intent) = only_intent(&recorder);
     assert!(
         matches!(
@@ -296,6 +314,36 @@ fn a_timed_out_create_adopts_the_profile_found_by_name_instead_of_adding_twice()
         ),
         "only the key is sent"
     );
+}
+
+#[test]
+fn a_retry_after_an_unanswered_create_adds_only_when_the_list_lacks_it() {
+    let (mut app, recorder) = demo();
+    fill(&mut app, "gpt-test", "");
+    pm(&mut app, ProfilesMsg::Name("fast".into()));
+    app.profile_submit();
+    let (id, _) = sent_add(&recorder);
+    let status = IntentStatus::Failed(IntentFailure::Timeout);
+    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    recorder.take();
+    nav(&mut app, Nav::Primary);
+    let read = recorder
+        .take()
+        .into_iter()
+        .find(|(_, i)| {
+            matches!(
+                i,
+                Intent::Read(client_state::view::ReadRequest::ListProfiles(_))
+            )
+        })
+        .expect("a refresh")
+        .0;
+    let none = IntentReply::Profiles {
+        profiles: vec![],
+        title_profile: None,
+    };
+    reply(&mut app, read, none);
+    sent_add(&recorder);
 }
 
 #[test]

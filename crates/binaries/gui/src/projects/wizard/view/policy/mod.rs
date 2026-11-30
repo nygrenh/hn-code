@@ -78,7 +78,63 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<
     if w.preset == Preset::Custom {
         col = col.push(rules(l, w));
     }
+    if matches!(w.kind, Kind::Settings(_)) {
+        col = col.push(current(l, w));
+    }
     col.push(wait(l, w)).into()
+}
+
+/// The session's existing rules, each with a Remove toggle.
+fn current<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
+    let p = l.pal;
+    let body: Element<'a, Message> = match (&w.existing, w.rules_failed) {
+        (Some(rules), _) if rules.is_empty() => l
+            .label("This session has no rules yet.", 12.5, p.muted)
+            .into(),
+        (Some(rules), _) => {
+            let mut col = column![].spacing(8);
+            for rule in rules {
+                let text = rule.matcher.clone().map_or_else(
+                    || "A rule this version of Tau cannot show".to_owned(),
+                    |matcher| {
+                        describe(&client_state::view::AllowRule {
+                            tool: rule.tool.clone(),
+                            effect: rule.effect,
+                            matcher,
+                        })
+                    },
+                );
+                let marked = w.remove.contains(&rule.id);
+                let label = if marked { "Keep it" } else { "Remove" };
+                col = col.push(
+                    row![
+                        l.label(text, 12.5, if marked { p.faint } else { p.text }),
+                        Space::new().width(Fill),
+                        button(l.label(label, 12.5, p.text))
+                            .padding([4, 10])
+                            .style(theme::outline(p))
+                            .on_press(m(WizardMsg::RuleToggle(rule.id))),
+                    ]
+                    .align_y(Center),
+                );
+            }
+            col.into()
+        }
+        (None, true) => row![
+            l.label("Could not read the current rules.", 12.5, p.red),
+            Space::new().width(Fill),
+            outline(l, "Try again", m(WizardMsg::ReloadRules)),
+        ]
+        .into(),
+        (None, false) => l.label("Reading the current rules…", 12.5, p.amber).into(),
+    };
+    field(
+        l,
+        "Rules the session has now",
+        Some("Removed rules stop applying once you save."),
+        None,
+        body,
+    )
 }
 
 fn rules<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
