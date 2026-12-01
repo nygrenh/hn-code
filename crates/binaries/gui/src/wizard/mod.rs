@@ -4,20 +4,17 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-pub(crate) use fields::{choice_card, field, review_section, stepper};
+pub(crate) use fields::{choice_card, choice_chip, field, review_section, stepper};
+pub(crate) use focus::{anchored, focus_card, focus_first};
 pub(crate) use keys::nav_key;
 pub(crate) use submit::{Phase, PhaseState, Submission};
 pub(crate) use view::{Chrome, done_screen, frame, modal, outline, solid};
 
 mod fields;
+mod focus;
 mod keys;
 mod submit;
 mod view;
-
-/// Focuses the first field of a step that was just shown.
-pub(crate) fn focus_first<M: Send + 'static>() -> iced::Task<M> {
-    iced::widget::operation::focus_next()
-}
 
 /// Tab (`true`) or Shift-Tab between fields.
 pub(crate) fn focus_step<M: Send + 'static>(forward: bool) -> iced::Task<M> {

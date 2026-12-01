@@ -32,6 +32,7 @@ mod control;
 mod manage;
 mod pairing;
 mod setup;
+mod text;
 
 const KEY: [u8; 32] = [0x11; 32];
 const CODE_HEX: &str = "00112233445566778899aabbccddeeff";

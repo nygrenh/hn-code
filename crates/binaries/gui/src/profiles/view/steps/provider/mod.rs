@@ -26,7 +26,10 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     if app.model.masters.len() > 1 {
         items.push(masters(app, l, form));
     } else if let Some(master) = app.model.masters.first() {
-        let text = format!("The profile will be stored on {}.", master.label);
+        let text = format!(
+            "The profile will be stored on {}.",
+            crate::connection::master_place(&master.label)
+        );
         items.push(l.label(text, 12.0, p.faint).into());
     }
     let master = form.target(&app.model);

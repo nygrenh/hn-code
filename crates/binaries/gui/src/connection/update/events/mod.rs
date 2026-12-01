@@ -34,8 +34,9 @@ impl App {
                     self.connection.pairing = None;
                 }
                 self.connection.add = super::super::AddForm::default();
+                let place = super::super::master_place(&label);
                 self.connection
-                    .ok(format!("Connected to {label} as {device_name}."));
+                    .ok(format!("Connected to {place} as {device_name}."));
                 self.onboarding_paired(master);
                 if !self.onboarding_visible() {
                     self.connection.open = true;
@@ -48,7 +49,8 @@ impl App {
                 }
                 let label = self.connection.label(master);
                 let mut text = format!(
-                    "{label} did not accept the connection. {}",
+                    "{} did not accept the connection. {}",
+                    super::super::master_subject(&label),
                     crate::errors::human_pairing(&failure)
                 );
                 if self.connection.add.mode == super::super::ConnectMode::Local {

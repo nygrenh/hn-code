@@ -8,11 +8,9 @@ use iced::Task;
 use crate::app::{App, Link, Message};
 use crate::errors::with_reason;
 
-use super::{ConnMsg, ConnectMode, SecretText, connect_blocked};
+use super::{ConnMsg, ConnectMode, LOCAL_LABEL, SecretText, connect_blocked};
 
 const START_TIMEOUT: Duration = Duration::from_secs(15);
-/// Name given to a master started here.
-const LOCAL_LABEL: &str = "This computer";
 
 impl App {
     /// The connect form's primary action: start here or pair with a link.

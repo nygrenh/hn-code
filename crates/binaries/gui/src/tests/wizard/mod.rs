@@ -156,7 +156,15 @@ fn keys_map_to_navigation() {
         Some(Nav::Previous)
     );
     assert_eq!(nav_key(&press(key::Named::Enter, Modifiers::CTRL)), None);
-    assert_eq!(nav_key(&press(key::Named::ArrowUp, none)), None);
+    assert_eq!(
+        nav_key(&press(key::Named::ArrowUp, none)),
+        Some(Nav::Previous)
+    );
+    assert_eq!(
+        nav_key(&press(key::Named::ArrowDown, none)),
+        Some(Nav::Next)
+    );
+    assert_eq!(nav_key(&press(key::Named::ArrowLeft, none)), None);
 }
 
 #[test]

@@ -107,10 +107,16 @@ fn the_checklist_marks_each_line_and_keeps_unknown_apart() {
     let statuses: Vec<Status> = lines.iter().map(|(_, s)| *s).collect();
     assert_eq!(
         statuses,
-        [Status::Done, Status::Done, Status::Todo, Status::Todo]
+        [
+            Status::Done,
+            Status::Done,
+            Status::Done,
+            Status::Todo,
+            Status::Todo
+        ]
     );
     let held = checklist(&facts(|m| m.ready = false));
-    assert_eq!(held[1].1, Status::Unknown);
+    assert_eq!(held[2].1, Status::Unknown);
     assert_eq!(held[0].1, Status::Done);
 }
 
