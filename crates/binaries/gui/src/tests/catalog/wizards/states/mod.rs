@@ -79,6 +79,19 @@ fn every_page_of_every_wizard_draws() {
 }
 
 #[test]
+fn a_preselected_project_skips_the_project_step_and_pages_split_the_questions() {
+    use crate::projects::wizard::Page;
+    let (mut app, _) = demo();
+    send(&mut app, WizardMsg::Open(Kind::Session));
+    let w = app.catalog.wizard.as_ref().unwrap();
+    if w.project.is_some() {
+        assert_eq!(w.page(), Page::Model);
+    }
+    assert!(Kind::Session.pages().contains(&Page::Wait));
+    assert!(Kind::Session.pages().contains(&Page::Permissions));
+}
+
+#[test]
 fn custom_rules_are_validated_before_they_are_added() {
     let (mut app, _) = demo();
     send(&mut app, WizardMsg::Open(Kind::Session));

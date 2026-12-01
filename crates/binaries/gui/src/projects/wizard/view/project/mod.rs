@@ -36,7 +36,10 @@ fn masters<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Option<Element<'a, Messa
         cards = cards.push(choice_card(
             l,
             master.label.as_str(),
-            "The repository is on this master's computer.",
+            format!(
+                "The repository is on {}.",
+                crate::connection::master_place(&master.label)
+            ),
             w.master == Some(master.id),
             super::m(WizardMsg::Master(master.id)),
         ));
@@ -57,7 +60,7 @@ fn folder_field<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message
     } else {
         "It is checked when the project is added."
     };
-    let help = format!("The folder on {label}'s computer that holds your Git repository. {check}");
+    let help = format!("The folder on {label} that holds your Git repository. {check}");
     let shown = w.flow.attempted() || !w.folder.trim().is_empty();
     let error = app.wizard_folder_issue(w).filter(|_| shown);
     field(

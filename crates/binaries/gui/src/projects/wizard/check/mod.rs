@@ -5,6 +5,7 @@ use client_state::re_exports::MasterId;
 use client_state::view::{MasterPhase, ProfileView};
 
 use crate::app::App;
+use crate::connection::master_place;
 use crate::onboarding::Load;
 use crate::projects::{ProfileChoice, Tracked};
 
@@ -21,13 +22,13 @@ pub(crate) fn choice_of(profile: &ProfileView) -> ProfileChoice {
 }
 
 impl App {
-    /// The master's label, or a plain stand-in.
+    /// Where the master is, to follow "on", "from" or "for".
     pub(crate) fn wizard_master_label(&self, master: Option<MasterId>) -> String {
         self.model
             .masters
             .iter()
             .find(|m| Some(m.id) == master)
-            .map_or_else(|| "the master".into(), |m| m.label.clone())
+            .map_or_else(|| "the master".into(), |m| master_place(&m.label))
     }
 
     fn wizard_master_ready(&self, master: Option<MasterId>) -> bool {
@@ -185,10 +186,10 @@ impl App {
         let label = self.wizard_master_label(Some(master));
         let modes = self.catalog.offers.get(&master).map(|o| &o.modes);
         match modes {
-            None => Some(format!("Reading what {label} offers…")),
-            Some(modes) if modes.is_empty() => Some(format!("Reading what {label} offers…")),
+            None => Some(format!("Reading what is offered on {label}…")),
+            Some(modes) if modes.is_empty() => Some(format!("Reading what is offered on {label}…")),
             Some(modes) if !modes.contains(&w.mode) => {
-                Some(format!("{label} does not offer that way of working"))
+                Some(format!("That way of working is not offered on {label}"))
             }
             Some(_) => None,
         }
@@ -203,7 +204,8 @@ impl App {
             Page::Project => self.wizard_project_issue(w),
             Page::Model => self.wizard_model_issue(w),
             Page::Mode => self.wizard_mode_issue(w),
-            Page::Permissions => w
+            Page::Permissions => None,
+            Page::Wait => w
                 .wait_change()
                 .is_none()
                 .then(|| "Enter a wait between 30 and 86400 seconds".into()),

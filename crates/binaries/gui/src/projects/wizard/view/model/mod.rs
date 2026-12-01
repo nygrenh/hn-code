@@ -94,15 +94,15 @@ fn list<'a>(
 const fn explain(mode: Mode) -> (&'static str, &'static str) {
     match mode {
         Mode::Ask => (
-            "Ask",
+            crate::labels::mode_name(Mode::Ask),
             "Tau answers questions about your code. It only reads and never changes anything.",
         ),
         Mode::Plan => (
-            "Plan",
+            crate::labels::mode_name(Mode::Plan),
             "Tau looks through the project and writes a plan, without changing anything.",
         ),
         Mode::Agent => (
-            "Agent",
+            crate::labels::mode_name(Mode::Agent),
             "Tau edits files and runs commands to do the work, asking you before risky steps.",
         ),
         _ => ("Other", "Another way of working this master offers."),

@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use super::{fail, go, ready, send};
+use super::{fail, go, ready, send, to_review};
 use crate::app::App;
 use crate::projects::wizard::{Kind, Leave, Preset, WizardMsg};
 use crate::tests::catalog::{Recorder, demo, renamed, reply};
@@ -17,9 +17,7 @@ fn at_review(app: &mut App) {
     send(app, WizardMsg::Open(Kind::Session));
     send(app, WizardMsg::Project(project));
     send(app, WizardMsg::Profile(profile));
-    for _ in 0..5 {
-        go(app, Nav::Primary);
-    }
+    to_review(app);
     assert!(app.catalog.wizard.as_ref().unwrap().flow.is_last());
 }
 
@@ -30,9 +28,7 @@ fn adding_review(app: &mut App) {
     send(app, WizardMsg::AddProject);
     send(app, WizardMsg::Folder("/master/fresh".into()));
     send(app, WizardMsg::Profile(profile));
-    for _ in 0..5 {
-        go(app, Nav::Primary);
-    }
+    to_review(app);
     assert!(app.catalog.wizard.as_ref().unwrap().flow.is_last());
 }
 
@@ -98,9 +94,7 @@ fn permissions_are_applied_in_a_third_phase() {
     send(&mut app, WizardMsg::Profile(profile));
     send(&mut app, WizardMsg::Mode(Mode::Agent));
     send(&mut app, WizardMsg::Preset(Preset::Edits));
-    for _ in 0..5 {
-        go(&mut app, Nav::Primary);
-    }
+    to_review(&mut app);
     go(&mut app, Nav::Primary);
     let (id, _) = only(&recorder);
     let row = app.model.list.sessions[0].clone();
@@ -281,9 +275,8 @@ fn an_unsure_policy_phase_sends_only_the_rules_the_session_lacks() {
     send(&mut app, WizardMsg::Profile(profile));
     send(&mut app, WizardMsg::Mode(Mode::Agent));
     send(&mut app, WizardMsg::Preset(Preset::Edits));
-    for _ in 0..6 {
-        go(&mut app, Nav::Primary);
-    }
+    to_review(&mut app);
+    go(&mut app, Nav::Primary);
     let (id, _) = only(&recorder);
     let row = app.model.list.sessions[0].clone();
     reply(

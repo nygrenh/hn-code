@@ -279,6 +279,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         next(),
         next(),
         next(),
+        next(),
     ] {
         h.send(Message::Catalog(CatalogMsg::Wizard(message)));
     }

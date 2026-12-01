@@ -86,6 +86,7 @@ impl App {
             if let (Some(only), None) = (open.next(), open.next()) {
                 wizard.project = Some(only.id);
                 wizard.master = Some(only.id.master());
+                wizard.flow.show(1);
             }
         }
         self.catalog.wizard = Some(wizard);
@@ -298,6 +299,7 @@ impl App {
                 let mut next = Wizard::new(Kind::Session, w.master);
                 next.project = w.registered;
                 next.profile = w.profile;
+                next.flow.show(1);
                 self.catalog.wizard = Some(next);
                 return focus_first();
             }

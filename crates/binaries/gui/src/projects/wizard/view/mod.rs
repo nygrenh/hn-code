@@ -53,6 +53,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
         Page::Model => model::model(app, l, w),
         Page::Mode => model::mode(app, l, w),
         Page::Permissions => policy::permissions(app, l, w),
+        Page::Wait => policy::wait(l, w),
         Page::Title => policy::title(l, w),
         Page::Review => review::review(app, l, w),
     };
