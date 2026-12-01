@@ -19,7 +19,7 @@ pub(crate) use place::{LOCAL_LABEL, master_place, master_subject};
 pub(crate) use requests::Request;
 pub(crate) use update::Routed;
 pub(crate) use view::view;
-pub(crate) use when::{ago, expiry};
+pub(crate) use when::{absolute, ago, expiry};
 
 mod connect;
 mod control;

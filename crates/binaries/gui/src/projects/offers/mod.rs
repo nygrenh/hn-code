@@ -30,9 +30,11 @@ pub(crate) enum ModeChoice {
 impl fmt::Display for ModeChoice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Default(Some(mode)) => write!(formatter, "{mode} (session)"),
+            Self::Default(Some(mode)) => {
+                write!(formatter, "{} (session)", crate::labels::mode_name(*mode))
+            }
             Self::Default(None) => formatter.write_str("session mode"),
-            Self::Mode(mode) => write!(formatter, "{mode}"),
+            Self::Mode(mode) => formatter.write_str(crate::labels::mode_name(*mode)),
         }
     }
 }

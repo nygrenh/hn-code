@@ -55,12 +55,10 @@ fn entry<'a>(app: &'a App, l: Look, e: &'a AttentionEntry) -> Option<Element<'a,
     else {
         return None;
     };
-    let title = app
-        .model
-        .row(e.session)
-        .map(|r| r.title.as_str())
-        .filter(|t| !t.is_empty())
-        .unwrap_or("Untitled session");
+    let title = app.model.row(e.session).map_or_else(
+        || "Untitled session".to_owned(),
+        |r| crate::labels::session_label(&app.model, r, true),
+    );
     let mut head = row![
         icon(Icon::Alert, 13.0, p.amber),
         l.label(tool.as_str(), 13.0, p.text).font(MEDIUM),

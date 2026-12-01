@@ -39,11 +39,7 @@ impl App {
             if self.active == Some(s.id) {
                 detail.push_str(" · current");
             }
-            let title = if s.title.is_empty() {
-                "Untitled session".into()
-            } else {
-                s.title.clone()
-            };
+            let title = crate::labels::session_label(&self.model, s, false);
             v.push(entry(
                 Cmd::Session(s.id),
                 Section::Sessions,

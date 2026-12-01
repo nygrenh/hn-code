@@ -9,6 +9,7 @@ use crate::prelude::*;
 mod catalog;
 mod dock;
 mod errors;
+mod labels;
 mod live;
 mod onboarding;
 mod prefs;

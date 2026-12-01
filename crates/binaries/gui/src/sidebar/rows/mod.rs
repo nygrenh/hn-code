@@ -28,15 +28,6 @@ fn action<'a>(l: Look, label: &'a str, color: Color, m: Message) -> Element<'a, 
     l.fx(b, Color::TRANSPARENT, p.hover, theme::R_SM)
 }
 
-/// The display title of a row.
-pub(crate) fn title(s: &SessionRow) -> &str {
-    if s.title.is_empty() {
-        "Untitled session"
-    } else {
-        s.title.as_str()
-    }
-}
-
 fn rename<'a>(l: Look, value: &'a str, indent: f32) -> Element<'a, Message> {
     let p = l.pal;
     let field = text_input("Session title", value)
@@ -76,11 +67,11 @@ fn menu<'a>(l: Look, s: &'a SessionRow, indent: f32) -> Element<'a, Message> {
     .into()
 }
 
-fn confirm<'a>(l: Look, s: &'a SessionRow, indent: f32) -> Element<'a, Message> {
+fn confirm<'a>(l: Look, name: &str, indent: f32) -> Element<'a, Message> {
     let p = l.pal;
     let ask = l
         .label(
-            format!("Delete “{}” with its worktree and history?", title(s)),
+            format!("Delete “{name}” with its worktree and history?"),
             12.0,
             p.text,
         )
@@ -115,7 +106,8 @@ pub(crate) fn session<'a>(
         (false, true) => p.faint,
         (false, false) => p.muted,
     };
-    let mut name = l.label(title(s), 13.0, color);
+    let shown = crate::labels::session_label(&app.model, s, false);
+    let mut name = l.label(shown.clone(), 13.0, color);
     if selected {
         name = name.font(MEDIUM);
     }
@@ -157,7 +149,7 @@ pub(crate) fn session<'a>(
         col = col.push(menu(l, s, indent));
     }
     if app.catalog.confirm_delete == Some(s.id) {
-        col = col.push(confirm(l, s, indent));
+        col = col.push(confirm(l, &shown, indent));
     }
     col.into()
 }

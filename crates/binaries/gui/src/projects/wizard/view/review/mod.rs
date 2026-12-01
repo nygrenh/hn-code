@@ -11,7 +11,7 @@ use crate::wizard::{Nav, review_section};
 
 use super::super::{Kind, Page, Preset, Wait, Wizard, WizardMsg, describe};
 use super::m;
-use super::model::mode_name;
+use crate::labels::mode_name;
 
 /// The edit button's message for the section of `page`.
 fn edit(w: &Wizard, page: Page) -> Message {

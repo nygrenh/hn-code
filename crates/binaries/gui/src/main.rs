@@ -32,6 +32,7 @@ mod diff;
 mod dock;
 mod errors;
 mod icons;
+mod labels;
 mod layouts;
 mod live;
 mod model;
