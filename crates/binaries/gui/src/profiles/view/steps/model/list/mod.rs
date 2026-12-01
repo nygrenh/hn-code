@@ -16,8 +16,6 @@ use crate::wizard::field;
 use super::super::super::super::{ProfileForm, ProfilesMsg};
 use super::super::super::{input, msg, small};
 
-const LIST_H: f32 = 230.0;
-
 /// `200k ctx · $3.00 / $15.00 per Mtok · tools · reasoning`.
 pub(in super::super) fn model_facts(model: &ModelView) -> String {
     let mut facts = Vec::new();
@@ -132,7 +130,6 @@ pub(in super::super) fn catalogue<'a>(
     verb: &'a str,
     marked: &[&str],
 ) -> Element<'a, Message> {
-    let p = l.pal;
     let search = &form.search;
     let mut rows = column![].spacing(2);
     for model in &search.models {
@@ -155,7 +152,7 @@ pub(in super::super) fn catalogue<'a>(
         .label("Also show models that cannot use tools")
         .text_size(l.ui(11.5))
         .on_toggle(|on| msg(ProfilesMsg::AllModels(on)));
-    let results = container(scrollable(rows).style(theme::scrollbar(p))).max_height(LIST_H);
+    let results = container(rows);
     column![
         field(
             l,

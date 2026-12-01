@@ -2,6 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use client_state::view::SortBy;
 use iced::Element;
 use iced::widget::column;
 
@@ -27,6 +28,14 @@ fn section<'a>(
         lines,
         msg(ProfilesMsg::Nav(Nav::Edit(index))),
     ))
+}
+
+/// `text` with its first letter capitalised.
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 fn or(text: &str, empty: &str) -> String {
@@ -66,7 +75,7 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
             Step::Provider,
             &[
                 ("Provider", provider.clone()),
-                ("Master", app.profile_master_label(master)),
+                ("Master", sentence(&app.profile_master_label(master))),
             ],
         ),
         section(
@@ -130,7 +139,10 @@ fn reasoning(params: &crate::profiles::ParamsDraft) -> String {
     let mut text = match params.mode {
         ReasoningMode::Default => "Provider decides".to_owned(),
         ReasoningMode::Off => "Does not think".to_owned(),
-        ReasoningMode::Effort => format!("Thinks at {} effort", params.effort),
+        ReasoningMode::Effort => format!(
+            "Thinks at {} effort",
+            params.effort.to_string().to_lowercase()
+        ),
         ReasoningMode::Budget => format!("Up to {} tokens", params.budget.trim()),
     };
     if params.hidden {
@@ -143,7 +155,10 @@ fn routing(form: &ProfileForm) -> String {
     let d = &form.routing;
     let mut text = match d.sort.0 {
         None => "OpenRouter chooses".to_owned(),
-        Some(by) => format!("By {by}"),
+        Some(SortBy::Price) => "Cheapest first".to_owned(),
+        Some(SortBy::Throughput) => "Fastest writing first".to_owned(),
+        Some(SortBy::Latency) => "Quickest to start first".to_owned(),
+        Some(_) => "A custom order".to_owned(),
     };
     if d.data_collection == crate::profiles::Tri::Deny {
         text.push_str(", no data collection");
