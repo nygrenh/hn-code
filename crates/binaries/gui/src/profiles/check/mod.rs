@@ -38,9 +38,10 @@ fn issue(field: Field, text: impl Into<String>) -> Issue {
 impl App {
     /// The label of the master a profile goes to.
     pub(crate) fn profile_master_label(&self, master: Option<MasterId>) -> String {
-        master
-            .and_then(|id| self.model.master(id))
-            .map_or_else(|| "the master".to_owned(), |m| m.label.clone())
+        master.and_then(|id| self.model.master(id)).map_or_else(
+            || "the master".to_owned(),
+            |m| crate::connection::master_place(&m.label),
+        )
     }
 
     /// Whether the provider list of the form's master is available.
