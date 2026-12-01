@@ -11,6 +11,12 @@ use crate::commands::unexpected;
 /// Most sessions read; the wizards only need to know whether any exist.
 const SESSION_LIMIT: u16 = 200;
 
+/// `2026-12-01T09:30:00Z` as `2026-12-01 09:30 UTC`.
+pub(super) fn stamp(rfc3339: &str) -> String {
+    let short: String = rfc3339.chars().take(16).collect();
+    format!("{} UTC", short.replace('T', " "))
+}
+
 pub(super) async fn facts(client: &mut Client, master: MasterId) -> Result<Facts, Error> {
     let IntentReply::Profiles { profiles, .. } = client
         .request(Intent::Read(ReadRequest::ListProfiles(master)))
@@ -82,6 +88,7 @@ pub(super) async fn facts(client: &mut Client, master: MasterId) -> Result<Facts
                 id: *row.id.id(),
                 project: row.project,
                 title: row.title.clone(),
+                created: stamp(&row.created_at.to_string()),
             })
             .collect(),
     })

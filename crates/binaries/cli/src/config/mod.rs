@@ -160,12 +160,32 @@ fn default_dir() -> Option<PathBuf> {
         .or_else(|| from("HOME").map(|home| home.join(".config").join("tau")))
 }
 
-/// The name this device pairs under when none is given.
+/// The name this device pairs under when none is given: the machine's host name.
 pub(crate) fn default_device_name() -> String {
-    ["HOSTNAME", "COMPUTERNAME"]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
+    host_name()
         .map(|name| name.trim().chars().take(64).collect::<String>())
-        .find(|name| !name.is_empty())
+        .filter(|name| !name.is_empty())
         .unwrap_or_else(|| String::from("tau-cli"))
+}
+
+/// The host name from the operating system, not from an environment variable a
+/// shell may not export.
+fn host_name() -> Option<String> {
+    if let Some(name) = std::env::var_os("COMPUTERNAME").and_then(|name| name.into_string().ok())
+        && cfg!(windows)
+    {
+        return Some(name);
+    }
+    ["/proc/sys/kernel/hostname", "/etc/hostname"]
+        .iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            let output = std::process::Command::new("hostname").output().ok()?;
+            output
+                .status
+                .success()
+                .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        })
+        .or_else(|| std::env::var("HOSTNAME").ok())
 }

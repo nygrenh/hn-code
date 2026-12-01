@@ -45,17 +45,18 @@ async fn first_run_starts_the_server_and_creates_everything() {
         "pair host".to_owned(),
         "open".to_owned(),
         "catalogue".to_owned(),
+        "probe".to_owned(),
         "rename host-2".to_owned(),
         "add_profile one a/one key=sk-test".to_owned(),
     ];
-    assert_eq!(log[..6], expected);
-    assert!(log[6].starts_with("register_project "), "{log:?}");
-    assert!(log[6].ends_with(&path), "{log:?}");
+    assert_eq!(log[..7], expected);
+    assert!(log[7].starts_with("register_project "), "{log:?}");
+    assert!(log[7].ends_with(&path), "{log:?}");
     assert!(
-        log[7].starts_with("create_session None agent profile=true"),
+        log[8].starts_with("create_session None agent profile=true"),
         "{log:?}"
     );
-    assert_eq!(log.len(), 8);
+    assert_eq!(log.len(), 9);
     let last = screen.frames.last().unwrap();
     assert!(
         last.contains("Tau is ready") && last.contains("`tau`"),
@@ -196,7 +197,10 @@ async fn a_known_local_server_that_is_down_is_started_on_yes() {
     assert_eq!(result.unwrap(), Outcome::Completed);
     assert_eq!(rig.log(), ["start_local invite=false", "open"]);
     let last = screen.frames.last().unwrap();
-    assert!(last.contains("Everything is already set up"), "{last}");
+    assert!(
+        last.contains("Tau is ready") && last.contains("the Tau server was started"),
+        "{last}"
+    );
 }
 
 #[tokio::test]

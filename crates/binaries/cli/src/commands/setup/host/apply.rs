@@ -35,6 +35,12 @@ impl<O: Ops> SetupHost<O> {
     pub(super) fn made(&self) -> Vec<String> {
         let created = &self.created;
         let mut made = Vec::new();
+        if self.started {
+            made.push("the Tau server was started".to_owned());
+        }
+        if self.paired {
+            made.push("this device is connected to the server".to_owned());
+        }
         if let Some(name) = &created.device {
             made.push(format!("this device is named {name}"));
         }
@@ -63,6 +69,13 @@ impl<O: Ops> SetupHost<O> {
         tx: &UnboundedSender<Update>,
     ) {
         let phases = self.apply.clone();
+        if let Err(message) = self.reachable().await {
+            send(
+                tx,
+                Update::Phase("apply", from, PhaseState::Failed(message)),
+            );
+            return;
+        }
         for (index, phase) in phases.iter().copied().enumerate().skip(from) {
             send(tx, Update::Phase("apply", index, PhaseState::Running));
             if let Err(error) = self.apply_one(phase, answers).await {
@@ -90,6 +103,39 @@ impl<O: Ops> SetupHost<O> {
             }
             send(tx, Update::Phase("apply", index, PhaseState::Done));
         }
+    }
+
+    /// Checks the server still answers before changing anything. A local server
+    /// that stopped is started on the user's next Enter; a remote one is only reported.
+    async fn reachable(&mut self) -> Result<(), String> {
+        if self.apply.is_empty() || self.ops.probe().await.is_ok() {
+            self.restart_offered = false;
+            return Ok(());
+        }
+        let local = self.facts.as_ref().is_some_and(|facts| facts.local);
+        if !local {
+            return Err("The Tau server could not be reached. Check that it is running and your network, then press Enter to try again.".to_owned());
+        }
+        if !self.restart_offered {
+            self.restart_offered = true;
+            return Err("The Tau server on this computer is not running. Press Enter to start it and try again.".to_owned());
+        }
+        let key = match (&self.master_key, &self.facts) {
+            (Some(key), _) => key.clone(),
+            (None, Some(facts)) => facts.master.to_string(),
+            (None, None) => return Err("The Tau server is not connected.".to_owned()),
+        };
+        self.ops
+            .start_local(false)
+            .await
+            .map_err(|error| error.message().to_owned())?;
+        self.started = true;
+        self.ops
+            .open(&key)
+            .await
+            .map_err(|error| error.message().to_owned())?;
+        self.restart_offered = false;
+        Ok(())
     }
 
     async fn apply_one(&mut self, phase: ApplyPhase, answers: &Answers) -> Result<(), Error> {
@@ -236,6 +282,10 @@ impl<O: Ops> SetupHost<O> {
                     "Press Enter and the link is printed below, ready to copy.",
                 ],
             ),
+            Kind::Policy if !self.created.policy => lines(
+                Done::new("Nothing changed"),
+                &["Every setting was left as it is."],
+            ),
             Kind::Policy => lines(
                 Done::new("Session settings changed"),
                 &["They apply before your next message."],
@@ -256,7 +306,11 @@ impl<O: Ops> SetupHost<O> {
                 if !made.is_empty() {
                     done = done.line("");
                 }
-                done.line("Run `tau` to start chatting.")
+                if self.opens_chat {
+                    done.line("Press Enter to open the chat.")
+                } else {
+                    done.line("Run `tau` to start chatting.")
+                }
             }
         }
     }

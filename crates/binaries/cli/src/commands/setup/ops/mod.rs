@@ -53,6 +53,8 @@ pub(in crate::commands::setup) trait Ops {
     async fn create_invite(&mut self, label: &str, ttl_s: u32) -> Result<Zeroizing<String>, Error>;
     async fn policy_facts(&mut self, session: &SessionLite) -> Result<PolicyFacts, Error>;
     async fn set_policy(&mut self, change: PolicyChange) -> Result<(), Error>;
+    /// Whether the connected master still answers.
+    async fn probe(&mut self) -> Result<(), Error>;
     /// Drains the client; safe to call twice.
     async fn shutdown(&mut self);
 }

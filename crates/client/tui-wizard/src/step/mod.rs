@@ -49,6 +49,7 @@ pub struct Step {
     pub(crate) help: String,
     pub(crate) review_label: Option<String>,
     pub(crate) skipped: bool,
+    pub(crate) unnumbered: bool,
     pub(crate) error: Option<String>,
     pub(crate) validator: Option<Validator>,
     pub(crate) widget: Widget,
@@ -62,6 +63,7 @@ impl Step {
             help: String::new(),
             review_label: None,
             skipped: false,
+            unnumbered: false,
             error: None,
             validator: None,
             widget,
@@ -120,6 +122,14 @@ impl Step {
     #[must_use]
     pub fn review_as(mut self, label: &str) -> Self {
         self.review_label = Some(label.to_owned());
+        self
+    }
+
+    /// Leaves the step out of "Step N of M", for a step that may or may not
+    /// appear; its own screen shows no number.
+    #[must_use]
+    pub const fn unnumbered(mut self) -> Self {
+        self.unnumbered = true;
         self
     }
 

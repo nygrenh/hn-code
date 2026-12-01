@@ -149,7 +149,7 @@ async fn an_untitled_session_and_a_named_server_read_well_in_text_and_stay_empty
         "{lines:?}"
     );
     assert!(
-        lines.contains(&"server this computer (created)".to_owned()),
+        lines.contains(&"server This computer (created)".to_owned()),
         "{lines:?}"
     );
     assert_eq!(report.json()["session"]["name"], "");

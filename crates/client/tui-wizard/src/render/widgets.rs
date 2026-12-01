@@ -167,8 +167,10 @@ fn search(w: &SearchList, frame: usize, cols: usize, room: usize) -> Body {
     (lines, cursor)
 }
 
-/// Cell width per column: the widest cell, capped by the column, shrunk from
-/// the first column when the row would not fit.
+/// Cell width per column: the widest cell, capped by the column. When the row
+/// would not fit, trailing columns are dropped (the list shows fewer widths
+/// than columns) before the first column shrinks, so the identifying first
+/// column stays readable.
 fn column_widths(w: &SearchList, rows: &[&crate::SearchRow], avail: usize) -> Vec<usize> {
     let mut widths: Vec<usize> = w
         .columns()
@@ -183,8 +185,12 @@ fn column_widths(w: &SearchList, rows: &[&crate::SearchRow], avail: usize) -> Ve
                 .min(column.max_width.max(1))
         })
         .collect();
-    let gaps = widths.len().saturating_sub(1) * 2;
-    let over = (widths.iter().sum::<usize>() + gaps).saturating_sub(avail);
+    let total =
+        |widths: &[usize]| widths.iter().sum::<usize>() + widths.len().saturating_sub(1) * 2;
+    while widths.len() > 1 && total(&widths) > avail {
+        widths.pop();
+    }
+    let over = total(&widths).saturating_sub(avail);
     if let Some(first) = widths.first_mut() {
         *first = first.saturating_sub(over).max(4);
     }

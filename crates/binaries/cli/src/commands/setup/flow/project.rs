@@ -17,7 +17,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
         Step::text(
             "project_path",
             "Where is the project?",
-            TextInput::new().placeholder("~/code/my-app"),
+            TextInput::new().placeholder("e.g. ~/code/my-app"),
         )
         .help("The folder of a git repository, on the computer where the Tau server runs.")
         .review_as("Project folder")
@@ -74,7 +74,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
         Step::text(
             "title",
             "Name this session",
-            TextInput::new().placeholder("optional"),
+            TextInput::new().placeholder("e.g. Fix the login bug (optional)"),
         )
         .help("Leave empty and Tau picks a title from your first message.")
         .review_as("Session title"),
@@ -104,6 +104,15 @@ pub(in crate::commands::setup) fn check_path(raw: &str, local: bool) -> Result<S
     } else {
         Err("The server runs on another computer, so enter the full path there.".to_owned())
     }
+}
+
+/// The git repository the process runs in, if any: the nearest folder up from
+/// the current one that holds `.git`.
+pub(in crate::commands::setup) fn current_repo() -> Option<String> {
+    let cwd = std::env::current_dir().ok()?;
+    cwd.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .and_then(|dir| dir.to_str().map(str::to_owned))
 }
 
 /// A project name suggested by its folder.

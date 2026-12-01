@@ -20,8 +20,11 @@ use super::{ModelPage, Ops, read};
 use crate::args::{MastersAdd, ProviderArg};
 use crate::client::{Client, Warnings, blocking, is_loopback};
 use crate::commands::{masters, unexpected};
-use crate::config::{Settings, default_device_name};
+use crate::config::Settings;
 use crate::invite;
+
+/// How long a reachability probe waits.
+const PROBE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Setup operations on a real master.
 pub(in crate::commands::setup) struct ClientOps {
@@ -81,7 +84,7 @@ impl Ops for ClientOps {
             .first()
             .is_some_and(|endpoint| is_loopback(endpoint));
         let args = MastersAdd {
-            label: local.then(|| format!("{} (this computer)", default_device_name())),
+            label: local.then(|| String::from("This computer")),
             device_name: Some(device_name.to_owned()),
             master_key: None,
             endpoint: Vec::new(),
@@ -241,6 +244,7 @@ impl Ops for ClientOps {
             id: *row.id.id(),
             project: row.project,
             title: row.title,
+            created: read::stamp(&row.created_at.to_string()),
         })
     }
 
@@ -294,6 +298,14 @@ impl Ops for ClientOps {
             }))
             .await
             .map(drop)
+    }
+
+    async fn probe(&mut self) -> Result<(), Error> {
+        let (client, master) = self.client()?;
+        match tokio::time::timeout(PROBE, client.ready(master)).await {
+            Ok(result) => result,
+            Err(_elapsed) => Err(cli_err!(Unreachable, "the Tau server did not answer")),
+        }
     }
 
     async fn shutdown(&mut self) {

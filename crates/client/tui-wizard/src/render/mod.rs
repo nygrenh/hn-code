@@ -142,7 +142,12 @@ pub fn render(wizard: &Wizard, size: TermSize) -> Frame {
     let rows = usize::from(size.rows());
     let mut header = Line::styled(&wizard.title, Style::Bold);
     if let Some((number, total)) = wizard.position() {
-        header = header.with(&format!(" \u{b7} Step {number} of {total}"), Style::Dim);
+        let text = if wizard.total_known() {
+            format!(" \u{b7} Step {number} of {total}")
+        } else {
+            format!(" \u{b7} Step {number}")
+        };
+        header = header.with(&text, Style::Dim);
     }
     let mut lines = vec![header, Line::blank()];
     let body_rows = rows.saturating_sub(3).max(1);

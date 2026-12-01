@@ -28,6 +28,8 @@ pub(in crate::commands::setup) struct SessionLite {
     pub(in crate::commands::setup) id: SessionId,
     pub(in crate::commands::setup) project: ProjectId,
     pub(in crate::commands::setup) title: String,
+    /// When it was created, as `2026-12-01 09:30 UTC`.
+    pub(in crate::commands::setup) created: String,
 }
 
 /// The state of one master right after connecting.
