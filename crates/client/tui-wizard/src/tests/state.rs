@@ -240,7 +240,7 @@ fn caller_can_skip_steps_after_an_answer() {
     let effects = key(&mut wizard, Key::Enter);
     assert!(effects.contains(&Effect::Answered(StepId::new("provider"))));
     assert!(wizard.set_skipped("key", true));
-    assert_eq!(wizard.position(), Some((2, 6)));
+    assert_eq!(wizard.position(), Some((2, 5)));
     key(&mut wizard, Key::Enter);
     assert_eq!(id(&wizard), "model");
 }
@@ -436,4 +436,45 @@ fn caller_replaces_phases_help_and_the_done_screen() {
     wizard.set_phase("run", 0, PhaseState::Done);
     wizard.set_phase("run", 1, PhaseState::Done);
     assert!(screen(&wizard, 70, 14).contains("Fresh heading"));
+}
+
+#[test]
+fn enter_at_the_cancel_prompt_keeps_going() {
+    let mut wizard = profile_wizard();
+    key(&mut wizard, Key::Ctrl('c'));
+    assert!(wizard.confirming_cancel());
+    key(&mut wizard, Key::Enter);
+    assert!(!wizard.confirming_cancel());
+    assert!(wizard.outcome().is_none());
+    keys(&mut wizard, &[Key::Ctrl('c'), Key::Char('y')]);
+    assert_eq!(wizard.outcome(), Some(Outcome::Cancelled));
+}
+
+#[test]
+fn only_real_steps_are_numbered_and_the_total_can_stay_hidden() {
+    let mut wizard = Wizard::with_rule(
+        "T",
+        vec![
+            Step::text("a", "A", TextInput::new()),
+            Step::progress("p", "P", Progress::new(&["x"])),
+            Step::text("b", "B", TextInput::new()).unnumbered(),
+            Step::text("c", "C", TextInput::new()),
+            Step::done("d", "D", Done::new("D")),
+        ],
+        |_| vec![crate::Adjust::Total(false)],
+    );
+    assert_eq!(wizard.position(), Some((1, 2)));
+    assert!(
+        screen(&wizard, 60, 10)
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with("Step 1")
+    );
+    key(&mut wizard, Key::Enter);
+    assert_eq!(wizard.position(), None, "a progress screen has no number");
+    wizard.set_phase("p", 0, PhaseState::Done);
+    assert_eq!(wizard.position(), None, "an unnumbered step has no number");
+    key(&mut wizard, Key::Enter);
+    assert_eq!(wizard.position(), Some((2, 2)));
 }

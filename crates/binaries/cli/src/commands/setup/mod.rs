@@ -20,6 +20,7 @@ use host::SetupHost;
 use ops::{ClientOps, Ops};
 
 pub(super) use driver::interactive;
+pub(super) use overview::missing;
 
 mod driver;
 mod facts;
@@ -27,6 +28,7 @@ mod flow;
 mod headless;
 mod host;
 mod ops;
+mod overview;
 
 #[cfg(test)]
 mod tests;
@@ -50,7 +52,15 @@ pub(super) async fn run(settings: &Settings, args: SetupArgs) -> Result<Exit, Er
     if args.non_interactive {
         return scripted(settings, args).await;
     }
-    launch(settings, Kind::FirstRun, args.data_dir, None).await
+    if settings.json() || !interactive() {
+        return launch(settings, Kind::FirstRun, args.data_dir, None, false).await;
+    }
+    // On a finished system show what exists and what could be added.
+    match overview::menu(settings, args.data_dir.clone()).await? {
+        overview::Next::Setup => launch(settings, Kind::FirstRun, args.data_dir, None, false).await,
+        overview::Next::Done => Ok(Exit::Success),
+        overview::Next::Wizard(kind) => launch(settings, kind, args.data_dir, None, false).await,
+    }
 }
 
 /// The first run of bare `tau` on a machine with nothing set up.
@@ -62,35 +72,7 @@ pub(super) async fn first_run(
     settings: &Settings,
     data_dir: Option<PathBuf>,
 ) -> Result<Exit, Error> {
-    launch(settings, Kind::FirstRun, data_dir, None).await
-}
-
-/// Whether the registered master that bare `tau` would use lacks a model, a
-/// project or a session. An unreachable or ambiguous master is not "missing":
-/// the chat UI reports that itself.
-pub(super) async fn missing(settings: &Settings, data_dir: Option<PathBuf>) -> bool {
-    let Ok(data_dir) = local_data_dir(data_dir) else {
-        return false;
-    };
-    let Ok(masters) = master_choices(settings, &data_dir).await else {
-        return false;
-    };
-    let chosen = match (settings.master(), masters.as_slice()) {
-        (Some(wanted), _) => masters
-            .iter()
-            .find(|master| master.label == wanted || master.key.starts_with(wanted)),
-        (None, [only]) => Some(only),
-        _ => None,
-    };
-    let Some(chosen) = chosen.filter(|master| !master.local_down) else {
-        return false;
-    };
-    let mut ops = ClientOps::new(settings.clone(), data_dir);
-    let facts = ops.open(&chosen.key).await;
-    ops.shutdown().await;
-    facts.is_ok_and(|facts| {
-        facts.profiles.is_empty() || facts.projects.is_empty() || facts.sessions.is_empty()
-    })
+    launch(settings, Kind::FirstRun, data_dir, None, true).await
 }
 
 /// `tau profiles setup`.
@@ -99,7 +81,7 @@ pub(super) async fn missing(settings: &Settings, data_dir: Option<PathBuf>) -> b
 ///
 /// As [`run`].
 pub(super) async fn profile(settings: &Settings) -> Result<Exit, Error> {
-    launch(settings, Kind::Profile, None, None).await
+    launch(settings, Kind::Profile, None, None, false).await
 }
 
 /// The project, session, invite and policy wizards.
@@ -114,15 +96,32 @@ pub(super) async fn wizard(settings: &Settings, wizard: Wizard) -> Result<Exit, 
         Wizard::Invite => (Kind::Invite, None),
         Wizard::Policy(session) => (Kind::Policy, session),
     };
-    launch(settings, kind, None, session).await
+    launch(settings, kind, None, session, false).await
 }
 
-/// The local master's data directory: `--data-dir`, else the master's own default.
+/// The local master's data directory: `--data-dir`, else `TAU_DATA_DIR`, else the
+/// master's own default. The one place every wizard resolves it.
 fn local_data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, Error> {
-    match explicit.filter(|path| !path.as_os_str().is_empty()) {
+    resolve_data_dir(
+        explicit,
+        std::env::var_os("TAU_DATA_DIR").map(PathBuf::from),
+        process_base::default_master_data_dir,
+    )
+}
+
+fn resolve_data_dir(
+    explicit: Option<PathBuf>,
+    from_env: Option<PathBuf>,
+    default: impl FnOnce() -> Result<PathBuf, process_base::Error>,
+) -> Result<PathBuf, Error> {
+    let chosen = [explicit, from_env]
+        .into_iter()
+        .flatten()
+        .find(|path| !path.as_os_str().is_empty());
+    match chosen {
         Some(path) => std::path::absolute(path)
             .map_err(|error| cli_err!(Config, "data directory path is invalid", error)),
-        None => process_base::default_master_data_dir().map_err(|error| {
+        None => default().map_err(|error| {
             let message = error.message().to_owned();
             cli_err!(Config, message, error)
         }),
@@ -164,6 +163,7 @@ async fn launch(
     kind: Kind,
     data_dir: Option<PathBuf>,
     session: Option<SessionId>,
+    opens_chat: bool,
 ) -> Result<Exit, Error> {
     if settings.json() || !interactive() {
         return Err(cli_err!(
@@ -187,11 +187,13 @@ async fn launch(
         wanted: settings.master().map(str::to_owned),
         device_default: device_default.clone(),
         shared: Arc::clone(&shared),
+        repo: flow::project::current_repo(),
     };
     let mut wizard = flow::build(&inputs);
     let ops = ClientOps::new(settings.clone(), data_dir);
     let mut host = SetupHost::new(ops, kind, masters, shared, device_default);
     host.preselect_session(session.map(|id| id.to_string()));
+    host.set_opens_chat(opens_chat);
     let outcome = run_on_terminal(&mut wizard, &mut host).await;
     host.ops.shutdown().await;
     match outcome? {

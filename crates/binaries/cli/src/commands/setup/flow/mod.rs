@@ -18,7 +18,7 @@ use crate::invite;
 pub(super) use sync::{ApplyPhase, ConnectPhase, Context, adjusts, plan};
 
 pub(super) mod model;
-mod policy;
+pub(super) mod policy;
 pub(super) mod project;
 mod sync;
 
@@ -140,6 +140,8 @@ pub(in crate::commands::setup) struct Inputs {
     pub(in crate::commands::setup) wanted: Option<String>,
     pub(in crate::commands::setup) device_default: String,
     pub(in crate::commands::setup) shared: Arc<Shared>,
+    /// The repository the process runs in, offered as the project folder.
+    pub(in crate::commands::setup) repo: Option<String>,
 }
 
 /// Builds the wizard of `inputs.kind`.
@@ -161,6 +163,7 @@ pub(in crate::commands::setup) fn build(inputs: &Inputs) -> Wizard {
     let shared = Arc::clone(&inputs.shared);
     let masters = inputs.masters.clone();
     let kind = inputs.kind;
+    let repo = inputs.repo.clone();
     Wizard::with_rule(inputs.kind.title(), steps, move |answers| {
         let facts = shared.facts.lock().unwrap_or_else(PoisonError::into_inner);
         let models = shared.models.lock().unwrap_or_else(PoisonError::into_inner);
@@ -169,6 +172,7 @@ pub(in crate::commands::setup) fn build(inputs: &Inputs) -> Wizard {
             masters: &masters,
             facts: facts.as_ref(),
             models: &models,
+            repo: repo.as_deref(),
         };
         adjusts(&context, answers)
     })

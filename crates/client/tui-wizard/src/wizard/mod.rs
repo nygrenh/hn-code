@@ -41,6 +41,8 @@ pub enum Adjust {
     Items(String, Vec<crate::SelectItem>),
     /// Replace the text of a text step.
     Text(String, String),
+    /// Whether the total of "Step N of M" is final; without it the header reads "Step N".
+    Total(bool),
 }
 
 /// See [`Wizard::set_rule`].
@@ -90,6 +92,7 @@ pub struct Wizard {
     pub(crate) frame: usize,
     pub(crate) cancel_note: String,
     pub(crate) rule: Option<Rule>,
+    pub(crate) total_known: bool,
 }
 
 /// One row of the review screen.
@@ -132,6 +135,7 @@ impl Wizard {
             frame: 0,
             cancel_note: String::new(),
             rule,
+            total_known: true,
         };
         wizard.apply_rule();
         wizard.advance_from(None);
@@ -186,21 +190,29 @@ impl Wizard {
         note.clone_into(&mut self.cancel_note);
     }
 
-    /// "Step N of M" over the steps that are not skipped; `None` on the final screen.
+    /// "Step N of M" over the steps that are not skipped. Progress and final
+    /// screens and unnumbered steps are not steps; they have no position.
     pub fn position(&self) -> Option<(usize, usize)> {
-        if matches!(
-            self.steps.get(self.current)?.widget,
-            crate::widget::Widget::Done(_)
-        ) {
+        use crate::widget::Widget;
+        let numbered = |step: &Step| {
+            !step.unnumbered && !matches!(step.widget, Widget::Done(_) | Widget::Progress(_))
+        };
+        if !numbered(self.steps.get(self.current)?) {
             return None;
         }
-        let counted = |(_, step): &(usize, &Step)| {
-            !step.is_skipped() && !matches!(step.widget, crate::widget::Widget::Done(_))
-        };
-        let all = self.steps.iter().enumerate().filter(counted);
+        let all = self
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| !step.is_skipped() && numbered(step));
         let total = all.clone().count();
         let number = all.filter(|(index, _)| *index <= self.current).count();
         Some((number, total))
+    }
+
+    /// Whether the header may show the total.
+    pub const fn total_known(&self) -> bool {
+        self.total_known
     }
 
     pub(crate) fn review_rows(&self) -> Vec<ReviewRow> {

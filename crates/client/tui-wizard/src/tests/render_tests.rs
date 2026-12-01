@@ -24,7 +24,7 @@ fn last_row(text: &str) -> &str {
 fn header_counts_steps_and_footer_hints_the_keys() {
     let wizard = profile_wizard();
     let text = screen(&wizard, 70, 12);
-    assert_eq!(text.lines().next(), Some("Add a model \u{b7} Step 1 of 7"));
+    assert_eq!(text.lines().next(), Some("Add a model \u{b7} Step 1 of 6"));
     assert!(last_row(&text).contains("Esc cancel"));
     assert!(last_row(&text).contains("choose"));
 }
@@ -237,7 +237,7 @@ fn repaint_after_resize_leaves_no_stale_rows() {
     parser.process(&paint(&render(&wizard, small), small));
     let text = parser.screen().contents();
     assert!(text.lines().count() <= 8);
-    assert!(text.contains("Step 1 of 7"));
+    assert!(text.contains("Step 1 of 6"));
 }
 
 #[test]
@@ -247,4 +247,35 @@ fn spinner_advances_with_ticks() {
     let before = screen(&wizard, 70, 14);
     wizard.handle(Input::Tick);
     assert_ne!(before, screen(&wizard, 70, 14));
+}
+
+#[test]
+fn a_narrow_list_drops_trailing_columns_before_cutting_the_first() {
+    let mut wizard = profile_wizard();
+    to_model_step(&mut wizard);
+    wizard.set_rows(
+        "model",
+        vec![row(
+            "vendor/some-long-model-name",
+            &[
+                "vendor/some-long-model-name",
+                "1M",
+                "$0.24 / $8.15",
+                "tools, reasoning",
+            ],
+        )],
+    );
+    let text = screen(&wizard, 40, 14);
+    assert!(text.contains("vendor/some-long-model-name"), "{text}");
+    assert!(!text.contains("tools, reasoning"), "{text}");
+}
+
+fn to_model_step(wizard: &mut Wizard) {
+    for _ in 0..2 {
+        wizard.handle(Input::Key(Key::Enter));
+    }
+    for c in "sk-1".chars() {
+        wizard.handle(Input::Key(Key::Char(c)));
+    }
+    wizard.handle(Input::Key(Key::Enter));
 }

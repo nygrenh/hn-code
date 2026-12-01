@@ -27,6 +27,7 @@ use super::host::SetupHost;
 use super::ops::{ModelPage, Ops};
 use crate::args::ProviderArg;
 
+mod acceptance;
 mod headless;
 mod wizards;
 
@@ -38,12 +39,14 @@ pub(super) struct FakeOps {
     pub(super) facts: Facts,
     pub(super) fail_session: usize,
     pub(super) fail_project: usize,
+    /// Probes that fail before the master answers again.
+    pub(super) down: usize,
 }
 
 pub(super) fn facts() -> Facts {
     Facts {
         master: MasterId::from_bytes([9; 32]),
-        label: "this computer".to_owned(),
+        label: "This computer".to_owned(),
         local: true,
         device_name: "host".to_owned(),
         profiles: Vec::new(),
@@ -73,6 +76,7 @@ pub(super) fn session_row() -> SessionLite {
         id: SessionId::from_bytes([3; 16]),
         project: ProjectId::from_bytes([2; 16]),
         title: "first".to_owned(),
+        created: "2026-12-01 09:30 UTC".to_owned(),
     }
 }
 
@@ -84,6 +88,7 @@ impl FakeOps {
             facts,
             fail_session: 0,
             fail_project: 0,
+            down: 0,
         };
         (ops, log)
     }
@@ -96,7 +101,7 @@ impl FakeOps {
     }
 }
 
-fn model(id: &str, thinks: bool) -> ModelView {
+pub(super) fn model(id: &str, thinks: bool) -> ModelView {
     ModelView {
         id: id.to_owned(),
         name: id.to_owned(),
@@ -222,6 +227,15 @@ impl Ops for FakeOps {
         Ok(())
     }
 
+    async fn probe(&mut self) -> Result<(), Error> {
+        self.note("probe".to_owned());
+        if self.down > 0 {
+            self.down -= 1;
+            return Err(cli_err!(Unreachable, "the Tau server did not answer"));
+        }
+        Ok(())
+    }
+
     async fn shutdown(&mut self) {}
 }
 
@@ -285,6 +299,7 @@ pub(super) fn rig(kind: Kind, masters: Vec<MasterChoice>, ops: FakeOps, log: Log
         wanted: None,
         device_default: "host".to_owned(),
         shared: Arc::clone(&shared),
+        repo: None,
     };
     Rig {
         wizard: build(&inputs),
@@ -326,7 +341,7 @@ impl Rig {
 pub(super) fn local_master(down: bool) -> MasterChoice {
     MasterChoice {
         key: MasterId::from_bytes([9; 32]).to_string(),
-        label: "this computer".to_owned(),
+        label: "This computer".to_owned(),
         local: true,
         local_down: down,
     }
@@ -340,7 +355,7 @@ pub(super) fn repo() -> tempfile::TempDir {
 }
 
 /// A painted frame without escape sequences.
-fn plain(frame: &str) -> String {
+pub(super) fn plain(frame: &str) -> String {
     let mut out = String::new();
     let mut chars = frame.chars().peekable();
     while let Some(c) = chars.next() {

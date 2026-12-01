@@ -166,7 +166,7 @@ async fn scripted_setup_starts_a_real_master_and_a_rerun_changes_nothing() {
     assert_eq!(first["device"], "ci-box");
     assert_eq!(first["master"]["created"], true);
     let name = first["master"]["name"].as_str().unwrap();
-    assert!(name.ends_with("(this computer)"), "{name}");
+    assert_eq!(name, "This computer");
     assert_eq!(first["profile"]["name"], "model");
     assert_eq!(first["profile"]["created"], true);
     assert_eq!(first["project"]["created"], true);
@@ -277,13 +277,8 @@ async fn the_wizard_starts_a_real_local_master_and_creates_the_first_session() {
     );
 }
 
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
-async fn bare_tau_offers_setup_when_the_registered_master_lacks_a_model_project_or_session() {
-    let env = Env::new();
-    let scratch = short_dir();
-    let data = scratch.path().join("m");
-    let _stop = StopMaster(data.clone());
+/// A local master that is running, paired and empty (no model, project or session).
+async fn paired_master(env: &Env, data: &Path) {
     let paired = env
         .run(
             &[
@@ -297,6 +292,55 @@ async fn bare_tau_offers_setup_when_the_registered_master_lacks_a_model_project_
         )
         .await;
     assert_eq!(paired.code, 0, "{paired:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_tau_offers_setup_when_the_registered_master_lacks_a_model_project_or_session() {
+    let env = Env::new();
+    let scratch = short_dir();
+    let data = scratch.path().join("m");
+    let _stop = StopMaster(data.clone());
+    paired_master(&env, &data).await;
     let output = pty("resume", &env, &data, scratch.path()).await;
     assert!(output.status.success(), "{output:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_tau_offers_to_start_a_stopped_local_master() {
+    let env = Env::new();
+    let scratch = short_dir();
+    let data = scratch.path().join("m");
+    let _stop = StopMaster(data.clone());
+    paired_master(&env, &data).await;
+    process_base::LocalMaster::at(master_exe())
+        .stop(&data)
+        .unwrap();
+    let output = pty("stopped", &env, &data, scratch.path()).await;
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn topic_wizards_honour_tau_data_dir_for_a_running_master() {
+    let env = Env::new();
+    let scratch = short_dir();
+    let data = scratch.path().join("m");
+    let _stop = StopMaster(data.clone());
+    paired_master(&env, &data).await;
+    let output = pty("topic", &env, &data, scratch.path()).await;
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_tau_without_a_keyboard_exits_with_a_message_instead_of_waiting() {
+    let env = Env::new();
+    let scratch = short_dir();
+    let data = scratch.path().join("m");
+    let _stop = StopMaster(data.clone());
+    paired_master(&env, &data).await;
+    let run = env.run(&[], "").await;
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("needs a terminal"), "{run:?}");
 }

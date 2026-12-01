@@ -42,6 +42,8 @@ pub(in crate::commands::setup) struct Context<'a> {
     pub(in crate::commands::setup) masters: &'a [MasterChoice],
     pub(in crate::commands::setup) facts: Option<&'a Facts>,
     pub(in crate::commands::setup) models: &'a [ModelView],
+    /// The git repository the process runs in; the project folder's default.
+    pub(in crate::commands::setup) repo: Option<&'a str>,
 }
 
 /// The thinking options of the chosen model, if it thinks.
@@ -107,10 +109,12 @@ pub(in crate::commands::setup) fn adjusts(ctx: &Context<'_>, answers: &Answers) 
         ("policy_timeout", ctx.kind != Kind::Policy),
         ("device", !groups.device),
     ];
-    let mut adjusts: Vec<Adjust> = skips
-        .into_iter()
-        .map(|(id, skipped)| Adjust::Skip(id.to_owned(), skipped))
-        .collect();
+    let mut adjusts: Vec<Adjust> = vec![Adjust::Total(facts.is_some() || ctx.kind == Kind::Invite)];
+    adjusts.extend(
+        skips
+            .into_iter()
+            .map(|(id, skipped)| Adjust::Skip(id.to_owned(), skipped)),
+    );
     // With nothing to change the review has nothing to confirm.
     let idle = plan(ctx, answers).apply.is_empty();
     adjusts.push(Adjust::Skip("review".to_owned(), idle));
@@ -122,6 +126,12 @@ pub(in crate::commands::setup) fn adjusts(ctx: &Context<'_>, answers: &Answers) 
     {
         let short = id.trim().rsplit('/').next().unwrap_or_default();
         adjusts.push(Adjust::Text("name".to_owned(), short.to_owned()));
+    }
+    if answers.text("project_path").is_none()
+        && facts.is_some_and(|f| f.local)
+        && let Some(repo) = ctx.repo
+    {
+        adjusts.push(Adjust::Text("project_path".to_owned(), repo.to_owned()));
     }
     if answers.text("project_name").is_none()
         && let Some(path) = answers.text("project_path")
@@ -169,7 +179,14 @@ pub(in crate::commands::setup) fn plan(ctx: &Context<'_>, answers: &Answers) -> 
     }
     match ctx.kind {
         Kind::Invite => apply.push(ApplyPhase::Invite),
-        Kind::Policy => apply.push(ApplyPhase::Policy),
+        Kind::Policy => {
+            let changed = ["policy_mode", "policy_model", "policy_timeout"]
+                .iter()
+                .any(|id| answers.choice(id).is_some_and(|choice| choice != "keep"));
+            if changed {
+                apply.push(ApplyPhase::Policy);
+            }
+        }
         _ => {}
     }
     Plan { connect, apply }

@@ -4,6 +4,15 @@ use crate::prelude::*;
 
 use tui_wizard::{Answer, Select, SelectItem, Step, TextInput};
 
+/// The plain name of a mode key.
+pub(in crate::commands::setup) fn mode_label(key: &str) -> &'static str {
+    match key {
+        "plan" => "Plan first",
+        "ask" => "Answer questions",
+        _ => "Do the work",
+    }
+}
+
 pub(super) fn invite_steps() -> Vec<Step> {
     vec![
         Step::text(

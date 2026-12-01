@@ -43,7 +43,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
         Step::text(
             "base_url",
             "Server address",
-            TextInput::new().placeholder("https://api.openai.com/v1"),
+            TextInput::new().placeholder("e.g. http://localhost:11434/v1 (empty for OpenAI)"),
         )
         .help("Leave empty for OpenAI itself. For a local or other server, enter its address.")
         .review_as("Server address")
@@ -63,7 +63,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
         )
         .help("Type to search. If a model is missing, type its exact id and choose the last line.")
         .review_as("Model"),
-        Step::text("model_id", "Model id", TextInput::new().placeholder("gpt-5"))
+        Step::text("model_id", "Model id", TextInput::new().placeholder("e.g. gpt-5"))
             .help("The exact id the server expects, such as gpt-5 or llama3.")
             .review_as("Model")
             .validate(|_, answer| match answer {
@@ -83,7 +83,8 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
                 .default_key("default"),
         )
         .help("Only models that think use this; if unsure, keep \"Let the model decide\". More thinking can help on hard problems but is slower and costs more.")
-        .review_as("Thinking"),
+        .review_as("Thinking")
+        .unnumbered(),
         Step::text("name", "Name this model setup", TextInput::new())
             .help("A short name you will see in lists, such as \"work\" or \"fast\".")
             .review_as("Name")
@@ -109,8 +110,8 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
                 }
                 Ok(())
             }),
-        Step::secret("key", "API key", SecretInput::new().placeholder("paste your key"))
-            .help("The key is sent to your Tau server and kept there. Tau never shows it again.")
+        Step::secret("key", "API key", SecretInput::new().placeholder("paste your key here"))
+            .help("The key is sent to your Tau server and kept there. Tau never shows it again. Leave it empty only for a server at your own address.")
             .review_as("API key")
             .validate(|answers, answer| {
                 let Answer::Secret(key) = answer else {
@@ -129,7 +130,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
         Step::text(
             "fallbacks",
             "Backup models",
-            TextInput::new().placeholder("optional, separated by commas"),
+            TextInput::new().placeholder("e.g. vendor/model-a, vendor/model-b (optional)"),
         )
         .help("If the main model fails or is busy, Tau tries these in order. Leave empty to skip.")
         .review_as("Backup models")
@@ -152,6 +153,18 @@ pub(in crate::commands::setup) fn fallback_ids(text: &str) -> Vec<String> {
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// Catalogue order for picking: real ids A to Z with tool-capable models first;
+/// floating aliases such as `~vendor/model-latest` come last.
+pub(in crate::commands::setup) fn sort(models: &mut [ModelView]) {
+    models.sort_by_cached_key(|model| {
+        (
+            model.id.starts_with('~'),
+            !model.supports(ModelParam::Tools),
+            model.id.to_lowercase(),
+        )
+    });
 }
 
 /// The catalogue as list rows.

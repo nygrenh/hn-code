@@ -91,6 +91,13 @@ pub(crate) async fn run(cli: Cli) -> Result<Exit, Error> {
         // A registered master that cannot chat yet: finish what is missing first.
         setup::first_run(&settings, std::env::var_os("TAU_DATA_DIR").map(Into::into)).await?;
     }
+    if cli.command.is_none() && !cli.json && !cli.plain && !std::io::stdin().is_terminal() {
+        // The chat needs a keyboard; without one it would only wait forever.
+        return Err(cli_err!(
+            Usage,
+            "tau needs a terminal to chat; run it in one, or pass --plain to follow a session, or use `tau send` and `tau follow` in scripts. First time here? Run `tau setup`"
+        ));
+    }
     if cli.command.is_none() && !cli.json && interactive(cli.plain) {
         let settings = settings
             .with_attention(AttentionFeed::Follow)

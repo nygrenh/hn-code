@@ -29,7 +29,6 @@ pub(in crate::commands) fn interactive() -> bool {
 pub(in crate::commands::setup) enum Update {
     MoreRows(&'static str, Vec<SearchRow>, bool),
     LoadFailed(&'static str, String),
-    ResetList(&'static str),
     Phase(&'static str, usize, PhaseState),
     Phases(&'static str, Vec<String>),
     Items(&'static str, Vec<SelectItem>),
@@ -47,9 +46,6 @@ impl Update {
             }
             Self::LoadFailed(id, message) => {
                 wizard.set_load_failed(id, &message);
-            }
-            Self::ResetList(id) => {
-                wizard.reset_list(id);
             }
             Self::Phase(id, index, state) => {
                 wizard.set_phase(id, index, state);

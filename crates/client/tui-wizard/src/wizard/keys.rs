@@ -8,7 +8,7 @@ impl Wizard {
     pub(super) fn on_key(&mut self, key: Key) {
         if self.mode == Mode::ConfirmCancel {
             self.mode = match key {
-                Key::Char('y' | 'Y') | Key::Enter | Key::Ctrl('c') => {
+                Key::Char('y' | 'Y') | Key::Ctrl('c') => {
                     self.outcome = Some(Outcome::Cancelled);
                     Mode::ConfirmCancel
                 }

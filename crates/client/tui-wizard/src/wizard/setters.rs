@@ -40,6 +40,7 @@ impl Wizard {
                 Adjust::Text(id, text) => {
                     self.set_text(&id, &text);
                 }
+                Adjust::Total(known) => self.total_known = known,
             }
         }
         self.rule = Some(rule);

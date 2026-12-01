@@ -20,6 +20,8 @@ class Session:
         pid, fd = pty.fork()
         if pid == 0:
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+            # Bare `tau` and the project step start from the repository we are in.
+            os.chdir(repo)
             os.environ.update(
                 TAU_CONFIG_DIR=config,
                 TAU_DATA_DIR=data_dir,
@@ -97,6 +99,20 @@ elif mode == "resume":
     session.step(b"Cancel this setup?", [b"y"])
     text = session.finish(130)
     assert b"Set up Tau" in text, text[-600:]
+elif mode == "stopped":
+    # `tau master stop`, then bare `tau`: setup offers to start the server.
+    session = Session([])
+    session.step(b"Which Tau server", [ENTER])
+    session.step(b"Start the Tau server?", [CTRL_C])
+    session.step(b"Cancel this setup?", [b"y"])
+    session.finish(130)
+elif mode == "topic":
+    # The per-topic wizards honour TAU_DATA_DIR: a running master is not "stopped".
+    session = Session(["profiles", "setup"])
+    session.step(b"Where do the models come from", [CTRL_C])
+    session.step(b"Cancel this setup?", [b"y"])
+    text = session.finish(130)
+    assert b"Start the Tau server?" not in text, text[-600:]
 elif mode == "local":
     session = Session(["setup"])
     session.step(b"Which Tau server", [ENTER])
@@ -107,7 +123,9 @@ elif mode == "local":
     session.step(b"How much should the model think?", [ENTER])
     session.step(b"Name this model setup", [ENTER])
     session.step(b"API key", [ENTER])
-    session.step(b"Where is the project?", [repo.encode(), ENTER])
+    # The folder defaults to the repository the wizard runs in.
+    session.step(b"Where is the project?", [ENTER])
+    assert repo.encode() in session.text(), "the project folder was not prefilled"
     session.step(b"Name the project", [ENTER])
     session.step(b"How should Tau work?", [ENTER])
     session.step(b"Name this session", [ENTER])

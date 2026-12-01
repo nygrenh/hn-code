@@ -12,7 +12,8 @@ use zeroize::Zeroizing;
 
 use super::driver::{Host, Update};
 use super::facts::{Facts, PolicyFacts, ProfileRow, ProjectRow, SessionLite};
-use super::flow::model;
+use super::flow::model::{self, sort as models_sort};
+use super::flow::policy::mode_label;
 use super::flow::{ApplyPhase, ConnectPhase, Context, Kind, MasterChoice, Shared, plan};
 use super::ops::Ops;
 use crate::args::ProviderArg;
@@ -48,6 +49,10 @@ pub(super) struct SetupHost<O: Ops> {
     pub(super) policy: Option<PolicyFacts>,
     pub(super) created: Created,
     preselect: Option<String>,
+    started: bool,
+    paired: bool,
+    opens_chat: bool,
+    restart_offered: bool,
 }
 
 impl<O: Ops> SetupHost<O> {
@@ -72,7 +77,16 @@ impl<O: Ops> SetupHost<O> {
             policy: None,
             created: Created::default(),
             preselect: None,
+            started: false,
+            paired: false,
+            opens_chat: false,
+            restart_offered: false,
         }
+    }
+
+    /// The finished wizard hands over to the chat, and its last screen says so.
+    pub(super) const fn set_opens_chat(&mut self, opens_chat: bool) {
+        self.opens_chat = opens_chat;
     }
 
     /// Starts the policy wizard on this session.
@@ -98,6 +112,7 @@ impl<O: Ops> SetupHost<O> {
             masters: &self.masters,
             facts: self.facts.as_ref(),
             models: &models,
+            repo: None,
         };
         let result = plan(&context, answers);
         let has_key = answers.secret("key").is_some_and(|key| !key.is_empty());
@@ -141,6 +156,7 @@ impl<O: Ops> SetupHost<O> {
     async fn start(&mut self) -> Result<(), Error> {
         let invite = self.connect.contains(&ConnectPhase::Pair);
         self.link = self.ops.start_local(invite).await?;
+        self.started = true;
         Ok(())
     }
 
@@ -156,6 +172,7 @@ impl<O: Ops> SetupHost<O> {
         };
         let name = self.device_default.clone();
         self.master_key = Some(self.ops.pair(&link, &name).await?);
+        self.paired = true;
         Ok(())
     }
 
@@ -249,7 +266,6 @@ impl<O: Ops> SetupHost<O> {
                     return;
                 }
             };
-            let rows = model::rows(&page.models);
             {
                 let mut models = self
                     .shared
@@ -258,17 +274,25 @@ impl<O: Ops> SetupHost<O> {
                     .unwrap_or_else(PoisonError::into_inner);
                 if page.reset {
                     models.clear();
-                    send(tx, Update::ResetList("model"));
                 }
                 models.extend(page.models);
             }
             let more = page.next.is_some() && page_number + 1 < MAX_PAGES;
-            send(tx, Update::MoreRows("model", rows, more));
             if !more {
                 break;
             }
             after = page.next;
         }
+        let rows = {
+            let mut models = self
+                .shared
+                .models
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            models_sort(&mut models);
+            model::rows(&models)
+        };
+        send(tx, Update::MoreRows("model", rows, false));
     }
 
     async fn answered(&mut self, id: &str, answers: &Answers, tx: &UnboundedSender<Update>) {
@@ -292,15 +316,10 @@ impl<O: Ops> SetupHost<O> {
         };
         match self.ops.policy_facts(&session).await {
             Ok(current) => {
-                let mode = current.mode.to_string();
+                let mode = mode_label(&current.mode.to_string());
                 let mut items = vec![SelectItem::new("keep", &format!("Keep as it is ({mode})"))];
                 items.extend(
-                    [
-                        ("agent", "Do the work"),
-                        ("plan", "Plan first"),
-                        ("ask", "Answer questions"),
-                    ]
-                    .map(|(key, label)| SelectItem::new(key, label)),
+                    ["agent", "plan", "ask"].map(|key| SelectItem::new(key, mode_label(key))),
                 );
                 send(tx, Update::Items("policy_mode", items));
                 send(tx, Update::Default("policy_mode", "keep".to_owned()));
@@ -379,12 +398,14 @@ fn profile_items(facts: &Facts, keep: bool) -> Vec<SelectItem> {
     if keep {
         items.push(SelectItem::new("keep", "Keep as it is"));
     }
-    items.extend(
-        facts
-            .profiles
-            .iter()
-            .map(|row| SelectItem::new(&row.id.to_string(), &row.name).describe(&row.model)),
-    );
+    items.extend(facts.profiles.iter().map(|row| {
+        let item = SelectItem::new(&row.id.to_string(), &row.name);
+        if row.model == row.name {
+            item
+        } else {
+            item.describe(&row.model)
+        }
+    }));
     items
 }
 
@@ -403,7 +424,8 @@ fn session_items(facts: &Facts) -> Vec<SelectItem> {
                 .iter()
                 .find(|project| project.id == row.project)
                 .map_or("", |project| project.name.as_str());
-            SelectItem::new(&row.id.to_string(), title).describe(project)
+            SelectItem::new(&row.id.to_string(), title)
+                .describe(&format!("{project} \u{b7} started {}", row.created))
         })
         .collect()
 }
