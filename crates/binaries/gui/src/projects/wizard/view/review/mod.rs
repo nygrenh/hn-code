@@ -11,6 +11,7 @@ use crate::wizard::{Nav, review_section};
 
 use super::super::{Kind, Page, Preset, Wait, Wizard, WizardMsg, describe};
 use super::m;
+use super::model::mode_name;
 
 /// The edit button's message for the section of `page`.
 fn edit(w: &Wizard, page: Page) -> Message {
@@ -38,8 +39,8 @@ fn project_lines(app: &App, w: &Wizard) -> Vec<(&'static str, String)> {
 
 fn wait_text(w: &Wizard) -> String {
     match w.wait {
-        Wait::Keep => "the usual wait".into(),
-        Wait::Never => "as long as it takes".into(),
+        Wait::Keep => "The usual wait".into(),
+        Wait::Never => "As long as it takes".into(),
         Wait::Seconds => format!("{} seconds", w.wait_text.trim()),
     }
 }
@@ -87,7 +88,7 @@ pub(super) fn review<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Me
                 "Session",
                 &[
                     ("Model", model_text(app, w)),
-                    ("Mode", w.mode.to_string()),
+                    ("Mode", mode_name(w.mode).to_owned()),
                     (
                         "Title",
                         if w.title.trim().is_empty() {
@@ -110,7 +111,10 @@ pub(super) fn review<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Me
             col = col.push(review_section(
                 l,
                 "Changes",
-                &[("Model", model_text(app, w)), ("Mode", w.mode.to_string())],
+                &[
+                    ("Model", model_text(app, w)),
+                    ("Mode", mode_name(w.mode).to_owned()),
+                ],
                 edit(w, Page::Model),
             ));
             col = col.push(review_section(

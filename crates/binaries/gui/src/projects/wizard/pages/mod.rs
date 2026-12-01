@@ -24,6 +24,7 @@ pub(crate) enum Page {
     Model,
     Mode,
     Permissions,
+    Wait,
     Title,
     Review,
 }
@@ -37,6 +38,7 @@ impl Page {
             Self::Model => "Model",
             Self::Mode => "How it works",
             Self::Permissions => "Permissions",
+            Self::Wait => "Waiting",
             Self::Title => "Title",
             Self::Review => "Review",
         }
@@ -52,10 +54,17 @@ impl Kind {
                 Page::Model,
                 Page::Mode,
                 Page::Permissions,
+                Page::Wait,
                 Page::Title,
                 Page::Review,
             ],
-            Self::Settings(_) => &[Page::Model, Page::Mode, Page::Permissions, Page::Review],
+            Self::Settings(_) => &[
+                Page::Model,
+                Page::Mode,
+                Page::Permissions,
+                Page::Wait,
+                Page::Review,
+            ],
         }
     }
 

@@ -22,6 +22,16 @@ pub(super) fn send(app: &mut App, message: WizardMsg) {
     drop(app.update(Message::Catalog(CatalogMsg::Wizard(message))));
 }
 
+/// Presses Next until the review shows.
+pub(super) fn to_review(app: &mut App) {
+    for _ in 0..10 {
+        if app.catalog.wizard.as_ref().is_none_or(|w| w.flow.is_last()) {
+            return;
+        }
+        go(app, Nav::Primary);
+    }
+}
+
 pub(super) fn go(app: &mut App, nav: Nav) {
     send(app, WizardMsg::Nav(nav));
 }
@@ -117,9 +127,7 @@ fn settings_wizard_blocks_a_no_op_and_sends_only_the_changed_fields() {
     let session = app.active.unwrap();
     send(&mut app, WizardMsg::Open(Kind::Settings(session)));
     recorder.take();
-    for _ in 0..3 {
-        go(&mut app, Nav::Primary);
-    }
+    to_review(&mut app);
     let w = app.catalog.wizard.as_ref().unwrap();
     assert_eq!(
         app.wizard_blocked(w).as_deref(),
@@ -193,7 +201,7 @@ fn settings_wizard_lists_existing_rules_and_removes_the_marked_ones() {
     drop(app.view());
     send(&mut app, WizardMsg::RuleToggle(drop_it));
     drop(app.view());
-    go(&mut app, Nav::Primary);
+    to_review(&mut app);
     drop(app.view());
     go(&mut app, Nav::Primary);
     let sent = recorder.take();

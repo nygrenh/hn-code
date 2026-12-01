@@ -91,6 +91,10 @@ fn list<'a>(
     .into()
 }
 
+pub(super) const fn mode_name(mode: Mode) -> &'static str {
+    explain(mode).0
+}
+
 const fn explain(mode: Mode) -> (&'static str, &'static str) {
     match mode {
         Mode::Ask => (

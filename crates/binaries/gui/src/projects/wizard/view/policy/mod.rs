@@ -81,7 +81,7 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<
     if matches!(w.kind, Kind::Settings(_)) {
         col = col.push(current(l, w));
     }
-    col.push(wait(l, w)).into()
+    col.into()
 }
 
 /// The session's existing rules, each with a Remove toggle.
@@ -213,7 +213,7 @@ fn choice_button<'a>(
         .into()
 }
 
-fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
+pub(super) fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
     let keep = match w.kind {
         Kind::Settings(_) => "Keep the current wait",
         _ => "The usual wait",
