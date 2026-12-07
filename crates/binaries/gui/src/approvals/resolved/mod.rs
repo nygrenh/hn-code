@@ -7,23 +7,17 @@ use client_state::view::{ApprovalCardState, ApprovalOutcome, ApprovalView, Q};
 use iced::{Color, Element};
 
 use crate::app::Message;
+use crate::model::Model;
 use crate::ui::Look;
 
-use super::{Answer, Approvals, actor_text};
+use super::{Answer, actor_text};
 
 /// What a resolved card says: outcome, reason and who answered first.
 pub(crate) fn resolved_text(a: &ApprovalView, answer: Option<Answer>) -> Option<String> {
     let ApprovalCardState::Resolved(r) = &a.state else {
         return None;
     };
-    let what = match r.outcome {
-        ApprovalOutcome::Approved => "Approved",
-        ApprovalOutcome::Denied => "Denied",
-        ApprovalOutcome::TimedOut => "Timed out",
-        ApprovalOutcome::CancelledByStop => "Cancelled by stop",
-        ApprovalOutcome::Interrupted => "Interrupted",
-        _ => "Resolved",
-    };
+    let what = client_present::approval_outcome(r.outcome).headline;
     let won = answer == Some(Answer::Won);
     let mut text = format!("{what} by {}", actor_text(Some(r.by), won));
     if let Some(reason) = r.reason.as_deref().filter(|s| !s.is_empty()) {
@@ -42,16 +36,16 @@ pub(crate) fn resolved_text(a: &ApprovalView, answer: Option<Answer>) -> Option<
 /// The line under a resolved approval.
 pub(crate) fn resolution<'a>(
     l: Look,
-    approvals: &Approvals,
+    model: &Model,
     session: Q<SessionId>,
     a: &'a ApprovalView,
 ) -> Option<Element<'a, Message>> {
     let p = l.pal;
-    let text = resolved_text(a, approvals.answer((session, a.id)))?;
+    let text = resolved_text(a, super::answer(model, (session, a.id)))?;
     let color: Color = match &a.state {
         ApprovalCardState::Resolved(r) if r.outcome == ApprovalOutcome::Approved => p.green,
         ApprovalCardState::Resolved(r) if r.outcome == ApprovalOutcome::Denied => p.red,
-        _ => p.faint,
+        ApprovalCardState::Pending | ApprovalCardState::Resolved(_) => p.faint,
     };
     Some(l.label(text, 11.5, color).into())
 }

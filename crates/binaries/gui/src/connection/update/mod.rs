@@ -10,7 +10,7 @@ use crate::app::{App, Link, Message};
 
 use crate::errors::with_reason;
 
-use super::{ConnMsg, Detail, MAX_REQUESTS, RemoveAsk, Request, Toggle, entries};
+use super::{ConnMsg, Detail, RemoveAsk, Request, Toggle, entries};
 
 pub(crate) use events::Routed;
 
@@ -238,11 +238,11 @@ impl App {
 
     /// Asks the master for a connection link; false when nothing was sent.
     pub(in crate::connection) fn create_invite(&mut self, master: MasterId) -> bool {
-        if self
-            .connection
-            .requests
-            .values()
-            .any(|request| *request == Request::CreateInvite(master))
+        if self.connection.invite_request.is_some()
+            || self
+                .model
+                .pending_for(client_state::view::Target::Invites(master))
+                .is_some()
         {
             return false;
         }
@@ -279,7 +279,7 @@ impl App {
         }
     }
 
-    /// Submits `intent` and tracks its outcome; false when it was refused.
+    /// Submits a connection action and binds replies for the active flow.
     pub(crate) fn track(&mut self, intent: Intent, request: Request) -> bool {
         let Some(sink) = &self.sink else {
             self.connection
@@ -288,10 +288,17 @@ impl App {
         };
         match sink.submit(intent) {
             Ok(id) => {
-                let requests = &mut self.connection.requests;
-                requests.insert(id, request);
-                while requests.len() > MAX_REQUESTS {
-                    let _forgotten = requests.pop_first();
+                match request {
+                    Request::Pair(master) => self.connection.pair_request = Some((id, master)),
+                    Request::RevokeSelf(master) => self.connection.revoke_self = Some((id, master)),
+                    Request::CreateInvite(master) => {
+                        self.connection.invite_request = Some((id, master))
+                    }
+                    Request::Devices(_)
+                    | Request::Invites(_)
+                    | Request::Rename(_)
+                    | Request::RevokeDevice(_)
+                    | Request::RevokeInvite(_) => {}
                 }
                 true
             }

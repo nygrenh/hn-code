@@ -82,6 +82,8 @@ fn already_resolved(state: WireState, by: WireActor) -> ServerBody {
 fn approval_card_is_pending_until_resolved_and_names_the_responder() {
     let (mut harness, sub, mut chain) = pending();
     let view = harness.session_view();
+    let work = hn_code_client_state::view::WorkStatus::of(&view).unwrap();
+    assert_eq!(work.waiting_on, Some(APPROVAL));
     let pending: Vec<_> = view.pending_approvals().collect();
     assert_eq!(pending.len(), 1);
     let (_, call, card) = pending[0];

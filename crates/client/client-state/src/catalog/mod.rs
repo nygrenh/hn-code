@@ -10,7 +10,7 @@ use protocol::{
 };
 
 use crate::ports::{CatalogKey, CatalogRow, MAX_CATALOG_ROW_BYTES};
-use crate::view::{ProjectView, SessionListView, SessionRow, ViewSource};
+use crate::view::{Fetch, IntentFailure, ProjectView, SessionListView, SessionRow, ViewSource};
 use crate::wire::inbound::{project_view, session_row};
 
 /// Largest number of rows a buffered snapshot may hold.
@@ -39,6 +39,7 @@ pub(crate) struct CatalogProjection {
     sessions: BTreeMap<SessionId, SessionRow>,
     pending: Option<SnapshotBuffer>,
     loaded: bool,
+    fetch: Fetch,
     source: ViewSource,
     /// Rows the cache holds; kept across resets so a new snapshot removes stale ones.
     persisted: BTreeSet<CatalogKey>,
@@ -118,6 +119,8 @@ impl CatalogProjection {
     /// The feed answered: the rows are the master's again.
     pub(crate) fn confirmed(&mut self) {
         self.source = ViewSource::Master;
+        self.loaded = true;
+        self.fetch = Fetch::Idle;
     }
     /// The feed cursor to resume from; `None` asks for a snapshot.
     pub(crate) const fn cursor(&self) -> Option<u64> {
@@ -126,6 +129,19 @@ impl CatalogProjection {
 
     /// A new subscription starts; a half-received snapshot is void.
     pub(crate) fn subscription_started(&mut self) {
+        self.pending = None;
+        self.fetch = Fetch::InFlight;
+    }
+
+    pub(crate) const fn fetch(&self) -> &Fetch {
+        &self.fetch
+    }
+
+    pub(crate) fn fetch_failed(&mut self, failure: IntentFailure) {
+        self.fetch = Fetch::Failed(failure);
+        if self.loaded {
+            self.source = ViewSource::Cache;
+        }
         self.pending = None;
     }
 

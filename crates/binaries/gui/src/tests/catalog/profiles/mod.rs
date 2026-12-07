@@ -88,7 +88,11 @@ pub(super) fn fail(app: &mut App, id: IntentId, message: &str) {
         detail: RpcFailureDetail::None,
     });
     let status = IntentStatus::Failed(failure);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status,
+        action: None,
+    })));
 }
 
 fn phase_states(app: &App) -> Vec<PhaseState> {
@@ -268,6 +272,11 @@ fn done_leads_to_a_project_and_close_leaves() {
         assert!(app.profiles.is_none());
         assert_eq!(app.catalog.wizard.is_some(), use_it);
         app.catalog.wizard = None;
+        let refreshes = recorder.take();
+        assert!(refreshes.iter().any(|(_, intent)| matches!(
+            intent,
+            Intent::Read(client_state::view::ReadRequest::ListProfiles(_))
+        )));
     }
 }
 
@@ -280,7 +289,11 @@ fn a_timed_out_create_adopts_the_profile_found_by_name_instead_of_adding_twice()
     app.profile_submit();
     let (id, _) = sent_add(&recorder);
     let status = IntentStatus::Failed(IntentFailure::Timeout);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status,
+        action: None,
+    })));
     assert!(app.profiles.as_ref().unwrap().unsure);
     recorder.take();
     let made = profile(master);
@@ -299,7 +312,7 @@ fn a_timed_out_create_adopts_the_profile_found_by_name_instead_of_adding_twice()
         })
         .expect("a refresh")
         .0;
-    assert!(app.profiles.as_ref().unwrap().checking);
+    assert!(app.profiles.as_ref().unwrap().checking.is_some());
     drop(app.view());
     let listed = |profiles| IntentReply::Profiles {
         profiles,
@@ -324,7 +337,11 @@ fn a_retry_after_an_unanswered_create_adds_only_when_the_list_lacks_it() {
     app.profile_submit();
     let (id, _) = sent_add(&recorder);
     let status = IntentStatus::Failed(IntentFailure::Timeout);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status,
+        action: None,
+    })));
     recorder.take();
     nav(&mut app, Nav::Primary);
     let read = recorder

@@ -192,7 +192,7 @@ impl Ops for FakeOps {
         self.note(format!(
             "create_session {:?} {} profile={}",
             session.title,
-            session.mode,
+            session.mode.wire_name(),
             session.profile.is_some()
         ));
         if self.fail_session > 0 {

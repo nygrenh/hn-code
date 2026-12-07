@@ -36,10 +36,12 @@ pub(super) struct Ctx<'a> {
     pub(super) toggled: &'a HashSet<RowKey>,
     /// Approval answers and card editors.
     pub(super) approvals: &'a crate::approvals::Approvals,
+    pub(super) model: &'a crate::model::Model,
     /// Whether intents reach a runtime.
     pub(super) connected: bool,
     /// The session's transcript, for branch positions.
     pub(super) view: &'a SessionView,
+    pub(super) work: Option<client_state::view::WorkStatus>,
     /// The turn Regenerate acts on.
     pub(super) regenerate: Option<TurnId>,
     /// A message being edited for resend.
@@ -207,13 +209,14 @@ fn block<'a>(cx: Ctx<'a>, b: &'a BlockView) -> Element<'a, Message> {
         BlockState::Aborted { reason } => {
             return l
                 .label(
-                    format!("Block ended without content ({reason})"),
+                    client_present::block_abort_reason(*reason)
+                        .headline
+                        .into_owned(),
                     12.0,
                     p.faint,
                 )
                 .into();
         }
-        _ => return l.label("Block in an unknown state", 12.0, p.faint).into(),
     };
     let mut col = column![].spacing(6);
     col = col.push(match b.kind {
@@ -237,30 +240,23 @@ pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> 
         row,
     };
     let mut rows: Vec<(RowKey, Element<'a, Message>)> = Vec::new();
-    let mut unsupported = 0_usize;
     for entry in &turn.entries {
         let element = match entry {
             TranscriptEntry::User(m) => user(cx, turn.id, m),
             TranscriptEntry::Block(b) => block(cx, b),
             TranscriptEntry::Tool(t) => tool::view(cx, t),
-            _ => {
-                unsupported = unsupported.saturating_add(1);
-                continue;
-            }
         };
         if let Some(id) = row_id(entry) {
             rows.push((key(id), element));
         }
     }
-    if unsupported > 0 {
-        let note = l.label(
-            format!("{unsupported} rows need a newer hn-code"),
-            12.0,
-            l.pal.faint,
-        );
-        rows.push((key(RowId::Unsupported(turn.id)), note.into()));
-    }
-    if let Some(end) = super::ending::ending(l, turn) {
+    let live = cx.work.filter(|status| status.turn == turn.id);
+    if let Some(status) = live {
+        rows.push((
+            key(RowId::Ending(turn.id)),
+            super::ending::working(l, status),
+        ));
+    } else if let Some(end) = super::ending::ending(l, turn) {
         rows.push((key(RowId::Ending(turn.id)), end));
     }
     if let Some(footer) = branch::footer(cx, turn) {

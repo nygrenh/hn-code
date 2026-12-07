@@ -65,7 +65,7 @@ impl Error {
         own: Option<DeviceId>,
         change: Option<MutationKind>,
     ) -> Self {
-        let message = failure.to_string();
+        let message = intent_message(failure, None);
         match failure {
             IntentFailure::ApprovalResolved { state, by } => cli_err!(
                 ApprovalResolved,
@@ -89,12 +89,26 @@ impl Error {
                             " (the invite was used, expired or revoked; create a new one without this key)",
                         )
                     }
-                    _ => String::new(),
+                    RpcFailureDetail::None
+                    | RpcFailureDetail::Field(_)
+                    | RpcFailureDetail::NotFound(_)
+                    | RpcFailureDetail::Precondition(
+                        PreconditionView::SessionBusy(_)
+                        | PreconditionView::Archived
+                        | PreconditionView::ProjectArchived
+                        | PreconditionView::AlreadyRegistered(_)
+                        | PreconditionView::NameTaken
+                        | PreconditionView::InUse(_)
+                        | PreconditionView::ApprovalResolved { .. }
+                        | PreconditionView::ItemState(_)
+                        | PreconditionView::UploadOffset(_)
+                        | PreconditionView::UploadIncomplete
+                        | PreconditionView::LaneMismatch
+                        | PreconditionView::ActiveSessions(_)
+                        | PreconditionView::Other,
+                    ) => String::new(),
                 };
-                cli_err!(
-                    Conflict,
-                    format!("{}; nothing changed{hint}", failure.message)
-                )
+                cli_err!(Conflict, format!("{message}, nothing changed{hint}"))
             }
             IntentFailure::IdempotencyConflict(_) => cli_err!(
                 Conflict,
@@ -106,13 +120,32 @@ impl Error {
             IntentFailure::UnexpectedResponse { .. }
             | IntentFailure::MalformedResponse
             | IntentFailure::EntropyUnavailable => cli_err!(Runtime, message),
-            _ => cli_err!(Rejected, message),
+            IntentFailure::Busy
+            | IntentFailure::OutboxFull
+            | IntentFailure::InvalidRequest { .. }
+            | IntentFailure::TooLarge
+            | IntentFailure::Rejected(_)
+            | IntentFailure::UploadFailed => {
+                cli_err!(Rejected, message)
+            }
         }
     }
 
     /// The terminal could not be driven.
     pub(crate) fn terminal(message: &'static str, error: tui_inline::Error) -> Self {
         cli_err!(Terminal, message, error)
+    }
+}
+
+pub(crate) fn intent_message(
+    failure: &IntentFailure,
+    master: Option<client_state::re_exports::MasterId>,
+) -> String {
+    let wording = client_present::failure(failure, master);
+    let headline = wording.headline(client_present::Case::Lower);
+    match wording.detail {
+        Some(detail) => format!("{headline}: {detail}"),
+        None => headline,
     }
 }
 

@@ -5,7 +5,7 @@ use crate::prelude::*;
 use std::fmt;
 
 use client_state::re_exports::{MasterId, ProjectId};
-use client_state::view::{Mutation, Q};
+use client_state::view::{IntentId, Mutation, Q};
 
 use crate::model::Model;
 
@@ -24,6 +24,7 @@ pub(crate) struct Dialog {
     pub(crate) path: String,
     /// Default branch; empty means detect.
     pub(crate) branch: String,
+    pub(crate) registering: Option<IntentId>,
     /// The last outcome shown under the form.
     pub(crate) note: Option<String>,
     /// The project being renamed and its new name.

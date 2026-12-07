@@ -65,7 +65,6 @@ impl fmt::Debug for PairingSecret {
 
 /// Where one master's connection stands (S3-1 §3.2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum MasterPhase {
     /// Not connected, and no retry scheduled.
     Disconnected,

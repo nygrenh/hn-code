@@ -43,14 +43,14 @@ impl Entropy for OsEntropy {
     }
 }
 
-/// Wall-clock time for stored outbox entries; the state machine itself runs on `Instant`.
+/// Wall-clock time for stored outbox entries and live progress observations.
 pub trait Clock: Send {
     /// The current time.
     ///
     /// # Errors
     ///
     /// Returns [`ErrorKind::Port`] when the clock is unreadable; the entry then
-    /// stays in memory only.
+    /// stays in memory only or the progress view keeps its previous observation time.
     fn now(&mut self) -> Result<Timestamp, Error>;
 }
 

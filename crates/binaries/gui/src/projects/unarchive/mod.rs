@@ -9,8 +9,6 @@ use client_state::view::{
 
 use crate::app::App;
 
-use super::state::Tracked;
-
 /// Why an unarchive lost a race, for the dialog note; `None` for other failures.
 pub(crate) fn conflict_note(failure: &IntentFailure) -> Option<String> {
     let IntentFailure::Conflict(rpc) = failure else {
@@ -20,7 +18,10 @@ pub(crate) fn conflict_note(failure: &IntentFailure) -> Option<String> {
         RpcFailureDetail::Precondition(PreconditionView::Revision(now)) => {
             format!("The project changed elsewhere (revision {now}); try again once it refreshes")
         }
-        _ => format!("Project not unarchived: {failure}"),
+        _ => format!(
+            "Project not unarchived: {}",
+            crate::errors::human_failure(failure)
+        ),
     })
 }
 
@@ -41,10 +42,7 @@ impl App {
             project,
             expected_revision: revision,
         };
-        self.catalog_submit(
-            Intent::Mutate(unarchive),
-            Tracked::UnarchiveProject(project),
-        );
+        self.submit(Intent::Mutate(unarchive));
     }
 
     /// Notes an unarchived project in the dialog.

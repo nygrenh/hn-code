@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use client_state::view::{AllowRule, ApprovalDecision, Intent, Mutation};
 
-use crate::app::{App, Pending};
+use crate::app::App;
 
 use super::{ApprovalMsg, Draft, Key, RuleDraft, clamp_reason};
 
@@ -69,7 +69,7 @@ impl App {
     }
 
     fn respond(&mut self, key: Key, decision: ApprovalDecision, remember: Option<AllowRule>) {
-        if self.approvals.responding(key) {
+        if self.model.pending_for(super::target(key)).is_some() {
             return;
         }
         let (session, approval) = key;
@@ -79,8 +79,6 @@ impl App {
             decision,
             remember,
         });
-        if self.submit(intent, Pending::Respond(session, approval)) {
-            self.approvals.responding.insert(key);
-        }
+        self.submit(intent);
     }
 }

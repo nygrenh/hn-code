@@ -8,9 +8,9 @@ use client_state::view::{
 };
 
 use crate::app::Message;
-use crate::projects::{CatalogMsg, DialogMsg, MAX_TRACKED};
+use crate::projects::{CatalogMsg, DialogMsg};
 
-use super::{app_with, cat, demo, renamed, reply, two_masters};
+use super::{action_status, app_with, cat, demo, read_reply, renamed, reply, two_masters};
 
 #[test]
 fn new_session_button_opens_a_draft_without_mutation() {
@@ -98,10 +98,10 @@ fn deleting_the_active_session_moves_to_another_one() {
     cat(&mut app, CatalogMsg::Delete(active));
     cat(&mut app, CatalogMsg::ConfirmDelete);
     let sent = recorder.take();
-    reply(
+    action_status(
         &mut app,
-        sent[0].0,
-        IntentReply::SessionDeleted(active, Replayed::No),
+        &sent[0],
+        IntentStatus::Completed(IntentReply::SessionDeleted(active, Replayed::No)),
     );
     assert!(app.active.is_some_and(|now| now != active));
 }
@@ -111,13 +111,11 @@ fn failed_change_becomes_the_notice() {
     let (mut app, recorder) = demo();
     let session = app.model.list.sessions[0].id;
     cat(&mut app, CatalogMsg::Archive(session));
-    let (id, _) = recorder.take().remove(0);
-    let status = IntentStatus::Failed(IntentFailure::NotConnected);
-    drop(
-        app.update(Message::Client(client_state::view::ClientEvent::Intent {
-            id,
-            status,
-        })),
+    let request = recorder.take().remove(0);
+    action_status(
+        &mut app,
+        &request,
+        IntentStatus::Failed(IntentFailure::NotConnected),
     );
     let notice = app.notice.clone().unwrap_or_default();
     assert!(notice.starts_with("Session not archived"), "{notice}");
@@ -145,13 +143,16 @@ fn search_submit_asks_every_ready_master_including_archived() {
     )));
     let hit = renamed(&app.model.list.sessions[0], 0x41, "Old deploy");
     let at = sent.iter().position(|(_, i)| i.master() == hit.id.master());
-    reply(
+    let Intent::Read(read) = &sent[at.unwrap()].1 else {
+        panic!("expected search read")
+    };
+    read_reply(
         &mut app,
-        sent[at.unwrap()].0,
-        IntentReply::Sessions {
+        read.clone(),
+        Ok(IntentReply::Sessions {
             rows: vec![hit.clone()],
             next: None,
-        },
+        }),
     );
     let found: Vec<_> = app.catalog.results_for(" deploy").map(|r| r.id).collect();
     assert_eq!(found, vec![hit.id]);
@@ -218,14 +219,4 @@ fn register_needs_a_chosen_master_when_several_are_registered() {
         recorder.intents().as_slice(),
         [Intent::Mutate(Mutation::RegisterProject { master, .. })] if *master == other
     ));
-}
-
-#[test]
-fn tracked_catalog_intents_are_bounded() {
-    let (mut app, _recorder) = demo();
-    let session = app.model.list.sessions[0].id;
-    for _ in 0..=MAX_TRACKED {
-        cat(&mut app, CatalogMsg::Archive(session));
-    }
-    assert_eq!(app.catalog.tracked.len(), MAX_TRACKED);
 }

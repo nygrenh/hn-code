@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use client_state::view::{
-    AttentionView, ConnectionView, OutboxRow, Q, QueueView, SessionListView, SessionView,
+    ActionOutcome, AttentionView, ConnectionView, FailedDraft, IntentReply, MasterListPart,
+    MergedMasters, OutboxRow, PendingView, Q, QueueView, ReadRequest, Remote, RequestViews,
+    SessionListView, SessionView, Target,
 };
 use client_state::{ClientState, RegistryRecord};
 use id_base::{MasterId, SessionId};
@@ -19,6 +21,7 @@ use id_base::{MasterId, SessionId};
 pub struct MasterSnapshot {
     connection: ConnectionView,
     session_list: Arc<SessionListView>,
+    session_list_fetch: client_state::view::Fetch,
     attention: Arc<AttentionView>,
     outbox: Arc<[OutboxRow]>,
     record: Option<RegistryRecord>,
@@ -47,6 +50,26 @@ impl MasterSnapshot {
         &self.session_list
     }
 
+    /// Projects and sessions with their fetch state.
+    pub fn session_list_remote(&self) -> Remote<Arc<SessionListView>> {
+        use client_state::view::{MasterPhase, RemoteSource, ViewSource};
+        let source = if self.session_list.source == ViewSource::Cache
+            || self.connection.phase != MasterPhase::Ready
+        {
+            RemoteSource::Cache
+        } else {
+            RemoteSource::Live
+        };
+        Remote {
+            value: self
+                .session_list
+                .loaded
+                .then(|| Arc::clone(&self.session_list)),
+            fetch: self.session_list_fetch.clone(),
+            source,
+        }
+    }
+
     /// Unconfirmed changes, oldest first.
     pub fn outbox(&self) -> &[OutboxRow] {
         &self.outbox
@@ -59,7 +82,8 @@ pub struct ClientSnapshot {
     version: u64,
     masters: BTreeMap<MasterId, MasterSnapshot>,
     sessions: BTreeMap<Q<SessionId>, Arc<SessionView>>,
-    queues: BTreeMap<Q<SessionId>, Arc<QueueView>>,
+    queues: BTreeMap<Q<SessionId>, Remote<Arc<QueueView>>>,
+    requests: Arc<RequestViews>,
 }
 
 impl ClientSnapshot {
@@ -76,11 +100,13 @@ impl ClientSnapshot {
                 let connection = state.connection(master)?;
                 let session_list = state.session_list(master)?;
                 let attention = state.attention(master)?;
+                let session_list_fetch = state.session_list_fetch(master)?;
                 Some((
                     master,
                     MasterSnapshot {
                         connection,
                         session_list: Arc::new(session_list),
+                        session_list_fetch,
                         attention: Arc::new(attention),
                         outbox: state.outbox(master).into(),
                         record: records.get(&master).cloned(),
@@ -98,13 +124,14 @@ impl ClientSnapshot {
             .collect();
         let queues = queues
             .iter()
-            .filter_map(|session| state.queue(*session).map(|view| (*session, Arc::new(view))))
+            .map(|session| (*session, state.queue_remote(*session).map(Arc::new)))
             .collect();
         Self {
             version,
             masters,
             sessions,
             queues,
+            requests: Arc::clone(state.requests()),
         }
     }
 
@@ -136,6 +163,41 @@ impl ClientSnapshot {
     /// A followed queue, with this client's unconfirmed changes laid over it.
     /// Follow one with [`client_state::view::Intent::OpenQueue`].
     pub fn queue(&self, session: Q<SessionId>) -> Option<&Arc<QueueView>> {
-        self.queues.get(&session)
+        self.queues.get(&session)?.value.as_ref()
+    }
+
+    /// A followed queue's projection and fetch state. Rows can remain visible offline.
+    pub fn queue_remote(&self, session: Q<SessionId>) -> Remote<Arc<QueueView>> {
+        self.queues.get(&session).cloned().unwrap_or_default()
+    }
+
+    /// Projects, sessions, connections and full attention feeds across all masters.
+    pub fn merged_masters(&self) -> MergedMasters {
+        MergedMasters::merge(self.masters.values().map(|master| MasterListPart {
+            label: master.record.as_ref().map(|record| record.label.clone()),
+            connection: master.connection.clone(),
+            list: Arc::clone(&master.session_list),
+            attention: Arc::clone(&master.attention),
+        }))
+    }
+
+    /// The latest fetch state and available value for a read query.
+    pub fn remote(&self, query: &ReadRequest) -> Remote<Arc<IntentReply>> {
+        self.requests.remote(query)
+    }
+
+    /// Newest pending action for a target, if tracked.
+    pub fn pending_for(&self, target: Target) -> Option<&PendingView> {
+        self.requests.pending_for(target)
+    }
+
+    /// Newest terminal action result for a target, if tracked.
+    pub fn outcome_for(&self, target: Target) -> Option<&ActionOutcome> {
+        self.requests.outcome_for(target)
+    }
+
+    /// Unconfirmed text to recover in this session, by submission order.
+    pub fn failed_drafts(&self, session: Q<SessionId>) -> impl Iterator<Item = &FailedDraft> {
+        self.requests.failed_drafts(session)
     }
 }

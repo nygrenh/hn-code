@@ -52,7 +52,7 @@ fn plain_sink_prompts_once_per_approval_and_prints_the_finished_tool_row() {
     let finished = sink.lines(Some(&done()));
     for needle in [
         "● run_command",
-        "ok · exit 0 · 1.2s",
+        "done · exit 0 · 1.2s",
         "test result: ok. 3 passed",
     ] {
         assert_eq!(
@@ -139,7 +139,7 @@ fn render_thread_answers_the_prompt_with_the_shown_rule_and_a_deny_reason() {
     render
         .blocking_send(RenderMsg::Approval(Some(pending.clone())))
         .unwrap();
-    wait_for(&recorder, "? allow run_command [run_process]");
+    wait_for(&recorder, "? allow run_command [run a command]");
     // Keys go to the prompt, not the composer.
     render
         .blocking_send(RenderMsg::Key(ComposerKey::Char('x')))

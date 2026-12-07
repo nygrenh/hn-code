@@ -62,7 +62,7 @@ fn approval_text(approval: &ApprovalSummaryView, own: Option<DeviceId>) -> Strin
         "{}  {}  {}  {}: {}",
         approval.session.id(),
         approval.approval,
-        approval.state,
+        client_present::approval_state(approval.state).headline(client_present::Case::Lower),
         approval.tool,
         approval
             .args_preview
@@ -171,14 +171,19 @@ async fn respond_on(
     if json {
         output::json_line(&json!({
             "approval": responded.approval.to_string(),
-            "outcome": responded.outcome.to_string(),
+            "outcome": responded.outcome.wire_name(),
             "by": output::actor(responded.by),
             "resolved_seq": responded.resolved_seq,
             "remember": rule,
             "replayed": output::replayed(replayed),
         }))?;
     } else {
-        let mut text = format!("{} {}", responded.outcome, responded.approval);
+        let mut text = format!(
+            "{} {}",
+            client_present::approval_outcome(responded.outcome)
+                .headline(client_present::Case::Lower),
+            responded.approval
+        );
         if let Some(rule) = rule {
             text.push_str(&format!("; remembered {rule}"));
         }

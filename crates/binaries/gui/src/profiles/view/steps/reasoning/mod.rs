@@ -125,19 +125,23 @@ fn effort_row<'a>(l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
             (p.muted, p.border)
         };
         line = line.push(
-            button(l.label(level.to_string(), 12.5, fg))
-                .padding([4, 12])
-                .style(move |_, _| button::Style {
-                    background: Some(p.raised.into()),
-                    text_color: fg,
-                    border: iced::Border {
-                        color: border,
-                        width: 1.0,
-                        radius: theme::R_MD.into(),
-                    },
-                    ..Default::default()
-                })
-                .on_press(msg(ProfilesMsg::Params(ParamsMsg::Effort(level)))),
+            button(l.label(
+                client_present::reasoning_level(level).headline.into_owned(),
+                12.5,
+                fg,
+            ))
+            .padding([4, 12])
+            .style(move |_, _| button::Style {
+                background: Some(p.raised.into()),
+                text_color: fg,
+                border: iced::Border {
+                    color: border,
+                    width: 1.0,
+                    radius: theme::R_MD.into(),
+                },
+                ..Default::default()
+            })
+            .on_press(msg(ProfilesMsg::Params(ParamsMsg::Effort(level)))),
         );
     }
     column![

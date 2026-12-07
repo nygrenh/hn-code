@@ -9,9 +9,7 @@ pub(crate) use group::{Filter, ProjectGroup, groups};
 #[cfg(test)]
 pub(crate) use manage::archive_blocked;
 pub(crate) use offers::{ModeChoice, Offers, ProfileChoice};
-#[cfg(test)]
-pub(crate) use state::MAX_TRACKED;
-pub(crate) use state::{Catalog, CatalogMsg, EditDraft, Tracked};
+pub(crate) use state::{Catalog, CatalogMsg, EditDraft};
 
 mod actions;
 mod dialog;

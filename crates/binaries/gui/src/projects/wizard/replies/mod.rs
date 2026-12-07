@@ -15,7 +15,7 @@ const UNSURE: &str = "hn-code cannot tell whether it went through. Retry looks f
 
 impl App {
     pub(crate) fn wizard_event(&mut self, event: &ClientEvent) {
-        let ClientEvent::Intent { id, status } = event else {
+        let ClientEvent::Intent { id, status, .. } = event else {
             return;
         };
         if self.wizard_read_event(*id, status) {
@@ -62,7 +62,7 @@ impl App {
                     .set(index, PhaseState::Failed(text.to_owned()));
             }
             (IntentStatus::Failed(failure), job) => self.wizard_failed(index, job, failure),
-            _ => {}
+            (IntentStatus::Queued | IntentStatus::Uncertain, _) => {}
         }
     }
 
@@ -88,7 +88,7 @@ impl App {
                 w.rules_read = None;
                 w.rules_failed = true;
             }
-            _ => {}
+            IntentStatus::Queued | IntentStatus::Uncertain | IntentStatus::Conflict(_) => {}
         }
         true
     }

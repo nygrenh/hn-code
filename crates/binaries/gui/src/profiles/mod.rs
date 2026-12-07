@@ -32,6 +32,7 @@ mod kind;
 mod models;
 mod params;
 mod rekey;
+mod replies;
 mod routing;
 mod step;
 mod submit;
@@ -62,6 +63,13 @@ pub(crate) enum Task {
     ReplaceKey,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProfileAction {
+    Create,
+    Save,
+    Key,
+}
+
 /// The profile screen: the list, or the wizard once one is started.
 /// `Debug` redacts the key.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -80,7 +88,8 @@ pub(crate) struct ProfileForm {
     /// The last create may have reached the master without an answer.
     pub(crate) unsure: bool,
     /// A retry waits for the master's profile list before it decides.
-    pub(crate) checking: bool,
+    pub(crate) checking: Option<client_state::view::IntentId>,
+    pub(crate) changing: Option<(client_state::view::IntentId, ProfileAction)>,
     /// The master to add to; `None` picks the only one.
     pub(crate) master: Option<MasterId>,
     /// The profile being edited; `None` adds one.
@@ -133,7 +142,8 @@ impl Default for ProfileForm {
             tasks: Vec::new(),
             fresh: false,
             unsure: false,
-            checking: false,
+            checking: None,
+            changing: None,
             master: None,
             editing: None,
             name: String::new(),

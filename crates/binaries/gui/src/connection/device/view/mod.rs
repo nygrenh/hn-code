@@ -119,10 +119,7 @@ fn link_screen<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Me
     let expires = detail
         .and_then(|d| d.created.as_ref())
         .map_or_else(String::new, |c| {
-            format!(
-                "It works once. {}.",
-                crate::connection::expiry(c.expires_at)
-            )
+            format!("It works once. {}.", l.clock.expiry(c.expires_at))
         });
     let mut buttons = row![].spacing(8);
     if !w.revealed {

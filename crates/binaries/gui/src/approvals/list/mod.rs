@@ -49,11 +49,22 @@ pub(crate) fn badge(app: &App, l: Look) -> Option<Element<'_, Message>> {
 
 fn entry<'a>(app: &'a App, l: Look, e: &'a AttentionEntry) -> Option<Element<'a, Message>> {
     let p = l.pal;
-    let AttentionState::AwaitingApproval {
-        tool, args_preview, ..
-    } = &e.state
-    else {
-        return None;
+    let (headline, detail) = match &e.state {
+        AttentionState::AwaitingApproval {
+            tool, args_preview, ..
+        } => (tool.as_str(), Some(args_preview.clone())),
+        AttentionState::TurnFailed { class, .. } => (
+            "Work failed",
+            Some(crate::errors::human_turn_failure(*class)),
+        ),
+        AttentionState::Interrupted { effects, .. } => {
+            let detail = Some(crate::errors::wording_text(client_present::effects(
+                *effects,
+            )));
+            ("Work was interrupted", detail)
+        }
+        AttentionState::TurnFinished { .. } => ("Work finished", None),
+        AttentionState::None | AttentionState::Unknown(_) => return None,
     };
     let title = app.model.row(e.session).map_or_else(
         || "Untitled session".to_owned(),
@@ -61,7 +72,7 @@ fn entry<'a>(app: &'a App, l: Look, e: &'a AttentionEntry) -> Option<Element<'a,
     );
     let mut head = row![
         icon(Icon::Alert, 13.0, p.amber),
-        l.label(tool.as_str(), 13.0, p.text).font(MEDIUM),
+        l.label(headline, 13.0, p.text).font(MEDIUM),
         Space::new().width(Fill),
         l.label(title, 12.0, p.muted),
     ]
@@ -72,15 +83,16 @@ fn entry<'a>(app: &'a App, l: Look, e: &'a AttentionEntry) -> Option<Element<'a,
     {
         head = head.push(l.label(master.label.as_str(), 11.5, p.faint));
     }
-    let body = column![
-        head,
-        text(args_preview.as_str())
-            .font(MONO)
-            .size(l.code(11.5))
-            .color(p.faint)
-            .wrapping(text::Wrapping::None),
-    ]
-    .spacing(4);
+    let mut body = column![head].spacing(4);
+    if let Some(detail) = detail {
+        body = body.push(
+            text(detail)
+                .font(MONO)
+                .size(l.code(11.5))
+                .color(p.faint)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    }
     Some(
         button(body)
             .width(Fill)
@@ -94,12 +106,18 @@ fn entry<'a>(app: &'a App, l: Look, e: &'a AttentionEntry) -> Option<Element<'a,
 /// The Activity pane body.
 pub(crate) fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     let p = l.pal;
-    if app.model.awaiting.is_empty() {
+    let rows: Vec<_> = app
+        .model
+        .attention
+        .entries
+        .iter()
+        .filter_map(|e| entry(app, l, e))
+        .collect();
+    if rows.is_empty() {
         return container(l.label("Nothing needs your attention.", 13.0, p.faint))
             .center(Fill)
             .into();
     }
-    let rows = app.model.awaiting.iter().filter_map(|e| entry(app, l, e));
     scrollable(column(rows).spacing(4).padding(10))
         .style(theme::scrollbar(p))
         .height(Fill)

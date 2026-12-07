@@ -1,7 +1,11 @@
 //! Events the core emits for UIs.
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use id_base::{ApprovalId, BlockId, DeviceId, ItemId, MasterId, SessionId, ToolCallId, TurnId};
+
+use super::IntentAction;
 
 use super::attention::{AttentionEntry, Notification};
 use super::codes::{
@@ -13,7 +17,6 @@ use super::intent::{IntentId, IntentStatus, RpcFailure};
 
 /// Why a record failed verification.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[non_exhaustive]
 pub enum IntegrityFault {
     /// The record bytes do not decode strictly.
     InvalidRecord,
@@ -54,7 +57,6 @@ pub struct IntegrityFailure {
 /// A frame broke a protocol rule. Never hangs anything: the frame is dropped and
 /// a pending request fails.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum ProtocolViolation {
     /// A response whose `corr` is not in flight.
     UnexpectedCorr {
@@ -112,7 +114,6 @@ pub enum ProtocolViolation {
 
 /// What changed in an opened session.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum SessionChange {
     /// The local projection was dropped and is being rebuilt: redraw from scratch.
     ProjectionReset,
@@ -302,7 +303,6 @@ pub enum OutputSource {
 
 /// How a master's attention feed changed.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum AttentionChange {
     /// A snapshot replaced the feed: redraw it.
     Replaced,
@@ -313,7 +313,6 @@ pub enum AttentionChange {
 /// Something a UI may want to react to. Current state is always available from
 /// the views; events say when to look.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum ClientEvent {
     /// A master's connection phase changed.
     Connection {
@@ -362,6 +361,9 @@ pub enum ClientEvent {
         id: IntentId,
         /// Its status.
         status: IntentStatus,
+        /// Mutation target and kind, when still tracked. Reads, lifecycle
+        /// requests and surplus mutations evicted from the pending view omit it.
+        action: Option<Arc<IntentAction>>,
     },
     /// Projects or session rows changed.
     SessionListChanged {

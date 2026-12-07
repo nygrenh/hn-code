@@ -76,9 +76,9 @@ fn a_running_tool_row_stays_live_and_commits_once_when_complete() {
     let all = vt.all();
     for line in [
         "● run_command {\"argv\": [\"cargo\", \"test\"]}",
-        "  ok · exit 0 · 1.5s",
+        "  done · exit 0 · 1.5s",
         "  │ 3 passed",
-        "  1 file(s) changed, +3 −1",
+        "  1 file changed, +3 −1",
         "    M src/lib.rs +3 −1",
         "All good.",
     ] {
@@ -119,14 +119,14 @@ fn workspace_actions_run_live_and_commit_when_finished() {
     session.workspace_actions = vec![action(5, "checking\n", None)];
     ui.draw(Some(&session)).unwrap();
     let screen = vt.screen();
-    assert_eq!(has(&screen, "● execute: make lint"), 1, "{screen:#?}");
+    assert_eq!(has(&screen, "● run command: make lint"), 1, "{screen:#?}");
     assert_eq!(has(&screen, "│ checking"), 1, "{screen:#?}");
 
     session.workspace_actions = vec![action(5, "lint clean\n", Some(0))];
     ui.draw(Some(&session)).unwrap();
     ui.draw(Some(&session)).unwrap();
     let all = vt.all();
-    assert_eq!(count(&all, "● execute: make lint"), 1, "{all:#?}");
+    assert_eq!(count(&all, "● run command: make lint"), 1, "{all:#?}");
     assert_eq!(count(&all, "  succeeded · exit 0 · 250ms"), 1, "{all:#?}");
     assert_eq!(count(&all, "  │ lint clean"), 1, "{all:#?}");
     assert_eq!(has(&all, "checking"), 0, "{all:#?}");
@@ -157,7 +157,7 @@ fn the_approval_prompt_replaces_the_composer_and_shows_the_rule() {
     assert_eq!(
         has(
             &screen,
-            "? allow run_command [run_process]: {\"argv\": [\"cargo\", \"test\"]}"
+            "? allow run_command [run a command]: {\"argv\": [\"cargo\", \"test\"]}"
         ),
         1,
         "{screen:#?}"

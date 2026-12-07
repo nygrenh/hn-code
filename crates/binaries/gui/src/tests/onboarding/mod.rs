@@ -15,7 +15,7 @@ use crate::connection::{ConnMsg, MasterEntry};
 use crate::live::IntentSink;
 use crate::model::Model;
 use crate::onboarding::{
-    Facts, Hold, Load, MasterFact, OnbMsg, Route, Screen, Status, Step, checklist, derive,
+    Facts, Hold, MasterFact, OnbMsg, Route, Screen, Status, Step, checklist, derive,
 };
 use crate::persist::UiState;
 use crate::wizard::Nav;
@@ -24,12 +24,20 @@ fn master() -> MasterId {
     MasterId::from_bytes([7; 32])
 }
 
+fn remote_count(count: usize) -> client_state::view::Remote<usize> {
+    client_state::view::Remote {
+        value: Some(count),
+        ..Default::default()
+    }
+}
+
 fn fact() -> MasterFact {
     MasterFact {
         id: master(),
         label: "Home".into(),
         ready: true,
-        profiles: Load::Ready(0),
+        profiles: remote_count(0),
+        list_fetch: client_state::view::Fetch::Idle,
         lists_loaded: true,
         projects: 0,
         sessions: 0,
@@ -55,7 +63,7 @@ fn progress_follows_the_first_missing_piece() {
     };
     assert_eq!(derive(&none), (Step::Master, None));
     assert_eq!(derive(&facts(|_| {})), (Step::Model, None));
-    let model = |m: &mut MasterFact| m.profiles = Load::Ready(1);
+    let model = |m: &mut MasterFact| m.profiles = remote_count(1);
     assert_eq!(derive(&facts(model)), (Step::Project, None));
     let project = |m: &mut MasterFact| {
         model(m);
@@ -78,14 +86,19 @@ fn the_device_name_comes_right_after_pairing() {
 
 #[test]
 fn loading_failed_and_offline_are_not_reported_as_missing() {
-    let loading = facts(|m| m.profiles = Load::Loading);
+    let loading = facts(|m| m.profiles = client_state::view::Remote::default());
     assert_eq!(derive(&loading), (Step::Model, Some(Hold::Loading)));
-    let failed = facts(|m| m.profiles = Load::Failed);
+    let failed = facts(|m| {
+        m.profiles = client_state::view::Remote {
+            fetch: client_state::view::Fetch::Failed(client_state::view::IntentFailure::Timeout),
+            ..Default::default()
+        }
+    });
     assert_eq!(derive(&failed), (Step::Model, Some(Hold::Failed)));
     let offline = facts(|m| m.ready = false);
     assert_eq!(derive(&offline), (Step::Model, Some(Hold::Offline)));
     let lists = facts(|m| {
-        m.profiles = Load::Ready(1);
+        m.profiles = remote_count(1);
         m.lists_loaded = false;
     });
     assert_eq!(derive(&lists), (Step::Model, Some(Hold::Loading)));
@@ -95,7 +108,7 @@ fn loading_failed_and_offline_are_not_reported_as_missing() {
 fn a_returning_user_never_sees_setup_flash_while_connecting() {
     let cached = facts(|m| {
         m.ready = false;
-        m.profiles = Load::Loading;
+        m.profiles = client_state::view::Remote::default();
         m.sessions = 3;
     });
     assert_eq!(derive(&cached), (Step::Done, None));
@@ -103,7 +116,7 @@ fn a_returning_user_never_sees_setup_flash_while_connecting() {
 
 #[test]
 fn the_checklist_marks_each_line_and_keeps_unknown_apart() {
-    let lines = checklist(&facts(|m| m.profiles = Load::Ready(1)));
+    let lines = checklist(&facts(|m| m.profiles = remote_count(1)));
     let statuses: Vec<Status> = lines.iter().map(|(_, s)| *s).collect();
     assert_eq!(
         statuses,
@@ -155,8 +168,19 @@ fn restarted() -> (App, Arc<Recorder>) {
     app.connection.masters = vec![entry(MasterPhase::Ready)];
     app.catalog.requested.insert(master());
     std::sync::Arc::make_mut(&mut app.model).list.loaded = true;
+    profile_read(&mut app, master(), vec![]);
     app.onboarding.enabled = true;
     (app, recorder)
+}
+
+fn profile_read(app: &mut App, master: MasterId, profiles: Vec<ProfileView>) {
+    Arc::make_mut(&mut app.model).set_read(
+        client_state::view::ReadRequest::ListProfiles(master),
+        Ok(client_state::view::IntentReply::Profiles {
+            profiles,
+            title_profile: None,
+        }),
+    );
 }
 
 fn screen(app: &App) -> Screen {
@@ -199,13 +223,7 @@ fn profile(master: MasterId) -> ProfileView {
 #[test]
 fn a_model_profile_moves_setup_to_the_project_step() {
     let (mut app, _) = restarted();
-    let listed = profile(master());
-    app.catalog
-        .offers
-        .entry(master())
-        .or_default()
-        .profiles
-        .push(listed);
+    profile_read(&mut app, master(), vec![profile(master())]);
     sync(&mut app);
     assert_eq!(screen(&app), Screen::Step(Step::Project, None));
 }
@@ -214,13 +232,17 @@ fn a_model_profile_moves_setup_to_the_project_step() {
 fn offers_still_loading_hold_the_step_instead_of_claiming_nothing_exists() {
     let (mut app, _) = restarted();
     app.catalog.requested.clear();
+    Arc::make_mut(&mut app.model).reads.clear();
     assert_eq!(screen(&app), Screen::Step(Step::Model, Some(Hold::Loading)));
     let blocked = app
         .onboarding_blocked(Step::Model, Some(Hold::Loading))
         .unwrap();
     assert!(blocked.contains("Home"), "{blocked}");
     app.catalog.requested.insert(master());
-    app.catalog.offers_failed.insert(master());
+    Arc::make_mut(&mut app.model).set_read(
+        client_state::view::ReadRequest::ListProfiles(master()),
+        Err(client_state::view::IntentFailure::Timeout),
+    );
     assert_eq!(screen(&app), Screen::Step(Step::Model, Some(Hold::Failed)));
 }
 
@@ -330,12 +352,7 @@ fn finished() -> (App, MasterId) {
     row.id = id;
     app.connection.masters = vec![row];
     app.catalog.requested.insert(id);
-    app.catalog
-        .offers
-        .entry(id)
-        .or_default()
-        .profiles
-        .push(profile(id));
+    profile_read(&mut app, id, vec![profile(id)]);
     app.onboarding.enabled = true;
     (app, id)
 }
@@ -390,7 +407,10 @@ fn every_screen_builds() {
         }
     };
     build(&app);
-    app.catalog.offers_failed.insert(master());
+    Arc::make_mut(&mut app.model).set_read(
+        client_state::view::ReadRequest::ListProfiles(master()),
+        Err(client_state::view::IntentFailure::Timeout),
+    );
     app.connection.masters = vec![entry(MasterPhase::Disconnected)];
     build(&app);
     app.connection.masters.clear();

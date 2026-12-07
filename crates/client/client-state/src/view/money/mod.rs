@@ -77,7 +77,6 @@ pub fn format_usd(cost: CostView) -> String {
 
 /// A catalogue price per unit (token or request).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[non_exhaustive]
 pub enum PriceView {
     /// No charge.
     Free,

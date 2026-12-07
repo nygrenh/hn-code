@@ -7,21 +7,13 @@ use std::sync::Arc;
 use client_runtime::ClientSnapshot;
 use client_state::view::OutboxPersistence;
 
-use crate::model::{MasterPart, Model};
+use crate::model::Model;
 
 /// Merges every master of `snapshot`; transcripts are shared, not copied.
-pub(crate) fn model(snapshot: &ClientSnapshot) -> Model {
-    let parts = snapshot
-        .masters()
-        .filter_map(|id| snapshot.master(id))
-        .map(|master| MasterPart {
-            label: master.record().map(|record| record.label.clone()),
-            connection: master.connection().clone(),
-            list: Arc::clone(master.session_list()),
-            attention: Arc::clone(master.attention()),
-        })
-        .collect();
-    let mut model = Model::merge(parts, |session| snapshot.session(session).cloned());
+pub(crate) fn model(snapshot: Arc<ClientSnapshot>) -> Model {
+    let mut model = Model::from_merged(snapshot.merged_masters(), |session| {
+        snapshot.session(session).cloned()
+    });
     model.queues = model
         .list
         .sessions
@@ -39,5 +31,6 @@ pub(crate) fn model(snapshot: &ClientSnapshot) -> Model {
         .filter(|row| row.persistence == OutboxPersistence::MemoryOnly)
         .map(|row| row.intent)
         .collect();
+    model.snapshot = snapshot;
     model
 }

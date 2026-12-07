@@ -11,11 +11,9 @@ use crate::fake_work::{QUEUE_CURSOR, QUEUED};
 
 async fn finished(events: &mut EventStream, id: client_state::view::IntentId) -> IntentStatus {
     wait_event(events, |event| match event {
-        RuntimeEvent::Client(ClientEvent::Intent { id: found, status })
-            if found == id && !matches!(status, IntentStatus::Queued) =>
-        {
-            Some(status)
-        }
+        RuntimeEvent::Client(ClientEvent::Intent {
+            id: found, status, ..
+        }) if found == id && !matches!(status, IntentStatus::Queued) => Some(status),
         _ => None,
     })
     .await

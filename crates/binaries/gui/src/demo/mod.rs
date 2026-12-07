@@ -104,6 +104,6 @@ pub(crate) fn model() -> Result<Model, Error> {
             cached: false,
             max_blob_chunk: Some(32 * 1024),
         }],
-        awaiting: Vec::new(),
+        ..Model::default()
     })
 }

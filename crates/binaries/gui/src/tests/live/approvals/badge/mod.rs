@@ -77,8 +77,8 @@ fn badge_counts_waiting_approvals_of_every_master_and_nothing_else() {
         |_| None,
     );
     assert_eq!(count(&model), 3);
-    let order: Vec<u64> = model.awaiting.iter().map(|e| e.seq).collect();
-    assert_eq!(order, vec![1, 3, 4], "oldest first across masters");
+    let order: Vec<u64> = model.attention.entries.iter().map(|e| e.seq).collect();
+    assert_eq!(order, vec![4, 3, 2, 1], "newest first across masters");
     assert_eq!(badge_text(3), "3 approvals");
     assert_eq!(badge_text(1), "1 approval");
     assert_eq!(count(&Model::merge(vec![part(1, vec![])], |_| None)), 0);

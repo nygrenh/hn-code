@@ -1,0 +1,36 @@
+//! Shared human-readable wording and formatters for client views.
+#![forbid(unsafe_code)]
+#![deny(clippy::use_debug)]
+
+pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};
+pub use event::{client_event, notification};
+pub use failure::{failure, intent_status};
+pub use format::{absolute, ago, bytes, chars, duration, expires, plural, when};
+pub use labels::{
+    SessionLabelScope, device_name, master_name, profile_name, project_name, session_labels,
+    session_name,
+};
+pub use provider::{provider_kind, quantization, reasoning_level, sort_by, sort_partition};
+pub use queue::{delivery, item_kind, lane_kind, outbox_state, queue_preview, queue_row_text};
+pub use status::{
+    approval_outcome, approval_state, attempt_state, block_abort_reason, device_kind, item_state,
+    master_phase, mode, session_status, tool_effect, tool_status, turn_phase, workspace_action,
+    workspace_outcome,
+};
+pub use wording::{Case, NextStep, Wording};
+
+mod ending;
+mod event;
+mod failure;
+mod format;
+mod labels;
+mod provider;
+mod queue;
+mod status;
+mod wording;
+
+pub mod prelude;
+pub mod re_exports;
+
+#[cfg(test)]
+mod tests;

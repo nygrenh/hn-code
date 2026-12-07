@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{ConflictResolution, QueueView};
+use client_state::view::{ConflictResolution, IntentFailure, QueueView};
 use iced::widget::{column, container, row};
 use iced::{Center, Element, Fill};
 
@@ -37,15 +37,23 @@ pub(super) fn banner<'a>(
     ]
     .spacing(6);
     for c in held {
-        let busy = app.queue.resolving.contains(&c.intent);
         let resolve = |resolution| {
-            (!busy).then_some(msg(QueueMsg::Resolve {
+            Some(msg(QueueMsg::Resolve {
                 master,
                 intent: c.intent,
                 resolution,
             }))
         };
-        let reason = app.queue.reason(c.intent).unwrap_or("stale revision");
+        let reason = app
+            .model
+            .snapshot
+            .master(master)
+            .and_then(|snapshot| snapshot.outbox().iter().find(|row| row.intent == c.intent))
+            .and_then(|row| row.conflict.clone())
+            .map_or_else(
+                || "The item changed before this update was applied".into(),
+                |failure| crate::errors::human_failure(&IntentFailure::Conflict(failure)),
+            );
         rows = rows.push(
             row![
                 column![

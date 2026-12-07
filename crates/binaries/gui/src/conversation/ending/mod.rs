@@ -3,7 +3,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{TurnOutcome, TurnState, TurnView, UsageView, format_usd};
+use client_state::view::{TurnOutcome, TurnState, TurnView, UsageView, WorkStatus, format_usd};
 use iced::widget::{column, container, row};
 use iced::{Center, Element};
 
@@ -67,12 +67,32 @@ fn usage_row<'a>(
     )
 }
 
+pub(super) fn working(l: Look, status: WorkStatus) -> Element<'static, Message> {
+    let name = if status.waiting_on.is_some() {
+        "Waiting for approval".into()
+    } else {
+        status.phase.map_or_else(
+            || "Working".into(),
+            |phase| client_present::turn_phase(phase).headline.into_owned(),
+        )
+    };
+    let time = l.clock.when(status.since);
+    row![
+        l.status_dot(l.pal.accent, 6.0, true),
+        l.label(name, 12.5, l.pal.muted),
+        l.label(format!("Started {time}"), 11.5, l.pal.faint),
+    ]
+    .spacing(6)
+    .align_y(Center)
+    .into()
+}
+
 pub(super) fn ending<'a>(l: Look, turn: &'a TurnView) -> Option<Element<'a, Message>> {
     let p = l.pal;
     let TurnState::Finished(f) = &turn.state else {
         return None;
     };
-    if f.outcome == TurnOutcome::Completed {
+    if f.outcome == TurnOutcome::Completed && f.effects.is_none() && !f.cleanup_incomplete {
         let secs = f.active_ms / 1000;
         return usage_row(l, turn, Some(format!("{} · {secs}s", turn.model)));
     }

@@ -9,7 +9,6 @@ use super::session::Actor;
 
 /// What a session needs attention for. Unknown states are kept, never projected.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum AttentionState {
     /// Nothing.
     None,
@@ -95,7 +94,6 @@ impl AttentionView {
 
 /// Why the user should look.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum NotifyKind {
     /// A tool call waits for approval.
     AwaitingApproval {

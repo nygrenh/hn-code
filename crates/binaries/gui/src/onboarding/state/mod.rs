@@ -6,10 +6,9 @@ use iced::Task;
 
 use crate::app::{App, Link, Message};
 use crate::connection::{MasterEntry, connect_blocked, master_place};
-use crate::projects::Tracked;
 use crate::wizard::Nav;
 
-use super::facts::{Facts, Load, MasterFact, Step, derive};
+use super::facts::{Facts, MasterFact, Step, derive};
 use super::{DeviceDraft, OnbMsg, Screen};
 
 /// Longest device name, in bytes.
@@ -27,29 +26,25 @@ impl App {
     /// What setup progress is derived from.
     pub(crate) fn onboarding_facts(&self) -> Facts {
         let primary = self.setup_master().map(|m| {
-            let tracked = &self.catalog.tracked;
-            let reading = tracked
-                .values()
-                .any(|t| matches!(t, Tracked::Profiles(id) | Tracked::Info(id) if *id == m.id));
-            let profiles = if self.catalog.offers_failed.contains(&m.id) {
-                Load::Failed
-            } else if reading || !self.catalog.requested.contains(&m.id) {
-                Load::Loading
-            } else {
-                Load::Ready(
-                    self.catalog
-                        .offers
-                        .get(&m.id)
-                        .map_or(0, |offers| offers.profiles.len()),
-                )
-            };
+            let profiles = self.profile_count_remote(m.id);
+            let session_list = self
+                .model
+                .snapshot
+                .master(m.id)
+                .map(|master| master.session_list_remote());
             let list = &self.model.list;
             MasterFact {
                 id: m.id,
                 label: m.label.clone(),
                 ready: m.ready(),
                 profiles,
-                lists_loaded: list.loaded,
+                list_fetch: session_list
+                    .as_ref()
+                    .map_or_else(Default::default, |list| list.fetch.clone()),
+                lists_loaded: session_list.as_ref().map_or(list.loaded, |list| {
+                    list.source == client_state::view::RemoteSource::Live
+                        && list.value.as_ref().is_some_and(|value| value.loaded)
+                }),
                 projects: list
                     .projects
                     .iter()
@@ -105,8 +100,11 @@ impl App {
         if !self.onboarding.enabled {
             return;
         }
-        let (step, _) = derive(&self.onboarding_facts());
-        if step != Step::Done {
+        let facts = self.onboarding_facts();
+        let (step, _) = derive(&facts);
+        if step == Step::Master
+            || (step != Step::Done && facts.primary.is_some_and(|master| master.hold().is_none()))
+        {
             self.onboarding.active = true;
         }
         self.onboarding.flow.show(step.index());

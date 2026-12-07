@@ -156,6 +156,7 @@ fn failure_of(
         RuntimeEvent::Client(ClientEvent::Intent {
             id: found,
             status: IntentStatus::Failed(failure),
+            ..
         }) if found == id => Some(failure),
         _ => None,
     }

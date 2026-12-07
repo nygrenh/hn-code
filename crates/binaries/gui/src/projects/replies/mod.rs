@@ -8,162 +8,176 @@ use std::collections::HashSet;
 use client_state::re_exports::{MasterId, SessionId};
 use client_state::view::{
     ClientEvent, Intent, IntentFailure, IntentReply, IntentStatus, MasterPhase, Q, ReadRequest,
+    Remote,
 };
 
 use crate::app::App;
 
-use super::state::Tracked;
+use client_state::view::{IntentId, Mutation, MutationKind, Target};
 
-/// What failed, for the notice.
-fn failed_text(tracked: &Tracked) -> &'static str {
-    match tracked {
-        Tracked::Profiles(_) => "Model profiles could not be listed",
-        Tracked::Info(_) => "Modes could not be read",
-        Tracked::Search(..) => "Search failed",
-        Tracked::Rename(_) => "Session not renamed",
-        Tracked::Archive(_) => "Session not archived",
-        Tracked::Unarchive(_) => "Session not unarchived",
-        Tracked::Delete(_) => "Session not deleted",
-        Tracked::Register(_) => "Project not registered",
-        Tracked::RenameProject(_) => "Project not renamed",
-        Tracked::ArchiveProject(_) => "Project not archived",
-        Tracked::UnarchiveProject(_) => "Project not unarchived",
-        Tracked::Branch(_) => "Branch not switched",
-        Tracked::Regenerate(_) => "Turn not regenerated",
-        Tracked::Edit(..) => "Edited message not sent",
-        Tracked::AddProfile(_) => "Profile not added",
-        Tracked::ProfileSecret(_) => "Key not replaced",
-        Tracked::UpdateProfile(_) => "Profile not saved",
-        Tracked::Models(..) => "Models could not be listed",
-    }
+fn failure_title(kind: MutationKind) -> Option<&'static str> {
+    Some(match kind {
+        MutationKind::RenameSession => "Session not renamed",
+        MutationKind::ArchiveSession => "Session not archived",
+        MutationKind::UnarchiveSession => "Session not unarchived",
+        MutationKind::DeleteSession => "Session not deleted",
+        MutationKind::UpdateProject => "Project not saved",
+        MutationKind::ArchiveProject => "Project not archived",
+        MutationKind::UnarchiveProject => "Project not restored",
+        MutationKind::SetActiveBranch => "Conversation path not changed",
+        MutationKind::Regenerate => "Response not regenerated",
+        MutationKind::EditAndResend => "Edited message not sent",
+        MutationKind::MoveQueueItem => "Item not moved",
+        MutationKind::ReplaceQueueItem => "Message not updated",
+        MutationKind::SetQueueItemOptions => "Delivery options not updated",
+        MutationKind::CancelQueueItem => "Item not cancelled",
+        MutationKind::Retry => "Item not retried",
+        MutationKind::Stop => "Work did not stop",
+        MutationKind::RespondApproval
+        | MutationKind::SendTurn
+        | MutationKind::RegisterProject
+        | MutationKind::CreateSession
+        | MutationKind::SetPolicy
+        | MutationKind::GenerateTitle
+        | MutationKind::AddProfile
+        | MutationKind::UpdateProfile
+        | MutationKind::SetProfileSecret
+        | MutationKind::Execute
+        | MutationKind::Commit
+        | MutationKind::Apply
+        | MutationKind::CreateInvite
+        | MutationKind::RevokeInvite
+        | MutationKind::RenameDevice
+        | MutationKind::RevokeDevice => return None,
+    })
 }
 
 impl App {
-    /// Applies a catalog intent's outcome; other events are ignored.
+    /// Routes terminal flow replies and notices by their affected target.
     pub(crate) fn catalog_event(&mut self, event: &ClientEvent) {
         self.wizard_event(event);
-        let ClientEvent::Intent { id, status } = event else {
+        let ClientEvent::Intent { id, status, action } = event else {
             return;
         };
-        let done = matches!(status, IntentStatus::Completed(_) | IntentStatus::Failed(_));
-        if !done {
+        let result = match status {
+            IntentStatus::Completed(reply) => Ok(reply),
+            IntentStatus::Failed(failure) => Err(failure.clone()),
+            IntentStatus::Conflict(problem) => Err(IntentFailure::Conflict(problem.clone())),
+            IntentStatus::Queued | IntentStatus::Uncertain => return,
+        };
+        if self.catalog_flow_reply(*id, &result) {
             return;
         }
-        let Some(tracked) = self.catalog.tracked.remove(id) else {
-            return;
-        };
-        match status {
-            IntentStatus::Completed(reply) => self.catalog_reply(tracked, reply),
-            IntentStatus::Failed(failure) => self.catalog_failed(tracked, failure),
-            _ => {}
+        if let Some(action) = action {
+            match (action.target, action.kind, result) {
+                (Target::Session(session), MutationKind::DeleteSession, Ok(_)) => {
+                    self.forget_session(session)
+                }
+                (
+                    Target::Project(_),
+                    MutationKind::UnarchiveProject,
+                    Ok(IntentReply::Project(project, _)),
+                ) => self.project_unarchived(project),
+                (_, MutationKind::UnarchiveProject, Err(failure))
+                    if self.project_unarchive_failed(&failure) => {}
+                (_, _, Err(IntentFailure::Discarded)) => {}
+                (_, kind, Err(failure)) => {
+                    if let Some(title) = failure_title(kind) {
+                        self.notice = Some(format!(
+                            "{title}. {}",
+                            crate::errors::human_failure(&failure)
+                        ));
+                    }
+                }
+                (_, _, Ok(_)) => {}
+            }
         }
     }
 
-    fn catalog_reply(&mut self, tracked: Tracked, reply: &IntentReply) {
-        match (tracked, reply) {
-            (Tracked::Profiles(master), IntentReply::Profiles { profiles, .. }) => {
-                self.catalog.offers.entry(master).or_default().profiles = profiles.clone();
-                self.profile_checked(true);
-            }
-            (Tracked::Info(master), IntentReply::MasterInfo(info)) => {
-                let offers = self.catalog.offers.entry(master).or_default();
-                offers.modes = info.modes.clone();
-                offers.provider_kinds = info.provider_kinds.clone();
-            }
-            (Tracked::AddProfile(master), IntentReply::Profile(profile, _)) => {
-                self.profile_added(master, profile);
-            }
-            (Tracked::ProfileSecret(master), IntentReply::Profile(profile, _)) => {
-                self.profile_rekeyed(master, profile);
-            }
-            (Tracked::UpdateProfile(master), IntentReply::Profile(profile, _)) => {
-                self.profile_updated(master, profile);
-            }
-            (Tracked::Models(_, seq), IntentReply::Models(page)) => self.models_reply(seq, page),
-            (Tracked::Search(master, query), IntentReply::Sessions { rows, .. }) => {
-                if let Some(results) = &mut self.catalog.results
-                    && results.query == query
-                {
-                    results.rows.insert(master, rows.clone());
+    fn catalog_flow_reply(
+        &mut self,
+        id: IntentId,
+        result: &Result<&IntentReply, IntentFailure>,
+    ) -> bool {
+        if self.profile_flow_reply(id, result) {
+            return true;
+        }
+        if self
+            .catalog
+            .edit
+            .as_ref()
+            .is_some_and(|edit| edit.sending == Some(id))
+        {
+            match result {
+                Ok(_) => self.catalog.edit = None,
+                Err(failure) => {
+                    if let Some(edit) = &mut self.catalog.edit {
+                        edit.sending = None;
+                    }
+                    self.notice = Some(crate::errors::human_failure(failure));
                 }
             }
-            (Tracked::Delete(session), _) => self.forget_session(session),
-            (Tracked::UnarchiveProject(_), IntentReply::Project(project, _)) => {
-                self.project_unarchived(project);
-            }
-            (Tracked::Register(_), IntentReply::Project(project, _)) => {
-                if let Some(dialog) = &mut self.catalog.dialog {
+            return true;
+        }
+        if let Some(dialog) = self
+            .catalog
+            .dialog
+            .as_mut()
+            .filter(|dialog| dialog.registering == Some(id))
+        {
+            dialog.registering = None;
+            match result {
+                Ok(IntentReply::Project(project, _)) => {
                     *dialog = super::Dialog {
                         master: dialog.master,
                         note: Some(format!("Registered {}", project.name)),
                         ..super::Dialog::default()
-                    };
+                    }
                 }
+                Ok(_) => dialog.note = Some("The master sent an unexpected reply".into()),
+                Err(failure) => dialog.note = Some(crate::errors::human_failure(failure)),
             }
-            _ => {}
+            return true;
         }
-    }
-
-    fn catalog_failed(&mut self, tracked: Tracked, failure: &IntentFailure) {
-        let what = failed_text(&tracked);
-        match tracked {
-            // Shown once; asked again on reconnect or an explicit refresh.
-            Tracked::Profiles(master) | Tracked::Info(master) => {
-                tracing::warn!(%failure, "{what}");
-                if matches!(tracked, Tracked::Profiles(_)) {
-                    self.profile_checked(false);
-                }
-                if self.catalog.offers_failed.insert(master) {
-                    self.notice = Some(format!(
-                        "{what}: {failure}. Refresh them from Model profiles"
-                    ));
-                }
-                return;
-            }
-            Tracked::AddProfile(_) => {
-                if self.add_failed(failure) {
-                    return;
-                }
-            }
-            Tracked::UnarchiveProject(_) => {
-                if self.project_unarchive_failed(failure) {
-                    return;
-                }
-            }
-            Tracked::ProfileSecret(_) => {
-                if self.rekey_failed(failure) {
-                    return;
-                }
-            }
-            Tracked::UpdateProfile(_) => {
-                if self.update_failed(failure) {
-                    return;
-                }
-            }
-            // Shown in the form's model list, never as a notice.
-            Tracked::Models(_, seq) => return self.models_failed(seq, failure),
-            Tracked::Register(_) => {
-                if let Some(dialog) = &mut self.catalog.dialog {
-                    dialog.note = Some(format!("{what}: {failure}"));
-                    return;
-                }
-            }
-            Tracked::Edit(session, turn, text) if self.catalog.edit.is_none() => {
-                let _restarted = self.catalog_update(super::CatalogMsg::EditStart(session, turn));
-                if let Some(edit) = &mut self.catalog.edit {
-                    edit.content = iced::widget::text_editor::Content::with_text(&text);
-                }
-            }
-            _ => {}
-        }
-        self.notice = Some(format!("{what}: {failure}"));
+        false
     }
 
     /// Asks `master` for its modes and profiles again.
-    pub(crate) fn refresh_offers(&mut self, master: MasterId) {
-        self.catalog.requested.remove(&master);
-        self.catalog.offers_failed.remove(&master);
-        self.catalog_snapshot();
+    pub(crate) fn refresh_offers(
+        &mut self,
+        master: MasterId,
+    ) -> Option<client_state::view::IntentId> {
+        if !self
+            .model
+            .master(master)
+            .is_some_and(|row| row.phase == MasterPhase::Ready)
+        {
+            return None;
+        }
+        let sink = self.sink.as_ref()?;
+        let profiles = sink.submit(Intent::Read(ReadRequest::ListProfiles(master)));
+        let info = sink.submit(Intent::Read(ReadRequest::GetMasterInfo(master)));
+        if let Some(error) = profiles.as_ref().err().or_else(|| info.as_ref().err()) {
+            self.notice = Some(format!("Could not refresh model profiles: {error}"));
+        }
+        profiles.ok()
+    }
+
+    pub(crate) fn profile_count_remote(&self, master: MasterId) -> Remote<usize> {
+        let Remote {
+            value,
+            fetch,
+            source,
+        } = self.model.remote(&ReadRequest::ListProfiles(master));
+        let value = match value.as_deref() {
+            Some(IntentReply::Profiles { profiles, .. }) => Some(profiles.len()),
+            Some(_) | None => None,
+        };
+        Remote {
+            value,
+            fetch,
+            source,
+        }
     }
 
     /// Drops what the shell keeps for a deleted session.
@@ -189,7 +203,7 @@ impl App {
 
     /// Asks newly connected masters for their modes and profiles, and forgets
     /// overrides of sessions no longer listed.
-    pub(crate) fn catalog_snapshot(&mut self) {
+    pub(crate) fn catalog_snapshot(&mut self, previous: &crate::model::Model) {
         let ready: HashSet<MasterId> = self
             .model
             .masters
@@ -200,20 +214,38 @@ impl App {
         self.catalog
             .requested
             .retain(|master| ready.contains(master));
-        self.catalog
-            .offers_failed
-            .retain(|master| ready.contains(master));
-        if self.sink.is_some() {
-            for master in ready {
-                if self.catalog.requested.insert(master) {
-                    let profiles = Intent::Read(ReadRequest::ListProfiles(master));
-                    let listed = self.catalog_submit(profiles, Tracked::Profiles(master));
-                    let info = Intent::Read(ReadRequest::GetMasterInfo(master));
-                    let read = self.catalog_submit(info, Tracked::Info(master));
-                    if !(listed && read) {
-                        self.catalog.requested.remove(&master);
-                    }
+        if let Some(results) = &mut self.catalog.results {
+            for master in &ready {
+                let read = super::actions::search_read(*master, results.query.clone());
+                if let Some(IntentReply::Sessions { rows, .. }) =
+                    self.model.remote(&read).value.as_deref()
+                {
+                    results.rows.insert(*master, rows.clone());
                 }
+            }
+        }
+        for master in self.model.masters.iter().map(|row| row.id) {
+            let profiles = self.model.remote(&ReadRequest::ListProfiles(master));
+            let info = self.model.remote(&ReadRequest::GetMasterInfo(master));
+            if profiles.value != previous.remote(&ReadRequest::ListProfiles(master)).value
+                && let Some(IntentReply::Profiles { profiles, .. }) = profiles.value.as_deref()
+            {
+                self.catalog
+                    .offers
+                    .entry(master)
+                    .or_default()
+                    .profiles
+                    .clone_from(profiles);
+            }
+            if let Some(IntentReply::MasterInfo(info)) = info.value.as_deref() {
+                let offers = self.catalog.offers.entry(master).or_default();
+                offers.modes.clone_from(&info.modes);
+                offers.provider_kinds.clone_from(&info.provider_kinds);
+            }
+        }
+        for master in ready {
+            if self.catalog.requested.insert(master) {
+                let _ = self.refresh_offers(master);
             }
         }
         let model = std::sync::Arc::clone(&self.model);

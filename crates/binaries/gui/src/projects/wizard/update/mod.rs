@@ -30,7 +30,9 @@ impl App {
             WizardMsg::Nav(nav) => return self.wizard_nav(nav),
             WizardMsg::Leave(choice) => self.wizard_leave(choice),
             WizardMsg::AddModel => return self.wizard_add_model(),
-            WizardMsg::Reload(master) => self.refresh_offers(master),
+            WizardMsg::Reload(master) => {
+                let _ = self.refresh_offers(master);
+            }
             WizardMsg::ReloadRules => self.wizard_read_rules(),
             WizardMsg::FolderChecked(number, result) => return self.wizard_checked(number, result),
             edit => self.wizard_edit(edit),

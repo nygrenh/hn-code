@@ -219,6 +219,13 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         .unwrap()
         .id
         .id();
+    h.until("the refreshed profile list", |h| {
+        h.app
+            .profile_count_remote(row.id)
+            .value
+            .is_some_and(|count| count > 0)
+    })
+    .await;
     h.send(Message::Catalog(CatalogMsg::NewSession(project)));
     let next = || WizardMsg::Nav(Nav::Primary);
     for message in [

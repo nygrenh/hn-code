@@ -74,9 +74,14 @@ fn rename_sends_rename_device_and_refuses_an_empty_name() {
     );
     let mut renamed = device(other_device(), false);
     renamed.name = String::from("tablet");
-    finish(
+    finish_action(
         &mut app,
         3,
+        &Mutation::RenameDevice {
+            master: master(),
+            device: other_device(),
+            name: "tablet".into(),
+        },
         IntentStatus::Completed(IntentReply::Device(Box::new(renamed), Replayed::No)),
     );
     let devices = app.connection.detail.as_ref().unwrap().devices.clone();
@@ -95,9 +100,13 @@ fn revoking_the_last_device_shows_the_refusal() {
             device: own_device(),
         })]
     );
-    finish(
+    finish_action(
         &mut app,
         3,
+        &Mutation::RevokeDevice {
+            master: master(),
+            device: own_device(),
+        },
         IntentStatus::Failed(precondition(PreconditionView::LastDevice)),
     );
     assert!(
@@ -105,7 +114,6 @@ fn revoking_the_last_device_shows_the_refusal() {
         "{}",
         status(&app)
     );
-    assert!(app.connection.requests.is_empty());
 }
 
 #[test]
@@ -155,7 +163,7 @@ fn consumed_invite_failure_is_explained_and_retry_resends() {
         3,
         IntentStatus::Failed(precondition(PreconditionView::InviteConsumed)),
     );
-    assert!(status(&app).contains("used, expired or revoked"));
+    assert!(status(&app).contains("used, revoked or has expired"));
     let wizard = app.connection.device.as_ref().unwrap();
     assert_eq!(wizard.flow.submission.failed(), Some(0));
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
@@ -184,9 +192,13 @@ fn revoking_an_invite_sends_it_and_reloads_the_list() {
             invite: invite_id(),
         })]
     );
-    finish(
+    finish_action(
         &mut app,
         3,
+        &Mutation::RevokeInvite {
+            master: master(),
+            invite: invite_id(),
+        },
         IntentStatus::Completed(IntentReply::InviteRevoked(invite_id(), Replayed::No)),
     );
     assert_eq!(

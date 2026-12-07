@@ -5,16 +5,17 @@ use crate::prelude::*;
 
 use std::time::Instant;
 
-use client_state::view::{CatalogRefresh, Intent, IntentFailure, ModelPageView, ReadRequest};
+use client_state::view::{
+    CatalogRefresh, Intent, IntentFailure, IntentId, ModelPageView, ReadRequest,
+};
 
 use crate::app::App;
-use crate::projects::Tracked;
 
 /// A catalogue read in flight.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Asked {
     /// Its number; only the latest read's answer is applied.
-    pub(crate) seq: u64,
+    pub(crate) id: IntentId,
     /// Whether it continues the listed pages.
     pub(crate) more: bool,
 }
@@ -36,13 +37,11 @@ impl App {
             return;
         }
         let query = form.search.query(kind, form.search_text(), refresh, more);
-        let seq = form.search.sent.wrapping_add(1);
-        form.search.sent = seq;
         let read = Intent::Read(ReadRequest::ListModels(master, query));
-        let sent = self.catalog_submit(read, Tracked::Models(master, seq));
+        let sent = self.submit_id(read);
         if let Some(form) = &mut self.profiles {
-            form.search.asked = sent.then_some(Asked { seq, more });
-            if !sent {
+            form.search.asked = sent.map(|id| Asked { id, more });
+            if sent.is_none() {
                 form.search.failed = Some("hn-code is not connected to the master".into());
             }
         }
@@ -57,22 +56,22 @@ impl App {
     }
 
     /// Lists an answered page of the latest read.
-    pub(crate) fn models_reply(&mut self, seq: u64, page: &ModelPageView) {
+    pub(crate) fn models_reply(&mut self, id: IntentId, page: &ModelPageView) {
         let Some(search) = self.profiles.as_mut().map(|f| &mut f.search) else {
             return;
         };
-        if let Some(asked) = search.asked.filter(|a| a.seq == seq) {
+        if let Some(asked) = search.asked.filter(|a| a.id == id) {
             search.asked = None;
             search.apply(asked.more, page);
         }
     }
 
     /// Shows why the latest read failed; the list stays.
-    pub(crate) fn models_failed(&mut self, seq: u64, failure: &IntentFailure) {
+    pub(crate) fn models_failed(&mut self, id: IntentId, failure: &IntentFailure) {
         let Some(search) = self.profiles.as_mut().map(|f| &mut f.search) else {
             return;
         };
-        if search.asked.is_some_and(|a| a.seq == seq) {
+        if search.asked.is_some_and(|a| a.id == id) {
             search.asked = None;
             search.failed = Some(crate::errors::human_failure(failure));
         }

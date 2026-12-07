@@ -120,7 +120,6 @@ pub struct OpenBlock {
 
 /// A block's durable state; completion supersedes the overlay.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum BlockState {
     /// Streaming.
     Open(OpenBlock),
@@ -155,7 +154,6 @@ pub struct BlockView {
 
 /// One row of a turn, in commit order.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum TranscriptEntry {
     /// A user message.
     User(UserMessageView),
@@ -244,7 +242,6 @@ pub struct TurnFinish {
 
 /// Whether a turn is still running.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum TurnState {
     /// Running.
     Running {
@@ -252,6 +249,8 @@ pub enum TurnState {
         phase: Option<TurnPhase>,
         /// Latest model round.
         round: u16,
+        /// When the current phase and round were first observed.
+        since: Timestamp,
     },
     /// Finished.
     Finished(TurnFinish),
@@ -325,7 +324,6 @@ impl TurnView {
 
 /// Whether the projection follows the chain.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum ProjectionState {
     /// Every verified record so far is projected or deliberately skipped.
     Current,

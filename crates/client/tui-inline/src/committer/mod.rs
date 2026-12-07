@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use std::collections::{HashMap, HashSet};
 
+use client_present::{Case, block_abort_reason, bytes, provider_quote, turn_ending};
 use client_state::re_exports::{
     BlockId, ItemId, MessageId, ProfileId, SessionId, ToolCallId, TurnId,
 };
@@ -12,7 +13,7 @@ use client_state::view::{
     UserMessageView, WorkspaceActionState,
 };
 
-use crate::failure::{failure_hint, provider_quote};
+use crate::failure::wording_lines;
 use crate::spill::stable_cut;
 use crate::text::{prefixed_rows, wrap_rows};
 use crate::tool::{action_rows, tool_rows};
@@ -21,7 +22,7 @@ use crate::usage::usage_rows;
 /// Prefixes of a user message's first and later rows.
 const USER_PREFIX: (&str, &str) = ("› ", "  ");
 /// Printed before the active path is reprinted after a branch switch.
-const BRANCH_SEPARATOR: &str = "── branch switched; the active path follows ──";
+const BRANCH_SEPARATOR: &str = "── conversation path switched ──";
 
 /// One unit of the transcript that is committed as a whole.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -278,8 +279,10 @@ impl Committer {
                 }
                 rows
             }
-            BlockState::Aborted { reason } => marker(width, &format!("aborted: {reason}")),
-            _ => marker(width, "block ended"),
+            BlockState::Aborted { reason } => {
+                marker(width, &block_abort_reason(*reason).headline(Case::Lower))
+            }
+            BlockState::Open(_) => Vec::new(),
         }
     }
 
@@ -304,7 +307,7 @@ impl Committer {
                             }
                         }
                     }
-                    _ => {
+                    BlockState::Completed { .. } | BlockState::Aborted { .. } => {
                         let mut copy = Self::new();
                         rows.extend(copy.block_rows(block, width));
                         rows.push(Row::blank());
@@ -382,7 +385,6 @@ fn items(view: &SessionView) -> Vec<Item<'_>> {
                 }
                 TranscriptEntry::Block(block) => items.push(Item::Block(block)),
                 TranscriptEntry::Tool(call) => items.push(Item::Tool(call)),
-                _ => {}
             }
         }
         if let TurnState::Finished(finish) = &turn.state {
@@ -411,18 +413,27 @@ fn footer_rows(
     width: WrapWidth,
     names: &HashMap<ProfileId, String>,
 ) -> Vec<Row> {
-    let text = match &finish.message {
-        Some(message) => format!("─ {}: {message}", finish.outcome),
-        None => format!("─ {}", finish.outcome),
-    };
-    let mut rows = wrap_rows(&text, width, RowStyle::Dim);
-    let name = turn.profile.and_then(|id| names.get(&id));
-    let hint = finish
-        .failure_class
-        .and_then(|class| failure_hint(class, name.map(String::as_str)));
-    let quote = finish.provider_detail.as_deref().map(provider_quote);
-    for line in hint.into_iter().chain(quote) {
-        rows.extend(wrap_rows(&line, width, RowStyle::Dim));
+    let ending = turn_ending(finish, turn.profile);
+    let mut outcome = wording_lines(ending.outcome, names);
+    let mut rows = Vec::new();
+    if let Some(line) = outcome.next() {
+        rows.extend(wrap_rows(&format!("─ {line}"), width, RowStyle::Dim));
+    }
+    for wording in [
+        ending.failure,
+        ending.interruption,
+        ending.effects,
+        ending.cleanup,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for line in wording_lines(wording, names) {
+            rows.extend(wrap_rows(&line, width, RowStyle::Dim));
+        }
+    }
+    if let Some(quote) = ending.provider_detail.as_deref() {
+        rows.extend(wrap_rows(&provider_quote(quote), width, RowStyle::Dim));
     }
     rows.extend(usage_rows(turn, width));
     rows
@@ -436,7 +447,7 @@ fn content_text(content: &ContentView) -> String {
     match content {
         ContentView::Inline(text) => text.clone(),
         ContentView::Blob { blob, preview } => {
-            format!("{preview}\n[… {} bytes in total]", blob.size)
+            format!("{preview}\n[… {} in total]", bytes(blob.size))
         }
     }
 }
@@ -444,6 +455,6 @@ fn content_text(content: &ContentView) -> String {
 const fn block_style(kind: BlockKind) -> RowStyle {
     match kind {
         BlockKind::Thinking => RowStyle::Dim,
-        _ => RowStyle::Plain,
+        BlockKind::Text | BlockKind::Unknown(_) => RowStyle::Plain,
     }
 }

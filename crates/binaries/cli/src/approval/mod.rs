@@ -48,7 +48,7 @@ pub(crate) fn parse_rule_of(text: &str, flag: &str) -> Result<AllowRule, Error> 
     }
     let effect = EFFECTS
         .into_iter()
-        .find(|known| known.name() == Some(effect))
+        .find(|known| known.wire_name() == effect)
         .ok_or_else(|| malformed("unknown effect"))?;
     let matcher = match matcher {
         None | Some("*") => RuleMatcher::Any,
@@ -83,7 +83,7 @@ pub(crate) fn format_rule(rule: &AllowRule) -> String {
         RuleMatcher::ArgvPrefix(argv) => format!("argv={}", argv.join(" ")),
         RuleMatcher::PathGlob(glob) => format!("glob={glob}"),
     };
-    format!("{}:{}:{matcher}", rule.tool, rule.effect)
+    format!("{}:{}:{matcher}", rule.tool, rule.effect.wire_name())
 }
 
 /// Who resolved an approval, from this device's point of view.
@@ -103,7 +103,8 @@ pub(crate) fn resolved_message(
     own: Option<DeviceId>,
 ) -> String {
     format!(
-        "the approval was already resolved: {state} by {}",
+        "the approval was already resolved: {} by {}",
+        client_present::approval_state(state).headline(client_present::Case::Lower),
         actor_text(by, own)
     )
 }

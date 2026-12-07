@@ -1,6 +1,8 @@
 //! The inline approval prompt: takes the composer's place while an approval waits.
 use crate::prelude::*;
 
+use client_present::{Case, tool_effect};
+
 use client_state::re_exports::ApprovalId;
 use client_state::view::{ApprovalView, ToolEffect};
 
@@ -190,7 +192,7 @@ impl ApprovalPrompt {
         let effects = request
             .effects
             .iter()
-            .map(ToString::to_string)
+            .map(|effect| tool_effect(*effect).headline(Case::Lower))
             .collect::<Vec<_>>()
             .join(", ");
         let args = sanitize(&request.args_preview)

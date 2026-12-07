@@ -315,7 +315,7 @@ fn a_branch_switch_prints_a_separator_then_the_new_path_below_the_old_one() {
         "a branch switch keeps scrollback: {all:#?}"
     );
     assert_eq!(count(&all, "› root"), 2, "{all:#?}");
-    let separator = "── branch switched; the active path follows ──";
+    let separator = "── conversation path switched ──";
     assert_once_in_order(
         &all,
         &["› ‹1/2› old branch", separator, "› ‹2/2› new branch"],
@@ -508,7 +508,7 @@ fn a_rejected_key_names_the_profile_and_the_fix() {
         let text = vt.all().join("\n");
         assert!(text.contains("provider authentication failed"), "{text}");
         let fix = if named {
-            "profile \"work\"; replace it with `hn-code profiles update \"work\" --set-key`"
+            "replace the API key with `hn-code profiles update \"work\" --set-key`"
         } else {
             "`hn-code profiles update <profile> --set-key`"
         };
@@ -534,8 +534,9 @@ fn a_failed_turn_shows_its_hint_and_quotes_the_provider() {
         &vt.all(),
         &[
             "─ failed: the account's OpenRouter privacy settings allow no endpoint",
-            "this model is not available with the account's or profile's settings; pick another model",
-            "provider said: \"Free model training violation\"",
+            "the model is unavailable: The model is unavailable with this account or profile's settings.",
+            "pick another model with `/model NAME`",
+            "Provider said: \"Free model training violation\"",
         ],
     );
 }

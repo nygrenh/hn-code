@@ -132,8 +132,14 @@ impl Ui<'_> {
                     None => format!("no profile named {name}"),
                 }
             }
-            IntentStatus::Failed(failure) => format!("profiles could not be listed: {failure}"),
-            _ => return Ok(()),
+            IntentStatus::Failed(failure) => format!(
+                "profiles could not be listed: {}",
+                crate::error::intent_message(failure, Some(self.master))
+            ),
+            IntentStatus::Completed(_)
+            | IntentStatus::Queued
+            | IntentStatus::Uncertain
+            | IntentStatus::Conflict(_) => return Ok(()),
         };
         self.send(RenderMsg::Notice(text)).await
     }

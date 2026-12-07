@@ -160,11 +160,40 @@ fn event(app: &mut App, e: ClientEvent) {
 }
 
 fn finish(app: &mut App, id: u64, status: IntentStatus) {
+    if let IntentStatus::Completed(reply @ (IntentReply::Devices(_) | IntentReply::Invites(_))) =
+        status
+    {
+        let query = match reply {
+            IntentReply::Devices(_) => ReadRequest::ListDevices(master()),
+            IntentReply::Invites(_) => ReadRequest::ListInvites(master()),
+            _ => panic!("expected device resource reply"),
+        };
+        Arc::make_mut(&mut app.model).set_read(query, Ok(reply));
+        app.connection_snapshot();
+        return;
+    }
     event(
         app,
         ClientEvent::Intent {
             id: IntentId::new(id),
             status,
+            action: None,
+        },
+    );
+}
+
+fn finish_action(app: &mut App, id: u64, mutation: &Mutation, status: IntentStatus) {
+    use client_state::view::{IntentAction, Target};
+    let action = Some(Arc::new(IntentAction {
+        target: Target::of(mutation),
+        kind: mutation.kind(),
+    }));
+    event(
+        app,
+        ClientEvent::Intent {
+            id: IntentId::new(id),
+            status,
+            action,
         },
     );
 }

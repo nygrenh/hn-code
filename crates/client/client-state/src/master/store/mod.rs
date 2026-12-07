@@ -1,6 +1,8 @@
 //! The device store: outbox entries, cache writes, warm start and revocation.
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use id_base::{IdempotencyKey, SessionId};
 use protocol::{WireBytes, WireEvent, WireEventHash};
 
@@ -87,7 +89,11 @@ impl MasterState {
                 ctx.persist(remove);
                 continue;
             }
+            let decoded = decode_payload(self.id, key, &stored.payload);
             if self.phase.is_terminal() {
+                if let Ok(ref mutation) = decoded {
+                    Arc::make_mut(ctx.requests).begin_mutation(intent, mutation);
+                }
                 ctx.persist(remove);
                 ctx.intent(
                     intent,
@@ -95,7 +101,7 @@ impl MasterState {
                 );
                 continue;
             }
-            let mutation = match decode_payload(self.id, key, &stored.payload) {
+            let mutation = match decoded {
                 Ok(mutation) => mutation,
                 Err(_unreadable) => {
                     ctx.persist(remove);
@@ -125,6 +131,7 @@ impl MasterState {
                 created_at: stored.created_at,
                 payload: stored.payload,
             };
+            Arc::make_mut(ctx.requests).begin_mutation(intent, &mutation);
             self.outbox.restore(
                 intent,
                 key,

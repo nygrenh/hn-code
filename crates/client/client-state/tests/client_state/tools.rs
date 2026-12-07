@@ -315,7 +315,7 @@ fn unknown_tool_status_is_kept_and_shown_as_unknown() {
         panic!("completed call");
     };
     assert_eq!(result.status, ToolStatus::Unknown(77));
-    assert_eq!(result.status.to_string(), "unknown (77)");
+    assert_eq!(result.status.wire_name(), "unknown");
 }
 
 #[test]

@@ -19,7 +19,7 @@ pub(crate) use place::{LOCAL_LABEL, master_place, master_subject};
 pub(crate) use requests::Request;
 pub(crate) use update::Routed;
 pub(crate) use view::view;
-pub(crate) use when::{absolute, ago, expiry};
+pub(crate) use when::Clock;
 
 mod connect;
 mod control;
@@ -39,8 +39,6 @@ mod tests;
 
 /// Invite lifetimes offered, in minutes; the master allows 1 to 15.
 pub(crate) const TTL_CHOICES: [u32; 3] = [5, 10, 15];
-/// Requests tracked at once; the oldest is forgotten first.
-pub(crate) const MAX_REQUESTS: usize = 64;
 
 /// Masters pane events. `Debug` never shows a pasted invite.
 #[derive(Clone, Debug)]
@@ -223,7 +221,9 @@ pub(crate) struct Connections {
     pub(crate) pairing: Option<MasterId>,
     pub(crate) remove: Option<RemoveAsk>,
     pub(crate) removing: Option<MasterId>,
-    pub(crate) requests: BTreeMap<IntentId, Request>,
+    pub(crate) pair_request: Option<(IntentId, MasterId)>,
+    pub(crate) revoke_self: Option<(IntentId, MasterId)>,
+    pub(crate) invite_request: Option<(IntentId, MasterId)>,
     pub(crate) status: Option<Status>,
 }
 

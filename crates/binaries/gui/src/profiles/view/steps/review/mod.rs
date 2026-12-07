@@ -141,7 +141,7 @@ fn reasoning(params: &crate::profiles::ParamsDraft) -> String {
         ReasoningMode::Off => "Does not think".to_owned(),
         ReasoningMode::Effort => format!(
             "Thinks at {} effort",
-            params.effort.to_string().to_lowercase()
+            client_present::reasoning_level(params.effort).headline(client_present::Case::Lower)
         ),
         ReasoningMode::Budget => format!("Up to {} tokens", params.budget.trim()),
     };

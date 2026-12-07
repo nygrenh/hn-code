@@ -1,8 +1,6 @@
 //! How an intent ends: replies, failures and outbox rows.
 use crate::prelude::*;
 
-use std::fmt;
-
 use id_base::{IdempotencyKey, InviteId, ItemId, ProfileId, ProjectId, SessionId};
 
 use super::super::blob::WorkItemDetailView;
@@ -30,7 +28,6 @@ pub enum Replayed {
 
 /// A successful answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum IntentReply {
     /// Done, nothing to report.
     Done,
@@ -101,7 +98,6 @@ pub enum IntentReply {
 
 /// What the server state was when a precondition failed.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum PreconditionView {
     /// Current revision.
     Revision(u32),
@@ -144,7 +140,6 @@ pub enum PreconditionView {
 
 /// Machine-readable detail of an RPC failure.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum RpcFailureDetail {
     /// Nothing beyond the code.
     None,
@@ -171,7 +166,6 @@ pub struct RpcFailure {
 
 /// Why an intent ended without success.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum IntentFailure {
     /// No such master is registered.
     UnknownMaster,
@@ -228,42 +222,35 @@ pub enum IntentFailure {
     },
 }
 
-impl fmt::Display for IntentFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl IntentFailure {
+    /// A stable diagnostic name for machine output.
+    pub const fn wire_name(&self) -> &'static str {
         match self {
-            Self::UnknownMaster => formatter.write_str("unknown master"),
-            Self::NotConnected => formatter.write_str("master is not connected"),
-            Self::Busy => formatter.write_str("too many requests in flight"),
-            Self::OutboxFull => formatter.write_str("too many unconfirmed changes"),
-            Self::EntropyUnavailable => formatter.write_str("no secure randomness available"),
-            Self::InvalidRequest { field } => write!(formatter, "invalid {field}"),
-            Self::TooLarge => formatter.write_str("request is too large"),
-            Self::Timeout => formatter.write_str("request timed out"),
-            Self::ConnectionLost => formatter.write_str("connection lost"),
-            Self::UnexpectedResponse { expected, actual } => {
-                write!(formatter, "expected {expected}, master sent {actual}")
-            }
-            Self::MalformedResponse => formatter.write_str("malformed reply"),
-            Self::Rejected(failure) | Self::Conflict(failure) => {
-                formatter.write_str(&failure.message)
-            }
-            Self::IdempotencyConflict(_) => {
-                formatter.write_str("idempotency key was already used for a different change")
-            }
-            Self::Abandoned => formatter.write_str("change was never confirmed"),
-            Self::Discarded => formatter.write_str("change was discarded"),
-            Self::UploadFailed => formatter.write_str("message upload failed"),
-            Self::MasterUnavailable => formatter.write_str("master is unavailable"),
-            Self::ApprovalResolved { state, .. } => {
-                write!(formatter, "approval was already resolved: {state}")
-            }
+            Self::UnknownMaster => "unknown_master",
+            Self::NotConnected => "not_connected",
+            Self::Busy => "busy",
+            Self::OutboxFull => "outbox_full",
+            Self::EntropyUnavailable => "entropy_unavailable",
+            Self::InvalidRequest { .. } => "invalid_request",
+            Self::TooLarge => "too_large",
+            Self::Timeout => "timeout",
+            Self::ConnectionLost => "connection_lost",
+            Self::UnexpectedResponse { .. } => "unexpected_response",
+            Self::MalformedResponse => "malformed_response",
+            Self::Rejected(_) => "rejected",
+            Self::Conflict(_) => "conflict",
+            Self::IdempotencyConflict(_) => "idempotency_conflict",
+            Self::Abandoned => "abandoned",
+            Self::Discarded => "discarded",
+            Self::UploadFailed => "upload_failed",
+            Self::MasterUnavailable => "master_unavailable",
+            Self::ApprovalResolved { .. } => "approval_resolved",
         }
     }
 }
 
 /// How far an intent has come.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum IntentStatus {
     /// In the outbox, not yet confirmed.
     Queued,

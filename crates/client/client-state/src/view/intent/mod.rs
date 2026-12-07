@@ -46,13 +46,12 @@ pub enum IncludeArchived {
 }
 
 /// An opaque continuation token of a paged listing.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct PageCursor(pub(crate) Vec<u8>);
 
 /// A read. Not retried: while disconnected it fails with
 /// [`IntentFailure::NotConnected`], and the caller decides.
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ReadRequest {
     /// Lists projects.
     ListProjects {
@@ -195,7 +194,6 @@ pub enum FollowMode {
 
 /// What a UI asks the client core to do.
 #[derive(Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum Intent {
     /// Connects a known master now.
     Connect(MasterId),
@@ -257,6 +255,14 @@ pub enum Intent {
     },
     /// Stops following a session's queue and forgets its projection.
     CloseQueue(Q<SessionId>),
+    /// Removes one recoverable local copy of a submitted message.
+    /// The outbox's delivery and retries are unaffected.
+    DiscardFailedDraft {
+        /// The session the message was sent to.
+        session: Q<SessionId>,
+        /// The original send.
+        draft: IntentId,
+    },
     /// Answers a change held in [`IntentStatus::Conflict`].
     ResolveConflict {
         /// The master.
@@ -282,7 +288,8 @@ impl Intent {
             Self::OpenSession { session, .. }
             | Self::CloseSession(session)
             | Self::OpenQueue { session, .. }
-            | Self::CloseQueue(session) => session.master(),
+            | Self::CloseQueue(session)
+            | Self::DiscardFailedDraft { session, .. } => session.master(),
         }
     }
 }

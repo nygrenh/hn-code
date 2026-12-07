@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use id_base::{ItemId, MasterId, SessionId};
 use protocol::{Page, QueueChange, QueueChanges, QueueSnapshotPage, WorkItemSummary};
 
-use crate::view::{SyncState, WorkItemView};
+use crate::view::{Fetch, IntentFailure, SyncState, WorkItemView};
 use crate::wire::inbound::work_item;
 
 pub(crate) use overlay::queue_view;
@@ -33,6 +33,7 @@ pub(crate) struct QueueModel {
     items: BTreeMap<ItemId, Known>,
     pending: Option<Vec<WorkItemView>>,
     loaded: bool,
+    fetch: Fetch,
     sync: SyncState,
 }
 
@@ -45,6 +46,7 @@ impl QueueModel {
             items: BTreeMap::new(),
             pending: None,
             loaded: false,
+            fetch: Fetch::Idle,
             sync: SyncState::Detached,
         }
     }
@@ -61,10 +63,21 @@ impl QueueModel {
         self.sync = sync;
     }
 
+    pub(crate) const fn fetch(&self) -> &Fetch {
+        &self.fetch
+    }
+
+    pub(crate) fn fetch_failed(&mut self, failure: IntentFailure) {
+        self.fetch = Fetch::Failed(failure);
+        self.pending = None;
+        self.sync = SyncState::Detached;
+    }
+
     /// A new subscription starts; a half-received snapshot is void.
     pub(crate) fn subscription_started(&mut self) {
         self.pending = None;
         self.sync = SyncState::CatchingUp;
+        self.fetch = Fetch::InFlight;
     }
 
     /// The master asked for a full resync: the next subscribe asks for a snapshot.
@@ -135,8 +148,14 @@ impl QueueModel {
 
     /// The feed reached its head.
     pub(crate) fn live(&mut self) {
-        self.loaded = true;
+        self.finish_replay();
         self.sync = SyncState::Live;
+    }
+
+    /// The feed completed a replay without remaining live.
+    pub(crate) fn finish_replay(&mut self) {
+        self.loaded = true;
+        self.fetch = Fetch::Idle;
     }
 
     /// A reply's item at its change position. Ignored when the feed already

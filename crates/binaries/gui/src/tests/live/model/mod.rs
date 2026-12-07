@@ -93,9 +93,15 @@ fn merge_is_not_loaded_until_every_master_is() {
 #[test]
 fn phases_have_short_names() {
     assert_eq!(phase_text(MasterPhase::Ready), "connected");
-    assert_eq!(phase_text(MasterPhase::PairingRequired), "needs pairing");
-    assert_eq!(phase_text(MasterPhase::Handshaking), "connecting");
-    assert_eq!(phase_text(MasterPhase::WrongMaster), "wrong master key");
+    assert_eq!(phase_text(MasterPhase::PairingRequired), "pairing required");
+    assert_eq!(
+        phase_text(MasterPhase::Handshaking),
+        "securing the connection"
+    );
+    assert_eq!(
+        phase_text(MasterPhase::WrongMaster),
+        "master identity does not match"
+    );
 }
 
 #[test]
@@ -128,14 +134,14 @@ fn an_offline_master_with_cached_rows_says_so_until_it_is_ready() {
     let status: Vec<_> = model
         .masters
         .iter()
-        .map(|m| (m.label.as_str(), m.cached, m.status()))
+        .map(|m| (m.label.as_str(), m.cached, crate::model::master_status(m)))
         .collect();
     assert_eq!(
         status,
         vec![
-            ("desk", true, "offline · cached"),
-            ("lab", true, "connected"),
-            ("live", false, "connected"),
+            ("desk", true, "offline · cached".into()),
+            ("lab", true, "connected".into()),
+            ("live", false, "connected".into()),
         ]
     );
     assert!(model.list.loaded, "cached rows count as loaded");

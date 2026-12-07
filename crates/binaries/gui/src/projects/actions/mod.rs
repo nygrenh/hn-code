@@ -11,7 +11,9 @@ use iced::widget::operation;
 use crate::app::{App, Message};
 use crate::conversation::branch;
 
-use super::state::{CatalogMsg, MAX_TRACKED, Tracked};
+use super::state::CatalogMsg;
+
+pub(super) use search::search_read;
 
 mod dialog;
 mod edit;
@@ -21,26 +23,16 @@ mod search;
 pub(crate) const RENAME_ID: &str = "rename-session";
 
 impl App {
-    /// Submits `intent`, tracking `tracked`; a refusal becomes the notice.
-    pub(crate) fn catalog_submit(&mut self, intent: Intent, tracked: Tracked) -> bool {
-        let Some(sink) = &self.sink else { return false };
-        match sink.submit(intent) {
-            Ok(id) => {
-                self.catalog.tracked.insert(id, tracked);
-                while self.catalog.tracked.len() > MAX_TRACKED {
-                    drop(self.catalog.tracked.pop_first());
-                }
-                true
-            }
-            Err(error) => {
-                self.notice = Some(error.to_string());
-                false
-            }
+    fn mutate(&mut self, mutation: Mutation) -> bool {
+        let target = client_state::view::Target::of(&mutation);
+        if self
+            .model
+            .pending_for(target)
+            .is_some_and(|pending| pending.kind == mutation.kind())
+        {
+            return false;
         }
-    }
-
-    fn mutate(&mut self, mutation: Mutation, tracked: Tracked) -> bool {
-        self.catalog_submit(Intent::Mutate(mutation), tracked)
+        self.submit(Intent::Mutate(mutation))
     }
 
     /// The overrides sent with the active composer's turns.
@@ -88,17 +80,11 @@ impl App {
             CatalogMsg::RenameCancel => self.catalog.rename = None,
             CatalogMsg::Archive(session) => {
                 self.catalog.menu = None;
-                self.mutate(
-                    Mutation::ArchiveSession { session },
-                    Tracked::Archive(session),
-                );
+                self.mutate(Mutation::ArchiveSession { session });
             }
             CatalogMsg::Unarchive(session) => {
                 self.catalog.menu = None;
-                self.mutate(
-                    Mutation::UnarchiveSession { session },
-                    Tracked::Unarchive(session),
-                );
+                self.mutate(Mutation::UnarchiveSession { session });
             }
             CatalogMsg::Delete(session) => {
                 self.catalog.menu = None;
@@ -106,10 +92,7 @@ impl App {
             }
             CatalogMsg::ConfirmDelete => {
                 if let Some(session) = self.catalog.confirm_delete.take() {
-                    self.mutate(
-                        Mutation::DeleteSession { session },
-                        Tracked::Delete(session),
-                    );
+                    self.mutate(Mutation::DeleteSession { session });
                 }
             }
             CatalogMsg::CancelDelete => self.catalog.confirm_delete = None,
@@ -133,7 +116,7 @@ impl App {
                     .and_then(|view| branch::switch_target(view, turn, later));
                 if let Some(leaf) = leaf {
                     let switch = Mutation::SetActiveBranch { session, leaf };
-                    self.mutate(switch, Tracked::Branch(session));
+                    self.mutate(switch);
                 }
             }
             CatalogMsg::Regenerate(session, turn) => {
@@ -142,7 +125,7 @@ impl App {
                     turn,
                     overrides: self.turn_overrides(session),
                 };
-                if self.mutate(regenerate, Tracked::Regenerate(session)) {
+                if self.mutate(regenerate) {
                     self.follow = true;
                 }
             }
@@ -170,9 +153,6 @@ impl App {
         if title.is_empty() || unchanged {
             return;
         }
-        self.mutate(
-            Mutation::RenameSession { session, title },
-            Tracked::Rename(session),
-        );
+        self.mutate(Mutation::RenameSession { session, title });
     }
 }

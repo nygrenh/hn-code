@@ -22,10 +22,10 @@ fn provisional(persistence: OutboxPersistence) -> ProvisionalItem {
 fn a_provisional_row_shows_the_marker_only_when_memory_only() {
     assert_eq!(
         provisional_text(&provisional(OutboxPersistence::MemoryOnly)),
-        "pending  a long message  [not saved]"
+        "waiting to send  a long message  [not saved]"
     );
     assert_eq!(
         provisional_text(&provisional(OutboxPersistence::Stored)),
-        "pending  a long message"
+        "waiting to send  a long message"
     );
 }

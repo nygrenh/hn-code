@@ -13,7 +13,9 @@ path = "src/main.rs"
 [dependencies]
 client-cache-sqlite = { workspace = true }
 client-runtime = { workspace = true }
+client-present = { workspace = true }
 client-state = { workspace = true }
+time = { workspace = true, features = ["local-offset"] }
 tui-inline = { workspace = true }
 tui-wizard = { workspace = true }
 key-store = { workspace = true }

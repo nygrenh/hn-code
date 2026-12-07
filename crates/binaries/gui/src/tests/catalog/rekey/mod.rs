@@ -154,7 +154,11 @@ fn an_unknown_profile_on_the_master_is_reported() {
         detail: RpcFailureDetail::NotFound(NotFoundEntity::Profile),
     });
     let status = IntentStatus::Failed(failure);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status,
+        action: None,
+    })));
     let form = app.profiles.as_ref().unwrap();
     assert!(!form.rekey.as_ref().unwrap().sending);
     let text = note(&app);

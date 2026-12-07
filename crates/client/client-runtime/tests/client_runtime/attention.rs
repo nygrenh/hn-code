@@ -29,11 +29,9 @@ async fn outcome(events: &mut EventStream, id: IntentId, notified: &mut u32) -> 
             *notified += 1;
             None
         }
-        RuntimeEvent::Client(ClientEvent::Intent { id: found, status })
-            if found == id && !matches!(status, IntentStatus::Queued) =>
-        {
-            Some(status)
-        }
+        RuntimeEvent::Client(ClientEvent::Intent {
+            id: found, status, ..
+        }) if found == id && !matches!(status, IntentStatus::Queued) => Some(status),
         _ => None,
     })
     .await

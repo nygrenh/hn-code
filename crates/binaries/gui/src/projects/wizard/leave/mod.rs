@@ -4,7 +4,6 @@ use crate::prelude::*;
 use client_state::view::{ConflictResolution, Intent, Mutation};
 
 use crate::app::App;
-use crate::projects::Tracked;
 use crate::wizard::{Effect, Nav, Submission};
 
 use super::Leave;
@@ -76,11 +75,11 @@ impl App {
             Leave::Remove => {
                 if let Some(session) = session {
                     let delete = Intent::Mutate(Mutation::DeleteSession { session });
-                    self.catalog_submit(delete, Tracked::Delete(session));
+                    self.submit(delete);
                 }
                 if let Some(project) = project {
                     let archive = Intent::Mutate(Mutation::ArchiveProject { project });
-                    self.catalog_submit(archive, Tracked::ArchiveProject(project));
+                    self.submit(archive);
                 }
             }
         }

@@ -2,12 +2,11 @@
 use crate::prelude::*;
 
 use client_state::re_exports::MasterId;
-use client_state::view::{MasterPhase, ProfileView};
+use client_state::view::{Fetch, MasterPhase, ProfileView};
 
 use crate::app::App;
 use crate::connection::master_place;
-use crate::onboarding::Load;
-use crate::projects::{ProfileChoice, Tracked};
+use crate::projects::ProfileChoice;
 
 use super::{Kind, Page, Wizard, folder};
 
@@ -45,26 +44,6 @@ impl App {
             .iter()
             .find(|m| Some(m.id) == master)
             .is_some_and(|m| folder::is_local(&m.endpoints))
-    }
-
-    /// What is known of the master's models and modes.
-    pub(crate) fn wizard_load(&self, master: MasterId) -> Load {
-        let offers = self.catalog.offers.get(&master);
-        if let Some(offers) = offers.filter(|o| !o.profiles.is_empty() && !o.modes.is_empty()) {
-            return Load::Ready(offers.profiles.len());
-        }
-        let reading = self
-            .catalog
-            .tracked
-            .values()
-            .any(|t| matches!(t, Tracked::Profiles(id) | Tracked::Info(id) if *id == master));
-        if self.catalog.offers_failed.contains(&master) {
-            Load::Failed
-        } else if reading || !self.catalog.requested.contains(&master) {
-            Load::Loading
-        } else {
-            Load::Ready(offers.map_or(0, |o| o.profiles.len()))
-        }
     }
 
     /// Whether the session wizard is adding a project: asked for, or nothing to pick.
@@ -160,11 +139,14 @@ impl App {
         }
         let master = w.master?;
         let label = self.wizard_master_label(Some(master));
-        match self.wizard_load(master) {
-            Load::Loading => Some(format!("Reading your models from {label}…")),
-            Load::Failed => Some(format!("Could not read the models from {label}")),
-            Load::Ready(0) => Some("Add a model to continue".into()),
-            Load::Ready(_) => {
+        let remote = self.profile_count_remote(master);
+        match (remote.value, remote.fetch) {
+            (None, Fetch::Idle | Fetch::InFlight) => {
+                Some(format!("Reading your models from {label}…"))
+            }
+            (None, Fetch::Failed(_)) => Some(format!("Could not read the models from {label}")),
+            (Some(0), _) => Some("Add a model to continue".into()),
+            (Some(_), _) => {
                 let profile = self.wizard_profile(w);
                 let offered = self.catalog.offers.get(&master);
                 match profile.as_ref().and_then(ProfileChoice::profile) {

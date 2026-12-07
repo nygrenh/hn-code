@@ -38,14 +38,17 @@ pub(super) fn go(app: &mut App, nav: Nav) {
 
 pub(super) fn fail(app: &mut App, id: IntentId, failure: IntentFailure) {
     let status = IntentStatus::Failed(failure);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status,
+        action: None,
+    })));
 }
 
 /// Offers one model and every mode, as a master reports them.
 pub(super) fn ready(app: &mut App) -> ProfileChoice {
     let master = app.model.masters[0].id;
     let profile = ProfileId::from_bytes([0x51; 16]);
-    app.catalog.tracked.clear();
     app.catalog.requested.insert(master);
     let offers = app.catalog.offers.entry(master).or_default();
     offers.modes = vec![Mode::Ask, Mode::Plan, Mode::Agent];
@@ -59,6 +62,7 @@ pub(super) fn ready(app: &mut App) -> ProfileChoice {
         has_secret: true,
         revision: 1,
     }];
+    super::seed_offers(app, master);
     ProfileChoice::Profile(profile, "Local model · mock-model".into())
 }
 

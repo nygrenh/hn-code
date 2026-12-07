@@ -34,7 +34,7 @@ impl fmt::Display for ModeChoice {
                 write!(formatter, "{} (session)", crate::labels::mode_name(*mode))
             }
             Self::Default(None) => formatter.write_str("session mode"),
-            Self::Mode(mode) => formatter.write_str(crate::labels::mode_name(*mode)),
+            Self::Mode(mode) => formatter.write_str(&crate::labels::mode_name(*mode)),
         }
     }
 }

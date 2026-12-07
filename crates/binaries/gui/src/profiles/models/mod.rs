@@ -30,8 +30,6 @@ pub(crate) struct ModelSearch {
     pub(crate) due: Option<Instant>,
     /// The read in flight; older answers are dropped.
     pub(crate) asked: Option<Asked>,
-    /// Reads sent, numbering them.
-    pub(crate) sent: u64,
     /// Lists models without tool support too.
     pub(crate) all_models: bool,
     /// Models in upstream order.

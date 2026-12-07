@@ -2,6 +2,7 @@
 use crate::prelude::*;
 
 use client_state::re_exports::MasterId;
+use client_state::view::{Fetch, Remote, RemoteSource};
 
 /// A setup step, in order. `Done` means the user can chat.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,15 +38,6 @@ impl Step {
     }
 }
 
-/// How much of a master's data is known.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Load {
-    Loading,
-    Failed,
-    /// Known, with this many entries.
-    Ready(usize),
-}
-
 /// Why a step cannot be judged yet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Hold {
@@ -63,7 +55,8 @@ pub(crate) struct MasterFact {
     pub(crate) id: MasterId,
     pub(crate) label: String,
     pub(crate) ready: bool,
-    pub(crate) profiles: Load,
+    pub(crate) profiles: Remote<usize>,
+    pub(crate) list_fetch: Fetch,
     /// Whether projects and sessions are loaded.
     pub(crate) lists_loaded: bool,
     pub(crate) projects: usize,
@@ -87,18 +80,18 @@ impl MasterFact {
         if !self.ready {
             return Some(Hold::Offline);
         }
-        match self.profiles {
-            Load::Failed => Some(Hold::Failed),
-            Load::Loading => Some(Hold::Loading),
-            Load::Ready(_) => (!self.lists_loaded).then_some(Hold::Loading),
+        match (&self.profiles.fetch, &self.list_fetch) {
+            (Fetch::Failed(_), _) | (_, Fetch::Failed(_)) => Some(Hold::Failed),
+            (Fetch::InFlight, _) | (_, Fetch::InFlight) => Some(Hold::Loading),
+            (Fetch::Idle, Fetch::Idle) => (!self.lists_loaded
+                || self.profiles.value.is_none()
+                || self.profiles.source == RemoteSource::Cache)
+                .then_some(Hold::Loading),
         }
     }
 
-    pub(crate) const fn profile_count(&self) -> usize {
-        match self.profiles {
-            Load::Ready(n) => n,
-            _ => 0,
-        }
+    pub(crate) fn profile_count(&self) -> usize {
+        self.profiles.value.unwrap_or_default()
     }
 }
 

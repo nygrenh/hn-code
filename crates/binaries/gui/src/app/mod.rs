@@ -2,13 +2,13 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use client_state::re_exports::{ProjectId, SessionId};
-use client_state::view::{IntentId, Q};
+use client_state::view::Q;
 use iced::widget::text_editor;
 use iced::{Subscription, keyboard, window};
 
@@ -30,9 +30,9 @@ use crate::session_ui::SessionUi;
 use crate::settings::{Modal, Settings, SettingsMsg};
 use crate::theme::Pal;
 
-pub(crate) use intents::{Link, Pending};
+pub(crate) use intents::Link;
 #[cfg(test)]
-pub(crate) use intents::{MAX_OPEN, MAX_PENDING};
+pub(crate) use intents::MAX_OPEN;
 pub(crate) use launch::run;
 pub(crate) use message::Message;
 
@@ -50,6 +50,7 @@ mod view;
 /// Main window title.
 pub(crate) const TITLE: &str = "hn-code";
 /// How often a waiting connect-a-device wizard asks the master.
+const CLOCK_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 const DEVICE_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 /// Most recently run palette commands remembered.
 const MAX_RECENT_CMDS: usize = 8;
@@ -58,14 +59,13 @@ const MAX_RECENT_CMDS: usize = 8;
 pub(crate) struct App {
     /// The latest merged snapshot, swapped whole.
     pub(crate) model: Arc<Model>,
+    pub(crate) clock: crate::connection::Clock,
     /// Whether a runtime backs the window.
     pub(crate) link: Link,
     /// Where intents go; `None` without a running runtime.
     pub(crate) sink: Option<Arc<dyn IntentSink>>,
     /// Followed sessions, least recently shown first.
     pub(crate) opened: VecDeque<Q<SessionId>>,
-    /// Tracked intents by id.
-    pub(crate) pending: BTreeMap<IntentId, Pending>,
     /// Approval answers in flight, open card editors and own outcomes.
     pub(crate) approvals: Approvals,
     /// Notification toasts and window focus.
@@ -130,7 +130,7 @@ impl std::fmt::Debug for App {
 impl App {
     /// A shell over `model` restored from `state`, without a runtime.
     pub(crate) fn new(
-        model: Model,
+        mut model: Model,
         state: UiState,
         system_dark: bool,
         state_path: Option<PathBuf>,
@@ -139,12 +139,14 @@ impl App {
         let dark = settings.theme.resolve(system_dark);
         let next_split = state.layout.max_id().next();
         let active = model.newest();
+        let clock = crate::connection::Clock::default();
+        model.label_sessions(clock.offset);
         Self {
             model: Arc::new(model),
+            clock,
             link: Link::Demo,
             sink: None,
             opened: VecDeque::new(),
-            pending: BTreeMap::new(),
             approvals: Approvals::default(),
             notify: Notifier::default(),
             connection: Connections::default(),
@@ -217,6 +219,7 @@ impl App {
             keyboard::listen().map(Message::Key),
             window::close_requests().map(Message::CloseRequested),
             notify::focus_events(),
+            iced::time::every(CLOCK_TICK).map(|_| Message::ClockTick),
         ];
         let modal = self.settings_ui.as_ref();
         if modal.is_some_and(Modal::animating) {

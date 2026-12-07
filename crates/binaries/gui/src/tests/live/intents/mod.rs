@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use client_state::re_exports::SessionId;
 use client_state::view::{
-    ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentFailure, IntentId,
-    IntentStatus, Mutation, Q, StopRequest, TurnOverrides,
+    Delivery, DeltaPreference, DraftFailure, FailedDraft, FollowMode, Intent, IntentFailure,
+    IntentId, Mutation, Q, StopRequest, TurnOverrides,
 };
 
+use crate::app::MAX_OPEN;
 use crate::app::Message;
-use crate::app::{MAX_OPEN, MAX_PENDING};
 use crate::model::Model;
 
 use super::{connected, live_app, snapshot, type_text};
@@ -120,7 +120,6 @@ fn send_without_a_runtime_sends_nothing_and_keeps_the_text() {
     type_text(&mut app, "draft");
     drop(app.update(Message::Send));
     assert_eq!(app.input.text().trim(), "draft");
-    assert!(app.pending.is_empty());
 }
 
 #[test]
@@ -134,15 +133,34 @@ fn a_refused_submit_keeps_the_text_and_shows_why() {
 }
 
 #[test]
-fn a_failed_send_puts_the_text_back_into_an_empty_composer() {
-    let (mut app, _recorder) = connected();
+fn a_failed_send_survives_switching_sessions_and_does_not_replace_another_draft() {
+    let (mut app, recorder) = connected();
+    let session = app.active.unwrap();
+    let other = app.model.list.sessions[1].id;
     type_text(&mut app, "hello");
     drop(app.update(Message::Send));
-    let id = *app.pending.keys().next().unwrap();
-    let status = IntentStatus::Failed(IntentFailure::NotConnected);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    let draft = recorder.take_ids()[0].0;
+    type_text(&mut app, "new draft");
+    drop(app.update(Message::SelectSession(other)));
+    let mut model = (*app.model).clone();
+    model.test_drafts.insert(
+        session,
+        vec![FailedDraft {
+            intent: draft,
+            text: Arc::from("hello"),
+            failure: DraftFailure::Failed(IntentFailure::NotConnected),
+        }],
+    );
+    drop(app.update(Message::Snapshot(Arc::new(model))));
+    drop(app.update(Message::RestoreDraft { session, draft }));
+    assert!(app.input.text().trim().is_empty());
+    drop(app.update(Message::SelectSession(session)));
+    drop(app.update(Message::RestoreDraft { session, draft }));
+    assert_eq!(app.input.text().trim(), "new draft");
+    app.input = iced::widget::text_editor::Content::new();
+    drop(app.update(Message::RestoreDraft { session, draft }));
     assert_eq!(app.input.text().trim(), "hello");
-    assert!(app.notice.as_deref().unwrap().contains("not sent"));
+    drop(app.view());
 }
 
 #[test]
@@ -164,18 +182,6 @@ fn stop_targets_the_running_turn_only_when_one_runs() {
     assert!(!app.can_stop());
     drop(app.update(Message::Stop));
     assert!(recorder.take().is_empty());
-}
-
-#[test]
-fn tracked_intents_are_bounded() {
-    let (mut app, recorder) = connected();
-    for _ in 0..=MAX_PENDING {
-        type_text(&mut app, "x");
-        drop(app.update(Message::Send));
-    }
-    let (first, _) = recorder.take_ids()[0];
-    assert_eq!(app.pending.len(), MAX_PENDING);
-    assert!(!app.pending.contains_key(&first));
 }
 
 #[test]

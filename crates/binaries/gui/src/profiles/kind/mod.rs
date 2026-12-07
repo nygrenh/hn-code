@@ -33,5 +33,8 @@ pub(crate) fn choices(offers: Option<&Offers>) -> Vec<KindChoice> {
 pub(crate) fn label(offers: Option<&Offers>, kind: ProviderKind) -> String {
     offers
         .and_then(|o| o.provider_kinds.iter().find(|(k, _)| *k == kind))
-        .map_or_else(|| kind.to_string(), |(_, label)| label.clone())
+        .map_or_else(
+            || client_present::provider_kind(kind).headline.into_owned(),
+            |(_, label)| label.clone(),
+        )
 }

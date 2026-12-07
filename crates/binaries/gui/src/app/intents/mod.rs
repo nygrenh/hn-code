@@ -4,10 +4,9 @@ use crate::prelude::*;
 
 use std::sync::Arc;
 
-use client_state::re_exports::{ApprovalId, SessionId};
+use client_state::re_exports::SessionId;
 use client_state::view::{
-    ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentFailure, IntentStatus,
-    Mutation, Q, StopRequest,
+    ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentId, Mutation, Q, StopRequest,
 };
 use iced::Task;
 use iced::widget::text_editor;
@@ -18,9 +17,6 @@ use super::{App, Message};
 
 /// Sessions followed at once; the least recently shown is closed first.
 pub(crate) const MAX_OPEN: usize = 8;
-/// Intents whose outcome is still tracked; the oldest is forgotten first.
-pub(crate) const MAX_PENDING: usize = 256;
-
 /// Whether and how the window is backed by a client runtime.
 #[derive(Clone, Debug)]
 pub(crate) enum Link {
@@ -32,17 +28,6 @@ pub(crate) enum Link {
     Live(Live),
     /// No runtime, with the reason shown to the user.
     Down(String),
-}
-
-/// What a tracked intent was for.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Pending {
-    /// A message; its text comes back to the composer if it fails.
-    Send(Q<SessionId>, String),
-    /// A stop.
-    Stop(Q<SessionId>),
-    /// An approval answer.
-    Respond(Q<SessionId>, ApprovalId),
 }
 
 impl App {
@@ -72,11 +57,16 @@ impl App {
             }
             Message::Send => self.send(),
             Message::Stop => self.stop(),
+            Message::RestoreDraft { session, draft } => self.restore_draft(session, draft),
+            Message::DiscardDraft { session, draft } => {
+                self.submit(Intent::DiscardFailedDraft { session, draft });
+            }
             _ => {}
         }
     }
 
-    fn snapshot(&mut self, model: Arc<crate::model::Model>) {
+    fn snapshot(&mut self, mut model: Arc<crate::model::Model>) {
+        Arc::make_mut(&mut model).label_sessions(self.clock.offset);
         self.model = model;
         self.approvals.prune(&self.model);
         self.notify.drop_answered(&self.model);
@@ -89,51 +79,25 @@ impl App {
     }
 
     fn client_event(&mut self, event: ClientEvent) {
-        match event {
-            ClientEvent::Intent { id, status } => {
-                let failure = match status {
-                    IntentStatus::Completed(_) => None,
-                    IntentStatus::Failed(failure) => Some(failure),
-                    _ => return,
-                };
-                match (self.pending.remove(&id), failure) {
-                    (Some(Pending::Respond(session, approval)), failure) => {
-                        let key = (session, approval);
-                        if let Some(text) = self.approvals.finished(key, failure.as_ref()) {
-                            self.notice = Some(text);
-                        }
-                    }
-                    (Some(pending), Some(failure)) => self.intent_failed(pending, &failure),
-                    _ => {}
-                }
-            }
-            ClientEvent::SessionGone { session } => {
-                self.opened.retain(|open| *open != session);
-                self.notice = Some(format!("{} is no longer available", self.title(session)));
-            }
-            ClientEvent::IntegrityFailed { session, .. } => {
-                self.notice = Some(format!(
-                    "The history of {} failed verification",
-                    self.title(session)
-                ));
-            }
-            ClientEvent::UpgradeRequired { session, .. } => {
-                self.notice = Some(format!("{} needs a newer hn-code", self.title(session)));
-            }
-            _ => {}
+        if let ClientEvent::SessionGone { session } = event {
+            self.opened.retain(|open| *open != session);
+        }
+        if let Some(wording) = client_present::client_event(&event) {
+            self.notice = Some(crate::errors::wording_text(wording));
         }
     }
 
-    fn intent_failed(&mut self, pending: Pending, failure: &IntentFailure) {
-        match pending {
-            Pending::Send(session, text) => {
-                if self.active == Some(session) && self.input.text().trim().is_empty() {
-                    self.set_input(&text);
-                }
-                self.notice = Some(format!("Message not sent: {failure}"));
-            }
-            Pending::Stop(_) => self.notice = Some(format!("Stop failed: {failure}")),
-            Pending::Respond(..) => {}
+    fn restore_draft(&mut self, session: Q<SessionId>, id: IntentId) {
+        if self.active != Some(session) || !self.input.text().trim().is_empty() {
+            return;
+        }
+        let draft = self
+            .model
+            .failed_drafts(session)
+            .find(|draft| draft.intent == id)
+            .map(|draft| Arc::clone(&draft.text));
+        if let Some(text) = draft {
+            self.set_input(&text);
         }
     }
 
@@ -166,20 +130,18 @@ impl App {
         }
     }
 
-    /// Submits `intent`, tracking `pending`; a failure becomes the notice.
-    pub(crate) fn submit(&mut self, intent: Intent, pending: Pending) -> bool {
-        let Some(sink) = &self.sink else { return false };
+    pub(crate) fn submit(&mut self, intent: Intent) -> bool {
+        self.submit_id(intent).is_some()
+    }
+
+    /// Sends an intent and returns its identity for the open flow, if needed.
+    pub(crate) fn submit_id(&mut self, intent: Intent) -> Option<IntentId> {
+        let sink = self.sink.as_ref()?;
         match sink.submit(intent) {
-            Ok(id) => {
-                self.pending.insert(id, pending);
-                while self.pending.len() > MAX_PENDING {
-                    drop(self.pending.pop_first());
-                }
-                true
-            }
+            Ok(id) => Some(id),
             Err(error) => {
                 self.notice = Some(error.to_string());
-                false
+                None
             }
         }
     }
@@ -192,11 +154,11 @@ impl App {
         let markdown = self.input.text().trim().to_owned();
         let intent = Intent::Mutate(Mutation::SendTurn {
             session,
-            markdown: markdown.clone(),
+            markdown,
             overrides: self.turn_overrides(session),
             delivery: Delivery::NextTurn,
         });
-        if self.submit(intent, Pending::Send(session, markdown)) {
+        if self.submit(intent) {
             self.input = text_editor::Content::new();
             self.follow = true;
         }
@@ -210,7 +172,7 @@ impl App {
             session,
             request: StopRequest::RunningTurn,
         });
-        self.submit(intent, Pending::Stop(session));
+        self.submit(intent);
     }
 
     /// Ends the runtime before the window closes; nothing is sent afterwards.
@@ -223,14 +185,6 @@ impl App {
                 Task::none()
             }
         }
-    }
-
-    fn title(&self, session: Q<SessionId>) -> String {
-        self.model
-            .row(session)
-            .map(|row| row.title.clone())
-            .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| "The session".into())
     }
 
     fn set_input(&mut self, text: &str) {

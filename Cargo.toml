@@ -262,6 +262,9 @@ package = "hn-code-master-runtime"
 [workspace.dependencies.master-endpoint]
 path = "crates/application/master-endpoint"
 package = "hn-code-master-endpoint"
+[workspace.dependencies.client-present]
+path = "crates/client/client-present"
+package = "hn-code-client-present"
 [workspace.dependencies.client-state]
 path = "crates/client/client-state"
 package = "hn-code-client-state"

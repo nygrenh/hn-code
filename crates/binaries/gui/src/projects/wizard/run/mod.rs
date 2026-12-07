@@ -291,7 +291,7 @@ impl App {
                 let text = format!("{} Retry checks again.", human_failure(failure));
                 self.wizard_phase_failed(index, text);
             }
-            _ => {}
+            IntentStatus::Queued | IntentStatus::Uncertain | IntentStatus::Conflict(_) => {}
         }
     }
 

@@ -8,7 +8,7 @@ use client_state::re_exports::MasterId;
 
 use crate::wizard::{Flow, Nav};
 
-pub(crate) use facts::{Facts, Hold, Load, MasterFact, Status, Step, checklist, derive};
+pub(crate) use facts::{Facts, Hold, MasterFact, Status, Step, checklist, derive};
 pub(crate) use route::Route;
 pub(crate) use view::{view, view_of};
 

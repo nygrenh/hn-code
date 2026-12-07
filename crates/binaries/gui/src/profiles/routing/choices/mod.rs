@@ -37,7 +37,11 @@ impl fmt::Display for SortChoice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             None => formatter.write_str("default order"),
-            Some(by) => write!(formatter, "by {by}"),
+            Some(by) => write!(
+                formatter,
+                "by {}",
+                client_present::sort_by(by).headline(client_present::Case::Lower)
+            ),
         }
     }
 }
@@ -58,7 +62,11 @@ impl fmt::Display for PartitionChoice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             None => formatter.write_str("default partition"),
-            Some(partition) => write!(formatter, "partition: {partition}"),
+            Some(partition) => write!(
+                formatter,
+                "partition: {}",
+                client_present::sort_partition(partition).headline(client_present::Case::Lower)
+            ),
         }
     }
 }

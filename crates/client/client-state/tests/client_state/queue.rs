@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use hn_code_client_state::TransportEvent;
 use hn_code_client_state::view::{
-    ClientEvent, Delivery, Intent, IntentFailure, IntentStatus, ItemState as ViewState, LaneKind,
-    Mutation, OutboxState, QueueEntry, QueueMove, SyncState, TurnOverrides,
+    ClientEvent, Delivery, Fetch, Intent, IntentFailure, IntentStatus, ItemState as ViewState,
+    LaneKind, Mutation, OutboxState, QueueEntry, QueueMove, RemoteSource, SyncState, TurnOverrides,
 };
 use protocol::{
     ClientBody, ItemState, MoveTo, QueueChange, ResetReason, ServerBody, SubscriptionReset,
@@ -81,10 +81,20 @@ fn changes_at_or_below_the_cursor_are_skipped() {
 #[test]
 fn reconnect_resubscribes_from_the_cursor_and_a_below_floor_snapshot_replaces_everything() {
     let (mut harness, _) = queued_three();
+    let session = qsession();
+    assert_eq!(harness.state.queue_remote(session).fetch, Fetch::Idle);
     harness.transport(TransportEvent::Closed);
     assert_eq!(harness.queue().sync, SyncState::Detached);
+    let stale = harness.state.queue_remote(session);
+    assert_eq!(stale.fetch, Fetch::Failed(IntentFailure::ConnectionLost));
+    assert_eq!(stale.source, RemoteSource::Cache);
+    assert!(stale.value.unwrap().loaded);
     harness.advance(Duration::from_secs(60));
     let effects = harness.connect_ready();
+    let refreshing = harness.state.queue_remote(session);
+    assert_eq!(refreshing.fetch, Fetch::InFlight);
+    assert_eq!(refreshing.source, RemoteSource::Cache);
+    assert!(refreshing.value.unwrap().loaded);
     let (_, body) = request(&effects, |body| {
         matches!(body, ClientBody::SubscribeQueue(_))
     });
@@ -339,4 +349,29 @@ fn list_queue_is_a_one_shot_read() {
         panic!("queue page, got {found:?}");
     };
     assert_eq!(items.len(), 1);
+}
+
+#[test]
+fn successful_queue_replay_retains_ready_snapshot_after_the_feed_ends() {
+    let mut harness = Harness::ready();
+    let sub = harness.open_queue();
+    harness.push(sub, snapshot(vec![item(1, 100, ItemState::QUEUED, 1)], 3));
+    assert_eq!(
+        harness.state.queue_remote(qsession()).fetch,
+        Fetch::InFlight
+    );
+
+    harness.push(
+        sub,
+        ServerBody::SubscriptionEnded(protocol::SubscriptionEnded {
+            reason: protocol::EndReason::REPLAY_COMPLETE,
+        }),
+    );
+    let remote = harness.state.queue_remote(qsession());
+    assert_eq!(remote.fetch, Fetch::Idle);
+    assert_eq!(remote.source, RemoteSource::Live);
+    let queue = remote.value.unwrap();
+    assert!(queue.loaded);
+    assert_eq!(queue.sync, SyncState::Detached);
+    assert!(queue.row(item_id(1)).is_some());
 }

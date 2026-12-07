@@ -50,7 +50,6 @@ impl QueueItemRow {
 
 /// One row of a lane.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum QueueEntry {
     /// A known item.
     Item(Box<QueueItemRow>),

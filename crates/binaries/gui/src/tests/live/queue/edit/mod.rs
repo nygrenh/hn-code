@@ -14,8 +14,27 @@ use crate::queue::QueueMsg;
 use super::{act, item_id, show, target, three, with_queue};
 
 pub(super) fn answer(app: &mut App, status: IntentStatus) {
-    let id = app.queue.editing.as_ref().unwrap().waiting().unwrap();
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    if let Some(id) = app.queue.editing.as_ref().unwrap().waiting() {
+        drop(app.update(Message::Client(ClientEvent::Intent {
+            id,
+            status,
+            action: None,
+        })));
+    } else {
+        let target = app.queue.editing.as_ref().unwrap().target;
+        let mut model = (*app.model).clone();
+        let query = ReadRequest::GetWorkItem {
+            session: target.session,
+            item: target.item,
+        };
+        let result = match status {
+            IntentStatus::Completed(reply) => Ok(reply),
+            IntentStatus::Failed(failure) => Err(failure),
+            other => panic!("expected terminal read outcome, got {other:?}"),
+        };
+        model.set_read(query, result);
+        drop(app.update(Message::Snapshot(std::sync::Arc::new(model))));
+    }
 }
 
 /// Item 2 of the shown queue, read at `revision` with `message`.
@@ -90,7 +109,7 @@ fn edit_reads_the_whole_item_and_saves_against_the_read_revision() {
     drop(app.view());
     act(&mut app, QueueMsg::SaveEdit);
     assert_eq!(saved(recorder.take()), (7, format!("{long}!")));
-    assert!(app.queue.editing.is_none());
+    assert!(app.queue.editing.as_ref().unwrap().saving.is_some());
 }
 
 #[test]
@@ -161,7 +180,8 @@ fn a_failed_read_is_shown_and_nothing_can_be_saved() {
     let editing = app.queue.editing.as_ref().unwrap();
     assert!(!editing.ready() && editing.waiting().is_none());
     assert!(
-        app.notice
+        editing
+            .issue
             .as_deref()
             .unwrap()
             .starts_with("The message could not be read")

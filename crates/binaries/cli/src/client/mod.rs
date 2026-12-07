@@ -250,9 +250,17 @@ impl Client {
                     ));
                 }
                 Some(MasterPhase::WrongMaster) => {
-                    return Err(cli_err!(Unreachable, "the peer is not the pinned master"));
+                    return Err(cli_err!(Unreachable, "the master identity does not match"));
                 }
-                _ => {}
+                Some(
+                    MasterPhase::Disconnected
+                    | MasterPhase::Connecting
+                    | MasterPhase::Handshaking
+                    | MasterPhase::Negotiating
+                    | MasterPhase::Pairing
+                    | MasterPhase::Backoff { .. },
+                )
+                | None => {}
             }
             tokio::select! {
                 changed = self.watcher.changed() => {
@@ -262,7 +270,7 @@ impl Client {
                     if let Some(RuntimeEvent::WrongMasterKey { master: wrong }) = event
                         && wrong == master
                     {
-                        return Err(cli_err!(Unreachable, "the peer is not the pinned master"));
+                        return Err(cli_err!(Unreachable, "the master identity does not match"));
                     }
                 }
                 () = tokio::time::sleep_until(deadline) => {
@@ -311,9 +319,9 @@ impl Client {
                     )
                 })?;
             match event {
-                Some(RuntimeEvent::Client(ClientEvent::Intent { id: found, status }))
-                    if found == id =>
-                {
+                Some(RuntimeEvent::Client(ClientEvent::Intent {
+                    id: found, status, ..
+                })) if found == id => {
                     match status {
                         IntentStatus::Completed(reply) => return Ok(reply),
                         IntentStatus::Failed(failure) => {
@@ -335,7 +343,7 @@ impl Client {
                                 change,
                             ));
                         }
-                        _ => {}
+                        IntentStatus::Queued | IntentStatus::Uncertain => {}
                     }
                 }
                 Some(RuntimeEvent::Resync { .. }) => {
@@ -449,7 +457,7 @@ pub(crate) fn session_failure(session: Q<SessionId>, event: &ClientEvent) -> Res
     match event {
         ClientEvent::SessionGone { session: gone } if *gone == session => Err(cli_err!(
             Rejected,
-            "the master ended the session subscription; check the session id"
+            "the master stopped sending session updates"
         )),
         ClientEvent::IntegrityFailed {
             session: failed, ..
@@ -459,7 +467,23 @@ pub(crate) fn session_failure(session: Q<SessionId>, event: &ClientEvent) -> Res
         ClientEvent::UpgradeRequired { session: newer, .. } if *newer == session => {
             Err(cli_err!(Runtime, "this session needs a newer hn-code"))
         }
-        _ => Ok(()),
+        ClientEvent::Connection { .. }
+        | ClientEvent::PairingRequired { .. }
+        | ClientEvent::Paired { .. }
+        | ClientEvent::PairingFailed { .. }
+        | ClientEvent::OutboxVolatile { .. }
+        | ClientEvent::CacheLoaded { .. }
+        | ClientEvent::Intent { .. }
+        | ClientEvent::SessionListChanged { .. }
+        | ClientEvent::Session { .. }
+        | ClientEvent::IntegrityFailed { .. }
+        | ClientEvent::UpgradeRequired { .. }
+        | ClientEvent::UpgradeRequiredByFrame { .. }
+        | ClientEvent::SessionGone { .. }
+        | ClientEvent::Protocol { .. }
+        | ClientEvent::Attention { .. }
+        | ClientEvent::Notify(_)
+        | ClientEvent::QueueChanged { .. } => Ok(()),
     }
 }
 

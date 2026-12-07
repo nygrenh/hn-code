@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 use client_state::re_exports::MasterId;
-use client_state::view::{MasterPhase, ProviderKind};
+use client_state::view::{Fetch, IntentReply, MasterPhase, ProviderKind, ReadRequest, Remote};
 
 use crate::app::App;
 
@@ -14,18 +14,6 @@ use super::{Field, MAX_PROFILE_NAME, ProfileForm, Step};
 pub(crate) struct Issue {
     pub(crate) field: Field,
     pub(crate) text: String,
-}
-
-/// Whether the master has told which providers it offers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Kinds {
-    /// The master is not connected.
-    Waiting,
-    /// Asked, not answered yet.
-    Loading,
-    /// The answer failed.
-    Failed,
-    Ready,
 }
 
 fn issue(field: Field, text: impl Into<String>) -> Issue {
@@ -44,29 +32,33 @@ impl App {
         )
     }
 
-    /// Whether the provider list of the form's master is available.
-    pub(crate) fn kinds_state(&self, form: &ProfileForm) -> Kinds {
-        let Some(master) = form.target(&self.model) else {
-            return Kinds::Waiting;
+    pub(crate) fn provider_kinds_remote(
+        &self,
+        master: Option<MasterId>,
+    ) -> Remote<Vec<(ProviderKind, String)>> {
+        let Some(master) = master else {
+            return Remote::default();
         };
-        let ready = self
-            .model
-            .master(master)
-            .is_some_and(|m| matches!(m.phase, MasterPhase::Ready));
-        let loaded = self
-            .catalog
-            .offers
-            .get(&master)
-            .is_some_and(|o| !o.provider_kinds.is_empty());
-        if loaded {
-            Kinds::Ready
-        } else if self.catalog.offers_failed.contains(&master) {
-            Kinds::Failed
-        } else if ready {
-            Kinds::Loading
-        } else {
-            Kinds::Waiting
+        let Remote {
+            value,
+            fetch,
+            source,
+        } = self.model.remote(&ReadRequest::GetMasterInfo(master));
+        let value = match value.as_deref() {
+            Some(IntentReply::MasterInfo(info)) => Some(info.provider_kinds.clone()),
+            Some(_) | None => None,
+        };
+        Remote {
+            value,
+            fetch,
+            source,
         }
+    }
+
+    pub(crate) fn profile_master_ready(&self, master: Option<MasterId>) -> bool {
+        master
+            .and_then(|id| self.model.master(id))
+            .is_some_and(|row| row.phase == MasterPhase::Ready)
     }
 
     /// Everything wrong with `step` of the draft.
@@ -131,23 +123,25 @@ impl App {
             found.push(issue(Field::Master, "Choose which master gets the model"));
             return;
         }
-        match self.kinds_state(form) {
-            Kinds::Waiting => found.push(issue(
-                Field::Provider,
-                format!("Waiting for {label} to connect"),
-            )),
-            Kinds::Loading => found.push(issue(
+        let remote = self.provider_kinds_remote(target);
+        match (remote.value, remote.fetch) {
+            (None, Fetch::Idle | Fetch::InFlight) if !self.profile_master_ready(target) => found
+                .push(issue(
+                    Field::Provider,
+                    format!("Waiting for {label} to connect"),
+                )),
+            (None, Fetch::Idle | Fetch::InFlight) => found.push(issue(
                 Field::Provider,
                 format!("Loading providers from {label}…"),
             )),
-            Kinds::Failed => found.push(issue(
+            (None, Fetch::Failed(_)) => found.push(issue(
                 Field::Provider,
                 format!("Could not read the providers from {label}"),
             )),
-            Kinds::Ready if form.kind.is_none() => {
+            (Some(_), _) if form.kind.is_none() => {
                 found.push(issue(Field::Provider, "Choose a provider"));
             }
-            Kinds::Ready => {}
+            (Some(_), _) => {}
         }
     }
 

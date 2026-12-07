@@ -51,7 +51,7 @@ pub(crate) fn opening_message(turn: &TurnView) -> Option<String> {
                 ContentView::Blob { preview, .. } => preview.clone(),
             })
         }
-        _ => None,
+        TranscriptEntry::User(_) | TranscriptEntry::Block(_) | TranscriptEntry::Tool(_) => None,
     })
 }
 

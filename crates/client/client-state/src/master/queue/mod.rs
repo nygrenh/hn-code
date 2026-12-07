@@ -101,6 +101,9 @@ impl MasterState {
                 );
             }
         };
+        if result.is_err() {
+            model.fetch_failed(crate::view::IntentFailure::MalformedResponse);
+        }
         self.queue_changed(ctx, session);
         if result.is_err() {
             // The feed cannot resume past a row we refuse; resync on reconnect.

@@ -42,7 +42,6 @@ pub struct AttemptView {
 
 /// What a [`BlobText`] read needs next.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum BlobTextStep {
     /// Send this read and push the chunk it returns.
     Read(ReadRequest),

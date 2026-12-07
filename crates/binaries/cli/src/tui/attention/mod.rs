@@ -24,15 +24,25 @@ pub(crate) struct Alert {
 /// Bell for approvals and ended or failed turns; a notice when the session is
 /// not the one on screen.
 pub(crate) fn alert(notification: &Notification, shown: Q<SessionId>) -> Alert {
-    let (bell, text) = match &notification.kind {
-        NotifyKind::AwaitingApproval { tool, .. } => (true, format!("awaits approval for {tool}")),
-        NotifyKind::TurnFinished { .. } => (true, String::from("finished a turn")),
-        NotifyKind::TurnFailed { class, .. } => (true, format!("failed a turn: {class}")),
-        NotifyKind::Interrupted { .. } => (false, String::from("was interrupted")),
-        _ => (false, String::from("needs attention")),
+    let bell = match &notification.kind {
+        NotifyKind::AwaitingApproval { .. }
+        | NotifyKind::TurnFinished { .. }
+        | NotifyKind::TurnFailed { .. } => true,
+        NotifyKind::Interrupted { .. } => false,
     };
-    let notice = (notification.session != shown)
-        .then(|| format!("session {} {text}", notification.session.id()));
+    let notice = (notification.session != shown).then(|| {
+        let wording = client_present::notification(notification);
+        let mut text = format!(
+            "session {}: {}",
+            notification.session.id(),
+            wording.headline(client_present::Case::Lower)
+        );
+        if let Some(detail) = wording.detail {
+            text.push_str(" · ");
+            text.push_str(&detail);
+        }
+        text
+    });
     Alert { bell, notice }
 }
 

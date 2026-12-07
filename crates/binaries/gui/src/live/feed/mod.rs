@@ -18,12 +18,12 @@ use super::snapshot;
 const BUFFER: usize = 64;
 
 /// Converts a published snapshot off the UI thread.
-fn snapshot_message(snapshot: &ClientSnapshot) -> Message {
+fn snapshot_message(snapshot: Arc<ClientSnapshot>) -> Message {
     Message::Snapshot(Arc::new(snapshot::model(snapshot)))
 }
 
 /// What the UI is told about a runtime event, if anything.
-fn event_message(event: RuntimeEvent, latest: &ClientSnapshot) -> Option<Message> {
+fn event_message(event: RuntimeEvent, latest: Arc<ClientSnapshot>) -> Option<Message> {
     match event {
         RuntimeEvent::CredentialSaved { master } => Some(Message::Connection(
             crate::connection::ConnMsg::CredentialSaved(master),
@@ -68,21 +68,17 @@ pub(crate) fn feed(live: &Live) -> impl Stream<Item = Message> + use<> {
     let mut handle = live.handle().clone();
     let mut events = live.take_first_events();
     iced::stream::channel(BUFFER, async move |mut out: mpsc::Sender<Message>| {
-        if out
-            .send(snapshot_message(&handle.snapshot()))
-            .await
-            .is_err()
-        {
+        if out.send(snapshot_message(handle.snapshot())).await.is_err() {
             return;
         }
         loop {
             let message = tokio::select! {
                 changed = handle.changed() => match changed {
-                    Ok(snapshot) => snapshot_message(&snapshot),
+                    Ok(snapshot) => snapshot_message(snapshot),
                     Err(_stopped) => Message::RuntimeStopped,
                 },
                 event = events.next() => match event {
-                    Some(event) => match event_message(event, &handle.snapshot()) {
+                    Some(event) => match event_message(event, handle.snapshot()) {
                         Some(message) => message,
                         None => continue,
                     },

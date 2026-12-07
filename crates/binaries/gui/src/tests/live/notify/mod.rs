@@ -69,19 +69,25 @@ fn every_notify_kind_shows_a_toast() {
     assert_eq!(shown.len(), 4);
     assert_eq!(
         shown[0],
-        (format!("run needs approval in {title}"), Urgency::Action)
+        (
+            format!("Waiting for approval · {title}. Requested tool: run"),
+            Urgency::Action
+        )
     );
     assert_eq!(
         shown[1],
-        (format!("Turn finished in {title}"), Urgency::Info)
+        (format!("Response completed · {title}"), Urgency::Info)
     );
     assert_eq!(
         shown[2].0,
-        format!("Turn failed in {title}. The provider took too long to answer. Retry.")
+        format!("The provider took too long to answer · {title}")
     );
     assert_eq!(
         shown[3],
-        (format!("Work was interrupted in {title}"), Urgency::Info)
+        (
+            format!("Work was interrupted · {title}. No changes were reported"),
+            Urgency::Info
+        )
     );
     drop(app.view());
 }

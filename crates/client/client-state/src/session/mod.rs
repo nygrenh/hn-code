@@ -295,17 +295,27 @@ impl SessionModel {
     }
 
     /// Latest phase of a running turn; other turns are ignored.
-    pub(crate) fn apply_progress(&mut self, progress: &TurnProgress) -> Option<SessionChange> {
+    pub(crate) fn apply_progress(
+        &mut self,
+        progress: &TurnProgress,
+        observed_at: Option<time_base::Timestamp>,
+    ) -> Option<SessionChange> {
         let phase = TurnPhase::from_code(progress.phase.get());
         let index = *self.turn_index.get(&progress.turn_id)?;
         let turn = self.view.turns.get_mut(index).map(Arc::make_mut)?;
         let TurnState::Running {
             phase: current,
             round,
+            since,
         } = &mut turn.state
         else {
             return None;
         };
+        if (*current != Some(phase) || *round != progress.round)
+            && let Some(at) = observed_at
+        {
+            *since = at;
+        }
         *current = Some(phase);
         *round = progress.round;
         if let Some(usage) = progress.usage {

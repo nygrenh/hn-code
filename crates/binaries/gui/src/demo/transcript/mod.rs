@@ -155,6 +155,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
     let running = TurnState::Running {
         phase: None,
         round: 1,
+        since: at(-1)?,
     };
     let live = BlockState::Open(OpenBlock {
         text: "Porting the palette next: the fuzzy matcher keeps its".into(),

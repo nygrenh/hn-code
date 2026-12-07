@@ -8,7 +8,6 @@ use client_state::view::{ApprovalCardState, Notification, NotifyKind, Q};
 use iced::{Subscription, Task, window};
 
 use crate::app::{App, Message};
-use crate::errors::human_turn_failure;
 use crate::model::Model;
 use crate::settings::Settings;
 
@@ -73,20 +72,19 @@ pub(crate) fn describe(n: &Notification, model: &Model) -> (String, Urgency) {
         .map(|r| r.title.as_str())
         .filter(|t| !t.is_empty())
         .unwrap_or("a session");
-    match &n.kind {
-        NotifyKind::AwaitingApproval { tool, .. } => {
-            (format!("{tool} needs approval in {title}"), Urgency::Action)
-        }
-        NotifyKind::TurnFinished { .. } => (format!("Turn finished in {title}"), Urgency::Info),
-        NotifyKind::TurnFailed { class, .. } => (
-            format!("Turn failed in {title}. {}", human_turn_failure(*class)),
-            Urgency::Info,
-        ),
-        NotifyKind::Interrupted { .. } => {
-            (format!("Work was interrupted in {title}"), Urgency::Info)
-        }
-        _ => (format!("Update in {title}"), Urgency::Info),
+    let urgency = match n.kind {
+        NotifyKind::AwaitingApproval { .. } => Urgency::Action,
+        NotifyKind::TurnFinished { .. }
+        | NotifyKind::TurnFailed { .. }
+        | NotifyKind::Interrupted { .. } => Urgency::Info,
+    };
+    let wording = client_present::notification(n);
+    let mut text = format!("{} · {title}", wording.headline);
+    if let Some(detail) = wording.detail {
+        text.push_str(". ");
+        text.push_str(&detail);
     }
+    (text, urgency)
 }
 
 /// The shown toasts, oldest first, and whether the window has focus.

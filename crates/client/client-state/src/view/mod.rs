@@ -1,9 +1,7 @@
 //! View types: the only surface user interfaces build on.
 //!
-//! Nothing here names a protocol DTO. Enums that grow with the protocol are
-//! non-exhaustive so tool rows, approvals, queue lanes and branches can be added
-//! without reshaping them. Snapshots are cheap to clone: turns are shared by
-//! `Arc` and a change clones only the turn it touches.
+//! Nothing here names a protocol DTO. Registry codes retain unknown values.
+//! Snapshots share turns by `Arc`; a change clones only the turn it touches.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module only composes view types"
@@ -48,12 +46,17 @@ pub use intent::{
     SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides, UploadProgress,
 };
 pub use invite::{InviteParts, MAX_INVITE_ENDPOINTS, MAX_INVITE_LABEL};
+pub use merged::{MasterListPart, MasterRow, MergedMasters};
 pub use models::{
     CatalogRefresh, CivilDate, MAX_MODEL_PAGE, ModelPageView, ModelPricingView, ModelView,
     ModelsQuery, ReasoningSupportView,
 };
 pub use money::{CostView, PriceView, format_usd};
 pub use queue::{ProvisionalItem, QueueEntry, QueueItemRow, QueueLane, QueueView};
+pub use requests::{
+    ActionOutcome, DraftFailure, FailedDraft, Fetch, IntentAction, MAX_PENDING, PendingState,
+    PendingView, Remote, RemoteSource, RequestViews, Target,
+};
 pub use rule::simple_argv;
 pub use session::{
     Actor, AttachmentView, BlobRefView, BlockState, BlockView, BranchPosition, ContentView,
@@ -66,6 +69,8 @@ pub use tool::{
     WorkspaceActionState, WorkspaceActionView, WorkspaceView,
 };
 
+pub use work::{AttentionSummary, WorkStatus};
+
 mod attention;
 mod blob;
 mod catalog;
@@ -75,12 +80,15 @@ mod devices;
 mod event;
 mod intent;
 mod invite;
+mod merged;
 mod models;
 mod money;
 mod queue;
+mod requests;
 mod rule;
 mod session;
 mod tool;
+mod work;
 
 /// A master-qualified id: ids are unique per master only (D7.1).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

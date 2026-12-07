@@ -209,7 +209,11 @@ impl From<&OpenRouterView> for RoutingDraft {
             quantizations: view
                 .quantizations
                 .iter()
-                .filter_map(|q| q.name())
+                .map(|q| {
+                    client_present::quantization(*q)
+                        .headline
+                        .to_ascii_lowercase()
+                })
                 .collect::<Vec<_>>()
                 .join(", "),
             sort: SortChoice(view.sort),

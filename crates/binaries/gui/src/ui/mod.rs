@@ -33,6 +33,7 @@ pub(crate) const MEDIUM: Font = Font {
 pub(crate) struct Look {
     /// Colour tokens, mid-transition when the theme just changed.
     pub(crate) pal: Pal,
+    pub(crate) clock: crate::connection::Clock,
     ui_scale: f32,
     code_scale: f32,
     /// Whether animations are effectively instant.
@@ -44,6 +45,7 @@ impl Look {
     pub(crate) fn new(pal: Pal, settings: &Settings) -> Self {
         Self {
             pal,
+            clock: crate::connection::Clock::default(),
             ui_scale: settings.ui_font / UI_FONT,
             code_scale: settings.code_font / CODE_FONT,
             reduce: settings.reduce_motion,
@@ -123,7 +125,7 @@ impl Look {
     pub(crate) fn tip<'a>(
         &self,
         content: impl Into<Element<'a, Message>>,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         shortcut: Option<&'a str>,
         pos: tooltip::Position,
     ) -> Element<'a, Message> {

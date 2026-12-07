@@ -31,7 +31,9 @@ impl App {
 
     /// Colours plus the size and motion knobs.
     pub(crate) fn look(&self) -> Look {
-        Look::new(self.pal(), &self.settings)
+        let mut look = Look::new(self.pal(), &self.settings);
+        look.clock = self.clock;
+        look
     }
 
     /// Blends from `from` to the current tokens, or jumps when motion is reduced.

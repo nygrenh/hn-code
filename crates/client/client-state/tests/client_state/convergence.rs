@@ -177,6 +177,7 @@ impl Run {
                 Effect::Emit(ClientEvent::Intent {
                     id,
                     status: IntentStatus::Conflict(_),
+                    ..
                 }) => conflicts.push(id),
                 _ => {}
             }

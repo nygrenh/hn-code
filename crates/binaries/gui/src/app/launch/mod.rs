@@ -35,6 +35,7 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
     let system_dark = settings::system_dark();
     let notice = loaded.warnings.first().cloned();
     let state = loaded.state;
+    let clock = crate::connection::Clock::read();
     let content = options.content;
     let boot = move || {
         let mut app = App::new(
@@ -44,6 +45,8 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
             state_path.clone(),
         );
         app.notice.clone_from(&notice);
+        app.clock = clock;
+        std::sync::Arc::make_mut(&mut app.model).label_sessions(clock.offset);
         if matches!(content, Content::Live) {
             app.connection.local_data_dir = std::env::var_os("HN_CODE_DATA_DIR")
                 .filter(|value| !value.is_empty())

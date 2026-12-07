@@ -185,7 +185,11 @@ pub(crate) fn print_enqueued(
 }
 
 fn enqueued_text(item: &WorkItemView) -> String {
-    format!("queued {} ({})", item.id.id(), item.kind)
+    format!(
+        "queued {} ({})",
+        item.id.id(),
+        client_present::item_kind(item.kind).headline(client_present::Case::Lower)
+    )
 }
 
 /// Prints the turn tree.
@@ -254,7 +258,10 @@ fn tree_json(view: &SessionView) -> serde_json::Value {
                 "index": position.map(|position| position.index),
                 "siblings": position.map(|position| position.count),
                 "active": view.is_on_active_path(turn.id),
-                "state": turn_state(&turn.state),
+                "state": match &turn.state {
+                    TurnState::Running { .. } => "running",
+                    TurnState::Finished(finish) => finish.outcome.wire_name(),
+                },
                 "preview": preview(turn.entries.as_slice()),
             })
         })
@@ -267,8 +274,10 @@ fn tree_json(view: &SessionView) -> serde_json::Value {
 
 fn turn_state(state: &TurnState) -> String {
     match state {
-        TurnState::Finished(finish) => finish.outcome.to_string(),
-        _ => String::from("running"),
+        TurnState::Finished(finish) => {
+            client_present::turn_outcome(finish.outcome).headline(client_present::Case::Lower)
+        }
+        TurnState::Running { .. } => String::from("running"),
     }
 }
 
@@ -281,7 +290,7 @@ fn preview(entries: &[TranscriptEntry]) -> String {
                 ContentView::Blob { preview, .. } => preview.as_str(),
             })
         }
-        _ => None,
+        TranscriptEntry::User(_) | TranscriptEntry::Block(_) | TranscriptEntry::Tool(_) => None,
     });
     text.unwrap_or_default()
         .lines()

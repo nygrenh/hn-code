@@ -9,6 +9,7 @@ use iced::{Center, Element, Fill};
 
 use crate::app::Message;
 use crate::icons::{Icon, icon};
+use crate::model::Model;
 use crate::theme::{self, Pal};
 use crate::ui::{Look, MEDIUM, SEMIBOLD};
 
@@ -20,6 +21,7 @@ pub(crate) struct CardCx<'a> {
     pub(crate) look: Look,
     pub(crate) session: Q<SessionId>,
     pub(crate) approvals: &'a Approvals,
+    pub(crate) model: &'a Model,
     /// Whether intents reach a runtime.
     pub(crate) connected: bool,
 }
@@ -66,7 +68,7 @@ fn remember_editor<'a>(cx: CardCx<'a>, key: super::Key, d: &'a RuleDraft) -> Ele
             format!(
                 "Always allow {} to {} in this session",
                 d.tool(),
-                d.effect()
+                client_present::tool_effect(d.effect()).headline(client_present::Case::Lower)
             ),
             12.0,
             p.muted
@@ -140,7 +142,7 @@ pub(crate) fn card<'a>(
     let effects = a
         .effects
         .iter()
-        .map(ToString::to_string)
+        .map(|effect| client_present::tool_effect(*effect).headline(client_present::Case::Lower))
         .collect::<Vec<_>>()
         .join(", ");
     let mut col = column![
@@ -163,8 +165,24 @@ pub(crate) fn card<'a>(
             p.text,
         ));
     }
-    let answer: Element<'a, Message> = if cx.approvals.responding(key) {
-        l.label("Answering…", 12.0, p.muted).into()
+    let target = super::target(key);
+    if let Some(failure) = cx
+        .model
+        .outcome_for(target)
+        .and_then(|outcome| outcome.result.as_ref().err())
+    {
+        col = col.push(l.label(crate::errors::human_failure(failure), 12.0, p.red));
+    }
+    let answer: Element<'a, Message> = if let Some(pending) = cx.model.pending_for(target) {
+        let text = match pending.state {
+            client_state::view::PendingState::InFlight => "Answering…",
+            client_state::view::PendingState::Queued => "Answer waiting to send",
+            client_state::view::PendingState::Uncertain => "Waiting for confirmation",
+            client_state::view::PendingState::Conflict(_) => {
+                "The answer conflicts with a newer change"
+            }
+        };
+        l.label(text, 12.0, p.muted).into()
     } else if !cx.connected {
         l.label("Answer from a connected client", 12.0, p.faint)
             .into()

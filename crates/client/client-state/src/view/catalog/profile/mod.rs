@@ -11,7 +11,6 @@ use super::super::money::CostView;
 
 /// How a profile configures reasoning.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-#[non_exhaustive]
 pub enum ReasoningChoice {
     /// The provider default.
     #[default]
@@ -91,7 +90,6 @@ pub struct OpenRouterView {
 
 /// A profile's provider with the settings of its kind.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum ProviderView {
     /// An OpenAI-compatible endpoint.
     OpenAi,

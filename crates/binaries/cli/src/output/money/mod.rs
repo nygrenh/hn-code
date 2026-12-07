@@ -41,7 +41,7 @@ pub(crate) fn per_mtok(price: PriceView) -> Value {
         PriceView::Free => json!("0"),
         PriceView::Fixed(cost) => json!(decimal(cost.pico(), PER_MTOK_DIGITS)),
         PriceView::Dynamic => json!("dynamic"),
-        _ => Value::Null,
+        PriceView::Unknown(_) => Value::Null,
     }
 }
 
@@ -90,10 +90,6 @@ pub(crate) fn usage_fields(turn: &TurnView) -> Map<String, Value> {
     fields
 }
 
-fn codes<T: ToString>(values: &[T]) -> Vec<String> {
-    values.iter().map(ToString::to_string).collect()
-}
-
 pub(crate) fn model(model: &ModelView) -> Value {
     json!({
         "id": model.id,
@@ -103,13 +99,13 @@ pub(crate) fn model(model: &ModelView) -> Value {
         "prompt_usd_per_mtok": per_mtok(model.pricing.prompt),
         "completion_usd_per_mtok": per_mtok(model.pricing.completion),
         "cache_read_usd_per_mtok": model.pricing.cache_read.map(per_mtok),
-        "params": codes(&model.params),
+        "params": model.params.iter().map(|code| code.wire_name()).collect::<Vec<_>>(),
         "reasoning": model.reasoning.as_ref().map(|support| json!({
-            "mandatory": support.mandatory.to_string(),
-            "efforts": codes(&support.efforts),
-            "budget": support.budget.to_string(),
+            "mandatory": support.mandatory.wire_name(),
+            "efforts": support.efforts.iter().map(|code| code.wire_name()).collect::<Vec<_>>(),
+            "budget": support.budget.wire_name(),
         })),
-        "input": codes(&model.input),
+        "input": model.input.iter().map(|code| code.wire_name()).collect::<Vec<_>>(),
         "expires_on": model.expires_on.map(|date| date.to_string()),
     })
 }
@@ -121,7 +117,7 @@ pub(crate) fn model_list(models: &[ModelView], last: &ModelPageView) -> Value {
         "total": last.total,
         "generation": last.generation,
         "fetched_at": last.fetched_at.to_string(),
-        "freshness": last.freshness.to_string(),
+        "freshness": last.freshness.wire_name(),
     })
 }
 

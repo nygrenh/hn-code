@@ -7,16 +7,15 @@ use std::sync::Arc;
 
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
-    ClientEvent, Delivery, Intent, IntentFailure, IntentId, IntentReply, IntentStatus,
-    MasterInfoView, MasterPhase, Mode, Mutation, ProfileParams, ProfileView, ProviderView, Q,
-    ReadRequest, TurnOverrides,
+    Delivery, Intent, IntentFailure, IntentId, IntentReply, MasterInfoView, MasterPhase, Mode,
+    Mutation, ProfileParams, ProfileView, ProviderView, Q, ReadRequest, TurnOverrides,
 };
 
 use crate::app::{App, Message};
 use crate::profiles::ProfilesMsg;
 use crate::projects::{CatalogMsg, ModeChoice, ProfileChoice};
 
-use super::{cat, first_snapshot, reply, type_text};
+use super::{cat, first_snapshot, read_reply, type_text};
 
 fn profile(master: MasterId, n: u8, name: &str) -> ProfileView {
     ProfileView {
@@ -34,7 +33,10 @@ fn profile(master: MasterId, n: u8, name: &str) -> ProfileView {
 /// Answers the offer reads in `sent`.
 fn answer_offers(app: &mut App, sent: &[(IntentId, Intent)], modes: &[Mode]) {
     let master = app.model.masters[0].id;
-    for (id, intent) in sent {
+    for (_, intent) in sent {
+        let Intent::Read(query) = intent else {
+            continue;
+        };
         let answer = match intent {
             Intent::Read(ReadRequest::ListProfiles(_)) => IntentReply::Profiles {
                 profiles: vec![profile(master, 1, "fast"), profile(master, 2, "deep")],
@@ -51,7 +53,7 @@ fn answer_offers(app: &mut App, sent: &[(IntentId, Intent)], modes: &[Mode]) {
             }
             _ => continue,
         };
-        reply(app, *id, answer);
+        read_reply(app, query.clone(), Ok(answer));
     }
 }
 
@@ -147,12 +149,15 @@ fn picked_mode_and_model_go_with_sent_turns_until_reset() {
 fn a_failed_offer_read_is_shown_once_and_retried_only_on_refresh_or_reconnect() {
     let (mut app, recorder, sent) = first_snapshot(crate::demo::model().unwrap());
     let master = app.model.masters[0].id;
-    for (id, _) in &sent {
-        let status = IntentStatus::Failed(IntentFailure::Timeout);
-        drop(app.update(Message::Client(ClientEvent::Intent { id: *id, status })));
+    for (_, intent) in &sent {
+        if let Intent::Read(query) = intent {
+            read_reply(&mut app, query.clone(), Err(IntentFailure::Timeout));
+        }
     }
-    let notice = app.notice.take().unwrap();
-    assert!(notice.contains("Refresh"), "{notice}");
+    assert!(matches!(
+        app.profile_count_remote(master).fetch,
+        client_state::view::Fetch::Failed(IntentFailure::Timeout)
+    ));
     let model = Arc::clone(&app.model);
     for _ in 0..3 {
         drop(app.update(Message::Snapshot(Arc::clone(&model))));
@@ -162,11 +167,9 @@ fn a_failed_offer_read_is_shown_once_and_retried_only_on_refresh_or_reconnect() 
 
     drop(app.update(Message::Profiles(ProfilesMsg::Refresh(master))));
     assert_eq!(recorder.take().len(), 2, "an explicit refresh reads again");
-    assert!(app.catalog.offers_failed.is_empty());
 
     let mut offline = (*model).clone();
     offline.masters[0].phase = MasterPhase::Disconnected;
-    app.catalog.offers_failed.insert(master);
     drop(app.update(Message::Snapshot(Arc::new(offline))));
     drop(app.update(Message::Snapshot(model)));
     assert_eq!(recorder.take().len(), 2, "a reconnect reads again");

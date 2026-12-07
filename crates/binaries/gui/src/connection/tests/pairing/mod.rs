@@ -172,7 +172,7 @@ fn terminal_phase_while_pairing_stops_it() {
         },
     );
     assert_eq!(app.connection.pairing, None);
-    assert!(status(&app).contains("wrong master key"));
+    assert!(status(&app).contains("master identity does not match"));
 }
 
 #[test]

@@ -4,13 +4,12 @@
 use crate::prelude::*;
 
 use client_state::re_exports::{MasterId, ProfileId};
-use client_state::view::{Intent, IntentFailure, MasterPhase, Mutation, ProfileView, SecretBytes};
+use client_state::view::{IntentFailure, MasterPhase, Mutation, ProfileView, SecretBytes};
 use iced::widget::{Space, button, row, text_input};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
 use crate::connection::SecretText;
-use crate::projects::Tracked;
 use crate::theme;
 use crate::ui::Look;
 
@@ -72,7 +71,7 @@ impl App {
             profile,
             secret,
         };
-        let sent = self.catalog_submit(Intent::Mutate(set), Tracked::ProfileSecret(master));
+        let sent = self.profile_mutate(set, super::ProfileAction::Key);
         if let Some(form) = &mut self.profiles {
             if let Some(rekey) = &mut form.rekey {
                 rekey.sending = sent;

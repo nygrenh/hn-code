@@ -59,7 +59,7 @@ async fn profiles_add_and_ls_print_profiles_without_secrets() {
     let text = env.run(&["profiles", "ls"], "").await;
     assert!(
         text.stdout
-            .contains("routed  openrouter/openai/gpt-5  (key set)  fallbacks anthropic/claude"),
+            .contains("routed  OpenRouter/openai/gpt-5  (key set)  fallbacks anthropic/claude"),
         "{text:?}"
     );
     // Provider kinds are closed: an unknown one is a usage error.

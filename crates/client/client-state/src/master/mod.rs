@@ -2,6 +2,7 @@
 use crate::prelude::*;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use id_base::{MasterId, SessionId};
@@ -22,9 +23,10 @@ use crate::session::SessionModel;
 use crate::store::StoreWrite;
 use crate::subscriptions::{SubTable, Target, Wanted};
 use crate::view::{
-    AttentionView, ClientEvent, ConnectionView, DeltaPreference, DeviceView, FollowMode,
+    AttentionView, ClientEvent, ConnectionView, DeltaPreference, DeviceView, Fetch, FollowMode,
     IntentFailure, IntentId, IntentStatus, MasterPhase, MasterSpec, OutboxRow, PairingTicket,
-    ProtocolViolation, QueueView, SessionChange, SessionListView, SessionView, SyncState,
+    ProtocolViolation, QueueView, Remote, RemoteSource, RequestViews, SessionChange,
+    SessionListView, SessionView, SyncState,
 };
 
 mod frames;
@@ -41,16 +43,34 @@ pub(crate) struct Ctx<'a> {
     pub(crate) entropy: &'a mut dyn Entropy,
     pub(crate) clock: &'a mut dyn Clock,
     pub(crate) next_conn: &'a mut u64,
+    pub(crate) requests: &'a mut Arc<RequestViews>,
     pub(crate) effects: &'a mut Vec<Effect>,
 }
 
 impl Ctx<'_> {
     pub(crate) fn emit(&mut self, event: ClientEvent) {
+        if let ClientEvent::Connection { master, phase } = &event {
+            match phase {
+                MasterPhase::Revoked => Arc::make_mut(self.requests).forget_reads(*master),
+                MasterPhase::Ready => {}
+                MasterPhase::Disconnected
+                | MasterPhase::Connecting
+                | MasterPhase::Handshaking
+                | MasterPhase::Negotiating
+                | MasterPhase::PairingRequired
+                | MasterPhase::Pairing
+                | MasterPhase::Backoff { .. }
+                | MasterPhase::VersionMismatch { .. }
+                | MasterPhase::WrongMaster => Arc::make_mut(self.requests).disconnected(*master),
+            }
+        }
         self.effects.push(Effect::Emit(event));
     }
 
     pub(crate) fn intent(&mut self, id: IntentId, status: IntentStatus) {
-        self.emit(ClientEvent::Intent { id, status });
+        let action = self.requests.action(id).map(Arc::new);
+        Arc::make_mut(self.requests).apply(id, &status);
+        self.emit(ClientEvent::Intent { id, status, action });
     }
 
     pub(crate) fn persist(&mut self, write: StoreWrite) {
@@ -212,6 +232,64 @@ impl MasterState {
             }
         }
         view
+    }
+
+    pub(crate) fn session_list_fetch(&self) -> Fetch {
+        self.feed_fetch(self.catalog.fetch())
+    }
+
+    pub(crate) fn queue_remote(&self, session: SessionId) -> Remote<QueueView> {
+        let Some(model) = self.queues.get(&session) else {
+            return Remote::default();
+        };
+        let value = self.queue_view(session);
+        let source = if value.as_ref().is_some_and(|queue| queue.loaded)
+            && (self.phase != MasterPhase::Ready || !matches!(model.fetch(), Fetch::Idle))
+        {
+            RemoteSource::Cache
+        } else {
+            RemoteSource::Live
+        };
+        Remote {
+            value,
+            fetch: self.feed_fetch(model.fetch()),
+            source,
+        }
+    }
+
+    fn feed_fetch(&self, fetch: &Fetch) -> Fetch {
+        let offline = match self.phase {
+            MasterPhase::Revoked
+            | MasterPhase::WrongMaster
+            | MasterPhase::VersionMismatch { .. } => {
+                return Fetch::Failed(IntentFailure::MasterUnavailable);
+            }
+            MasterPhase::Ready => return fetch.clone(),
+            MasterPhase::Disconnected | MasterPhase::PairingRequired => {
+                Fetch::Failed(IntentFailure::NotConnected)
+            }
+            MasterPhase::Connecting
+            | MasterPhase::Handshaking
+            | MasterPhase::Negotiating
+            | MasterPhase::Pairing
+            | MasterPhase::Backoff { .. } => Fetch::InFlight,
+        };
+        match fetch {
+            Fetch::Failed(_) => fetch.clone(),
+            Fetch::Idle | Fetch::InFlight => offline,
+        }
+    }
+
+    fn fail_feed(&mut self, target: Target, failure: IntentFailure) {
+        match target {
+            Target::SessionList => self.catalog.fetch_failed(failure),
+            Target::Queue(session) => {
+                if let Some(model) = self.queues.get_mut(&session) {
+                    model.fetch_failed(failure);
+                }
+            }
+            Target::Session(_) | Target::Attention => {}
+        }
     }
 
     pub(crate) fn queue(&self, session: SessionId) -> Option<QueueView> {
@@ -407,6 +485,17 @@ impl MasterState {
             ctx.intent(intent, IntentStatus::Uncertain);
         }
         for target in self.subs.connection_lost() {
+            let already_failed = match target {
+                Target::SessionList => matches!(self.catalog.fetch(), Fetch::Failed(_)),
+                Target::Queue(session) => self
+                    .queues
+                    .get(&session)
+                    .is_some_and(|model| matches!(model.fetch(), Fetch::Failed(_))),
+                Target::Session(_) | Target::Attention => false,
+            };
+            if !already_failed {
+                self.fail_feed(target, IntentFailure::ConnectionLost);
+            }
             match target {
                 Target::Session(session) => self.detach_session(ctx, session),
                 Target::Queue(session) => self.detach_queue(ctx, session),

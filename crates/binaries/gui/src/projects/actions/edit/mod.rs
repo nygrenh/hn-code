@@ -3,14 +3,14 @@
 use crate::prelude::*;
 
 use client_state::re_exports::{SessionId, TurnId};
-use client_state::view::{Mutation, Q};
+use client_state::view::{Intent, Mutation, Q};
 use iced::Task;
 use iced::widget::{operation, text_editor};
 
 use crate::app::{App, Message};
 use crate::conversation::branch;
 
-use super::super::state::{EditDraft, Tracked};
+use super::super::state::EditDraft;
 
 impl App {
     pub(super) fn edit_start(&mut self, session: Q<SessionId>, turn: TurnId) -> Task<Message> {
@@ -28,12 +28,18 @@ impl App {
             session,
             turn,
             content,
+            sending: None,
         });
         operation::focus(crate::conversation::EDIT_ID)
     }
 
     pub(super) fn edit_submit(&mut self) {
-        let Some(edit) = &self.catalog.edit else {
+        let Some(edit) = self
+            .catalog
+            .edit
+            .as_ref()
+            .filter(|edit| edit.sending.is_none())
+        else {
             return;
         };
         let (session, turn) = (edit.session, edit.turn);
@@ -44,11 +50,14 @@ impl App {
         let resend = Mutation::EditAndResend {
             session,
             turn,
-            markdown: markdown.clone(),
+            markdown,
             overrides: self.turn_overrides(session),
         };
-        if self.mutate(resend, Tracked::Edit(session, turn, markdown)) {
-            self.catalog.edit = None;
+        let id = self.submit_id(Intent::Mutate(resend));
+        if let Some(edit) = &mut self.catalog.edit {
+            edit.sending = id;
+        }
+        if id.is_some() {
             self.follow = true;
         }
     }

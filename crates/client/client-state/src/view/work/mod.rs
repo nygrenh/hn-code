@@ -1,0 +1,84 @@
+//! Presentation-independent summaries of active work and attention.
+use crate::prelude::*;
+
+use id_base::{ApprovalId, TurnId};
+use time_base::Timestamp;
+
+use super::{AttentionState, AttentionView, SessionView, TurnPhase, TurnState};
+
+/// Current progress of a running turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WorkStatus {
+    /// The running turn.
+    pub turn: TurnId,
+    /// Latest reported phase.
+    pub phase: Option<TurnPhase>,
+    /// Latest reported model round.
+    pub round: u16,
+    /// When this phase and round were first observed.
+    pub since: Timestamp,
+    /// Oldest unanswered approval in the running turn.
+    pub waiting_on: Option<ApprovalId>,
+}
+
+impl WorkStatus {
+    /// Finds the current running turn and its oldest unanswered approval.
+    pub fn of(session: &SessionView) -> Option<Self> {
+        let (turn, phase, round, since) = session.turns.iter().rev().find_map(|turn| match turn
+            .state
+        {
+            TurnState::Running {
+                phase,
+                round,
+                since,
+            } => Some((turn, phase, round, since)),
+            TurnState::Finished(_) => None,
+        })?;
+        let waiting_on = turn
+            .tool_calls()
+            .filter_map(|call| call.approval.as_ref())
+            .filter(|approval| approval.is_pending())
+            .min_by_key(|approval| approval.requested_at)
+            .map(|approval| approval.id);
+        Some(Self {
+            turn: turn.id,
+            phase,
+            round,
+            since,
+            waiting_on,
+        })
+    }
+}
+
+/// Counts of sessions in each attention state.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AttentionSummary {
+    /// Sessions waiting for approval.
+    pub awaiting_approval: usize,
+    /// Sessions whose latest turn finished successfully.
+    pub finished: usize,
+    /// Sessions whose latest turn failed.
+    pub failed: usize,
+    /// Sessions with work interrupted by a restart.
+    pub interrupted: usize,
+    /// Entries whose state is unknown to this build.
+    pub unknown: usize,
+}
+
+impl AttentionSummary {
+    /// Counts every entry in the feed, omitting sessions with no attention.
+    pub fn of(view: &AttentionView) -> Self {
+        let mut summary = Self::default();
+        for entry in &view.entries {
+            match entry.state {
+                AttentionState::None => {}
+                AttentionState::AwaitingApproval { .. } => summary.awaiting_approval += 1,
+                AttentionState::TurnFinished { .. } => summary.finished += 1,
+                AttentionState::TurnFailed { .. } => summary.failed += 1,
+                AttentionState::Interrupted { .. } => summary.interrupted += 1,
+                AttentionState::Unknown(_) => summary.unknown += 1,
+            }
+        }
+        summary
+    }
+}

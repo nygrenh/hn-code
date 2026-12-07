@@ -132,7 +132,7 @@ fn an_unknown_provider_kind_is_kept_for_display() {
         .try_into()
         .unwrap();
     assert_eq!(profile.provider, ProviderView::Unknown(9));
-    assert_eq!(profile.provider.kind().to_string(), "unknown (9)");
+    assert_eq!(profile.provider.kind().wire_name(), "unknown");
 }
 
 #[test]
@@ -429,6 +429,42 @@ fn models_reply(status: IntentStatus) -> ModelPageView {
 }
 
 #[test]
+fn refreshing_a_catalogue_preserves_the_previously_loaded_page() {
+    use hn_code_client_state::view::{Fetch, RemoteSource};
+
+    let mut harness = Harness::ready();
+    let refresh = query(None);
+    let cached = ModelsQuery {
+        refresh: CatalogRefresh::Cached,
+        ..refresh.clone()
+    };
+    let cached_request = ReadRequest::ListModels(master(), cached.clone());
+    let refresh_request = ReadRequest::ListModels(master(), refresh);
+    list_models(
+        &mut harness,
+        cached,
+        page(vec![model("a/one")], None, WireReset::CONTINUED),
+    );
+    let loaded = harness.state.requests().remote(&cached_request);
+    assert!(matches!(
+        loaded.value.as_deref(),
+        Some(IntentReply::Models(_))
+    ));
+
+    harness.intent(Intent::Read(refresh_request.clone()));
+    let fetching = harness.state.requests().remote(&cached_request);
+    assert_eq!(fetching.fetch, Fetch::InFlight);
+    assert_eq!(fetching.value, loaded.value);
+    assert_eq!(fetching, harness.state.requests().remote(&refresh_request));
+
+    harness.intent(Intent::Disconnect(master()));
+    let stale = harness.state.requests().remote(&refresh_request);
+    assert_eq!(stale.fetch, Fetch::Failed(IntentFailure::ConnectionLost));
+    assert_eq!(stale.source, RemoteSource::Cache);
+    assert_eq!(stale.value, loaded.value);
+}
+
+#[test]
 fn list_models_pages_with_the_cursor_and_surfaces_a_reset() {
     let mut harness = Harness::ready();
     let (sent, status) = list_models(
@@ -645,7 +681,7 @@ fn civil_dates_are_checked_against_the_calendar() {
 fn billing_is_a_known_failure_class() {
     assert_eq!(FailureClass::from_code(16), FailureClass::ProviderBilling);
     assert_eq!(
-        FailureClass::ProviderBilling.to_string(),
+        FailureClass::ProviderBilling.wire_name(),
         "provider_billing"
     );
     assert_eq!(ReasoningLevel::from_code(6), ReasoningLevel::Max);
@@ -654,7 +690,7 @@ fn billing_is_a_known_failure_class() {
         FailureClass::ProviderModelUnavailable
     );
     assert_eq!(
-        FailureClass::ProviderModelUnavailable.to_string(),
+        FailureClass::ProviderModelUnavailable.wire_name(),
         "provider_model_unavailable"
     );
 }

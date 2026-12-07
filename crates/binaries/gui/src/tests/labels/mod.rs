@@ -24,13 +24,16 @@ fn untitled_and_equal_titles_are_told_apart() {
         client_state::re_exports::SessionId::from_bytes([0x61; 16]),
     );
     model.list.sessions = vec![first.clone(), second.clone()];
+    model.label_sessions(client_present::re_exports::UtcOffset::UTC);
     let a = session_label(&model, &first, false);
     let b = session_label(&model, &second, true);
     assert!(a.starts_with("Untitled session · started "), "{a}");
     assert!(b.starts_with("Untitled session"), "{b}");
     model.list.sessions = vec![first.clone()];
+    model.label_sessions(client_present::re_exports::UtcOffset::UTC);
     assert_eq!(session_label(&model, &first, true), "Untitled session");
     first.title = "Fix it".into();
     model.list.sessions = vec![first.clone()];
+    model.label_sessions(client_present::re_exports::UtcOffset::UTC);
     assert_eq!(session_label(&model, &first, false), "Fix it");
 }

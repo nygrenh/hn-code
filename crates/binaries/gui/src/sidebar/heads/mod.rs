@@ -76,7 +76,7 @@ pub(super) fn master_head<'a>(l: Look, m: &'a MasterRow) -> Element<'a, Message>
             .center_x(12),
         l.label(m.label.as_str(), 12.0, p.muted).font(SEMIBOLD),
         Space::new().width(Fill),
-        l.label(m.status(), 10.5, p.faint),
+        l.label(crate::model::master_status(m), 10.5, p.faint),
     ]
     .spacing(6)
     .align_y(Center)

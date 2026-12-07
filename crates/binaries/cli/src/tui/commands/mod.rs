@@ -75,11 +75,11 @@ pub(crate) fn parse(text: &str) -> Option<Slash> {
 pub(crate) fn next_text(next: &TurnOverrides) -> String {
     let mode = next.mode.map_or_else(
         || String::from("session mode"),
-        |mode| format!("mode {mode}"),
+        |mode| client_present::mode(mode).headline(client_present::Case::Lower),
     );
     let profile = next.profile.map_or_else(
         || String::from("session model"),
         |profile| format!("profile {profile}"),
     );
-    format!("next turn: {mode}, {profile}")
+    format!("next response: {mode}, {profile}")
 }

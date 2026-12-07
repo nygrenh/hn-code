@@ -165,7 +165,11 @@ fn a_failed_read_shows_in_the_list_not_as_a_notice() {
     pm(&mut app, ProfilesMsg::Tick(later()));
     let (id, _) = reads(&recorder).remove(0);
     let status = IntentStatus::Failed(IntentFailure::NotConnected);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status,
+        action: None,
+    })));
     let search = &app.profiles.as_ref().unwrap().search;
     assert!(search.failed.is_some() && search.asked.is_none());
     assert!(app.notice.is_none());

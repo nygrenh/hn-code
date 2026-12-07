@@ -81,7 +81,9 @@ pub(crate) fn statuses(effects: &[Effect], id: IntentId) -> Vec<&IntentStatus> {
     events(effects)
         .into_iter()
         .filter_map(|event| match event {
-            ClientEvent::Intent { id: found, status } if *found == id => Some(status),
+            ClientEvent::Intent {
+                id: found, status, ..
+            } if *found == id => Some(status),
             _ => None,
         })
         .collect()

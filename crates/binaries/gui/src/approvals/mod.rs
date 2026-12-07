@@ -2,10 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
 
 use client_state::re_exports::{ApprovalId, SessionId};
-use client_state::view::{Actor, ApprovalState, IntentFailure, Q};
+use client_state::view::{Actor, ApprovalState, IntentFailure, Q, Target};
 
 use crate::model::Model;
 
@@ -27,8 +27,6 @@ mod update;
 /// One approval of one session.
 pub(crate) type Key = (Q<SessionId>, ApprovalId);
 
-/// Answers remembered for the "who won" line; the oldest is forgotten first.
-pub(crate) const MAX_ANSWERS: usize = 256;
 /// Deny reasons are cut to this many bytes, the master's bound.
 pub(crate) const MAX_REASON: usize = 1024;
 
@@ -78,67 +76,34 @@ pub(crate) enum Answer {
     },
 }
 
-/// Approval UI state: answers in flight, open editors and own outcomes.
+pub(crate) fn target((session, approval): Key) -> Target {
+    Target::Approval(Q::new(session.master(), approval))
+}
+
+pub(crate) fn answer(model: &Model, key: Key) -> Option<Answer> {
+    match &model.outcome_for(target(key))?.result {
+        Ok(()) => Some(Answer::Won),
+        Err(IntentFailure::ApprovalResolved { state, by }) => Some(Answer::Late {
+            state: *state,
+            by: *by,
+        }),
+        Err(_) => None,
+    }
+}
+
+/// Open approval editors.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Approvals {
-    responding: HashSet<Key>,
     drafts: HashMap<Key, Draft>,
-    answers: HashMap<Key, Answer>,
-    order: VecDeque<Key>,
 }
 
 impl Approvals {
-    /// Whether an answer to `key` is in flight.
-    pub(crate) fn responding(&self, key: Key) -> bool {
-        self.responding.contains(&key)
-    }
-
-    /// Whether no answer is in flight.
-    #[cfg(test)]
-    pub(crate) fn idle(&self) -> bool {
-        self.responding.is_empty()
-    }
-
     /// The open editor of `key`.
     pub(crate) fn draft(&self, key: Key) -> Option<&Draft> {
         self.drafts.get(&key)
     }
 
-    /// How this window's answer to `key` ended, when it sent one.
-    pub(crate) fn answer(&self, key: Key) -> Option<Answer> {
-        self.answers.get(&key).copied()
-    }
-
-    /// Records the outcome of an answer sent here; returns the notice to show.
-    pub(crate) fn finished(&mut self, key: Key, failure: Option<&IntentFailure>) -> Option<String> {
-        self.responding.remove(&key);
-        let (answer, notice) = match failure {
-            None => (Answer::Won, None),
-            Some(IntentFailure::ApprovalResolved { state, by }) => (
-                Answer::Late {
-                    state: *state,
-                    by: *by,
-                },
-                Some(format!(
-                    "The approval was already answered: {state} by {}",
-                    actor_text(*by, false)
-                )),
-            ),
-            Some(other) => return Some(format!("Answer not sent: {other}")),
-        };
-        self.drafts.remove(&key);
-        if self.answers.insert(key, answer).is_none() {
-            self.order.push_back(key);
-        }
-        while self.order.len() > MAX_ANSWERS {
-            if let Some(old) = self.order.pop_front() {
-                self.answers.remove(&old);
-            }
-        }
-        notice
-    }
-
-    /// Drops in-flight marks and editors of approvals no longer pending in `model`.
+    /// Drops editors of approvals no longer pending.
     pub(crate) fn prune(&mut self, model: &Model) {
         let pending = |key: &Key| {
             model.transcript(key.0).is_none_or(|view| {
@@ -146,7 +111,6 @@ impl Approvals {
                     .any(|(_, _, pending)| pending.id == key.1)
             })
         };
-        self.responding.retain(pending);
         self.drafts.retain(|key, _| pending(key));
     }
 }
@@ -175,5 +139,5 @@ pub(crate) fn clamp_reason(mut reason: String) -> String {
 
 /// Waiting approvals across every master.
 pub(crate) fn count(model: &Model) -> usize {
-    model.awaiting.len()
+    client_state::view::AttentionSummary::of(&model.attention).awaiting_approval
 }

@@ -6,15 +6,14 @@ use std::sync::Arc;
 
 use client_state::re_exports::ProjectId;
 use client_state::view::{
-    ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation,
-    NotFoundEntity, PreconditionView, ProjectView, Q, Replayed, RpcCode, RpcFailure,
-    RpcFailureDetail,
+    Intent, IntentFailure, IntentReply, IntentStatus, Mutation, NotFoundEntity, PreconditionView,
+    ProjectView, Q, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
 };
 
 use crate::app::{App, Message};
 use crate::projects::{CatalogMsg, DialogMsg};
 
-use super::{Recorder, cat, demo, reply};
+use super::{Recorder, action_status, cat, demo};
 
 /// The demo with its first project archived at revision 4, dialog open.
 fn archived() -> (App, Arc<Recorder>, ProjectView) {
@@ -33,11 +32,6 @@ fn archived() -> (App, Arc<Recorder>, ProjectView) {
 
 fn unarchive(app: &mut App, project: &ProjectView) {
     cat(app, CatalogMsg::Dialog(DialogMsg::Unarchive(project.id)));
-}
-
-fn fail(app: &mut App, id: IntentId, failure: IntentFailure) {
-    let status = IntentStatus::Failed(failure);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
 }
 
 fn rpc(code: RpcCode, detail: RpcFailureDetail) -> RpcFailure {
@@ -74,10 +68,10 @@ fn unarchive_sends_the_shown_revision_and_notes_the_reply() {
     let mut back = project.clone();
     back.archived = false;
     back.revision = 5;
-    reply(
+    action_status(
         &mut app,
-        sent[0].0,
-        IntentReply::Project(back, Replayed::No),
+        &sent[0],
+        IntentStatus::Completed(IntentReply::Project(back, Replayed::No)),
     );
     assert_eq!(note(&app), format!("Unarchived {}", project.name));
     assert!(app.notice.is_none());
@@ -87,10 +81,10 @@ fn unarchive_sends_the_shown_revision_and_notes_the_reply() {
 fn a_stale_revision_is_noted_and_the_retry_uses_the_refreshed_one() {
     let (mut app, recorder, project) = archived();
     unarchive(&mut app, &project);
-    let (id, _) = recorder.take().remove(0);
+    let request = recorder.take().remove(0);
     let detail = RpcFailureDetail::Precondition(PreconditionView::Revision(6));
     let conflict = IntentFailure::Conflict(rpc(RpcCode::PreconditionFailed, detail));
-    fail(&mut app, id, conflict);
+    action_status(&mut app, &request, IntentStatus::Failed(conflict));
     assert!(note(&app).contains("revision 6"), "{}", note(&app));
     assert!(app.notice.is_none());
 
@@ -111,15 +105,15 @@ fn a_stale_revision_is_noted_and_the_retry_uses_the_refreshed_one() {
 fn a_missing_project_becomes_the_notice() {
     let (mut app, recorder, project) = archived();
     unarchive(&mut app, &project);
-    let (id, _) = recorder.take().remove(0);
+    let request = recorder.take().remove(0);
     let detail = RpcFailureDetail::NotFound(NotFoundEntity::Project);
-    fail(
+    action_status(
         &mut app,
-        id,
-        IntentFailure::Rejected(rpc(RpcCode::NotFound, detail)),
+        &request,
+        IntentStatus::Failed(IntentFailure::Rejected(rpc(RpcCode::NotFound, detail))),
     );
     let notice = app.notice.take().unwrap_or_default();
-    assert!(notice.starts_with("Project not unarchived"), "{notice}");
+    assert!(notice.starts_with("Project not restored"), "{notice}");
 }
 
 #[test]

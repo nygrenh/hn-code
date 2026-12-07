@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use client_state::re_exports::{ProjectId, SessionId};
-use client_state::view::{ClientEvent, Q};
+use client_state::view::{ClientEvent, IntentId, Q};
 use iced::widget::text_editor;
 use iced::{keyboard, window};
 
@@ -31,6 +31,8 @@ use crate::wizard::Nav;
 pub(crate) enum Message {
     Noop,
     Frame(Instant),
+    ClockTick,
+    ClockChanged(crate::connection::Clock),
     Key(keyboard::Event),
     CloseRequested(window::Id),
     Palette(PaletteMsg),
@@ -70,6 +72,16 @@ pub(crate) enum Message {
     RuntimeStopped,
     /// Sends the composer text to the active session.
     Send,
+    /// Copies a retained message into an empty composer.
+    RestoreDraft {
+        session: Q<SessionId>,
+        draft: IntentId,
+    },
+    /// Discards a retained copy of a submitted message.
+    DiscardDraft {
+        session: Q<SessionId>,
+        draft: IntentId,
+    },
     /// Stops the active session's running turn.
     Stop,
     /// An approval card event.

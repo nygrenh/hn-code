@@ -2,7 +2,10 @@
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
-use client_state::view::{ClientEvent, IntentId, IntentReply, IntentStatus, MasterPhase};
+use client_state::view::{
+    ClientEvent, Intent, IntentAction, IntentId, IntentReply, IntentStatus, MasterPhase,
+    MutationKind, ReadRequest, Target,
+};
 use iced::Task;
 
 use crate::app::{App, Message};
@@ -21,8 +24,11 @@ impl App {
     /// Offers a client event to the masters pane first.
     pub(crate) fn connection_event(&mut self, event: ClientEvent) -> Routed {
         match event {
-            ClientEvent::Intent { id, status } if self.connection.requests.contains_key(&id) => {
-                Routed::Handled(self.request_status(id, status))
+            ClientEvent::Intent { id, status, action } => {
+                match self.connection_request(id, action.as_deref()) {
+                    Some(request) => Routed::Handled(self.request_status(id, request, status)),
+                    None => Routed::Pass(Box::new(ClientEvent::Intent { id, status, action })),
+                }
             }
             ClientEvent::Paired {
                 master,
@@ -70,7 +76,18 @@ impl App {
                 self.phase_changed(master, phase);
                 Routed::Pass(Box::new(ClientEvent::Connection { master, phase }))
             }
-            other => Routed::Pass(Box::new(other)),
+            other @ (ClientEvent::OutboxVolatile { .. }
+            | ClientEvent::CacheLoaded { .. }
+            | ClientEvent::SessionListChanged { .. }
+            | ClientEvent::Session { .. }
+            | ClientEvent::IntegrityFailed { .. }
+            | ClientEvent::UpgradeRequired { .. }
+            | ClientEvent::UpgradeRequiredByFrame { .. }
+            | ClientEvent::SessionGone { .. }
+            | ClientEvent::Protocol { .. }
+            | ClientEvent::Attention { .. }
+            | ClientEvent::Notify(_)
+            | ClientEvent::QueueChanged { .. }) => Routed::Pass(Box::new(other)),
         }
     }
 
@@ -92,28 +109,88 @@ impl App {
         }
     }
 
-    fn request_status(&mut self, id: IntentId, status: IntentStatus) -> Task<Message> {
-        let reply = match status {
-            IntentStatus::Completed(reply) => reply,
-            IntentStatus::Failed(failure) => {
-                if let Some(request) = self.connection.requests.remove(&id) {
-                    self.request_failed(request, &requests::failure_text(request, &failure));
-                }
-                return Task::none();
+    fn connection_request(&self, id: IntentId, action: Option<&IntentAction>) -> Option<Request> {
+        let c = &self.connection;
+        for (binding, request) in [
+            (c.pair_request, Request::Pair as fn(MasterId) -> Request),
+            (c.revoke_self, Request::RevokeSelf),
+            (c.invite_request, Request::CreateInvite),
+        ] {
+            if let Some((sent, master)) = binding
+                && sent == id
+            {
+                return Some(request(master));
             }
-            IntentStatus::Conflict(rpc) => {
-                if let Some(request) = self.connection.requests.remove(&id) {
-                    let failure = client_state::view::IntentFailure::Conflict(rpc);
-                    self.request_failed(request, &requests::failure_text(request, &failure));
-                }
-                return Task::none();
+        }
+        let action = action?;
+        match (action.kind, action.target) {
+            (MutationKind::RenameDevice, Target::Device(device)) => {
+                Some(Request::Rename(device.master()))
             }
-            _ => return Task::none(),
-        };
-        let Some(request) = self.connection.requests.remove(&id) else {
+            (MutationKind::RevokeDevice, Target::Device(device)) => {
+                Some(Request::RevokeDevice(device.master()))
+            }
+            (MutationKind::RevokeInvite, Target::Invite(invite)) => {
+                Some(Request::RevokeInvite(invite.master()))
+            }
+            _ => None,
+        }
+    }
+
+    fn request_status(
+        &mut self,
+        id: IntentId,
+        request: Request,
+        status: IntentStatus,
+    ) -> Task<Message> {
+        if matches!(status, IntentStatus::Queued | IntentStatus::Uncertain) {
             return Task::none();
+        }
+        let c = &mut self.connection;
+        for binding in [
+            &mut c.pair_request,
+            &mut c.revoke_self,
+            &mut c.invite_request,
+        ] {
+            binding.take_if(|(sent, _)| *sent == id);
+        }
+        match status {
+            IntentStatus::Completed(reply) => self.request_done(request, reply),
+            IntentStatus::Failed(failure) => {
+                self.request_failed(request, &requests::failure_text(request, &failure));
+                Task::none()
+            }
+            IntentStatus::Conflict(problem) => {
+                let failure = client_state::view::IntentFailure::Conflict(problem);
+                self.request_failed(request, &requests::failure_text(request, &failure));
+                Task::none()
+            }
+            IntentStatus::Queued | IntentStatus::Uncertain => Task::none(),
+        }
+    }
+
+    pub(crate) fn connection_snapshot(&mut self) {
+        let Some(detail) = &mut self.connection.detail else {
+            return;
         };
-        self.request_done(request, reply)
+        let master = detail.master;
+        if let Some(IntentReply::Devices(rows)) = self
+            .model
+            .remote(&ReadRequest::ListDevices(master))
+            .value
+            .as_deref()
+        {
+            detail.devices = Some(rows.clone());
+        }
+        if let Some(IntentReply::Invites(rows)) = self
+            .model
+            .remote(&ReadRequest::ListInvites(master))
+            .value
+            .as_deref()
+        {
+            detail.invites = Some(rows.clone());
+        }
+        self.device_check();
     }
 
     fn request_failed(&mut self, request: Request, text: &str) {
@@ -136,18 +213,6 @@ impl App {
         let master = request.master();
         let c = &mut self.connection;
         match (request, reply) {
-            (Request::Devices(_), IntentReply::Devices(rows)) => {
-                if let Some(detail) = c.detail_of(master) {
-                    detail.devices = Some(rows);
-                }
-                self.device_check();
-            }
-            (Request::Invites(_), IntentReply::Invites(rows)) => {
-                if let Some(detail) = c.detail_of(master) {
-                    detail.invites = Some(rows);
-                }
-                self.device_check();
-            }
             (Request::Rename(_) | Request::RevokeDevice(_), IntentReply::Device(row, _)) => {
                 let text = if row.revoked_at.is_some() {
                     format!("Revoked {}.", row.name)
@@ -161,6 +226,10 @@ impl App {
                     *slot = *row;
                 }
                 c.ok(text);
+                self.track(
+                    Intent::Read(ReadRequest::ListDevices(master)),
+                    Request::Devices(master),
+                );
             }
             (Request::RevokeSelf(_), IntentReply::Device(..)) => {
                 return self.remove_master(master);

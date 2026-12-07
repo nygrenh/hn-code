@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
-use client_state::re_exports::SessionId;
+use client_state::re_exports::{SessionId, Timestamp};
 use client_state::view::{
     ClientEvent, DeltaPreference, FollowMode, Intent, IntentFailure, IntentId, IntentStatus,
     Notification, Q, TurnOverrides,
@@ -117,6 +117,7 @@ async fn interactive(
     };
     client.handle().intent(queue).map_err(Error::runtime)?;
     let names = profile_names(client, master).await;
+    let clock = status::Clock::sample().await;
     hook::install(hook::restore_terminal);
     let guard = enter()?;
     let (render, messages) = mpsc::channel(RENDER_QUEUE);
@@ -140,6 +141,7 @@ async fn interactive(
         lookups: HashMap::new(),
         next: TurnOverrides::default(),
         guard: Some(guard),
+        clock,
     };
     let looped = ui.event_loop(&mut ui_events).await;
     let Ui { render, guard, .. } = ui;
@@ -192,6 +194,7 @@ struct Ui<'a> {
     /// Overrides for the next turn, set by `/mode` and `/model`.
     next: TurnOverrides,
     guard: Option<TerminalGuard<CrosstermModes>>,
+    clock: status::Clock,
 }
 
 impl Ui<'_> {
@@ -199,6 +202,11 @@ impl Ui<'_> {
         let mut terminal_events = EventStream::new();
         let mut frame = tokio::time::interval(FRAME);
         frame.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut clock = tokio::time::interval_at(
+            tokio::time::Instant::now() + status::CLOCK_INTERVAL,
+            status::CLOCK_INTERVAL,
+        );
+        clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut dirty = true;
         loop {
             tokio::select! {
@@ -228,6 +236,10 @@ impl Ui<'_> {
                             _ => {}
                         }
                     }
+                }
+                _ = clock.tick() => {
+                    self.clock = status::Clock::sample().await;
+                    dirty = true;
                 }
                 _ = frame.tick(), if dirty => {
                     dirty = false;
@@ -272,7 +284,7 @@ impl Ui<'_> {
     }
 
     async fn on_client(&mut self, event: &ClientEvent) -> Result<(), Error> {
-        if let ClientEvent::Intent { id, status } = event
+        if let ClientEvent::Intent { id, status, .. } = event
             && let Some(name) = self.lookups.get(id).cloned()
         {
             if matches!(status, IntentStatus::Completed(_) | IntentStatus::Failed(_)) {
@@ -280,7 +292,7 @@ impl Ui<'_> {
             }
             self.on_lookup(&name, status).await?;
         }
-        if let ClientEvent::Intent { id, status } = event
+        if let ClientEvent::Intent { id, status, .. } = event
             && self.pending.contains(id)
         {
             if matches!(status, IntentStatus::Completed(_) | IntentStatus::Failed(_)) {
@@ -288,7 +300,10 @@ impl Ui<'_> {
             }
             match status {
                 IntentStatus::Conflict(failure) => {
-                    let text = format!("a change conflicted: {}", failure.message);
+                    let text = crate::error::intent_message(
+                        &IntentFailure::Conflict(failure.clone()),
+                        Some(self.master),
+                    );
                     self.send(RenderMsg::Conflict(*id, text)).await?;
                 }
                 IntentStatus::Failed(IntentFailure::ApprovalResolved { state, by }) => {
@@ -300,8 +315,11 @@ impl Ui<'_> {
                 }
                 IntentStatus::Failed(failure) => {
                     self.pending.remove(id);
-                    self.send(RenderMsg::Notice(format!("failed: {failure}")))
-                        .await?;
+                    self.send(RenderMsg::Notice(crate::error::intent_message(
+                        failure,
+                        Some(self.master),
+                    )))
+                    .await?;
                     if self.answers.remove(id) {
                         self.reprompt().await?;
                     }
@@ -310,7 +328,7 @@ impl Ui<'_> {
                     self.pending.remove(id);
                     self.answers.remove(id);
                 }
-                _ => {}
+                IntentStatus::Queued | IntentStatus::Uncertain => {}
             }
         }
         if let ClientEvent::Notify(notification) = event {
@@ -336,7 +354,13 @@ impl Ui<'_> {
 
     async fn paint(&mut self) -> Result<(), Error> {
         let snapshot = self.client.handle().snapshot();
-        let mut line = status::status_line(&snapshot, self.master, self.session);
+        let mut line = status::status_line(
+            &snapshot,
+            self.master,
+            self.session,
+            self.clock,
+            Timestamp::now().ok(),
+        );
         if self.next != TurnOverrides::default() {
             line.push_str(" · ");
             line.push_str(&commands::next_text(&self.next));

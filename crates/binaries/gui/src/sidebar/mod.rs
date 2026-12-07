@@ -30,7 +30,7 @@ pub(crate) fn status_color(p: Pal, s: SessionStatus) -> Color {
         SessionStatus::Running | SessionStatus::Queued => p.accent,
         SessionStatus::AwaitingApproval => p.amber,
         SessionStatus::Error => p.red,
-        _ => p.faint,
+        SessionStatus::Idle | SessionStatus::Unknown(_) => p.faint,
     }
 }
 

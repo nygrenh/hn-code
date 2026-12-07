@@ -80,13 +80,12 @@ pub(super) fn view<'a>(cx: Ctx<'a>, t: &'a ToolCallView) -> Element<'a, Message>
         ToolCallState::Completed(r) => {
             let ok = r.status == ToolStatus::Ok;
             let text = if r.summary.is_empty() {
-                r.status.to_string()
+                client_present::tool_status(r.status).headline(client_present::Case::Lower)
             } else {
                 r.summary.clone()
             };
             (if ok { p.green } else { p.red }, false, text)
         }
-        _ => (p.faint, false, "unknown state".to_owned()),
     };
     let args = match &t.args {
         ContentView::Inline(s) => s.as_str(),
@@ -97,7 +96,9 @@ pub(super) fn view<'a>(cx: Ctx<'a>, t: &'a ToolCallView) -> Element<'a, Message>
         ToolCallState::Completed(r) if !r.output_preview.is_empty() => {
             Some(r.output_preview.as_str())
         }
-        _ => None,
+        ToolCallState::Requested | ToolCallState::Running { .. } | ToolCallState::Completed(_) => {
+            None
+        }
     };
     let open = cx.toggled.contains(&key);
     let mut head = row![
@@ -148,6 +149,7 @@ pub(super) fn view<'a>(cx: Ctx<'a>, t: &'a ToolCallView) -> Element<'a, Message>
         look: l,
         session: cx.session,
         approvals: cx.approvals,
+        model: cx.model,
         connected: cx.connected,
     };
     if let Some(a) = pending {
@@ -155,7 +157,7 @@ pub(super) fn view<'a>(cx: Ctx<'a>, t: &'a ToolCallView) -> Element<'a, Message>
     } else if let Some(done) = t
         .approval
         .as_ref()
-        .and_then(|a| approvals::resolution(l, cx.approvals, cx.session, a))
+        .and_then(|a| approvals::resolution(l, cx.model, cx.session, a))
     {
         col = col.push(row![Space::new().width(20), done]);
     }

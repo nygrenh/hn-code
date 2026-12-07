@@ -7,7 +7,6 @@ use client_state::view::{Intent, IntentFailure, Mutation, ProfileView, SecretByt
 
 use crate::app::App;
 use crate::errors::human_failure;
-use crate::projects::Tracked;
 use crate::wizard::{Effect, PhaseState, Submission};
 
 use super::super::{Editing, ProfileForm, Task};
@@ -112,31 +111,30 @@ impl App {
                     params: checked.params,
                     secret: None,
                 };
-                Some((Intent::Mutate(add), Tracked::AddProfile(master)))
+                Some(add)
             }),
             Task::Save => form.check(&self.model).map(|checked| {
-                let master = checked.master;
                 form.editing
                     .as_ref()
                     .and_then(|editing| form.update(editing, checked))
-                    .map(|edit| (Intent::Mutate(edit), Tracked::UpdateProfile(master)))
             }),
             Task::StoreKey | Task::ReplaceKey => Ok(form.editing.as_ref().map(|editing| {
                 let key = form.secret.expose().trim().as_bytes().to_vec();
-                let set = Mutation::SetProfileSecret {
+                Mutation::SetProfileSecret {
                     master: editing.original.id.master(),
                     profile: *editing.original.id.id(),
                     secret: SecretBytes::new(key),
-                };
-                (
-                    Intent::Mutate(set),
-                    Tracked::ProfileSecret(editing.original.id.master()),
-                )
+                }
             })),
         };
         match built {
-            Ok(Some((intent, tracked))) => {
-                if !self.catalog_submit(intent, tracked) {
+            Ok(Some(mutation)) => {
+                let action = match task {
+                    Task::Create => crate::profiles::ProfileAction::Create,
+                    Task::Save => crate::profiles::ProfileAction::Save,
+                    Task::StoreKey | Task::ReplaceKey => crate::profiles::ProfileAction::Key,
+                };
+                if !self.profile_mutate(mutation, action) {
                     self.profile_phase_failed(OFFLINE.into());
                 }
             }
@@ -147,18 +145,15 @@ impl App {
 
     /// Asks the master for its profiles and waits for them before a retry decides.
     fn profile_check(&mut self, index: usize) {
-        self.profile_refresh_offers();
         let master = self.profiles.as_ref().and_then(|f| f.target(&self.model));
-        let reading = master.is_some_and(|m| {
-            (self.catalog.tracked.values()).any(|t| matches!(t, Tracked::Profiles(id) if *id == m))
-        });
+        let read = master.and_then(|master| self.refresh_offers(master));
         let Some(form) = &mut self.profiles else {
             return;
         };
-        if !reading {
+        if read.is_none() {
             return self.profile_phase_failed(OFFLINE.into());
         }
-        form.checking = true;
+        form.checking = read;
         if let Submission::Running(phases) = &mut form.flow.submission
             && let Some(phase) = phases.get_mut(index)
         {
@@ -168,10 +163,10 @@ impl App {
 
     /// The profile list answered (or failed) while a retry waited for it.
     pub(crate) fn profile_checked(&mut self, ok: bool) {
-        let Some(form) = self.profiles.as_mut().filter(|f| f.checking) else {
+        let Some(form) = self.profiles.as_mut().filter(|f| f.checking.is_some()) else {
             return;
         };
-        form.checking = false;
+        form.checking = None;
         let Some(index) = form.running() else { return };
         let task = form.tasks.get(index).copied();
         if let (Submission::Running(phases), Some(task)) = (&mut form.flow.submission, task)
@@ -195,7 +190,7 @@ impl App {
     fn profile_refresh_offers(&mut self) {
         let master = self.profiles.as_ref().and_then(|f| f.target(&self.model));
         if let Some(master) = master {
-            self.refresh_offers(master);
+            let _ = self.refresh_offers(master);
         }
     }
 
@@ -232,6 +227,7 @@ impl App {
         } else {
             drop(form.secret.take());
             form.replace_key = false;
+            self.profile_refresh_offers();
         }
     }
 

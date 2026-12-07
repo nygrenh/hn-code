@@ -9,6 +9,7 @@
 //! The renderer never uses the alternate screen and only appends to scrollback,
 //! except for an explicit clear-and-replay (session or branch switch, reflow).
 #![forbid(unsafe_code)]
+#![deny(clippy::use_debug)]
 
 error_base::define_error!(Error, ErrorKind, tui_inline_err { Io, Mode });
 

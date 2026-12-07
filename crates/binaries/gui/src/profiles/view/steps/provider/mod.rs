@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::ProviderKind;
+use client_state::view::{Fetch, ProviderKind};
 use iced::Element;
 use iced::widget::{Space, row};
 
@@ -11,7 +11,6 @@ use crate::projects::MasterChoice;
 use crate::ui::Look;
 use crate::wizard::{choice_card, field};
 
-use super::super::super::check::Kinds;
 use super::super::super::{Field, KindChoice, ProfileForm, ProfilesMsg, Step, kind};
 use super::super::page::shown;
 use super::super::{msg, small};
@@ -35,11 +34,16 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     let master = form.target(&app.model);
     let label = app.profile_master_label(master);
     let status = |text: String| -> Element<'a, Message> { l.label(text, 13.0, p.amber).into() };
-    match app.kinds_state(form) {
-        Kinds::Ready => items.push(cards(app, l, form)),
-        Kinds::Loading => items.push(status(format!("Loading providers from {label}…"))),
-        Kinds::Waiting => items.push(status(format!("Waiting for {label} to connect…"))),
-        Kinds::Failed => {
+    let remote = app.provider_kinds_remote(master);
+    match (remote.value, remote.fetch) {
+        (Some(_), _) => items.push(cards(app, l, form)),
+        (None, Fetch::Idle | Fetch::InFlight) if !app.profile_master_ready(master) => {
+            items.push(status(format!("Waiting for {label} to connect…")));
+        }
+        (None, Fetch::Idle | Fetch::InFlight) => {
+            items.push(status(format!("Loading providers from {label}…")))
+        }
+        (None, Fetch::Failed(_)) => {
             items.push(status(format!(
                 "Could not read the providers from {label}."
             )));

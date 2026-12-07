@@ -212,7 +212,7 @@ async fn oversize_frame_reports_encode_failed_and_is_never_sent() {
             }))
             .unwrap();
         let status = wait_event(&mut events, |event| match event {
-            RuntimeEvent::Client(ClientEvent::Intent { id, status })
+            RuntimeEvent::Client(ClientEvent::Intent { id, status, .. })
                 if id == intent && !matches!(status, IntentStatus::Queued) =>
             {
                 Some(status)

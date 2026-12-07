@@ -60,7 +60,7 @@ impl JsonSink {
             "type": "delta",
             "turn": turn.to_string(),
             "block": block.id.to_string(),
-            "kind": block.kind.to_string(),
+            "kind": block.kind.wire_name(),
             "offset": start,
             "gap": start > sent,
             "text": text,
@@ -78,7 +78,7 @@ impl JsonSink {
                 records.push(json!({
                     "type": "workspace_action",
                     "item": action.item.to_string(),
-                    "action": action.action.to_string(),
+                    "action": action.action.wire_name(),
                     "summary": action.summary,
                     "result": output::action_result(result),
                 }));
@@ -126,7 +126,6 @@ impl JsonSink {
                             records.push(tool_record(turn.id, call));
                         }
                     }
-                    _ => {}
                 }
             }
             let TurnState::Finished(finish) = &turn.state else {
@@ -136,10 +135,10 @@ impl JsonSink {
                 let mut record = serde_json::Map::from_iter([
                     (String::from("type"), json!("turn_finished")),
                     (String::from("turn"), json!(turn.id.to_string())),
-                    (String::from("outcome"), json!(finish.outcome.to_string())),
+                    (String::from("outcome"), json!(finish.outcome.wire_name())),
                     (
                         String::from("failure_class"),
-                        json!(finish.failure_class.map(|class| class.to_string())),
+                        json!(finish.failure_class.map(|class| class.wire_name())),
                     ),
                     (String::from("message"), json!(finish.message)),
                     (
@@ -163,7 +162,7 @@ fn approval_record(turn: TurnId, call: &ToolCallView, approval: &ApprovalView) -
         "tool_call": call.id.to_string(),
         "approval": approval.id.to_string(),
         "tool": approval.tool,
-        "effects": approval.effects.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "effects": approval.effects.iter().map(|effect| effect.wire_name()).collect::<Vec<_>>(),
         "args_preview": approval.args_preview,
         "pending": matches!(approval.state, ApprovalCardState::Pending),
     })
@@ -172,7 +171,7 @@ fn approval_record(turn: TurnId, call: &ToolCallView, approval: &ApprovalView) -
 fn tool_record(turn: TurnId, call: &ToolCallView) -> Value {
     let result = match &call.state {
         ToolCallState::Completed(result) => Some(result),
-        _ => None,
+        ToolCallState::Requested | ToolCallState::Running { .. } => None,
     };
     let approval = call
         .approval
@@ -180,11 +179,11 @@ fn tool_record(turn: TurnId, call: &ToolCallView) -> Value {
         .and_then(|approval| match &approval.state {
             ApprovalCardState::Resolved(resolution) => Some(json!({
                 "approval": approval.id.to_string(),
-                "outcome": resolution.outcome.to_string(),
+                "outcome": resolution.outcome.wire_name(),
                 "by": output::actor(resolution.by),
                 "reason": resolution.reason,
             })),
-            _ => None,
+            ApprovalCardState::Pending => None,
         });
     json!({
         "type": "tool_call",
@@ -192,9 +191,9 @@ fn tool_record(turn: TurnId, call: &ToolCallView) -> Value {
         "tool_call": call.id.to_string(),
         "tool": call.tool,
         "args": content_text(&call.args),
-        "decision": call.decision.to_string(),
+        "decision": call.decision.wire_name(),
         "approval": approval,
-        "status": result.map(|result| result.status.to_string()),
+        "status": result.map(|result| result.status.wire_name()),
         "exit_code": result.and_then(|result| result.exit_code),
         "duration_ms": result.and_then(|result| result.duration_ms),
         "summary": result.map(|result| result.summary.clone()),
@@ -211,7 +210,7 @@ fn turn_started(turn: &TurnView) -> Value {
         "item": turn.item_id.to_string(),
         "provider_kind": turn.provider_kind,
         "model": turn.model,
-        "mode": turn.mode.to_string(),
+        "mode": turn.mode.wire_name(),
     })
 }
 
@@ -221,7 +220,7 @@ fn block_record(turn: TurnId, block: &BlockView) -> Value {
             "type": "block",
             "turn": turn.to_string(),
             "block": block.id.to_string(),
-            "kind": block.kind.to_string(),
+            "kind": block.kind.wire_name(),
             "text": content_text(content),
             "partial": partial,
         }),
@@ -229,10 +228,10 @@ fn block_record(turn: TurnId, block: &BlockView) -> Value {
             "type": "block_aborted",
             "turn": turn.to_string(),
             "block": block.id.to_string(),
-            "kind": block.kind.to_string(),
-            "reason": reason.to_string(),
+            "kind": block.kind.wire_name(),
+            "reason": reason.wire_name(),
         }),
-        _ => json!({
+        BlockState::Open(_) => json!({
             "type": "block_ended",
             "turn": turn.to_string(),
             "block": block.id.to_string(),

@@ -94,7 +94,7 @@ impl LiveSink {
         }
         let record = json!({
             "type": "output",
-            "stream": stream.to_string(),
+            "stream": stream.wire_name(),
             "offset": start,
             "len": bytes.len(),
             "gap": restarted,

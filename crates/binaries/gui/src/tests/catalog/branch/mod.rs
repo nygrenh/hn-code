@@ -145,15 +145,18 @@ fn edit_and_resend_starts_from_the_message_and_sends_the_edit() {
         cat(&mut app, CatalogMsg::EditAction(insert));
     }
     cat(&mut app, CatalogMsg::EditSubmit);
+    let sent = recorder.take();
     assert_eq!(
-        recorder.intents(),
-        vec![Intent::Mutate(Mutation::EditAndResend {
+        sent.iter().map(|(_, intent)| intent).collect::<Vec<_>>(),
+        vec![&Intent::Mutate(Mutation::EditAndResend {
             session,
             turn: t2,
             markdown: "Port it to hn-code with tests. Now.".into(),
             overrides: TurnOverrides::default(),
         })]
     );
+    assert!(app.catalog.edit.as_ref().unwrap().sending.is_some());
+    super::reply(&mut app, sent[0].0, client_state::view::IntentReply::Done);
     assert!(app.catalog.edit.is_none());
 }
 

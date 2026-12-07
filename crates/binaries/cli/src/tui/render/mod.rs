@@ -267,14 +267,14 @@ pub(crate) fn apply<B: TerminalBackend>(
                 .as_deref()
                 .and_then(|view| branch_target(view, later));
             Some(target.map_or_else(
-                || UiEvent::Notice(String::from("no other branch in that direction")),
+                || UiEvent::Notice(String::from("no other response in that direction")),
                 UiEvent::SwitchBranch,
             ))
         }
         RenderMsg::Regenerate => {
             let target = shown.view.as_deref().and_then(regenerate_target);
             Some(target.map_or_else(
-                || UiEvent::Notice(String::from("no finished turn to regenerate")),
+                || UiEvent::Notice(String::from("no completed response to regenerate")),
                 UiEvent::Regenerate,
             ))
         }
@@ -283,7 +283,7 @@ pub(crate) fn apply<B: TerminalBackend>(
                 terminal.composer_mut().set_text(&text);
                 shown.editing = Some(turn);
                 Some(UiEvent::Notice(String::from(
-                    "editing the last message: Enter resends it as a new branch, Ctrl-C cancels",
+                    "editing the last message: Enter resends it on a new conversation path, Ctrl-C cancels",
                 )))
             }
             None => Some(UiEvent::Notice(String::from("no message to edit"))),

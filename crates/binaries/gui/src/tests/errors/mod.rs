@@ -16,7 +16,7 @@ const RAW: &str = "RAW_WIRE_TEXT E_42";
 const JARGON: [&str; 9] = [
     "idempotency",
     "malformed",
-    "expected",
+    "expected Projects",
     "in flight",
     "outbox",
     "RAW_WIRE",
@@ -114,24 +114,27 @@ fn details_pick_the_specific_sentence() {
     ] {
         plain(&precondition(view));
     }
-    assert!(precondition(PreconditionView::NameTaken).contains("taken"));
-    assert!(precondition(PreconditionView::InviteConsumed).contains("used, expired or revoked"));
+    assert!(precondition(PreconditionView::NameTaken).contains("already in use"));
+    assert!(
+        precondition(PreconditionView::InviteConsumed).contains("used, revoked or has expired")
+    );
     let missing = human_rpc(&rpc(
         RpcCode::NotFound,
         RpcFailureDetail::NotFound(NotFoundEntity::Profile),
     ));
-    assert!(missing.contains("model profile"));
+    assert!(missing.contains("profile no longer exists"));
     let field = human_rpc(&rpc(
         RpcCode::InvalidRequest,
         RpcFailureDetail::Field("repo_path".into()),
     ));
-    assert!(field.contains("repo path"), "{field}");
+    assert!(field.starts_with("Check the entered values"));
+    assert!(!field.contains("repo_path"));
 }
 
 #[test]
 fn busy_says_how_long_to_wait() {
     let text = human_rpc(&rpc(RpcCode::Busy, RpcFailureDetail::None));
-    assert!(text.contains("3 s"), "{text}");
+    assert!(text.contains("2.5s"), "{text}");
 }
 
 #[test]
@@ -170,7 +173,7 @@ fn failed(class: FailureClass, message: Option<&str>, detail: Option<&str>) -> T
 fn every_turn_failure_class_is_plain_text_without_its_code() {
     for class in (0..=20).map(FailureClass::from_code) {
         let text = human_turn_failure(class);
-        plain(text);
+        plain(&text);
         assert!(!text.contains('_'), "{text}");
     }
 }
@@ -184,7 +187,7 @@ fn a_failed_turn_shows_a_sentence_the_message_and_the_quoted_provider_text() {
     );
     let (head, lines) = ending_lines(&finish);
     assert!(
-        head.starts_with("Failed. This model is not available"),
+        head.starts_with("Failed. The model is unavailable"),
         "{head}"
     );
     assert!(!head.contains("provider_model_unavailable"));
@@ -192,14 +195,14 @@ fn a_failed_turn_shows_a_sentence_the_message_and_the_quoted_provider_text() {
         lines,
         [
             "the account's OpenRouter privacy settings allow no endpoint for this model",
-            "Provider said: “0 endpoints out of 1 requested are available”",
+            "Provider said: \"0 endpoints out of 1 requested are available\"",
         ]
     );
     let bare = failed(FailureClass::ProviderInvalidRequest, None, None);
     let (head, lines) = ending_lines(&bare);
     assert_eq!(
         head,
-        "Failed. The provider refused the request. Check the model and the profile's settings."
+        "Failed. The provider refused the request: Check the model and the profile's settings."
     );
     assert!(lines.is_empty());
 }

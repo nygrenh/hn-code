@@ -62,6 +62,22 @@ impl App {
     fn update_inner(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Noop => {}
+            Message::ClockTick => {
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(crate::connection::Clock::read)
+                            .await
+                            .ok()
+                    },
+                    |clock| clock.map_or(Message::Noop, Message::ClockChanged),
+                );
+            }
+            Message::ClockChanged(clock) => {
+                if self.clock.offset != clock.offset {
+                    std::sync::Arc::make_mut(&mut self.model).label_sessions(clock.offset);
+                }
+                self.clock = clock;
+            }
             Message::Key(event) => return self.key(event),
             Message::CloseRequested(id) => {
                 if self.connection.starting_local {
@@ -93,9 +109,12 @@ impl App {
                 }
             }
             Message::Snapshot(model) => {
+                let previous = std::sync::Arc::clone(&self.model);
                 self.live_update(Message::Snapshot(model));
                 self.refresh_masters();
-                self.catalog_snapshot();
+                self.connection_snapshot();
+                self.catalog_snapshot(&previous);
+                self.edit_sync();
             }
             Message::DismissNotice => self.notice = None,
             Message::Frame(now) => return self.frame(now),
@@ -129,9 +148,12 @@ impl App {
             Message::ToggleTheme => self.toggle_theme(),
             Message::Approval(m) => self.approval_update(m),
             Message::Notify(m) => self.notify_update(m),
-            Message::Started(..) | Message::RuntimeNotice(_) | Message::Send | Message::Stop => {
-                self.live_update(message)
-            }
+            Message::Started(..)
+            | Message::RuntimeNotice(_)
+            | Message::Send
+            | Message::Stop
+            | Message::RestoreDraft { .. }
+            | Message::DiscardDraft { .. } => self.live_update(message),
             other => return self.pane_update(other),
         }
         Task::none()

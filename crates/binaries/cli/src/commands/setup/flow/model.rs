@@ -258,7 +258,7 @@ fn effort_item(level: ReasoningLevel) -> SelectItem {
         ReasoningLevel::Max => ("Maximum", "As much as the model allows."),
         _ => ("Other", "A level this hn-code does not describe."),
     };
-    SelectItem::new(&level.to_string(), label).describe(text)
+    SelectItem::new(level.wire_name(), label).describe(text)
 }
 
 /// The profile setting a thinking item stands for.

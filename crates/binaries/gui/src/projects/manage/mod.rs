@@ -13,7 +13,7 @@ use crate::theme;
 use crate::ui::{Look, MEDIUM};
 
 use super::dialog::{Dialog, DialogMsg};
-use super::state::{CatalogMsg, Tracked};
+use super::state::CatalogMsg;
 
 /// Project rename field id.
 pub(crate) const PROJECT_RENAME_ID: &str = "rename-project";
@@ -60,10 +60,7 @@ impl App {
             name: Some(name),
             default_branch: None,
         };
-        self.catalog_submit(
-            client_state::view::Intent::Mutate(update),
-            Tracked::RenameProject(project),
-        );
+        self.submit(client_state::view::Intent::Mutate(update));
     }
 
     /// Archives `project`. The master refuses while it has unarchived
@@ -76,10 +73,9 @@ impl App {
             }
             return;
         }
-        self.catalog_submit(
-            client_state::view::Intent::Mutate(Mutation::ArchiveProject { project }),
-            Tracked::ArchiveProject(project),
-        );
+        self.submit(client_state::view::Intent::Mutate(
+            Mutation::ArchiveProject { project },
+        ));
     }
 
     /// Unarchived sessions listed in `project`.

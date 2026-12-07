@@ -169,6 +169,7 @@ impl SessionModel {
             state: TurnState::Running {
                 phase: None,
                 round: 0,
+                since: header.occurred_at(),
             },
             usage: crate::view::UsageView::default(),
             rounds: Vec::new(),

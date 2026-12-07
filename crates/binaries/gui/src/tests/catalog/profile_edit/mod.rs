@@ -217,12 +217,16 @@ fn a_stale_edit_is_reported_keeps_the_changes_and_can_retry() {
         detail: RpcFailureDetail::None,
     });
     let status = IntentStatus::Failed(failure);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status,
+        action: None,
+    })));
     let form = app.profiles.as_ref().unwrap();
     let PhaseState::Failed(text) = &form.flow.submission.phases()[0].state else {
         panic!("a failed phase");
     };
-    assert!(text.contains("changed on the master first"), "{text}");
+    assert!(text.contains("conflicts with current state"), "{text}");
     assert!(!text.contains("revision mismatch"));
     assert_eq!(form.params.mode, ReasoningMode::Off);
     assert!(app.notice.is_none());

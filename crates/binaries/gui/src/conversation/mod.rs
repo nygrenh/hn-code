@@ -56,8 +56,10 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
         session: view.session,
         toggled: &app.toggled,
         approvals: &app.approvals,
+        model: &app.model,
         connected: app.sink.is_some(),
         view,
+        work: client_state::view::WorkStatus::of(view),
         regenerate: branch::regenerate_target(view),
         edit: app.catalog.edit.as_ref(),
     };
@@ -192,7 +194,7 @@ fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         "Sending needs a running client"
     };
     toolbar = toolbar.push(l.tip(send, hint, None, Top));
-    let body = container(column![input, toolbar].spacing(4))
+    let body = container(column![drafts(app, l), input, toolbar].spacing(4))
         .padding(iced::Padding {
             top: 10.0,
             right: 10.0,
@@ -202,6 +204,46 @@ fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         .style(theme::composer(p, true));
     let body = crate::ui::shadowed(body, theme::composer_shadow(p), 16.0);
     container(body).max_width(COLUMN_W).padding([0, 24]).into()
+}
+
+fn drafts<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
+    use client_state::view::{DraftFailure, IntentFailure};
+    let session = app.active?;
+    let mut drafts = app.model.failed_drafts(session).peekable();
+    drafts.peek()?;
+    let muted = l.pal.muted;
+    let mut rows = column![].spacing(4);
+    for draft in drafts {
+        let reason = match &draft.failure {
+            DraftFailure::Failed(failure) => crate::errors::human_failure(failure),
+            DraftFailure::Uncertain => {
+                "Delivery is unconfirmed. The message may still be sent.".into()
+            }
+            DraftFailure::Conflict(problem) => {
+                crate::errors::human_failure(&IntentFailure::Conflict(problem.clone()))
+            }
+        };
+        let preview: String = draft.text.chars().take(100).collect();
+        let id = draft.intent;
+        let copy = button(l.label("Copy to composer", 11.5, muted)).on_press_maybe(
+            app.input
+                .text()
+                .trim()
+                .is_empty()
+                .then_some(Message::RestoreDraft { session, draft: id }),
+        );
+        let discard = button(l.label("Discard copy", 11.5, muted)).on_press_maybe(
+            app.sink
+                .is_some()
+                .then_some(Message::DiscardDraft { session, draft: id }),
+        );
+        rows = rows.push(column![
+            l.label(reason, 11.5, muted),
+            l.label(preview, 11.5, muted),
+            row![copy, discard].spacing(4),
+        ]);
+    }
+    Some(container(scrollable(rows)).max_height(160).into())
 }
 
 /// The pane body for the active session.

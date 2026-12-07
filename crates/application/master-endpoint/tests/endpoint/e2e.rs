@@ -64,7 +64,7 @@ pub(crate) async fn completed(events: &mut EventStream, intent: IntentId) -> Int
             .await
             .expect("the intent finished in time")
             .expect("the runtime is running");
-        if let RuntimeEvent::Client(ClientEvent::Intent { id, status }) = event
+        if let RuntimeEvent::Client(ClientEvent::Intent { id, status, .. }) = event
             && id == intent
         {
             match status {

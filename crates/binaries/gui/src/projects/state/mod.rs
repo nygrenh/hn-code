@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use client_state::re_exports::{MasterId, ProjectId, SessionId, TurnId};
@@ -12,51 +12,8 @@ use iced::widget::text_editor;
 use super::dialog::{Dialog, DialogMsg};
 use super::offers::{ModeChoice, Offers, ProfileChoice};
 
-/// Catalog intents whose outcome is still tracked; the oldest is forgotten first.
-pub(crate) const MAX_TRACKED: usize = 256;
 /// Search results asked of each master.
 pub(crate) const SEARCH_LIMIT: u16 = 50;
-
-/// What a tracked catalog intent was for.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Tracked {
-    /// A master's model profiles.
-    Profiles(MasterId),
-    /// What a master offers (its modes).
-    Info(MasterId),
-    /// A title search on one master.
-    Search(MasterId, String),
-    /// A rename.
-    Rename(Q<SessionId>),
-    /// An archive.
-    Archive(Q<SessionId>),
-    /// An unarchive.
-    Unarchive(Q<SessionId>),
-    /// A delete.
-    Delete(Q<SessionId>),
-    /// A project registration.
-    Register(MasterId),
-    /// A project rename.
-    RenameProject(Q<ProjectId>),
-    /// A project archive.
-    ArchiveProject(Q<ProjectId>),
-    /// A project unarchive.
-    UnarchiveProject(Q<ProjectId>),
-    /// An active-branch switch.
-    Branch(Q<SessionId>),
-    /// A regenerate.
-    Regenerate(Q<SessionId>),
-    /// An edit and resend; the text comes back to the editor if it fails.
-    Edit(Q<SessionId>, TurnId, String),
-    /// A new model profile.
-    AddProfile(MasterId),
-    /// A replaced profile key.
-    ProfileSecret(MasterId),
-    /// An edited model profile.
-    UpdateProfile(MasterId),
-    /// A model catalogue page, numbered by the profile form.
-    Models(MasterId, u64),
-}
 
 /// A user message being edited for resend.
 pub(crate) struct EditDraft {
@@ -66,6 +23,7 @@ pub(crate) struct EditDraft {
     pub(crate) turn: TurnId,
     /// The edited text.
     pub(crate) content: text_editor::Content,
+    pub(crate) sending: Option<IntentId>,
 }
 
 impl fmt::Debug for EditDraft {
@@ -95,11 +53,6 @@ pub(crate) struct Catalog {
     pub(crate) offers: HashMap<MasterId, Offers>,
     /// Masters asked for their offers on the current connection.
     pub(crate) requested: HashSet<MasterId>,
-    /// Masters whose offer read failed on this connection; asked again only
-    /// on reconnect or an explicit refresh.
-    pub(crate) offers_failed: HashSet<MasterId>,
-    /// Tracked intents by id.
-    pub(crate) tracked: BTreeMap<IntentId, Tracked>,
     /// Composer overrides per session, applied to every turn sent from it.
     pub(crate) overrides: HashMap<Q<SessionId>, TurnOverrides>,
     /// Whether archived projects and sessions are listed.

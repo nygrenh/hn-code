@@ -50,7 +50,7 @@ pub(crate) fn last_message(view: &SessionView) -> Option<(TurnId, String)> {
                 ContentView::Blob { preview, .. } => preview.clone(),
             })
         }
-        _ => None,
+        TranscriptEntry::User(_) | TranscriptEntry::Block(_) | TranscriptEntry::Tool(_) => None,
     })?;
     Some((turn.id, text))
 }

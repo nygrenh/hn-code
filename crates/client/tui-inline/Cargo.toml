@@ -10,6 +10,7 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+client-present = { workspace = true }
 client-state = { workspace = true }
 error-base = { workspace = true }
 crossterm = { workspace = true }

@@ -18,7 +18,6 @@ pub(crate) enum RowId {
     /// How a turn ended.
     Ending(TurnId),
     /// The note on a turn's rows this build cannot show.
-    Unsupported(TurnId),
     /// A turn's branch navigation and Regenerate.
     Branch(TurnId),
 }
@@ -47,7 +46,6 @@ pub(crate) fn row_id(entry: &TranscriptEntry) -> Option<RowId> {
         TranscriptEntry::User(m) => Some(RowId::User(m.message_id)),
         TranscriptEntry::Block(b) => Some(RowId::Block(b.id)),
         TranscriptEntry::Tool(t) => Some(RowId::Tool(t.id)),
-        _ => None,
     }
 }
 

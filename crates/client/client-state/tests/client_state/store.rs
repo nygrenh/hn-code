@@ -726,3 +726,33 @@ fn integrity_failure_drops_the_cached_session() {
         session: SESSION
     }));
 }
+
+#[test]
+fn restored_send_keeps_its_text_when_its_master_is_unavailable() {
+    use hn_code_client_state::view::{DraftFailure, IntentId};
+
+    let mut previous = ready(durable());
+    let (_, effects) = previous.intent(turn("recover after restart"));
+    let stored = stored(&effects).remove(0);
+    let mut reopened = Harness::with_config(durable());
+    reopened.input(Input::AddMaster(MasterSpec {
+        id: master(),
+        label: "gone".into(),
+        endpoints: Vec::new(),
+        auto_connect: false,
+        ticket: None,
+        state: MasterState::Revoked,
+    }));
+    let effects = claim(&mut reopened, 42, stored);
+    assert_eq!(
+        statuses(&effects, IntentId::new(42)),
+        [&IntentStatus::Failed(IntentFailure::MasterUnavailable)]
+    );
+    let requests = reopened.state.requests();
+    let draft = requests.failed_drafts(qsession()).next().unwrap();
+    assert_eq!(draft.text.as_ref(), "recover after restart");
+    assert_eq!(
+        draft.failure,
+        DraftFailure::Failed(IntentFailure::MasterUnavailable)
+    );
+}

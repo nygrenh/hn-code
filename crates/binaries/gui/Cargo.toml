@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 client-cache-sqlite = { workspace = true }
+client-present = { workspace = true }
 client-runtime = { workspace = true }
 client-state = { workspace = true }
 key-store = { workspace = true }
@@ -35,6 +36,7 @@ serde-base = { workspace = true }
 # select! over runtime events and snapshots; blocking file I/O off the executor.
 tokio = { workspace = true, features = ["macros", "rt"] }
 tracing = { workspace = true }
+time = { workspace = true, features = ["local-offset"] }
 
 [dev-dependencies]
 # Smoke test: a fake OpenRouter provider for the loopback master.

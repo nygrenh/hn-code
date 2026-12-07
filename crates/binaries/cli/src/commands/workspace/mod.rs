@@ -159,7 +159,7 @@ async fn enqueue(
                 .workspace_action(item_id)
                 .and_then(|action| match &action.state {
                     WorkspaceActionState::Finished(result) => Some(result.clone()),
-                    _ => None,
+                    WorkspaceActionState::Running(_) => None,
                 }))
         })
         .await?;
@@ -179,7 +179,9 @@ fn print_result(result: &WorkspaceActionResult) -> Result<(), Error> {
     for line in result.output_preview.lines() {
         output::line(line)?;
     }
-    let mut parts = vec![result.outcome.to_string()];
+    let mut parts = vec![
+        client_present::workspace_outcome(result.outcome).headline(client_present::Case::Lower),
+    ];
     if let Some(code) = result.exit_code {
         parts.push(format!("exit {code}"));
     }

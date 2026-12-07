@@ -174,13 +174,14 @@ fn pairing_step(
         }) if changed == master && phase.is_terminal() => {
             return Err(cli_err!(
                 Unreachable,
-                format!("the master cannot be used ({phase:?})")
+                client_present::master_phase(phase, Some(master))
+                    .headline(client_present::Case::Lower)
             ));
         }
         RuntimeEvent::WrongMasterKey { master: wrong } if wrong == master => {
             return Err(cli_err!(
                 Unreachable,
-                "the peer is not the master the invite names"
+                "the master identity does not match the invitation"
             ));
         }
         RuntimeEvent::LocalStoreFailed {

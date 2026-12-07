@@ -10,7 +10,6 @@ use client_state::view::{
 
 use crate::app::App;
 use crate::model::Model;
-use crate::projects::Tracked;
 use crate::wizard::PhaseState;
 
 use super::{Editing, MAX_PROFILE_NAME, ParamsDraft, ProfileForm, RoutingDraft, Task};
@@ -55,7 +54,7 @@ impl ProfileForm {
             ProviderKind::OpenRouter => {
                 ProviderView::OpenRouter(Box::new(self.routing.to_view(model_name)?))
             }
-            _ => return Err("This provider needs a newer hn-code"),
+            ProviderKind::Unknown(_) => return Err("This provider needs a newer hn-code"),
         };
         Ok(Checked {
             master,

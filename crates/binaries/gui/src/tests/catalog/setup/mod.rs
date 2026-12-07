@@ -22,6 +22,7 @@ fn offered(app: &mut App) {
         (ProviderKind::OpenAi, "OpenAI-compatible".into()),
         (ProviderKind::OpenRouter, "OpenRouter".into()),
     ];
+    super::seed_offers(app, master);
 }
 
 fn steps(app: &App) -> Vec<Step> {
@@ -44,10 +45,16 @@ fn provider_kinds_show_loading_failed_then_a_recommended_default() {
     pm(&mut app, ProfilesMsg::Add);
     assert!(blocked(&app).unwrap().contains("Loading providers"));
     drop(app.view());
-    app.catalog.offers_failed.insert(master);
+    super::read_reply(
+        &mut app,
+        client_state::view::ReadRequest::GetMasterInfo(master),
+        Err(client_state::view::IntentFailure::Timeout),
+    );
     assert!(blocked(&app).unwrap().contains("Could not read"));
     drop(app.view());
-    app.catalog.offers_failed.remove(&master);
+    std::sync::Arc::make_mut(&mut app.model)
+        .reads
+        .remove(&client_state::view::ReadRequest::GetMasterInfo(master));
     offered(&mut app);
     pm(&mut app, ProfilesMsg::ShowKey(false));
     assert_eq!(

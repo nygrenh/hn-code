@@ -104,6 +104,7 @@ impl MasterState {
                 include_terminal,
             } => self.open_queue(ctx, id, *session.id(), include_terminal),
             Intent::CloseQueue(session) => self.close_queue(ctx, id, *session.id()),
+            Intent::DiscardFailedDraft { .. } => {}
             Intent::ResolveConflict {
                 intent, resolution, ..
             } => self.resolve_conflict(ctx, id, intent, resolution),

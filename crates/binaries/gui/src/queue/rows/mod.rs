@@ -42,7 +42,7 @@ pub(crate) struct Row<'a> {
     pub(crate) failure: Option<FailureClass>,
     pub(crate) kind: Option<ItemKind>,
     pub(crate) delivery: Option<Delivery>,
-    pub(crate) preview: &'a str,
+    pub(crate) preview: String,
     /// Whether every shown value is confirmed.
     pub(crate) settled: bool,
     /// Unconfirmed changes shown in the row.
@@ -75,9 +75,10 @@ impl Row<'_> {
 impl LaneRows<'_> {
     /// The lane heading.
     pub(crate) fn title(&self) -> String {
+        let heading = client_present::lane_kind(self.kind).headline;
         match self.key {
-            Some(key) => format!("{} lane · {key}", self.kind),
-            None => format!("{} lane", self.kind),
+            Some(key) => format!("{heading} · {key}"),
+            None => heading.into_owned(),
         }
     }
 }
@@ -99,7 +100,6 @@ pub(crate) fn lanes(view: &QueueView) -> Vec<LaneRows<'_>> {
         .filter_map(|entry| match entry {
             QueueEntry::Item(row) => row.item.retry_of,
             QueueEntry::Provisional(provisional) => provisional.retry_of,
-            _ => None,
         })
         .collect();
     view.lanes
@@ -135,7 +135,7 @@ fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) 
                 failure: item.failure_class,
                 kind: Some(item.kind),
                 delivery: item.delivery,
-                preview: &item.preview,
+                preview: client_present::queue_row_text(entry),
                 settled: found.is_settled(),
                 intents: &found.pending,
                 up: at
@@ -160,7 +160,7 @@ fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) 
             failure: None,
             kind: provisional.kind,
             delivery: provisional.delivery,
-            preview: &provisional.preview,
+            preview: client_present::queue_row_text(entry),
             settled: false,
             intents: std::slice::from_ref(&provisional.intent),
             up: None,
@@ -170,7 +170,6 @@ fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) 
             can_cancel: false,
             can_retry: false,
         }),
-        _ => None,
     }
 }
 
@@ -199,7 +198,7 @@ pub(crate) fn conflicts(view: &QueueView) -> Vec<Conflict<'_>> {
                     preview: &provisional.preview,
                 });
             }
-            _ => {}
+            QueueEntry::Provisional(_) => {}
         }
     }
     out

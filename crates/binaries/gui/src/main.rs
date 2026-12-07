@@ -5,6 +5,7 @@
 //! client runtime for every master paired with `hn-code masters add`, sharing the
 //! CLI's config directory; `--demo` shows built-in sample content instead.
 #![forbid(unsafe_code)]
+#![deny(clippy::use_debug)]
 
 use std::process::ExitCode;
 

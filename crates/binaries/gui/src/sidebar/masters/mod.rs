@@ -40,7 +40,7 @@ fn master<'a>(l: Look, m: &'a MasterRow) -> Element<'a, Message> {
         )
         .width(Fill)
         .clip(true),
-        l.label(m.status(), 11.0, p.faint),
+        l.label(crate::model::master_status(m), 11.0, p.faint),
     ]
     .spacing(6)
     .align_y(Center);

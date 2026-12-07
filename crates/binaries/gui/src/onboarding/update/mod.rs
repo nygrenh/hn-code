@@ -39,7 +39,9 @@ impl App {
                 self.onboarding.active = true;
             }
             OnbMsg::OpenChat => self.onboarding_open_chat(),
-            OnbMsg::Retry(master) => self.refresh_offers(master),
+            OnbMsg::Retry(master) => {
+                let _ = self.refresh_offers(master);
+            }
         }
         Task::none()
     }

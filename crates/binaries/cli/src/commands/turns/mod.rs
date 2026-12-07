@@ -159,10 +159,10 @@ pub(crate) fn auth_hint(profile: Option<&str>) -> String {
 
 fn turn_json(turn: &TurnView, finish: &TurnFinish, text: &str) -> serde_json::Value {
     let mut fields = serde_json::Map::from_iter([
-        (String::from("outcome"), json!(finish.outcome.to_string())),
+        (String::from("outcome"), json!(finish.outcome.wire_name())),
         (
             String::from("failure_class"),
-            json!(finish.failure_class.map(|class| class.to_string())),
+            json!(finish.failure_class.map(|class| class.wire_name())),
         ),
         (String::from("message"), json!(finish.message)),
         (
@@ -224,7 +224,7 @@ pub(crate) async fn stop(
         let targets: Vec<_> = accepted
             .targets
             .iter()
-            .map(|target| json!({ "item": target.item.to_string(), "state": target.state.to_string() }))
+            .map(|target| json!({ "item": target.item.to_string(), "state": target.state.wire_name() }))
             .collect();
         output::json_line(&json!({
             "stop_item": accepted.stop_item.to_string(),

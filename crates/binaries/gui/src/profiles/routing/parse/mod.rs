@@ -35,9 +35,11 @@ pub(super) fn slugs(text: &str, why: &'static str) -> Result<Vec<String>, &'stat
 }
 
 pub(super) fn quantization(name: &str) -> Option<Quantization> {
-    (1..=9)
-        .map(Quantization::from_code)
-        .find(|q| q.name() == Some(name))
+    (1..=9).map(Quantization::from_code).find(|q| {
+        client_present::quantization(*q)
+            .headline
+            .eq_ignore_ascii_case(name)
+    })
 }
 
 pub(super) fn positive(text: &str, why: &'static str) -> Result<Option<u32>, &'static str> {

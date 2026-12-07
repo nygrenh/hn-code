@@ -12,7 +12,7 @@ use crate::ui::Look;
 
 use super::edit::EDITOR_ID;
 use super::view::text_btn;
-use super::{Editing, Load, QueueMsg};
+use super::{Editing, QueueMsg};
 
 fn msg(m: QueueMsg) -> Message {
     Message::Queue(m)
@@ -25,7 +25,9 @@ pub(crate) fn attempt_line(a: &AttemptView) -> String {
         .map_or_else(|| "running".to_owned(), |at| format!("finished {at}"));
     format!(
         "Attempt {} · started {} · {finished} · {}",
-        a.attempt, a.started_at, a.state
+        a.attempt,
+        a.started_at,
+        client_present::attempt_state(a.state).headline(client_present::Case::Lower)
     )
 }
 
@@ -54,10 +56,14 @@ pub(super) fn editor<'a>(l: Look, editing: &'a Editing) -> Element<'a, Message> 
         .min_height(60)
         .max_height(200)
         .style(crate::theme::editor(p));
-    let (hint, color) = match &editing.load {
-        Load::Ready => ("Saving replaces the whole queued message.", p.faint),
-        Load::Failed(why) => (why.as_str(), p.red),
-        Load::Item(_) | Load::Blob(..) => ("Loading the whole message…", p.faint),
+    let (hint, color) = if let Some(why) = &editing.issue {
+        (why.as_str(), p.red)
+    } else if editing.saving.is_some() {
+        ("Waiting for the update to finish…", p.faint)
+    } else if editing.ready() {
+        ("Saving replaces the whole queued message.", p.faint)
+    } else {
+        ("Loading the whole message…", p.faint)
     };
     let save = editing.ready().then(|| msg(QueueMsg::SaveEdit));
     let mut out = column![

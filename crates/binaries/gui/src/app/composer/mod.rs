@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{Mode, SessionStatus, TurnState};
+use client_state::view::{Mode, MutationKind, PendingState, SessionStatus, Target, WorkStatus};
 
 use crate::model::phase_text;
 use crate::projects::{ModeChoice, Offers, ProfileChoice};
@@ -20,10 +20,14 @@ impl App {
         let Some(id) = self.active.filter(|_| self.sink.is_some()) else {
             return false;
         };
-        let running_turn = self.model.transcript(id).is_some_and(|view| {
-            view.active_turns()
-                .any(|turn| matches!(turn.state, TurnState::Running { .. }))
-        });
+        let running_turn = self.model.transcript(id).and_then(WorkStatus::of).is_some();
+        if self
+            .model
+            .pending_for(Target::Session(id))
+            .is_some_and(|pending| pending.kind == MutationKind::Stop)
+        {
+            return false;
+        }
         let busy = self.model.row(id).is_some_and(|row| {
             matches!(
                 row.status,
@@ -35,6 +39,19 @@ impl App {
 
     /// The composer's connection hint.
     pub(crate) fn composer_status(&self) -> String {
+        if let Some(pending) = self
+            .active
+            .and_then(|id| self.model.pending_for(Target::Session(id)))
+        {
+            return match pending.state {
+                PendingState::InFlight if pending.kind == MutationKind::Stop => "Stopping…",
+                PendingState::InFlight => "Sending…",
+                PendingState::Queued => "Waiting to send",
+                PendingState::Uncertain => "Waiting for confirmation",
+                PendingState::Conflict(_) => "A change needs your attention",
+            }
+            .into();
+        }
         match &self.link {
             Link::Demo => "Demo content; nothing is sent".into(),
             Link::Starting => "Starting the client…".into(),

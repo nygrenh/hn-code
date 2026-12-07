@@ -44,7 +44,7 @@ async fn slow_consumer_gets_resync_and_never_blocks_the_runtime() {
         // After the resync marker, the newest events are still delivered in order.
         let mut seen_last = false;
         while let Some(event) = slow.try_next() {
-            if let RuntimeEvent::Client(ClientEvent::Intent { id, status }) = event {
+            if let RuntimeEvent::Client(ClientEvent::Intent { id, status, .. }) = event {
                 assert_eq!(status, IntentStatus::Failed(IntentFailure::UnknownMaster));
                 seen_last |= id == last;
             }

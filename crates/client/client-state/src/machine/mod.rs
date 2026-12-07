@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Instant;
 
 use id_base::{MasterId, SessionId};
@@ -13,8 +14,9 @@ use crate::master::{Ctx, MasterState};
 use crate::ports::{CachedMaster, Clock, Entropy, SystemClock};
 use crate::store::{ClaimedIntent, StoreWrite};
 use crate::view::{
-    AttentionView, ClientEvent, ConnectionView, Intent, IntentFailure, IntentId, IntentStatus,
-    MasterSpec, OutboxRow, QueueView, SessionListView, SessionView,
+    AttentionView, ClientEvent, ConnectionView, Fetch, Intent, IntentFailure, IntentId,
+    IntentReply, IntentStatus, MasterSpec, OutboxRow, QueueView, Remote, RequestViews,
+    SessionListView, SessionView,
 };
 
 /// One transport attempt. Runtime inputs echo it, so frames of an old connection
@@ -171,6 +173,7 @@ pub struct ClientState {
     clock: Box<dyn Clock>,
     masters: BTreeMap<MasterId, MasterState>,
     next_conn: u64,
+    requests: Arc<RequestViews>,
     last_wake: Option<Instant>,
 }
 
@@ -195,11 +198,12 @@ impl ClientState {
             clock: Box::new(SystemClock),
             masters: BTreeMap::new(),
             next_conn: 1,
+            requests: Arc::default(),
             last_wake: None,
         }
     }
 
-    /// Replaces the wall clock stored outbox entries are stamped and aged with.
+    /// Replaces the wall clock used for outbox timestamps and live progress observations.
     #[must_use]
     pub fn with_clock(mut self, clock: Box<dyn Clock>) -> Self {
         self.clock = clock;
@@ -218,6 +222,7 @@ impl ClientState {
             entropy: self.entropy.as_mut(),
             clock: self.clock.as_mut(),
             next_conn: &mut self.next_conn,
+            requests: &mut self.requests,
             effects: &mut effects,
         };
         match input {
@@ -239,6 +244,7 @@ impl ClientState {
                 if let Some(mut master) = self.masters.remove(&id) {
                     master.shut_down(&mut ctx);
                 }
+                Arc::make_mut(ctx.requests).forget_reads(id);
             }
             Input::Transport {
                 master,
@@ -268,13 +274,18 @@ impl ClientState {
                     master.on_encode_failed(&mut ctx, conn, corr);
                 }
             }
-            Input::Intent(id, intent) => match self.masters.get_mut(&intent.master()) {
-                Some(master) => master.on_intent(&mut ctx, id, intent),
-                None => ctx.emit(ClientEvent::Intent {
-                    id,
-                    status: IntentStatus::Failed(IntentFailure::UnknownMaster),
-                }),
-            },
+            Input::Intent(id, intent) => {
+                if let Intent::DiscardFailedDraft { session, draft } = intent {
+                    Arc::make_mut(ctx.requests).discard_draft(session, draft);
+                    ctx.intent(id, IntentStatus::Completed(IntentReply::Done));
+                } else {
+                    Arc::make_mut(ctx.requests).begin(id, &intent);
+                    match self.masters.get_mut(&intent.master()) {
+                        Some(master) => master.on_intent(&mut ctx, id, intent),
+                        None => ctx.intent(id, IntentStatus::Failed(IntentFailure::UnknownMaster)),
+                    }
+                }
+            }
             Input::CacheLoaded { master, cached } => {
                 if let Some(master) = self.masters.get_mut(&master) {
                     master.on_cache_loaded(&mut ctx, *cached);
@@ -300,6 +311,7 @@ impl ClientState {
                 entropy: self.entropy.as_mut(),
                 clock: self.clock.as_mut(),
                 next_conn: &mut self.next_conn,
+                requests: &mut self.requests,
                 effects: &mut effects,
             });
         }
@@ -322,6 +334,11 @@ impl ClientState {
         }
     }
 
+    /// Resource and action facts at the latest applied input.
+    pub fn requests(&self) -> &Arc<RequestViews> {
+        &self.requests
+    }
+
     /// The registered masters.
     pub fn masters(&self) -> impl Iterator<Item = MasterId> + '_ {
         self.masters.keys().copied()
@@ -336,6 +353,13 @@ impl ClientState {
     /// archive, unarchive, rename and delete already applied.
     pub fn session_list(&self, master: MasterId) -> Option<SessionListView> {
         self.masters.get(&master).map(MasterState::session_list)
+    }
+
+    /// Fetch status of the master's session list.
+    pub fn session_list_fetch(&self, master: MasterId) -> Option<Fetch> {
+        self.masters
+            .get(&master)
+            .map(MasterState::session_list_fetch)
     }
 
     /// One master's attention feed.
@@ -355,6 +379,13 @@ impl ClientState {
     /// unconfirmed changes laid over them.
     pub fn queue(&self, session: Q<SessionId>) -> Option<QueueView> {
         self.masters.get(&session.master())?.queue(*session.id())
+    }
+
+    /// A followed queue with its fetch state and provenance.
+    pub fn queue_remote(&self, session: Q<SessionId>) -> Remote<QueueView> {
+        self.masters
+            .get(&session.master())
+            .map_or_else(Remote::default, |master| master.queue_remote(*session.id()))
     }
 
     /// One master's unconfirmed changes, oldest first.

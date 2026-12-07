@@ -316,7 +316,7 @@ impl<O: Ops> SetupHost<O> {
         };
         match self.ops.policy_facts(&session).await {
             Ok(current) => {
-                let mode = mode_label(&current.mode.to_string());
+                let mode = client_present::mode(current.mode).headline;
                 let mut items = vec![SelectItem::new("keep", &format!("Keep as it is ({mode})"))];
                 items.extend(
                     ["agent", "plan", "ask"].map(|key| SelectItem::new(key, mode_label(key))),

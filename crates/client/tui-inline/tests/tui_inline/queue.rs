@@ -103,11 +103,11 @@ fn the_queue_panel_shows_live_items_with_the_steer_flag_above_the_status_line() 
             .position(|row| row.trim_end() == line)
             .unwrap_or_else(|| panic!("{line:?} missing from {screen:#?}"))
     };
-    let title = at("queue · ↑↓ select · K/J move · s steer · c cancel · Esc done");
-    let lane = at("turn lane");
+    let title = at("queue · ↑↓ select · K/J move · s change delivery · c cancel · Esc done");
+    let lane = at("Messages");
     let running = at("   1. running now  (running)");
     let first = at("›  2. first queued");
-    let steer = at("   3. steer me  [steer]");
+    let steer = at("   3. steer me  [during the current response]");
     assert!(title < lane && lane < running && running < first && first < steer);
     assert!(steer < at("idle"), "{screen:#?}");
     assert!(
@@ -262,9 +262,12 @@ fn a_memory_only_provisional_row_is_marked_not_saved() {
             .unwrap_or_else(|| panic!("{needle} in {rows:#?}"))
             .clone()
     };
-    assert!(row("kept").ends_with("kept  (sending)"), "{rows:#?}");
     assert!(
-        row("huge").ends_with("huge  (sending)  [not saved]"),
+        row("kept").ends_with("kept  (waiting to send)"),
+        "{rows:#?}"
+    );
+    assert!(
+        row("huge").ends_with("huge  (waiting to send)  [not saved]"),
         "{rows:#?}"
     );
 }

@@ -4,6 +4,8 @@
 //! view types. Ids print in their canonical text form.
 use crate::prelude::*;
 
+use client_present::{Case, project_name, session_name, session_status};
+
 use std::io::Write;
 
 use client_runtime::re_exports::{MasterState, RegistryRecord};
@@ -111,8 +113,8 @@ pub(crate) fn session(row: &SessionRow) -> Value {
         "id": row.id.id().to_string(),
         "project": row.project.to_string(),
         "title": row.title,
-        "title_source": row.title_source.to_string(),
-        "status": row.status.to_string(),
+        "title_source": row.title_source.wire_name(),
+        "status": row.status.wire_name(),
         "archived": row.archived,
         "unavailable": row.unavailable,
         "last_activity": row.last_activity.to_string(),
@@ -126,9 +128,9 @@ pub(crate) fn session(row: &SessionRow) -> Value {
 pub(crate) fn item(item: &WorkItemView) -> Value {
     json!({
         "id": item.id.id().to_string(),
-        "kind": item.kind.to_string(),
-        "lane": item.lane.to_string(),
-        "state": item.state.to_string(),
+        "kind": item.kind.wire_name(),
+        "lane": item.lane.wire_name(),
+        "state": item.state.wire_name(),
         "position": item.position,
         "preview": item.preview,
         "revision": item.revision,
@@ -138,7 +140,7 @@ pub(crate) fn item(item: &WorkItemView) -> Value {
         }),
         "turn": item.turn.map(|turn| turn.to_string()),
         "retry_of": item.retry_of.map(|item| item.to_string()),
-        "failure_class": item.failure_class.map(|class| class.to_string()),
+        "failure_class": item.failure_class.map(|class| class.wire_name()),
     })
 }
 
@@ -157,11 +159,11 @@ pub(crate) fn approval(approval: &ApprovalSummaryView) -> Value {
         "turn": approval.turn.to_string(),
         "tool_call": approval.call.to_string(),
         "tool": approval.tool,
-        "effects": approval.effects.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "effects": approval.effects.iter().map(|effect| effect.wire_name()).collect::<Vec<_>>(),
         "args_preview": approval.args_preview,
         "args_blob": approval.args.as_ref().map(|blob| blob.digest.to_string()),
         "requested_at": approval.requested_at.to_string(),
-        "state": approval.state.to_string(),
+        "state": approval.state.wire_name(),
         "by": approval.by.map(actor),
     })
 }
@@ -173,7 +175,7 @@ pub(crate) fn diff(diff: &DiffSummaryView) -> Value {
         .map(|file| {
             json!({
                 "path": file.path,
-                "change": file.change.to_string(),
+                "change": file.change.wire_name(),
                 "insertions": file.insertions,
                 "deletions": file.deletions,
             })
@@ -189,15 +191,15 @@ pub(crate) fn diff(diff: &DiffSummaryView) -> Value {
 
 pub(crate) fn action_result(result: &WorkspaceActionResult) -> Value {
     json!({
-        "outcome": result.outcome.to_string(),
-        "failure_class": result.failure_class.map(|class| class.to_string()),
+        "outcome": result.outcome.wire_name(),
+        "failure_class": result.failure_class.map(|class| class.wire_name()),
         "exit_code": result.exit_code,
         "revision_before": result.revision_before,
         "revision_after": result.revision_after,
         "output_preview": result.output_preview,
         "diff": result.diff.as_ref().map(diff),
         "duration_ms": result.duration_ms,
-        "effects": result.effects.map(|effects| effects.to_string()),
+        "effects": result.effects.map(|effects| effects.wire_name()),
     })
 }
 
@@ -207,22 +209,18 @@ pub(crate) fn project_text(project: &ProjectView) -> String {
     format!(
         "{}  {}  {} [{}]{archived}",
         project.id.id(),
-        project.name,
+        project_name(&project.name),
         project.repo_path,
         project.default_branch
     )
 }
 
 pub(crate) fn session_text(row: &SessionRow) -> String {
-    let title = if row.title.is_empty() {
-        "(untitled)"
-    } else {
-        &row.title
-    };
+    let title = session_name(&row.title);
     format!(
         "{}  {:<9}  {}  {title}",
         row.id.id(),
-        row.status.to_string(),
+        session_status(row.status).headline(Case::Lower),
         row.last_activity
     )
 }

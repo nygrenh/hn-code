@@ -95,7 +95,60 @@ fn cat(app: &mut App, m: CatalogMsg) {
 
 fn reply(app: &mut App, id: IntentId, reply: IntentReply) {
     let status = IntentStatus::Completed(reply);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status,
+        action: None,
+    })));
+}
+
+fn read_reply(
+    app: &mut App,
+    query: client_state::view::ReadRequest,
+    result: Result<IntentReply, client_state::view::IntentFailure>,
+) {
+    let mut model = (*app.model).clone();
+    model.set_read(query, result);
+    drop(app.update(Message::Snapshot(Arc::new(model))));
+}
+
+fn seed_offers(app: &mut App, master: MasterId) {
+    use client_state::view::{MasterInfoView, ReadRequest};
+    let offers = app.catalog.offers.get(&master).cloned().unwrap_or_default();
+    let model = Arc::make_mut(&mut app.model);
+    model.set_read(
+        ReadRequest::ListProfiles(master),
+        Ok(IntentReply::Profiles {
+            profiles: offers.profiles,
+            title_profile: None,
+        }),
+    );
+    model.set_read(
+        ReadRequest::GetMasterInfo(master),
+        Ok(IntentReply::MasterInfo(Box::new(MasterInfoView {
+            id: master,
+            name: "fixture".into(),
+            provider_kinds: offers.provider_kinds,
+            modes: offers.modes,
+            tools: vec![],
+        }))),
+    );
+}
+
+fn action_status(app: &mut App, (id, intent): &(IntentId, Intent), status: IntentStatus) {
+    use client_state::view::{IntentAction, Target};
+    let Intent::Mutate(mutation) = intent else {
+        panic!("expected a mutation")
+    };
+    let action = Some(Arc::new(IntentAction {
+        target: Target::of(mutation),
+        kind: mutation.kind(),
+    }));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: *id,
+        status,
+        action,
+    })));
 }
 
 /// The demo plus a second master `other` with one project and one session.

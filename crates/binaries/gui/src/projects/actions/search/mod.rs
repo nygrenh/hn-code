@@ -2,11 +2,12 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use client_state::re_exports::MasterId;
 use client_state::view::{IncludeArchived, Intent, MasterPhase, ReadRequest};
 
 use crate::app::App;
 
-use super::super::state::{SEARCH_LIMIT, SearchResults, Tracked};
+use super::super::state::{SEARCH_LIMIT, SearchResults};
 
 /// Longest search query, in bytes.
 const MAX_QUERY: usize = 200;
@@ -31,14 +32,17 @@ impl App {
             .map(|m| m.id)
             .collect();
         for master in ready {
-            let read = ReadRequest::SearchSessions {
-                master,
-                query: query.clone(),
-                project: None,
-                include_archived: IncludeArchived::Yes,
-                limit: SEARCH_LIMIT,
-            };
-            self.catalog_submit(Intent::Read(read), Tracked::Search(master, query.clone()));
+            self.submit(Intent::Read(search_read(master, query.clone())));
         }
+    }
+}
+
+pub(in crate::projects) fn search_read(master: MasterId, query: String) -> ReadRequest {
+    ReadRequest::SearchSessions {
+        master,
+        query,
+        project: None,
+        include_archived: IncludeArchived::Yes,
+        limit: SEARCH_LIMIT,
     }
 }

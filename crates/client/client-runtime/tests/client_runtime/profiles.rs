@@ -14,11 +14,9 @@ use crate::fake_profiles::{MODELS, PROFILE};
 
 async fn finished(events: &mut EventStream, id: IntentId) -> IntentStatus {
     wait_event(events, |event| match event {
-        RuntimeEvent::Client(ClientEvent::Intent { id: found, status })
-            if found == id && !matches!(status, IntentStatus::Queued) =>
-        {
-            Some(status)
-        }
+        RuntimeEvent::Client(ClientEvent::Intent {
+            id: found, status, ..
+        }) if found == id && !matches!(status, IntentStatus::Queued) => Some(status),
         _ => None,
     })
     .await

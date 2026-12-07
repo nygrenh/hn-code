@@ -1,0 +1,13 @@
+[package]
+name = "hn-code-client-present"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+client-state = { workspace = true }
+time = { workspace = true }
+time-base = { workspace = true }

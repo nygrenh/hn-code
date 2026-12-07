@@ -17,7 +17,7 @@ use crate::ui::{Look, MEDIUM};
 use super::super::detail::editor;
 use super::super::edit::EDIT_UNAVAILABLE;
 use super::super::{LaneRows, QueueMsg, Row, Shown, Target};
-use super::{msg, one_line, text_btn};
+use super::{msg, text_btn};
 
 /// Marks a row whose change is held in memory only.
 const UNSAVED: &str = "not saved";
@@ -43,9 +43,12 @@ pub(super) fn lane_view<'a>(
 
 fn state_text(shown: Shown) -> String {
     match shown {
-        Shown::Item(state) => state.to_string(),
-        Shown::Sending(OutboxState::Conflict) => "conflict".into(),
-        Shown::Sending(_) => "sending".into(),
+        Shown::Item(state) => {
+            client_present::item_state(state).headline(client_present::Case::Lower)
+        }
+        Shown::Sending(state) => {
+            client_present::outbox_state(state).headline(client_present::Case::Lower)
+        }
     }
 }
 
@@ -55,7 +58,14 @@ fn state_color(p: Pal, shown: Shown) -> Color {
         Shown::Item(ItemState::Failed | ItemState::Interrupted) => p.red,
         Shown::Item(ItemState::Queued) | Shown::Sending(OutboxState::Pending) => p.text,
         Shown::Sending(OutboxState::Conflict) => p.amber,
-        _ => p.faint,
+        Shown::Item(
+            ItemState::Succeeded
+            | ItemState::Stopped
+            | ItemState::Cancelled
+            | ItemState::Delivered
+            | ItemState::Unknown(_),
+        )
+        | Shown::Sending(OutboxState::Sent | OutboxState::Uncertain) => p.faint,
     }
 }
 
@@ -71,12 +81,16 @@ fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Ele
     let mut line = row![state].spacing(8).align_y(Center);
     if r.delivery == Some(Delivery::Steer) {
         line = line.push(
-            container(l.label("steer", 10.5, p.accent))
-                .padding([1, 6])
-                .style(theme::pill(p.accent_soft(), 100.0)),
+            container(l.label(
+                client_present::delivery(Delivery::Steer).headline(client_present::Case::Lower),
+                10.5,
+                p.accent,
+            ))
+            .padding([1, 6])
+            .style(theme::pill(p.accent_soft(), 100.0)),
         );
     }
-    line = line.push(l.label(one_line(r.preview), 12.5, p.text).width(Fill));
+    line = line.push(l.label(r.preview.clone(), 12.5, p.text).width(Fill));
     if r.unsaved(&app.model.unsaved) {
         let mark = l.label(UNSAVED, 11.0, p.amber);
         line = line.push(l.tip(mark, UNSAVED_TIP, None, Bottom));
@@ -97,11 +111,27 @@ fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Ele
             item: *item.id(),
             revision: r.revision,
         };
-        match &ui.editing {
-            Some(editing) if editing.target.item == t.item && editing.target.session == session => {
+        let pending = app
+            .model
+            .pending_for(client_state::view::Target::Queue(item));
+        match (&ui.editing, pending) {
+            (Some(editing), _)
+                if editing.target.item == t.item && editing.target.session == session =>
+            {
                 out = out.push(editor(l, editing));
             }
-            _ => out = out.push(actions(l, t, &r, app.edit_chunk(session).is_some())),
+            (_, Some(pending)) => {
+                let text = match &pending.state {
+                    client_state::view::PendingState::InFlight => "Saving…",
+                    client_state::view::PendingState::Queued => "Waiting to send",
+                    client_state::view::PendingState::Uncertain => "Waiting for confirmation",
+                    client_state::view::PendingState::Conflict(_) => {
+                        "Resolve the conflict to continue"
+                    }
+                };
+                out = out.push(l.label(text, 11.5, p.muted));
+            }
+            (_, None) => out = out.push(actions(l, t, &r, app.edit_chunk(session).is_some())),
         }
     }
     out.into()
@@ -130,8 +160,8 @@ fn actions<'a>(l: Look, t: Target, r: &Row<'_>, can_read: bool) -> Element<'a, M
     }
     if r.can_steer {
         let (label, to) = match r.delivery {
-            Some(Delivery::Steer) => ("Send as next turn", Delivery::NextTurn),
-            _ => ("Steer running turn", Delivery::Steer),
+            Some(Delivery::Steer) => ("Send after the response", Delivery::NextTurn),
+            Some(Delivery::NextTurn) | None => ("Send during the response", Delivery::Steer),
         };
         bar = bar.push(text_btn(
             l,

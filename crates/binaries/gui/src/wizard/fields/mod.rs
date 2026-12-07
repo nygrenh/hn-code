@@ -106,7 +106,7 @@ pub(crate) fn choice_card<'a, M: Clone + 'a>(
 /// A review block: a heading, its choices and an Edit button.
 pub(crate) fn review_section<'a, M: Clone + 'a>(
     l: Look,
-    title: &'a str,
+    title: impl iced::widget::text::IntoFragment<'a>,
     lines: &[(&'a str, String)],
     edit: M,
 ) -> Element<'a, M> {

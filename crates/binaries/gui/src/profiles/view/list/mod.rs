@@ -86,7 +86,10 @@ pub(super) fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         );
         let offers = app.catalog.offers.get(&master.id);
         let profiles = offers.map(|o| o.profiles.as_slice()).unwrap_or_default();
-        if app.catalog.offers_failed.contains(&master.id) {
+        if matches!(
+            app.profile_count_remote(master.id).fetch,
+            client_state::view::Fetch::Failed(_)
+        ) {
             col = col.push(l.label(
                 "Could not read the profiles; refresh to try again",
                 12.0,

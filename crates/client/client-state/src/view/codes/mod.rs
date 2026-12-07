@@ -16,13 +16,12 @@ macro_rules! view_code {
     ($(#[$meta:meta])* $name:ident { $($variant:ident = $value:literal => $text:literal),+ $(,)? }) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[non_exhaustive]
         pub enum $name {
             $(
                 #[doc = concat!("`", $text, "`.")]
                 $variant,
             )+
-            /// A value this build does not know; shown as `unknown (n)`.
+            /// A registry value this build does not know.
             Unknown(u16),
         }
 
@@ -43,23 +42,15 @@ macro_rules! view_code {
                 }
             }
 
-            /// The registry name, or `None` for an unknown code.
-            pub const fn name(self) -> Option<&'static str> {
+            /// The registry name for diagnostics and machine output. Use `code` to distinguish unknown codes.
+            pub const fn wire_name(self) -> &'static str {
                 match self {
-                    $(Self::$variant => Some($text),)+
-                    Self::Unknown(_) => None,
+                    $(Self::$variant => $text,)+
+                    Self::Unknown(_) => "unknown",
                 }
             }
         }
 
-        impl ::std::fmt::Display for $name {
-            fn fmt(&self, formatter: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-                match self.name() {
-                    Some(name) => formatter.write_str(name),
-                    None => write!(formatter, "unknown ({})", self.code()),
-                }
-            }
-        }
     };
 }
 

@@ -20,7 +20,7 @@ pub(super) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     let (modes, mode) = app.mode_picker();
     if modes.is_empty() {
         if let ModeChoice::Default(Some(current)) = mode {
-            line = line.push(l.mono(current.to_string(), 11.5, p.muted));
+            line = line.push(l.mono(crate::labels::mode_name(current), 11.5, p.muted));
         }
     } else {
         line = line.push(

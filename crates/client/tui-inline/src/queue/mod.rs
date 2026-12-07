@@ -2,17 +2,17 @@
 //! item the keys act on (S3-1 §3.6).
 use crate::prelude::*;
 
+use client_present::{Case, delivery, item_state, lane_kind, outbox_state, queue_row_text};
 use client_state::re_exports::ItemId;
 use client_state::view::{
-    Delivery, ItemState, OutboxPersistence, OutboxState, QueueEntry, QueueMove, QueueView,
-    WorkItemView,
+    Delivery, ItemState, OutboxPersistence, QueueEntry, QueueMove, QueueView, WorkItemView,
 };
 
 use crate::composer::ComposerKey;
 use crate::text::prefixed_rows;
 
 /// Title row while the panel has the keys.
-const FOCUSED: &str = "queue · ↑↓ select · K/J move · s steer · c cancel · Esc done";
+const FOCUSED: &str = "queue · ↑↓ select · K/J move · s change delivery · c cancel · Esc done";
 /// Title row otherwise.
 const UNFOCUSED: &str = "queue · Ctrl-O edit";
 
@@ -97,7 +97,13 @@ impl QueuePanel {
                 let row = match entry {
                     QueueEntry::Item(row) if is_live(&row.item) => {
                         position += 1;
-                        item_entry(index, position, &row.item, !row.is_settled())
+                        item_entry(
+                            index,
+                            position,
+                            &row.item,
+                            &queue_row_text(entry),
+                            !row.is_settled(),
+                        )
                     }
                     QueueEntry::Provisional(provisional) => Entry {
                         lane: index,
@@ -106,13 +112,9 @@ impl QueuePanel {
                         queued: false,
                         delivery: provisional.delivery,
                         text: format!(
-                            "   …  {}{}{}",
-                            one_line(&provisional.preview),
-                            if provisional.state == OutboxState::Conflict {
-                                "  (conflict)"
-                            } else {
-                                "  (sending)"
-                            },
+                            "   …  {}  ({}){}",
+                            queue_row_text(entry),
+                            outbox_state(provisional.state).headline(Case::Lower),
                             // Lost if hn-code exits before the master confirms it.
                             if provisional.persistence == OutboxPersistence::MemoryOnly {
                                 "  [not saved]"
@@ -121,7 +123,7 @@ impl QueuePanel {
                             }
                         ),
                     },
-                    _ => continue,
+                    QueueEntry::Item(_) => continue,
                 };
                 self.entries.push(row);
             }
@@ -131,7 +133,8 @@ impl QueuePanel {
                     .as_deref()
                     .map(|key| format!(" {key}"))
                     .unwrap_or_default();
-                self.lanes.push(format!("{} lane{key}", lane.kind));
+                self.lanes
+                    .push(format!("{}{key}", lane_kind(lane.kind).headline));
             }
         }
         let keep = self.selected.is_some_and(|item| {
@@ -169,7 +172,7 @@ impl QueuePanel {
     }
 
     /// Applies one key: `↑`/`k` and `↓`/`j` select, `K`/`J` move up or down,
-    /// `s` toggles steer, `c` or Delete cancels.
+    /// `s` toggles change delivery, `c` or Delete cancels.
     pub fn apply(&mut self, key: &ComposerKey) -> QueueAction {
         match key {
             ComposerKey::Up | ComposerKey::Char('k') => self.step(false),
@@ -280,7 +283,10 @@ impl QueuePanel {
         for entry in &self.entries {
             if lane != Some(entry.lane) {
                 lane = Some(entry.lane);
-                let title = self.lanes.get(entry.lane).map_or("lane", String::as_str);
+                let title = self
+                    .lanes
+                    .get(entry.lane)
+                    .map_or("Queue group", String::as_str);
                 body.push(Row::truncated(title, RowStyle::Bold, wrap));
             }
             let chosen = self.focused && entry.item.is_some() && entry.item == self.selected;
@@ -312,18 +318,25 @@ fn is_live(item: &WorkItemView) -> bool {
     )
 }
 
-fn item_entry(lane: usize, position: usize, item: &WorkItemView, pending: bool) -> Entry {
-    let steer = matches!(item.delivery, Some(Delivery::Steer));
-    let label = match one_line(&item.preview) {
-        preview if preview.is_empty() => item.kind.to_string(),
-        preview => preview,
-    };
+fn item_entry(
+    lane: usize,
+    position: usize,
+    item: &WorkItemView,
+    label: &str,
+    pending: bool,
+) -> Entry {
     let mut text = format!("{position:>2}. {label}");
-    if steer {
-        text.push_str("  [steer]");
+    if item.delivery == Some(Delivery::Steer) {
+        text.push_str(&format!(
+            "  [{}]",
+            delivery(Delivery::Steer).headline(Case::Lower)
+        ));
     }
     if item.state != ItemState::Queued {
-        text.push_str(&format!("  ({})", item.state));
+        text.push_str(&format!(
+            "  ({})",
+            item_state(item.state).headline(Case::Lower)
+        ));
     }
     if pending {
         text.push_str("  (saving)");
@@ -336,8 +349,4 @@ fn item_entry(lane: usize, position: usize, item: &WorkItemView, pending: bool) 
         delivery: item.delivery,
         text,
     }
-}
-
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

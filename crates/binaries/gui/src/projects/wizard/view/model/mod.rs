@@ -1,12 +1,11 @@
 //! The model and mode pages.
 use crate::prelude::*;
 
-use client_state::view::Mode;
+use client_state::view::{Fetch, Mode};
 use iced::widget::{Space, column, row};
 use iced::{Element, Fill};
 
 use crate::app::{App, Message};
-use crate::onboarding::Load;
 use crate::projects::ProfileChoice;
 use crate::ui::Look;
 use crate::wizard::{choice_card, field, outline, solid};
@@ -28,12 +27,13 @@ pub(super) fn model<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mes
             outline(l, "Try again", m(WizardMsg::Reload(master))),
         ]
     };
-    match app.wizard_load(master) {
-        Load::Loading => l
+    let remote = app.profile_count_remote(master);
+    match (remote.value, remote.fetch) {
+        (None, Fetch::Idle | Fetch::InFlight) => l
             .label(format!("Reading your models from {label}…"), 13.0, p.amber)
             .into(),
-        Load::Failed => retry(format!("Could not read the models from {label}.")).into(),
-        Load::Ready(0) => column![
+        (None, Fetch::Failed(_)) => retry(format!("Could not read the models from {label}.")).into(),
+        (Some(0), _) => column![
             l.label("You have no models yet.", 14.0, p.text),
             l.label(
                 "A model is the AI service hn-code talks to, such as OpenAI or OpenRouter, with your key for it.",
@@ -44,7 +44,7 @@ pub(super) fn model<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mes
         ]
         .spacing(10)
         .into(),
-        Load::Ready(_) => list(app, l, w, master),
+        (Some(_), _) => list(app, l, w, master),
     }
 }
 
@@ -91,21 +91,18 @@ fn list<'a>(
     .into()
 }
 
-const fn explain(mode: Mode) -> (&'static str, &'static str) {
+const fn explain(mode: Mode) -> &'static str {
     match mode {
-        Mode::Ask => (
-            crate::labels::mode_name(Mode::Ask),
-            "hn-code answers questions about your code. It only reads and never changes anything.",
-        ),
-        Mode::Plan => (
-            crate::labels::mode_name(Mode::Plan),
-            "hn-code looks through the project and writes a plan, without changing anything.",
-        ),
-        Mode::Agent => (
-            crate::labels::mode_name(Mode::Agent),
-            "hn-code edits files and runs commands to do the work, asking you before risky steps.",
-        ),
-        _ => ("Other", "Another way of working this master offers."),
+        Mode::Ask => {
+            "hn-code answers questions about your code. It only reads and never changes anything."
+        }
+        Mode::Plan => {
+            "hn-code looks through the project and writes a plan, without changing anything."
+        }
+        Mode::Agent => {
+            "hn-code edits files and runs commands to do the work, asking you before risky steps."
+        }
+        Mode::Unknown(_) => "Another way of working this master offers.",
     }
 }
 
@@ -124,7 +121,8 @@ pub(super) fn mode<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mess
     }
     let mut cards = column![].spacing(6);
     for mode in modes {
-        let (title, detail) = explain(mode);
+        let title = crate::labels::mode_name(mode);
+        let detail = explain(mode);
         cards = cards.push(choice_card(
             l,
             title,

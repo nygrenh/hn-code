@@ -121,7 +121,6 @@ fn a_long_message_is_read_through_its_blob_chunk_by_chunk() {
         let read = match step {
             BlobTextStep::Done(text) => break text,
             BlobTextStep::Read(read) => read,
-            other => panic!("unexpected step {other:?}"),
         };
         reads += 1;
         let ReadRequest::ReadBlob { offset, len, .. } = read else {

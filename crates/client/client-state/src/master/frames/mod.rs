@@ -113,6 +113,7 @@ impl MasterState {
         // An unknown must-understand push ends that sub locally (S3-2 §6.2).
         if let Some(target) = self.subs.drop_sub(header.sub) {
             self.subs.unwant(target);
+            self.fail_feed(target, IntentFailure::MasterUnavailable);
             if let Target::Session(session) = target {
                 self.detach_session(ctx, session);
             }

@@ -25,15 +25,25 @@ fn blocked(app: &App) -> String {
 fn model_step_distinguishes_loading_failed_and_empty() {
     let (mut app, _) = demo();
     let master = app.model.masters[0].id;
-    app.catalog.tracked.clear();
     app.catalog.requested.remove(&master);
     model_page(&mut app);
     assert!(blocked(&app).starts_with("Reading your models"));
     drop(app.view());
-    app.catalog.offers_failed.insert(master);
+    super::super::read_reply(
+        &mut app,
+        client_state::view::ReadRequest::ListProfiles(master),
+        Err(client_state::view::IntentFailure::Timeout),
+    );
     assert!(blocked(&app).starts_with("Could not read"));
     drop(app.view());
-    app.catalog.offers_failed.clear();
+    super::super::read_reply(
+        &mut app,
+        client_state::view::ReadRequest::ListProfiles(master),
+        Ok(client_state::view::IntentReply::Profiles {
+            profiles: vec![],
+            title_profile: None,
+        }),
+    );
     app.catalog.requested.insert(master);
     assert_eq!(blocked(&app), "Add a model to continue");
     drop(app.view());
@@ -43,9 +53,9 @@ fn model_step_distinguishes_loading_failed_and_empty() {
 fn adding_a_model_keeps_the_draft_and_selects_the_new_model() {
     let (mut app, _) = demo();
     let master = app.model.masters[0].id;
-    app.catalog.tracked.clear();
     app.catalog.requested.insert(master);
     app.catalog.offers.entry(master).or_default().modes = vec![Mode::Ask];
+    super::super::seed_offers(&mut app, master);
     send(&mut app, WizardMsg::Open(Kind::Session));
     send(&mut app, WizardMsg::AddProject);
     send(&mut app, WizardMsg::Folder("/master/draft".into()));

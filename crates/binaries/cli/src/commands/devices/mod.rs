@@ -1,6 +1,8 @@
 //! `hn-code devices ls|rename|revoke` and `hn-code invites create|ls|revoke`.
 use crate::prelude::*;
 
+use client_present::{device_kind, device_name};
+
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::DeviceId;
 use client_state::view::{
@@ -246,7 +248,7 @@ pub(crate) fn device(row: &DeviceInfoView) -> Value {
     json!({
         "id": row.id.to_string(),
         "name": row.name,
-        "kind": row.kind.to_string(),
+        "kind": row.kind.wire_name(),
         "paired_at": row.paired_at.to_string(),
         "paired_via": row.paired_via.map(|invite| invite.to_string()),
         "last_seen": row.last_seen.to_string(),
@@ -259,7 +261,10 @@ pub(crate) fn device(row: &DeviceInfoView) -> Value {
 pub(crate) fn device_text(row: &DeviceInfoView) -> String {
     let mut text = format!(
         "{}  {}  {}  last seen {}",
-        row.id, row.name, row.kind, row.last_seen
+        row.id,
+        device_name(&row.name),
+        device_kind(row.kind).headline,
+        row.last_seen
     );
     if row.this_device {
         text.push_str("  (this device)");

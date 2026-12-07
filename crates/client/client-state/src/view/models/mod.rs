@@ -24,7 +24,7 @@ pub enum CatalogRefresh {
 }
 
 /// Which catalogue models to list.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ModelsQuery {
     /// Provider whose catalogue is read.
     pub provider: ProviderKind,

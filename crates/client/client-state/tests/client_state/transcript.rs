@@ -370,7 +370,7 @@ fn status_and_progress_are_shown_as_received() {
         session_changes(&effects).as_slice(),
         [SessionChange::Status(ViewStatus::Unknown(99))]
     ));
-    assert_eq!(ViewStatus::Unknown(99).to_string(), "unknown (99)");
+    assert_eq!(ViewStatus::Unknown(99).wire_name(), "unknown");
     let view = harness.session_view();
     assert!(view.archived);
     assert_eq!(view.server_head_seq, 12);
@@ -605,4 +605,65 @@ fn snapshots_share_finished_turns_structurally() {
     let after = harness.session_view();
     assert!(std::sync::Arc::ptr_eq(&before.turns[0], &after.turns[0]));
     assert_eq!(before.turns.len(), 1, "an old snapshot does not change");
+}
+
+#[test]
+fn work_status_keeps_the_phase_timestamp_until_the_phase_or_round_changes() {
+    use std::sync::{Arc, Mutex};
+
+    use event_records::re_exports::Timestamp;
+    use hn_code_client_state::view::WorkStatus;
+
+    struct TestClock(Arc<Mutex<Timestamp>>);
+    impl hn_code_client_state::Clock for TestClock {
+        fn now(&mut self) -> Result<Timestamp, hn_code_client_state::Error> {
+            Ok(*self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner))
+        }
+    }
+
+    let observed = Arc::new(Mutex::new(Timestamp::UNIX_EPOCH));
+    let mut harness = Harness::new();
+    harness.state = harness
+        .state
+        .with_clock(Box::new(TestClock(Arc::clone(&observed))));
+    harness.add_master(None);
+    harness.connect_ready();
+    let sub = harness.open_session();
+    let mut chain = Chain::new(SESSION);
+    let records = open_block_events(&mut chain);
+    feed(&mut harness, sub, records);
+    let initial = harness.session_view();
+    let work = WorkStatus::of(&initial).unwrap();
+    assert_eq!(work.since, initial.turn(TURN).unwrap().started_at);
+    assert_eq!(work.phase, None);
+
+    let send_progress = |harness: &mut Harness, time: i64, phase, round| {
+        *observed.lock().unwrap() = Timestamp::try_from(time).unwrap();
+        harness.push(
+            sub,
+            ServerBody::TurnProgress(TurnProgress {
+                turn_id: TURN,
+                phase,
+                round,
+                usage: None,
+            }),
+        );
+        WorkStatus::of(&harness.session_view()).unwrap()
+    };
+
+    let first = send_progress(&mut harness, 100, TurnPhase::STREAMING, 1);
+    let repeated = send_progress(&mut harness, 200, TurnPhase::STREAMING, 1);
+    assert_eq!(first, repeated);
+    assert_eq!(first.since.unix_millis(), 100);
+    let next_round = send_progress(&mut harness, 300, TurnPhase::STREAMING, 2);
+    assert_eq!(next_round.since.unix_millis(), 300);
+    let unknown = send_progress(&mut harness, 400, TurnPhase::new(99), 2);
+    assert_eq!(unknown.since.unix_millis(), 400);
+    assert_eq!(
+        unknown.phase,
+        Some(hn_code_client_state::view::TurnPhase::Unknown(99))
+    );
 }

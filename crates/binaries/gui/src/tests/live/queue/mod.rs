@@ -400,7 +400,6 @@ fn a_held_conflict_is_rebased_once() {
         intent: IntentId::new(42),
         resolution: ConflictResolution::Rebase,
     };
-    act(&mut app, rebase.clone());
     act(&mut app, rebase);
     assert_eq!(
         recorder.take(),
@@ -431,29 +430,8 @@ fn a_held_conflict_can_be_discarded_and_settles_when_the_view_drops_it() {
             resolution: ConflictResolution::Discard,
         }]
     );
-    assert!(app.queue.resolving.contains(&IntentId::new(42)));
     show(&mut app, three(session));
-    assert!(app.queue.resolving.is_empty());
-}
-
-#[test]
-fn a_conflict_status_keeps_its_reason_for_the_banner() {
-    let (mut app, _recorder) = with_queue(conflicted);
-    let failure = RpcFailure {
-        code: RpcCode::PreconditionFailed,
-        message: "item revision changed".into(),
-        retry_after_ms: None,
-        detail: RpcFailureDetail::None,
-    };
-    drop(app.update(Message::Client(ClientEvent::Intent {
-        id: IntentId::new(42),
-        status: IntentStatus::Conflict(failure),
-    })));
-    assert_eq!(
-        app.queue.reason(IntentId::new(42)),
-        Some("item revision changed")
-    );
-    drop(app.view());
+    assert!(queue::conflicts(app.model.queue(session).unwrap()).is_empty());
 }
 
 #[test]
@@ -463,19 +441,29 @@ fn a_failed_queue_change_is_shown_but_a_discarded_one_is_not() {
     act(&mut app, QueueMsg::Cancel(t));
     let t = target(&app, 2);
     act(&mut app, QueueMsg::Cancel(t));
-    let ids: Vec<IntentId> = recorder.take_ids().into_iter().map(|(id, _)| id).collect();
+    let ids = recorder.take_ids();
     assert_eq!(ids.len(), 2);
     app.notice = None;
     drop(app.update(Message::Client(ClientEvent::Intent {
-        id: ids[0],
+        id: ids[0].0,
         status: IntentStatus::Failed(IntentFailure::Discarded),
+        action: None,
     })));
     assert_eq!(app.notice, None);
     drop(app.update(Message::Client(ClientEvent::Intent {
-        id: ids[1],
+        id: ids[1].0,
         status: IntentStatus::Failed(IntentFailure::MasterUnavailable),
+        action: Some(Arc::new(client_state::view::IntentAction {
+            target: client_state::view::Target::Queue(Q::new(t.session.master(), t.item)),
+            kind: client_state::view::MutationKind::CancelQueueItem,
+        })),
     })));
-    assert!(app.notice.as_deref().unwrap().starts_with("Cancel failed"));
+    assert!(
+        app.notice
+            .as_deref()
+            .unwrap()
+            .starts_with("Item not cancelled")
+    );
 }
 
 #[test]

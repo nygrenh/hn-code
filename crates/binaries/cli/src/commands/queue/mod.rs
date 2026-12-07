@@ -4,6 +4,10 @@
 //! stale revision fails with exit 12 unless `--rebase` re-issues the edit.
 use crate::prelude::*;
 
+use client_present::{
+    Case, delivery, item_kind, item_state, lane_kind, outbox_state, queue_preview,
+};
+
 use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ItemId, SessionId};
@@ -106,22 +110,19 @@ async fn list_on(
 /// One text row of a queue item.
 pub(crate) fn item_text(item: &WorkItemView) -> String {
     let steer = if item.delivery == Some(Delivery::Steer) {
-        "  [steer]"
+        format!("  [{}]", delivery(Delivery::Steer).headline(Case::Lower))
     } else {
-        ""
+        String::new()
     };
     format!(
         "{}  {:<10} {:>3}  {:<11} {:<15} rev {}  {}{steer}",
         item.id.id(),
-        item.lane.to_string(),
+        lane_kind(item.lane).headline(Case::Lower),
         item.position,
-        item.state.to_string(),
-        item.kind.to_string(),
+        item_state(item.state).headline(Case::Lower),
+        item_kind(item.kind).headline(Case::Lower),
         item.revision,
-        item.preview
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
+        queue_preview(&item.preview, Some(item.kind)),
     )
 }
 
@@ -177,11 +178,10 @@ fn print_view(view: &QueueView, json: bool) -> Result<(), Error> {
                                 "saved": provisional.persistence == OutboxPersistence::Stored,
                             }
                         }),
-                        _ => json!({}),
                     })
                     .collect();
                 json!({
-                    "lane": lane.kind.to_string(),
+                    "lane": lane.kind.wire_name(),
                     "key": lane.key,
                     "entries": entries,
                 })
@@ -210,12 +210,9 @@ pub(crate) fn provisional_text(provisional: &ProvisionalItem) -> String {
         OutboxPersistence::Stored => "",
     };
     format!(
-        "pending  {}{marker}",
-        provisional
-            .preview
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
+        "{}  {}{marker}",
+        outbox_state(provisional.state).headline(Case::Lower),
+        queue_preview(&provisional.preview, provisional.kind)
     )
 }
 

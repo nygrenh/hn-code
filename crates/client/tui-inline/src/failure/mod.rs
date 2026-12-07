@@ -1,63 +1,51 @@
-//! What a failed turn means and what to do, under its footer.
-#![expect(unused_imports, reason = "the mandatory prelude import is unused here")]
+//! Terminal rendering of shared follow-up actions.
+#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::FailureClass;
+use std::collections::HashMap;
 
-/// The next step for `class`; the rejected-key case names its profile.
-pub(crate) fn failure_hint(class: FailureClass, profile: Option<&str>) -> Option<String> {
-    let hint = match class {
-        FailureClass::ProviderAuth => return Some(auth_hint(profile)),
-        FailureClass::ProviderBilling => {
-            "the provider account cannot pay for this request; add credits or pick another model"
-        }
-        FailureClass::ProviderRateLimited => {
-            "the provider is rate limiting requests; wait a moment and retry"
-        }
-        FailureClass::ProviderUnavailable => {
-            "the provider could not be reached or failed; retry later"
-        }
-        FailureClass::ProviderTimeout => "the provider took too long to answer; retry",
-        FailureClass::ProviderInvalidResponse => {
-            "the provider sent a response hn-code cannot use; retry or pick another model"
-        }
-        FailureClass::ProviderInvalidRequest => {
-            "the provider refused the request; check the model and the profile's settings"
-        }
-        FailureClass::ProviderModelUnavailable => {
-            "this model is not available with the account's or profile's settings; pick another \
-             model"
-        }
-        FailureClass::ContextTooLarge => {
-            "the conversation no longer fits the model's context; start a new session or pick a \
-             larger model"
-        }
-        FailureClass::NoProfile => "no model profile is set; choose one for the session",
-        FailureClass::RoundLimit => "the turn reached its tool-round limit",
-        FailureClass::TurnBudgetExceeded => "the turn used up its time budget",
-        FailureClass::WorkspaceError => "a workspace operation failed",
-        FailureClass::WorkspaceBusy => "the worktree stayed busy too long; retry when it is free",
-        FailureClass::ResourceBusy => "a resource stayed busy too long; retry later",
-        FailureClass::Internal => "hn-code hit an internal problem; the master log has details",
-        FailureClass::Rejected => "the queued change no longer applied",
-        _ => return None,
+use client_present::{Case, NextStep, Wording, profile_name};
+use client_state::re_exports::ProfileId;
+
+pub(crate) fn wording_lines(
+    wording: Wording,
+    profiles: &HashMap<ProfileId, String>,
+) -> impl Iterator<Item = String> {
+    let headline = wording.headline(Case::Lower);
+    let summary = match wording.detail {
+        Some(detail) => format!("{headline}: {detail}"),
+        None => headline,
     };
-    Some(hint.to_owned())
+    let next = wording.next.map(|next| next_step_text(next, profiles));
+    std::iter::once(summary).chain(next)
 }
 
-/// The provider's own words, quoted so they never read as hn-code's.
-pub(crate) fn provider_quote(detail: &str) -> String {
-    format!("provider said: \"{detail}\"")
-}
-
-/// What to do about a rejected API key.
-fn auth_hint(profile: Option<&str>) -> String {
-    match profile {
-        Some(name) => format!(
-            "the provider rejected the API key of profile \"{name}\"; replace it with `hn-code profiles update \"{name}\" --set-key`"
-        ),
-        None => String::from(
-            "the provider rejected the API key; replace it with `hn-code profiles update <profile> --set-key`",
-        ),
+fn next_step_text(next: NextStep, profiles: &HashMap<ProfileId, String>) -> String {
+    match next {
+        NextStep::ReplaceKey { profile } => {
+            let name = profile.and_then(|id| profiles.get(&id));
+            match name {
+                Some(name) => {
+                    let name = profile_name(name);
+                    format!(
+                        "replace the API key with `hn-code profiles update \"{name}\" --set-key`"
+                    )
+                }
+                None => String::from(
+                    "replace the API key with `hn-code profiles update <profile> --set-key`",
+                ),
+            }
+        }
+        NextStep::Reconnect { .. } => String::from("reconnect to the master"),
+        NextStep::Retry => String::from("try again"),
+        NextStep::UpdateApp => String::from("update hn-code"),
+        NextStep::ChooseModel => String::from("pick another model with `/model NAME`"),
+        NextStep::ChooseProfile => String::from("choose a profile with `/model NAME`"),
+        NextStep::ReviewProfile => String::from("review the profile's settings"),
+        NextStep::NewSession => String::from("start a new session"),
+        NextStep::Refresh => String::from("check the current state before trying again"),
+        NextStep::Pair => String::from("pair this device with the master"),
+        NextStep::ReviewBilling => String::from("review the provider account's billing settings"),
+        NextStep::ReviewWorkspace => String::from("check the workspace for changes"),
     }
 }

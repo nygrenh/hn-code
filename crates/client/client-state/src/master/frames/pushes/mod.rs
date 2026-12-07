@@ -155,9 +155,23 @@ impl MasterState {
         };
         if reason == EndReason::REPLAY_COMPLETE {
             self.subs.unwant(target);
+            match target {
+                Target::SessionList => {
+                    self.catalog.confirmed();
+                    ctx.emit(ClientEvent::SessionListChanged { master: self.id });
+                }
+                Target::Queue(session) => {
+                    if let Some(model) = self.queues.get_mut(&session) {
+                        model.finish_replay();
+                    }
+                }
+                Target::Session(_) | Target::Attention => {}
+            }
         } else if reason == EndReason::SHUTDOWN {
+            self.fail_feed(target, crate::view::IntentFailure::ConnectionLost);
             self.subs.suspend(target);
         } else {
+            self.fail_feed(target, crate::view::IntentFailure::MasterUnavailable);
             self.subs.unwant(target);
             if let Some(session) = session {
                 ctx.emit(ClientEvent::SessionGone {
@@ -210,6 +224,8 @@ impl MasterState {
         match result {
             Ok(()) => ctx.emit(ClientEvent::SessionListChanged { master: self.id }),
             Err(_) => {
+                self.catalog
+                    .fetch_failed(crate::view::IntentFailure::MalformedResponse);
                 // The feed cannot be resumed past a row we refuse; resync on reconnect.
                 self.violation(
                     ctx,
@@ -282,7 +298,9 @@ impl MasterState {
                 Ok(change) => changes.extend(change),
                 Err(UnknownBlock(block)) => unknown_block = Some(block),
             },
-            ServerBody::TurnProgress(progress) => changes.extend(model.apply_progress(&progress)),
+            ServerBody::TurnProgress(progress) => {
+                changes.extend(model.apply_progress(&progress, ctx.clock.now().ok()));
+            }
             ServerBody::ToolOutputDelta(delta) => match model.apply_tool_output(&delta) {
                 Ok(change) => changes.extend(change),
                 Err(UnknownCall(call)) => unknown_call = Some(call),

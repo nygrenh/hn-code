@@ -117,7 +117,10 @@ fn slash_commands_set_per_turn_overrides_or_explain_usage() {
         profile: None,
         mode: Some(Mode::Ask),
     };
-    assert_eq!(next_text(&next), "next turn: mode ask, session model");
+    assert_eq!(
+        next_text(&next),
+        "next response: answer questions, session model"
+    );
 }
 
 #[derive(Clone, Copy, Debug)]

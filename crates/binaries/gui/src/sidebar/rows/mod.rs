@@ -111,17 +111,38 @@ pub(crate) fn session<'a>(
     if selected {
         name = name.font(MEDIUM);
     }
-    let running = matches!(s.status, SessionStatus::Running);
+    let running = s.status == SessionStatus::Running;
+    let work = app
+        .model
+        .transcript(s.id)
+        .and_then(client_state::view::WorkStatus::of);
+    let label = work.and_then(|status| status.phase).map_or_else(
+        || {
+            client_present::session_status(s.status)
+                .headline
+                .into_owned()
+        },
+        |phase| client_present::turn_phase(phase).headline.into_owned(),
+    );
     let dot = l.status_dot(status_color(p, s.status), 6.0, running);
+    let dot = l.tip(
+        container(dot).width(12).center_x(12),
+        label.clone(),
+        None,
+        iced::widget::tooltip::Position::Bottom,
+    );
     let mut line = row![
         Space::new().width(indent),
-        container(dot).width(12).center_x(12),
+        dot,
         container(name.wrapping(text::Wrapping::None))
             .width(Fill)
             .clip(true),
     ]
     .spacing(6)
     .align_y(Center);
+    if running && selected {
+        line = line.push(l.label(label, 10.5, p.faint));
+    }
     if s.archived {
         line = line.push(l.label("archived", 10.5, p.faint));
     }

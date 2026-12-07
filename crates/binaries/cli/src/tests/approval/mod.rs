@@ -106,7 +106,7 @@ fn a_lost_approval_race_names_the_winner() {
     assert!(by_self.ends_with("approved by this device"), "{by_self}");
     let by_master = resolved_message(ApprovalState::TimedOut, Some(Actor::Master), Some(own));
     assert!(
-        by_master.ends_with("timed_out by the master"),
+        by_master.ends_with("approval timed out by the master"),
         "{by_master}"
     );
     let failure = IntentFailure::ApprovalResolved {
@@ -116,7 +116,10 @@ fn a_lost_approval_race_names_the_winner() {
     let error = Error::intent(&failure, Some(own), None);
     assert_eq!(error.kind(), ErrorKind::ApprovalResolved);
     assert_eq!(Exit::of(&error.kind()), Exit::ApprovalResolved);
-    assert!(error.message().contains("cancelled_by_stop"), "{error:?}");
+    assert!(
+        error.message().contains("approval cancelled by stop"),
+        "{error:?}"
+    );
 }
 
 #[test]

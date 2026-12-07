@@ -74,7 +74,9 @@ impl App {
     fn status_bar(&self, l: Look) -> Element<'_, Message> {
         let p = l.pal;
         let transcript = self.active.and_then(|id| self.model.transcript(id));
-        let status = transcript.map_or_else(String::new, |v| v.status.to_string());
+        let status = transcript.map_or_else(String::new, |v| {
+            client_present::session_status(v.status).headline(client_present::Case::Lower)
+        });
         let branch = transcript
             .and_then(|v| v.workspace.as_ref())
             .map_or_else(String::new, |w| w.branch.clone());

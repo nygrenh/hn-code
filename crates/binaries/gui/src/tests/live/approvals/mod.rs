@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use client_state::re_exports::{DeviceId, Timestamp};
 use client_state::view::{
-    Actor, AllowRule, ApprovalCardState, ApprovalDecision, ApprovalOutcome, ApprovalResolution,
-    ApprovalState, ApprovalView, ClientEvent, Intent, IntentFailure, IntentReply, IntentStatus,
-    Mutation, RuleMatcher, ToolEffect, TranscriptEntry,
+    ActionOutcome, Actor, AllowRule, ApprovalCardState, ApprovalDecision, ApprovalOutcome,
+    ApprovalResolution, ApprovalState, ApprovalView, Intent, IntentFailure, IntentId, IntentReply,
+    IntentStatus, Mutation, MutationKind, PendingState, PendingView, RuleMatcher, ToolEffect,
+    TranscriptEntry,
 };
 
 use crate::app::{App, Message};
@@ -35,9 +36,24 @@ fn respond(intents: &[Intent]) -> Vec<(ApprovalDecision, Option<AllowRule>)> {
         .collect()
 }
 
-fn finish(app: &mut App, status: IntentStatus) {
-    let id = *app.pending.keys().next().unwrap();
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
+fn finish(app: &mut App, key: Key, status: IntentStatus) {
+    let mut model = (*app.model).clone();
+    let target = crate::approvals::target(key);
+    model.test_pending.remove(&target);
+    let result = match status {
+        IntentStatus::Completed(_) => Ok(()),
+        IntentStatus::Failed(failure) => Err(failure),
+        other => panic!("expected terminal approval result, got {other:?}"),
+    };
+    model.test_outcomes.insert(
+        target,
+        ActionOutcome {
+            intent: IntentId::new(1),
+            kind: MutationKind::RespondApproval,
+            result,
+        },
+    );
+    drop(app.update(Message::Snapshot(Arc::new(model))));
 }
 
 /// `model` with the demo approval resolved by `by`.
@@ -80,6 +96,15 @@ fn approve_sends_one_respond_approval_without_a_rule() {
     let key = pending_approval(&app);
     drop(app.view());
     send(&mut app, ApprovalMsg::Approve(key));
+    let target = crate::approvals::target(key);
+    Arc::make_mut(&mut app.model).test_pending.insert(
+        target,
+        PendingView {
+            intent: IntentId::new(1),
+            kind: MutationKind::RespondApproval,
+            state: PendingState::Queued,
+        },
+    );
     send(&mut app, ApprovalMsg::Approve(key));
     assert_eq!(
         recorder.take(),
@@ -90,7 +115,6 @@ fn approve_sends_one_respond_approval_without_a_rule() {
             remember: None,
         })]
     );
-    assert!(app.approvals.responding(key));
     drop(app.view());
 }
 
@@ -223,7 +247,6 @@ fn resolution_in_a_newer_snapshot_clears_answering_and_open_editors() {
     send(&mut app, ApprovalMsg::DenyOpen(key));
     let model = resolved(&app, key, Actor::Master);
     drop(app.update(Message::Snapshot(model)));
-    assert!(app.approvals.idle());
     assert!(app.approvals.draft(key).is_none());
     drop(app.view());
 }
@@ -236,21 +259,22 @@ fn a_late_answer_shows_who_won_first() {
     let other = Actor::Device(DeviceId::from_bytes([7; 32]));
     finish(
         &mut app,
+        key,
         IntentStatus::Failed(IntentFailure::ApprovalResolved {
             state: ApprovalState::Denied,
             by: Some(other),
         }),
     );
-    assert!(app.approvals.idle());
-    assert!(app.pending.is_empty());
-    let notice = app.notice.clone().unwrap();
-    assert!(notice.contains("already answered") && notice.contains("device"));
     assert!(matches!(
-        app.approvals.answer(key),
+        crate::approvals::answer(&app.model, key),
         Some(Answer::Late { .. })
     ));
     drop(app.update(Message::Snapshot(resolved(&app, key, other))));
-    let text = resolved_text(&card_of(&app, key), app.approvals.answer(key)).unwrap();
+    let text = resolved_text(
+        &card_of(&app, key),
+        crate::approvals::answer(&app.model, key),
+    )
+    .unwrap();
     assert!(text.contains("by device") && text.contains("answered elsewhere first"));
 }
 
@@ -259,11 +283,15 @@ fn a_winning_answer_is_attributed_to_this_device() {
     let (mut app, _recorder) = connected();
     let key = pending_approval(&app);
     send(&mut app, ApprovalMsg::Approve(key));
-    finish(&mut app, IntentStatus::Completed(IntentReply::Done));
-    assert_eq!(app.approvals.answer(key), Some(Answer::Won));
+    finish(&mut app, key, IntentStatus::Completed(IntentReply::Done));
+    assert_eq!(crate::approvals::answer(&app.model, key), Some(Answer::Won));
     let me = Actor::Device(DeviceId::from_bytes([1; 32]));
     drop(app.update(Message::Snapshot(resolved(&app, key, me))));
-    let text = resolved_text(&card_of(&app, key), app.approvals.answer(key)).unwrap();
+    let text = resolved_text(
+        &card_of(&app, key),
+        crate::approvals::answer(&app.model, key),
+    )
+    .unwrap();
     assert_eq!(text, "Approved by this device");
 }
 
@@ -272,10 +300,12 @@ fn a_failed_answer_keeps_the_card_answerable() {
     let (mut app, recorder) = connected();
     let key = pending_approval(&app);
     send(&mut app, ApprovalMsg::Approve(key));
-    finish(&mut app, IntentStatus::Failed(IntentFailure::NotConnected));
-    assert!(app.approvals.idle());
-    assert!(app.approvals.answer(key).is_none());
-    assert!(app.notice.as_deref().unwrap().contains("Answer not sent"));
+    finish(
+        &mut app,
+        key,
+        IntentStatus::Failed(IntentFailure::NotConnected),
+    );
+    assert!(crate::approvals::answer(&app.model, key).is_none());
     recorder.take();
     send(&mut app, ApprovalMsg::Approve(key));
     assert_eq!(

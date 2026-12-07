@@ -7,7 +7,7 @@ use iced::Task;
 use crate::app::{App, Message};
 
 use super::super::dialog::{Dialog, DialogMsg};
-use super::super::state::Tracked;
+use client_state::view::Intent;
 
 impl App {
     pub(super) fn dialog_update(&mut self, message: DialogMsg) -> Task<Message> {
@@ -40,10 +40,11 @@ impl App {
                     dialog.note = Some("Name, path and master are required".into());
                     return Task::none();
                 };
-                let master = mutation.master();
-                if self.mutate(mutation, Tracked::Register(master))
+                if dialog.registering.is_none()
+                    && let Some(id) = self.submit_id(Intent::Mutate(mutation))
                     && let Some(dialog) = &mut self.catalog.dialog
                 {
+                    dialog.registering = Some(id);
                     dialog.note = Some("Registering…".into());
                 }
             }

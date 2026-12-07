@@ -112,7 +112,6 @@ pub struct ToolResultView {
 
 /// A tool call's progress.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum ToolCallState {
     /// Proposed by the model; waiting for policy, approval or a resource.
     Requested,
@@ -148,7 +147,6 @@ pub struct ApprovalResolution {
 
 /// An approval card's state.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum ApprovalCardState {
     /// Waiting for an answer.
     Pending,
@@ -253,7 +251,6 @@ pub struct WorkspaceActionResult {
 
 /// A workspace action's progress.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum WorkspaceActionState {
     /// Running, with live output.
     Running(LiveOutput),

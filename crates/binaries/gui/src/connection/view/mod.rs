@@ -79,7 +79,7 @@ fn master_row<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element<'a
     let (color, pulse) = phase_tone(p, m.phase);
     let last = m.last_ready.map_or_else(
         || String::from("never connected"),
-        |at| format!("connected {}", super::when::ago(at)),
+        |at| format!("connected {}", l.clock.when(at)),
     );
     let body = column![
         row![

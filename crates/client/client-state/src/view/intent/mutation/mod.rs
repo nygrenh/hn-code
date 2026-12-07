@@ -26,7 +26,6 @@ mod params;
 /// Long `markdown` is uploaded as a session blob first when it would not fit
 /// inline in the negotiated codec (S4 R-14).
 #[derive(Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum Mutation {
     /// Registers a repository as a project.
     RegisterProject {
@@ -344,7 +343,6 @@ enum Scope {
 
 /// Which change an outbox row holds.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[non_exhaustive]
 pub enum MutationKind {
     /// [`Mutation::RegisterProject`].
     RegisterProject,

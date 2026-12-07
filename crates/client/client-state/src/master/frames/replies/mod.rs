@@ -265,6 +265,7 @@ impl MasterState {
             }
             return;
         }
+        self.fail_feed(target, IntentFailure::Rejected(failure.clone()));
         match failure.code {
             RpcCode::Busy | RpcCode::Timeout | RpcCode::Unavailable | RpcCode::Internal => {
                 let delay = failure

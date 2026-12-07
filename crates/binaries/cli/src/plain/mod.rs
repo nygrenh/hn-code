@@ -110,6 +110,6 @@ pub(crate) fn finished_turn(
         .filter(|turn| turn.item_id == item)
         .find_map(|turn| match &turn.state {
             TurnState::Finished(finish) => Some((&**turn, finish)),
-            _ => None,
+            TurnState::Running { .. } => None,
         })
 }

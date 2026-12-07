@@ -2,6 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use client_state::view::{Fetch, RemoteSource};
 use iced::widget::{button, column, container, scrollable};
 use iced::{Color, Element, Fill};
 
@@ -18,7 +19,7 @@ fn msg(m: QueueMsg) -> Message {
     Message::Queue(m)
 }
 
-fn empty<'a>(l: Look, text: &'a str) -> Element<'a, Message> {
+fn empty<'a>(l: Look, text: impl iced::widget::text::IntoFragment<'a>) -> Element<'a, Message> {
     container(l.label(text, 13.0, l.pal.faint))
         .center(Fill)
         .into()
@@ -46,10 +47,35 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     if app.sink.is_none() {
         return empty(l, "The queue is shown while the client runs.");
     }
+    let remote = app.model.snapshot.queue_remote(session);
+    let retry = matches!(remote.fetch, Fetch::Failed(_)) || app.queue.refused == Some(session);
+    let status = match remote.fetch {
+        Fetch::Failed(failure) => Some(crate::errors::human_failure(&failure)),
+        Fetch::InFlight if remote.source == RemoteSource::Cache => {
+            Some("Refreshing saved queue data…".into())
+        }
+        Fetch::Idle | Fetch::InFlight if app.queue.refused == Some(session) => {
+            Some("The queue could not be opened".into())
+        }
+        Fetch::Idle | Fetch::InFlight => None,
+    };
+    let feedback = |message| {
+        column![
+            l.label(message, 12.5, l.pal.muted),
+            retry.then(|| text_btn(l, "Try again", l.pal.text, Some(msg(QueueMsg::Refresh)))),
+        ]
+        .spacing(4)
+    };
     let Some(view) = app.model.queue(session).filter(|v| v.loaded) else {
-        return empty(l, "Loading the queue…");
+        return match status {
+            Some(message) => container(feedback(message)).center(Fill).into(),
+            None => empty(l, "Loading the queue…"),
+        };
     };
     let mut body = column![].spacing(12).padding(10);
+    if let Some(message) = status {
+        body = body.push(feedback(message));
+    }
     if let Some(banner) = banner::banner(app, l, view) {
         body = body.push(banner);
     }

@@ -2,22 +2,15 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{
-    ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation, Replayed,
-};
+use client_state::view::{Intent, IntentFailure, IntentReply, IntentStatus, Mutation, Replayed};
 
 use crate::app::{App, Message};
 use crate::projects::{CatalogMsg, DialogMsg, archive_blocked};
 
-use super::{cat, demo, reply};
+use super::{action_status, cat, demo, reply};
 
 fn dialog(app: &mut App, m: DialogMsg) {
     cat(app, CatalogMsg::Dialog(m));
-}
-
-fn fail(app: &mut App, id: IntentId) {
-    let status = IntentStatus::Failed(IntentFailure::NotConnected);
-    drop(app.update(Message::Client(ClientEvent::Intent { id, status })));
 }
 
 #[test]
@@ -57,7 +50,6 @@ fn rename_project_sends_the_trimmed_name_against_the_shown_revision() {
         IntentReply::Project(updated, Replayed::No),
     );
     assert!(app.notice.is_none());
-    assert!(!app.catalog.tracked.contains_key(&sent[0].0));
 }
 
 #[test]
@@ -131,15 +123,23 @@ fn failed_project_rename_and_archive_become_the_notice() {
     dialog(&mut app, DialogMsg::RenameStart(project));
     dialog(&mut app, DialogMsg::RenameInput("renamed".into()));
     dialog(&mut app, DialogMsg::RenameSubmit);
-    let (id, _) = recorder.take().remove(0);
-    fail(&mut app, id);
+    let request = recorder.take().remove(0);
+    action_status(
+        &mut app,
+        &request,
+        IntentStatus::Failed(IntentFailure::NotConnected),
+    );
     let notice = app.notice.take().unwrap_or_default();
-    assert!(notice.starts_with("Project not renamed"), "{notice}");
+    assert!(notice.starts_with("Project not saved"), "{notice}");
 
     archive_all_sessions(&mut app);
     dialog(&mut app, DialogMsg::Archive(project));
-    let (id, _) = recorder.take().remove(0);
-    fail(&mut app, id);
+    let request = recorder.take().remove(0);
+    action_status(
+        &mut app,
+        &request,
+        IntentStatus::Failed(IntentFailure::NotConnected),
+    );
     let notice = app.notice.take().unwrap_or_default();
     assert!(notice.starts_with("Project not archived"), "{notice}");
 }

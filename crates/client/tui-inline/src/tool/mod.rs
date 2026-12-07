@@ -1,10 +1,14 @@
 //! Rows of tool calls and workspace actions: header, status, output tail, diff.
 use crate::prelude::*;
 
+use client_present::{
+    Case, approval_outcome, duration, effects, failure_class, plural, tool_status,
+    workspace_action, workspace_outcome,
+};
 use client_state::view::{
-    ApprovalCardState, ApprovalOutcome, ContentView, DiffSummaryView, FileChange, LiveOutput,
-    OutputTail, ToolCallState, ToolCallView, ToolResultView, WorkspaceActionResult,
-    WorkspaceActionState, WorkspaceActionView,
+    ApprovalCardState, ContentView, DiffSummaryView, FileChange, LiveOutput, OutputTail,
+    ToolCallState, ToolCallView, ToolResultView, WorkspaceActionResult, WorkspaceActionState,
+    WorkspaceActionView,
 };
 
 use crate::text::{cut_to_width, display_width, prefixed_rows, sanitize};
@@ -32,11 +36,15 @@ pub(crate) fn tool_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
             ApprovalCardState::Pending => String::from("awaiting approval"),
             ApprovalCardState::Resolved(resolution) => match &resolution.reason {
                 Some(reason) if !reason.is_empty() => {
-                    format!("{}: {reason}", approval_text(resolution.outcome))
+                    format!(
+                        "{}: {reason}",
+                        approval_outcome(resolution.outcome).headline(Case::Lower)
+                    )
                 }
-                _ => approval_text(resolution.outcome).to_owned(),
+                _ => approval_outcome(resolution.outcome)
+                    .headline(Case::Lower)
+                    .to_owned(),
             },
-            _ => String::from("approval"),
         };
         rows.extend(detail(&line, width));
     }
@@ -50,14 +58,13 @@ pub(crate) fn tool_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
             rows.extend(live_output(output, width));
         }
         ToolCallState::Completed(result) => rows.extend(result_rows(result, width)),
-        _ => rows.extend(detail("unknown state", width)),
     }
     rows
 }
 
 /// Rows of one workspace action in its current state.
 pub(crate) fn action_rows(action: &WorkspaceActionView, width: WrapWidth) -> Vec<Row> {
-    let title = format!("{}:", action.action);
+    let title = format!("{}:", workspace_action(action.action).headline(Case::Lower));
     let mut rows = header(&title, &one_line(&action.summary), width);
     match &action.state {
         WorkspaceActionState::Running(output) => {
@@ -65,7 +72,6 @@ pub(crate) fn action_rows(action: &WorkspaceActionView, width: WrapWidth) -> Vec
             rows.extend(live_output(output, width));
         }
         WorkspaceActionState::Finished(result) => rows.extend(action_result_rows(result, width)),
-        _ => rows.extend(detail("unknown state", width)),
     }
     rows
 }
@@ -117,19 +123,8 @@ fn running_text(output: &LiveOutput) -> String {
     }
 }
 
-const fn approval_text(outcome: ApprovalOutcome) -> &'static str {
-    match outcome {
-        ApprovalOutcome::Approved => "approved",
-        ApprovalOutcome::Denied => "denied",
-        ApprovalOutcome::TimedOut => "approval timed out",
-        ApprovalOutcome::CancelledByStop => "approval cancelled by stop",
-        ApprovalOutcome::Interrupted => "approval interrupted",
-        _ => "approval resolved",
-    }
-}
-
 fn result_rows(result: &ToolResultView, width: WrapWidth) -> Vec<Row> {
-    let mut parts = vec![result.status.to_string()];
+    let mut parts = vec![tool_status(result.status).headline(Case::Lower)];
     if let Some(code) = result.exit_code {
         parts.push(format!("exit {code}"));
     }
@@ -158,9 +153,9 @@ fn result_rows(result: &ToolResultView, width: WrapWidth) -> Vec<Row> {
 }
 
 fn action_result_rows(result: &WorkspaceActionResult, width: WrapWidth) -> Vec<Row> {
-    let mut parts = vec![result.outcome.to_string()];
+    let mut parts = vec![workspace_outcome(result.outcome).headline(Case::Lower)];
     if let Some(class) = result.failure_class {
-        parts.push(class.to_string());
+        parts.push(failure_class(class, None).headline(Case::Lower));
     }
     if let Some(code) = result.exit_code {
         parts.push(format!("exit {code}"));
@@ -171,8 +166,8 @@ fn action_result_rows(result: &WorkspaceActionResult, width: WrapWidth) -> Vec<R
     {
         parts.push(format!("{} → {}", short_rev(before), short_rev(after)));
     }
-    if let Some(effects) = result.effects {
-        parts.push(format!("effects {effects}"));
+    if let Some(effect) = result.effects {
+        parts.push(effects(effect).headline(Case::Lower));
     }
     let mut rows = detail(&parts.join(" · "), width);
     rows.extend(output_rows(
@@ -237,8 +232,10 @@ fn output_rows(text: &str, width: WrapWidth, max: usize, style: RowStyle) -> Vec
 fn diff_rows(diff: &DiffSummaryView, width: WrapWidth) -> Vec<Row> {
     let mut rows = detail(
         &format!(
-            "{} file(s) changed, +{} −{}",
-            diff.files_total, diff.insertions, diff.deletions
+            "{} changed, +{} −{}",
+            plural(u64::from(diff.files_total), "file", "files"),
+            diff.insertions,
+            diff.deletions
         ),
         width,
     );
@@ -273,15 +270,6 @@ const fn change_letter(change: FileChange) -> char {
         FileChange::Modified => 'M',
         FileChange::Deleted => 'D',
         FileChange::Renamed => 'R',
-        _ => '?',
-    }
-}
-
-/// `850ms`, `1.2s` or `2m03s`.
-pub(crate) fn duration(ms: u64) -> String {
-    match ms {
-        0..1_000 => format!("{ms}ms"),
-        1_000..60_000 => format!("{}.{}s", ms / 1_000, (ms % 1_000) / 100),
-        _ => format!("{}m{:02}s", ms / 60_000, (ms % 60_000) / 1_000),
+        FileChange::Unknown(_) => '?',
     }
 }

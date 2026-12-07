@@ -57,14 +57,14 @@ fn detail_json(detail: &SessionDetailView) -> serde_json::Value {
             json!({
                 "id": rule.id.to_string(),
                 "tool": rule.tool,
-                "effect": rule.effect.to_string(),
+                "effect": rule.effect.wire_name(),
                 "rule": rule_text(rule),
             })
         })
         .collect();
     json!({
         "session": output::session(&detail.row),
-        "mode": detail.mode.to_string(),
+        "mode": detail.mode.wire_name(),
         "default_profile": detail.default_profile.map(|profile| profile.to_string()),
         "active_leaf": detail.active_leaf.map(|turn| turn.to_string()),
         "allow_rules": rules,
@@ -84,7 +84,7 @@ fn rule_text(rule: &SessionRuleView) -> Option<String> {
 fn detail_text(detail: &SessionDetailView) -> Vec<String> {
     let mut lines = vec![
         output::session_text(&detail.row),
-        format!("mode: {}", detail.mode),
+        format!("mode: {}", client_present::mode(detail.mode).headline),
         format!(
             "default profile: {}",
             detail
@@ -96,8 +96,13 @@ fn detail_text(detail: &SessionDetailView) -> Vec<String> {
         lines.push(String::from("allow-rules: (none)"));
     }
     for rule in &detail.allow_rules {
-        let text = rule_text(rule)
-            .unwrap_or_else(|| format!("{}:{}:(unknown matcher)", rule.tool, rule.effect));
+        let text = rule_text(rule).unwrap_or_else(|| {
+            format!(
+                "{}:{}:(unknown matcher)",
+                rule.tool,
+                client_present::tool_effect(rule.effect).headline(client_present::Case::Lower)
+            )
+        });
         lines.push(format!("allow {}  {text}", rule.id));
     }
     lines
