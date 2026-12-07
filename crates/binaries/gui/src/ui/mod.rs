@@ -11,6 +11,10 @@ use crate::icons::{Icon, icon};
 use crate::settings::{CODE_FONT, Settings, UI_FONT};
 use crate::theme::{self, Pal};
 
+pub(crate) use shadow::{PANEL_RADIUS, modal_shadow, paint as paint_shadow, shadowed};
+
+pub(crate) mod shadow;
+
 /// Monospace face.
 pub(crate) const MONO: Font = Font::MONOSPACE;
 /// Semibold default face.
@@ -132,7 +136,11 @@ impl Look {
         }
         tooltip(
             content,
-            container(r).padding([4, 8]).style(theme::tooltip(p)),
+            shadowed(
+                container(r).padding([4, 8]).style(theme::tooltip(p)),
+                theme::tooltip_shadow(),
+                theme::R_SM,
+            ),
             pos,
         )
         .gap(6)

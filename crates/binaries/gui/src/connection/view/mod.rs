@@ -11,7 +11,7 @@ use crate::app::{App, Message};
 use crate::icons::Icon;
 use crate::model::phase_text;
 use crate::theme::{self, Pal};
-use crate::ui::{Look, MEDIUM, SEMIBOLD};
+use crate::ui::{Look, MEDIUM, PANEL_RADIUS, SEMIBOLD, modal_shadow, shadowed};
 
 use super::update::msg;
 use super::{ConnMsg, Connections, MasterEntry, Status};
@@ -159,7 +159,6 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         .spacing(14)
         .height(Fill),
     );
-    let shadow = Color::from_rgba(0.0, 0.0, 0.0, if p.dark { 0.55 } else { 0.18 });
     let panel = container(content)
         .padding(20)
         .width(Fill)
@@ -171,13 +170,9 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
                 width: 1.0,
                 radius: 14.0.into(),
             },
-            shadow: iced::Shadow {
-                color: shadow,
-                offset: iced::Vector::new(0.0, 18.0),
-                blur_radius: 48.0,
-            },
             ..Default::default()
         });
+    let panel = shadowed(panel, modal_shadow(p.dark, 1.0), PANEL_RADIUS);
     // Presses on the panel must not reach the scrim.
     let panel = mouse_area(panel).on_press(Message::Noop);
     let dim = Color::from_rgba(0.0, 0.0, 0.0, if p.dark { 0.5 } else { 0.28 });

@@ -25,7 +25,7 @@ mod connect;
 mod control;
 mod device;
 mod entries;
-mod invite;
+pub(crate) mod invite;
 mod local;
 mod place;
 mod requests;

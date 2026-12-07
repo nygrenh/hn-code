@@ -6,7 +6,7 @@ use iced::{Center, Element, Fill};
 
 use crate::icons::{Icon, icon};
 use crate::theme;
-use crate::ui::{Look, MEDIUM, SEMIBOLD, pad};
+use crate::ui::{Look, MEDIUM, PANEL_RADIUS, SEMIBOLD, modal_shadow, pad, shadowed};
 
 use super::{Flow, Nav, PhaseState, anchored, stepper};
 
@@ -44,14 +44,10 @@ pub(crate) fn modal<'a, M: Clone + 'a>(l: Look, body: Element<'a, M>) -> Element
                 width: 1.0,
                 radius: 14.0.into(),
             },
-            shadow: iced::Shadow {
-                color: iced::Color::from_rgba(0.0, 0.0, 0.0, if p.dark { 0.55 } else { 0.18 }),
-                offset: iced::Vector::new(0.0, 18.0),
-                blur_radius: 48.0,
-            },
             ..Default::default()
         });
     let dim = iced::Color::from_rgba(0.0, 0.0, 0.0, if p.dark { 0.5 } else { 0.28 });
+    let panel = shadowed(panel, modal_shadow(p.dark, 1.0), PANEL_RADIUS);
     container(container(panel).max_width(640).max_height(600).width(Fill))
         .width(Fill)
         .height(Fill)

@@ -200,6 +200,7 @@ fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
             left: 12.0,
         })
         .style(theme::composer(p, true));
+    let body = crate::ui::shadowed(body, theme::composer_shadow(p), 16.0);
     container(body).max_width(COLUMN_W).padding([0, 24]).into()
 }
 

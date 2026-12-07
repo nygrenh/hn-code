@@ -41,6 +41,9 @@ tracing = { workspace = true }
 httpmock = { workspace = true }
 # Smoke test: runs `update` tasks without a window; the version iced uses.
 iced_runtime = { version = "0.14.0", default-features = false }
+# Render tests: draw widgets with iced's software renderer and partial damage; the versions iced uses.
+iced_tiny_skia = { version = "0.14.1", default-features = false }
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std"] }
 tempfile = { version = "3.27.0", default-features = false }
 tokio = { workspace = true, features = [
   "macros",

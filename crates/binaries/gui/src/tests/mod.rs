@@ -7,12 +7,14 @@
 use crate::prelude::*;
 
 mod catalog;
+mod device;
 mod dock;
 mod errors;
 mod labels;
 mod live;
 mod onboarding;
 mod prefs;
+mod render;
 mod shell;
 mod smoke;
 mod units;

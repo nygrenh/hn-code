@@ -52,12 +52,25 @@ pub(crate) fn composer(p: Pal, focused: bool) -> impl Fn(&Theme) -> container::S
     move |_| container::Style {
         background: Some(p.surface.into()),
         border: rounded(if focused { p.border_strong } else { p.border }, 1.0, 16.0),
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, if p.dark { 0.35 } else { 0.07 }),
-            offset: Vector::new(0.0, 4.0),
-            blur_radius: 18.0,
-        },
         ..Default::default()
+    }
+}
+
+/// Shadow under the composer; drawn by [`crate::ui::shadowed`].
+pub(crate) fn composer_shadow(p: Pal) -> Shadow {
+    Shadow {
+        color: Color::from_rgba(0.0, 0.0, 0.0, if p.dark { 0.35 } else { 0.07 }),
+        offset: Vector::new(0.0, 4.0),
+        blur_radius: 18.0,
+    }
+}
+
+/// Shadow under tooltips; drawn by [`crate::ui::shadowed`].
+pub(crate) fn tooltip_shadow() -> Shadow {
+    Shadow {
+        color: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
+        offset: Vector::new(0.0, 2.0),
+        blur_radius: 8.0,
     }
 }
 
@@ -66,11 +79,6 @@ pub(crate) fn tooltip(p: Pal) -> impl Fn(&Theme) -> container::Style {
         background: Some(p.raised.into()),
         border: rounded(p.border_strong, 1.0, R_SM),
         text_color: Some(p.text),
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
-            offset: Vector::new(0.0, 2.0),
-            blur_radius: 8.0,
-        },
         ..Default::default()
     }
 }

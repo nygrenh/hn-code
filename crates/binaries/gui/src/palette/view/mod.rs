@@ -12,7 +12,7 @@ use crate::app::{App, Message};
 use crate::icons::{Icon, icon};
 use crate::sidebar::status_color;
 use crate::theme;
-use crate::ui::{Look, MEDIUM, SEMIBOLD, pad};
+use crate::ui::{Look, MEDIUM, PANEL_RADIUS, SEMIBOLD, modal_shadow, pad, shadowed};
 
 use super::{
     Entry, HEADER_H, Hit, INPUT_ID, LIST_ID, LIST_PAD, Lead, MAX_LIST, PaletteMsg, ROW_H, RowKind,
@@ -186,7 +186,6 @@ pub(crate) fn view<'a>(app: &'a App, look: Look) -> Element<'a, Message> {
     .spacing(14)
     .align_y(Center);
 
-    let shadow = Color::from_rgba(0.0, 0.0, 0.0, (if p.dark { 0.55 } else { 0.18 }) * t);
     let panel = container(column![
         input,
         line(),
@@ -202,14 +201,10 @@ pub(crate) fn view<'a>(app: &'a App, look: Look) -> Element<'a, Message> {
             width: 1.0,
             radius: 14.0.into(),
         },
-        shadow: iced::Shadow {
-            color: shadow,
-            offset: iced::Vector::new(0.0, 18.0),
-            blur_radius: 48.0,
-        },
         ..Default::default()
     })
     .clip(true);
+    let panel = shadowed(panel, modal_shadow(p.dark, t), PANEL_RADIUS);
     // Presses on the panel keep the input focused instead of closing.
     let panel = mouse_area(panel).on_press(msg(PaletteMsg::Refocus));
     let dim = Color::from_rgba(0.0, 0.0, 0.0, (if p.dark { 0.5 } else { 0.28 }) * t);

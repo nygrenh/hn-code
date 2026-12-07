@@ -8,7 +8,7 @@ use crate::anim::standard;
 use crate::app::Message;
 use crate::icons::Icon;
 use crate::theme;
-use crate::ui::{Look, SEMIBOLD};
+use crate::ui::{Look, PANEL_RADIUS, SEMIBOLD, modal_shadow, shadowed};
 
 use super::{Accent, CODE_RANGE, Modal, SIDEBAR_RANGE, Settings, SettingsMsg, UI_RANGE};
 
@@ -132,7 +132,6 @@ pub(crate) fn view<'a>(modal: &Modal, settings: Settings, look: Look) -> Element
         row![Space::new().width(Fill), reset]
     ]
     .spacing(14);
-    let shadow = Color::from_rgba(0.0, 0.0, 0.0, (if p.dark { 0.55 } else { 0.18 }) * t);
     let panel = container(content)
         .padding(20)
         .width(Fill)
@@ -143,13 +142,9 @@ pub(crate) fn view<'a>(modal: &Modal, settings: Settings, look: Look) -> Element
                 width: 1.0,
                 radius: 14.0.into(),
             },
-            shadow: iced::Shadow {
-                color: shadow,
-                offset: iced::Vector::new(0.0, 18.0),
-                blur_radius: 48.0,
-            },
             ..Default::default()
         });
+    let panel = shadowed(panel, modal_shadow(p.dark, t), PANEL_RADIUS);
     // Presses on the panel must not reach the scrim.
     let panel = mouse_area(panel).on_press(Message::Noop);
     let dim = Color::from_rgba(0.0, 0.0, 0.0, (if p.dark { 0.5 } else { 0.28 }) * t);

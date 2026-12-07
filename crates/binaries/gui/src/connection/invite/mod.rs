@@ -67,11 +67,8 @@ pub(crate) fn parse(uri: &SecretText, label: &str, device_name: &str) -> Result<
 
 /// This device's default name: the host name, else `hn-code-gui`.
 pub(crate) fn default_device_name() -> String {
-    ["HOSTNAME", "COMPUTERNAME"]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .map(|name| truncate(name.trim(), MAX_NAME))
-        .find(|name| !name.is_empty())
+    process_base::host_name()
+        .map(|name| truncate(&name, MAX_NAME))
         .unwrap_or_else(|| String::from("hn-code-gui"))
 }
 

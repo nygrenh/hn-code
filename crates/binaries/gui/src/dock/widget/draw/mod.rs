@@ -18,6 +18,7 @@ use super::super::target::Target;
 use super::super::tree::{Axis, Zone};
 use super::Dock;
 use super::state::DockState;
+use crate::ui::paint_shadow;
 
 mod zones;
 
@@ -217,18 +218,8 @@ impl<M> Dock<'_, M> {
                 offset: Vector::new(0.0, 14.0 * st.lift),
                 blur_radius: 34.0 * st.lift,
             };
-            let quad = Quad {
-                bounds: scaled(cur, pane.anchor, pane.sc),
-                border: Border {
-                    radius: 10.0.into(),
-                    ..Border::default()
-                },
-                shadow,
-                ..Quad::default()
-            };
-            renderer.with_layer(*viewport, |r| {
-                r.fill_quad(quad, Background::Color(Color::TRANSPARENT));
-            });
+            let bounds = scaled(cur, pane.anchor, pane.sc);
+            renderer.with_layer(*viewport, |r| paint_shadow(r, bounds, 10.0, shadow));
         }
         pane.cursor = mouse::Cursor::Unavailable;
         pane.draw(renderer, theme, style, viewport);
