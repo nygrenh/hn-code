@@ -153,6 +153,7 @@ fn apply_step(harness: &mut Harness, step: Step) {
                 CompletionPath::Failed {
                     class: FailureClass::ProviderUnavailable,
                     message: None,
+                    detail: None,
                 },
             );
         }

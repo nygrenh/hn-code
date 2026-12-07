@@ -140,3 +140,12 @@ fn provider_billing_failure_class_is_code_16() {
     assert_eq!(FailureClass::ProviderBilling.code(), 16);
     assert_eq!(FailureClass::from_code(16), FailureClass::ProviderBilling);
 }
+
+#[test]
+fn provider_model_unavailable_failure_class_is_code_17() {
+    assert_eq!(FailureClass::ProviderModelUnavailable.code(), 17);
+    assert_eq!(
+        FailureClass::from_code(17),
+        FailureClass::ProviderModelUnavailable
+    );
+}

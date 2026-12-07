@@ -45,6 +45,8 @@ text_enum!(
         Rejected = "rejected",
         /// The provider refused the call for billing reasons, such as no credits.
         ProviderBilling = "provider_billing",
+        /// The provider has no endpoint for the model that the account may use.
+        ProviderModelUnavailable = "provider_model_unavailable",
     }
 );
 

@@ -35,6 +35,8 @@ pub struct TurnFailure {
     pub message: FailureMessage,
     /// The provider's retry hint, for `provider_rate_limited`.
     pub retry_after: Option<Duration>,
+    /// The provider's own error text, untrusted; quoted, never the message.
+    pub detail: Option<agent::ProviderDetail>,
     /// The cause, for diagnostics; `None` when a deadline or limit ended the turn.
     pub source: Option<Error>,
 }
@@ -45,6 +47,7 @@ impl TurnFailure {
             class,
             message: FailureMessage::truncated(message),
             retry_after: None,
+            detail: None,
             source: None,
         }
     }

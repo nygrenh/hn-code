@@ -102,6 +102,7 @@ pub fn turn(n: u8, entries: Vec<TranscriptEntry>, outcome: Option<TurnOutcome>) 
             outcome,
             failure_class: None,
             message: None,
+            provider_detail: None,
             stop_item: None,
             effects: None,
             interrupt_reason: None,

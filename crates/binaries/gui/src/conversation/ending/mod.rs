@@ -8,6 +8,7 @@ use iced::widget::{column, container, row};
 use iced::{Center, Element};
 
 use crate::app::Message;
+use crate::errors::ending_lines;
 use crate::icons::{Icon, icon};
 use crate::theme;
 use crate::ui::{Look, MEDIUM};
@@ -75,22 +76,19 @@ pub(super) fn ending<'a>(l: Look, turn: &'a TurnView) -> Option<Element<'a, Mess
         let secs = f.active_ms / 1000;
         return usage_row(l, turn, Some(format!("{} · {secs}s", turn.model)));
     }
-    let outcome = f.outcome.to_string();
-    let mut text = match &f.message {
-        Some(m) => format!("{outcome}: {m}"),
-        None => outcome,
-    };
-    if let Some(class) = f.failure_class {
-        text.push_str(&format!(" ({class})"));
-    }
+    let (text, details) = ending_lines(f);
     let head = row![
         icon(Icon::Square, 12.0, p.muted),
         l.label(text, 12.5, p.muted).font(MEDIUM)
     ]
     .spacing(6)
     .align_y(Center);
+    let details = details
+        .into_iter()
+        .map(|line| l.label(line, 11.5, p.faint).into());
     Some(
         column![head]
+            .extend(details)
             .push(usage_row(l, turn, None))
             .spacing(4)
             .into(),

@@ -75,7 +75,10 @@ fn every_notify_kind_shows_a_toast() {
         shown[1],
         (format!("Turn finished in {title}"), Urgency::Info)
     );
-    assert!(shown[2].0.starts_with(&format!("Turn failed in {title} (")));
+    assert_eq!(
+        shown[2].0,
+        format!("Turn failed in {title}. The provider took too long to answer. Retry.")
+    );
     assert_eq!(
         shown[3],
         (format!("Work was interrupted in {title}"), Urgency::Info)

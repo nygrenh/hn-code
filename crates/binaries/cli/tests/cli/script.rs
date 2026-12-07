@@ -532,6 +532,7 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
             outcome,
             failure_class: None,
             message: None,
+            provider_detail: None,
             stop_item_id: None,
             effects: None,
             interrupt_reason: None,

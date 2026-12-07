@@ -2,12 +2,15 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use client_state::re_exports::Timestamp;
 use client_state::view::{
-    ApprovalState, IntentFailure, NotFoundEntity, PreconditionView, RpcCode, RpcFailure,
-    RpcFailureDetail,
+    ApprovalState, FailureClass, IntentFailure, NotFoundEntity, PreconditionView, RpcCode,
+    RpcFailure, RpcFailureDetail, TurnFinish, TurnOutcome,
 };
 
-use crate::errors::{human_failure, human_pairing, human_rpc, with_reason};
+use crate::errors::{
+    ending_lines, human_failure, human_pairing, human_rpc, human_turn_failure, with_reason,
+};
 
 const RAW: &str = "RAW_WIRE_TEXT E_42";
 const JARGON: [&str; 9] = [
@@ -144,4 +147,59 @@ fn text_errors_keep_their_short_reason() {
         "The master did not start: timed out."
     );
     assert_eq!(with_reason("It failed", "  "), "It failed.");
+}
+
+fn failed(class: FailureClass, message: Option<&str>, detail: Option<&str>) -> TurnFinish {
+    TurnFinish {
+        outcome: TurnOutcome::Failed,
+        failure_class: Some(class),
+        message: message.map(str::to_owned),
+        provider_detail: detail.map(str::to_owned),
+        stop_item: None,
+        effects: None,
+        interrupt_reason: None,
+        cleanup_incomplete: false,
+        rounds: 1,
+        active_ms: 0,
+        wall_ms: 0,
+        at: Timestamp::from_unix_millis(0).unwrap(),
+    }
+}
+
+#[test]
+fn every_turn_failure_class_is_plain_text_without_its_code() {
+    for class in (0..=20).map(FailureClass::from_code) {
+        let text = human_turn_failure(class);
+        plain(text);
+        assert!(!text.contains('_'), "{text}");
+    }
+}
+
+#[test]
+fn a_failed_turn_shows_a_sentence_the_message_and_the_quoted_provider_text() {
+    let finish = failed(
+        FailureClass::ProviderModelUnavailable,
+        Some("the account's OpenRouter privacy settings allow no endpoint for this model"),
+        Some("0 endpoints out of 1 requested are available"),
+    );
+    let (head, lines) = ending_lines(&finish);
+    assert!(
+        head.starts_with("Failed. This model is not available"),
+        "{head}"
+    );
+    assert!(!head.contains("provider_model_unavailable"));
+    assert_eq!(
+        lines,
+        [
+            "the account's OpenRouter privacy settings allow no endpoint for this model",
+            "Provider said: “0 endpoints out of 1 requested are available”",
+        ]
+    );
+    let bare = failed(FailureClass::ProviderInvalidRequest, None, None);
+    let (head, lines) = ending_lines(&bare);
+    assert_eq!(
+        head,
+        "Failed. The provider refused the request. Check the model and the profile's settings."
+    );
+    assert!(lines.is_empty());
 }

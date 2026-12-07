@@ -3,9 +3,12 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
+use observe_base::tracing::warn;
 use session::{
     Completion, CompletionPath, OpenBlockEnd, RecoveryInput, ToolPhase,
-    re_exports::{AttemptId, ExecutionAttempt, InterruptReason, ItemId, RecoveryReason, TurnId},
+    re_exports::{
+        AttemptId, BoundedText, ExecutionAttempt, InterruptReason, ItemId, RecoveryReason, TurnId,
+    },
 };
 use tokio::time::Instant;
 use turn_engine::{Outcome, PartialBlock, TurnReport};
@@ -117,16 +120,28 @@ impl SessionActor {
                 CompletionPath::Failed {
                     class: FailureClass::Internal,
                     message: Some(FailureMessage::truncated("turn stopped without a stop")),
+                    detail: None,
                 },
                 partial,
             ),
-            Outcome::Failed { failure, partial } => (
-                CompletionPath::Failed {
-                    class: failure.class,
-                    message: Some(failure.message),
-                },
-                partial,
-            ),
+            Outcome::Failed { failure, partial } => {
+                let detail = failure.detail.as_ref().map(agent::ProviderDetail::as_str);
+                warn!(
+                    turn = %child.turn,
+                    class = %failure.class,
+                    message = failure.message.as_str(),
+                    provider_detail = detail,
+                    "turn failed"
+                );
+                (
+                    CompletionPath::Failed {
+                        class: failure.class,
+                        message: Some(failure.message),
+                        detail: detail.map(BoundedText::truncated),
+                    },
+                    partial,
+                )
+            }
         };
         Ended {
             path,
@@ -218,6 +233,7 @@ impl Ended {
             path: CompletionPath::Failed {
                 class,
                 message: Some(FailureMessage::truncated(message)),
+                detail: None,
             },
             partial: Vec::new(),
             active: child.started.elapsed(),

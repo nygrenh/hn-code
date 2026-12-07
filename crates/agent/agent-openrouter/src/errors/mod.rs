@@ -23,6 +23,7 @@ impl From<agent_http_base::Error> for Error {
 pub(crate) fn to_agent_error(error: Error) -> agent::Error {
     let kind = match error.kind() {
         ErrorKind::InvalidRequest => agent::ErrorKind::InvalidRequest,
+        ErrorKind::ModelUnavailable => agent::ErrorKind::ModelUnavailable,
         ErrorKind::ContextTooLarge => agent::ErrorKind::ContextTooLarge,
         ErrorKind::InvalidResponse => agent::ErrorKind::InvalidResponse,
         ErrorKind::Timeout => agent::ErrorKind::Timeout,

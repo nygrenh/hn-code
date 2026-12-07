@@ -156,6 +156,8 @@ pub fn tool_record(
 pub enum Step {
     Event(ModelEvent),
     Fail(agent::ErrorKind),
+    /// Fails with the provider's own text attached as a source.
+    FailWithDetail(agent::ErrorKind, &'static str),
     Sleep(Duration),
     Hang,
 }
@@ -271,6 +273,13 @@ impl ModelProvider for FakeProvider {
                         Step::Event(event) => return Some((Ok(event), steps)),
                         Step::Fail(kind) => {
                             return Some((Err(agent::Error::new(kind, "provider failed")), steps));
+                        }
+                        Step::FailWithDetail(kind, text) => {
+                            let detail = agent::ProviderDetail::sanitised(text)
+                                .map(|detail| Box::new(detail) as error_base::BoxError);
+                            let error =
+                                agent::Error::new_with_source(kind, "provider failed", detail);
+                            return Some((Err(error), steps));
                         }
                         Step::Sleep(duration) => tokio::time::sleep(duration).await,
                         Step::Hang => std::future::pending::<()>().await,

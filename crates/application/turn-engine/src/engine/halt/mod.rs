@@ -50,6 +50,7 @@ impl Halt {
             class,
             message: FailureMessage::truncated(error.message()),
             retry_after,
+            detail: agent::ProviderDetail::find(&error).cloned(),
             source: Some(error),
         }))
     }

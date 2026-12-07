@@ -3,13 +3,15 @@
 //! [`ModelProvider`] streams one model round as [`ModelEvent`]s; [`Tool`] and
 //! [`ToolRegistry`] are the only way a model call reaches an effect;
 //! [`ModelCatalogSource`] lists a provider's models. Adapters live in other
-//! crates; this crate performs no I/O.
+//! crates; this crate performs no I/O. A provider's own error text travels
+//! only as a [`ProviderDetail`] in an error's source chain.
 //!
 //! Error kinds: `Authentication`, `Billing` (the provider account cannot pay
 //! for the request), `RateLimited` (with the provider's retry
-//! hint), `InvalidRequest`, `ContextTooLarge`, `Timeout` (reported by the
-//! provider; hn-code's own deadlines are the caller's), `Transport` (the connection
-//! failed or closed early), `Unavailable` (server-side failure),
+//! hint), `InvalidRequest`, `ModelUnavailable` (no endpoint for the model
+//! that this account may use), `ContextTooLarge`, `Timeout` (reported by the
+//! provider; hn-code's own deadlines are the caller's), `Transport` (the
+//! connection failed or closed early), `Unavailable` (server-side failure),
 //! `InvalidResponse`, `Cancelled` (the caller's token fired; not a failure),
 //! `Workspace`, `Process` and `Blobs` (tool ports), `Internal`.
 #![forbid(unsafe_code)]
@@ -22,6 +24,7 @@ error_base::define_error!(
         Billing,
         RateLimited { retry_after: Option<std::time::Duration> },
         InvalidRequest,
+        ModelUnavailable,
         ContextTooLarge,
         Timeout,
         Transport,
@@ -41,6 +44,7 @@ pub use catalog::{
     ModelCatalogSource, ModelDescriptor, ModelParam, ModelPricing, ReasoningEffortName,
     ReasoningEfforts, ReasoningSupport, SupportedParams,
 };
+pub use detail::{MAX_PROVIDER_DETAIL_BYTES, ProviderDetail};
 pub use diff::{
     DiffFileSummary, DiffSummary, FileChange, FileDiff, Hunk, Line, LineOp, StructuredDiff,
 };
@@ -66,6 +70,7 @@ pub use tool::{
 mod text;
 
 mod catalog;
+mod detail;
 mod diff;
 mod model;
 mod replay;

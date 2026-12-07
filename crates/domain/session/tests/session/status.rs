@@ -66,6 +66,7 @@ fn fail(harness: &mut Harness) {
         CompletionPath::Failed {
             class: FailureClass::Internal,
             message: None,
+            detail: None,
         },
     );
 }

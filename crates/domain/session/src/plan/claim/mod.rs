@@ -222,6 +222,7 @@ impl Session {
                     end: TurnEnd::Failed {
                         class: FailureClass::NoProfile,
                         message: None,
+                        detail: None,
                     },
                     cleanup_incomplete: false,
                     rounds: 0,

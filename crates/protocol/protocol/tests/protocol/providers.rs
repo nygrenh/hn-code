@@ -519,6 +519,7 @@ fn new_codes_name_their_values() {
     assert_eq!(ReasoningLevel::XHIGH.to_string(), "xhigh");
     assert_eq!(ReasoningLevel::MAX.get(), 6);
     assert_eq!(FailureClass::PROVIDER_BILLING.get(), 16);
+    assert_eq!(FailureClass::PROVIDER_MODEL_UNAVAILABLE.get(), 17);
     assert_eq!(UnavailableWhat::MODEL_CATALOG.get(), 4);
     assert_eq!(QuantizationCode::UNKNOWN.to_string(), "unknown");
     assert_eq!(ProviderKindCode::new(9).to_string(), "unknown (9)");

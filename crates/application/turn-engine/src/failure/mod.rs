@@ -38,6 +38,7 @@ pub fn disposition(kind: &AgentKind) -> Disposition {
             retry_after: *retry_after,
         },
         AgentKind::InvalidRequest => failed(FailureClass::ProviderInvalidRequest),
+        AgentKind::ModelUnavailable => failed(FailureClass::ProviderModelUnavailable),
         AgentKind::ContextTooLarge => failed(FailureClass::ContextTooLarge),
         AgentKind::Timeout => failed(FailureClass::ProviderTimeout),
         AgentKind::Transport | AgentKind::Unavailable => failed(FailureClass::ProviderUnavailable),

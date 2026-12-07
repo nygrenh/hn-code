@@ -9,6 +9,7 @@ use iced::widget::{Space, button, column, container, keyed_column, row};
 use iced::{Center, Color, Element, Fill};
 
 use crate::app::{App, Message};
+use crate::errors::human_turn_failure;
 use crate::icons::Icon;
 use crate::theme::{self, Pal};
 use crate::ui::{Look, MEDIUM};
@@ -62,10 +63,12 @@ fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Ele
     let p = l.pal;
     let ui = &app.queue;
     let selected = r.item.is_some() && r.item == ui.selected;
-    let mut line =
-        row![container(l.mono(state_text(r.shown), 11.0, state_color(p, r.shown))).width(78),]
-            .spacing(8)
-            .align_y(Center);
+    let state = container(l.mono(state_text(r.shown), 11.0, state_color(p, r.shown))).width(78);
+    let state = match r.failure {
+        Some(class) => l.tip(state, human_turn_failure(class), None, Bottom),
+        None => state.into(),
+    };
+    let mut line = row![state].spacing(8).align_y(Center);
     if r.delivery == Some(Delivery::Steer) {
         line = line.push(
             container(l.label("steer", 10.5, p.accent))

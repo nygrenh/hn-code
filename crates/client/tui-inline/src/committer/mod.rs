@@ -7,11 +7,12 @@ use client_state::re_exports::{
     BlockId, ItemId, MessageId, ProfileId, SessionId, ToolCallId, TurnId,
 };
 use client_state::view::{
-    BlockKind, BlockState, BlockView, BranchPosition, ContentView, FailureClass, MessageOrigin,
-    OpenBlock, Q, SessionView, ToolCallState, ToolCallView, TranscriptEntry, TurnFinish, TurnState,
-    TurnView, UserMessageView, WorkspaceActionState,
+    BlockKind, BlockState, BlockView, BranchPosition, ContentView, MessageOrigin, OpenBlock, Q,
+    SessionView, ToolCallState, ToolCallView, TranscriptEntry, TurnFinish, TurnState, TurnView,
+    UserMessageView, WorkspaceActionState,
 };
 
+use crate::failure::{failure_hint, provider_quote};
 use crate::spill::stable_cut;
 use crate::text::{prefixed_rows, wrap_rows};
 use crate::tool::{action_rows, tool_rows};
@@ -415,28 +416,16 @@ fn footer_rows(
         None => format!("─ {}", finish.outcome),
     };
     let mut rows = wrap_rows(&text, width, RowStyle::Dim);
-    if finish.failure_class == Some(FailureClass::ProviderAuth) {
-        let name = turn.profile.and_then(|id| names.get(&id));
-        rows.extend(wrap_rows(
-            &auth_hint(name.map(String::as_str)),
-            width,
-            RowStyle::Dim,
-        ));
+    let name = turn.profile.and_then(|id| names.get(&id));
+    let hint = finish
+        .failure_class
+        .and_then(|class| failure_hint(class, name.map(String::as_str)));
+    let quote = finish.provider_detail.as_deref().map(provider_quote);
+    for line in hint.into_iter().chain(quote) {
+        rows.extend(wrap_rows(&line, width, RowStyle::Dim));
     }
     rows.extend(usage_rows(turn, width));
     rows
-}
-
-/// What to do about a rejected API key.
-fn auth_hint(profile: Option<&str>) -> String {
-    match profile {
-        Some(name) => format!(
-            "the provider rejected the API key of profile \"{name}\"; replace it with `hn-code profiles update \"{name}\" --set-key`"
-        ),
-        None => String::from(
-            "the provider rejected the API key; replace it with `hn-code profiles update <profile> --set-key`",
-        ),
-    }
 }
 
 fn marker(width: WrapWidth, text: &str) -> Vec<Row> {

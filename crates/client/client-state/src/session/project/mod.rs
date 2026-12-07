@@ -250,6 +250,9 @@ impl SessionModel {
                 .failure_class
                 .map(|class| FailureClass::from_code(class.code())),
             message: body.message.map(event_records::BoundedText::into_string),
+            provider_detail: body
+                .provider_detail
+                .map(event_records::BoundedText::into_string),
             stop_item: body.stop_item_id,
             effects: body
                 .effects

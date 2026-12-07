@@ -233,6 +233,7 @@ async fn follow_replay_prints_each_unit_once() {
             "outcome": "completed",
             "failure_class": null,
             "message": null,
+            "provider_detail": null,
             "rounds": 1,
             "input_tokens": 10,
             "output_tokens": 5,

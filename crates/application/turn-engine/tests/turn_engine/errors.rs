@@ -29,6 +29,10 @@ fn table() -> Vec<(Kind, Disposition)> {
             Kind::InvalidRequest,
             failed(FailureClass::ProviderInvalidRequest),
         ),
+        (
+            Kind::ModelUnavailable,
+            failed(FailureClass::ProviderModelUnavailable),
+        ),
         (Kind::ContextTooLarge, failed(FailureClass::ContextTooLarge)),
         (Kind::Timeout, failed(FailureClass::ProviderTimeout)),
         (Kind::Transport, failed(FailureClass::ProviderUnavailable)),
@@ -81,6 +85,31 @@ async fn every_provider_error_kind_fails_the_turn_with_its_class() {
         };
         assert!(failure.source.is_some(), "the source is kept");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_provider_detail_reaches_the_failure_but_never_its_message() {
+    let provider = FakeProvider::new(vec![vec![Step::FailWithDetail(
+        Kind::ModelUnavailable,
+        "0 endpoints\nmatching your data policy",
+    )]]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, Vec::new(), &port).await;
+    let Outcome::Failed { failure, .. } = &report.outcome else {
+        panic!("failed")
+    };
+    assert_eq!(failure.class, FailureClass::ProviderModelUnavailable);
+    assert_eq!(failure.message.as_str(), "provider failed");
+    assert_eq!(
+        failure.detail.as_ref().map(agent::ProviderDetail::as_str),
+        Some("0 endpoints matching your data policy")
+    );
+    let plain = FakeProvider::new(vec![vec![Step::Fail(Kind::InvalidRequest)]]);
+    let report = run_default(&plain, Vec::new(), &port).await;
+    let Outcome::Failed { failure, .. } = &report.outcome else {
+        panic!("failed")
+    };
+    assert!(failure.detail.is_none());
 }
 
 #[tokio::test(start_paused = true)]

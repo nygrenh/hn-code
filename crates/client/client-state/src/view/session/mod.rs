@@ -222,6 +222,8 @@ pub struct TurnFinish {
     pub failure_class: Option<FailureClass>,
     /// Sanitised message.
     pub message: Option<String>,
+    /// The provider's own error text: untrusted, so show it only as a quote.
+    pub provider_detail: Option<String>,
     /// Stop item that ended the turn.
     pub stop_item: Option<ItemId>,
     /// For an interruption: whether effects may have happened.

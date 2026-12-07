@@ -515,3 +515,27 @@ fn a_rejected_key_names_the_profile_and_the_fix() {
         assert!(text.contains(fix), "{text}");
     }
 }
+
+#[test]
+fn a_failed_turn_shows_its_hint_and_quotes_the_provider() {
+    use client_state::view::{FailureClass, TurnState};
+    let (vt, mut ui) = started(14, 200);
+    let mut failed = turn(1, vec![user(1, "hi")], Some(TurnOutcome::Failed));
+    if let TurnState::Finished(finish) = &mut failed.state {
+        finish.failure_class = Some(FailureClass::ProviderModelUnavailable);
+        finish.message =
+            Some("the account's OpenRouter privacy settings allow no endpoint".to_owned());
+        finish.provider_detail = Some("Free model training violation".to_owned());
+    }
+    ui.draw(Some(&view(1, vec![failed]))).unwrap();
+    let text = vt.all().join("\n");
+    assert!(!text.contains("provider_model_unavailable"), "{text}");
+    assert_once_in_order(
+        &vt.all(),
+        &[
+            "─ failed: the account's OpenRouter privacy settings allow no endpoint",
+            "this model is not available with the account's or profile's settings; pick another model",
+            "provider said: \"Free model training violation\"",
+        ],
+    );
+}

@@ -352,7 +352,7 @@ hn-code follow --session <id> [--replay-only | --stream]
 
 `follow` prints the transcript as it commits. `--stream` also prints live records once each, in arrival order: text deltas, tool and workspace-action output (`output`, UTF-8 text with byte offsets), tool-argument text (`tool_args_delta`) and gaps; it implies NDJSON.
 
-With `--json`, each finished turn prints a `turn_finished` record with its `outcome`, `failure_class`, `message` and `rounds`, and its usage summed over the rounds: `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` (what the provider billed, an exact USD decimal string, `null` when unreported), `upstream_cost_usd` (what the upstream provider charged, when a router reports it) and `served_model` (set only when the model that served the last round differs from the requested one, for example an OpenRouter fallback). The inline TUI shows the same usage as a dim line under the finished turn.
+With `--json`, each finished turn prints a `turn_finished` record with its `outcome`, `failure_class`, `message`, `provider_detail` (the provider's own error text, untrusted and only for quoting) and `rounds`, and its usage summed over the rounds: `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` (what the provider billed, an exact USD decimal string, `null` when unreported), `upstream_cost_usd` (what the upstream provider charged, when a router reports it) and `served_model` (set only when the model that served the last round differs from the requested one, for example an OpenRouter fallback). The inline TUI shows the same usage as a dim line under the finished turn.
 
 ## Retrying a change safely
 

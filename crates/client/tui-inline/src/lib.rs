@@ -29,6 +29,7 @@ mod choice;
 mod committer;
 mod composer;
 mod error;
+mod failure;
 mod guard;
 mod live;
 mod queue;

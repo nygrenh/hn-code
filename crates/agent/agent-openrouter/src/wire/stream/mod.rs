@@ -1,4 +1,4 @@
-//! Stream chunks and error bodies. Provider text is inspected, never kept in errors.
+//! Stream chunks and error bodies. Provider text is kept only as a quoted detail.
 use crate::prelude::*;
 
 use json_base::serde_json::{Value, value::RawValue};

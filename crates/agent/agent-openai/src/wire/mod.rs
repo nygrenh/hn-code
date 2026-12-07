@@ -257,7 +257,7 @@ pub(crate) struct ErrorEnvelope {
     pub(crate) error: Option<WireError>,
 }
 
-/// A provider's error object. Its text is only inspected, never kept in errors.
+/// A provider's error object. Its text is untrusted and kept only as a quoted detail.
 #[derive(Debug, Deserialize)]
 pub(crate) struct WireError {
     pub(crate) code: Option<Value>,

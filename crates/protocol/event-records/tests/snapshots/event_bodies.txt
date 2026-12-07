@@ -18,12 +18,12 @@
 0x0101 UserMessage noncritical record-hash = d6167eb25e87a480daf1b40766a783bc6fce00386eb5e29f37a16f4c1cc4468b
 0x0102 SteerDelivered noncritical body = ff*52 0f0080c001 78*24576 10 (ff*32 808080207f612f 62*125 ff01 6e*255)*16 00
 0x0102 SteerDelivered noncritical record-hash = dc1d9184221386b3fe27c3a00c0924072d8be89b52d0b28de1738d5006f0faf5
-0x0103 TurnFinished critical body = ff*16 040110018008 78*1024 01 ff*16 0102010201 ff*4 0f (ff*9 01)*5 01 ff*9 0101 ff*9 01 ff*9 01 ff*9 0100
-0x0103 TurnFinished critical record-hash = 73ce9d4a34709aae0254e79756c5848b29a0a4479b5039d989d725820cd9bb7d
+0x0103 TurnFinished critical body = ff*16 040111018008 78*1024 018004 78*512 01 ff*16 0102010201 ff*4 0f (ff*9 01)*5 01 ff*9 0101 ff*9 01 ff*9 01 ff*9 0100
+0x0103 TurnFinished critical record-hash = 0b45f6fe33cbf45fa8ad7faec023311e804bc650cbe9a7b15cba3883343f2408
 0x0110 ModelCallStarted noncritical body = ff*20 0f ff*16 8001 78*128 ff*9 01 ff*4 0f00
 0x0110 ModelCallStarted noncritical record-hash = 818e778d6aa1ac456827638b7d8bf9ec0464624122fe5256c4b4721feca64098
-0x0111 ModelCallCompleted noncritical body = ff*20 0f0501050110 (ff*9 01)*5 01 ff*9 0101 ff*9 01 ff*9 0101 ff*9 01018001 78*128 0140 78*64 0140 78*64 00808001 78*16384 00
-0x0111 ModelCallCompleted noncritical record-hash = 7233a8db341aca96460a3b11140fe21ed3ac88a2edfc8c8a316818c006c722a7
+0x0111 ModelCallCompleted noncritical body = ff*20 0f0501050111 (ff*9 01)*5 01 ff*9 0101 ff*9 01 ff*9 0101 ff*9 01018001 78*128 0140 78*64 0140 78*64 00808001 78*16384 00
+0x0111 ModelCallCompleted noncritical record-hash = 1fede79f1efdbf12a43fb2a2c78b114e8bea663890931d5c806ccf073fb20693
 0x0120 BlockStarted noncritical body = ff*36 0f ff*4 0f0200
 0x0120 BlockStarted noncritical record-hash = c4e2b97e844da64ec0e240876fa63a7c752a7d2af087a1ec85be271e854fa2f4
 0x0121 BlockCompleted noncritical body = ff*32 0080c001 78*24576 0100
@@ -44,8 +44,8 @@
 0x0300 WorkspacePrepared noncritical record-hash = 1ced2e4fcebfe602c86bfafbfedb29d2919c6902e0b931a3497c78159e111dad
 0x0301 WorkspaceActionStarted noncritical body = ff*16 03 ff*16 8010 78*2048 00
 0x0301 WorkspaceActionStarted noncritical record-hash = f77bf0014d120fdde62feb3fce242a92a7c4cecc1a291a1aab042042dce7880d
-0x0302 WorkspaceActionFinished noncritical body = ff*16 0304011001 ff*4 0f0140 66*64 0140 66*64 01 ff*32 808080207f612f 62*125 8020 78*4096 01 ff*32 808080207f612f 62*125 20 (8002 78*256 04 ff*4 0f ff*4 0f)*32 ff*4 0f ff*4 0f ff*4 0f ff*9 01010200
-0x0302 WorkspaceActionFinished noncritical record-hash = f3159536aec2bef6d654144211fda366afee0d215e58fbcfb9012718ac181274
+0x0302 WorkspaceActionFinished noncritical body = ff*16 0304011101 ff*4 0f0140 66*64 0140 66*64 01 ff*32 808080207f612f 62*125 8020 78*4096 01 ff*32 808080207f612f 62*125 20 (8002 78*256 04 ff*4 0f ff*4 0f)*32 ff*4 0f ff*4 0f ff*4 0f ff*9 01010200
+0x0302 WorkspaceActionFinished noncritical record-hash = 4835ef7a8e354f12a1bf38ec0eb2000a6fcff1d7562e81801d0096d7e687c80d
 0x0400 StopRequested noncritical body = ff*16 0301 ff*16 8002 (ff*16 0909)*256 00
 0x0400 StopRequested noncritical record-hash = ec0f9f4df9bb33b6b7a2514c79a077fec67ab083cebed63dc6b0f5bc65d52faf
 0x0401 StopApplied noncritical body = ff*32 040100

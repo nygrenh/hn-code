@@ -52,6 +52,7 @@ open_code!(
         INTERNAL = 14 => "internal",
         REJECTED = 15 => "rejected",
         PROVIDER_BILLING = 16 => "provider_billing",
+        PROVIDER_MODEL_UNAVAILABLE = 17 => "provider_model_unavailable",
     }
 );
 open_code!(

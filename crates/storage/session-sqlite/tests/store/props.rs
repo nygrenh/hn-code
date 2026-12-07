@@ -429,6 +429,7 @@ async fn apply_step(fixture: &mut Fixture, step: Step) {
             let path = CompletionPath::Failed {
                 class: FailureClass::ProviderUnavailable,
                 message: Some(work_queue::FailureMessage::truncated("down")),
+                detail: None,
             };
             fixture.complete(item, path).await;
         }

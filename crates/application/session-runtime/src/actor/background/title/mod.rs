@@ -210,6 +210,7 @@ fn provider_class(kind: agent::ErrorKind) -> FailureClass {
         agent::ErrorKind::Timeout => FailureClass::ProviderTimeout,
         agent::ErrorKind::InvalidResponse => FailureClass::ProviderInvalidResponse,
         agent::ErrorKind::InvalidRequest => FailureClass::ProviderInvalidRequest,
+        agent::ErrorKind::ModelUnavailable => FailureClass::ProviderModelUnavailable,
         agent::ErrorKind::ContextTooLarge => FailureClass::ContextTooLarge,
         _ => FailureClass::ProviderUnavailable,
     }

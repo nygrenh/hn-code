@@ -100,6 +100,36 @@ async fn reply_longer_than_the_inline_limit_is_stored_as_a_blob() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_provider_failure_records_its_detail_apart_from_the_message() {
+    let round = vec![Step::Fail(
+        agent::ErrorKind::ModelUnavailable,
+        "0 endpoints\u{7} available",
+    )];
+    let mut harness = Harness::new(vec![round], config(|_| {})).await;
+    let (handle, _exit) = harness.start().await;
+    let item = enqueue(&handle, "hello").await;
+    harness.wait_item(item, ItemState::is_terminal).await;
+    let events = wait_events(&handle, |events| !finished(events).is_empty()).await;
+    let Some(TurnEnd::Failed {
+        class,
+        message,
+        detail,
+    }) = finished(&events).first().map(|end| end.end.clone())
+    else {
+        panic!("expected a failed turn");
+    };
+    assert_eq!(class, FailureClass::ProviderModelUnavailable);
+    assert_eq!(
+        message.as_ref().map(|m| m.as_str()),
+        Some("provider failed")
+    );
+    assert_eq!(
+        detail.as_ref().map(|d| d.as_str()),
+        Some("0 endpoints available")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn turn_without_a_profile_fails_no_profile_at_claim() {
     let mut harness = Harness::new(vec![text_round("unused")], config(|_| {})).await;
     Arc::get_mut(&mut harness.models)

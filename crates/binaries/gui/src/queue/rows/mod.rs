@@ -7,7 +7,8 @@ use std::collections::HashSet;
 
 use client_state::re_exports::ItemId;
 use client_state::view::{
-    Delivery, IntentId, ItemKind, ItemState, LaneKind, OutboxState, Q, QueueEntry, QueueView,
+    Delivery, FailureClass, IntentId, ItemKind, ItemState, LaneKind, OutboxState, Q, QueueEntry,
+    QueueView,
 };
 
 /// A row key: stable while its item, or its provisional intent, exists.
@@ -37,6 +38,8 @@ pub(crate) struct Row<'a> {
     /// Revision edits are made against.
     pub(crate) revision: u32,
     pub(crate) shown: Shown,
+    /// Why the item failed.
+    pub(crate) failure: Option<FailureClass>,
     pub(crate) kind: Option<ItemKind>,
     pub(crate) delivery: Option<Delivery>,
     pub(crate) preview: &'a str,
@@ -129,6 +132,7 @@ fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) 
                 item: Some(item.id),
                 revision: item.revision,
                 shown: Shown::Item(item.state),
+                failure: item.failure_class,
                 kind: Some(item.kind),
                 delivery: item.delivery,
                 preview: &item.preview,
@@ -153,6 +157,7 @@ fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) 
             item: None,
             revision: 0,
             shown: Shown::Sending(provisional.state),
+            failure: None,
             kind: provisional.kind,
             delivery: provisional.delivery,
             preview: &provisional.preview,

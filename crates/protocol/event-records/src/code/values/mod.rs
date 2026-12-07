@@ -36,6 +36,7 @@ open_code!(
         Internal = 14,
         Rejected = 15,
         ProviderBilling = 16,
+        ProviderModelUnavailable = 17,
     }
 );
 open_code!(

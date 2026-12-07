@@ -163,6 +163,8 @@ pub enum TurnEnd {
         class: FailureClass,
         /// A sanitised message without provider secrets.
         message: Option<BoundedText<1024>>,
+        /// The provider's own error text: untrusted, shown only as a quote.
+        detail: Option<BoundedText<512>>,
     },
     /// Ended by a crash or shutdown.
     Interrupted {
@@ -249,6 +251,12 @@ fn end_from_body(body: &records::TurnFinished) -> Result<TurnEnd, Error> {
     if body.message.is_some() && body.outcome != Outcome::Failed {
         return Err(invalid("message", "only a failed turn has a message"));
     }
+    if body.provider_detail.is_some() && body.outcome != Outcome::Failed {
+        return Err(invalid(
+            "provider_detail",
+            "only a failed turn has a provider detail",
+        ));
+    }
     match (
         body.outcome,
         body.failure_class,
@@ -262,6 +270,7 @@ fn end_from_body(body: &records::TurnFinished) -> Result<TurnEnd, Error> {
         (Outcome::Failed, Some(class), ..) => Ok(TurnEnd::Failed {
             class: class_from_record(class)?,
             message: body.message.clone(),
+            detail: body.provider_detail.clone(),
         }),
         (Outcome::Interrupted, _, Some(effects), Some(reason)) => Ok(TurnEnd::Interrupted {
             effects: effects_from_record(effects)?,
@@ -280,6 +289,7 @@ impl TryFrom<TurnFinished> for records::TurnFinished {
             outcome: records::TurnOutcome::Completed,
             failure_class: None,
             message: None,
+            provider_detail: None,
             stop_item_id: None,
             effects: None,
             interrupt_reason: None,
@@ -296,10 +306,15 @@ impl TryFrom<TurnFinished> for records::TurnFinished {
                 body.outcome = records::TurnOutcome::Stopped;
                 body.stop_item_id = stop_item_id;
             }
-            TurnEnd::Failed { class, message } => {
+            TurnEnd::Failed {
+                class,
+                message,
+                detail,
+            } => {
                 body.outcome = records::TurnOutcome::Failed;
                 body.failure_class = Some(class_to_record(class));
                 body.message = message;
+                body.provider_detail = detail;
             }
             TurnEnd::Interrupted { effects, reason } => {
                 body.outcome = records::TurnOutcome::Interrupted;

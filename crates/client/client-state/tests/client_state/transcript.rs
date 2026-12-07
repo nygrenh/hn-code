@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use event_records::{
     ActiveBranchSet, BlobRef, BlockAbortReason, BlockAborted, BlockCompleted, BlockKind,
-    BranchCause, Content, ExtList, MediaType, TurnFinished, TurnOutcome, Usage,
-    re_exports::BlobDigest,
+    BoundedText, BranchCause, Content, ExtList, FailureClass, MediaType, TurnFinished, TurnOutcome,
+    Usage, re_exports::BlobDigest,
 };
 use hn_code_client_state::view::{
-    BlockKind as ViewBlockKind, BlockState, ClientEvent, ContentView, Mode, OpenBlock,
-    SessionChange, SessionStatus as ViewStatus, StreamState, SyncState, TranscriptEntry,
-    TurnOutcome as ViewOutcome, TurnState,
+    BlockKind as ViewBlockKind, BlockState, ClientEvent, ContentView,
+    FailureClass as ViewFailureClass, Mode, OpenBlock, SessionChange, SessionStatus as ViewStatus,
+    StreamState, SyncState, TranscriptEntry, TurnOutcome as ViewOutcome, TurnState,
 };
 use hn_code_client_state::{Effect, TransportEvent};
 use id_base::{BlockId, ItemId, TurnId};
@@ -80,6 +80,7 @@ fn turn_finished(turn: TurnId, outcome: TurnOutcome) -> event_records::EventBody
         outcome,
         failure_class: None,
         message: None,
+        provider_detail: None,
         stop_item_id: None,
         effects: None,
         interrupt_reason: None,
@@ -295,6 +296,42 @@ fn aborted_block_and_finished_turn_project() {
         turn.block(TEXT_BLOCK).unwrap().state,
         BlockState::Aborted { .. }
     ));
+}
+
+#[test]
+fn a_failed_turn_projects_its_class_message_and_provider_detail() {
+    let (mut harness, sub, mut chain) = streaming();
+    let aborted = chain.event(
+        BlockAborted {
+            turn_id: TURN,
+            block_id: TEXT_BLOCK,
+            reason: BlockAbortReason::ProviderError,
+            ext: ExtList::empty(),
+        }
+        .into(),
+    );
+    let event_records::EventBody::TurnFinished(mut body) = turn_finished(TURN, TurnOutcome::Failed)
+    else {
+        panic!("turn finished");
+    };
+    body.failure_class = Some(FailureClass::ProviderModelUnavailable);
+    body.message = Some(BoundedText::new("no allowed endpoint").unwrap());
+    body.provider_detail = Some(BoundedText::new("0 endpoints available").unwrap());
+    let finished = chain.event(event_records::EventBody::TurnFinished(body));
+    feed(&mut harness, sub, vec![aborted, finished]);
+    let view = harness.session_view();
+    let TurnState::Finished(finish) = &view.turn(TURN).unwrap().state else {
+        panic!("finished");
+    };
+    assert_eq!(
+        finish.failure_class,
+        Some(ViewFailureClass::ProviderModelUnavailable)
+    );
+    assert_eq!(finish.message.as_deref(), Some("no allowed endpoint"));
+    assert_eq!(
+        finish.provider_detail.as_deref(),
+        Some("0 endpoints available")
+    );
 }
 
 #[test]

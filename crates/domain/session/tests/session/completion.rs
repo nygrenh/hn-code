@@ -157,6 +157,7 @@ fn failed_path_is_atomic_and_sets_the_error_status() {
         CompletionPath::Failed {
             class: FailureClass::ProviderAuth,
             message: Some(FailureMessage::truncated("no key")),
+            detail: None,
         },
     );
     assert_atomic(&commit, item, StateKind::Failed, EventKind::TURN_FINISHED);
@@ -601,6 +602,7 @@ fn a_turn_outcome_that_disagrees_with_the_item_state_is_refused() {
                 end: TurnEnd::Failed {
                     class: FailureClass::Internal,
                     message: None,
+                    detail: None,
                 },
                 cleanup_incomplete: false,
                 rounds: 0,
@@ -935,6 +937,7 @@ fn a_model_call_left_open_is_closed_by_the_completion() {
         CompletionPath::Failed {
             class: FailureClass::ProviderTimeout,
             message: None,
+            detail: None,
         },
     );
     assert_eq!(

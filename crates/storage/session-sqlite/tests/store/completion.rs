@@ -119,6 +119,7 @@ async fn a_failed_turn_is_atomic() {
     let path = CompletionPath::Failed {
         class: FailureClass::ProviderUnavailable,
         message: None,
+        detail: None,
     };
     let completion = fixture.completion(item, path);
     let plan = completion_plan(&mut fixture, completion);

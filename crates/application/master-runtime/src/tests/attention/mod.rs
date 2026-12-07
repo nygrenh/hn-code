@@ -196,6 +196,7 @@ fn turn_ends_announce_once_and_stops_draw_no_attention() {
     let failed = turn_end(TurnEnd::Failed {
         class: FailureClass::ProviderTimeout,
         message: None,
+        detail: None,
     });
     let change = step(
         Seen::fresh(SessionStatus::Running),

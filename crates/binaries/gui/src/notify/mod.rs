@@ -8,6 +8,7 @@ use client_state::view::{ApprovalCardState, Notification, NotifyKind, Q};
 use iced::{Subscription, Task, window};
 
 use crate::app::{App, Message};
+use crate::errors::human_turn_failure;
 use crate::model::Model;
 use crate::settings::Settings;
 
@@ -77,9 +78,10 @@ pub(crate) fn describe(n: &Notification, model: &Model) -> (String, Urgency) {
             (format!("{tool} needs approval in {title}"), Urgency::Action)
         }
         NotifyKind::TurnFinished { .. } => (format!("Turn finished in {title}"), Urgency::Info),
-        NotifyKind::TurnFailed { class, .. } => {
-            (format!("Turn failed in {title} ({class})"), Urgency::Info)
-        }
+        NotifyKind::TurnFailed { class, .. } => (
+            format!("Turn failed in {title}. {}", human_turn_failure(*class)),
+            Urgency::Info,
+        ),
         NotifyKind::Interrupted { .. } => {
             (format!("Work was interrupted in {title}"), Urgency::Info)
         }

@@ -142,6 +142,10 @@ impl JsonSink {
                         json!(finish.failure_class.map(|class| class.to_string())),
                     ),
                     (String::from("message"), json!(finish.message)),
+                    (
+                        String::from("provider_detail"),
+                        json!(finish.provider_detail),
+                    ),
                     (String::from("rounds"), json!(finish.rounds)),
                 ]);
                 record.extend(output::usage_fields(turn));

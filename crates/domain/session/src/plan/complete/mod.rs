@@ -27,6 +27,8 @@ pub enum CompletionPath {
         class: FailureClass,
         /// A sanitised message.
         message: Option<FailureMessage>,
+        /// The provider's own error text: untrusted, shown only as a quote.
+        detail: Option<BoundedText<512>>,
     },
     /// Drained after a Stop.
     Stopped {
@@ -243,12 +245,17 @@ impl Session {
                 false,
                 FinishOutcome::Succeeded,
             ),
-            CompletionPath::Failed { class, message } => (
+            CompletionPath::Failed {
+                class,
+                message,
+                detail,
+            } => (
                 TurnEnd::Failed {
                     class,
                     message: message
                         .as_ref()
                         .map(|message| BoundedText::truncated(message.as_str())),
+                    detail,
                 },
                 StopResult::FailedFirst,
                 false,

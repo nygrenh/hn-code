@@ -339,6 +339,7 @@ fn read_back_failed(
             class: FailureClass::Internal,
             message: FailureMessage::truncated("session actor did not answer at turn end"),
             retry_after: None,
+            detail: None,
             source,
         }))),
         ended => ended,

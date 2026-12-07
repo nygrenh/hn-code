@@ -165,6 +165,10 @@ fn turn_json(turn: &TurnView, finish: &TurnFinish, text: &str) -> serde_json::Va
             json!(finish.failure_class.map(|class| class.to_string())),
         ),
         (String::from("message"), json!(finish.message)),
+        (
+            String::from("provider_detail"),
+            json!(finish.provider_detail),
+        ),
         (String::from("text"), json!(text)),
     ]);
     fields.extend(output::usage_fields(turn));

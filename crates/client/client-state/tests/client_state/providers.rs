@@ -649,4 +649,12 @@ fn billing_is_a_known_failure_class() {
         "provider_billing"
     );
     assert_eq!(ReasoningLevel::from_code(6), ReasoningLevel::Max);
+    assert_eq!(
+        FailureClass::from_code(17),
+        FailureClass::ProviderModelUnavailable
+    );
+    assert_eq!(
+        FailureClass::ProviderModelUnavailable.to_string(),
+        "provider_model_unavailable"
+    );
 }

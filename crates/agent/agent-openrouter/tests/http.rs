@@ -9,7 +9,7 @@
 )]
 use agent::{
     ChatMessage, ChatRequest, ChatRequestParts, ErrorKind, FinishReason, ModelCallRef, ModelEvent,
-    ModelProvider, ReplayFormat,
+    ModelProvider, ProviderDetail, ReplayFormat,
     re_exports::{BoxStream, CancellationToken},
 };
 use futures_util::StreamExt;
@@ -191,6 +191,41 @@ async fn statuses_are_classified_over_http() {
     for (status, retry_after, body, expected) in cases {
         let error = failure(status, retry_after, body).await;
         assert_eq!(error.kind(), expected, "{status}");
+    }
+}
+
+// The response OpenRouter sends when the account's privacy settings exclude every endpoint.
+const GUARDRAIL_404: &str = r#"{"error":{"message":"0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. We removed them for the following reasons ...:\nFree model training violation (account settings): 1 endpoint excluded; configurable at https://openrouter.ai/settings/privacy","code":404,"metadata":{"input_endpoint_count":1,"ineligibility_reasons":[{"reason":"free-model-training-violation-by-account","endpoint_count":1,"configure_url":"https://openrouter.ai/settings/privacy"}],"routing_funnel":[],"failed_routing_step":"Filter by Guardrails"}}}"#;
+
+#[tokio::test]
+async fn a_privacy_settings_refusal_is_model_unavailable_with_the_provider_detail() {
+    let error = failure(404, None, GUARDRAIL_404).await;
+    assert_eq!(error.kind(), ErrorKind::ModelUnavailable);
+    assert!(
+        error.message().contains("openrouter.ai/settings/privacy"),
+        "{}",
+        error.message()
+    );
+    assert!(!error.message().contains("0 endpoints"));
+    let detail = ProviderDetail::find(&error).unwrap().as_str();
+    assert!(
+        detail.starts_with("0 endpoints out of 1 requested"),
+        "{detail}"
+    );
+    assert!(detail.contains("Free model training violation"), "{detail}");
+    assert!(!detail.contains('\n'));
+}
+
+#[tokio::test]
+async fn a_plain_404_is_model_unavailable() {
+    for body in [
+        r#"{"error":{"code":404,"message":"No such model"}}"#,
+        "not found",
+        "",
+    ] {
+        let error = failure(404, None, body).await;
+        assert_eq!(error.kind(), ErrorKind::ModelUnavailable, "{body}");
+        assert!(!error.message().contains("privacy"));
     }
 }
 
@@ -406,12 +441,15 @@ async fn cancelling_after_headers_yields_cancelled_and_closes_the_connection() {
 
 #[tokio::test]
 async fn errors_and_debug_never_contain_the_key_or_provider_text() {
-    let body = r#"{"error":{"code":400,"message":"provider secret text"}}"#;
-    let error = failure(400, None, body).await;
+    let body = format!(r#"{{"error":{{"code":400,"message":"provider secret text {SECRET}"}}}}"#);
+    let error = failure(400, None, &body).await;
     for text in [format!("{error:?}"), error.to_string()] {
         assert!(!text.contains(SECRET));
         assert!(!text.contains("provider secret text"));
     }
+    let detail = ProviderDetail::find(&error).unwrap().as_str();
+    assert!(detail.starts_with("provider secret text"), "{detail}");
+    assert!(!detail.contains(SECRET), "{detail}");
     let debug = format!("{:?}", provider("http://127.0.0.1:1"));
     assert!(!debug.contains(SECRET));
 }

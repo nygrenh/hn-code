@@ -10,12 +10,16 @@
 use crate::prelude::*;
 
 use crate::{
-    assemble::EventAssembler, catalog::parse_catalog, details::DetailsMerger, status::status_error,
-    wire::request::RequestBody,
+    assemble::EventAssembler,
+    catalog::parse_catalog,
+    details::DetailsMerger,
+    status::{in_stream_error, status_error},
+    wire::{request::RequestBody, stream::WireError},
 };
 use agent::{
-    ChatBlock, ChatRequestParts, MAX_CATALOG_MODELS, MAX_REPLAY_STATE_BYTES, ModelCallRef,
-    ModelParam, ReplayFormat, ReplayState, ToolArgs, ToolCallRequest,
+    ChatBlock, ChatRequestParts, MAX_CATALOG_MODELS, MAX_PROVIDER_DETAIL_BYTES,
+    MAX_REPLAY_STATE_BYTES, ModelCallRef, ModelParam, ProviderDetail, ReplayFormat, ReplayState,
+    ToolArgs, ToolCallRequest,
 };
 use agent_http_base::{SseDecoder, reqwest::StatusCode};
 use id_base::TurnId;

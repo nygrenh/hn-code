@@ -4,8 +4,8 @@ pub use crate::{
     EffectSet, Error, ErrorKind, FileChange, FileDiff, FinishReason, Hunk, Line, LineOp, Modality,
     ModalitySet, ModelCallRef, ModelCatalog, ModelCatalogSource, ModelDescriptor, ModelEvent,
     ModelParam, ModelPricing, ModelProvider, OutputKind, PolicySubject, ProviderCallId,
-    ProviderCaps, ReasoningEffortName, ReasoningEfforts, ReasoningReplay, ReasoningSupport,
-    ReplayFormat, ReplayState, ServedModel, ServedProvider, StaticToolRegistry, StructuredDiff,
-    SupportedParams, TokenUsage, Tool, ToolArgs, ToolCallRequest, ToolContext, ToolDeadlines,
-    ToolDescriptor, ToolName, ToolOutcome, ToolPorts, ToolRegistry, ToolStatus,
+    ProviderCaps, ProviderDetail, ReasoningEffortName, ReasoningEfforts, ReasoningReplay,
+    ReasoningSupport, ReplayFormat, ReplayState, ServedModel, ServedProvider, StaticToolRegistry,
+    StructuredDiff, SupportedParams, TokenUsage, Tool, ToolArgs, ToolCallRequest, ToolContext,
+    ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome, ToolPorts, ToolRegistry, ToolStatus,
 };

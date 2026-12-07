@@ -94,6 +94,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         outcome: TurnOutcome::Completed,
         failure_class: None,
         message: None,
+        provider_detail: None,
         stop_item: None,
         effects: None,
         interrupt_reason: None,

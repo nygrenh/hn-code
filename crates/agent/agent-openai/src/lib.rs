@@ -12,6 +12,7 @@ error_base::define_error!(
         InvalidConfig,
         ClientBuild,
         InvalidRequest,
+        ModelUnavailable,
         ContextTooLarge,
         InvalidResponse,
         Timeout,

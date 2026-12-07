@@ -125,6 +125,7 @@ view_code!(
         Internal = 14 => "internal",
         Rejected = 15 => "rejected",
         ProviderBilling = 16 => "provider_billing",
+        ProviderModelUnavailable = 17 => "provider_model_unavailable",
     }
 );
 view_code!(

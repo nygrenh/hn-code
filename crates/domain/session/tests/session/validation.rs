@@ -969,6 +969,7 @@ fn placement_of_a_retried_item_supersedes_its_turn_under_the_same_parent() {
         hn_code_session::CompletionPath::Failed {
             class: work_queue::FailureClass::Internal,
             message: None,
+            detail: None,
         },
     );
     // The terminal row comes from the store in production.

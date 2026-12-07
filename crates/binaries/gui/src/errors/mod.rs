@@ -6,6 +6,10 @@ use client_state::view::{
     IntentFailure, NotFoundEntity, PreconditionView, RpcCode, RpcFailure, RpcFailureDetail,
 };
 
+pub(crate) use turn::{ending_lines, human_turn_failure};
+
+mod turn;
+
 /// What `failure` means and what to do next. Never shows codes or internals.
 pub(crate) fn human_failure(failure: &IntentFailure) -> String {
     match failure {

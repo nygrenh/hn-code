@@ -84,6 +84,8 @@ pub(crate) const DRAIN: Duration = Duration::from_millis(300);
 #[derive(Clone, Debug)]
 pub(crate) enum Step {
     Event(ModelEvent),
+    /// Fails with the provider's own text attached as a source.
+    Fail(agent::ErrorKind, &'static str),
     Hang,
 }
 
@@ -168,6 +170,12 @@ impl ModelProvider for FakeProvider {
             |mut steps| async move {
                 match steps.next()? {
                     Step::Event(event) => Some((Ok(event), steps)),
+                    Step::Fail(kind, text) => {
+                        let detail = agent::ProviderDetail::sanitised(text)
+                            .map(|detail| Box::new(detail) as error_base::BoxError);
+                        let error = agent::Error::new_with_source(kind, "provider failed", detail);
+                        Some((Err(error), steps))
+                    }
                     Step::Hang => std::future::pending().await,
                 }
             },

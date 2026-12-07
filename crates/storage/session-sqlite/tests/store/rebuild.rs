@@ -94,6 +94,7 @@ async fn rebuild_recomputes_the_error_status_from_rows() {
             CompletionPath::Failed {
                 class: FailureClass::Internal,
                 message: None,
+                detail: None,
             },
         )
         .await;

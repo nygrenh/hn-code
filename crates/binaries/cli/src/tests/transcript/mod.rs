@@ -45,6 +45,7 @@ pub(crate) fn finished(outcome: TurnOutcome) -> TurnState {
         outcome,
         failure_class: None,
         message: None,
+        provider_detail: None,
         stop_item: None,
         effects: None,
         interrupt_reason: None,

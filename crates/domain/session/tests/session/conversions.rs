@@ -230,6 +230,13 @@ fn every_event() -> Vec<SessionEvent> {
         turn_finished(TurnEnd::Failed {
             class: FailureClass::RoundLimit,
             message: Some(text("too many")),
+            detail: None,
+        })
+        .into(),
+        turn_finished(TurnEnd::Failed {
+            class: FailureClass::ProviderModelUnavailable,
+            message: Some(text("no endpoint")),
+            detail: Some(text("0 endpoints available")),
         })
         .into(),
         turn_finished(TurnEnd::Interrupted {
@@ -421,6 +428,7 @@ fn every_failure_class_round_trips_through_its_stored_code() {
         let event = turn_finished(TurnEnd::Failed {
             class,
             message: None,
+            detail: None,
         });
         let body = records::TurnFinished::try_from(event.clone()).unwrap();
         assert_eq!(TurnFinished::try_from(body).unwrap(), event);
@@ -428,6 +436,7 @@ fn every_failure_class_round_trips_through_its_stored_code() {
     let billing = records::TurnFinished::try_from(turn_finished(TurnEnd::Failed {
         class: FailureClass::ProviderBilling,
         message: None,
+        detail: None,
     }))
     .unwrap();
     assert_eq!(
@@ -503,6 +512,9 @@ fn turn_finished_rejects_fields_of_another_outcome() {
     invalid(body);
     let mut body = finished();
     body.message = Some(text("m"));
+    invalid(body);
+    let mut body = finished();
+    body.provider_detail = Some(text("d"));
     invalid(body);
     let mut body = finished();
     body.outcome = records::TurnOutcome::Unknown(9);
@@ -591,6 +603,7 @@ fn debug_output_redacts_user_content() {
     let failed = TurnEnd::Failed {
         class: FailureClass::Internal,
         message: Some(text(secret)),
+        detail: Some(text(secret)),
     };
     assert!(!format!("{failed:?}").contains(secret));
 }

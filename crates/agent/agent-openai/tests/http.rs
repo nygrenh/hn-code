@@ -10,8 +10,8 @@
 use agent::{
     BlockKind, ChatBlock, ChatMessage, ChatRequest, ChatRequestParts, Effect, ErrorKind,
     FinishReason, ModelCallRef, ModelEvent, ModelProvider, OutputKind, ProviderCallId,
-    ReplayFormat, ReplayState, TokenUsage, ToolArgs, ToolCallRequest, ToolDeadlines,
-    ToolDescriptor, ToolName,
+    ProviderDetail, ReplayFormat, ReplayState, TokenUsage, ToolArgs, ToolCallRequest,
+    ToolDeadlines, ToolDescriptor, ToolName,
     re_exports::{BoxStream, CancellationToken},
 };
 use futures_util::StreamExt;
@@ -349,7 +349,7 @@ async fn status_429_is_rate_limited_with_the_retry_hint() {
 
 #[tokio::test]
 async fn other_client_errors_are_invalid_request() {
-    for status in [400, 404, 422] {
+    for status in [400, 422] {
         assert_eq!(
             failure(status, None, r#"{"error":{"message":"nope"}}"#)
                 .await
@@ -358,6 +358,28 @@ async fn other_client_errors_are_invalid_request() {
             "{status}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_missing_model_is_model_unavailable_with_the_provider_detail() {
+    let body =
+        r#"{"error":{"code":"model_not_found","message":"The model `gpt-x` does not exist"}}"#;
+    for (status, body) in [(404, body), (400, body), (404, "not found")] {
+        let error = failure(status, None, body).await;
+        assert_eq!(error.kind(), ErrorKind::ModelUnavailable, "{status} {body}");
+        assert!(!error.to_string().contains("does not exist"));
+    }
+    let error = failure(404, None, body).await;
+    let detail = ProviderDetail::find(&error).unwrap();
+    assert_eq!(detail.as_str(), "The model `gpt-x` does not exist");
+}
+
+#[tokio::test]
+async fn a_non_json_error_body_is_kept_as_a_sanitised_detail() {
+    let error = failure(400, None, "<html>\n\tbad\u{7}  gateway</html>").await;
+    assert_eq!(error.kind(), ErrorKind::InvalidRequest);
+    let detail = ProviderDetail::find(&error).unwrap();
+    assert_eq!(detail.as_str(), "<html> bad gateway</html>");
 }
 
 #[tokio::test]
@@ -632,6 +654,9 @@ async fn errors_never_contain_the_key_or_provider_text() {
     let rendered = format!("{error} {error:?}");
     assert!(!rendered.contains(SECRET));
     assert!(!rendered.contains("provider-text"));
+    let detail = ProviderDetail::find(&error).unwrap().as_str();
+    assert!(detail.contains("provider-text"));
+    assert!(!detail.contains(SECRET), "{detail}");
 }
 
 #[tokio::test]

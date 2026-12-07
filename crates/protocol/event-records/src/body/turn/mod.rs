@@ -54,6 +54,8 @@ event_body!(
         outcome: TurnOutcome,
         failure_class: Option<FailureClass>,
         message: Option<BoundedText<1024>>,
+        /// The provider's own error text: untrusted, shown only as a quote.
+        provider_detail: Option<BoundedText<512>>,
         stop_item_id: Option<ItemId>,
         effects: Option<Effects>,
         interrupt_reason: Option<InterruptReason>,
