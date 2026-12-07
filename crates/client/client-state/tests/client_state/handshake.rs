@@ -2,16 +2,16 @@
 
 use std::time::Duration;
 
+use hn_code_client_state::view::{
+    ClientEvent, DeviceKind, Intent, MasterPhase, PairingSecret, PairingTicket,
+};
+use hn_code_client_state::{Effect, Input, TransportEvent};
 use id_base::{DeviceId, InviteId, MasterId};
 use protocol::{
     ClientBody, CodecName, ErrorDetail, Goodbye, GoodbyeReason, LimitsW, Paired, PairingCode, Pong,
     ProtocolRange, Reject, RejectCode, RejectReason, ServerBody, UnauthorizedReason, UnixMillis,
     WireCodec, WireError,
 };
-use tau_client_state::view::{
-    ClientEvent, DeviceKind, Intent, MasterPhase, PairingSecret, PairingTicket,
-};
-use tau_client_state::{Effect, Input, TransportEvent};
 
 use crate::common::{
     Harness, MASTER_KEY, decoded, disconnected, events, master, paired_device, sends, welcome,
@@ -373,7 +373,7 @@ fn reconnect_backoff_grows_and_stays_within_bounds() {
         };
         delays.push(until.duration_since(harness.now));
         harness.now = until;
-        let effects = harness.input(tau_client_state::Input::Tick);
+        let effects = harness.input(hn_code_client_state::Input::Tick);
         assert!(
             effects
                 .iter()

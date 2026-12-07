@@ -29,8 +29,8 @@ pub(crate) fn link_error(link: &SecretText) -> Option<&'static str> {
     if text.is_empty() {
         return None;
     }
-    if !text.starts_with("tau://pair?") {
-        return Some("This is not a connection link. It starts with tau://pair?");
+    if !text.starts_with("hn-code://pair?") {
+        return Some("This is not a connection link. It starts with hn-code://pair?");
     }
     InviteParts::parse(text)
         .err()
@@ -40,7 +40,7 @@ pub(crate) fn link_error(link: &SecretText) -> Option<&'static str> {
 /// Why the primary action cannot run yet.
 pub(crate) fn connect_blocked(c: &Connections, live: bool) -> Option<&'static str> {
     if !live {
-        return Some("Waiting for Tau to finish starting");
+        return Some("Waiting for hn-code to finish starting");
     }
     if c.starting_local {
         return Some("Starting the master…");
@@ -96,7 +96,7 @@ fn link_field<'a>(l: Look, c: &'a Connections, idle: bool, enter: bool) -> Eleme
     let p = l.pal;
     let error = link_error(&c.add.uri)
         .or_else(|| (c.add.attempted && c.add.uri.is_blank()).then_some("Paste the link first."));
-    let link = text_input("tau://pair?…", c.add.uri.expose())
+    let link = text_input("hn-code://pair?…", c.add.uri.expose())
         .secure(!c.add.reveal)
         .padding([7, 10])
         .style(theme::field(p))
@@ -138,7 +138,7 @@ pub(crate) fn connect_form<'a>(l: Look, c: &'a Connections, opts: Opts) -> Eleme
     if opts.explain {
         col = col.push(l.label(
             "A master is the program that runs your sessions and keeps your model keys. \
-             Tau needs one to work.",
+             hn-code needs one to work.",
             13.0,
             p.muted,
         ));
@@ -146,7 +146,7 @@ pub(crate) fn connect_form<'a>(l: Look, c: &'a Connections, opts: Opts) -> Eleme
     let local = choice_card(
         l,
         "On this computer (recommended)",
-        "Tau starts a master here. It keeps running after you close Tau.",
+        "hn-code starts a master here. It keeps running after you close hn-code.",
         mode == ConnectMode::Local,
         msg(ConnMsg::ConnectMode(ConnectMode::Local)),
     );

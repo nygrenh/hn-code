@@ -1,4 +1,4 @@
-//! The real `tau-master` binary started, inspected and stopped through `process_base`.
+//! The real `hn-code-master` binary started, inspected and stopped through `process_base`.
 
 use std::{
     path::{Path, PathBuf},
@@ -58,7 +58,7 @@ async fn background_start_status_restart_and_stop_reuse_one_port() {
     assert_eq!(status(&data).await, LocalMasterStatus::Stopped);
 
     let link = start(&data).await.unwrap();
-    assert!(link.starts_with("tau://pair?"), "{link}");
+    assert!(link.starts_with("hn-code://pair?"), "{link}");
     let LocalMasterStatus::Running(first) = status(&data).await else {
         panic!("master not running after start");
     };
@@ -108,12 +108,12 @@ async fn background_without_invite_reports_status_and_prints_no_link() {
             "already running"
         };
         assert!(run.stderr.contains(expected), "{run:?}");
-        assert!(run.stderr.contains("tau-master invite"), "{run:?}");
+        assert!(run.stderr.contains("hn-code-master invite"), "{run:?}");
     }
     let locked = dirs.master(&["serve"]).await;
     assert_eq!(locked.code, 3, "{locked:?}");
     assert!(locked.stderr.contains("(pid "), "{locked:?}");
-    assert!(locked.stderr.contains("tau-master stop"), "{locked:?}");
+    assert!(locked.stderr.contains("hn-code-master stop"), "{locked:?}");
     let status = dirs.master(&["status"]).await;
     assert!(status.stdout.contains("master running"), "{status:?}");
     let stopped = dirs.master(&["stop"]).await;

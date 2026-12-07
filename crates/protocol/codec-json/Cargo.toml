@@ -1,5 +1,5 @@
 [package]
-name = "tau-codec-json"
+name = "hn-code-codec-json"
 version.workspace = true
 edition.workspace = true
 publish = false

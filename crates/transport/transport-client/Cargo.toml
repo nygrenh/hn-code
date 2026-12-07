@@ -1,5 +1,5 @@
 [package]
-name = "tau-transport-client"
+name = "hn-code-transport-client"
 version.workspace = true
 edition.workspace = true
 publish = false

@@ -284,7 +284,7 @@ pub(crate) struct ProjectsLs {
 #[derive(Debug, Args)]
 pub(crate) struct SendArgs {
     /// The session.
-    #[arg(long, env = "TAU_SESSION")]
+    #[arg(long, env = "HN_CODE_SESSION")]
     pub(crate) session: SessionId,
     /// Deliver into the running turn instead of queueing a new one.
     #[arg(long)]
@@ -305,7 +305,7 @@ pub(crate) struct SendArgs {
 #[derive(Debug, Args)]
 pub(crate) struct StopArgs {
     /// The session.
-    #[arg(long, env = "TAU_SESSION")]
+    #[arg(long, env = "HN_CODE_SESSION")]
     pub(crate) session: SessionId,
     /// Also cancel everything queued.
     #[arg(long)]
@@ -315,7 +315,7 @@ pub(crate) struct StopArgs {
 #[derive(Debug, Args)]
 pub(crate) struct FollowArgs {
     /// The session.
-    #[arg(long, env = "TAU_SESSION")]
+    #[arg(long, env = "HN_CODE_SESSION")]
     pub(crate) session: SessionId,
     /// Print the history and exit instead of following live.
     #[arg(long)]

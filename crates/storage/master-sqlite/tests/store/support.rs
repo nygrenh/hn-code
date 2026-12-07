@@ -15,10 +15,10 @@ use catalog::{
     QueuedCount, RedeemInvite, RedeemOutcome, RegisterProject, RepoPath, SessionIndexEntry,
     SessionMode, SessionStatus, SessionSummary, SessionTitle, SummaryVersion, TitleSource,
 };
+use hn_code_master_sqlite::SqliteMasterStore;
 use id_base::{IdempotencyKey, InviteId, ProjectId, SessionId};
 use sqlx::migrate::Migrator;
 use storage_base::{OpenMode, Pragmas, SqliteDb, open_sqlite};
-use tau_master_sqlite::SqliteMasterStore;
 use tempfile::TempDir;
 use time_base::Timestamp;
 

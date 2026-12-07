@@ -20,8 +20,8 @@ fn plain_sink_prints_each_row_exactly_once_while_streaming() {
     let whole = PlainSink::new().lines(Some(last));
     assert_eq!(printed, whole);
     for needle in [
-        "› what is tau?",
-        "Tau is a coding",
+        "› what is hn-code?",
+        "hn-code is a coding",
         "agent that runs turns.",
         "More text.",
         "─ completed",
@@ -48,7 +48,7 @@ fn plain_sink_holds_streaming_rows_until_the_block_completes() {
         .flat_map(|step| sink.lines(Some(step)))
         .collect();
     assert!(
-        early.iter().all(|line| !line.contains("Tau is a")),
+        early.iter().all(|line| !line.contains("hn-code is a")),
         "{early:?}"
     );
 }
@@ -78,7 +78,7 @@ fn json_sink_emits_each_unit_once_in_order() {
     );
     assert_eq!(
         records[2]["text"],
-        "Tau is a coding\nagent that runs turns.\n"
+        "hn-code is a coding\nagent that runs turns.\n"
     );
     assert_eq!(records[4]["outcome"], "completed");
     assert_eq!(records, JsonSink::new().records(steps.last().unwrap()));

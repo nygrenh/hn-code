@@ -1,5 +1,5 @@
 [package]
-name = "tau-master"
+name = "hn-code-master"
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -7,7 +7,7 @@ publish = false
 workspace = true
 
 [[bin]]
-name = "tau-master"
+name = "hn-code-master"
 path = "src/main.rs"
 
 [dependencies]

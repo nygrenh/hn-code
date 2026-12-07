@@ -1,4 +1,4 @@
-//! The real `tau-master` binary, alone and with the `tau` CLI, as subprocesses.
+//! The real `hn-code-master` binary, alone and with the `hn-code` CLI, as subprocesses.
 #![expect(
     clippy::panic,
     clippy::unwrap_used,

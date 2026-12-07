@@ -1,13 +1,13 @@
 //! Pure context assembly: selection, budget, synthesized results, replay rules.
 
 use agent::{ChatMessage, ModelCallRef, ProviderCaps, ReasoningReplay};
+use hn_code_turn_engine::{
+    AssembledContext, BlobTexts, ContextBudget, ContextInput, ErrorKind, UsageSample, assemble,
+};
 use proptest::prelude::*;
 use session::{
     BranchTurn, BranchView,
     re_exports::{ToolStatus, TurnId},
-};
-use tau_turn_engine::{
-    AssembledContext, BlobTexts, ContextBudget, ContextInput, ErrorKind, UsageSample, assemble,
 };
 
 use crate::fixtures::*;

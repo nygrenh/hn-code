@@ -7,9 +7,9 @@
 //! explicitly at their owning boundaries.
 //!
 //! ```
-//! use tau_catalog::{FeedCursor, FeedPosition, FeedResume, TombstoneFloor};
+//! use hn_code_catalog::{FeedCursor, FeedPosition, FeedResume, TombstoneFloor};
 //!
-//! # fn main() -> Result<(), tau_catalog::Error> {
+//! # fn main() -> Result<(), hn_code_catalog::Error> {
 //! let position = FeedPosition::new(TombstoneFloor::try_from(10_i64)?, FeedCursor::try_from(20_i64)?);
 //! assert_eq!(position.resume(FeedCursor::try_from(9_i64)?), FeedResume::SnapshotRequired);
 //! assert_eq!(position.resume(FeedCursor::try_from(10_i64)?), FeedResume::Changes);

@@ -1,7 +1,7 @@
-//! A narrow observation facade for Tau logging and optional span context.
+//! A narrow observation facade for hn-code logging and optional span context.
 //!
 //! The facade intentionally exports only the macros and context type used by
-//! Tau crates. Consumers should not couple their public APIs to the complete
+//! hn-code crates. Consumers should not couple their public APIs to the complete
 //! upstream `tracing` or `tracing-error` module trees.
 #![forbid(unsafe_code)]
 

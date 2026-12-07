@@ -22,7 +22,7 @@ fn one_master_groups_project_then_session_without_master_headings() {
         .iter()
         .map(|g| g.project.name.as_str())
         .collect();
-    assert_eq!(names, vec!["tau", "dotfiles"]);
+    assert_eq!(names, vec!["hn-code", "dotfiles"]);
     assert_eq!(grouped[0].projects[0].sessions.len(), 3);
 }
 

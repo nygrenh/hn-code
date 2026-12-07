@@ -1,12 +1,12 @@
 # Architecture
 
-Tau is a coding-agent system. One **master** process per machine owns projects, sessions, model profiles and paired devices, and runs the agent. **Clients** (the `tau` CLI with its inline TUI, and the `tau-gui` desktop app) connect to one or more masters over an end-to-end encrypted protocol, keep an offline cache, and render sessions.
+hn-code is a coding-agent system. One **master** process per machine owns projects, sessions, model profiles and paired devices, and runs the agent. **Clients** (the `hn-code` CLI with its inline TUI, and the `hn-code-gui` desktop app) connect to one or more masters over an end-to-end encrypted protocol, keep an offline cache, and render sessions.
 
 Usage is in [cli.md](cli.md) and [gui.md](gui.md); conventions are in `AGENTS.md`.
 
 ## Layers and crates
 
-Crates live at `crates/<category>/<crate>` with package names `tau-<crate>`. A category's `base/` directory holds its lowest-level crates.
+Crates live at `crates/<category>/<crate>` with package names `hn-code-<crate>`. A category's `base/` directory holds its lowest-level crates.
 
 | layer              | crates                                                                                                                                                             | role                                                                                                                      |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
@@ -21,24 +21,24 @@ Crates live at `crates/<category>/<crate>` with package names `tau-<crate>`. A c
 | storage            | `storage-base`, `master-sqlite`, `session-sqlite`, `client-cache-sqlite`                                                                                           | the one SQLite open path and the three schema crates                                                                      |
 | application        | `turn-engine`, `session-runtime`, `master-runtime`, `master-endpoint`                                                                                              | the turn loop, the session actor, the master runtime and its protocol server                                              |
 | client             | `client-state`, `client-runtime`, `tui-inline`                                                                                                                     | sans-I/O client core, its async driver, the inline terminal renderer                                                      |
-| binaries           | `process-base`, `master`, `cli`, `gui`                                                                                                                             | `tau-master`, `tau`, `tau-gui`                                                                                            |
+| binaries           | `process-base`, `master`, `cli`, `gui`                                                                                                                             | `hn-code-master`, `hn-code`, `hn-code-gui`                                                                                |
 
 Dependency direction runs downward. The rules below are enforced by `scripts/check_crate_graph.py`, which `scripts/verify.sh` runs:
 
 - Protocol crates depend on no domain, application, storage, client or binary crate.
-- Domain crates use only `tau-event-records` from the protocol category: it is a format crate that owns the canonical event bytes.
-- Protocol DTOs meet domain types only in `tau-master-endpoint` (server) and `tau-client-state` (client).
+- Domain crates use only `hn-code-event-records` from the protocol category: it is a format crate that owns the canonical event bytes.
+- Protocol DTOs meet domain types only in `hn-code-master-endpoint` (server) and `hn-code-client-state` (client).
 - Application crates never depend on concrete adapters or storage adapters. Only binaries compose adapters.
-- Storage adapters never depend on application crates. `tau-client-cache-sqlite` implements ports owned by `tau-client-state`.
-- `tau-client-state` has no tokio, transport, crypto or key-store dependency.
-- Core crates never depend on client crates; client crates and `tau-gui` never depend on application crates or the core storage adapters.
-- Binaries do not use `sqlx`; `tau-master` also leaves protocol and codec crates to `tau-master-endpoint`.
+- Storage adapters never depend on application crates. `hn-code-client-cache-sqlite` implements ports owned by `hn-code-client-state`.
+- `hn-code-client-state` has no tokio, transport, crypto or key-store dependency.
+- Core crates never depend on client crates; client crates and `hn-code-gui` never depend on application crates or the core storage adapters.
+- Binaries do not use `sqlx`; `hn-code-master` also leaves protocol and codec crates to `hn-code-master-endpoint`.
 
 Dev-dependencies are exempt, so tests may use concrete adapters.
 
 ## The master
 
-`tau-master` only composes. It resolves its settings (flags, then `TAU_*` variables, then `master.toml` in the data directory), then:
+`hn-code-master` only composes. It resolves its settings (flags, then `HN_CODE_*` variables, then `master.toml` in the data directory), then:
 
 1. opens and locks the data directory (`DataDir::open`);
 2. opens the file key store and `master.db`, builds the adapters (`SqliteSessionStore`, the blob factory over `blobs-fs`, `GitWorkspace`, `LocalExecutor`, `WorkspaceTools`, the provider factory that builds each profile's provider with its kind's adapter, and the `ModelCatalogs` catalogue sources) and passes them as `MasterPorts` to `MasterRuntime::start`;
@@ -46,7 +46,7 @@ Dev-dependencies are exempt, so tests may use concrete adapters.
 
 On SIGINT or SIGTERM (Ctrl-C, console close or shutdown on Windows) it stops the endpoint and admin socket, then calls `MasterRuntime::shutdown`, which drains every actor and joins every task.
 
-`tau-master devices list` reads the devices from `master.db` (read-only while a master runs); `tau-master devices revoke <id>` revokes as the local CLI, which may revoke the last device. While a master runs it asks over `admin.sock`, and the endpoint closes that device's live connections; otherwise it takes the data-directory lock and writes `master.db` directly.
+`hn-code-master devices list` reads the devices from `master.db` (read-only while a master runs); `hn-code-master devices revoke <id>` revokes as the local CLI, which may revoke the last device. While a master runs it asks over `admin.sock`, and the endpoint closes that device's live connections; otherwise it takes the data-directory lock and writes `master.db` directly.
 
 ### Master configuration
 
@@ -59,9 +59,9 @@ The session actor's `ActorConfig` and the tools' `FileLimits` keep their compile
 
 ### Platforms
 
-`tau-master` builds for unix and Windows (`nix develop .#windows --command scripts/check_windows.sh` cross-checks it and its execution crates with the mingw C toolchain). Commands and git run in a contained process tree on both: a process group on unix, a job object (`tau-process-tree-base`) on Windows, where the child starts suspended and joins the job before it runs, and the job kills its members when stopped or closed. Windows has no graceful stop, so a stop always kills. Shell commands run under `/bin/sh -c` on unix and `cmd.exe /D /S /C` on Windows, so scripts use the master platform's shell syntax. The child environment is cleared and gets only `exec::STANDARD_INHERITED`, a per-platform allowlist without credentials (on Windows the system and profile locations such as `SystemRoot`, `ComSpec`, `PATHEXT` and `TEMP` that programs need to start), plus explicit entries. On Windows the admin channel is a local named pipe derived from the data directory, which rejects remote clients and must be the pipe's first instance; directories and key files inherit the parent's ACL because std exposes no owner or mode there, so only their type is checked; and the open-file limit check is skipped.
+`hn-code-master` builds for unix and Windows (`nix develop .#windows --command scripts/check_windows.sh` cross-checks it and its execution crates with the mingw C toolchain). Commands and git run in a contained process tree on both: a process group on unix, a job object (`hn-code-process-tree-base`) on Windows, where the child starts suspended and joins the job before it runs, and the job kills its members when stopped or closed. Windows has no graceful stop, so a stop always kills. Shell commands run under `/bin/sh -c` on unix and `cmd.exe /D /S /C` on Windows, so scripts use the master platform's shell syntax. The child environment is cleared and gets only `exec::STANDARD_INHERITED`, a per-platform allowlist without credentials (on Windows the system and profile locations such as `SystemRoot`, `ComSpec`, `PATHEXT` and `TEMP` that programs need to start), plus explicit entries. On Windows the admin channel is a local named pipe derived from the data directory, which rejects remote clients and must be the pipe's first instance; directories and key files inherit the parent's ACL because std exposes no owner or mode there, so only their type is checked; and the open-file limit check is skipped.
 
-`MasterRuntime` (`tau-master-runtime`) on start checks the identity against the key store, reconciles the catalog against `sessions/*`, and starts:
+`MasterRuntime` (`hn-code-master-runtime`) on start checks the identity against the key store, reconciles the catalog against `sessions/*`, and starts:
 
 - the **catalog actor**, the single writer of `master.db`: projects, the session index, devices, invites, profile metadata and the change feeds;
 - the **attention feed**, derived from session status transitions (approvals waiting, turns finished or failed);
@@ -73,15 +73,15 @@ Every runtime command takes domain types and an `Actor` that the endpoint sets f
 
 ## Session actor
 
-Each session is one supervised `SessionActor` (`tau-session-runtime`), the only writer of its session database.
+Each session is one supervised `SessionActor` (`hn-code-session-runtime`), the only writer of its session database.
 
 - **Open:** take the fenced `actor_lease`, verify the whole event chain, load the projections, and recover items that were running (below).
 - **Loop:** `select! biased` over shutdown, the control inbox, child results and commit requests, timers, then the work inbox. Every step ends in at most one store transaction, followed by notifications. In-memory state is adopted only after the commit.
-- **Children:** a turn runs `tau-turn-engine` as a child task; workspace and background items run as their own child tasks. A child sends records to the actor to commit and must hold the commit ack before any external effect (provider call, tool execution, git mutation). Live deltas bypass the store.
+- **Children:** a turn runs `hn-code-turn-engine` as a child task; workspace and background items run as their own child tasks. A child sends records to the actor to commit and must hold the commit ack before any external effect (provider call, tool execution, git mutation). Live deltas bypass the store.
 - **Publication:** a durable change notifier for subscribers, an ephemeral delta broadcast, and a status watch for the supervisor's session index.
 - Inboxes are bounded; a full one answers `busy` rather than waiting.
 
-The pure logic lives in domain crates. `tau-session` plans each change against the `Session` aggregate and builds the commit; `tau-work-queue` owns items, lanes, resources and the scheduler; the actor commits through the `SessionDb` port and only then applies.
+The pure logic lives in domain crates. `hn-code-session` plans each change against the `Session` aggregate and builds the commit; `hn-code-work-queue` owns items, lanes, resources and the scheduler; the actor commits through the `SessionDb` port and only then applies.
 
 ### Lanes
 
@@ -117,13 +117,13 @@ Tools declare effects: `read_workspace`, `write_workspace`, `run_process`, `netw
 
 ### Model providers
 
-A profile has a closed provider kind (`ProviderKind` in `tau-catalog`): `openai` for any OpenAI-compatible chat-completions endpoint, or `openrouter`, whose `OpenRouterSettings` carry fallback models and upstream routing (order, allow and ignore lists, data policy, quantizations, sort, price caps). Both kinds share `ReasoningConfig`: provider default, off, an effort or a token budget, and whether reasoning text is returned. `tau-agent-openai` and `tau-agent-openrouter` implement the `ModelProvider` port; `tau-agent-http-base` holds their shared HTTP plumbing (bounded SSE framing and bodies, cancellation, status classification) and owns the `reqwest` dependency. Adapters set no deadlines of their own, never retry, and do not follow redirects, so a key reaches only the configured endpoint.
+A profile has a closed provider kind (`ProviderKind` in `hn-code-catalog`): `openai` for any OpenAI-compatible chat-completions endpoint, or `openrouter`, whose `OpenRouterSettings` carry fallback models and upstream routing (order, allow and ignore lists, data policy, quantizations, sort, price caps). Both kinds share `ReasoningConfig`: provider default, off, an effort or a token budget, and whether reasoning text is returned. `hn-code-agent-openai` and `hn-code-agent-openrouter` implement the `ModelProvider` port; `hn-code-agent-http-base` holds their shared HTTP plumbing (bounded SSE framing and bodies, cancellation, status classification) and owns the `reqwest` dependency. Adapters set no deadlines of their own, never retry, and do not follow redirects, so a key reaches only the configured endpoint.
 
 Per round, a provider streams, besides blocks and tool calls:
 
 - `Served`: the model and upstream provider that actually served the round, which differ from the request when OpenRouter falls back. The session records it on `ModelCallCompleted`.
 - `ReplayState`: opaque provider state (OpenRouter's merged `reasoning_details`) that must go back with the round's assistant message. It is recorded with the round, inline or as a blob, under a `ReplayFormat` tag; context assembly attaches it only when the tag matches the provider's `ProviderCaps::replay_format`, so switching profiles drops it safely.
-- `Usage`: input, output, reasoning and cache tokens, plus `cost` and, for a router, `upstream_cost`, both in `PicoUsd` (`tau-money-base`, the one owner of money values: whole pico-USD in a `u64`, parsed exactly from provider decimal text). An unreadable cost is recorded as unknown, never guessed.
+- `Usage`: input, output, reasoning and cache tokens, plus `cost` and, for a router, `upstream_cost`, both in `PicoUsd` (`hn-code-money-base`, the one owner of money values: whole pico-USD in a `u64`, parsed exactly from provider decimal text). An unreadable cost is recorded as unknown, never guessed.
 
 A provider account that cannot pay is the `Billing` error kind and failure class.
 
@@ -137,68 +137,68 @@ A session's history is one linear hash chain (commit order). The turn tree lives
 
 On open, an item found running is closed as `Interrupted`: open blocks are aborted, a running tool call and a pending approval are closed as interrupted, and `effects` is `possible` exactly when an execution attempt had started. Nothing is re-run automatically. A claim (`Queued → Running` with its start record) and a completion (final events with the item's terminal state) are each one transaction.
 
-Each session works in its own git worktree, `sessions/<id>/worktree`, on branch `tau/<project-slug>/<session-id>`, prepared lazily under `repo(project)`. The project repository is untouched until `Apply`.
+Each session works in its own git worktree, `sessions/<id>/worktree`, on branch `hn-code/<project-slug>/<session-id>`, prepared lazily under `repo(project)`. The project repository is untouched until `Apply`.
 
 ## Storage
 
-Every SQLite database is opened through `tau-storage-base::open_sqlite`, which applies the connection pragmas, checks `application_id` and runs the crate's numbered migrations. Each schema crate owns its migrations and checked `.sqlx/` query metadata; all queries use the compile-time checked `sqlx` macros. Stored rows convert explicitly into validated domain values; a row that fails validation is reported as corrupt.
+Every SQLite database is opened through `hn-code-storage-base::open_sqlite`, which applies the connection pragmas, checks `application_id` and runs the crate's numbered migrations. Each schema crate owns its migrations and checked `.sqlx/` query metadata; all queries use the compile-time checked `sqlx` macros. Stored rows convert explicitly into validated domain values; a row that fails validation is reported as corrupt.
 
 ### Master data directory
 
-`TAU_DATA_DIR`, else (on Windows) `%LOCALAPPDATA%/tau/master`, else `$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`. Directories are created private to the user, and the master refuses to start on insecure permissions or when another master holds `master.lock`.
+`HN_CODE_DATA_DIR`, else (on Windows) `%LOCALAPPDATA%/hn-code/master`, else `$XDG_DATA_HOME/hn-code/master`, else `~/.local/share/hn-code/master`. Directories are created private to the user, and the master refuses to start on insecure permissions or when another master holds `master.lock`.
 
-| path                                        | contents                                                                                                                                                        |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `master.lock`                               | the exclusive process lock                                                                                                                                      |
-| `master.toml`                               | optional settings: `listen`, `endpoints`, `name`, `[runtime]`, `[endpoint]` (see [Master configuration](#master-configuration))                                 |
-| `admin.sock`                                | local socket for `tau-master invite` and `devices revoke` (unix; a named pipe on Windows)                                                                       |
-| `master.db`                                 | `tau-master-sqlite`: metadata, projects, the session index, devices, invites, model profiles and credential versions, tombstones, idempotency records           |
-| `keys/`                                     | `tau-key-store` file backend: the master's Noise identity and provider API keys                                                                                 |
-| `sessions/<id>/session.db`                  | `tau-session-sqlite`: session metadata, the actor lease, the event chain, projections, the work queue, execution attempts, blob references, idempotency records |
-| `sessions/<id>/blobs/`, `uploads/`, `logs/` | `tau-blobs-fs`: content-addressed blobs, staged uploads, process output spools                                                                                  |
-| `sessions/<id>/worktree`                    | the session's git worktree                                                                                                                                      |
-| `tmp/`, `trash/`, `quarantine/`             | sessions being created, deleted session directories the janitor purges, orphan directories startup could not adopt                                              |
+| path                                        | contents                                                                                                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `master.lock`                               | the exclusive process lock                                                                                                                                          |
+| `master.toml`                               | optional settings: `listen`, `endpoints`, `name`, `[runtime]`, `[endpoint]` (see [Master configuration](#master-configuration))                                     |
+| `admin.sock`                                | local socket for `hn-code-master invite` and `devices revoke` (unix; a named pipe on Windows)                                                                       |
+| `master.db`                                 | `hn-code-master-sqlite`: metadata, projects, the session index, devices, invites, model profiles and credential versions, tombstones, idempotency records           |
+| `keys/`                                     | `hn-code-key-store` file backend: the master's Noise identity and provider API keys                                                                                 |
+| `sessions/<id>/session.db`                  | `hn-code-session-sqlite`: session metadata, the actor lease, the event chain, projections, the work queue, execution attempts, blob references, idempotency records |
+| `sessions/<id>/blobs/`, `uploads/`, `logs/` | `hn-code-blobs-fs`: content-addressed blobs, staged uploads, process output spools                                                                                  |
+| `sessions/<id>/worktree`                    | the session's git worktree                                                                                                                                          |
+| `tmp/`, `trash/`, `quarantine/`             | sessions being created, deleted session directories the janitor purges, orphan directories startup could not adopt                                                  |
 
 One session database represents one session; global indexes belong to `master.db`. Session rows in `master.db` are an index the actors keep up to date, and startup reconciles it against `sessions/*`. Deleting a session is resumable: the worktree and branch are removed, the directory moves to `trash/`, and the index row goes last.
 
 ### Events and blobs
 
-A durable event is an `EventRecord` (`tau-event-records`): a header (format, session, sequence, previous hash, event id, time, actor, kind, flags) and the canonical postcard body of one registered kind. The encoded bytes are stored, hashed (`EventHash::of_record`) and sent to clients unchanged, so every reader verifies the same chain with `tau-event-log`. Bodies are frozen per kind from 1.0 (until then a change is deliberate, updates the encoded-body snapshot and wipes stored sessions), the `u16` kind registry is append-only, status codes are open, and evolution goes through each body's `ext` tail. A record of an unknown kind keeps its bytes and still verifies.
+A durable event is an `EventRecord` (`hn-code-event-records`): a header (format, session, sequence, previous hash, event id, time, actor, kind, flags) and the canonical postcard body of one registered kind. The encoded bytes are stored, hashed (`EventHash::of_record`) and sent to clients unchanged, so every reader verifies the same chain with `hn-code-event-log`. Bodies are frozen per kind from 1.0 (until then a change is deliberate, updates the encoded-body snapshot and wipes stored sessions), the `u16` kind registry is append-only, status codes are open, and evolution goes through each body's `ext` tail. A record of an unknown kind keeps its bytes and still verifies.
 
 An event fits in `MAX_EVENT_BYTES`; larger content (attachments, large tool arguments and output) is stored as a per-session content-addressed blob and referenced by digest.
 
 ### Client config directory
 
-`--config-dir`, else `TAU_CONFIG_DIR`, else the platform config directory (`~/.config/tau` on Linux). The CLI and the GUI share it:
+`--config-dir`, else `HN_CODE_CONFIG_DIR`, else the platform config directory (`~/.config/hn-code` on Linux). The CLI and the GUI share it:
 
-- `client.db` (`tau-client-cache-sqlite`): the master registry, the durable outbox of unconfirmed changes, cursors, the catalog cache, cached sessions and verified event records of every master. Both clients may have it open at once; one store thread owns the connection.
-- `keys/`: this device's Noise key for each master (`tau-key-store` file backend). Keys never enter `client.db`.
+- `client.db` (`hn-code-client-cache-sqlite`): the master registry, the durable outbox of unconfirmed changes, cursors, the catalog cache, cached sessions and verified event records of every master. Both clients may have it open at once; one store thread owns the connection.
+- `keys/`: this device's Noise key for each master (`hn-code-key-store` file backend). Keys never enter `client.db`.
 - `gui-state.json`: the GUI's layout and settings.
 
 ## Protocol
 
 The protocol has four layers, each owned by its own crates.
 
-1. **Transport** (`tau-transport-server`, `tau-transport-client`): WebSocket binary messages bounded by `MAX_MESSAGE_SIZE`. The master listens on plain `ws://`; a client may also dial `wss://` through a TLS proxy. Transport owns I/O, limits, close and timeouts only.
-2. **Secure channel** (`tau-secure-channel`): Noise XX (`NOISE_PROTOCOL`) with a prologue of a fixed channel-family label and the target `MasterId`, so a client that reaches a different master fails the handshake. Each direction carries strict sequence numbers; replay or reorder closes the channel. Plaintexts are bounded by `MAX_PLAINTEXT_SIZE`.
-3. **Frames** (`tau-protocol`): every plaintext is one frame, a fixed `FrameHeader` (kind, correlation id, subscription id, flags, length) and a body. The bootstrap kinds `Hello`, `Welcome` and `Reject` are always JSON; `Hello` offers protocol versions (`PROTOCOL_VERSION`) and codecs, and `Welcome` fixes the codec, the connection limits and the capabilities. After that every body uses the negotiated codec: `tau-codec-postcard` (strict canonical decoding, preferred) or `tau-codec-json` (diagnostic). Decoding untrusted frames always goes through a `Codec`, which checks header, size and `Validate` bounds.
+1. **Transport** (`hn-code-transport-server`, `hn-code-transport-client`): WebSocket binary messages bounded by `MAX_MESSAGE_SIZE`. The master listens on plain `ws://`; a client may also dial `wss://` through a TLS proxy. Transport owns I/O, limits, close and timeouts only.
+2. **Secure channel** (`hn-code-secure-channel`): Noise XX (`NOISE_PROTOCOL`) with a prologue of a fixed channel-family label and the target `MasterId`, so a client that reaches a different master fails the handshake. Each direction carries strict sequence numbers; replay or reorder closes the channel. Plaintexts are bounded by `MAX_PLAINTEXT_SIZE`.
+3. **Frames** (`hn-code-protocol`): every plaintext is one frame, a fixed `FrameHeader` (kind, correlation id, subscription id, flags, length) and a body. The bootstrap kinds `Hello`, `Welcome` and `Reject` are always JSON; `Hello` offers protocol versions (`PROTOCOL_VERSION`) and codecs, and `Welcome` fixes the codec, the connection limits and the capabilities. After that every body uses the negotiated codec: `hn-code-codec-postcard` (strict canonical decoding, preferred) or `hn-code-codec-json` (diagnostic). Decoding untrusted frames always goes through a `Codec`, which checks header, size and `Validate` bounds.
 4. **Messages**: passive DTOs with public fields, grouped by family in the `Kind` registry: connection (ping, goodbye, cancel, capabilities), pairing and devices, catalog (projects and sessions), master info (`MasterInfo` lists the provider kinds, modes and tools), profiles and model catalogues (`ListModels`, `ModelPage`), work and queue, approvals, subscriptions, pushes, live deltas and blobs. Workspace reads are reserved until their design gate opens.
 
-Requests are multiplexed by correlation id under an in-flight cap; `CancelRequest` is best effort. Mutations carry an idempotency key, and replaying a key returns the original answer. Failures are `Error` frames whose wire code comes from one function, `wire_error` in `tau-master-endpoint`; durable outcomes (a failed turn, a stopped item) are events, never RPC errors.
+Requests are multiplexed by correlation id under an in-flight cap; `CancelRequest` is best effort. Mutations carry an idempotency key, and replaying a key returns the original answer. Failures are `Error` frames whose wire code comes from one function, `wire_error` in `hn-code-master-endpoint`; durable outcomes (a failed turn, a stopped item) are events, never RPC errors.
 
 Subscriptions (catalog, session events, queue, attention) replay from the client's own cursor, then go live. A lagging subscriber is reset rather than buffered without bound, and the client resubscribes from its cursor. Live deltas (block text, tool-argument text, process output, turn phase) are lossy and marked by gap frames; the committed events are authoritative. Blobs are read in chunks and uploaded through resumable staged uploads.
 
 ## Clients
 
-- **`tau-client-state`** is sans-I/O: `ClientState::handle` takes the time and one `Input` and returns `Effect`s. It owns Hello/Welcome, correlation and request deadlines, heartbeat and reconnect backoff, the outbox, subscriptions and cursors, chain verification with `tau-event-log`, and the projections. The `view` module is the only part UIs build on and names no protocol DTO.
-- **`tau-client-runtime`** drives it: one state-owner task holds the `ClientState` and performs its effects, one connection task per live master runs the WebSocket and Noise channel with the pinned master key, and one store worker performs every `client.db` write in order on the blocking pool. UIs use a cloneable `ClientHandle`: intents in, bounded `RuntimeEvent`s out, and immutable `ClientSnapshot`s for reading.
+- **`hn-code-client-state`** is sans-I/O: `ClientState::handle` takes the time and one `Input` and returns `Effect`s. It owns Hello/Welcome, correlation and request deadlines, heartbeat and reconnect backoff, the outbox, subscriptions and cursors, chain verification with `hn-code-event-log`, and the projections. The `view` module is the only part UIs build on and names no protocol DTO.
+- **`hn-code-client-runtime`** drives it: one state-owner task holds the `ClientState` and performs its effects, one connection task per live master runs the WebSocket and Noise channel with the pinned master key, and one store worker performs every `client.db` write in order on the blocking pool. UIs use a cloneable `ClientHandle`: intents in, bounded `RuntimeEvent`s out, and immutable `ClientSnapshot`s for reading.
 - **Outbox:** each mutation keeps one idempotency key across every send, so a change survives reconnects and restarts and is applied once. A change that carries a secret is never stored in it.
 - **Multi-master:** one runtime serves every registered master. An unreachable master's sessions are shown from the cache, marked offline.
-- **`tau`** (`tau-cli`): subcommands for scripting (`--json`, stable exit codes), and without a subcommand the inline TUI. `tau-tui-inline` is a hand-written renderer: finished history goes to the terminal's native scrollback and only a short live region is redrawn. When stdout is not a terminal the CLI uses a plain sink.
-- **`tau-gui`** (iced) renders the same view types: a session sidebar, a tiling dock of panes, a command palette and settings.
+- **`hn-code`** (`hn-code-cli`): subcommands for scripting (`--json`, stable exit codes), and without a subcommand the inline TUI. `hn-code-tui-inline` is a hand-written renderer: finished history goes to the terminal's native scrollback and only a short live region is redrawn. When stdout is not a terminal the CLI uses a plain sink.
+- **`hn-code-gui`** (iced) renders the same view types: a session sidebar, a tiling dock of panes, a command palette and settings.
 
 First-launch and model setup belong to the executable clients. Starting a local
-background master is a process operation shared through `tau-process-base`;
+background master is a process operation shared through `hn-code-process-base`;
 connecting to it still redeems a normal invite through the client runtime. A
 remote master uses exactly the same pairing flow. Model setup reads the master's
 provider capabilities and model catalogue and creates a profile through the
@@ -224,9 +224,9 @@ authorize a new device.
 ## Security
 
 - **Identity.** The master's Noise static key lives in its key store. `MasterId` and `DeviceId` are domain-separated SHA-256 fingerprints of the static public keys (`id-base`). A client keeps one device key per master and pins the master's static key from the invite; the master authorizes a connection by its exact static key, which must belong to a recorded, unrevoked device.
-- **Invites.** An invite is created by a paired device (`CreateInvite`) or locally by `tau-master invite` (through `admin.sock`, or offline when no master is running). It is single use and short-lived, and carries the master key, invite id, code, endpoints and master id as a `tau://pair?…` link. The master stores only a salted hash of the code; the code is never logged or stored in plaintext, and the client never stores the link. Wrong codes burn a limited number of attempts on that invite.
+- **Invites.** An invite is created by a paired device (`CreateInvite`) or locally by `hn-code-master invite` (through `admin.sock`, or offline when no master is running). It is single use and short-lived, and carries the master key, invite id, code, endpoints and master id as a `hn-code://pair?…` link. The master stores only a salted hash of the code; the code is never logged or stored in plaintext, and the client never stores the link. Wrong codes burn a limited number of attempts on that invite.
 - **Pairing.** An unpaired connection is admitted under its own connection cap, deadline and token buckets per peer key and source address, and may only `Pair` (and ping). On success the device is recorded, the invite is marked used and the connection is upgraded in place.
-- **Devices.** Devices can be listed, renamed and revoked. Revoking closes every live connection of that device with `Goodbye{revoked}`, and its later `Hello` gets `Reject{unauthorized}`. A paired client cannot revoke the master's last active device; only `tau-master devices revoke` on the master's host can, running or stopped.
+- **Devices.** Devices can be listed, renamed and revoked. Revoking closes every live connection of that device with `Goodbye{revoked}`, and its later `Hello` gets `Reject{unauthorized}`. A paired client cannot revoke the master's last active device; only `hn-code-master devices revoke` on the master's host can, running or stopped.
 - **Secrets.** Provider API keys travel only client to master inside the channel, are written to the master's key store before the profile metadata, are zeroized after use and never appear in events, logs, responses or subscriptions; profile reads show only whether a key is set. Debug output of invite links, codes and keys is redacted.
 - **Attribution.** Every change records its actor: the device from the connection, or the master itself for recovery and automatic work.
 

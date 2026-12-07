@@ -3,15 +3,15 @@
 use std::time::Duration;
 
 use event_records::re_exports::BlobDigest;
+use hn_code_client_state::TransportEvent;
+use hn_code_client_state::view::{
+    Delivery, IntentFailure, IntentStatus, Mutation, TurnOverrides, UploadProgress,
+};
 use id_base::UploadId;
 use protocol::{
     BlobRefW, BlobStored, ClientBody, Corr, ErrorDetail, InvalidRequestReason, MAX_PREVIEW,
     MessageContent, NotFoundEntity, PreconditionCurrent, Present, PutBlobAck, PutBlobReady,
     ServerBody, WireCodec, WireDigest,
-};
-use tau_client_state::TransportEvent;
-use tau_client_state::view::{
-    Delivery, IntentFailure, IntentStatus, Mutation, TurnOverrides, UploadProgress,
 };
 
 use crate::common::{Harness, master, qsession, statuses};
@@ -72,7 +72,7 @@ fn is_turn(body: &ClientBody) -> bool {
 /// Runs the chunk loop until Finish, answering each chunk with its ack.
 fn upload_chunks(
     harness: &mut Harness,
-    mut effects: Vec<tau_client_state::Effect>,
+    mut effects: Vec<hn_code_client_state::Effect>,
 ) -> (Corr, Vec<u8>) {
     let mut received = Vec::new();
     loop {

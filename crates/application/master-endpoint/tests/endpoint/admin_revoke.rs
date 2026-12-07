@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use hn_code_master_endpoint::{AdminRevocation, AdminSocket, ErrorKind, request_revoke};
 use protocol::{GoodbyeReason, RejectReason, WireCodec};
-use tau_master_endpoint::{AdminRevocation, AdminSocket, ErrorKind, request_revoke};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::{

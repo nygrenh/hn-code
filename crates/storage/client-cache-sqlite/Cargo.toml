@@ -1,5 +1,5 @@
 [package]
-name = "tau-client-cache-sqlite"
+name = "hn-code-client-cache-sqlite"
 version.workspace = true
 edition.workspace = true
 publish = false

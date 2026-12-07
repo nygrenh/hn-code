@@ -12,7 +12,7 @@ use crate::wizard::{Effect, PhaseState, Submission};
 
 use super::super::{Editing, ProfileForm, Task};
 
-const OFFLINE: &str = "Tau is not connected to the master. Reconnect it and retry";
+const OFFLINE: &str = "hn-code is not connected to the master. Reconnect it and retry";
 
 impl Task {
     const fn label(self) -> &'static str {
@@ -180,7 +180,7 @@ impl App {
             phase.label = task.label().into();
         }
         if !ok {
-            let text = "Tau could not check whether it was created. Retry to check again.";
+            let text = "hn-code could not check whether it was created. Retry to check again.";
             return self.profile_phase_failed(text.into());
         }
         if self.profile_adopt() {

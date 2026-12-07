@@ -85,14 +85,14 @@ fn opening_more_than_the_limit_closes_the_least_recent_session() {
 fn send_submits_the_trimmed_text_as_the_next_turn_and_clears_the_composer() {
     let (mut app, recorder) = connected();
     let session = app.active.unwrap();
-    type_text(&mut app, "  hello tau \n");
+    type_text(&mut app, "  hello hn-code \n");
     assert!(app.can_send());
     drop(app.update(Message::Send));
     assert_eq!(
         recorder.take(),
         vec![Intent::Mutate(Mutation::SendTurn {
             session,
-            markdown: "hello tau".into(),
+            markdown: "hello hn-code".into(),
             overrides: TurnOverrides::default(),
             delivery: Delivery::NextTurn,
         })]

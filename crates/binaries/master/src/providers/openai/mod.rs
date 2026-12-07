@@ -1,4 +1,4 @@
-//! OpenAI-compatible profiles as `tau-agent-openai` settings.
+//! OpenAI-compatible profiles as `hn-code-agent-openai` settings.
 use crate::prelude::*;
 
 use agent_openai::{OpenAiConfig, ReasoningEffort};

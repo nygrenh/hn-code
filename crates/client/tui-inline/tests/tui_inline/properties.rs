@@ -1,6 +1,6 @@
 //! Property tests: spill and commit never lose or repeat text.
+use hn_code_tui_inline::{Committer, InlineOptions, InlineTerminal, WrapWidth, wrap};
 use proptest::prelude::*;
-use tau_tui_inline::{Committer, InlineOptions, InlineTerminal, WrapWidth, wrap};
 
 use crate::common::{Vt, count, done, open, turn, view};
 

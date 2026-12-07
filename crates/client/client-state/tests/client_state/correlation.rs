@@ -2,15 +2,15 @@
 
 use std::time::Duration;
 
+use hn_code_client_state::Effect;
+use hn_code_client_state::view::{
+    ClientEvent, Delivery, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MasterPhase,
+    Mutation, ProtocolViolation, ReadRequest, RpcCode, RpcFailureDetail, TurnOverrides,
+};
 use id_base::IdempotencyKey;
 use protocol::{
     BodyFault, ClientBody, Corr, Decoded, ErrorDetail, FrameFlags, FrameHeader, InvalidFrameReason,
     Kind, NotFoundEntity, Pong, ProfileList, ProjectList, ServerBody, UnixMillis, WireError,
-};
-use tau_client_state::Effect;
-use tau_client_state::view::{
-    ClientEvent, Delivery, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MasterPhase,
-    Mutation, ProtocolViolation, ReadRequest, RpcCode, RpcFailureDetail, TurnOverrides,
 };
 
 use crate::common::{
@@ -188,7 +188,7 @@ fn push_with_corr_is_a_protocol_error_and_is_dropped() {
     )));
     assert_ne!(
         harness.session_view().sync,
-        tau_client_state::view::SyncState::Live
+        hn_code_client_state::view::SyncState::Live
     );
 }
 
@@ -357,7 +357,7 @@ fn register_project_sends_the_owned_idempotency_key() {
     let mut harness = Harness::ready();
     let (_, effects) = harness.intent(Intent::Mutate(Mutation::RegisterProject {
         master: master(),
-        name: String::from("tau"),
+        name: String::from("hn-code"),
         repo_path: String::from("/repo"),
         default_branch: None,
     }));

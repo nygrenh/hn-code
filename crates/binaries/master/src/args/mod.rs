@@ -13,9 +13,9 @@ use clap::{ArgAction, Args, Parser, Subcommand};
 
 use crate::config::{Overrides, Settings};
 
-/// The Tau master.
+/// The hn-code master.
 #[derive(Debug, Parser)]
-#[command(name = "tau-master", version, about, propagate_version = true)]
+#[command(name = "hn-code-master", version, about, propagate_version = true)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Command>,
@@ -27,23 +27,23 @@ pub(crate) struct Cli {
     #[arg(long, conflicts_with_all = ["listen", "endpoints", "name"])]
     pub(crate) reset_db: bool,
     /// Data directory; created with mode 0700 when missing.
-    #[arg(long, global = true, env = "TAU_DATA_DIR")]
+    #[arg(long, global = true, env = "HN_CODE_DATA_DIR")]
     pub(crate) data_dir: Option<PathBuf>,
     /// Address the WebSocket listener binds, `host:port`.
-    #[arg(long, global = true, env = "TAU_LISTEN")]
+    #[arg(long, global = true, env = "HN_CODE_LISTEN")]
     pub(crate) listen: Option<String>,
     /// Endpoint advertised in invites (`ws://host:port`); repeat or comma-separate.
     #[arg(
         long = "endpoint",
         global = true,
-        env = "TAU_ENDPOINTS",
+        env = "HN_CODE_ENDPOINTS",
         value_delimiter = ','
     )]
     pub(crate) endpoints: Vec<String>,
     /// Display name, written at first start.
-    #[arg(long, global = true, env = "TAU_MASTER_NAME")]
+    #[arg(long, global = true, env = "HN_CODE_MASTER_NAME")]
     pub(crate) name: Option<String>,
-    /// More log output on stderr (`TAU_LOG` overrides it).
+    /// More log output on stderr (`HN_CODE_LOG` overrides it).
     #[arg(short, long, global = true, action = ArgAction::Count)]
     pub(crate) verbose: u8,
 }
@@ -76,7 +76,7 @@ pub(crate) enum Command {
         #[arg(long)]
         porcelain: bool,
     },
-    /// Print a single-use pairing link for `tau masters add`.
+    /// Print a single-use pairing link for `hn-code masters add`.
     Invite(InviteArgs),
     /// List or revoke paired devices.
     #[command(subcommand)]
@@ -105,7 +105,7 @@ pub(crate) struct InviteArgs {
 }
 
 impl Cli {
-    /// The values given as flags or `TAU_*` variables.
+    /// The values given as flags or `HN_CODE_*` variables.
     pub(crate) fn overrides(&self) -> Overrides {
         Overrides {
             data_dir: self.data_dir.clone(),

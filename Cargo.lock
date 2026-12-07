@@ -1642,6 +1642,780 @@ dependencies = [
 ]
 
 [[package]]
+name = "hn-code-agent"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-exec",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-money-base",
+ "hn-code-runtime-base",
+ "hn-code-time-base",
+ "hn-code-worktree",
+ "proptest",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-agent-http-base"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hn-code-error-base",
+ "hn-code-runtime-base",
+ "httpmock",
+ "proptest",
+ "reqwest",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-agent-openai"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "hn-code-agent",
+ "hn-code-agent-http-base",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-json-base",
+ "hn-code-observe-base",
+ "hn-code-runtime-base",
+ "httpmock",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-agent-openrouter"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "hn-code-agent",
+ "hn-code-agent-http-base",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-json-base",
+ "hn-code-money-base",
+ "hn-code-observe-base",
+ "hn-code-runtime-base",
+ "hn-code-time-base",
+ "httpmock",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-base"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+]
+
+[[package]]
+name = "hn-code-blobs"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-time-base",
+]
+
+[[package]]
+name = "hn-code-blobs-fs"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-blobs",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-runtime-base",
+ "hn-code-time-base",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-catalog"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-money-base",
+ "hn-code-time-base",
+]
+
+[[package]]
+name = "hn-code-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "futures-util",
+ "hn-code-client-cache-sqlite",
+ "hn-code-client-runtime",
+ "hn-code-client-state",
+ "hn-code-codec-json",
+ "hn-code-codec-postcard",
+ "hn-code-crypto",
+ "hn-code-error-base",
+ "hn-code-event-records",
+ "hn-code-key-store",
+ "hn-code-observe-base",
+ "hn-code-process-base",
+ "hn-code-protocol",
+ "hn-code-secure-channel",
+ "hn-code-serde-base",
+ "hn-code-transport-server",
+ "hn-code-tui-inline",
+ "hn-code-tui-wizard",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-client-cache-sqlite"
+version = "0.1.0"
+dependencies = [
+ "hn-code-client-state",
+ "hn-code-error-base",
+ "hn-code-event-log",
+ "hn-code-event-records",
+ "hn-code-id-base",
+ "hn-code-observe-base",
+ "hn-code-storage-base",
+ "hn-code-time-base",
+ "sqlx",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-client-runtime"
+version = "0.1.0"
+dependencies = [
+ "hn-code-client-cache-sqlite",
+ "hn-code-client-state",
+ "hn-code-codec-json",
+ "hn-code-codec-postcard",
+ "hn-code-crypto",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-key-store",
+ "hn-code-protocol",
+ "hn-code-runtime-base",
+ "hn-code-secure-channel",
+ "hn-code-time-base",
+ "hn-code-transport-client",
+ "hn-code-transport-server",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-client-state"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-event-log",
+ "hn-code-event-records",
+ "hn-code-id-base",
+ "hn-code-protocol",
+ "hn-code-serde-base",
+ "hn-code-time-base",
+ "postcard",
+ "proptest",
+ "serde_json",
+]
+
+[[package]]
+name = "hn-code-codec-json"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-protocol",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hn-code-codec-postcard"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-protocol",
+ "hn-code-serde-base",
+ "serde",
+]
+
+[[package]]
+name = "hn-code-crypto"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-crypto-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+]
+
+[[package]]
+name = "hn-code-crypto-base"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "hkdf",
+ "hn-code-base",
+ "hn-code-integrity-base",
+ "rand_core 0.9.5",
+ "snow",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-error-base"
+version = "0.1.0"
+
+[[package]]
+name = "hn-code-event-log"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-event-records",
+ "hn-code-id-base",
+]
+
+[[package]]
+name = "hn-code-event-records"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-money-base",
+ "hn-code-serde-base",
+ "hn-code-time-base",
+ "serde",
+]
+
+[[package]]
+name = "hn-code-exec"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-integrity-base",
+ "hn-code-runtime-base",
+]
+
+[[package]]
+name = "hn-code-exec-local"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-exec",
+ "hn-code-process-tree-base",
+ "rustix 1.1.4",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-gui"
+version = "0.1.0"
+dependencies = [
+ "hn-code-client-cache-sqlite",
+ "hn-code-client-runtime",
+ "hn-code-client-state",
+ "hn-code-error-base",
+ "hn-code-key-store",
+ "hn-code-process-base",
+ "hn-code-serde-base",
+ "httpmock",
+ "iced",
+ "iced_runtime",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "hn-code-id-base"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hn-code-error-base",
+ "hn-code-integrity-base",
+ "hn-code-serde-base",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hn-code-integrity-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "sha2",
+]
+
+[[package]]
+name = "hn-code-json-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "serde_json",
+]
+
+[[package]]
+name = "hn-code-key-store"
+version = "0.1.0"
+dependencies = [
+ "hn-code-crypto",
+ "hn-code-error-base",
+ "proptest",
+ "security-framework",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-master"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "hn-code-agent",
+ "hn-code-agent-openai",
+ "hn-code-agent-openrouter",
+ "hn-code-base",
+ "hn-code-blobs-fs",
+ "hn-code-catalog",
+ "hn-code-error-base",
+ "hn-code-exec",
+ "hn-code-exec-local",
+ "hn-code-id-base",
+ "hn-code-key-store",
+ "hn-code-master-endpoint",
+ "hn-code-master-runtime",
+ "hn-code-master-sqlite",
+ "hn-code-observe-base",
+ "hn-code-process-base",
+ "hn-code-runtime-base",
+ "hn-code-session-runtime",
+ "hn-code-session-sqlite",
+ "hn-code-tools-workspace",
+ "hn-code-worktree-git",
+ "httpmock",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "hn-code-master-endpoint"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hn-code-agent",
+ "hn-code-base",
+ "hn-code-blobs",
+ "hn-code-blobs-fs",
+ "hn-code-catalog",
+ "hn-code-client-runtime",
+ "hn-code-client-state",
+ "hn-code-codec-json",
+ "hn-code-codec-postcard",
+ "hn-code-crypto",
+ "hn-code-error-base",
+ "hn-code-event-records",
+ "hn-code-exec",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-key-store",
+ "hn-code-master-runtime",
+ "hn-code-master-sqlite",
+ "hn-code-money-base",
+ "hn-code-observe-base",
+ "hn-code-protocol",
+ "hn-code-runtime-base",
+ "hn-code-secure-channel",
+ "hn-code-session",
+ "hn-code-session-runtime",
+ "hn-code-session-sqlite",
+ "hn-code-time-base",
+ "hn-code-transport-base",
+ "hn-code-transport-client",
+ "hn-code-transport-server",
+ "hn-code-work-queue",
+ "hn-code-worktree",
+ "proptest",
+ "tempfile",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "hn-code-master-runtime"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "getrandom 0.3.4",
+ "hn-code-agent",
+ "hn-code-base",
+ "hn-code-blobs",
+ "hn-code-blobs-fs",
+ "hn-code-catalog",
+ "hn-code-crypto",
+ "hn-code-error-base",
+ "hn-code-exec",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-key-store",
+ "hn-code-master-sqlite",
+ "hn-code-observe-base",
+ "hn-code-runtime-base",
+ "hn-code-session",
+ "hn-code-session-runtime",
+ "hn-code-session-sqlite",
+ "hn-code-time-base",
+ "hn-code-work-queue",
+ "hn-code-worktree",
+ "rustix 1.1.4",
+ "tempfile",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "hn-code-master-sqlite"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-catalog",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-money-base",
+ "hn-code-storage-base",
+ "hn-code-time-base",
+ "sqlx",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-money-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "proptest",
+]
+
+[[package]]
+name = "hn-code-observe-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "tracing",
+ "tracing-error",
+]
+
+[[package]]
+name = "hn-code-process-base"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-observe-base",
+ "hn-code-runtime-base",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "hn-code-process-tree-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hn-code-protocol"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-protocol",
+ "hn-code-serde-base",
+ "postcard",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-runtime-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "hn-code-secure-channel"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-crypto",
+ "hn-code-crypto-base",
+ "hn-code-error-base",
+ "hn-code-transport-base",
+]
+
+[[package]]
+name = "hn-code-serde-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "postcard",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hn-code-session"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-event-log",
+ "hn-code-event-records",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-time-base",
+ "hn-code-work-queue",
+ "proptest",
+]
+
+[[package]]
+name = "hn-code-session-runtime"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hn-code-agent",
+ "hn-code-base",
+ "hn-code-blobs",
+ "hn-code-blobs-fs",
+ "hn-code-error-base",
+ "hn-code-event-records",
+ "hn-code-exec",
+ "hn-code-observe-base",
+ "hn-code-runtime-base",
+ "hn-code-session",
+ "hn-code-session-sqlite",
+ "hn-code-turn-engine",
+ "hn-code-work-queue",
+ "hn-code-worktree",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-session-sqlite"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-event-log",
+ "hn-code-event-records",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-serde-base",
+ "hn-code-session",
+ "hn-code-storage-base",
+ "hn-code-time-base",
+ "hn-code-work-queue",
+ "proptest",
+ "sqlx",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-storage-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "sqlx",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-time-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+]
+
+[[package]]
+name = "hn-code-tools-workspace"
+version = "0.1.0"
+dependencies = [
+ "hn-code-agent",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-exec",
+ "hn-code-exec-local",
+ "hn-code-id-base",
+ "hn-code-json-base",
+ "hn-code-runtime-base",
+ "hn-code-worktree",
+ "regex",
+ "serde",
+ "similar",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-transport-base"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "hn-code-error-base",
+]
+
+[[package]]
+name = "hn-code-transport-client"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-runtime-base",
+ "hn-code-transport-base",
+ "hn-code-transport-server",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
+name = "hn-code-transport-server"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-runtime-base",
+ "hn-code-transport-base",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
+name = "hn-code-tui-inline"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "hn-code-client-state",
+ "hn-code-error-base",
+ "proptest",
+ "unicode-width 0.2.0",
+ "vt100",
+]
+
+[[package]]
+name = "hn-code-tui-wizard"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "hn-code-error-base",
+ "unicode-width 0.2.0",
+ "vt100",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-turn-engine"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hn-code-agent",
+ "hn-code-error-base",
+ "hn-code-event-records",
+ "hn-code-exec",
+ "hn-code-runtime-base",
+ "hn-code-session",
+ "hn-code-work-queue",
+ "hn-code-worktree",
+ "proptest",
+ "tokio",
+]
+
+[[package]]
+name = "hn-code-work-queue"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-time-base",
+ "proptest",
+]
+
+[[package]]
+name = "hn-code-worktree"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-runtime-base",
+]
+
+[[package]]
+name = "hn-code-worktree-git"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-process-tree-base",
+ "hn-code-worktree",
+ "rustix 1.1.4",
+ "tokio",
+]
+
+[[package]]
 name = "home"
 version = "0.5.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4501,780 +5275,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fce91f2f0ec87dff7e6bcbbeb267439aa1188703003c6055193c821487400432"
 dependencies = [
  "unicode-width 0.2.0",
-]
-
-[[package]]
-name = "tau-agent"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "proptest",
- "tau-base",
- "tau-error-base",
- "tau-exec",
- "tau-id-base",
- "tau-integrity-base",
- "tau-money-base",
- "tau-runtime-base",
- "tau-time-base",
- "tau-worktree",
- "tokio",
-]
-
-[[package]]
-name = "tau-agent-http-base"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "httpmock",
- "proptest",
- "reqwest",
- "tau-error-base",
- "tau-runtime-base",
- "tokio",
-]
-
-[[package]]
-name = "tau-agent-openai"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "futures-util",
- "httpmock",
- "serde",
- "serde_json",
- "tau-agent",
- "tau-agent-http-base",
- "tau-base",
- "tau-error-base",
- "tau-id-base",
- "tau-json-base",
- "tau-observe-base",
- "tau-runtime-base",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "zeroize",
-]
-
-[[package]]
-name = "tau-agent-openrouter"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "futures-util",
- "httpmock",
- "proptest",
- "serde",
- "serde_json",
- "tau-agent",
- "tau-agent-http-base",
- "tau-base",
- "tau-error-base",
- "tau-id-base",
- "tau-json-base",
- "tau-money-base",
- "tau-observe-base",
- "tau-runtime-base",
- "tau-time-base",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "zeroize",
-]
-
-[[package]]
-name = "tau-base"
-version = "0.1.0"
-dependencies = [
- "futures-core",
-]
-
-[[package]]
-name = "tau-blobs"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-error-base",
- "tau-id-base",
- "tau-integrity-base",
- "tau-time-base",
-]
-
-[[package]]
-name = "tau-blobs-fs"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-blobs",
- "tau-error-base",
- "tau-id-base",
- "tau-integrity-base",
- "tau-runtime-base",
- "tau-time-base",
- "tokio",
-]
-
-[[package]]
-name = "tau-catalog"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-error-base",
- "tau-id-base",
- "tau-money-base",
- "tau-time-base",
-]
-
-[[package]]
-name = "tau-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "crossterm",
- "futures-util",
- "serde_json",
- "signal-hook",
- "tau-client-cache-sqlite",
- "tau-client-runtime",
- "tau-client-state",
- "tau-codec-json",
- "tau-codec-postcard",
- "tau-crypto",
- "tau-error-base",
- "tau-event-records",
- "tau-key-store",
- "tau-observe-base",
- "tau-process-base",
- "tau-protocol",
- "tau-secure-channel",
- "tau-serde-base",
- "tau-transport-server",
- "tau-tui-inline",
- "tau-tui-wizard",
- "tempfile",
- "tokio",
- "zeroize",
-]
-
-[[package]]
-name = "tau-client-cache-sqlite"
-version = "0.1.0"
-dependencies = [
- "sqlx",
- "tau-client-state",
- "tau-error-base",
- "tau-event-log",
- "tau-event-records",
- "tau-id-base",
- "tau-observe-base",
- "tau-storage-base",
- "tau-time-base",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "tau-client-runtime"
-version = "0.1.0"
-dependencies = [
- "tau-client-cache-sqlite",
- "tau-client-state",
- "tau-codec-json",
- "tau-codec-postcard",
- "tau-crypto",
- "tau-error-base",
- "tau-id-base",
- "tau-key-store",
- "tau-protocol",
- "tau-runtime-base",
- "tau-secure-channel",
- "tau-time-base",
- "tau-transport-client",
- "tau-transport-server",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "tau-client-state"
-version = "0.1.0"
-dependencies = [
- "postcard",
- "proptest",
- "serde_json",
- "tau-error-base",
- "tau-event-log",
- "tau-event-records",
- "tau-id-base",
- "tau-protocol",
- "tau-serde-base",
- "tau-time-base",
-]
-
-[[package]]
-name = "tau-codec-json"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "serde",
- "serde_json",
- "tau-error-base",
- "tau-protocol",
-]
-
-[[package]]
-name = "tau-codec-postcard"
-version = "0.1.0"
-dependencies = [
- "serde",
- "tau-error-base",
- "tau-protocol",
- "tau-serde-base",
-]
-
-[[package]]
-name = "tau-crypto"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-crypto-base",
- "tau-error-base",
- "tau-id-base",
-]
-
-[[package]]
-name = "tau-crypto-base"
-version = "0.1.0"
-dependencies = [
- "chacha20poly1305",
- "ed25519-dalek",
- "getrandom 0.3.4",
- "hkdf",
- "rand_core 0.9.5",
- "snow",
- "tau-base",
- "tau-integrity-base",
- "zeroize",
-]
-
-[[package]]
-name = "tau-error-base"
-version = "0.1.0"
-
-[[package]]
-name = "tau-event-log"
-version = "0.1.0"
-dependencies = [
- "tau-error-base",
- "tau-event-records",
- "tau-id-base",
-]
-
-[[package]]
-name = "tau-event-records"
-version = "0.1.0"
-dependencies = [
- "serde",
- "tau-error-base",
- "tau-id-base",
- "tau-integrity-base",
- "tau-money-base",
- "tau-serde-base",
- "tau-time-base",
-]
-
-[[package]]
-name = "tau-exec"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-error-base",
- "tau-integrity-base",
- "tau-runtime-base",
-]
-
-[[package]]
-name = "tau-exec-local"
-version = "0.1.0"
-dependencies = [
- "rustix 1.1.4",
- "tau-base",
- "tau-error-base",
- "tau-exec",
- "tau-process-tree-base",
- "tokio",
-]
-
-[[package]]
-name = "tau-gui"
-version = "0.1.0"
-dependencies = [
- "httpmock",
- "iced",
- "iced_runtime",
- "serde",
- "serde_json",
- "tau-client-cache-sqlite",
- "tau-client-runtime",
- "tau-client-state",
- "tau-error-base",
- "tau-key-store",
- "tau-process-base",
- "tau-serde-base",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "tau-id-base"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "serde",
- "serde_json",
- "tau-error-base",
- "tau-integrity-base",
- "tau-serde-base",
-]
-
-[[package]]
-name = "tau-integrity-base"
-version = "0.1.0"
-dependencies = [
- "sha2",
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-json-base"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tau-base",
-]
-
-[[package]]
-name = "tau-key-store"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "security-framework",
- "tau-crypto",
- "tau-error-base",
- "zeroize",
-]
-
-[[package]]
-name = "tau-master"
-version = "0.1.0"
-dependencies = [
- "clap",
- "httpmock",
- "serde",
- "serde_json",
- "tau-agent",
- "tau-agent-openai",
- "tau-agent-openrouter",
- "tau-base",
- "tau-blobs-fs",
- "tau-catalog",
- "tau-error-base",
- "tau-exec",
- "tau-exec-local",
- "tau-id-base",
- "tau-key-store",
- "tau-master-endpoint",
- "tau-master-runtime",
- "tau-master-sqlite",
- "tau-observe-base",
- "tau-process-base",
- "tau-runtime-base",
- "tau-session-runtime",
- "tau-session-sqlite",
- "tau-tools-workspace",
- "tau-worktree-git",
- "tempfile",
- "tokio",
- "toml",
-]
-
-[[package]]
-name = "tau-master-endpoint"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "proptest",
- "tau-agent",
- "tau-base",
- "tau-blobs",
- "tau-blobs-fs",
- "tau-catalog",
- "tau-client-runtime",
- "tau-client-state",
- "tau-codec-json",
- "tau-codec-postcard",
- "tau-crypto",
- "tau-error-base",
- "tau-event-records",
- "tau-exec",
- "tau-id-base",
- "tau-integrity-base",
- "tau-key-store",
- "tau-master-runtime",
- "tau-master-sqlite",
- "tau-money-base",
- "tau-observe-base",
- "tau-protocol",
- "tau-runtime-base",
- "tau-secure-channel",
- "tau-session",
- "tau-session-runtime",
- "tau-session-sqlite",
- "tau-time-base",
- "tau-transport-base",
- "tau-transport-client",
- "tau-transport-server",
- "tau-work-queue",
- "tau-worktree",
- "tempfile",
- "tokio",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "tau-master-runtime"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "getrandom 0.3.4",
- "rustix 1.1.4",
- "tau-agent",
- "tau-base",
- "tau-blobs",
- "tau-blobs-fs",
- "tau-catalog",
- "tau-crypto",
- "tau-error-base",
- "tau-exec",
- "tau-id-base",
- "tau-integrity-base",
- "tau-key-store",
- "tau-master-sqlite",
- "tau-observe-base",
- "tau-runtime-base",
- "tau-session",
- "tau-session-runtime",
- "tau-session-sqlite",
- "tau-time-base",
- "tau-work-queue",
- "tau-worktree",
- "tempfile",
- "tokio",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "tau-master-sqlite"
-version = "0.1.0"
-dependencies = [
- "sqlx",
- "tau-base",
- "tau-catalog",
- "tau-error-base",
- "tau-id-base",
- "tau-money-base",
- "tau-storage-base",
- "tau-time-base",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "tau-money-base"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-observe-base"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tracing",
- "tracing-error",
-]
-
-[[package]]
-name = "tau-process-base"
-version = "0.1.0"
-dependencies = [
- "clap",
- "tau-base",
- "tau-error-base",
- "tau-observe-base",
- "tau-runtime-base",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "tau-process-tree-base"
-version = "0.1.0"
-dependencies = [
- "tau-error-base",
- "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "tau-protocol"
-version = "0.1.0"
-dependencies = [
- "postcard",
- "serde",
- "serde_json",
- "tau-error-base",
- "tau-id-base",
- "tau-protocol",
- "tau-serde-base",
- "zeroize",
-]
-
-[[package]]
-name = "tau-runtime-base"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-error-base",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "tau-secure-channel"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-crypto",
- "tau-crypto-base",
- "tau-error-base",
- "tau-transport-base",
-]
-
-[[package]]
-name = "tau-serde-base"
-version = "0.1.0"
-dependencies = [
- "postcard",
- "serde",
- "serde_json",
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-session"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "tau-base",
- "tau-error-base",
- "tau-event-log",
- "tau-event-records",
- "tau-id-base",
- "tau-integrity-base",
- "tau-time-base",
- "tau-work-queue",
-]
-
-[[package]]
-name = "tau-session-runtime"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "tau-agent",
- "tau-base",
- "tau-blobs",
- "tau-blobs-fs",
- "tau-error-base",
- "tau-event-records",
- "tau-exec",
- "tau-observe-base",
- "tau-runtime-base",
- "tau-session",
- "tau-session-sqlite",
- "tau-turn-engine",
- "tau-work-queue",
- "tau-worktree",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "tau-session-sqlite"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "sqlx",
- "tau-base",
- "tau-error-base",
- "tau-event-log",
- "tau-event-records",
- "tau-id-base",
- "tau-integrity-base",
- "tau-serde-base",
- "tau-session",
- "tau-storage-base",
- "tau-time-base",
- "tau-work-queue",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "tau-storage-base"
-version = "0.1.0"
-dependencies = [
- "sqlx",
- "tau-error-base",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "tau-time-base"
-version = "0.1.0"
-dependencies = [
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-tools-workspace"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde",
- "similar",
- "tau-agent",
- "tau-base",
- "tau-error-base",
- "tau-exec",
- "tau-exec-local",
- "tau-id-base",
- "tau-json-base",
- "tau-runtime-base",
- "tau-worktree",
- "tokio",
-]
-
-[[package]]
-name = "tau-transport-base"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-transport-client"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "tau-base",
- "tau-error-base",
- "tau-runtime-base",
- "tau-transport-base",
- "tau-transport-server",
- "tokio",
- "tokio-tungstenite",
-]
-
-[[package]]
-name = "tau-transport-server"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "tau-base",
- "tau-error-base",
- "tau-runtime-base",
- "tau-transport-base",
- "tokio",
- "tokio-tungstenite",
-]
-
-[[package]]
-name = "tau-tui-inline"
-version = "0.1.0"
-dependencies = [
- "crossterm",
- "proptest",
- "tau-client-state",
- "tau-error-base",
- "unicode-width 0.2.0",
- "vt100",
-]
-
-[[package]]
-name = "tau-tui-wizard"
-version = "0.1.0"
-dependencies = [
- "crossterm",
- "tau-error-base",
- "unicode-width 0.2.0",
- "vt100",
- "zeroize",
-]
-
-[[package]]
-name = "tau-turn-engine"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "proptest",
- "tau-agent",
- "tau-error-base",
- "tau-event-records",
- "tau-exec",
- "tau-runtime-base",
- "tau-session",
- "tau-work-queue",
- "tau-worktree",
- "tokio",
-]
-
-[[package]]
-name = "tau-work-queue"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "tau-error-base",
- "tau-id-base",
- "tau-integrity-base",
- "tau-time-base",
-]
-
-[[package]]
-name = "tau-worktree"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-error-base",
- "tau-id-base",
- "tau-runtime-base",
-]
-
-[[package]]
-name = "tau-worktree-git"
-version = "0.1.0"
-dependencies = [
- "rustix 1.1.4",
- "tau-base",
- "tau-error-base",
- "tau-process-tree-base",
- "tau-worktree",
- "tokio",
 ]
 
 [[package]]

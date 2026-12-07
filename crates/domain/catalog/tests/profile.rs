@@ -1,5 +1,5 @@
 //! Provider settings, routing bounds and the kind-specific profile rules.
-use tau_catalog::{
+use hn_code_catalog::{
     Actor, ChangeSeq, DataCollection, ErrorKind, FallbackModels, FallbackPolicy,
     MAX_FALLBACK_MODELS, MAX_ROUTING_PROVIDERS, MaxPrice, ModelName, ModelProfile,
     ModelProfileParts, OpenRouterSettings, ProfileName, ProfileParams, ProviderKind,
@@ -60,7 +60,7 @@ fn openrouter(fallbacks: &[&str]) -> ProviderSettings {
     .into()
 }
 
-fn invalid_field(error: &tau_catalog::Error) -> Option<&'static str> {
+fn invalid_field(error: &hn_code_catalog::Error) -> Option<&'static str> {
     match error.kind() {
         ErrorKind::Invalid { field } => Some(field),
         _ => None,

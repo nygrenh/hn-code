@@ -68,7 +68,7 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
     let mut entries = vec![TranscriptEntry::User(UserMessageView {
         message_id: MessageId::from_bytes([5; 16]),
         origin: MessageOrigin::TurnStart,
-        content: ContentView::Inline(String::from("what is tau?")),
+        content: ContentView::Inline(String::from("what is hn-code?")),
         attachments: Vec::new(),
         sent_by: Actor::Master,
         at: epoch(),
@@ -184,12 +184,15 @@ pub(crate) fn with_tool(mut view: SessionView, call: ToolCallView) -> SessionVie
 pub(crate) fn streaming_steps() -> Vec<SessionView> {
     vec![
         view(&[], running()),
-        view(&[(FIRST, open("Tau is a"))], running()),
-        view(&[(FIRST, open("Tau is a coding\nagent that"))], running()),
+        view(&[(FIRST, open("hn-code is a"))], running()),
+        view(
+            &[(FIRST, open("hn-code is a coding\nagent that"))],
+            running(),
+        ),
         view(
             &[(
                 FIRST,
-                completed("Tau is a coding\nagent that runs turns.\n"),
+                completed("hn-code is a coding\nagent that runs turns.\n"),
             )],
             running(),
         ),
@@ -197,7 +200,7 @@ pub(crate) fn streaming_steps() -> Vec<SessionView> {
             &[
                 (
                     FIRST,
-                    completed("Tau is a coding\nagent that runs turns.\n"),
+                    completed("hn-code is a coding\nagent that runs turns.\n"),
                 ),
                 (SECOND, open("More")),
             ],
@@ -207,7 +210,7 @@ pub(crate) fn streaming_steps() -> Vec<SessionView> {
             &[
                 (
                     FIRST,
-                    completed("Tau is a coding\nagent that runs turns.\n"),
+                    completed("hn-code is a coding\nagent that runs turns.\n"),
                 ),
                 (SECOND, completed("More text.")),
             ],
@@ -217,7 +220,7 @@ pub(crate) fn streaming_steps() -> Vec<SessionView> {
             &[
                 (
                     FIRST,
-                    completed("Tau is a coding\nagent that runs turns.\n"),
+                    completed("hn-code is a coding\nagent that runs turns.\n"),
                 ),
                 (SECOND, completed("More text.")),
             ],

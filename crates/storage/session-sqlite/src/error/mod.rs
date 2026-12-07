@@ -1,7 +1,7 @@
 //! Translation of SQLite failures and stored-value problems into session kinds.
 use crate::prelude::*;
 
-use error_base::{TauError, translate};
+use error_base::{HnCodeError, translate};
 use session::{ConflictCurrent, ErrorKind as SessionKind};
 
 /// The result type of every port operation.
@@ -36,7 +36,7 @@ impl<T> SqlResult<T> for Result<T, sqlx::Error> {
     }
 }
 
-impl<T, E: TauError> StoredResult<T> for Result<T, E> {
+impl<T, E: HnCodeError> StoredResult<T> for Result<T, E> {
     #[track_caller]
     fn stored(self, entity: SessionEntity, detail: &'static str) -> StoreResult<T> {
         match self {

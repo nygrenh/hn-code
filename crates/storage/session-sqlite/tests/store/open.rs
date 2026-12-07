@@ -1,9 +1,9 @@
 //! Construction: pragmas, application id, migrations, create, close, Debug, auto traits.
 use std::sync::Arc;
 
+use hn_code_session_sqlite::{SqliteSessionDb, SqliteSessionStore, re_exports::PragmaReport};
 use session::{ErrorKind, OpenMode, Session, SessionDb, SessionEntity, SessionStore};
 use storage_base::{OpenMode as StorageMode, Pragmas, open_sqlite};
-use tau_session_sqlite::{SqliteSessionDb, SqliteSessionStore, re_exports::PragmaReport};
 use tempfile::TempDir;
 
 use crate::support::{Fixture, Ids, MIGRATOR, at, instance, kind_of, seed};

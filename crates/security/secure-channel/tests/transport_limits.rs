@@ -4,6 +4,6 @@
 fn transport_max_message_size_equals_secure_channel_max_data_frame_size() {
     assert_eq!(
         transport_base::MAX_MESSAGE_SIZE,
-        tau_secure_channel::MAX_DATA_FRAME_SIZE
+        hn_code_secure_channel::MAX_DATA_FRAME_SIZE
     );
 }

@@ -1,4 +1,4 @@
-//! A real `tau-master` on loopback with a private data directory; killed on drop.
+//! A real `hn-code-master` on loopback with a private data directory; killed on drop.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
@@ -11,7 +11,7 @@ use tokio::time::{Instant, timeout};
 
 /// Upper bound of a master start or one admin command.
 const BOUND: Duration = Duration::from_secs(60);
-/// Upper bound of building `tau-master`; a no-op when it is fresh.
+/// Upper bound of building `hn-code-master`; a no-op when it is fresh.
 const BUILD_BOUND: Duration = Duration::from_secs(900);
 
 /// A running master; the process is killed when this drops.
@@ -22,7 +22,7 @@ pub(super) struct Master {
 }
 
 impl Master {
-    /// Starts `tau-master` on a free loopback port and waits for its admin socket.
+    /// Starts `hn-code-master` on a free loopback port and waits for its admin socket.
     pub(super) async fn start(root: &Path) -> Self {
         let exe = build_master().await;
         let data = root.join("data");
@@ -30,7 +30,7 @@ impl Master {
         let mut command = Command::new(&exe);
         env(&mut command, &data, root);
         command
-            .env("TAU_LISTEN", "127.0.0.1:0")
+            .env("HN_CODE_LISTEN", "127.0.0.1:0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(stderr))
@@ -77,15 +77,15 @@ impl Master {
 
 fn env(command: &mut Command, data: &Path, root: &Path) {
     command
-        .env("TAU_DATA_DIR", data)
-        .env("TAU_LOG", "debug")
-        .env("TAU_LOG_FILE", root.join("master.log"))
-        .env_remove("TAU_LISTEN")
-        .env_remove("TAU_ENDPOINTS")
-        .env_remove("TAU_MASTER_NAME");
+        .env("HN_CODE_DATA_DIR", data)
+        .env("HN_CODE_LOG", "debug")
+        .env("HN_CODE_LOG_FILE", root.join("master.log"))
+        .env_remove("HN_CODE_LISTEN")
+        .env_remove("HN_CODE_ENDPOINTS")
+        .env_remove("HN_CODE_MASTER_NAME");
 }
 
-/// Builds `tau-master` into this test's target directory and profile, so a
+/// Builds `hn-code-master` into this test's target directory and profile, so a
 /// stale binary is never used, and returns its path.
 async fn build_master() -> PathBuf {
     let test = std::env::current_exe().unwrap();
@@ -103,9 +103,9 @@ async fn build_master() -> PathBuf {
             "build",
             "--quiet",
             "-p",
-            "tau-master",
+            "hn-code-master",
             "--bin",
-            "tau-master",
+            "hn-code-master",
         ])
         .args(["--profile", profile])
         .arg("--target-dir")
@@ -114,11 +114,11 @@ async fn build_master() -> PathBuf {
         .kill_on_drop(true);
     let status = timeout(BUILD_BOUND, build.status())
         .await
-        .expect("tau-master built in time")
+        .expect("hn-code-master built in time")
         .unwrap();
-    assert!(status.success(), "tau-master was not built");
-    let exe = dir.join(format!("tau-master{}", std::env::consts::EXE_SUFFIX));
-    assert!(exe.exists(), "tau-master missing at {}", exe.display());
+    assert!(status.success(), "hn-code-master was not built");
+    let exe = dir.join(format!("hn-code-master{}", std::env::consts::EXE_SUFFIX));
+    assert!(exe.exists(), "hn-code-master missing at {}", exe.display());
     exe
 }
 

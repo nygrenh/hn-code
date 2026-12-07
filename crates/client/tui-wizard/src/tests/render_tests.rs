@@ -34,7 +34,7 @@ fn select_shows_descriptions_and_the_default_selected() {
     let wizard = profile_wizard();
     let text = screen(&wizard, 70, 12);
     assert!(text.contains("Which provider?"));
-    assert!(text.contains("Tau talks to the provider for you."));
+    assert!(text.contains("hn-code talks to the provider for you."));
     assert!(text.contains("\u{203a} OpenRouter (default)"));
     assert!(text.contains("    Many providers, one key"));
     assert!(text.contains("  OpenAI"));
@@ -200,7 +200,9 @@ fn progress_and_done_screens() {
     assert!(last_row(&text).contains("Enter try again"));
     wizard.set_phase("submit", 1, PhaseState::Done);
     let text = screen(&wizard, 70, 14);
-    assert!(text.contains("\u{2713} Model ready") && text.contains("Run tau to start chatting."));
+    assert!(
+        text.contains("\u{2713} Model ready") && text.contains("Run hn-code to start chatting.")
+    );
     assert!(!text.contains("Step "));
     assert!(last_row(&text).contains("Enter finish"));
 }

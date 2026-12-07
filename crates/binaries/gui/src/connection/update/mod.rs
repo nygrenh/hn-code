@@ -117,7 +117,7 @@ impl App {
                 c.auto_connect.insert(master, Toggle { on, saving: false });
                 let when = if on { "connects" } else { "stays offline" };
                 let label = c.label(master);
-                c.ok(format!("{label} {when} when Tau starts"));
+                c.ok(format!("{label} {when} when hn-code starts"));
             }
             ConnMsg::AutoConnectSaved(master, Err(reason)) => {
                 c.auto_connect.remove(&master);
@@ -270,7 +270,7 @@ impl App {
     pub(super) fn plain_intent(&mut self, intent: Intent) {
         let Some(sink) = &self.sink else {
             self.connection
-                .fail("Tau is not connected to its background service. Restart Tau.");
+                .fail("hn-code is not connected to its background service. Restart hn-code.");
             return;
         };
         if let Err(error) = sink.submit(intent) {
@@ -283,7 +283,7 @@ impl App {
     pub(crate) fn track(&mut self, intent: Intent, request: Request) -> bool {
         let Some(sink) = &self.sink else {
             self.connection
-                .fail("Tau is not connected to its background service. Restart Tau.");
+                .fail("hn-code is not connected to its background service. Restart hn-code.");
             return false;
         };
         match sink.submit(intent) {

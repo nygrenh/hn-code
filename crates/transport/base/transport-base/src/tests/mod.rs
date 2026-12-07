@@ -2,11 +2,11 @@ use crate::prelude::*;
 
 #[test]
 fn raw_message_has_an_opaque_owned_boundary() {
-    let message = RawMessage::from_bytes(b"tau");
-    assert_eq!(message.as_bytes(), b"tau");
-    assert_eq!(message.len(), 3);
+    let message = RawMessage::from_bytes(b"hn-code");
+    assert_eq!(message.as_bytes(), b"hn-code");
+    assert_eq!(message.len(), 7);
     assert!(!message.is_empty());
-    assert_eq!(message.into_vec(), b"tau");
+    assert_eq!(message.into_vec(), b"hn-code");
 }
 
 #[test]

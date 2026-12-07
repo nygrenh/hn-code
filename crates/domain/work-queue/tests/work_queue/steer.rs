@@ -1,6 +1,6 @@
 //! Rule 6: steer pending delivery, delivery, revert in place.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     Delivery, EditCommand, EndedBy, FailureClass, FinishOutcome, InterruptReason, ItemRevision,
     ItemState, Lane, LaneLimits, QueueChangeKind, StateKind, StopScope, WorkQueue, lane_head,
     re_exports::ItemId,

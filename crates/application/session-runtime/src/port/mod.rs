@@ -1,4 +1,4 @@
-//! The actor side of `tau_turn_engine::TurnPort`, run inside the turn's child task.
+//! The actor side of `hn_code_turn_engine::TurnPort`, run inside the turn's child task.
 use crate::prelude::*;
 
 use std::{

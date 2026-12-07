@@ -1,4 +1,4 @@
-//! `tau setup --non-interactive`: the wizard's work from flags, safe to rerun.
+//! `hn-code setup --non-interactive`: the wizard's work from flags, safe to rerun.
 use crate::prelude::*;
 
 use client_state::view::{Mode, ReasoningChoice};
@@ -188,7 +188,7 @@ async fn master<O: Ops>(
         }
         (None, None) => {
             return Err(usage(
-                "no Tau server is set up; pass --local-master, or --master-link-stdin with a connection link",
+                "no hn-code server is set up; pass --local-master, or --master-link-stdin with a connection link",
             ));
         }
         (Some(_), None) => (None, false),
@@ -205,7 +205,7 @@ async fn master<O: Ops>(
             });
             Ok(key)
         }
-        (None, None) => Err(usage("no Tau server is chosen")),
+        (None, None) => Err(usage("no hn-code server is chosen")),
     }
 }
 

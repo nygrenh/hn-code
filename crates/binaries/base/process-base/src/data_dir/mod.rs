@@ -5,8 +5,8 @@ use std::{ffi::OsString, path::PathBuf};
 
 /// The master's default data directory from the process environment.
 ///
-/// `%LOCALAPPDATA%\tau\master` on Windows, else `$XDG_DATA_HOME/tau/master`, else
-/// `~/.local/share/tau/master`. The path is made absolute; nothing is created.
+/// `%LOCALAPPDATA%\hn-code\master` on Windows, else `$XDG_DATA_HOME/hn-code/master`, else
+/// `~/.local/share/hn-code/master`. The path is made absolute; nothing is created.
 ///
 /// # Errors
 ///
@@ -37,14 +37,19 @@ pub fn default_master_data_dir_from(
             .map(PathBuf::from)
     };
     let local = if cfg!(windows) {
-        from("LOCALAPPDATA").map(|dir| dir.join("tau").join("master"))
+        from("LOCALAPPDATA").map(|dir| dir.join("hn-code").join("master"))
     } else {
         None
     };
     let path = local
-        .or_else(|| from("XDG_DATA_HOME").map(|dir| dir.join("tau").join("master")))
-        .or_else(|| from("HOME").map(|home| home.join(".local/share/tau/master")))
-        .ok_or_else(|| process_err!(Config, "no data directory: set TAU_DATA_DIR or --data-dir"))?;
+        .or_else(|| from("XDG_DATA_HOME").map(|dir| dir.join("hn-code").join("master")))
+        .or_else(|| from("HOME").map(|home| home.join(".local/share/hn-code/master")))
+        .ok_or_else(|| {
+            process_err!(
+                Config,
+                "no data directory: set HN_CODE_DATA_DIR or --data-dir"
+            )
+        })?;
     std::path::absolute(&path)
         .map_err(|error| process_err!(Config, "data directory path is invalid", error))
 }
@@ -66,11 +71,11 @@ mod tests {
     #[test]
     fn xdg_wins_over_home_and_empty_values_are_ignored() {
         let path = default_master_data_dir_from(&env(&[("XDG_DATA_HOME", "/x"), ("HOME", "/h")]));
-        assert_eq!(path.unwrap(), std::path::Path::new("/x/tau/master"));
+        assert_eq!(path.unwrap(), std::path::Path::new("/x/hn-code/master"));
         let path = default_master_data_dir_from(&env(&[("XDG_DATA_HOME", ""), ("HOME", "/h")]));
         assert_eq!(
             path.unwrap(),
-            std::path::Path::new("/h/.local/share/tau/master")
+            std::path::Path::new("/h/.local/share/hn-code/master")
         );
     }
 

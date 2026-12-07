@@ -1,5 +1,5 @@
 //! Auto-trait, Debug and text-handling contracts of the public API.
-use tau_tui_inline::{
+use hn_code_tui_inline::{
     Advance, Committer, Composer, CrosstermModes, InlineOptions, InlineTerminal, LiveFrame,
     LiveRegion, Row, StdoutBackend, TermSize, TerminalGuard, WrapWidth, sanitize, wrap,
 };
@@ -11,19 +11,19 @@ const _: () = {
     assert_send::<InlineTerminal<StdoutBackend>>();
     assert_send::<TerminalGuard<CrosstermModes>>();
     assert_send_sync::<Committer>();
-    assert_send_sync::<tau_tui_inline::ApprovalPrompt>();
-    assert_send_sync::<tau_tui_inline::ApprovalRequest>();
-    assert_send_sync::<tau_tui_inline::PromptAction>();
-    assert_send_sync::<tau_tui_inline::PromptKey>();
-    assert_send_sync::<tau_tui_inline::BellPolicy>();
-    assert_send_sync::<tau_tui_inline::Focus<'static>>();
+    assert_send_sync::<hn_code_tui_inline::ApprovalPrompt>();
+    assert_send_sync::<hn_code_tui_inline::ApprovalRequest>();
+    assert_send_sync::<hn_code_tui_inline::PromptAction>();
+    assert_send_sync::<hn_code_tui_inline::PromptKey>();
+    assert_send_sync::<hn_code_tui_inline::BellPolicy>();
+    assert_send_sync::<hn_code_tui_inline::Focus<'static>>();
     assert_send_sync::<Composer>();
     assert_send_sync::<LiveRegion>();
     assert_send_sync::<LiveFrame>();
     assert_send_sync::<Advance>();
     assert_send_sync::<Row>();
     assert_send_sync::<TermSize>();
-    assert_send_sync::<tau_tui_inline::Error>();
+    assert_send_sync::<hn_code_tui_inline::Error>();
 };
 
 #[test]
@@ -43,19 +43,19 @@ fn public_handles_have_useful_debug() {
 
 #[test]
 fn prompt_debug_hides_the_typed_deny_reason() {
-    let action = tau_tui_inline::PromptAction::Deny {
+    let action = hn_code_tui_inline::PromptAction::Deny {
         reason: "private words".to_owned(),
     };
     let debug = format!("{action:?}");
     assert!(!debug.contains("private"), "{debug}");
-    let mut prompt = tau_tui_inline::ApprovalPrompt::new(tau_tui_inline::ApprovalRequest::new(
-        &crate::common::approval(1),
+    let mut prompt = hn_code_tui_inline::ApprovalPrompt::new(
+        hn_code_tui_inline::ApprovalRequest::new(&crate::common::approval(1)),
+    );
+    prompt.apply(hn_code_tui_inline::PromptKey::Key(
+        hn_code_tui_inline::ComposerKey::Char('d'),
     ));
-    prompt.apply(tau_tui_inline::PromptKey::Key(
-        tau_tui_inline::ComposerKey::Char('d'),
-    ));
-    prompt.apply(tau_tui_inline::PromptKey::Key(
-        tau_tui_inline::ComposerKey::Paste("private words".to_owned()),
+    prompt.apply(hn_code_tui_inline::PromptKey::Key(
+        hn_code_tui_inline::ComposerKey::Paste("private words".to_owned()),
     ));
     let debug = format!("{prompt:?}");
     assert!(!debug.contains("private"), "{debug}");

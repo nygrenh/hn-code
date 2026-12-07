@@ -1,5 +1,5 @@
 [package]
-name = "tau-session-sqlite"
+name = "hn-code-session-sqlite"
 version.workspace = true
 edition.workspace = true
 publish = false

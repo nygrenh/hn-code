@@ -52,7 +52,7 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
     let p = l.pal;
     let toggle = c.auto_connect_of(m);
     let auto = checkbox(toggle.on)
-        .label("Connect when Tau starts")
+        .label("Connect when hn-code starts")
         .text_size(l.ui(12.5))
         .on_toggle_maybe((!toggle.saving).then_some(move |on| msg(ConnMsg::AutoConnect(m.id, on))));
     let mut actions = row![auto, Space::new().width(Fill)]
@@ -195,7 +195,7 @@ fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element
     .spacing(6);
     if c.local.offers_start(c, m) {
         col = col.push(l.label(
-            "This master is not running, so Tau cannot reach it. Use Start below.",
+            "This master is not running, so hn-code cannot reach it. Use Start below.",
             12.0,
             p.amber,
         ));

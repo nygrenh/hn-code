@@ -1,4 +1,4 @@
-//! `tau exec`, `tau commit`, `tau apply`: workspace-lane items.
+//! `hn-code exec`, `hn-code commit`, `hn-code apply`: workspace-lane items.
 use crate::prelude::*;
 
 use std::path::{Component, Path};

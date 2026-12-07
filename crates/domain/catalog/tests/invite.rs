@@ -1,7 +1,7 @@
 //! Invite validity, expiry, single use, attempt limit and redaction.
 use std::time::Duration;
 
-use tau_catalog::{
+use hn_code_catalog::{
     Actor, CatalogEntity, CatalogLimit, CommandDigest, ErrorKind, INVITE_MAX_ATTEMPTS,
     INVITE_MAX_OPEN, INVITE_RETENTION, Invite, InviteAttempts, InviteCode, InviteCodeHash,
     InviteCodeSalt, InviteLabel, InviteParts, InviteRejection, InviteState, InviteStatus,

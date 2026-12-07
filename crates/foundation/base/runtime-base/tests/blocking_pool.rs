@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tau_runtime_base::{BlockingPool, BlockingPoolLimits, ErrorKind};
+use hn_code_runtime_base::{BlockingPool, BlockingPoolLimits, ErrorKind};
 use tokio::task::JoinHandle;
 
 const BOUND: Duration = Duration::from_secs(5);
@@ -26,7 +26,7 @@ async fn blocked_job(
     pool: &BlockingPool,
 ) -> (
     mpsc::Sender<()>,
-    JoinHandle<Result<(), tau_runtime_base::Error>>,
+    JoinHandle<Result<(), hn_code_runtime_base::Error>>,
 ) {
     let (release_tx, release_rx) = mpsc::channel::<()>();
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();

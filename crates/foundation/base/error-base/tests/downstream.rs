@@ -6,7 +6,7 @@ mod generated {
     pub type RelativeType = u8;
     pub type GenericType<T> = Option<T>;
 
-    tau_error_base::define_error! {
+    hn_code_error_base::define_error! {
         DownstreamError,
         DownstreamKind,
         downstream_err {

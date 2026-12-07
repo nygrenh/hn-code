@@ -1,12 +1,12 @@
 //! Catalogue reads and profile edits travel to the master and back.
 
-use protocol::{ClientBody, ModelParamCode, ProviderKindCode, RefreshCatalog, SortByCode};
-use tau_client_runtime::re_exports::view::{
+use hn_code_client_runtime::re_exports::view::{
     BaseUrlChange, CatalogRefresh, ClientEvent, Intent, IntentId, IntentReply, IntentStatus,
     ModelParam, ModelsQuery, Mutation, OpenRouterView, PriceView, ProviderKind, ProviderView,
     ReadRequest, SortBy,
 };
-use tau_client_runtime::{EventStream, RuntimeEvent};
+use hn_code_client_runtime::{EventStream, RuntimeEvent};
+use protocol::{ClientBody, ModelParamCode, ProviderKindCode, RefreshCatalog, SortByCode};
 
 use crate::common::{Fixture, bounded, config, deadline, wait_event, wait_ready};
 use crate::fake::{FakeMaster, Options, Seen};
@@ -24,7 +24,7 @@ async fn finished(events: &mut EventStream, id: IntentId) -> IntentStatus {
     .await
 }
 
-fn query(after: Option<tau_client_runtime::re_exports::view::PageCursor>) -> ModelsQuery {
+fn query(after: Option<hn_code_client_runtime::re_exports::view::PageCursor>) -> ModelsQuery {
     ModelsQuery {
         provider: ProviderKind::OpenRouter,
         text: Some(String::from("gpt")),

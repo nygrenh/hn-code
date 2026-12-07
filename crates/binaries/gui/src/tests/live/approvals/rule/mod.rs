@@ -24,7 +24,7 @@ fn card_offers_the_shared_suggested_rule() {
     let rule = call(
         "run_command",
         &[ToolEffect::RunProcess],
-        r#"{"command":"cargo test -p tau-gui"}"#,
+        r#"{"command":"cargo test -p hn-code-gui"}"#,
     )
     .suggested_rule()
     .unwrap();

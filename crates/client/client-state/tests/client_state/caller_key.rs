@@ -3,13 +3,13 @@
 
 use std::time::Duration;
 
-use id_base::IdempotencyKey;
-use protocol::{ClientBody, ErrorDetail, ServerBody, WireError};
-use tau_client_state::view::{
+use hn_code_client_state::view::{
     Delivery, Intent, IntentFailure, IntentStatus, Mutation, ProfileParams, Q, RpcCode,
     SecretBytes, TurnOverrides,
 };
-use tau_client_state::{Effect, TransportEvent};
+use hn_code_client_state::{Effect, TransportEvent};
+use id_base::IdempotencyKey;
+use protocol::{ClientBody, ErrorDetail, ServerBody, WireError};
 
 use crate::common::{Harness, SESSION, master, sends, statuses};
 
@@ -102,7 +102,7 @@ fn secret_bearing_change_sends_the_caller_key_once() {
         mutation: Mutation::AddProfile {
             master: master(),
             name: String::from("p"),
-            provider: tau_client_state::view::ProviderView::OpenAi,
+            provider: hn_code_client_state::view::ProviderView::OpenAi,
             model: String::from("m"),
             base_url: None,
             params: ProfileParams::default(),

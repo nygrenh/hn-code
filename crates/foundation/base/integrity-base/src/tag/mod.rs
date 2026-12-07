@@ -23,15 +23,15 @@ impl DomainTag {
         Self::INVITE_CODE_V1,
     ];
     /// Idempotency digest over a validated domain command.
-    pub const COMMAND_V1: Self = Self(b"tau:command:v1\0");
+    pub const COMMAND_V1: Self = Self(b"hn-code:command:v1\0");
     /// `DeviceId = SHA-256(tag ‖ device_static_pub)`; distinct from the master tag.
-    pub const DEVICE_ID_V1: Self = Self(b"tau:device-id:v1");
+    pub const DEVICE_ID_V1: Self = Self(b"hn-code:device-id:v1");
     /// Stored event record hash, event format 1 (S3-3 §4.1).
-    pub const EVENT_V1: Self = Self(b"tau:event:v1\0");
+    pub const EVENT_V1: Self = Self(b"hn-code:event:v1\0");
     /// Invite `code_hash = SHA-256(tag ‖ salt ‖ code)`.
-    pub const INVITE_CODE_V1: Self = Self(b"tau:invite:v1");
+    pub const INVITE_CODE_V1: Self = Self(b"hn-code:invite:v1");
     /// `MasterId = SHA-256(tag ‖ master_static_pub)`.
-    pub const MASTER_ID_V1: Self = Self(b"tau:master-id:v1");
+    pub const MASTER_ID_V1: Self = Self(b"hn-code:master-id:v1");
 
     /// Returns the exact prefix bytes.
     pub const fn as_bytes(&self) -> &'static [u8] {

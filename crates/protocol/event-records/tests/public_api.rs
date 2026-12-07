@@ -1,6 +1,6 @@
 //! Public API contract: auto traits and a record round trip through the root API.
 
-use tau_event_records::{
+use hn_code_event_records::{
     Actor, ChainLink, EncodedRecord, Error, EventBody, EventKind, EventRecord, ExtList, KindBody,
     KindClass, RecordMeta, TitleSet, TitleSource,
     re_exports::{DeviceId, EventId, SessionId, Timestamp},

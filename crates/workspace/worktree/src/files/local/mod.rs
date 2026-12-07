@@ -147,7 +147,7 @@ impl LocalWorkspaceHandle {
             let serial = self.temp_counter.fetch_add(1, Ordering::Relaxed);
             let mut temp_name = std::ffi::OsString::from(".");
             temp_name.push(name);
-            temp_name.push(format!(".tau-{}-{serial}.tmp", std::process::id()));
+            temp_name.push(format!(".hn-code-{}-{serial}.tmp", std::process::id()));
             let temp = parent.join(temp_name);
             match OpenOptions::new().write(true).create_new(true).open(&temp) {
                 Ok(file) => return Ok((temp, file)),

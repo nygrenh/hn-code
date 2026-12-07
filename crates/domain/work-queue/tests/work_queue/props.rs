@@ -2,13 +2,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use proptest::prelude::*;
-use tau_work_queue::{
+use hn_code_work_queue::{
     Contender, Delivery, EnqueueCommand, FinishOutcome, Holding, ItemState, Lane, LaneLimits,
     ResourceRequest, ResourceSet, ToolCallWait, WorkItem, WorkQueue,
     re_exports::{ItemId, ToolCallId},
     select_runnable,
 };
+use proptest::prelude::*;
 
 use crate::fixtures::{
     background, commit_payload, device, empty_queue, enqueue_commit, enqueue_steer, enqueue_title,
@@ -23,7 +23,7 @@ struct RowSpec {
     position: i64,
 }
 
-fn lane_and_payload(index: u8) -> (Lane, tau_work_queue::ItemPayload) {
+fn lane_and_payload(index: u8) -> (Lane, hn_code_work_queue::ItemPayload) {
     match index {
         0 => (Lane::Turn, turn_payload("x")),
         1 => (Lane::Workspace, commit_payload()),
@@ -223,7 +223,7 @@ fn command_for(lane: u8, steer: bool) -> EnqueueCommand {
 
 fn tick(
     queue: &mut WorkQueue,
-    table: &mut tau_work_queue::ResourceTable,
+    table: &mut hn_code_work_queue::ResourceTable,
     holdings: &mut HashMap<ItemId, Holding>,
     claimed: &mut BTreeMap<Lane, Vec<ItemId>>,
 ) {
@@ -241,7 +241,7 @@ fn tick(
 
 fn finish_one(
     queue: &mut WorkQueue,
-    table: &mut tau_work_queue::ResourceTable,
+    table: &mut hn_code_work_queue::ResourceTable,
     holdings: &mut HashMap<ItemId, Holding>,
 ) -> bool {
     let running = queue

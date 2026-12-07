@@ -1,6 +1,6 @@
 //! The local admin socket (decision E-P3-1): `admin.sock` in the data directory, mode 0600,
 //! or a local named pipe on Windows (see `channel`), accepting `CreateInvite` and a local
-//! `RevokeDevice`, and the `tau://pair?…` invite link.
+//! `RevokeDevice`, and the `hn-code://pair?…` invite link.
 //!
 //! Wire format, one line each way (at most 1 KiB request, 2 KiB answer):
 //! - `create-invite <ttl_s> <label, percent-encoded>` is answered with `ok <uri>` or
@@ -253,9 +253,9 @@ mod value_tests {
 
     #[test]
     fn invite_link_borrows_and_converts_to_uri() {
-        let link = InviteLink(String::from("tau://pair?code=secret"));
-        assert_eq!(link.as_ref(), "tau://pair?code=secret");
+        let link = InviteLink(String::from("hn-code://pair?code=secret"));
+        assert_eq!(link.as_ref(), "hn-code://pair?code=secret");
         let uri: String = link.into();
-        assert_eq!(uri, "tau://pair?code=secret");
+        assert_eq!(uri, "hn-code://pair?code=secret");
     }
 }

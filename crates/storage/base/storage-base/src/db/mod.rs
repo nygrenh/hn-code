@@ -4,7 +4,7 @@ use crate::error_map::classify_sqlx;
 use sqlx::SqlitePool;
 use std::{fmt, path::Path, path::PathBuf};
 
-/// An opened, migrated Tau SQLite database.
+/// An opened, migrated hn-code SQLite database.
 ///
 /// Wraps the pool so ordinary APIs never expose it; adapter crates reach it
 /// through [`SqliteDb::pool`] for compile-time checked queries.

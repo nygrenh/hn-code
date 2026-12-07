@@ -1,4 +1,4 @@
-//! Flags of `tau setup`: the wizard's data directory and the scripted mode.
+//! Flags of `hn-code setup`: the wizard's data directory and the scripted mode.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -12,16 +12,16 @@ use clap::Args;
 use super::super::ModeArg;
 use super::{ProviderArg, ReasoningArg};
 
-/// `tau setup`; every flag except `--data-dir` needs `--non-interactive`.
+/// `hn-code setup`; every flag except `--data-dir` needs `--non-interactive`.
 #[derive(Clone, Debug, Args)]
 pub(crate) struct SetupArgs {
     /// Local master's data directory; defaults to the client config directory's master subdirectory.
-    #[arg(long, env = "TAU_DATA_DIR")]
+    #[arg(long, env = "HN_CODE_DATA_DIR")]
     pub(crate) data_dir: Option<PathBuf>,
     /// Run without a terminal UI: use the flags below, change nothing that already exists.
     #[arg(long)]
     pub(crate) non_interactive: bool,
-    /// Use (and start, if needed) the Tau server on this computer.
+    /// Use (and start, if needed) the hn-code server on this computer.
     #[arg(
         long,
         requires = "non_interactive",
@@ -32,7 +32,7 @@ pub(crate) struct SetupArgs {
     #[arg(long, requires = "non_interactive")]
     pub(crate) master_link_stdin: bool,
     /// Name of this device; defaults to the host name.
-    #[arg(long, env = "TAU_DEVICE_NAME", requires = "non_interactive")]
+    #[arg(long, env = "HN_CODE_DEVICE_NAME", requires = "non_interactive")]
     pub(crate) device_name: Option<String>,
     /// Provider of the model profile to create.
     #[arg(long, value_enum, requires = "non_interactive")]

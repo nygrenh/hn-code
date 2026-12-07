@@ -11,7 +11,7 @@ use crate::wizard::PhaseState;
 
 use super::{Job, Kind};
 
-const UNSURE: &str = "Tau cannot tell whether it went through. Retry looks for it first.";
+const UNSURE: &str = "hn-code cannot tell whether it went through. Retry looks for it first.";
 
 impl App {
     pub(crate) fn wizard_event(&mut self, event: &ClientEvent) {
@@ -137,7 +137,7 @@ impl App {
             return;
         };
         w.uncertain = true;
-        let text = format!("Tau stopped before the master answered. {UNSURE}");
+        let text = format!("hn-code stopped before the master answered. {UNSURE}");
         self.wizard_phase_failed(index, text);
     }
 }

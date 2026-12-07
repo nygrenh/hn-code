@@ -1,6 +1,6 @@
 //! Compile-time auto-trait and object-use contracts.
+use hn_code_codec_json::{Error, JsonCodec, ServerBootstrap};
 use protocol::Codec;
-use tau_codec_json::{Error, JsonCodec, ServerBootstrap};
 
 const fn assert_send_sync<T: Send + Sync>() {}
 

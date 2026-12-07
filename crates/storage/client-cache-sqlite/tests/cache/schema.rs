@@ -1,7 +1,7 @@
 use client_state::{
     CacheWrite, CachedMaster, ClientCache, ClientRegistry, CursorScope, OutboxStore,
 };
-use tau_client_cache_sqlite::{OpenOutcome, RebuiltRegistry, SqliteClientCache};
+use hn_code_client_cache_sqlite::{OpenOutcome, RebuiltRegistry, SqliteClientCache};
 
 use crate::support::{Fixture, at, chain, intent, owner, registry_record, session};
 

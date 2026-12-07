@@ -1,4 +1,4 @@
-//! Provider and tool ports of the Tau agent.
+//! Provider and tool ports of the hn-code agent.
 //!
 //! [`ModelProvider`] streams one model round as [`ModelEvent`]s; [`Tool`] and
 //! [`ToolRegistry`] are the only way a model call reaches an effect;
@@ -8,7 +8,7 @@
 //! Error kinds: `Authentication`, `Billing` (the provider account cannot pay
 //! for the request), `RateLimited` (with the provider's retry
 //! hint), `InvalidRequest`, `ContextTooLarge`, `Timeout` (reported by the
-//! provider; Tau's own deadlines are the caller's), `Transport` (the connection
+//! provider; hn-code's own deadlines are the caller's), `Transport` (the connection
 //! failed or closed early), `Unavailable` (server-side failure),
 //! `InvalidResponse`, `Cancelled` (the caller's token fired; not a failure),
 //! `Workspace`, `Process` and `Blobs` (tool ports), `Internal`.

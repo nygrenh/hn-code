@@ -19,7 +19,7 @@ pub enum FingerprintDomain {
 
 /// Computes the raw `MasterId` or `DeviceId` bytes of `key`.
 ///
-/// Delegates to `tau-id-base`, the single owner of the derivation. This
+/// Delegates to `hn-code-id-base`, the single owner of the derivation. This
 /// function is pure, does not allocate, and cannot fail or panic.
 pub fn static_key_fingerprint(
     domain: FingerprintDomain,

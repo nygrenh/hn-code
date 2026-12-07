@@ -214,7 +214,7 @@ fn validated_names_reject_bad_syntax() {
     for bad in ["text", "/plain", "te xt/plain", "a/"] {
         MediaType::new(bad).unwrap_err();
     }
-    MediaType::new("application/vnd.tau.diff+postcard").unwrap();
+    MediaType::new("application/vnd.hn-code.diff+postcard").unwrap();
     crate::AttachmentName::new("a/b").unwrap_err();
     crate::AttachmentName::new("a\0b").unwrap_err();
     crate::AttachmentName::new("").unwrap_err();

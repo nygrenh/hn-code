@@ -8,7 +8,7 @@ use crate::common::Env;
 use crate::fake::{FakeMaster, Options};
 use crate::script::SESSION;
 
-/// Far below `TAU_TIMEOUT` in these tests: a failed attempt must not wait it out.
+/// Far below `HN_CODE_TIMEOUT` in these tests: a failed attempt must not wait it out.
 const FAST: Duration = Duration::from_secs(8);
 
 #[tokio::test(flavor = "multi_thread")]
@@ -57,7 +57,7 @@ async fn an_offline_master_without_a_usable_cache_fails_fast_as_unreachable() {
     let mut env = Env::new();
     env.pair(&fake).await;
     drop(fake);
-    env.set("TAU_TIMEOUT", "25");
+    env.set("HN_CODE_TIMEOUT", "25");
     let session = SESSION.to_string();
     for args in [
         &["--json", "projects", "ls"][..],
@@ -77,7 +77,7 @@ async fn an_offline_master_without_a_usable_cache_fails_fast_as_unreachable() {
             "names the address: {message}"
         );
         assert!(
-            message.contains("tau master start"),
+            message.contains("hn-code master start"),
             "says what to do: {message}"
         );
     }

@@ -1,6 +1,6 @@
 //! Rules 1-7 of the scheduler.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     Argv, BlockedOn, Contender, Delivery, EditCommand, EndedBy, EnqueueCommand, ErrorKind,
     ExecuteCommand, ExecuteTimeout, FailureClass, FinishOutcome, ItemPayload, ItemRevision, Lane,
     LaneLimits, MoveTo, Resource, ResourceRequest, ResourceSet, StateKind, StopScope, ToolCallWait,

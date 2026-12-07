@@ -5,8 +5,8 @@ use catalog::{
     CancelInvite, CatalogEntity, CatalogLimit, ErrorKind, INVITE_MAX_OPEN, InviteRejection,
     InviteState, InviteStatus, MasterStore, RedeemOutcome,
 };
+use hn_code_master_sqlite::SqliteMasterStore;
 use storage_base::OpenMode;
-use tau_master_sqlite::SqliteMasterStore;
 use tokio::{task::JoinSet, time::timeout};
 
 use crate::support::{

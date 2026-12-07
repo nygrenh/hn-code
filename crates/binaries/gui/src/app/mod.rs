@@ -48,7 +48,7 @@ mod update;
 mod view;
 
 /// Main window title.
-pub(crate) const TITLE: &str = "Tau";
+pub(crate) const TITLE: &str = "hn-code";
 /// How often a waiting connect-a-device wizard asks the master.
 const DEVICE_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 /// Most recently run palette commands remembered.

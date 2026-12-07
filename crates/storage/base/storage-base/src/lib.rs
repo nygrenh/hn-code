@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! Shared SQLite open path for Tau storage adapters.
+//! Shared SQLite open path for hn-code storage adapters.
 //!
-//! [`open_sqlite`] is the only supported way to open a Tau database. It
+//! [`open_sqlite`] is the only supported way to open a hn-code database. It
 //! applies the required connection-local pragmas to every pooled connection,
 //! checks `application_id`, runs or validates migrations, and returns a
 //! [`SqliteDb`].

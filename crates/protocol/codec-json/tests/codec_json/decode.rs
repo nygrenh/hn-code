@@ -1,8 +1,8 @@
 //! Decode negatives: every failure after a readable header is a typed
 //! `Decoded::BodyError` or `Decoded::Unknown`.
+use hn_code_codec_json::JsonCodec;
 use protocol::re_exports::*;
 use protocol::*;
-use tau_codec_json::JsonCodec;
 
 use crate::common::{client, decode, fault, frame, frame_fault, raw_frame};
 

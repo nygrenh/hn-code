@@ -13,7 +13,7 @@ use crate::{
 async fn the_ninth_connection_of_one_device_is_refused_busy_until_one_closes() {
     bounded(async {
         let master = Master::start().await;
-        let cap = tau_master_endpoint::EndpointConfigParts::new("m", Vec::new())
+        let cap = hn_code_master_endpoint::EndpointConfigParts::new("m", Vec::new())
             .max_connections_per_device;
         assert_eq!(cap, 8);
         let key = device_key();

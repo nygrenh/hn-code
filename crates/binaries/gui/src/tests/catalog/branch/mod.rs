@@ -137,7 +137,7 @@ fn edit_and_resend_starts_from_the_message_and_sends_the_edit() {
     let draft = app.catalog.edit.as_ref().unwrap();
     assert_eq!(
         draft.content.text().trim_end(),
-        "Port it to Tau with tests."
+        "Port it to hn-code with tests."
     );
     drop(app.view());
     for c in " Now.".chars() {
@@ -150,7 +150,7 @@ fn edit_and_resend_starts_from_the_message_and_sends_the_edit() {
         vec![Intent::Mutate(Mutation::EditAndResend {
             session,
             turn: t2,
-            markdown: "Port it to Tau with tests. Now.".into(),
+            markdown: "Port it to hn-code with tests. Now.".into(),
             overrides: TurnOverrides::default(),
         })]
     );

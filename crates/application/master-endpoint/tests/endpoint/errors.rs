@@ -13,7 +13,7 @@ use work_queue::{ItemRevision, QueueLimitKind, StateKind};
 
 fn map(kind: Runtime, request: Kind) -> (ErrorCode, Option<ErrorDetail>) {
     let error = master_runtime::Error::new(kind, "runtime failure with private detail");
-    let wire = tau_master_endpoint::wire_error(&error, request, None, capacities());
+    let wire = hn_code_master_endpoint::wire_error(&error, request, None, capacities());
     assert!(
         !wire.message.contains("private"),
         "runtime messages never reach the wire"
@@ -220,7 +220,7 @@ fn queue_resource_limit_uses_configured_runtime_capacity() {
         }),
         "queue limit",
     );
-    let wire = tau_master_endpoint::wire_error(
+    let wire = hn_code_master_endpoint::wire_error(
         &error,
         Kind::ENQUEUE_TURN,
         None,
@@ -272,7 +272,7 @@ fn a_repository_conflict_names_the_registered_project() {
         }),
         "conflict",
     );
-    let wire = tau_master_endpoint::wire_error(
+    let wire = hn_code_master_endpoint::wire_error(
         &error,
         Kind::REGISTER_PROJECT,
         Some(project),

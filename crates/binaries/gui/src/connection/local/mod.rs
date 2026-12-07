@@ -33,11 +33,11 @@ impl App {
             return Task::none();
         }
         if !matches!(self.link, Link::Live(_)) {
-            c.fail("Tau is still starting. Try again in a moment.");
+            c.fail("hn-code is still starting. Try again in a moment.");
             return Task::none();
         }
         let Some(dir) = c.local_data_dir.clone() else {
-            c.fail("Tau has no place to store a master on this computer.");
+            c.fail("hn-code has no place to store a master on this computer.");
             return Task::none();
         };
         c.starting_local = true;

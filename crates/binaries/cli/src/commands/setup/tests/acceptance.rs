@@ -24,7 +24,7 @@ fn first_run_keys(path: &str) -> Vec<&str> {
     ]
 }
 
-/// The `N` and `M` of a header such as `Set up Tau · Step 3 of 9`.
+/// The `N` and `M` of a header such as `Set up hn-code · Step 3 of 9`.
 fn step_of(frame: &str) -> Option<(usize, Option<usize>)> {
     let text = plain(frame);
     let rest = text.split("Step ").nth(1)?;
@@ -79,7 +79,7 @@ async fn cancelling_after_the_server_was_started_says_so_and_enter_keeps_going()
     assert!(!rig.wizard.confirming_cancel(), "Enter must not confirm");
     assert!(rig.wizard.outcome().is_none());
     let note = rig.host.note();
-    assert!(note.contains("Tau server was started"), "{note}");
+    assert!(note.contains("hn-code server was started"), "{note}");
     assert!(note.contains("connected to the server"), "{note}");
 
     let (ops, log) = FakeOps::new(facts());

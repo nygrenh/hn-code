@@ -2,7 +2,7 @@ use crate::prelude::*;
 
 #[test]
 fn digest_text_round_trips() {
-    let digest = BlobDigest::of(b"tau");
+    let digest = BlobDigest::of(b"hn-code");
     assert_eq!(parse_blob_digest(&digest.to_string()).unwrap(), digest);
 }
 

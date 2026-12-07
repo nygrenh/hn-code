@@ -58,7 +58,7 @@ impl MemoryBackend {
     fn insert(&self, account: &str, bytes: Vec<u8>) {
         self.records
             .lock_unpoisoned()
-            .insert(("tau-test".to_owned(), account.to_owned()), bytes);
+            .insert(("hn-code-test".to_owned(), account.to_owned()), bytes);
     }
 
     fn accounts(&self) -> Vec<String> {
@@ -121,7 +121,7 @@ impl SecretBackend for MemoryBackend {
 
 fn store() -> (OsKeyStore, Arc<MemoryBackend>) {
     let backend = Arc::new(MemoryBackend::default());
-    let store = OsKeyStore::with_backend("tau-test", "abcd", backend.clone()).unwrap();
+    let store = OsKeyStore::with_backend("hn-code-test", "abcd", backend.clone()).unwrap();
     (store, backend)
 }
 
@@ -320,7 +320,9 @@ fn os_store_is_send_and_sync() {
 fn os_store_is_unavailable_without_plaintext_fallback() {
     assert!(!OsKeyStore::is_supported());
     assert_eq!(
-        OsKeyStore::new("tau-master", "abcd").unwrap_err().kind(),
+        OsKeyStore::new("hn-code-master", "abcd")
+            .unwrap_err()
+            .kind(),
         ErrorKind::Unavailable
     );
 }

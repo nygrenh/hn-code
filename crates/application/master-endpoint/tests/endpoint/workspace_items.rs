@@ -130,7 +130,7 @@ async fn execute_commit_and_apply_run_in_the_workspace_lane_with_output_deltas()
             other => panic!("no detail: {other:?}"),
         };
         let worktree = detail.worktree.expect("the worktree is reported");
-        assert!(worktree.branch.starts_with("tau/"));
+        assert!(worktree.branch.starts_with("hn-code/"));
         assert!(!worktree.base_revision.is_empty());
         master.stop().await;
     })

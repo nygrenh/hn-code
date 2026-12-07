@@ -45,7 +45,7 @@ pub(crate) fn inspect(path: &str) -> Result<(), String> {
     let meta = std::fs::metadata(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => String::from("That folder does not exist on this computer"),
         std::io::ErrorKind::PermissionDenied => {
-            String::from("Tau is not allowed to open that folder")
+            String::from("hn-code is not allowed to open that folder")
         }
         _ => String::from("That folder could not be read"),
     })?;

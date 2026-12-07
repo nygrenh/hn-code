@@ -6,12 +6,12 @@ use event_records::{
     PolicyDecision, ToolCallCompleted, ToolCallRequested, ToolCallStarted, ToolStatus,
     re_exports::BlobDigest,
 };
+use hn_code_client_state::Effect;
 use id_base::{ApprovalId, AttemptId, DeviceId, ToolCallId};
 use protocol::{
     DeltaGap, GapTarget, OutputStream, ServerBody, SessionEvents, SubId, ToolOutputDelta,
     WireBytes, WireEvent,
 };
-use tau_client_state::Effect;
 
 use crate::common::{Chain, Harness, SESSION, TURN, master, turn_started, user_message};
 

@@ -1,6 +1,6 @@
 //! The status precedence table, and status through real queue changes.
 
-use tau_session::{
+use hn_code_session::{
     CompletionPath, ErrorReason, SessionStatus, StatusInputs, derive_status, error_mark_from_rows,
     re_exports::{FailureClass, ItemState},
 };
@@ -140,12 +140,12 @@ fn a_stopped_turn_is_not_an_error() {
         )
         .unwrap();
     harness.commit(plan);
-    let completion = tau_session::Completion {
+    let completion = hn_code_session::Completion {
         item,
         path: CompletionPath::Stopped {
             drain_timeout: false,
         },
-        stop: Some(tau_session::StopOrigin {
+        stop: Some(hn_code_session::StopOrigin {
             stop_item,
             by: by.by,
         }),
@@ -194,7 +194,7 @@ fn a_background_item_does_not_count_for_the_error_rule_but_counts_as_running() {
         .unwrap();
     harness.commit(plan);
     assert_eq!(status(&harness), SessionStatus::Running);
-    let title = tau_session::re_exports::Title::new("t").unwrap();
+    let title = hn_code_session::re_exports::Title::new("t").unwrap();
     let now = harness.now();
     let plan = harness
         .session

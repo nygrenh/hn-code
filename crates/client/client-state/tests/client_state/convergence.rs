@@ -3,14 +3,14 @@
 
 use std::collections::VecDeque;
 
+use hn_code_client_state::Effect;
+use hn_code_client_state::view::{
+    ClientEvent, ConflictResolution, Delivery, Intent, IntentId, IntentStatus, Mutation,
+    QueueEntry, QueueMove,
+};
 use proptest::prelude::*;
 use protocol::{
     ClientBody, Corr, ItemState, ItemStateW, MoveTo, PreconditionCurrent, QueueChange, ServerBody,
-};
-use tau_client_state::Effect;
-use tau_client_state::view::{
-    ClientEvent, ConflictResolution, Delivery, Intent, IntentId, IntentStatus, Mutation,
-    QueueEntry, QueueMove,
 };
 
 use crate::common::{Harness, events, master, qsession};

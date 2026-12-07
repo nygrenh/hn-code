@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use agent::re_exports::CancellationToken;
-use session::re_exports::{BlockId, ToolCallId};
-use tau_turn_engine::{
+use hn_code_turn_engine::{
     ApprovalVerdict, Outcome, PartialBlock, TurnConfig, TurnDelta, TurnFact, TurnPort, TurnPorts,
     TurnReport, TurnSpec, run_turn,
 };
+use session::re_exports::{BlockId, ToolCallId};
 
 use crate::fixtures::*;
 

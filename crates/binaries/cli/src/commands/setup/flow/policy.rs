@@ -59,7 +59,7 @@ pub(super) fn policy_steps() -> Vec<Step> {
         .review_as("Session"),
         Step::select(
             "policy_mode",
-            "How should Tau work?",
+            "How should hn-code work?",
             keep().default_key("keep"),
         )
         .help("Applies before your next message.")
@@ -75,7 +75,7 @@ pub(super) fn policy_steps() -> Vec<Step> {
                 .item(SelectItem::new("none", "No limit").describe("Wait until you answer."))
                 .default_key("keep"),
         )
-        .help("Tau asks before risky actions. This is how long Tau waits for your answer.")
+        .help("hn-code asks before risky actions. This is how long hn-code waits for your answer.")
         .review_as("Wait for answers"),
     ]
 }

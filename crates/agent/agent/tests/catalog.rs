@@ -7,12 +7,12 @@
     reason = "test assertions and fixtures"
 )]
 use futures_util::future;
-use proptest::prelude::*;
-use std::sync::Arc;
-use tau_agent::{
+use hn_code_agent::{
     re_exports::{BoxFuture, CancellationToken, PicoUsd, Price, Timestamp},
     *,
 };
+use proptest::prelude::*;
+use std::sync::Arc;
 
 fn descriptor(id: &str) -> ModelDescriptor {
     ModelDescriptor {

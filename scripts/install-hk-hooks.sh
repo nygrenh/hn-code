@@ -14,7 +14,7 @@ fi
 # unconditional form required by this repository.
 hk install --force-local
 
-for hook in pre-commit post-commit tau-conventions; do
+for hook in pre-commit post-commit hn-code-conventions; do
 	git config --local --replace-all "hook.hk-${hook}.command" "hk run ${hook} --from-hook"
 	git config --local --replace-all "hook.hk-${hook}.event" "${hook}"
 done

@@ -8,6 +8,14 @@ use event_records::{
     SessionCreated, TurnOrigin, TurnStarted, UserMessage,
     re_exports::{EventId, Timestamp},
 };
+use hn_code_client_state::view::{
+    ClientEvent, DeltaPreference, FollowMode, Intent, IntentId, IntentStatus, MasterSpec, Q,
+    SessionChange,
+};
+use hn_code_client_state::{
+    ClientConfig, ClientState, ConnectionId, Effect, Entropy, Error, Input, OutboundFrame,
+    TransportEvent,
+};
 use id_base::{
     BlockId, DeviceId, IdempotencyKey, MasterId, MessageId, ProjectId, SessionId, TurnId,
 };
@@ -16,14 +24,6 @@ use protocol::{
     FrameHeader, Kind, LimitsW, PROTOCOL_VERSION, ServerBody, SessionFlags, SessionStatus,
     SessionSummary, StaticPub, SubHead, SubId, Subscribed, TitleSource, UnixMillis, Welcome,
     WelcomeDevice, WelcomeMaster, WireActor, WireBytes, WireCodec, WireEvent, WireEventHash,
-};
-use tau_client_state::view::{
-    ClientEvent, DeltaPreference, FollowMode, Intent, IntentId, IntentStatus, MasterSpec, Q,
-    SessionChange,
-};
-use tau_client_state::{
-    ClientConfig, ClientState, ConnectionId, Effect, Entropy, Error, Input, OutboundFrame,
-    TransportEvent,
 };
 
 pub(crate) const MASTER_KEY: [u8; 32] = [7; 32];
@@ -182,7 +182,7 @@ impl Harness {
 
     pub(crate) fn add_master(
         &mut self,
-        ticket: Option<tau_client_state::view::PairingTicket>,
+        ticket: Option<hn_code_client_state::view::PairingTicket>,
     ) -> Vec<Effect> {
         self.input(Input::AddMaster(MasterSpec {
             id: master(),
@@ -190,7 +190,7 @@ impl Harness {
             endpoints: vec![String::from("ws://127.0.0.1:1")],
             auto_connect: true,
             ticket,
-            state: tau_client_state::MasterState::Active,
+            state: hn_code_client_state::MasterState::Active,
         }))
     }
 
@@ -308,7 +308,7 @@ impl Harness {
         sub
     }
 
-    pub(crate) fn session_view(&self) -> tau_client_state::view::SessionView {
+    pub(crate) fn session_view(&self) -> hn_code_client_state::view::SessionView {
         self.state.session(qsession()).expect("session is open")
     }
 }

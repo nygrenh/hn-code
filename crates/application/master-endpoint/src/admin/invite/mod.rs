@@ -54,7 +54,7 @@ fn invite_command(ttl: &str, label: &str) -> Option<CreateInvite> {
     })
 }
 
-/// Asks a running master for an invite over its admin socket (`tau-master invite`).
+/// Asks a running master for an invite over its admin socket (`hn-code-master invite`).
 ///
 /// # Errors
 ///
@@ -87,7 +87,7 @@ pub async fn request_invite(
     let request = format!("create-invite {seconds} {}\n", percent_encode(label));
     let line = round_trip(socket, request, deadline).await?;
     match line.strip_prefix("ok ") {
-        Some(uri) if uri.starts_with("tau://pair?") => Ok(InviteLink(uri.to_owned())),
+        Some(uri) if uri.starts_with("hn-code://pair?") => Ok(InviteLink(uri.to_owned())),
         _ => Err(refused(&line)),
     }
 }

@@ -123,157 +123,157 @@ similar = { version = "2.7.0", default-features = false, features = ["text"] }
 
 [workspace.dependencies.base]
 path = "crates/foundation/base/base"
-package = "tau-base"
+package = "hn-code-base"
 [workspace.dependencies.id-base]
 path = "crates/foundation/base/id-base"
-package = "tau-id-base"
+package = "hn-code-id-base"
 [workspace.dependencies.time-base]
 path = "crates/foundation/base/time-base"
-package = "tau-time-base"
+package = "hn-code-time-base"
 [workspace.dependencies.error-base]
 path = "crates/foundation/base/error-base"
-package = "tau-error-base"
+package = "hn-code-error-base"
 [workspace.dependencies.observe-base]
 path = "crates/foundation/base/observe-base"
-package = "tau-observe-base"
+package = "hn-code-observe-base"
 [workspace.dependencies.runtime-base]
 path = "crates/foundation/base/runtime-base"
-package = "tau-runtime-base"
+package = "hn-code-runtime-base"
 [workspace.dependencies.process-tree-base]
 path = "crates/foundation/base/process-tree-base"
-package = "tau-process-tree-base"
+package = "hn-code-process-tree-base"
 [workspace.dependencies.integrity-base]
 path = "crates/foundation/base/integrity-base"
-package = "tau-integrity-base"
+package = "hn-code-integrity-base"
 [workspace.dependencies.money-base]
 path = "crates/foundation/base/money-base"
-package = "tau-money-base"
+package = "hn-code-money-base"
 [workspace.dependencies.serde-base]
 path = "crates/serialization/base/serde-base"
-package = "tau-serde-base"
+package = "hn-code-serde-base"
 [workspace.dependencies.json-base]
 path = "crates/serialization/base/json-base"
-package = "tau-json-base"
+package = "hn-code-json-base"
 [workspace.dependencies.crypto-base]
 path = "crates/security/base/crypto-base"
-package = "tau-crypto-base"
+package = "hn-code-crypto-base"
 [workspace.dependencies.storage-base]
 path = "crates/storage/base/storage-base"
-package = "tau-storage-base"
+package = "hn-code-storage-base"
 [workspace.dependencies.transport-base]
 path = "crates/transport/base/transport-base"
-package = "tau-transport-base"
+package = "hn-code-transport-base"
 [workspace.dependencies.process-base]
 path = "crates/binaries/base/process-base"
-package = "tau-process-base"
+package = "hn-code-process-base"
 [workspace.dependencies.catalog]
 path = "crates/domain/catalog"
-package = "tau-catalog"
+package = "hn-code-catalog"
 [workspace.dependencies.work-queue]
 path = "crates/domain/work-queue"
-package = "tau-work-queue"
+package = "hn-code-work-queue"
 [workspace.dependencies.master-sqlite]
 path = "crates/storage/master-sqlite"
-package = "tau-master-sqlite"
+package = "hn-code-master-sqlite"
 [workspace.dependencies.event-records]
 path = "crates/protocol/event-records"
-package = "tau-event-records"
+package = "hn-code-event-records"
 [workspace.dependencies.event-log]
 path = "crates/domain/event-log"
-package = "tau-event-log"
+package = "hn-code-event-log"
 [workspace.dependencies.protocol]
 path = "crates/protocol/protocol"
-package = "tau-protocol"
+package = "hn-code-protocol"
 [workspace.dependencies.codec-json]
 path = "crates/protocol/codec-json"
-package = "tau-codec-json"
+package = "hn-code-codec-json"
 [workspace.dependencies.codec-postcard]
 path = "crates/protocol/codec-postcard"
-package = "tau-codec-postcard"
+package = "hn-code-codec-postcard"
 [workspace.dependencies.crypto]
 path = "crates/security/crypto"
-package = "tau-crypto"
+package = "hn-code-crypto"
 [workspace.dependencies.secure-channel]
 path = "crates/security/secure-channel"
-package = "tau-secure-channel"
+package = "hn-code-secure-channel"
 [workspace.dependencies.session]
 path = "crates/domain/session"
-package = "tau-session"
+package = "hn-code-session"
 [workspace.dependencies.session-sqlite]
 path = "crates/storage/session-sqlite"
-package = "tau-session-sqlite"
+package = "hn-code-session-sqlite"
 [workspace.dependencies.blobs]
 path = "crates/blobs/blobs"
-package = "tau-blobs"
+package = "hn-code-blobs"
 [workspace.dependencies.blobs-fs]
 path = "crates/blobs/blobs-fs"
-package = "tau-blobs-fs"
+package = "hn-code-blobs-fs"
 [workspace.dependencies.agent]
 path = "crates/agent/agent"
-package = "tau-agent"
+package = "hn-code-agent"
 [workspace.dependencies.agent-http-base]
 path = "crates/agent/base/agent-http-base"
-package = "tau-agent-http-base"
+package = "hn-code-agent-http-base"
 [workspace.dependencies.agent-openai]
 path = "crates/agent/agent-openai"
-package = "tau-agent-openai"
+package = "hn-code-agent-openai"
 [workspace.dependencies.agent-openrouter]
 path = "crates/agent/agent-openrouter"
-package = "tau-agent-openrouter"
+package = "hn-code-agent-openrouter"
 [workspace.dependencies.tools-workspace]
 path = "crates/agent/tools-workspace"
-package = "tau-tools-workspace"
+package = "hn-code-tools-workspace"
 [workspace.dependencies.worktree]
 path = "crates/workspace/worktree"
-package = "tau-worktree"
+package = "hn-code-worktree"
 [workspace.dependencies.worktree-git]
 path = "crates/workspace/worktree-git"
-package = "tau-worktree-git"
+package = "hn-code-worktree-git"
 [workspace.dependencies.exec]
 path = "crates/execution/exec"
-package = "tau-exec"
+package = "hn-code-exec"
 [workspace.dependencies.exec-local]
 path = "crates/execution/exec-local"
-package = "tau-exec-local"
+package = "hn-code-exec-local"
 [workspace.dependencies.key-store]
 path = "crates/platform/key-store"
-package = "tau-key-store"
+package = "hn-code-key-store"
 [workspace.dependencies.transport-client]
 path = "crates/transport/transport-client"
-package = "tau-transport-client"
+package = "hn-code-transport-client"
 [workspace.dependencies.transport-server]
 path = "crates/transport/transport-server"
-package = "tau-transport-server"
+package = "hn-code-transport-server"
 [workspace.dependencies.master]
 path = "crates/binaries/master"
-package = "tau-master"
+package = "hn-code-master"
 [workspace.dependencies.cli]
 path = "crates/binaries/cli"
-package = "tau-cli"
+package = "hn-code-cli"
 [workspace.dependencies.turn-engine]
 path = "crates/application/turn-engine"
-package = "tau-turn-engine"
+package = "hn-code-turn-engine"
 [workspace.dependencies.session-runtime]
 path = "crates/application/session-runtime"
-package = "tau-session-runtime"
+package = "hn-code-session-runtime"
 [workspace.dependencies.master-runtime]
 path = "crates/application/master-runtime"
-package = "tau-master-runtime"
+package = "hn-code-master-runtime"
 [workspace.dependencies.master-endpoint]
 path = "crates/application/master-endpoint"
-package = "tau-master-endpoint"
+package = "hn-code-master-endpoint"
 [workspace.dependencies.client-state]
 path = "crates/client/client-state"
-package = "tau-client-state"
+package = "hn-code-client-state"
 [workspace.dependencies.client-runtime]
 path = "crates/client/client-runtime"
-package = "tau-client-runtime"
+package = "hn-code-client-runtime"
 [workspace.dependencies.client-cache-sqlite]
 path = "crates/storage/client-cache-sqlite"
-package = "tau-client-cache-sqlite"
+package = "hn-code-client-cache-sqlite"
 [workspace.dependencies.tui-inline]
 path = "crates/client/tui-inline"
-package = "tau-tui-inline"
+package = "hn-code-tui-inline"
 [workspace.dependencies.tui-wizard]
 path = "crates/client/tui-wizard"
-package = "tau-tui-wizard"
+package = "hn-code-tui-wizard"

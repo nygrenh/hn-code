@@ -7,7 +7,7 @@ use event_records::{
     SessionCreated, TitleSet, TitleSource,
     re_exports::{EventId, MasterId, ProjectId, SessionId, Timestamp},
 };
-use tau_event_log::{
+use hn_code_event_log::{
     Admission, ChainHead, EncodedRecord, Error, ErrorKind, EventHash, EventSeq, ProjectionGate,
     UnknownKinds, Verifier, verify_claimed, verify_genesis, verify_next,
 };

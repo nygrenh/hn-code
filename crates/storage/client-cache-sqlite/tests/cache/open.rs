@@ -1,6 +1,6 @@
 use client_state::{ClientRegistry, ErrorKind};
+use hn_code_client_cache_sqlite::{OpenOutcome, SqliteClientCache};
 use storage_base::{ApplicationId, OpenMode, Pragmas, open_sqlite};
-use tau_client_cache_sqlite::{OpenOutcome, SqliteClientCache};
 use tempfile::TempDir;
 
 use crate::support::{Fixture, MIGRATOR, kind_of};
@@ -42,7 +42,7 @@ fn calls_after_close_fail_as_port_errors() {
     fixture.cache.close().expect("close is idempotent");
     assert!(matches!(kind_of(clone.masters()), ErrorKind::Port { .. }));
     let error = clone.pragma_report().expect_err("closed");
-    assert_eq!(error.kind(), tau_client_cache_sqlite::ErrorKind::Closed);
+    assert_eq!(error.kind(), hn_code_client_cache_sqlite::ErrorKind::Closed);
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn a_database_of_another_kind_is_a_schema_mismatch_and_left_alone() {
     let error = SqliteClientCache::open(&path).expect_err("foreign file");
     assert_eq!(
         error.kind(),
-        tau_client_cache_sqlite::ErrorKind::SchemaMismatch
+        hn_code_client_cache_sqlite::ErrorKind::SchemaMismatch
     );
     assert_eq!(std::fs::read(&path).expect("read file"), before);
 }

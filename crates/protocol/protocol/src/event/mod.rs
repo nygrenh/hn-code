@@ -11,14 +11,14 @@ pub const MAX_EVENT_BYTES: usize = 32_768;
 
 /// One committed event: the stored record bytes plus redundant cursor copies.
 ///
-/// `record` is opaque here; clients decode it with `tau-event-records`,
+/// `record` is opaque here; clients decode it with `hn-code-event-records`,
 /// recompute `hash` and check both copies against it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireEvent {
     /// 1-based commit order (copy of `record.seq`).
     pub seq: u64,
-    /// Copy of `SHA-256(b"tau:event:v1\0" ‖ record)`.
+    /// Copy of `SHA-256(b"hn-code:event:v1\0" ‖ record)`.
     pub hash: WireEventHash,
     /// The stored `events.record` bytes, exactly as hashed.
     pub record: WireBytes,

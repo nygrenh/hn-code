@@ -96,11 +96,11 @@ fn fingerprints_match_sha256_of_tag_and_key_vectors() {
     let key = sequential_key();
     assert_eq!(
         hex(&key.fingerprint(FingerprintDomain::MasterId)),
-        "cf2e805c08179442e6e0eca494e8f16c7720ed85ab197cf665f392d36b62d9af"
+        "07a72654f94284d0a0b6b2f3f0bb75787e8c2748a9c6b0057b51c0625e7ab3b8"
     );
     assert_eq!(
         hex(&key.fingerprint(FingerprintDomain::DeviceId)),
-        "e2c7108322b39bb9931c331bb03884289eceb1046ff5654fe38b076361b454ee"
+        "40afd02815a6eebd3c797a325cf66fe1a47ce760828ea80135276608aaaf40c8"
     );
 }
 

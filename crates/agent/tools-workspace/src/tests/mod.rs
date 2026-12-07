@@ -71,7 +71,7 @@ fn cmd_argv_is_never_derived() {
     // Plain under POSIX rules, yet cmd expands `%VAR%` and splits on `&`, `|`, `^`.
     for line in [
         "git status",
-        "cargo test -p tau-agent",
+        "cargo test -p hn-code-agent",
         "echo %PATH%",
         "git status & del x",
         "dir | findstr x",

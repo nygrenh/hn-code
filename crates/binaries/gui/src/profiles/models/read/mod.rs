@@ -43,7 +43,7 @@ impl App {
         if let Some(form) = &mut self.profiles {
             form.search.asked = sent.then_some(Asked { seq, more });
             if !sent {
-                form.search.failed = Some("Tau is not connected to the master".into());
+                form.search.failed = Some("hn-code is not connected to the master".into());
             }
         }
     }

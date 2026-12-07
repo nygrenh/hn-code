@@ -11,9 +11,9 @@ pub const MAX_SSE_EVENT_BYTES: usize = 8 * 1024 * 1024;
 /// unterminated event at the end of the stream is discarded, per the SSE spec.
 ///
 /// ```
-/// use tau_agent_http_base::SseDecoder;
+/// use hn_code_agent_http_base::SseDecoder;
 ///
-/// # fn main() -> Result<(), tau_agent_http_base::Error> {
+/// # fn main() -> Result<(), hn_code_agent_http_base::Error> {
 /// let mut decoder = SseDecoder::new();
 /// decoder.push(b": keep-alive\n\ndata: {\"a\":1}\r\n\r\n")?;
 /// assert_eq!(decoder.next_event()?.as_deref(), Some("{\"a\":1}"));

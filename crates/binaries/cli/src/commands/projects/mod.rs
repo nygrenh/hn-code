@@ -1,4 +1,4 @@
-//! `tau projects …`.
+//! `hn-code projects …`.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
@@ -69,7 +69,7 @@ pub(crate) async fn list(
         let rows: Vec<_> = projects.iter().map(output::project_text).collect();
         output::lines_or_note(
             &rows,
-            "No projects yet. Add one with `tau projects add <name> <path>`.",
+            "No projects yet. Add one with `hn-code projects add <name> <path>`.",
         )?;
     }
     Ok(Exit::Success)

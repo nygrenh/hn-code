@@ -1,6 +1,6 @@
 //! Frame builders and decode helpers.
+use hn_code_codec_json::JsonCodec;
 use protocol::*;
-use tau_codec_json::JsonCodec;
 
 use crate::bodies::client_bodies;
 use crate::server_bodies::server_bodies;

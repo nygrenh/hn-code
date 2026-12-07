@@ -184,13 +184,13 @@ impl<O: Ops> SetupHost<O> {
         let key = match (&self.master_key, answers.choice("master")) {
             (Some(key), _) => key.clone(),
             (None, Some(key)) => key.to_owned(),
-            (None, None) => return Err(cli_err!(Usage, "no Tau server is chosen")),
+            (None, None) => return Err(cli_err!(Usage, "no hn-code server is chosen")),
         };
         let facts = self.ops.open(&key).await?;
         if self.kind == Kind::Policy && facts.sessions.is_empty() {
             return Err(cli_err!(
                 Usage,
-                "there are no sessions yet; run `tau setup` first"
+                "there are no sessions yet; run `hn-code setup` first"
             ));
         }
         self.shared.local.store(facts.local, Ordering::Relaxed);

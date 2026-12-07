@@ -1,6 +1,6 @@
 //! P4 end to end: a mock OpenAI server asks for `run_command` in Agent mode, the call
-//! waits for approval, `tau approve` lets it run in the session worktree, the turn
-//! completes; then `tau exec` runs a command in the same worktree. Archive refuses work
+//! waits for approval, `hn-code approve` lets it run in the session worktree, the turn
+//! completes; then `hn-code exec` runs a command in the same worktree. Archive refuses work
 //! until unarchive; delete removes the worktree, the branch and the session directory.
 
 use std::{
@@ -47,9 +47,9 @@ fn git_repo(dirs: &Dirs) -> PathBuf {
         &repo,
         &[
             "-c",
-            "user.name=tau",
+            "user.name=hn-code",
             "-c",
-            "user.email=tau@example.invalid",
+            "user.email=hn-code@example.invalid",
             "commit",
             "-q",
             "-m",
@@ -266,7 +266,7 @@ async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows()
         let output = std::process::Command::new("git")
             .arg("-C")
             .arg(repo)
-            .args(["branch", "--list", &format!("tau/*/{session}")])
+            .args(["branch", "--list", &format!("hn-code/*/{session}")])
             .output()
             .unwrap();
         String::from_utf8(output.stdout).unwrap().trim().to_owned()

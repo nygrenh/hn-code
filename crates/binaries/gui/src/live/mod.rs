@@ -218,7 +218,7 @@ fn config() -> RuntimeConfig {
     RuntimeConfig {
         client: ClientConfig {
             client_kind: String::from("gui"),
-            client_name: String::from("tau-gui"),
+            client_name: String::from("hn-code-gui"),
             client_build: String::from(env!("CARGO_PKG_VERSION")),
             ..ClientConfig::default()
         },

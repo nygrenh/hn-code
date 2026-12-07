@@ -1,4 +1,4 @@
-//! `tau sessions ls`: one master's sessions, or every master's grouped by
+//! `hn-code sessions ls`: one master's sessions, or every master's grouped by
 //! master and project. An unreachable master lists its offline cache.
 use crate::prelude::*;
 
@@ -187,12 +187,12 @@ fn print_one(label: &str, rows: Rows, json: bool) -> Result<Exit, Error> {
         }))?;
     } else {
         if rows.source == ViewSource::Cache {
-            eprintln!("tau: {label} is offline; showing cached sessions");
+            eprintln!("hn-code: {label} is offline; showing cached sessions");
         }
         let lines: Vec<_> = rows.sessions.iter().map(output::session_text).collect();
         output::lines_or_note(
             &lines,
-            "No sessions yet. Create one with `tau sessions new` or `tau setup`.",
+            "No sessions yet. Create one with `hn-code sessions new` or `hn-code setup`.",
         )?;
     }
     Ok(Exit::Success)

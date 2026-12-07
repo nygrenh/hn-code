@@ -1,4 +1,4 @@
-//! Local master settings in `client.db`, written the way `tau masters set` does.
+//! Local master settings in `client.db`, written the way `hn-code masters set` does.
 use crate::prelude::*;
 
 use client_runtime::re_exports::{ClientRegistry, MasterId, RegistryRecord};

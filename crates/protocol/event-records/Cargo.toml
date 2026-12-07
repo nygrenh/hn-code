@@ -1,5 +1,5 @@
 [package]
-name = "tau-event-records"
+name = "hn-code-event-records"
 version.workspace = true
 edition.workspace = true
 publish = false

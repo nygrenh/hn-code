@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
-//! Tau's Noise key types and static-key fingerprints.
+//! hn-code's Noise key types and static-key fingerprints.
 //!
-//! Persistence lives in `tau-key-store`; identifier newtypes (`MasterId`,
-//! `DeviceId`) live in `tau-id-base` and wrap the raw fingerprints produced
+//! Persistence lives in `hn-code-key-store`; identifier newtypes (`MasterId`,
+//! `DeviceId`) live in `hn-code-id-base` and wrap the raw fingerprints produced
 //! here.
 
 pub use fingerprint::{FINGERPRINT_LEN, FingerprintDomain, static_key_fingerprint};
@@ -19,7 +19,7 @@ error_base::define_error!(
     }
 );
 
-/// The Noise pattern used by Tau's secure channel.
+/// The Noise pattern used by hn-code's secure channel.
 pub const NOISE_PROTOCOL: &str = "Noise_XX_25519_ChaChaPoly_SHA256";
 
 mod fingerprint;

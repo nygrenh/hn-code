@@ -238,13 +238,13 @@ fn row(byte: u8, project: ProjectId, archived: bool) -> SessionRow {
 
 #[test]
 fn cached_listing_applies_the_project_archive_and_limit_filters() {
-    let tau = ProjectId::from_bytes([1; 16]);
+    let hn_code = ProjectId::from_bytes([1; 16]);
     let other = ProjectId::from_bytes([2; 16]);
     let rows = [
-        row(1, tau, false),
+        row(1, hn_code, false),
         row(2, other, false),
-        row(3, tau, true),
-        row(4, tau, false),
+        row(3, hn_code, true),
+        row(4, hn_code, false),
     ];
     let args = |project, archived, limit| SessionsLs {
         project,
@@ -255,10 +255,15 @@ fn cached_listing_applies_the_project_archive_and_limit_filters() {
     assert_eq!(all.source, ViewSource::Cache);
     assert_eq!(all.sessions.len(), 3, "archived rows are left out");
     assert!(!all.more);
-    let tau_only = cached(Vec::new(), &rows, &args(Some(tau), true, 2));
-    assert_eq!(tau_only.sessions.len(), 2);
-    assert!(tau_only.more, "a third tau row did not fit");
-    assert!(tau_only.sessions.iter().all(|row| row.project == tau));
+    let hn_code_only = cached(Vec::new(), &rows, &args(Some(hn_code), true, 2));
+    assert_eq!(hn_code_only.sessions.len(), 2);
+    assert!(hn_code_only.more, "a third hn-code row did not fit");
+    assert!(
+        hn_code_only
+            .sessions
+            .iter()
+            .all(|row| row.project == hn_code)
+    );
 }
 
 #[test]

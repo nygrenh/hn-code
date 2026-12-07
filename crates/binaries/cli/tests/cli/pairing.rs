@@ -77,7 +77,7 @@ async fn devices_ls_rename_and_revoke_and_the_last_device_is_a_conflict() {
 #[tokio::test(flavor = "multi_thread")]
 async fn invites_create_prints_the_uri_only_on_stdout_and_never_logs_the_code() {
     let (mut env, fake) = paired().await;
-    env.set("TAU_LOG", "trace");
+    env.set("HN_CODE_LOG", "trace");
     let code: String = CODE.iter().map(|byte| format!("{byte:02x}")).collect();
     let created = env
         .run(
@@ -87,7 +87,7 @@ async fn invites_create_prints_the_uri_only_on_stdout_and_never_logs_the_code() 
         .await;
     assert_eq!(created.code, 0, "{created:?}");
     let uri = created.stdout.trim();
-    assert!(uri.starts_with("tau://pair?"), "{created:?}");
+    assert!(uri.starts_with("hn-code://pair?"), "{created:?}");
     assert!(uri.contains(&code), "the URI carries the code: {uri}");
     assert!(
         !created.stderr.contains(&code),
@@ -223,7 +223,7 @@ async fn sessions_ls_groups_two_masters_by_master_and_project() {
     for master in masters {
         assert_eq!(master["source"], "master");
         assert_eq!(master["projects"][0]["id"], PROJECT.to_string());
-        assert_eq!(master["projects"][0]["name"], "tau");
+        assert_eq!(master["projects"][0]["name"], "hn-code");
         assert_eq!(
             master["projects"][0]["sessions"][0]["id"],
             SESSION.to_string()
@@ -232,7 +232,7 @@ async fn sessions_ls_groups_two_masters_by_master_and_project() {
     let text = env.run(&["sessions", "ls"], "").await;
     assert_eq!(text.code, 0, "{text:?}");
     assert!(text.stdout.lines().any(|line| line == "alpha"), "{text:?}");
-    assert!(text.stdout.contains("\n  tau\n    "), "{text:?}");
+    assert!(text.stdout.contains("\n  hn-code\n    "), "{text:?}");
     // --master picks one and keeps the flat shape.
     let one = env
         .run(&["--json", "--master", "beta", "sessions", "ls"], "")
@@ -255,7 +255,7 @@ async fn an_offline_master_lists_its_cached_sessions_marked_as_cache() {
     let live = env.run(&["--json", "sessions", "ls"], "").await.json();
     assert_eq!(live["masters"].as_array().unwrap().len(), 2, "{live}");
     drop(offline);
-    env.set("TAU_TIMEOUT", "5");
+    env.set("HN_CODE_TIMEOUT", "5");
 
     let cached = env
         .run(&["--json", "--master", "down", "sessions", "ls"], "")

@@ -15,7 +15,7 @@ pub(crate) const RUN_BOUND: Duration = Duration::from_secs(60);
 /// Upper bound of a master start or stop.
 const MASTER_BOUND: Duration = Duration::from_secs(90);
 
-pub(crate) const MASTER_EXE: &str = env!("CARGO_BIN_EXE_tau-master");
+pub(crate) const MASTER_EXE: &str = env!("CARGO_BIN_EXE_hn-code-master");
 
 /// What one run printed and how it exited.
 #[derive(Debug)]
@@ -72,7 +72,7 @@ impl Dirs {
         text
     }
 
-    /// `tau-master args…` with this data directory, killed at the bound.
+    /// `hn-code-master args…` with this data directory, killed at the bound.
     pub(crate) async fn master(&self, args: &[&str]) -> Run {
         let mut command = tokio::process::Command::new(MASTER_EXE);
         self.master_env(&mut command);
@@ -82,25 +82,25 @@ impl Dirs {
 
     pub(crate) fn master_env(&self, command: &mut tokio::process::Command) {
         command
-            .env("TAU_DATA_DIR", self.data())
-            .env("TAU_LOG", "debug")
-            .env("TAU_LOG_FILE", self.master_log())
-            .env_remove("TAU_LISTEN")
-            .env_remove("TAU_ENDPOINTS")
-            .env_remove("TAU_MASTER_NAME");
+            .env("HN_CODE_DATA_DIR", self.data())
+            .env("HN_CODE_LOG", "debug")
+            .env("HN_CODE_LOG_FILE", self.master_log())
+            .env_remove("HN_CODE_LISTEN")
+            .env_remove("HN_CODE_ENDPOINTS")
+            .env_remove("HN_CODE_MASTER_NAME");
     }
 
     pub(crate) fn cli_env(&self, command: &mut tokio::process::Command) {
         command
-            .env("TAU_CONFIG_DIR", self.config())
-            .env("TAU_TIMEOUT", "20")
-            .env("TAU_LOG", "debug")
-            .env("TAU_LOG_FILE", self.root.path().join("cli.log"))
-            .env_remove("TAU_MASTER")
-            .env_remove("TAU_SESSION");
+            .env("HN_CODE_CONFIG_DIR", self.config())
+            .env("HN_CODE_TIMEOUT", "20")
+            .env("HN_CODE_LOG", "debug")
+            .env("HN_CODE_LOG_FILE", self.root.path().join("cli.log"))
+            .env_remove("HN_CODE_MASTER")
+            .env_remove("HN_CODE_SESSION");
     }
 
-    /// `tau args…` with this config directory and `stdin`.
+    /// `hn-code args…` with this config directory and `stdin`.
     pub(crate) async fn cli(&self, args: &[&str], stdin: &str) -> Run {
         let mut command = tokio::process::Command::new(cli_exe());
         self.cli_env(&mut command);
@@ -108,19 +108,19 @@ impl Dirs {
         run(command, stdin).await
     }
 
-    /// Starts `tau-master` on a free loopback port and waits until its admin socket is up.
+    /// Starts `hn-code-master` on a free loopback port and waits until its admin socket is up.
     pub(crate) async fn start_master(&self, name: &str) -> MasterProcess {
         self.start_master_on(name, "127.0.0.1:0").await
     }
 
-    /// Starts `tau-master` listening on `listen`.
+    /// Starts `hn-code-master` listening on `listen`.
     pub(crate) async fn start_master_on(&self, name: &str, listen: &str) -> MasterProcess {
         let mut command = tokio::process::Command::new(MASTER_EXE);
         self.master_env(&mut command);
         let stderr =
             std::fs::File::create(self.root.path().join(format!("{name}.stderr.log"))).unwrap();
         command
-            .env("TAU_LISTEN", listen)
+            .env("HN_CODE_LISTEN", listen)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(stderr))
@@ -182,19 +182,19 @@ pub(crate) async fn run(mut command: tokio::process::Command, stdin: &str) -> Ru
     }
 }
 
-/// Upper bound of the `tau` build that keeps the CLI binary fresh.
+/// Upper bound of the `hn-code` build that keeps the CLI binary fresh.
 const CLI_BUILD_BOUND: Duration = Duration::from_secs(600);
 
-/// The `tau` binary of the same build, rebuilt once per test process so it is never stale.
+/// The `hn-code` binary of the same build, rebuilt once per test process so it is never stale.
 pub(crate) fn cli_exe() -> PathBuf {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(build_cli).clone()
 }
 
-/// Runs `cargo build -p tau-cli` into the profile directory of `tau-master`; a no-op when fresh.
+/// Runs `cargo build -p hn-code-cli` into the profile directory of `hn-code-master`; a no-op when fresh.
 fn build_cli() -> PathBuf {
     let master = Path::new(MASTER_EXE);
-    let exe = master.with_file_name(format!("tau{}", std::env::consts::EXE_SUFFIX));
+    let exe = master.with_file_name(format!("hn-code{}", std::env::consts::EXE_SUFFIX));
     let profile_dir = master.parent().expect("profile directory");
     let target_dir = profile_dir.parent().expect("target directory");
     let profile = match profile_dir.file_name().and_then(|name| name.to_str()) {
@@ -207,9 +207,9 @@ fn build_cli() -> PathBuf {
             "build",
             "--quiet",
             "-p",
-            "tau-cli",
+            "hn-code-cli",
             "--bin",
-            "tau",
+            "hn-code",
             "--profile",
             profile,
         ])
@@ -225,12 +225,12 @@ fn build_cli() -> PathBuf {
         if Instant::now() >= deadline {
             child.kill().unwrap();
             child.wait().unwrap();
-            panic!("tau was not built in time");
+            panic!("hn-code was not built in time");
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert!(status.success(), "tau was not built");
-    assert!(exe.exists(), "tau binary missing at {}", exe.display());
+    assert!(status.success(), "hn-code was not built");
+    assert!(exe.exists(), "hn-code binary missing at {}", exe.display());
     exe
 }
 

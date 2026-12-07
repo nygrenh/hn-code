@@ -1,6 +1,6 @@
 //! Stop's effect on item state.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     ControlPayload, EndedBy, ErrorKind, FinishOutcome, ItemPayload, ItemState, Lane,
     QueueChangeKind, StateKind, StopScope, StopTarget, Title, WorkQueue,
 };
@@ -10,7 +10,7 @@ use crate::fixtures::{
     master, queue_of,
 };
 
-fn stop_id() -> tau_work_queue::re_exports::ItemId {
+fn stop_id() -> hn_code_work_queue::re_exports::ItemId {
     item(50)
 }
 

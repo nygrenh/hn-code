@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
-use id_base::InviteId;
-use key_store::{DeviceCredential, KeyStore};
-use tau_client_runtime::re_exports::view::{DeviceKind, PairingSecret, PairingTicket};
-use tau_client_runtime::re_exports::{ClientRegistry, OutboxStore};
-use tau_client_runtime::{
+use hn_code_client_runtime::re_exports::view::{DeviceKind, PairingSecret, PairingTicket};
+use hn_code_client_runtime::re_exports::{ClientRegistry, OutboxStore};
+use hn_code_client_runtime::{
     ClientHandle, ClientRuntime, ClientSnapshot, EventStream, Invite, KeyStoreCredentials,
     MasterKey, RuntimeConfig, RuntimeEvent, RuntimeStores,
 };
+use id_base::InviteId;
+use key_store::{DeviceCredential, KeyStore};
 
 use crate::common::{Fixture, bounded, deadline};
 

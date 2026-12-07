@@ -9,7 +9,7 @@ use std::{
     },
 };
 
-use tau_key_store::{
+use hn_code_key_store::{
     DeviceCredential, ErrorKind, FileKeyStore, KeyAlias, KeyStore, MAX_PROVIDER_SECRET_LEN,
     SecretKind, WriteOnlySecret,
 };
@@ -21,7 +21,7 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
-            "tau-key-store-it-{}-{}",
+            "hn-code-key-store-it-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

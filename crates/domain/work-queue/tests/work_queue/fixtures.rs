@@ -1,6 +1,6 @@
 //! Shared fixtures.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     Actor, Attribution, BackgroundPayload, CommitMessage, Delivery, EnqueueCommand, Error,
     ErrorKind, ItemPayload, ItemRevision, ItemState, Lane, LaneKey, LanePosition, MessageContent,
     QueueConfig, QueueLimits, ResourceCapacity, ResourceSet, ResourceTable, TurnMessage,

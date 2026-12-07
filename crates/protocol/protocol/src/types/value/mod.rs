@@ -149,7 +149,7 @@ digest!(
     WireDigest
 );
 digest!(
-    /// Hash of an event record (`SHA-256("tau:event:v1\0" ‖ record)`).
+    /// Hash of an event record (`SHA-256("hn-code:event:v1\0" ‖ record)`).
     WireEventHash
 );
 digest!(

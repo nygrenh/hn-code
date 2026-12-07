@@ -4,13 +4,13 @@ use event_records::{
     ArgsContent, BlockAbortReason, BoundedText, ChainLink, Content, EncodedRecord, EventFlags,
     EventKind, EventRecord, FinishReason, RecordMeta, ToolStatus,
 };
-use proptest::prelude::*;
-use tau_session::{
+use hn_code_session::{
     BlockAborted, BlockCompleted, CompletionPath, ErrorKind, ProjectionChange, SessionState,
     ToolDecision, project,
     re_exports::{ChainHead, EventId, FailureClass, ItemId, Timestamp, TurnId},
     rebuild,
 };
+use proptest::prelude::*;
 use work_queue::{ItemPayload, MessageContent, TurnMessage, TurnPayload};
 
 use crate::fixtures::{Harness, key, read_effects, turn_payload};
@@ -204,9 +204,9 @@ fn apply_step(harness: &mut Harness, step: Step) {
             let id = harness.fresh();
             let approval = harness.pending_approval(turn, round, id);
             let decision = if approve {
-                tau_session::ApprovalDecision::Approve { remember: None }
+                hn_code_session::ApprovalDecision::Approve { remember: None }
             } else {
-                tau_session::ApprovalDecision::Deny { reason: None }
+                hn_code_session::ApprovalDecision::Deny { reason: None }
             };
             let by = harness.by();
             let plan = harness
@@ -231,12 +231,12 @@ fn apply_step(harness: &mut Harness, step: Step) {
                 )
                 .unwrap();
             harness.commit(plan);
-            let completion = tau_session::Completion {
+            let completion = hn_code_session::Completion {
                 item,
                 path: CompletionPath::Stopped {
                     drain_timeout: false,
                 },
-                stop: Some(tau_session::StopOrigin {
+                stop: Some(hn_code_session::StopOrigin {
                     stop_item,
                     by: by.by,
                 }),
@@ -254,7 +254,7 @@ fn apply_step(harness: &mut Harness, step: Step) {
         Step::Title => {
             let by = harness.by();
             let item = harness.item_id();
-            let title = tau_session::re_exports::Title::new("title").unwrap();
+            let title = hn_code_session::re_exports::Title::new("title").unwrap();
             let plan = harness
                 .session
                 .set_title(item, title, by, None, &mut harness.ids)
@@ -424,7 +424,7 @@ fn a_chain_cut_before_a_required_follow_up_does_not_rebuild() {
     assert_eq!(
         error.kind(),
         ErrorKind::Validation {
-            rule: tau_session::ValidationRule::MisplacedUserMessage
+            rule: hn_code_session::ValidationRule::MisplacedUserMessage
         }
     );
 }
@@ -477,8 +477,8 @@ fn blobs_named_by_events_are_registered_and_held_by_their_event() {
     };
     let plan = harness
         .build(|builder, ids| {
-            let id = tau_session::IdSource::event_id(ids)?;
-            builder.event(id, tau_session::re_exports::Actor::Master, request)?;
+            let id = hn_code_session::IdSource::event_id(ids)?;
+            builder.event(id, hn_code_session::re_exports::Actor::Master, request)?;
             Ok(())
         })
         .unwrap();
@@ -487,9 +487,9 @@ fn blobs_named_by_events_are_registered_and_held_by_their_event() {
     assert_eq!(commit.blobs()[0].digest, blob.digest);
     assert_eq!(
         commit.blob_holds(),
-        [tau_session::BlobHold {
+        [hn_code_session::BlobHold {
             digest: blob.digest,
-            holder: tau_session::BlobHolder::Event(commit.events()[0].record.record().seq()),
+            holder: hn_code_session::BlobHolder::Event(commit.events()[0].record.record().seq()),
         }]
     );
 }
@@ -504,7 +504,7 @@ fn a_replay_blob_is_registered_and_held_by_its_model_call() {
         size: 2,
         media_type: event_records::MediaType::new(event_records::REPLAY_MEDIA_TYPE).unwrap(),
     };
-    let completed = tau_session::ModelCallCompleted {
+    let completed = hn_code_session::ModelCallCompleted {
         turn_id: turn,
         round,
         status: event_records::ModelCallStatus::Ok,
@@ -522,10 +522,10 @@ fn a_replay_blob_is_registered_and_held_by_its_model_call() {
     };
     let plan = harness
         .build(|builder, ids| {
-            let id = tau_session::IdSource::event_id(ids)?;
+            let id = hn_code_session::IdSource::event_id(ids)?;
             builder.event(
                 id,
-                tau_session::re_exports::Actor::Master,
+                hn_code_session::re_exports::Actor::Master,
                 completed.clone(),
             )?;
             Ok(())
@@ -536,9 +536,9 @@ fn a_replay_blob_is_registered_and_held_by_its_model_call() {
     assert_eq!(commit.blobs()[0].digest, blob.digest);
     assert_eq!(
         commit.blob_holds(),
-        [tau_session::BlobHold {
+        [hn_code_session::BlobHold {
             digest: blob.digest,
-            holder: tau_session::BlobHolder::Event(commit.events()[0].record.record().seq()),
+            holder: hn_code_session::BlobHolder::Event(commit.events()[0].record.record().seq()),
         }]
     );
     let call = &harness.rows.model_calls[&(turn, round)];
@@ -575,9 +575,9 @@ fn item_payload_blobs_are_held_and_released_on_replace() {
     let commit = harness.commit(plan);
     assert_eq!(
         commit.blob_releases(),
-        [tau_session::BlobHold {
+        [hn_code_session::BlobHold {
             digest,
-            holder: tau_session::BlobHolder::Item(item),
+            holder: hn_code_session::BlobHolder::Item(item),
         }]
     );
     assert!(commit.blob_holds().is_empty());
@@ -677,9 +677,13 @@ fn a_restored_session_keeps_planning() {
     harness.close_round(turn, round, FinishReason::EndTurn);
     let snapshot = harness.rows.snapshot(&harness.session);
     let restored =
-        tau_session::Session::restore(snapshot, work_queue::QueueLimits::default(), 64).unwrap();
+        hn_code_session::Session::restore(snapshot, work_queue::QueueLimits::default(), 64)
+            .unwrap();
     harness.session = restored;
     let commit = harness.complete(item, CompletionPath::Completed);
-    assert_eq!(commit.summary().status, tau_session::SessionStatus::Idle);
+    assert_eq!(
+        commit.summary().status,
+        hn_code_session::SessionStatus::Idle
+    );
     assert_consistent(&harness);
 }

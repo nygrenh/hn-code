@@ -1,4 +1,4 @@
-//! Narrow JSON dependency surface for the JSON-defined Tau wire contract.
+//! Narrow JSON dependency surface for the JSON-defined hn-code wire contract.
 //!
 //! `RawValue` is re-exported through `serde_json` for protocol DTOs that must
 //! preserve unknown event data exactly. This crate does not define protocol
@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-/// The small JSON surface used by Tau's protocol and provider adapters.
+/// The small JSON surface used by hn-code's protocol and provider adapters.
 pub mod serde_json {
     pub use ::serde_json::{Error, Value, from_slice, from_str, from_value, to_vec};
 

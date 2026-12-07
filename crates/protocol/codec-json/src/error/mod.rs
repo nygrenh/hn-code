@@ -1,4 +1,4 @@
-//! Error classification and translation to and from `tau-protocol` errors.
+//! Error classification and translation to and from `hn-code-protocol` errors.
 use crate::prelude::*;
 
 use serde_json::error::Category;

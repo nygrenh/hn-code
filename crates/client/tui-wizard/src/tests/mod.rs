@@ -49,7 +49,7 @@ pub(super) fn profile_wizard() -> Wizard {
         "Add a model",
         vec![
             Step::select("provider", "Which provider?", providers)
-                .help("Tau talks to the provider for you.")
+                .help("hn-code talks to the provider for you.")
                 .review_as("Provider"),
             Step::text(
                 "name",
@@ -82,7 +82,7 @@ pub(super) fn profile_wizard() -> Wizard {
             Step::done(
                 "done",
                 "Done",
-                Done::new("Model ready").line("Run tau to start chatting."),
+                Done::new("Model ready").line("Run hn-code to start chatting."),
             ),
         ],
     )

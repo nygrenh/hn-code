@@ -1,4 +1,4 @@
-//! OpenRouter profiles as `tau-agent-openrouter` settings; the domain routing
+//! OpenRouter profiles as `hn-code-agent-openrouter` settings; the domain routing
 //! vocabulary maps one to one onto the adapter's.
 use crate::prelude::*;
 

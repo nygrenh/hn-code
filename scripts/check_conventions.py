@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Tau-specific Rust conventions.
+"""Check hn-code-specific Rust conventions.
 
 This script intentionally uses the Nix-provided Python environment declared in
 ``flake.nix``.  Keeping Tree-sitter in Nix avoids hook-time network access and
@@ -458,7 +458,7 @@ def scan_source(
     *,
     repository_root: Path | None = None,
 ) -> list[Diagnostic]:
-    """Return Tau convention diagnostics for one Rust source."""
+    """Return hn-code convention diagnostics for one Rust source."""
 
     source_bytes = source.encode("utf-8") if isinstance(source, str) else source
     root = _parser().parse(source_bytes).root_node
@@ -480,7 +480,7 @@ def scan_source(
                     line=row + 1,
                     column=_display_column(source_bytes, row, byte_column),
                     message=(
-                        "direct Tau error construction is forbidden; use the "
+                        "direct hn-code error construction is forbidden; use the "
                         "crate-local generated error macro"
                     ),
                 )

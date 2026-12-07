@@ -288,7 +288,7 @@ pub fn project(state: &SessionState, record: &EventRecord) -> Result<ProjectionD
 
 /// Folds a whole chain into a state and its head.
 ///
-/// The caller verifies the hash chain first (`tau-event-log`). A store rebuilding its
+/// The caller verifies the hash chain first (`hn-code-event-log`). A store rebuilding its
 /// projection tables instead drives [`project`] and writes each delta, so that one code
 /// path writes them.
 ///

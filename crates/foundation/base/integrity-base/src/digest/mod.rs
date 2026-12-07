@@ -77,7 +77,7 @@ digest_type!(
 );
 
 digest_type!(
-    /// The hash of a stored event record: `SHA-256(tau:event:v1\0 ‖ record)`.
+    /// The hash of a stored event record: `SHA-256(hn-code:event:v1\0 ‖ record)`.
     EventHash
 );
 

@@ -1,4 +1,4 @@
-//! `tau devices ls|rename|revoke` and `tau invites create|ls|revoke`.
+//! `hn-code devices ls|rename|revoke` and `hn-code invites create|ls|revoke`.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
@@ -204,7 +204,7 @@ pub(crate) async fn list_invites(
         let rows: Vec<_> = invites.iter().map(invite_text).collect();
         output::lines_or_note(
             &rows,
-            "No open invites. Create one with `tau invites create`.",
+            "No open invites. Create one with `hn-code invites create`.",
         )?;
     }
     Ok(Exit::Success)

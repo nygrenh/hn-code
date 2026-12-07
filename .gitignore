@@ -1,6 +1,6 @@
 /target
 /.local/
-/.tau/
+/.hn-code/
 
 # Nix
 /result

@@ -250,7 +250,7 @@ fn without_a_master_setup_cannot_be_skipped_and_asks_before_discarding() {
     onb(&mut app, OnbMsg::Nav(Nav::Esc));
     assert_eq!(screen(&app), Screen::Step(Step::Master, None));
     drop(app.update(Message::Connection(ConnMsg::InviteText(
-        crate::connection::SecretText::new("tau://pair?x".into()),
+        crate::connection::SecretText::new("hn-code://pair?x".into()),
     ))));
     onb(&mut app, OnbMsg::Nav(Nav::Esc));
     assert!(app.onboarding.flow.confirming());

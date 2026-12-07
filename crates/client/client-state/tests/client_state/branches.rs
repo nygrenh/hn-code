@@ -1,12 +1,12 @@
 //! Turn tree navigation, active-path projection, and history intents.
 
 use event_records::{ActiveBranchSet, BranchCause, ExtList};
+use hn_code_client_state::view::{
+    BranchPosition, Mode, Mutation, ProfileChange, SessionChange, TurnOverrides,
+};
 use id_base::{ItemId, ProfileId, TurnId};
 use proptest::prelude::*;
 use protocol::{ClientBody, ServerBody, SessionEvents};
-use tau_client_state::view::{
-    BranchPosition, Mode, Mutation, ProfileChange, SessionChange, TurnOverrides,
-};
 
 use crate::common::{Chain, Harness, SESSION, master, qsession, session_changes, turn_started};
 use crate::fixtures::{item_id, request};
@@ -156,7 +156,7 @@ fn policy_and_title_intents_send_their_items() {
         default_profile: ProfileChange::Clear,
         add_rules: Vec::new(),
         remove_rules: vec![id_base::RuleId::from_bytes([3; 16])],
-        approval_timeout: tau_client_state::view::ApprovalTimeoutChange::Seconds(60),
+        approval_timeout: hn_code_client_state::view::ApprovalTimeoutChange::Seconds(60),
     });
     let (_, body) = request(&effects, |body| {
         matches!(body, ClientBody::EnqueueSetPolicy(_))
@@ -188,12 +188,12 @@ fn approval_timeout_out_of_range_is_refused_locally() {
         default_profile: ProfileChange::Keep,
         add_rules: Vec::new(),
         remove_rules: Vec::new(),
-        approval_timeout: tau_client_state::view::ApprovalTimeoutChange::Seconds(5),
+        approval_timeout: hn_code_client_state::view::ApprovalTimeoutChange::Seconds(5),
     });
     assert!(matches!(
         crate::common::statuses(&effects, id).as_slice(),
-        [tau_client_state::view::IntentStatus::Failed(
-            tau_client_state::view::IntentFailure::InvalidRequest { .. }
+        [hn_code_client_state::view::IntentStatus::Failed(
+            hn_code_client_state::view::IntentFailure::InvalidRequest { .. }
         )]
     ));
 }

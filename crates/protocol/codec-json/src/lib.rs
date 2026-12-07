@@ -1,4 +1,4 @@
-//! JSON codec for Tau protocol v10 (S3-2 §1.4) and the bootstrap helpers.
+//! JSON codec for hn-code protocol v10 (S3-2 §1.4) and the bootstrap helpers.
 //!
 //! [`JsonCodec`] is the diagnostic body codec negotiated in `Welcome`. The
 //! bootstrap kinds (`Hello`, `Welcome`, `Reject`) are always JSON, whatever

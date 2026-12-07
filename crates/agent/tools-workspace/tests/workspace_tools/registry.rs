@@ -2,8 +2,8 @@
 use std::time::Duration;
 
 use agent::{Effect, EffectSet, OutputKind, PolicySubject, ToolArgs, ToolRegistry};
+use hn_code_tools_workspace::WorkspaceTools;
 use json_base::serde_json::{self, Value};
-use tau_tools_workspace::WorkspaceTools;
 
 fn registry() -> WorkspaceTools {
     WorkspaceTools::try_new().expect("registry")
@@ -95,9 +95,9 @@ fn run_command_subject_is_the_argv_only_for_plain_command_lines() {
         tool.policy_subject(&args(&json))
     };
     // cmd.exe lines never yield an argv.
-    let plain = ["cargo", "test", "-p", "tau-agent"].map(String::from);
+    let plain = ["cargo", "test", "-p", "hn-code-agent"].map(String::from);
     assert_eq!(
-        subject("cargo test -p tau-agent").argv(),
+        subject("cargo test -p hn-code-agent").argv(),
         (!cfg!(windows)).then_some(plain.as_slice())
     );
     for unsafe_line in [

@@ -112,7 +112,9 @@ fn link_screen<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Me
     let shown = detail.and_then(|d| d.shown_link());
     let link: Element<'_, Message> = match shown {
         Some(link) => l.mono(link, 11.5, p.text).into(),
-        None => l.label("tau://pair?•••• (hidden)", 12.0, p.faint).into(),
+        None => l
+            .label("hn-code://pair?•••• (hidden)", 12.0, p.faint)
+            .into(),
     };
     let expires = detail
         .and_then(|d| d.created.as_ref())
@@ -130,7 +132,7 @@ fn link_screen<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Me
     column![
         l.label("Your connection link is ready", 18.0, p.text).font(SEMIBOLD),
         l.label(
-            "On the new device, open Tau, choose Connect to a master on another computer and paste this link.",
+            "On the new device, open hn-code, choose Connect to a master on another computer and paste this link.",
             13.0,
             p.muted
         ),

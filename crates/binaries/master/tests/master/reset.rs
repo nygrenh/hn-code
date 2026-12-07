@@ -179,12 +179,12 @@ async fn reset_refuses_symlinks_including_dangling_sidecars() {
 async fn reset_uses_the_default_data_directory() {
     use super::common::{MASTER_EXE, run};
     let dirs = Dirs::new();
-    let default = dirs.path().join("tau/master");
+    let default = dirs.path().join("hn-code/master");
     seed(&default);
     let mut command = tokio::process::Command::new(MASTER_EXE);
     dirs.master_env(&mut command);
     command
-        .env_remove("TAU_DATA_DIR")
+        .env_remove("HN_CODE_DATA_DIR")
         .env("XDG_DATA_HOME", dirs.path())
         .env("LOCALAPPDATA", dirs.path())
         .arg("--reset-db");

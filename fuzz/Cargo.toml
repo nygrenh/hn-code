@@ -1,5 +1,5 @@
 [package]
-name = "tau-fuzz"
+name = "hn-code-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -11,26 +11,26 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
 
-agent-openai = { path = "../crates/agent/agent-openai", package = "tau-agent-openai", features = [
+agent-openai = { path = "../crates/agent/agent-openai", package = "hn-code-agent-openai", features = [
   "fuzzing",
 ] }
-agent-openrouter = { path = "../crates/agent/agent-openrouter", package = "tau-agent-openrouter", features = [
+agent-openrouter = { path = "../crates/agent/agent-openrouter", package = "hn-code-agent-openrouter", features = [
   "fuzzing",
 ] }
-agent-http-base = { path = "../crates/agent/base/agent-http-base", package = "tau-agent-http-base", features = [
+agent-http-base = { path = "../crates/agent/base/agent-http-base", package = "hn-code-agent-http-base", features = [
   "fuzzing",
 ] }
-money-base = { path = "../crates/foundation/base/money-base", package = "tau-money-base" }
-codec-postcard = { path = "../crates/protocol/codec-postcard", package = "tau-codec-postcard" }
-protocol = { path = "../crates/protocol/protocol", package = "tau-protocol" }
-event-records = { path = "../crates/protocol/event-records", package = "tau-event-records" }
-crypto = { path = "../crates/security/crypto", package = "tau-crypto" }
-secure-channel = { path = "../crates/security/secure-channel", package = "tau-secure-channel" }
-key-store = { path = "../crates/platform/key-store", package = "tau-key-store", features = [
+money-base = { path = "../crates/foundation/base/money-base", package = "hn-code-money-base" }
+codec-postcard = { path = "../crates/protocol/codec-postcard", package = "hn-code-codec-postcard" }
+protocol = { path = "../crates/protocol/protocol", package = "hn-code-protocol" }
+event-records = { path = "../crates/protocol/event-records", package = "hn-code-event-records" }
+crypto = { path = "../crates/security/crypto", package = "hn-code-crypto" }
+secure-channel = { path = "../crates/security/secure-channel", package = "hn-code-secure-channel" }
+key-store = { path = "../crates/platform/key-store", package = "hn-code-key-store", features = [
   "fuzzing",
 ] }
-worktree = { path = "../crates/workspace/worktree", package = "tau-worktree" }
-id-base = { path = "../crates/foundation/base/id-base", package = "tau-id-base" }
+worktree = { path = "../crates/workspace/worktree", package = "hn-code-worktree" }
+id-base = { path = "../crates/foundation/base/id-base", package = "hn-code-id-base" }
 
 [[bin]]
 name = "sse_parse"

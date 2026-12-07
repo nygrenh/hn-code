@@ -1,4 +1,4 @@
-//! What bare `tau` and `tau setup` do when a master is already registered.
+//! What bare `hn-code` and `hn-code setup` do when a master is already registered.
 use crate::prelude::*;
 
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ pub(super) enum Probe {
     Ready(Box<Facts>),
 }
 
-/// The master `tau` would use: `--master`, else the only one registered.
+/// The master `hn-code` would use: `--master`, else the only one registered.
 fn chosen<'a>(settings: &Settings, masters: &'a [MasterChoice]) -> Option<&'a MasterChoice> {
     match (settings.master(), masters) {
         (Some(wanted), _) => masters
@@ -54,7 +54,7 @@ pub(super) async fn probe_master(settings: &Settings, data_dir: Option<PathBuf>)
     facts.map_or(Probe::Unknown, |facts| Probe::Ready(Box::new(facts)))
 }
 
-/// Whether the master bare `tau` would use cannot chat yet: it is stopped
+/// Whether the master bare `hn-code` would use cannot chat yet: it is stopped
 /// (setup offers to start it) or lacks a model, a project or a session. An
 /// unreachable or ambiguous master is not "missing"; the chat UI reports it.
 pub(in crate::commands) async fn missing(settings: &Settings, data_dir: Option<PathBuf>) -> bool {
@@ -69,7 +69,7 @@ pub(super) fn lacks(facts: &Facts) -> bool {
     facts.profiles.is_empty() || facts.projects.is_empty() || facts.sessions.is_empty()
 }
 
-/// What `tau setup` does next on a finished system.
+/// What `hn-code setup` does next on a finished system.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum Next {
     /// Not finished: run the guided setup.
@@ -119,7 +119,11 @@ pub(super) fn summary(facts: &Facts) -> String {
 
 pub(super) fn menu_wizard(facts: &Facts) -> Wizard {
     let items = [
-        ("done", "Nothing, I am done", "Run `tau` to start chatting."),
+        (
+            "done",
+            "Nothing, I am done",
+            "Run `hn-code` to start chatting.",
+        ),
         (
             "profile",
             "Add a model",
@@ -139,7 +143,7 @@ pub(super) fn menu_wizard(facts: &Facts) -> Wizard {
         (
             "policy",
             "Change a session's settings",
-            "Its mode, model or how long Tau waits for you.",
+            "Its mode, model or how long hn-code waits for you.",
         ),
     ];
     let mut select = Select::new();
@@ -147,7 +151,7 @@ pub(super) fn menu_wizard(facts: &Facts) -> Wizard {
         select = select.item(SelectItem::new(key, label).describe(text));
     }
     Wizard::new(
-        "Tau setup",
+        "hn-code setup",
         vec![
             Step::select(
                 "next",

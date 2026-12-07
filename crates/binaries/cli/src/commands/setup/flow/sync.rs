@@ -195,7 +195,7 @@ pub(in crate::commands::setup) fn plan(ctx: &Context<'_>, answers: &Answers) -> 
 impl ConnectPhase {
     pub(in crate::commands::setup) const fn label(self) -> &'static str {
         match self {
-            Self::Start => "Start Tau on this computer",
+            Self::Start => "Start hn-code on this computer",
             Self::Pair => "Pair this device",
             Self::Check => "Check the connection",
         }

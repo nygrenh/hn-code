@@ -2,15 +2,15 @@
 
 use std::process::Command;
 
-use id_base::MasterId;
-use tau_client_state::view::{
+use hn_code_client_state::view::{
     BlobText, ClientEvent, ConnectionView, Intent, IntentStatus, InviteParts, SessionListView,
     SessionView, TurnView, WorkItemDetailView,
 };
-use tau_client_state::{
+use hn_code_client_state::{
     CacheWrite, CachedMaster, ClientCache, ClientState, CredentialStore, DeviceCredential, Effect,
     Entropy, Error, Input, OsEntropy,
 };
+use id_base::MasterId;
 
 const fn assert_send<T: Send>() {}
 const fn assert_send_sync<T: Send + Sync + 'static>() {}
@@ -39,14 +39,14 @@ const _: () = {
 const FORBIDDEN: [&str; 11] = [
     "tokio",
     "mio",
-    "tau-runtime-base",
-    "tau-crypto",
-    "tau-crypto-base",
-    "tau-key-store",
-    "tau-secure-channel",
-    "tau-transport-base",
-    "tau-transport-client",
-    "tau-transport-server",
+    "hn-code-runtime-base",
+    "hn-code-crypto",
+    "hn-code-crypto-base",
+    "hn-code-key-store",
+    "hn-code-secure-channel",
+    "hn-code-transport-base",
+    "hn-code-transport-client",
+    "hn-code-transport-server",
     "snow",
 ];
 
@@ -72,7 +72,7 @@ fn dependency_tree_has_no_runtime_transport_crypto_or_key_store() {
         String::from_utf8_lossy(&output.stderr)
     );
     let tree = String::from_utf8(output.stdout).expect("utf-8");
-    assert!(tree.contains("tau-client-state"), "{tree}");
+    assert!(tree.contains("hn-code-client-state"), "{tree}");
     for line in tree.lines() {
         let name = line.split_whitespace().next().unwrap_or_default();
         assert!(!FORBIDDEN.contains(&name), "forbidden dependency: {line}");

@@ -186,7 +186,7 @@ pub trait ModelProvider: Send + Sync {
     /// Dropping the stream aborts the request and any owned task; no work is
     /// detached. When `cancel` fires, the stream yields
     /// [`ErrorKind::Cancelled`] and ends. Either way the provider may already
-    /// have accepted the request. This port commits no Tau state.
+    /// have accepted the request. This port commits no hn-code state.
     ///
     /// # Errors
     ///

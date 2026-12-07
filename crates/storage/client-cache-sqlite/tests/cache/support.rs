@@ -11,10 +11,10 @@ use event_records::{
     Actor, ChainLink, EncodedRecord, EventFlags, EventKind, EventRecord, ExtList, Mode, RecordMeta,
     SessionCreated,
 };
+use hn_code_client_cache_sqlite::{CacheLimits, SqliteClientCache};
 use id_base::{DeviceId, EventId, IdempotencyKey, MasterId, ProjectId, SessionId};
 use sqlx::migrate::Migrator;
 use storage_base::{OpenMode, Pragmas, SqliteDb, open_sqlite};
-use tau_client_cache_sqlite::{CacheLimits, SqliteClientCache};
 use tempfile::TempDir;
 use time_base::Timestamp;
 

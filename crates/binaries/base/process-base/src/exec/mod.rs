@@ -1,4 +1,4 @@
-//! Bounded execution of a short-lived `tau-master` controller command.
+//! Bounded execution of a short-lived `hn-code-master` controller command.
 use crate::prelude::*;
 
 use std::{
@@ -27,7 +27,7 @@ impl Finished {
             .stderr
             .lines()
             .rev()
-            .find_map(|line| line.strip_prefix("tau-master: "))?;
+            .find_map(|line| line.strip_prefix("hn-code-master: "))?;
         let message = match line.rsplit_once(" (") {
             Some((message, kind)) if kind.ends_with(')') => message,
             _ => line,

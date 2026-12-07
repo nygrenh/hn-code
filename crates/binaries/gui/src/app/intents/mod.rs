@@ -68,7 +68,7 @@ impl App {
                 self.sink = None;
                 self.onboarding.enabled = false;
                 self.link = Link::Down("the client stopped".into());
-                self.notice = Some("The client stopped; reopen Tau to reconnect".into());
+                self.notice = Some("The client stopped; reopen hn-code to reconnect".into());
             }
             Message::Send => self.send(),
             Message::Stop => self.stop(),
@@ -118,7 +118,7 @@ impl App {
                 ));
             }
             ClientEvent::UpgradeRequired { session, .. } => {
-                self.notice = Some(format!("{} needs a newer Tau", self.title(session)));
+                self.notice = Some(format!("{} needs a newer hn-code", self.title(session)));
             }
             _ => {}
         }

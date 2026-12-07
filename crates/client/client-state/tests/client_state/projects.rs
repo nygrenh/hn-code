@@ -1,14 +1,14 @@
 //! Project rename, archive and unarchive intents: wire bodies, replies, typed failures and
 //! the pending overlay on the session list.
 
+use hn_code_client_state::view::{
+    Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation,
+    NotFoundEntity as NotFoundView, PreconditionView, Q, RpcFailureDetail, SessionListView,
+};
 use protocol::{
     Archived, ClientBody, ErrorDetail, FeedCursor, NotFoundEntity, Page, PreconditionCurrent,
     ProjectInfo, ProjectUpdated, Replayed, ServerBody, SessionListSnapshotPage, UnixMillis,
     WireActor,
-};
-use tau_client_state::view::{
-    Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation,
-    NotFoundEntity as NotFoundView, PreconditionView, Q, RpcFailureDetail, SessionListView,
 };
 
 use crate::common::{FEED_SUB, Harness, PROJECT, master, statuses};
@@ -28,14 +28,14 @@ fn project(name: &str, revision: u32, archived: Archived) -> ProjectInfo {
     }
 }
 
-/// A ready harness whose feed holds `PROJECT` named "tau" at revision 4.
+/// A ready harness whose feed holds `PROJECT` named "hn-code" at revision 4.
 fn with_project() -> Harness {
     let mut harness = Harness::ready();
     harness.push(
         FEED_SUB,
         ServerBody::SessionListSnapshotPage(SessionListSnapshotPage {
             page: Page::Last,
-            projects: vec![project("tau", 4, Archived::No)],
+            projects: vec![project("hn-code", 4, Archived::No)],
             sessions: Vec::new(),
             cursor: FeedCursor { seq: 1 },
         }),
@@ -76,7 +76,7 @@ fn with_archived_project() -> Harness {
         FEED_SUB,
         ServerBody::SessionListSnapshotPage(SessionListSnapshotPage {
             page: Page::Last,
-            projects: vec![project("tau", 5, Archived::Yes)],
+            projects: vec![project("hn-code", 5, Archived::Yes)],
             sessions: Vec::new(),
             cursor: FeedCursor { seq: 1 },
         }),
@@ -84,7 +84,7 @@ fn with_archived_project() -> Harness {
     harness
 }
 
-fn rejected(effects: &[tau_client_state::Effect], id: IntentId) -> IntentFailure {
+fn rejected(effects: &[hn_code_client_state::Effect], id: IntentId) -> IntentFailure {
     let found = statuses(effects, id);
     let [IntentStatus::Failed(failure)] = found.as_slice() else {
         panic!("a failure, got {found:?}");
@@ -153,7 +153,11 @@ fn renaming_an_unknown_project_fails_with_not_found_project() {
         RpcFailureDetail::NotFound(NotFoundView::Project)
     );
     assert!(harness.state.outbox(master()).is_empty());
-    assert_eq!(list(&harness).projects[0].name, "tau", "overlay dropped");
+    assert_eq!(
+        list(&harness).projects[0].name,
+        "hn-code",
+        "overlay dropped"
+    );
 }
 
 #[test]
@@ -172,7 +176,7 @@ fn stale_rename_revision_fails_as_a_conflict_and_is_not_rebased() {
         RpcFailureDetail::Precondition(PreconditionView::Revision(4))
     );
     assert!(harness.state.outbox(master()).is_empty());
-    assert_eq!(list(&harness).projects[0].name, "tau");
+    assert_eq!(list(&harness).projects[0].name, "hn-code");
 }
 
 #[test]
@@ -224,7 +228,7 @@ fn archive_marks_the_project_pending_then_takes_the_reply_row() {
     let effects = harness.reply(
         corr,
         ServerBody::ProjectUpdated(ProjectUpdated {
-            project: project("tau", 5, Archived::Yes),
+            project: project("hn-code", 5, Archived::Yes),
             replayed: Replayed::No,
         }),
     );
@@ -290,7 +294,7 @@ fn unarchive_sends_the_revision_shows_pending_then_takes_the_reply_row() {
     let effects = harness.reply(
         corr,
         ServerBody::ProjectUpdated(ProjectUpdated {
-            project: project("tau", 6, Archived::No),
+            project: project("hn-code", 6, Archived::No),
             replayed: Replayed::No,
         }),
     );

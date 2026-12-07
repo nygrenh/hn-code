@@ -1,4 +1,4 @@
-//! `tau-master serve`: run until SIGINT or SIGTERM (Ctrl-C, close or shutdown on Windows),
+//! `hn-code-master serve`: run until SIGINT or SIGTERM (Ctrl-C, close or shutdown on Windows),
 //! then drain the endpoint and the
 //! runtime in that order (S3-1 §5.3).
 use crate::prelude::*;
@@ -152,12 +152,12 @@ impl Services {
         };
         crate::control::write_listen(root, bound);
         eprintln!(
-            "tau-master listening on ws://{bound} (data: {})",
+            "hn-code-master listening on ws://{bound} (data: {})",
             root.display()
         );
         if first_start {
             eprintln!(
-                "to pair a client: run `tau-master invite`, then `tau masters add <link>`; or run `tau setup`"
+                "to pair a client: run `hn-code-master invite`, then `hn-code masters add <link>`; or run `hn-code setup`"
             );
         }
         info!(address = %bound, admin = %admin.path().display(), "master listening");

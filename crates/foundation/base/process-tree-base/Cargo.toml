@@ -1,5 +1,5 @@
 [package]
-name = "tau-process-tree-base"
+name = "hn-code-process-tree-base"
 version.workspace = true
 edition.workspace = true
 publish = false

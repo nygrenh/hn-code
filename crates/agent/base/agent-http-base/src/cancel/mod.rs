@@ -16,7 +16,7 @@ use std::{future::Future, pin::pin};
 /// Returns [`ErrorKind::Cancelled`] when the token fires first.
 ///
 /// ```
-/// use tau_agent_http_base::{ErrorKind, re_exports::CancellationToken, until_cancelled};
+/// use hn_code_agent_http_base::{ErrorKind, re_exports::CancellationToken, until_cancelled};
 ///
 /// # futures_util::FutureExt::now_or_never(async {
 /// let cancel = CancellationToken::new();

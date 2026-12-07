@@ -1,11 +1,11 @@
 //! Connecting, pinning, reconnecting and per-connection limits.
 
-use protocol::{ClientBody, FeedCursor};
-use tau_client_runtime::re_exports::ClientRegistry;
-use tau_client_runtime::re_exports::view::{
+use hn_code_client_runtime::re_exports::ClientRegistry;
+use hn_code_client_runtime::re_exports::view::{
     ClientEvent, Intent, IntentFailure, IntentStatus, MasterPhase, Mutation,
 };
-use tau_client_runtime::{MasterKey, RuntimeEvent};
+use hn_code_client_runtime::{MasterKey, RuntimeEvent};
+use protocol::{ClientBody, FeedCursor};
 
 use crate::common::{
     Fixture, assert_holds, bounded, config, deadline, phase, retry_window, wait_event, wait_for,

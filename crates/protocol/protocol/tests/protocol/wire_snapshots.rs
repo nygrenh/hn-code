@@ -1,7 +1,7 @@
 //! Every kind's sample body, encoded with both codecs, matches its snapshot.
 use std::path::Path;
 
-use tau_protocol::*;
+use hn_code_protocol::*;
 
 use crate::bodies::client_bodies;
 use crate::common::{json_body, postcard_body};
@@ -10,7 +10,7 @@ use crate::snapshot::{check, rle_hex};
 
 const HEADER: &str = "Encoded wire bodies per kind: `<code> <name> <direction> <codec> = <hex>`.
 Repeats are `<byte>*<n>` or `(<hex>)*<n>`. Regenerate deliberately with
-TAU_UPDATE_SNAPSHOTS=1 cargo nextest run -p tau-protocol wire_body_snapshots";
+HN_CODE_UPDATE_SNAPSHOTS=1 cargo nextest run -p hn-code-protocol wire_body_snapshots";
 
 fn key(body: &Body, codec: &str) -> String {
     let kind = body.kind();

@@ -1,5 +1,5 @@
 [package]
-name = "tau-work-queue"
+name = "hn-code-work-queue"
 version.workspace = true
 edition.workspace = true
 publish = false

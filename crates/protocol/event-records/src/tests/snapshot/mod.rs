@@ -1,4 +1,4 @@
-//! Checked-in encoded-body snapshots; `TAU_UPDATE_SNAPSHOTS=1` rewrites them.
+//! Checked-in encoded-body snapshots; `HN_CODE_UPDATE_SNAPSHOTS=1` rewrites them.
 #![expect(
     clippy::indexing_slicing,
     reason = "slices are bounded by the loop index and the unit length"
@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 /// Set to `1` to rewrite snapshot files instead of comparing them.
-pub(super) const UPDATE_ENV: &str = "TAU_UPDATE_SNAPSHOTS";
+pub(super) const UPDATE_ENV: &str = "HN_CODE_UPDATE_SNAPSHOTS";
 
 /// A unit repeated at least this many times is collapsed.
 const MIN_RUN: usize = 4;

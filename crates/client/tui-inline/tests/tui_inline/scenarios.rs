@@ -1,6 +1,6 @@
 //! Escape-stream scenarios: what a real terminal shows after each paint.
 use client_state::view::TurnOutcome;
-use tau_tui_inline::{ErrorKind, InlineOptions, InlineTerminal, ResizePolicy};
+use hn_code_tui_inline::{ErrorKind, InlineOptions, InlineTerminal, ResizePolicy};
 
 use crate::common::{
     Vt, count, done, numbered, open, open_with_prefix, terminal, thinking_done, turn, user, view,
@@ -8,7 +8,7 @@ use crate::common::{
 
 fn started(rows: u16, cols: u16) -> (Vt, InlineTerminal<Vt>) {
     let vt = Vt::new(rows, cols);
-    vt.feed(b"$ tau\r\n");
+    vt.feed(b"$ hn-code\r\n");
     let mut ui = terminal(&vt);
     ui.live_mut().set_status(Some("idle".to_owned()));
     (vt, ui)
@@ -31,7 +31,7 @@ fn first_draw_anchors_at_the_cursor_and_keeps_prior_output() {
     let (vt, mut ui) = started(10, 30);
     ui.draw(None).unwrap();
     let screen = vt.screen();
-    assert_eq!(&screen[..4], ["$ tau", "idle", "›", ""]);
+    assert_eq!(&screen[..4], ["$ hn-code", "idle", "›", ""]);
     assert_eq!(vt.cursor(), (2, 2));
     assert!(!vt.cursor_hidden());
 }
@@ -51,7 +51,7 @@ fn final_rows_are_inserted_above_the_live_region_exactly_once() {
     assert_eq!(
         vt.all(),
         [
-            "$ tau",
+            "$ hn-code",
             "› hello",
             "",
             "world",
@@ -83,7 +83,7 @@ fn final_rows_are_inserted_above_the_live_region_exactly_once() {
     assert_once_in_order(
         &all,
         &[
-            "$ tau",
+            "$ hn-code",
             "› hello",
             "world",
             "─ completed",
@@ -100,20 +100,31 @@ fn live_region_grows_and_shrinks_without_stale_rows() {
     let streaming = |text: &str| view(1, vec![turn(1, vec![user(1, "q"), open(2, text)], None)]);
 
     ui.draw(Some(&streaming("one"))).unwrap();
-    assert_eq!(&vt.screen()[..6], ["$ tau", "› q", "", "one", "idle", "›"]);
+    assert_eq!(
+        &vt.screen()[..6],
+        ["$ hn-code", "› q", "", "one", "idle", "›"]
+    );
 
     ui.draw(Some(&streaming("one\ntwo\nthree\nfour"))).unwrap();
     assert_eq!(
         &vt.screen()[..9],
         [
-            "$ tau", "› q", "", "one", "two", "three", "four", "idle", "›"
+            "$ hn-code",
+            "› q",
+            "",
+            "one",
+            "two",
+            "three",
+            "four",
+            "idle",
+            "›"
         ]
     );
 
     ui.draw(Some(&streaming("x"))).unwrap();
     assert_eq!(
         &vt.screen()[..7],
-        ["$ tau", "› q", "", "x", "idle", "›", ""]
+        ["$ hn-code", "› q", "", "x", "idle", "›", ""]
     );
     assert!(vt.screen()[6..].iter().all(String::is_empty));
 
@@ -121,7 +132,7 @@ fn live_region_grows_and_shrinks_without_stale_rows() {
     ui.draw(Some(&complete)).unwrap();
     assert_eq!(
         &vt.screen()[..8],
-        ["$ tau", "› q", "", "final", "", "idle", "›", ""]
+        ["$ hn-code", "› q", "", "final", "", "idle", "›", ""]
     );
 }
 
@@ -152,7 +163,7 @@ fn an_open_block_taller_than_the_terminal_spills_its_head_into_scrollback() {
     ui.draw(Some(&complete)).unwrap();
 
     let all = vt.all();
-    let mut expected = vec!["$ tau".to_owned(), "› q".to_owned()];
+    let mut expected = vec!["$ hn-code".to_owned(), "› q".to_owned()];
     expected.extend(text.lines().map(str::to_owned));
     let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
     assert_once_in_order(&all, &expected);
@@ -184,10 +195,10 @@ fn a_snapshot_missing_its_prefix_is_marked_and_completion_prints_it_whole() {
         vec![turn(1, vec![open_with_prefix(1, "middle\n", 6)], None)],
     );
     ui.draw(Some(&joined)).unwrap();
-    assert_eq!(&vt.screen()[..3], ["$ tau", "[…]", "middle"]);
+    assert_eq!(&vt.screen()[..3], ["$ hn-code", "[…]", "middle"]);
     let complete = view(1, vec![turn(1, vec![done(1, "start\nmiddle\n")], None)]);
     ui.draw(Some(&complete)).unwrap();
-    assert_once_in_order(&vt.all(), &["$ tau", "start", "middle", "idle"]);
+    assert_once_in_order(&vt.all(), &["$ hn-code", "start", "middle", "idle"]);
 }
 
 #[test]
@@ -239,7 +250,7 @@ fn resize_without_reflow_repaints_only_the_live_region() {
 #[test]
 fn resize_with_reflow_replays_the_transcript_at_the_new_width() {
     let vt = Vt::new(10, 30);
-    vt.feed(b"$ tau\r\n");
+    vt.feed(b"$ hn-code\r\n");
     let options = InlineOptions::new().with_resize(ResizePolicy::Reflow);
     let mut ui = InlineTerminal::new(vt.clone(), options).unwrap();
     let history = view(
@@ -300,7 +311,7 @@ fn a_branch_switch_prints_a_separator_then_the_new_path_below_the_old_one() {
     ui.draw(Some(&branched)).unwrap();
     let all = vt.all();
     assert_eq!(
-        all[0], "$ tau",
+        all[0], "$ hn-code",
         "a branch switch keeps scrollback: {all:#?}"
     );
     assert_eq!(count(&all, "› root"), 2, "{all:#?}");
@@ -331,7 +342,7 @@ fn a_session_switch_before_anything_was_printed_keeps_prior_output() {
     ui.draw(None).unwrap();
     let first = view(1, vec![turn(1, vec![user(1, "hi")], None)]);
     ui.draw(Some(&first)).unwrap();
-    assert_once_in_order(&vt.all(), &["$ tau", "› hi"]);
+    assert_once_in_order(&vt.all(), &["$ hn-code", "› hi"]);
 }
 
 #[test]
@@ -409,7 +420,10 @@ fn escape_sequences_in_model_text_are_neutralised() {
     );
     ui.draw(Some(&hostile)).unwrap();
     let all = vt.all();
-    assert_eq!(all[0], "$ tau", "a clear-screen in model text must not run");
+    assert_eq!(
+        all[0], "$ hn-code",
+        "a clear-screen in model text must not run"
+    );
     assert_eq!(all[1], "evil[2J]0;title textx");
 }
 
@@ -420,7 +434,7 @@ fn finish_erases_the_live_region_and_restores_the_cursor() {
     let history = view(1, vec![turn(1, vec![user(1, "hi")], None)]);
     ui.draw(Some(&history)).unwrap();
     ui.finish().unwrap();
-    assert_eq!(vt.all(), ["$ tau", "› hi"]);
+    assert_eq!(vt.all(), ["$ hn-code", "› hi"]);
     assert_eq!(vt.cursor(), (3, 0));
     assert!(!vt.cursor_hidden());
 }
@@ -435,7 +449,7 @@ fn suspend_and_resume_redraw_at_the_new_cursor_without_reprinting() {
     ui.draw(Some(&history)).unwrap();
     assert_eq!(
         vt.all(),
-        ["$ tau", "› hi", "", "[1]+ Stopped", "$ fg", "idle", "›"]
+        ["$ hn-code", "› hi", "", "[1]+ Stopped", "$ fg", "idle", "›"]
     );
 }
 
@@ -444,7 +458,7 @@ fn dropping_without_finish_still_erases_the_live_region() {
     let (vt, mut ui) = started(10, 30);
     ui.draw(None).unwrap();
     drop(ui);
-    assert_eq!(vt.all(), ["$ tau"]);
+    assert_eq!(vt.all(), ["$ hn-code"]);
     assert!(!vt.cursor_hidden());
 }
 
@@ -470,7 +484,7 @@ fn notices_print_above_the_live_region_and_are_not_replayed() {
     let (vt, mut ui) = started(10, 30);
     ui.notice("connection lost");
     ui.draw(None).unwrap();
-    assert_once_in_order(&vt.all(), &["$ tau", "connection lost", "idle", "›"]);
+    assert_once_in_order(&vt.all(), &["$ hn-code", "connection lost", "idle", "›"]);
 }
 
 #[test]
@@ -494,9 +508,9 @@ fn a_rejected_key_names_the_profile_and_the_fix() {
         let text = vt.all().join("\n");
         assert!(text.contains("provider authentication failed"), "{text}");
         let fix = if named {
-            "profile \"work\"; replace it with `tau profiles update \"work\" --set-key`"
+            "profile \"work\"; replace it with `hn-code profiles update \"work\" --set-key`"
         } else {
-            "`tau profiles update <profile> --set-key`"
+            "`hn-code profiles update <profile> --set-key`"
         };
         assert!(text.contains(fix), "{text}");
     }

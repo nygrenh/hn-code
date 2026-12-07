@@ -1,6 +1,6 @@
 //! Crash recovery classification.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     AttemptAction, AttemptState, Effects, ErrorKind, ExecutionAttempt, InterruptReason,
     Interruption, ItemState, Lane, QueueChangeKind, Requeue, StateKind, StopScope, WorkItem,
     WorkQueue, classify_interruption,

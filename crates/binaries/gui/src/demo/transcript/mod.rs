@@ -161,7 +161,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         last_delta_seq: 3,
         stream: StreamState::Live,
     });
-    let mut entries = vec![user(2, "Port it to Tau with tests.", -1)?];
+    let mut entries = vec![user(2, "Port it to hn-code with tests.", -1)?];
     entries.extend(tools::live_tools()?);
     entries.push(block(3, BlockKind::Text, 2, live));
     let second = turn(2, Some(1), running, entries)?;
@@ -186,7 +186,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         kept_records: vec![],
         workspace: Some(WorkspaceView {
             project: ProjectId::from_bytes(id(1, 1)),
-            branch: "tau/port-gui-shell".into(),
+            branch: "hn-code/port-gui-shell".into(),
             base_revision: "4940c5f".into(),
             prepared_at: at(-5)?,
         }),

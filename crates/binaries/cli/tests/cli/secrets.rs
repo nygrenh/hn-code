@@ -8,9 +8,9 @@ use crate::fake::Options;
 async fn api_key_and_invite_code_never_reach_output_or_logs() {
     let fake = FakeMaster::start(Options::default()).await;
     let mut env = Env::new();
-    let log = env.path().join("tau.log");
-    env.set("TAU_LOG", "trace");
-    env.set("TAU_LOG_FILE", log.to_str().unwrap());
+    let log = env.path().join("hn-code.log");
+    env.set("HN_CODE_LOG", "trace");
+    env.set("HN_CODE_LOG_FILE", log.to_str().unwrap());
     let paired = env.pair(&fake).await;
     let secret = "sk-very-secret-4242";
     let added = env

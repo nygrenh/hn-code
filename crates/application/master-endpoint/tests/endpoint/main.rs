@@ -1,4 +1,4 @@
-//! `tau-master-endpoint` against a real runtime, SQLite adapters, transport and channel.
+//! `hn-code-master-endpoint` against a real runtime, SQLite adapters, transport and channel.
 #![expect(
     clippy::panic,
     clippy::unwrap_used,

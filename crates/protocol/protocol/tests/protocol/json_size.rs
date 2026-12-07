@@ -1,6 +1,6 @@
 //! S4 R-14: bounds are on decoded values, frame fit on encoded bytes.
-use tau_protocol::re_exports::*;
-use tau_protocol::*;
+use hn_code_protocol::re_exports::*;
+use hn_code_protocol::*;
 
 use crate::common::{PostcardCodec, json_body, postcard_body};
 use crate::samples::blob_ref;

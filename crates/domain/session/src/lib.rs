@@ -5,7 +5,7 @@
 //! [`SessionDb`] port, and only then adopts the planned next state.
 //!
 //! - [`SessionEvent`] holds typed domain events with explicit `TryFrom` conversions
-//!   to and from `tau-event-records` bodies. Passive shared body values (see
+//!   to and from `hn-code-event-records` bodies. Passive shared body values (see
 //!   [`re_exports`]) are reused rather than mirrored. Mode, effect, failure class,
 //!   effects and interrupt reason are the closed work-queue types, so an unknown code
 //!   there fails conversion; the other codes stay open.

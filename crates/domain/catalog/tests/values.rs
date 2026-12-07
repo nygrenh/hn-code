@@ -1,7 +1,7 @@
 //! Negative and boundary cases of every validated value type.
 use std::time::Duration;
 
-use tau_catalog::{
+use hn_code_catalog::{
     AttentionDetail, AvailabilityReason, BaseUrl, BootEpoch, BranchName, ChangeSeq, CommandKind,
     ContextWindowTokens, CredentialRef, DeviceName, ErrorKind, FeedCursor, HeadSeq,
     IdempotencyOutcome, InviteAttempts, InviteLabel, InviteTtl, LatencyMillis, MasterDisplayName,

@@ -1,4 +1,4 @@
-//! A pasted `tau://pair?…` invite, checked locally before anything is sent.
+//! A pasted `hn-code://pair?…` invite, checked locally before anything is sent.
 //!
 //! Parameters: `key` (64 hex digits, the master's static key), `invite` (UUID),
 //! `code` (32 hex digits; `-` and spaces allowed), `endpoint` (percent-encoded,
@@ -14,7 +14,7 @@ use id_base::{InviteId, MasterId};
 use super::codes::DeviceKind;
 use super::connection::{PairingSecret, PairingTicket};
 
-const SCHEME: &str = "tau://pair?";
+const SCHEME: &str = "hn-code://pair?";
 /// Most endpoints an invite carries (S3-2 §3.2).
 pub const MAX_INVITE_ENDPOINTS: usize = 8;
 /// Longest invite label, in bytes.
@@ -48,7 +48,7 @@ impl InviteParts {
         }
         let query = uri
             .strip_prefix(SCHEME)
-            .ok_or_else(|| invalid("uri", "invite must start with tau://pair?"))?;
+            .ok_or_else(|| invalid("uri", "invite must start with hn-code://pair?"))?;
         let mut parts = Parsed::default();
         for pair in query.split('&').filter(|pair| !pair.is_empty()) {
             let (name, raw) = pair.split_once('=').unwrap_or((pair, ""));

@@ -4,13 +4,13 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "${script_dir}/.." && pwd)"
 script_path="${script_dir}/${BASH_SOURCE[0]##*/}"
-state_dir="${repo_root}/.tau"
+state_dir="${repo_root}/.hn-code"
 layout_file="${state_dir}/zellij-layout.kdl"
-session_name="${TAU_ZELLIJ_SESSION:-tau-dev}"
+session_name="${HN_CODE_ZELLIJ_SESSION:-hn-code-dev}"
 watch_arguments=(-w crates -w Cargo.toml -w Cargo.lock -e rs -e toml -r)
 
 die() {
-	printf 'tau-dev: %s\n' "$*" >&2
+	printf 'hn-code-dev: %s\n' "$*" >&2
 	exit 1
 }
 
@@ -18,8 +18,8 @@ require_command() {
 	command -v "$1" >/dev/null 2>&1 || die "$1 is required"
 }
 
-tau() {
-	cargo run --quiet -p tau-cli --bin tau -- "$@"
+hn-code() {
+	cargo run --quiet -p hn-code-cli --bin hn-code -- "$@"
 }
 
 # Waits for the master pane's server, then makes sure a connection, a model, a
@@ -28,31 +28,31 @@ ensure_client() {
 	local deadline
 	deadline=$((SECONDS + 300))
 	# admin.sock appears once the master accepts connections.
-	while [[ ! -S "${TAU_DATA_DIR}/admin.sock" ]]; do
+	while [[ ! -S "${HN_CODE_DATA_DIR}/admin.sock" ]]; do
 		((SECONDS < deadline)) || die "master did not start within 300 seconds"
 		sleep 1
 	done
-	printf '%s\n' "${TAU_OPENAI_API_KEY}" | tau setup --non-interactive --local-master \
+	printf '%s\n' "${HN_CODE_OPENAI_API_KEY}" | hn-code setup --non-interactive --local-master \
 		--device-name dev \
-		--provider openai --model "${TAU_OPENAI_MODEL}" --base-url "${TAU_OPENAI_BASE_URL}" \
+		--provider openai --model "${HN_CODE_OPENAI_MODEL}" --base-url "${HN_CODE_OPENAI_BASE_URL}" \
 		--profile-name dev --api-key-stdin \
-		--project-path "${repo_root}" --project-name tau --mode agent ||
-		die "tau setup failed"
+		--project-path "${repo_root}" --project-name hn-code --mode agent ||
+		die "hn-code setup failed"
 }
 
 master_pane() {
 	cd -- "${repo_root}"
-	export TAU_LOG_FILE="${TAU_DATA_DIR}/logs/master.log"
-	exec nix develop --command watchexec --no-process-group "${watch_arguments[@]}" -- cargo run -p tau-master
+	export HN_CODE_LOG_FILE="${HN_CODE_DATA_DIR}/logs/master.log"
+	exec nix develop --command watchexec --no-process-group "${watch_arguments[@]}" -- cargo run -p hn-code-master
 }
 
 client_chat() {
 	cd -- "${repo_root}"
-	export TAU_LOG_FILE="${TAU_DATA_DIR}/logs/cli.log"
+	export HN_CODE_LOG_FILE="${HN_CODE_DATA_DIR}/logs/cli.log"
 	ensure_client
 	# --no-process-group: otherwise the TUI is not in the terminal's foreground
 	# group, and its stdin reads stop the process with SIGTTIN.
-	exec watchexec --no-process-group "${watch_arguments[@]}" -- cargo run --quiet -p tau-cli --bin tau
+	exec watchexec --no-process-group "${watch_arguments[@]}" -- cargo run --quiet -p hn-code-cli --bin hn-code
 }
 
 client_pane() {
@@ -81,16 +81,16 @@ esac
 
 require_command nix
 require_command zellij
-[[ "${session_name}" =~ ^[[:alnum:]_-]+$ ]] || die "TAU_ZELLIJ_SESSION contains invalid characters"
+[[ "${session_name}" =~ ^[[:alnum:]_-]+$ ]] || die "HN_CODE_ZELLIJ_SESSION contains invalid characters"
 
 # Default to a local OpenAI-compatible server; the dev profile is created from
 # these once and then lives in the master database.
-export TAU_OPENAI_API_KEY="${TAU_OPENAI_API_KEY:-local}"
-export TAU_OPENAI_MODEL="${TAU_OPENAI_MODEL:-qwen3.8-27b}"
-export TAU_OPENAI_BASE_URL="${TAU_OPENAI_BASE_URL:-http://127.0.0.1:30000}"
+export HN_CODE_OPENAI_API_KEY="${HN_CODE_OPENAI_API_KEY:-local}"
+export HN_CODE_OPENAI_MODEL="${HN_CODE_OPENAI_MODEL:-qwen3.8-27b}"
+export HN_CODE_OPENAI_BASE_URL="${HN_CODE_OPENAI_BASE_URL:-http://127.0.0.1:30000}"
 
 # sqlx's query tracing stays at warn: its debug output drowns everything else.
-export TAU_LOG="${TAU_LOG:-debug,sqlx=warn}"
+export HN_CODE_LOG="${HN_CODE_LOG:-debug,sqlx=warn}"
 
 umask 077
 mkdir -p -- "${state_dir}"
@@ -98,16 +98,16 @@ chmod 700 -- "${state_dir}"
 
 export SQLX_OFFLINE=1
 export CARGO_TARGET_DIR="${repo_root}/.local/cargo-target"
-export TAU_DATA_DIR="${state_dir}/master"
-export TAU_CONFIG_DIR="${state_dir}/client"
-export TAU_LISTEN="127.0.0.1:4321"
+export HN_CODE_DATA_DIR="${state_dir}/master"
+export HN_CODE_CONFIG_DIR="${state_dir}/client"
+export HN_CODE_LISTEN="127.0.0.1:4321"
 
 escaped_script="${script_path//\\/\\\\}"
 escaped_script="${escaped_script//\"/\\\"}"
 escaped_root="${repo_root//\\/\\\\}"
 escaped_root="${escaped_root//\"/\\\"}"
 layout="layout {
-    tab name=\"tau\" cwd=\"${escaped_root}\" {
+    tab name=\"hn-code\" cwd=\"${escaped_root}\" {
         pane split_direction=\"vertical\" {
             pane name=\"master\" command=\"${escaped_script}\" {
                 args \"__master\"
@@ -126,7 +126,7 @@ mv -f -- "${layout_temporary}" "${layout_file}"
 
 if [[ "${1:-}" == "--dry-run" ]]; then
 	printf 'session=%s\nstate=%s\ndata_dir=%s\nconfig_dir=%s\n' \
-		"${session_name}" "${state_dir}" "${TAU_DATA_DIR}" "${TAU_CONFIG_DIR}"
+		"${session_name}" "${state_dir}" "${HN_CODE_DATA_DIR}" "${HN_CODE_CONFIG_DIR}"
 	printf '%s\n' "${layout}"
 	exit 0
 fi

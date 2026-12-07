@@ -1,5 +1,5 @@
 [package]
-name = "tau-blobs"
+name = "hn-code-blobs"
 version.workspace = true
 edition.workspace = true
 publish = false

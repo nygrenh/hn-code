@@ -61,7 +61,7 @@ pub(super) async fn answer(
     }
 }
 
-/// Revokes `device` on a running master over its admin socket (`tau-master devices
+/// Revokes `device` on a running master over its admin socket (`hn-code-master devices
 /// revoke`). The master may revoke its last device this way, and closes every live
 /// connection of the device.
 ///

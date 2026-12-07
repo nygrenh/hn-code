@@ -1,5 +1,5 @@
 //! Feed floor semantics, tombstone retention and view filtering.
-use tau_catalog::{
+use hn_code_catalog::{
     Actor, Archival, ArchivedFilter, BranchName, CatalogChange, ChangeSeq, FeedChange, FeedCursor,
     FeedPosition, FeedResume, Project, ProjectName, ProjectSlug, RepoPath, Revision,
     SessionAvailability, SessionFilter, SessionIndexEntry, SessionIndexParts, SessionLifecycle,

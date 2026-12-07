@@ -1,4 +1,4 @@
-//! `tau projects rename`, `archive` and `unarchive` against the fake master.
+//! `hn-code projects rename`, `archive` and `unarchive` against the fake master.
 
 use crate::common::Env;
 use crate::fake::{FakeMaster, Options, Seen};

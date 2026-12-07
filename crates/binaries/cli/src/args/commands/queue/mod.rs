@@ -1,4 +1,4 @@
-//! Arguments of `tau queue`.
+//! Arguments of `hn-code queue`.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -8,7 +8,7 @@ use crate::prelude::*;
 use clap::{ArgGroup, Args, Subcommand};
 use client_state::re_exports::{ItemId, SessionId};
 
-/// `tau queue <session>` lists; a subcommand edits.
+/// `hn-code queue <session>` lists; a subcommand edits.
 #[derive(Debug, Args)]
 #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
 pub(crate) struct QueueArgs {
@@ -20,7 +20,7 @@ pub(crate) struct QueueArgs {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum QueueCommand {
-    /// List the queue (same as `tau queue <session>`).
+    /// List the queue (same as `hn-code queue <session>`).
     Ls(QueueLs),
     /// Move a queued item within its lane.
     Move(QueueMoveArgs),

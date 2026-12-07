@@ -368,8 +368,8 @@ pub(crate) fn respond(
 pub(crate) fn project() -> ProjectInfo {
     ProjectInfo {
         project_id: PROJECT,
-        name: String::from("tau"),
-        repo_path: String::from("/srv/tau"),
+        name: String::from("hn-code"),
+        repo_path: String::from("/srv/hn-code"),
         default_branch: String::from("main"),
         archived: Archived::No,
         created_by: WireActor::Master,

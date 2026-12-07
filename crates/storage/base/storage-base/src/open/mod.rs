@@ -20,7 +20,7 @@ pub enum OpenMode {
     ReadOnly,
 }
 
-/// Opens a Tau SQLite database with the required pragmas on every pooled
+/// Opens a hn-code SQLite database with the required pragmas on every pooled
 /// connection, verifies `application_id` and migrations, and returns it.
 ///
 /// Pragmas set on every connection: `journal_mode=WAL`, `synchronous` per

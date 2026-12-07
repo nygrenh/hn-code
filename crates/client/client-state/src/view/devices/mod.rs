@@ -56,7 +56,7 @@ pub struct InviteInfoView {
     pub attempts_left: u8,
 }
 
-/// An invite's `tau://pair?…` link. It holds the code: Debug redacts it.
+/// An invite's `hn-code://pair?…` link. It holds the code: Debug redacts it.
 #[derive(Clone, Eq, PartialEq)]
 pub struct InviteLink(String);
 

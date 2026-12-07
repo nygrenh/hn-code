@@ -2,8 +2,8 @@
 use std::sync::Arc;
 
 use catalog::{CatalogEntity, ErrorKind, MasterStore};
+use hn_code_master_sqlite::{SqliteMasterStore, re_exports::PragmaReport};
 use storage_base::{OpenMode, Pragmas, open_sqlite};
-use tau_master_sqlite::{SqliteMasterStore, re_exports::PragmaReport};
 use tempfile::TempDir;
 
 use crate::support::{Fixture, MIGRATOR, kind_of, new_master};

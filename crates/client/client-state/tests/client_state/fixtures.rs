@@ -1,13 +1,13 @@
 //! Fixtures for queue, upload and lifecycle tests.
 
+use hn_code_client_state::Effect;
+use hn_code_client_state::view::{Intent, Mutation};
 use id_base::ItemId;
 use protocol::{
     ClientBody, Corr, ErrorDetail, ItemKind, ItemState, ItemStateW, LaneKind, LaneW, Page,
     QueueChange, QueueChangeEntry, QueueChanges, QueueCursor, QueueSnapshotPage, ServerBody,
     SubHead, SubId, Subscribed, UnixMillis, WireActor, WireCodec, WireError, WorkItemSummary,
 };
-use tau_client_state::Effect;
-use tau_client_state::view::{Intent, Mutation};
 
 use crate::common::{Harness, qsession, sends, welcome};
 
@@ -127,7 +127,7 @@ impl Harness {
     pub(crate) fn ready_with_codec(codec: WireCodec) -> Self {
         let mut harness = Self::new();
         harness.add_master(None);
-        harness.transport(tau_client_state::TransportEvent::Connected);
+        harness.transport(hn_code_client_state::TransportEvent::Connected);
         harness.handshake(crate::common::MASTER_KEY);
         let mut body = welcome(Some(crate::common::paired_device()));
         if let ServerBody::Welcome(welcome) = &mut body {
@@ -172,14 +172,14 @@ impl Harness {
         sub
     }
 
-    pub(crate) fn queue(&self) -> tau_client_state::view::QueueView {
+    pub(crate) fn queue(&self) -> hn_code_client_state::view::QueueView {
         self.state.queue(qsession()).expect("queue is followed")
     }
 
     pub(crate) fn mutate(
         &mut self,
         mutation: Mutation,
-    ) -> (tau_client_state::view::IntentId, Vec<Effect>) {
+    ) -> (hn_code_client_state::view::IntentId, Vec<Effect>) {
         self.intent(Intent::Mutate(mutation))
     }
 }

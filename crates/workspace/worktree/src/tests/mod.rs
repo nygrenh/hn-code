@@ -37,15 +37,15 @@ fn branch_name_rejects_option_like_and_revision_syntax() {
             "{bad:?}"
         );
     }
-    let branch = BranchName::try_from("tau/valid").expect("valid branch");
-    assert_eq!(branch.to_ref(), "refs/heads/tau/valid");
+    let branch = BranchName::try_from("hn-code/valid").expect("valid branch");
+    assert_eq!(branch.to_ref(), "refs/heads/hn-code/valid");
 }
 
 #[test]
 fn session_branch_embeds_slug_and_session_id() {
     let session = SessionId::from_bytes([7; 16]);
     let branch = BranchName::for_session("my-app", session).expect("session branch");
-    assert_eq!(branch.as_str(), format!("tau/my-app/{session}"));
+    assert_eq!(branch.as_str(), format!("hn-code/my-app/{session}"));
     for bad in ["", "Upper", "has/slash", "dot.dot", &"x".repeat(49)] {
         BranchName::for_session(bad, session).expect_err("bad slug");
     }
@@ -88,7 +88,7 @@ fn locations_must_be_absolute_and_normalized() {
 #[test]
 fn prepare_request_rejects_worktree_inside_repository() {
     let repository = RepositoryPath::new("/repo").expect("repository");
-    let branch = BranchName::new("tau/p/s").expect("branch");
+    let branch = BranchName::new("hn-code/p/s").expect("branch");
     let base = Revision::new(HASH).expect("base");
     for inside in ["/repo", "/repo/sub"] {
         PrepareRequest::new(

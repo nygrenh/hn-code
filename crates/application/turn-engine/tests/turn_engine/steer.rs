@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use agent::{ChatMessage, re_exports::CancellationToken};
+use hn_code_turn_engine::Outcome;
 use session::re_exports::{FailureClass, ItemId, Mode};
-use tau_turn_engine::Outcome;
 
 use crate::{deadlines::class, fixtures::*};
 

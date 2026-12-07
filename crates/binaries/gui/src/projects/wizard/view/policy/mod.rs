@@ -21,7 +21,7 @@ pub(super) fn title<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
     field(
         l,
         "Session title (optional)",
-        Some("Leave it empty and Tau names the session after your first message."),
+        Some("Leave it empty and hn-code names the session after your first message."),
         error,
         input(l, "e.g. Fix the login bug", &w.title, WizardMsg::Title),
     )
@@ -32,7 +32,7 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<
     let mut col = column![].spacing(16);
     if w.mode != Mode::Agent {
         col = col.push(l.label(
-            "In this mode Tau cannot change anything, so these only matter if you switch to Agent later.",
+            "In this mode hn-code cannot change anything, so these only matter if you switch to Agent later.",
             12.5,
             p.muted,
         ));
@@ -42,17 +42,17 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<
         (
             Preset::Ask,
             "Ask me first",
-            "Tau asks before it reads, edits or runs anything that needs permission.",
+            "hn-code asks before it reads, edits or runs anything that needs permission.",
         ),
         (
             Preset::Reads,
             "Let it read without asking",
-            "Tau may read project files freely. Anything else still needs your answer.",
+            "hn-code may read project files freely. Anything else still needs your answer.",
         ),
         (
             Preset::Edits,
             "Let it read and edit without asking",
-            "Tau may read and edit project files freely. Running commands still needs your answer.",
+            "hn-code may read and edit project files freely. Running commands still needs your answer.",
         ),
         (
             Preset::Custom,
@@ -70,7 +70,7 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<
     }
     col = col.push(field(
         l,
-        "What may Tau do without asking?",
+        "What may hn-code do without asking?",
         Some("Rules apply to this session only."),
         None,
         presets,
@@ -95,7 +95,7 @@ fn current<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
             let mut col = column![].spacing(8);
             for rule in rules {
                 let text = rule.matcher.clone().map_or_else(
-                    || "A rule this version of Tau cannot show".to_owned(),
+                    || "A rule this version of hn-code cannot show".to_owned(),
                     |matcher| {
                         describe(&client_state::view::AllowRule {
                             tool: rule.tool.clone(),
@@ -222,7 +222,7 @@ pub(super) fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
         choice_card(
             l,
             keep,
-            "Tau uses the master's setting.",
+            "hn-code uses the master's setting.",
             w.wait == Wait::Keep,
             m(WizardMsg::Wait(Wait::Keep))
         ),
@@ -236,7 +236,7 @@ pub(super) fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
         choice_card(
             l,
             "Wait a set time",
-            "After that Tau stops waiting and carries on without the permission.",
+            "After that hn-code stops waiting and carries on without the permission.",
             w.wait == Wait::Seconds,
             m(WizardMsg::Wait(Wait::Seconds))
         ),
@@ -260,7 +260,7 @@ pub(super) fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
     }
     field(
         l,
-        "How long should Tau wait for your answer?",
+        "How long should hn-code wait for your answer?",
         None::<&str>,
         None,
         col,

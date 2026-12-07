@@ -1,5 +1,5 @@
 [package]
-name = "tau-runtime-base"
+name = "hn-code-runtime-base"
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -22,7 +22,7 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [features]
 default = []
-# These gate only the upstream facade in `tau_runtime_base::tokio`.
+# These gate only the upstream facade in `hn_code_runtime_base::tokio`.
 rt = ["tokio/rt"]
 rt-multi-thread = ["rt", "tokio/rt-multi-thread"]
 macros = ["tokio/macros"]

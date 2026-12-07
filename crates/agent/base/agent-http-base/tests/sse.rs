@@ -5,8 +5,8 @@
     clippy::panic,
     reason = "test assertions and fixtures"
 )]
+use hn_code_agent_http_base::{ErrorKind, MAX_SSE_EVENT_BYTES, SseDecoder};
 use proptest::prelude::*;
-use tau_agent_http_base::{ErrorKind, MAX_SSE_EVENT_BYTES, SseDecoder};
 
 const TRANSCRIPT: &str = ": OPENROUTER PROCESSING\n\nevent: message\ndata: {\"a\":1}\n\n: keep-alive\n\ndata: line one\ndata: line two\n\nid: 7\nretry: 10\ndata:no-space\n\ndata\n\ndata: [DONE]\n\n";
 

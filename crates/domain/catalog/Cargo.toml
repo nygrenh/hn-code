@@ -1,5 +1,5 @@
 [package]
-name = "tau-catalog"
+name = "hn-code-catalog"
 version.workspace = true
 edition.workspace = true
 publish = false

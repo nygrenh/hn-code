@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use catalog::ErrorKind as CatalogKind;
-use error_base::{TauError, translate};
+use error_base::{HnCodeError, translate};
 
 /// The result type of every port operation.
 pub(crate) type StoreResult<T> = Result<T, catalog::Error>;
@@ -58,7 +58,7 @@ impl<T> SqlResult<T> for Result<T, sqlx::Error> {
     }
 }
 
-impl<T, E: TauError> StoredResult<T> for Result<T, E> {
+impl<T, E: HnCodeError> StoredResult<T> for Result<T, E> {
     #[track_caller]
     fn stored(self, entity: CatalogEntity, detail: &'static str) -> StoreResult<T> {
         match self {

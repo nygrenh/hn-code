@@ -431,10 +431,10 @@ fn footer_rows(
 fn auth_hint(profile: Option<&str>) -> String {
     match profile {
         Some(name) => format!(
-            "the provider rejected the API key of profile \"{name}\"; replace it with `tau profiles update \"{name}\" --set-key`"
+            "the provider rejected the API key of profile \"{name}\"; replace it with `hn-code profiles update \"{name}\" --set-key`"
         ),
         None => String::from(
-            "the provider rejected the API key; replace it with `tau profiles update <profile> --set-key`",
+            "the provider rejected the API key; replace it with `hn-code profiles update <profile> --set-key`",
         ),
     }
 }

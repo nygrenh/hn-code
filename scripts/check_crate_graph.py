@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce Tau's crate dependency direction (S3-1 §4.2, AGENTS A-3) via cargo metadata."""
+"""Enforce hn-code's crate dependency direction (S3-1 §4.2, AGENTS A-3) via cargo metadata."""
 
 from __future__ import annotations
 
@@ -11,43 +11,43 @@ from pathlib import PurePosixPath
 from typing import Any
 
 # Protocol-category crates domain crates may depend on (canonical event bytes).
-DOMAIN_ALLOWED_PROTOCOL = frozenset({"tau-event-records"})
+DOMAIN_ALLOWED_PROTOCOL = frozenset({"hn-code-event-records"})
 # Concrete adapters only binaries may compose.
 ADAPTERS = frozenset(
     {
-        "tau-agent-openai",
-        "tau-agent-openrouter",
-        "tau-blobs-fs",
-        "tau-exec-local",
-        "tau-worktree-git",
-        "tau-tools-workspace",
+        "hn-code-agent-openai",
+        "hn-code-agent-openrouter",
+        "hn-code-blobs-fs",
+        "hn-code-exec-local",
+        "hn-code-worktree-git",
+        "hn-code-tools-workspace",
     }
 )
-# Direct dependencies tau-client-state must not have (sans-I/O).
+# Direct dependencies hn-code-client-state must not have (sans-I/O).
 CLIENT_STATE_FORBIDDEN = frozenset(
     {
         "tokio",
-        "tau-crypto",
-        "tau-crypto-base",
-        "tau-key-store",
-        "tau-secure-channel",
-        "tau-transport-base",
-        "tau-transport-client",
-        "tau-transport-server",
+        "hn-code-crypto",
+        "hn-code-crypto-base",
+        "hn-code-key-store",
+        "hn-code-secure-channel",
+        "hn-code-transport-base",
+        "hn-code-transport-client",
+        "hn-code-transport-server",
     }
 )
 # Domain crates whose wire conversion lives only in WIRE_CONVERSION_CRATES.
-DOMAIN_TYPE_CRATES = frozenset({"tau-session", "tau-catalog", "tau-work-queue"})
+DOMAIN_TYPE_CRATES = frozenset({"hn-code-session", "hn-code-catalog", "hn-code-work-queue"})
 # The only crates that may combine protocol DTOs with domain types.
-WIRE_CONVERSION_CRATES = frozenset({"tau-master-endpoint", "tau-client-state"})
+WIRE_CONVERSION_CRATES = frozenset({"hn-code-master-endpoint", "hn-code-client-state"})
 # Wire and codec crates the master binary must leave to master-endpoint.
-MASTER_BINARY_FORBIDDEN = frozenset({"sqlx", "tau-protocol", "tau-codec-json", "tau-codec-postcard"})
+MASTER_BINARY_FORBIDDEN = frozenset({"sqlx", "hn-code-protocol", "hn-code-codec-json", "hn-code-codec-postcard"})
 # Client binaries that follow the client-crate dependency rules.
-CLIENT_BINARIES = frozenset({"tau-gui"})
+CLIENT_BINARIES = frozenset({"hn-code-gui"})
 # Core-side storage adapters client crates must not use.
-CORE_STORAGE = frozenset({"tau-session-sqlite", "tau-master-sqlite"})
+CORE_STORAGE = frozenset({"hn-code-session-sqlite", "hn-code-master-sqlite"})
 # Storage adapters whose port lives in client-state.
-CLIENT_PORT_STORAGE = frozenset({"tau-client-cache-sqlite"})
+CLIENT_PORT_STORAGE = frozenset({"hn-code-client-cache-sqlite"})
 
 
 @dataclass(frozen=True)
@@ -100,15 +100,15 @@ def violations(crates: dict[str, Crate]) -> list[str]:
 def _violation(crate: Crate, dep_name: str, dep: Crate | None) -> str | None:
     if (
         crate.name not in WIRE_CONVERSION_CRATES
-        and dep_name == "tau-protocol"
+        and dep_name == "hn-code-protocol"
         and crate.deps & DOMAIN_TYPE_CRATES
     ):
         return "wire-to-domain conversion lives only in master-endpoint and client-state"
     if crate.is_binary and dep_name == "sqlx":
         return "binaries must not depend on sqlx directly"
-    if crate.name == "tau-master" and dep_name in MASTER_BINARY_FORBIDDEN:
+    if crate.name == "hn-code-master" and dep_name in MASTER_BINARY_FORBIDDEN:
         return "the master binary only composes; wire, codec and sqlx use belong in library crates"
-    if crate.name == "tau-client-state" and dep_name in CLIENT_STATE_FORBIDDEN:
+    if crate.name == "hn-code-client-state" and dep_name in CLIENT_STATE_FORBIDDEN:
         return "client-state is sans-I/O"
     if dep is None:
         return None

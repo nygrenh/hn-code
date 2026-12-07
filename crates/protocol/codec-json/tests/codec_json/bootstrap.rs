@@ -1,11 +1,11 @@
 //! Bootstrap helpers (S3-2 §2): round trips, caps and typed errors that the
 //! master turns into `Reject{invalid_hello}`.
-use protocol::re_exports::*;
-use protocol::*;
-use tau_codec_json::{
+use hn_code_codec_json::{
     ErrorKind, JsonFault, ServerBootstrap, decode_hello, decode_server_bootstrap, encode_hello,
     encode_reject, encode_welcome, invalid_hello_reject,
 };
+use protocol::re_exports::*;
+use protocol::*;
 
 use crate::common::raw_frame;
 use crate::samples::{hello, reject, welcome};

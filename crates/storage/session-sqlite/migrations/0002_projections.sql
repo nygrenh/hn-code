@@ -1,4 +1,4 @@
--- Projections, all rebuildable from `events` by the projector in tau-session (S3-3 §3.2).
+-- Projections, all rebuildable from `events` by the projector in hn-code-session (S3-3 §3.2).
 CREATE TABLE session_state (
   singleton            INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
   head_seq             INTEGER NOT NULL CHECK (head_seq >= 1),

@@ -1,14 +1,14 @@
-# Using the Tau GUI
+# Using the hn-code GUI
 
-`tau-gui` is the desktop client. It runs the same client runtime as the `tau` CLI over the same config directory (see [Using Tau](cli.md#config-directory-and-clientdb)), so masters, cached sessions and unsent changes are shared between the two.
+`hn-code-gui` is the desktop client. It runs the same client runtime as the `hn-code` CLI over the same config directory (see [Using hn-code](cli.md#config-directory-and-clientdb)), so masters, cached sessions and unsent changes are shared between the two.
 
 ```text
-tau-gui [--demo] [--config-dir <dir>]
-tau-gui --reset-db [--config-dir <dir>]
+hn-code-gui [--demo] [--config-dir <dir>]
+hn-code-gui --reset-db [--config-dir <dir>]
 ```
 
 - `--demo` shows built-in sample sessions and sends nothing.
-- `--config-dir` sets the config directory; otherwise `TAU_CONFIG_DIR`, then the platform default, as for the CLI.
+- `--config-dir` sets the config directory; otherwise `HN_CODE_CONFIG_DIR`, then the platform default, as for the CLI.
 - `--reset-db` deletes the shared client database and its SQLite sidecars, then exits without opening a window. Close both clients first. This permanently removes saved master connections, pending commands and cached sessions without prompting; keys and `gui-state.json` remain. Pair again after resetting. A missing database is harmless, and an open database is refused. See [database resets](cli.md#config-directory-and-clientdb).
 
 Layout, panes, saved layouts and settings are kept in `gui-state.json` in the config directory. A damaged file is not fatal: the GUI starts with defaults and shows a notice. On Linux, run it from the Nix dev shell, which provides the windowing and graphics libraries.
@@ -46,13 +46,13 @@ Open the masters pane from the sidebar's masters list. It shows every paired mas
 
 ### First launch
 
-With no master paired, `tau-gui` shows a full-window **Set up Tau** flow with a
+With no master paired, `hn-code-gui` shows a full-window **Set up hn-code** flow with a
 progress header instead of the normal window:
 
 1. **Connect a master**: choose a server on this computer (**Start master and
    connect**; it runs in the background and keeps running after the GUI closes)
    or **Connect** to another with a connection link. Local startup finds
-   `tau-master` beside the GUI executable or on `PATH`; its startup log is
+   `hn-code-master` beside the GUI executable or on `PATH`; its startup log is
    `logs/master.log` in the master's data directory.
 2. **Device name**: how this computer appears in the master's device list; it
    can be renamed later in **Masters**.
@@ -60,8 +60,8 @@ progress header instead of the normal window:
 4. **Add a project**: a Git repository on the master's computer.
 5. **Start a session**: ends with **You are ready to chat** and **Open chat**.
 
-Progress is derived from what the master already has, so closing Tau mid-way
-resumes at the first missing step on the next launch. The GUI has no stop button for the background master; stop it with `tau master stop`. **Skip for now** leaves
+Progress is derived from what the master already has, so closing hn-code mid-way
+resumes at the first missing step on the next launch. The GUI has no stop button for the background master; stop it with `hn-code master stop`. **Skip for now** leaves
 the flow once a master is paired. Demo mode never shows it.
 
 ### Setup checklist
@@ -71,12 +71,12 @@ missing) and in the command palette lists the five steps with done, to do or
 unknown marks. **Continue setup** returns to the guided flow; **Close** hides
 the list.
 
-To pair a new master, choose **Add master…** and paste a connection link (`tau://pair?…`) from `tau-master invite` on the master's machine, or from another paired device. A label and this device's name are optional. **Pair** connects and registers the master once it accepts; the pasted link is cleared from the form as soon as it is submitted and is never stored. A link works once. Pairing a master that is already registered replaces its stored address and credential and keeps its cache.
+To pair a new master, choose **Add master…** and paste a connection link (`hn-code://pair?…`) from `hn-code-master invite` on the master's machine, or from another paired device. A label and this device's name are optional. **Pair** connects and registers the master once it accepts; the pasted link is cleared from the form as soon as it is submitted and is never stored. A link works once. Pairing a master that is already registered replaces its stored address and credential and keeps its cache.
 
 For a selected master the pane offers:
 
 - **Connect now** / **Disconnect**.
-- **Connect when Tau starts**: auto-connect; the change applies at the next start.
+- **Connect when hn-code starts**: auto-connect; the change applies at the next start.
 - **Remove…**: forgets the master here, with its device key, cached sessions and unsent changes. Optionally revoke this device on the master first (the master must be connected); if the revoke fails nothing is forgotten.
 - **Devices**: every device paired with the master. Rename one, or revoke it; a revoked device disconnects at once. The master refuses to revoke its last active device.
 - **Connection links**: enter a label and lifetime, choose **Review connection link**, then **Create connection link**. The new link is hidden until **Show link** and can be copied into setup on another device; it is dropped when the pane closes. Open invites can be revoked.
@@ -86,7 +86,7 @@ flow: name the new device (optional) and how long the link works, then review
 and **Create link**. The link is hidden until **Show link**; **Copy link** puts
 it on the clipboard. The page then waits for the new device to connect and
 shows when it has. On the new device, choose **Connect** in first-launch setup
-or run `tau setup`. The link works once and expires; it is a temporary
+or run `hn-code setup`. The link works once and expires; it is a temporary
 credential for one new device.
 
 When a master no longer knows this device, the GUI says so and asks you to pair again from the masters pane.
@@ -133,7 +133,7 @@ sets a new one. Composer overrides remain in effect until you change them.
 
 The composer sends to the active session; a turn that cannot be sent puts its text back into an empty composer. While a turn runs, the stop button stops it.
 
-Above the composer, the mode and model pickers override the session's mode and model profile for the next turns, from the lists the master reports. When those lists cannot be read, the GUI says so once and asks again when the master reconnects or when you choose refresh in **Model profiles**. **The GUI keeps an override until you change it back**, so every following turn uses it; the CLI's `tau send --mode` and `--profile` apply to one turn only.
+Above the composer, the mode and model pickers override the session's mode and model profile for the next turns, from the lists the master reports. When those lists cannot be read, the GUI says so once and asks again when the master reconnects or when you choose refresh in **Model profiles**. **The GUI keeps an override until you change it back**, so every following turn uses it; the CLI's `hn-code send --mode` and `--profile` apply to one turn only.
 
 Under a finished turn, a footer shows the model, the active time and the token usage (input, output, reasoning and cache reads), followed by the billed cost when the provider reported it; an unknown cost is left out rather than shown as zero. When routing served the turn with another model, such as an OpenRouter fallback, a **served by** chip names it. A turn that did not complete shows its outcome and reason instead of the model and time.
 
@@ -148,7 +148,7 @@ The queue pane shows the active session's lanes: queued and running work, and re
 - **Edit**: replaces a queued message's text. The editor first loads the whole message from the master (a row shows only its start); **Save** stays disabled until it is loaded, and if it cannot be read the editor says so and nothing can be saved. A long message is read in chunks of the size the connection negotiated, so **Edit** is disabled until the master is connected. Under the editor, the item's execution attempts (number, start, finish and state) and its retries are listed.
 - **Cancel** a queued item; **Retry** a failed, interrupted or stopped one.
 
-A change still on its way shows `sending` or `saving…`. One marked **not saved** is held in memory only (for example a long message that is uploaded first): it is lost if Tau exits before the master confirms it.
+A change still on its way shows `sending` or `saving…`. One marked **not saved** is held in memory only (for example a long message that is uploaded first): it is lost if hn-code exits before the master confirms it.
 
 Every edit is checked against the item's revision, the one the editor loaded. When someone else changed the item first, the pane says so and offers **Rebase** (apply your change to the newer item) or **Discard**.
 

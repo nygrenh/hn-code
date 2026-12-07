@@ -17,6 +17,12 @@ use agent::{
 };
 use blobs_fs::{FileBlobStore, FsLimits};
 use catalog::{KeyStoreBackend, MasterDisplayName, ModelProfile, ProviderKind};
+use hn_code_master_endpoint::{
+    Accepted, BlobReader, DeviceConnections, Endpoint, EndpointConfig, EndpointConfigParts,
+    RawListener, RawReader, RawWriter, RecvOutcome, StoreBlobReader, StoreUploads, UploadFault,
+    WsListener,
+    re_exports::{BoxFuture, RawMessage, ServerTransport},
+};
 use key_store::{FileKeyStore, ProviderSecret};
 use master_runtime::{
     DataDir, MasterPorts, MasterRuntime, ModelCatalogs, ModelProviderFactory, RuntimeConfig,
@@ -26,12 +32,6 @@ use master_sqlite::{SqliteMasterStore, re_exports::OpenMode};
 use runtime_base::{BlockingPool, BlockingPoolLimits};
 use session_runtime::{ActorConfig, ActorConfigParts};
 use session_sqlite::SqliteSessionStore;
-use tau_master_endpoint::{
-    Accepted, BlobReader, DeviceConnections, Endpoint, EndpointConfig, EndpointConfigParts,
-    RawListener, RawReader, RawWriter, RecvOutcome, StoreBlobReader, StoreUploads, UploadFault,
-    WsListener,
-    re_exports::{BoxFuture, RawMessage, ServerTransport},
-};
 use tempfile::TempDir;
 use tokio::sync::{Semaphore, watch};
 
@@ -214,7 +214,7 @@ impl BlobReader for GatedBlobs {
         digest: blobs::BlobDigest,
         offset: u64,
         len: usize,
-    ) -> BoxFuture<'_, Result<Option<blobs::BlobRange>, tau_master_endpoint::Error>> {
+    ) -> BoxFuture<'_, Result<Option<blobs::BlobRange>, hn_code_master_endpoint::Error>> {
         let mut gate = self.gate.clone();
         Box::pin(async move {
             let _open = gate.wait_for(|open| *open).await.is_ok();
@@ -238,12 +238,12 @@ impl RawWriter for GatedWriter {
         &mut self,
         message: RawMessage,
         deadline: Instant,
-    ) -> BoxFuture<'_, Result<(), tau_master_endpoint::Error>> {
+    ) -> BoxFuture<'_, Result<(), hn_code_master_endpoint::Error>> {
         Box::pin(async move {
             // A closed gate stalls this write; the deadline still applies after it opens.
             if self.gate.wait_for(|open| *open).await.is_err() {
-                return Err(tau_master_endpoint::Error::new(
-                    tau_master_endpoint::ErrorKind::Transport,
+                return Err(hn_code_master_endpoint::Error::new(
+                    hn_code_master_endpoint::ErrorKind::Transport,
                     "gate dropped",
                 ));
             }
@@ -259,7 +259,7 @@ impl RawWriter for GatedWriter {
     fn close_until(
         &mut self,
         deadline: Instant,
-    ) -> BoxFuture<'_, Result<(), tau_master_endpoint::Error>> {
+    ) -> BoxFuture<'_, Result<(), hn_code_master_endpoint::Error>> {
         self.inner.close_until(deadline)
     }
 }
@@ -273,7 +273,7 @@ impl RawReader for Reader {
 }
 
 impl RawListener for TestListener {
-    fn accept(&self) -> BoxFuture<'_, Result<Accepted, tau_master_endpoint::Error>> {
+    fn accept(&self) -> BoxFuture<'_, Result<Accepted, hn_code_master_endpoint::Error>> {
         Box::pin(async move {
             let (reader, writer, _) = self.inner.accept().await?.into_parts();
             Ok(Accepted::new(

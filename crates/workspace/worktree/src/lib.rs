@@ -6,7 +6,7 @@
 //! - [`WorkspaceHandle`] is blocking, confined file access for tools;
 //!   [`LocalWorkspaceHandle`] implements it on the local filesystem.
 //! - Naming: [`WorktreePath::in_session_dir`] and [`BranchName::for_session`]
-//!   own the `<session dir>/worktree` and `tau/<project-slug>/<session-id>` rules.
+//!   own the `<session dir>/worktree` and `hn-code/<project-slug>/<session-id>` rules.
 //!
 //! Error kinds: `InvalidRequest{field}`, `NotARepository`, `NotFound`,
 //! `Collision`, `Dirty`, `NotFastForward`, `PathEscape`, `TooLarge{limit}`,

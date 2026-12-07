@@ -1,4 +1,4 @@
-//! Small, dependency-neutral types shared by Tau's raw transports.
+//! Small, dependency-neutral types shared by hn-code's raw transports.
 //!
 //! Transports carry opaque binary messages bounded by [`MAX_MESSAGE_SIZE`].
 //! Heartbeats, idle timers and unpaired-admission caps are endpoint policy,

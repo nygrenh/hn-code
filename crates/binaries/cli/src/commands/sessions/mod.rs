@@ -1,4 +1,4 @@
-//! `tau sessions show|rename|archive|unarchive|delete|search` and `tau policy show`.
+//! `hn-code sessions show|rename|archive|unarchive|delete|search` and `hn-code policy show`.
 use crate::prelude::*;
 
 use client_state::re_exports::SessionId;

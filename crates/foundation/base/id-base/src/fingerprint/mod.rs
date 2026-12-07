@@ -113,14 +113,14 @@ macro_rules! fingerprint_id {
 }
 
 fingerprint_id!(
-    /// A master's identity: `SHA-256("tau:master-id:v1" ‖ master_static_pub)`.
+    /// A master's identity: `SHA-256("hn-code:master-id:v1" ‖ master_static_pub)`.
     MasterId,
     DomainTag::MASTER_ID_V1
 );
 
 fingerprint_id!(
     /// A device's identity under one master:
-    /// `SHA-256("tau:device-id:v1" ‖ device_static_pub)`.
+    /// `SHA-256("hn-code:device-id:v1" ‖ device_static_pub)`.
     DeviceId,
     DomainTag::DEVICE_ID_V1
 );

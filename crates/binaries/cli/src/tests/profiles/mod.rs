@@ -15,7 +15,7 @@ use crate::commands::profiles::update_of;
 const UUID: &str = "00000000-0000-4000-8000-000000000001";
 
 fn update_args(flags: &[&str]) -> ProfilesUpdate {
-    let args = ["tau", "profiles", "update", UUID]
+    let args = ["hn-code", "profiles", "update", UUID]
         .iter()
         .chain(flags)
         .copied();
@@ -70,9 +70,9 @@ fn prices_are_usd_per_million_tokens_exact_to_one_pico_per_token() {
 
 #[test]
 fn profile_and_model_flags_parse_or_refuse() {
-    let parses = |args: &[&str]| parse(["tau"].iter().chain(args).copied()).is_ok();
+    let parses = |args: &[&str]| parse(["hn-code"].iter().chain(args).copied()).is_ok();
     let fails = |args: &[&str]| {
-        parse(["tau"].iter().chain(args).copied())
+        parse(["hn-code"].iter().chain(args).copied())
             .err()
             .map(|error| error.kind())
     };
@@ -123,7 +123,7 @@ fn profile_and_model_flags_parse_or_refuse() {
         ]),
         Some(ClapKind::InvalidValue)
     );
-    let models = parse(["tau", "models", "ls"]).unwrap();
+    let models = parse(["hn-code", "models", "ls"]).unwrap();
     assert!(matches!(
         models.command,
         Some(Command::Models(ModelsCommand::Ls(ls))) if ls.limit == 50 && !ls.tools

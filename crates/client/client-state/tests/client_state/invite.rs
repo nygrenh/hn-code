@@ -1,8 +1,8 @@
-//! The shared `tau://pair?…` invite parser.
+//! The shared `hn-code://pair?…` invite parser.
 
+use hn_code_client_state::ErrorKind;
+use hn_code_client_state::view::{DeviceKind, InviteParts, MAX_INVITE_ENDPOINTS, PairingSecret};
 use id_base::{InviteId, MasterId};
-use tau_client_state::ErrorKind;
-use tau_client_state::view::{DeviceKind, InviteParts, MAX_INVITE_ENDPOINTS, PairingSecret};
 
 const KEY: [u8; 32] = [7; 32];
 const INVITE: &str = "0123abcd-4567-49ef-8123-456789abcdef";
@@ -16,7 +16,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn link(extra: &str) -> String {
     format!(
-        "tau://pair?key={}&invite={INVITE}&code={CODE}&endpoint=tcp%3A%2F%2F10.0.0.1%3A7700{extra}",
+        "hn-code://pair?key={}&invite={INVITE}&code={CODE}&endpoint=tcp%3A%2F%2F10.0.0.1%3A7700{extra}",
         hex(&KEY)
     )
 }
@@ -81,10 +81,13 @@ fn debug_never_shows_the_code_or_key() {
 fn a_missing_scheme_or_overlong_link_is_refused_as_the_uri() {
     assert_eq!(field_of(""), "uri");
     assert_eq!(
-        field_of(&link("").replace("tau://pair?", "https://pair?")),
+        field_of(&link("").replace("hn-code://pair?", "https://pair?")),
         "uri"
     );
-    assert_eq!(field_of(&link("").replace("tau://", "TAU://")), "uri");
+    assert_eq!(
+        field_of(&link("").replace("hn-code://", "HN-CODE://")),
+        "uri"
+    );
     let long = link(&format!("&x={}", "a".repeat(protocol::MAX_INVITE_URI)));
     assert_eq!(field_of(&long), "uri");
 }

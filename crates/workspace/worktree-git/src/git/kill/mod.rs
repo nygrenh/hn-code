@@ -1,7 +1,7 @@
 //! Containment, termination and reaping of a git child and its descendants.
 //!
 //! On unix git leads its own process group, signalled with rustix. On Windows git
-//! starts suspended inside a job object (`tau-process-tree-base`) that kills its
+//! starts suspended inside a job object (`hn-code-process-tree-base`) that kills its
 //! members when terminated or dropped.
 use crate::prelude::*;
 

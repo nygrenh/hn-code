@@ -6,15 +6,15 @@
     reason = "test assertions and fixtures"
 )]
 
+use hn_code_worktree::{
+    EntryKind, ErrorKind, FileLimits, LocalWorkspaceHandle, ReadWindow, WalkLimits,
+    WorkspaceHandle, WorkspacePath,
+};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-};
-use tau_worktree::{
-    EntryKind, ErrorKind, FileLimits, LocalWorkspaceHandle, ReadWindow, WalkLimits,
-    WorkspaceHandle, WorkspacePath,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -27,7 +27,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let base = std::env::temp_dir().join(format!(
-            "tau-confined-{}-{}",
+            "hn-code-confined-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
@@ -60,7 +60,7 @@ fn path(value: &str) -> WorkspacePath {
     WorkspacePath::new(value).expect("workspace path")
 }
 
-fn escape_kind(result: Result<impl std::fmt::Debug, tau_worktree::Error>) -> ErrorKind {
+fn escape_kind(result: Result<impl std::fmt::Debug, hn_code_worktree::Error>) -> ErrorKind {
     result.expect_err("must be refused").kind()
 }
 

@@ -206,6 +206,11 @@ fn desktop_notification_runs_notify_send_with_the_text_as_an_argument() {
     let args: Vec<_> = cmd.get_args().collect();
     assert_eq!(
         args,
-        ["--app-name=Tau", "--", "Tau", "run needs approval in x"]
+        [
+            "--app-name=hn-code",
+            "--",
+            "hn-code",
+            "run needs approval in x"
+        ]
     );
 }

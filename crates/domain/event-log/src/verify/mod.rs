@@ -152,7 +152,7 @@ impl Verifier {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::InvalidRecord`] (with the `tau-event-records`
+    /// Returns [`ErrorKind::InvalidRecord`] (with the `hn-code-event-records`
     /// error as source) when the bytes do not decode strictly, otherwise the
     /// errors of [`Verifier::push`]. On error the verifier is unchanged.
     pub fn push_bytes(&mut self, bytes: Vec<u8>) -> Result<EncodedRecord, Error> {

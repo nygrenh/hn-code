@@ -1,5 +1,5 @@
+use hn_code_money_base::{ErrorKind, MAX_DECIMAL_BYTES, PicoUsd, Price};
 use proptest::prelude::*;
-use tau_money_base::{ErrorKind, MAX_DECIMAL_BYTES, PicoUsd, Price};
 
 fn pico(value: u64) -> PicoUsd {
     PicoUsd::from_pico(value)
@@ -124,7 +124,7 @@ fn public_types_are_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<PicoUsd>();
     assert_send_sync::<Price>();
-    assert_send_sync::<tau_money_base::Error>();
+    assert_send_sync::<hn_code_money_base::Error>();
 }
 
 proptest! {

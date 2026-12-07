@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use codec_postcard::PostcardCodec;
 use crypto::NoiseKeyPair;
+use hn_code_client_runtime::MasterKey;
 use id_base::{ApprovalId, DeviceId, InviteId, MasterId, ProjectId, SessionId};
 use protocol::{
     ApprovalOutcome, ApprovalResponded, ApprovalState, AttentionChanges, AttentionCursor,
@@ -16,7 +17,6 @@ use protocol::{
     UnixMillis, Welcome, WelcomeDevice, WelcomeMaster, WireActor, WireCodec, WireError,
 };
 use secure_channel::{RecvHalf, SendHalf, ServerConfig, ServerHandshake};
-use tau_client_runtime::MasterKey;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use transport_server::{RawMessage, ServerConnection, ServerTransport};

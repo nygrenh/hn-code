@@ -6,17 +6,17 @@ use std::time::Duration;
 
 use client_cache_sqlite::SqliteClientCache;
 use client_state::{CacheWrite, CursorScope, OwnerInstance, StoredIntent};
-use id_base::IdempotencyKey;
-use key_store::KeyStore;
-use protocol::{ClientBody, FeedCursor};
-use tau_client_runtime::re_exports::view::{
+use hn_code_client_runtime::re_exports::view::{
     ClientEvent, Delivery, Intent, IntentFailure, IntentStatus, MasterPhase, Mutation,
     ProfileParams, ProviderView, Q, SecretBytes, TurnOverrides, ViewSource,
 };
-use tau_client_runtime::re_exports::{
+use hn_code_client_runtime::re_exports::{
     ClientCache, ClientRegistry, MasterId, MasterState, OutboxStore, SessionId, Timestamp,
 };
-use tau_client_runtime::{ClientRuntime, EventStream, RuntimeEvent, RuntimeStores};
+use hn_code_client_runtime::{ClientRuntime, EventStream, RuntimeEvent, RuntimeStores};
+use id_base::IdempotencyKey;
+use key_store::KeyStore;
+use protocol::{ClientBody, FeedCursor};
 use tempfile::TempDir;
 use tokio::sync::watch;
 
@@ -150,7 +150,7 @@ fn turn(fake: &FakeMaster, text: &str) -> Intent {
 
 fn failure_of(
     event: RuntimeEvent,
-    id: tau_client_runtime::re_exports::view::IntentId,
+    id: hn_code_client_runtime::re_exports::view::IntentId,
 ) -> Option<IntentFailure> {
     match event {
         RuntimeEvent::Client(ClientEvent::Intent {

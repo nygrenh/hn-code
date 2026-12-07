@@ -1,5 +1,5 @@
 [package]
-name = "tau-worktree-git"
+name = "hn-code-worktree-git"
 version.workspace = true
 edition.workspace = true
 publish = false

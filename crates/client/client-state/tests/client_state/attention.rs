@@ -2,6 +2,12 @@
 
 use std::time::Duration;
 
+use hn_code_client_state::Effect;
+use hn_code_client_state::TransportEvent;
+use hn_code_client_state::view::{
+    Actor, ApprovalState, AttentionChange, AttentionState, ClientEvent, Effects, FailureClass,
+    Intent, Notification, NotifyKind, Q,
+};
 use id_base::{ItemId, SessionId, TurnId};
 use protocol::{
     ApprovalState as WireState, AttentionChanges, AttentionCursor, AttentionEntryW,
@@ -9,12 +15,6 @@ use protocol::{
     Effects as WireEffects, FailureClass as WireClass, Live, OpenEnum, Page, ResetReason,
     ResolvedApprovalW, ServerBody, SubHead, SubId, Subscribed, SubscriptionReset, UnixMillis,
     WireActor, WireBytes,
-};
-use tau_client_state::Effect;
-use tau_client_state::TransportEvent;
-use tau_client_state::view::{
-    Actor, ApprovalState, AttentionChange, AttentionState, ClientEvent, Effects, FailureClass,
-    Intent, Notification, NotifyKind, Q,
 };
 
 use crate::common::{

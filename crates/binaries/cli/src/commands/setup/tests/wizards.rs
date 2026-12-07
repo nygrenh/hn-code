@@ -12,7 +12,7 @@ use crate::commands::setup::flow::Kind;
 /// Keys of a first run on a bare machine up to the review's confirmation.
 fn first_run_keys(path: &str) -> Vec<&str> {
     vec![
-        "<enter>", // run Tau on this computer
+        "<enter>", // run hn-code on this computer
         "-2", "<enter>", // device name
         "<enter>", // OpenRouter
         "<enter>", // first catalogue row
@@ -59,7 +59,7 @@ async fn first_run_starts_the_server_and_creates_everything() {
     assert_eq!(log.len(), 9);
     let last = screen.frames.last().unwrap();
     assert!(
-        last.contains("Tau is ready") && last.contains("`tau`"),
+        last.contains("hn-code is ready") && last.contains("`hn-code`"),
         "{last}"
     );
     assert!(!last.contains("sk-test"));
@@ -198,7 +198,7 @@ async fn a_known_local_server_that_is_down_is_started_on_yes() {
     assert_eq!(rig.log(), ["start_local invite=false", "open"]);
     let last = screen.frames.last().unwrap();
     assert!(
-        last.contains("Tau is ready") && last.contains("the Tau server was started"),
+        last.contains("hn-code is ready") && last.contains("the hn-code server was started"),
         "{last}"
     );
 }
@@ -231,10 +231,10 @@ async fn the_invite_wizard_creates_one_link_and_keeps_it_for_printing() {
         "{:?}",
         rig.log()
     );
-    assert_eq!(rig.host.invite_link(), Some("tau://pair?link"));
+    assert_eq!(rig.host.invite_link(), Some("hn-code://pair?link"));
     let last = screen.frames.last().unwrap();
     assert!(
-        !last.contains("tau://pair"),
+        !last.contains("hn-code://pair"),
         "the link is printed after the screen closes"
     );
 }

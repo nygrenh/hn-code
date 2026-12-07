@@ -157,7 +157,7 @@ pub(in super::super) fn catalogue<'a>(
         field(
             l,
             "Search models",
-            Some("Tau works best with models that can use tools."),
+            Some("hn-code works best with models that can use tools."),
             None,
             input(l, "for example claude, gpt or llama", query, on_query),
         ),

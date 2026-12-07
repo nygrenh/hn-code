@@ -54,7 +54,7 @@ impl CacheThread {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (jobs_tx, jobs_rx) = mpsc::channel::<Job>();
         let thread = std::thread::Builder::new()
-            .name(String::from("tau-client-cache"))
+            .name(String::from("hn-code-client-cache"))
             .spawn(move || run(&path, limits, &ready_tx, &jobs_rx))
             .map_err(|error| client_cache_err!(Io, "cannot start the cache thread", error))?;
         let handle = Self {

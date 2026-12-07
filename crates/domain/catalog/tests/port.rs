@@ -1,7 +1,7 @@
 //! Compile-time contracts of the port and the domain types that cross tasks.
 use std::sync::Arc;
 
-use tau_catalog::{
+use hn_code_catalog::{
     AttentionEntry, Device, Error, ErrorKind, FeedChange, FeedRead, IdempotencyRecord, IndexUpdate,
     Invite, InviteCode, InviteCodeHash, MasterMetadata, MasterStore, ModelProfile, Project,
     RedeemOutcome, SessionIndexEntry, Tombstone,

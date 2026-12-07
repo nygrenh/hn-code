@@ -3,10 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use agent::re_exports::CancellationToken;
-use session::re_exports::{FailureClass, Mode, ModelCallStatus, ToolStatus};
-use tau_turn_engine::{
+use hn_code_turn_engine::{
     ApprovalVerdict, Outcome, TurnConfig, TurnConfigParts, TurnFact, TurnReport,
 };
+use session::re_exports::{FailureClass, Mode, ModelCallStatus, ToolStatus};
 use tokio::time::Instant;
 
 use crate::fixtures::*;
@@ -61,7 +61,7 @@ fn zero_deadline_or_round_limit_is_rejected_by_field() {
         let error = TurnConfig::try_new(parts).expect_err("invalid config");
         assert_eq!(
             error.kind(),
-            tau_turn_engine::ErrorKind::InvalidConfig { field }
+            hn_code_turn_engine::ErrorKind::InvalidConfig { field }
         );
     }
 }

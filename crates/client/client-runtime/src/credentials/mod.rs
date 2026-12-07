@@ -1,4 +1,4 @@
-//! The [`CredentialStore`] port over `tau-key-store`: one device keypair per
+//! The [`CredentialStore`] port over `hn-code-key-store`: one device keypair per
 //! master under the alias `master-<master id hex>` (D9.9).
 use crate::prelude::*;
 

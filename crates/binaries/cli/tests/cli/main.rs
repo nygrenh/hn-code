@@ -1,4 +1,4 @@
-//! The `tau` binary against an in-test master over loopback: JSON shapes,
+//! The `hn-code` binary against an in-test master over loopback: JSON shapes,
 //! exit codes and secret handling, with every wait bounded.
 #![expect(
     clippy::panic,

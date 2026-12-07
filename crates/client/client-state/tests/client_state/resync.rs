@@ -1,15 +1,15 @@
 //! Reducer negative paths: resync replaces state, deltas after a snapshot apply
 //! once, a gap freezes rather than applying out-of-order text, and ids stay stable.
 
+use hn_code_client_state::Effect;
+use hn_code_client_state::view::{
+    BlockKind as ViewBlockKind, BlockState, SessionChange, StreamState, TranscriptEntry,
+};
 use id_base::BlockId;
 use protocol::{
     BlockDelta, BlockSnapshot, ClientBody, DeltaGap, ErrorDetail, FeedCursor, GapTarget, Page,
     ResetReason, ServerBody, SessionEvents, SessionListSnapshotPage, SubId,
     SubscriptionErrorReason, SubscriptionReset, WireError, WireEvent,
-};
-use tau_client_state::Effect;
-use tau_client_state::view::{
-    BlockKind as ViewBlockKind, BlockState, SessionChange, StreamState, TranscriptEntry,
 };
 
 use crate::common::{

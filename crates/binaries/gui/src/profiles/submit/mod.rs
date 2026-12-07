@@ -55,7 +55,7 @@ impl ProfileForm {
             ProviderKind::OpenRouter => {
                 ProviderView::OpenRouter(Box::new(self.routing.to_view(model_name)?))
             }
-            _ => return Err("This provider needs a newer Tau"),
+            _ => return Err("This provider needs a newer hn-code"),
         };
         Ok(Checked {
             master,

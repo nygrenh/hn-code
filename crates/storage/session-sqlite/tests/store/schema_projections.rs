@@ -497,7 +497,7 @@ async fn workspace_checks_refuse_bad_rows() {
     assert_violations!(&db, WorkspaceRow {
         singleton: 1,
         state: "prepared".to_owned(),
-        branch: Some("tau/x".to_owned()),
+        branch: Some("hn-code/x".to_owned()),
         base: Some("a".repeat(40)),
         head: None,
         prepared: Some(1),

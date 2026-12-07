@@ -35,7 +35,7 @@ impl MasterEntry {
                 "The master does not know this device. Remove it and connect again with a new connection link.",
             ),
             (_, MasterPhase::VersionMismatch { .. }) => {
-                Some("The master speaks another protocol version. Upgrade Tau or the master.")
+                Some("The master speaks another protocol version. Upgrade hn-code or the master.")
             }
             _ => None,
         }

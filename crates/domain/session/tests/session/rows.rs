@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use event_records::EncodedRecord;
-use tau_session::{
+use hn_code_session::{
     AllowRuleRecord, ApprovalRecord, AttemptChange, BlockRecord, MessageRecord, ModelCallRecord,
     ProjectionChange as Change, ProjectionDelta, QueueMeta, RunningRows, Session, SessionCommit,
     SessionMeta, SessionSnapshot, TitleSource, ToolCallRecord, ToolCallState, TurnRecord,
@@ -285,6 +285,6 @@ pub fn kinds(commit: &SessionCommit) -> Vec<event_records::EventKind> {
 }
 
 /// Returns an encoded record's typed event.
-pub fn typed(record: &EncodedRecord) -> tau_session::SessionEvent {
-    tau_session::SessionEvent::try_from(record.record().decode_body().unwrap()).unwrap()
+pub fn typed(record: &EncodedRecord) -> hn_code_session::SessionEvent {
+    hn_code_session::SessionEvent::try_from(record.record().decode_body().unwrap()).unwrap()
 }

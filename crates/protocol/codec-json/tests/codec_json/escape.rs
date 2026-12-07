@@ -1,8 +1,8 @@
 //! S4 R-13/R-14: frame fit is checked on the encoded JSON bytes.
+use hn_code_codec_json::JsonCodec;
 use proptest::prelude::*;
 use protocol::re_exports::*;
 use protocol::*;
-use tau_codec_json::JsonCodec;
 
 use crate::common::client;
 use crate::samples::blob_ref;

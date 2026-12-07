@@ -81,7 +81,7 @@ impl EncodedRecord {
         &self.record
     }
 
-    /// `SHA-256(tau:event:v1\0 ‖ bytes)`.
+    /// `SHA-256(hn-code:event:v1\0 ‖ bytes)`.
     pub const fn hash(&self) -> EventHash {
         self.hash
     }

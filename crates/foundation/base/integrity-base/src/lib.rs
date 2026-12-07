@@ -1,4 +1,4 @@
-//! SHA-256 digests and domain-separated hashing for Tau.
+//! SHA-256 digests and domain-separated hashing for hn-code.
 //!
 //! Each hashed meaning has its own type: [`EventHash`] (stored event record,
 //! tag [`DomainTag::EVENT_V1`]) and [`BlobDigest`] (untagged content address).
@@ -8,7 +8,7 @@
 //! tags are registered once and cannot collide.
 //!
 //! ```
-//! use tau_integrity_base::{DomainTag, EventHash, Sha256Hasher};
+//! use hn_code_integrity_base::{DomainTag, EventHash, Sha256Hasher};
 //!
 //! let record = b"record bytes";
 //! let mut hasher = Sha256Hasher::tagged(DomainTag::EVENT_V1);

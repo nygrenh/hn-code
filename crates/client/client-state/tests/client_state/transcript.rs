@@ -7,18 +7,18 @@ use event_records::{
     BranchCause, Content, ExtList, MediaType, TurnFinished, TurnOutcome, Usage,
     re_exports::BlobDigest,
 };
+use hn_code_client_state::view::{
+    BlockKind as ViewBlockKind, BlockState, ClientEvent, ContentView, Mode, OpenBlock,
+    SessionChange, SessionStatus as ViewStatus, StreamState, SyncState, TranscriptEntry,
+    TurnOutcome as ViewOutcome, TurnState,
+};
+use hn_code_client_state::{Effect, TransportEvent};
 use id_base::{BlockId, ItemId, TurnId};
 use protocol::{
     Archived, Availability, BlockDelta, BlockSnapshot, ClientBody, DeltaGap, EndReason, GapTarget,
     Live, ResetReason, ServerBody, SessionEvents, SessionFlags, SessionStatus, SessionStatusPush,
     SubId, SubscriptionEnded, SubscriptionReset, TurnPhase, TurnProgress, WireEvent, WireEventHash,
 };
-use tau_client_state::view::{
-    BlockKind as ViewBlockKind, BlockState, ClientEvent, ContentView, Mode, OpenBlock,
-    SessionChange, SessionStatus as ViewStatus, StreamState, SyncState, TranscriptEntry,
-    TurnOutcome as ViewOutcome, TurnState,
-};
-use tau_client_state::{Effect, TransportEvent};
 
 use crate::common::{
     Chain, Harness, SESSION, TEXT_BLOCK, THINKING_BLOCK, TURN, block_started, events, master,
@@ -528,7 +528,7 @@ fn target_gone_ends_the_session_for_good() {
 #[test]
 fn close_session_unsubscribes_and_late_frames_are_stale() {
     let (mut harness, sub, _) = streaming();
-    let (_, effects) = harness.intent(tau_client_state::view::Intent::CloseSession(
+    let (_, effects) = harness.intent(hn_code_client_state::view::Intent::CloseSession(
         crate::common::qsession(),
     ));
     assert!(sends(&effects).iter().any(|frame| matches!(

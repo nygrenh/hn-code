@@ -48,7 +48,7 @@ impl fmt::Display for ReplayFormat {
 /// Opaque provider state of one round that must be sent back unmodified,
 /// such as encrypted or signed reasoning.
 ///
-/// Only the adapter that emitted a format reads its body; Tau stores and
+/// Only the adapter that emitted a format reads its body; hn-code stores and
 /// replays it verbatim. Debug shows the size only.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct ReplayState {

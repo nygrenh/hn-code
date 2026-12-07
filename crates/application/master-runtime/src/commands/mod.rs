@@ -1,5 +1,5 @@
 //! The runtime's domain commands and their results. Protocol DTOs convert into these
-//! in `tau-master-endpoint`; the acting `Actor` is never part of a command.
+//! in `hn-code-master-endpoint`; the acting `Actor` is never part of a command.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -112,7 +112,7 @@ pub struct UpdateProfile {
     pub provider: Option<ProviderSettings>,
 }
 
-/// `CreateInvite`, from a paired device or the local `tau-master invite`.
+/// `CreateInvite`, from a paired device or the local `hn-code-master invite`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateInvite {
     /// A free-form label.
@@ -121,7 +121,7 @@ pub struct CreateInvite {
     pub ttl: InviteTtl,
 }
 
-/// A created invite: what a QR code or `tau://pair` link carries.
+/// A created invite: what a QR code or `hn-code://pair` link carries.
 ///
 /// `code` is present only on the first run: the plaintext code is never stored, so a
 /// replay cannot return it. `Debug` redacts it.

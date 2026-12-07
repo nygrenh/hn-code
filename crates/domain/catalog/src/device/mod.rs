@@ -25,7 +25,7 @@ pub struct DeviceStaticPub([u8; STATIC_PUB_LEN]);
 /// The kind of client a device runs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DeviceKind {
-    /// The `tau` command line.
+    /// The `hn-code` command line.
     Cli,
     /// The desktop GUI.
     Gui,

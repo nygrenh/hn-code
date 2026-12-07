@@ -479,6 +479,265 @@ dependencies = [
 ]
 
 [[package]]
+name = "hn-code-agent"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-exec",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-money-base",
+ "hn-code-runtime-base",
+ "hn-code-time-base",
+ "hn-code-worktree",
+]
+
+[[package]]
+name = "hn-code-agent-http-base"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hn-code-error-base",
+ "hn-code-runtime-base",
+ "reqwest",
+]
+
+[[package]]
+name = "hn-code-agent-openai"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "hn-code-agent",
+ "hn-code-agent-http-base",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-json-base",
+ "hn-code-observe-base",
+ "hn-code-runtime-base",
+ "serde",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-agent-openrouter"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "hn-code-agent",
+ "hn-code-agent-http-base",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-json-base",
+ "hn-code-money-base",
+ "hn-code-observe-base",
+ "hn-code-runtime-base",
+ "hn-code-time-base",
+ "serde",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-base"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+]
+
+[[package]]
+name = "hn-code-codec-postcard"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-protocol",
+ "hn-code-serde-base",
+ "serde",
+]
+
+[[package]]
+name = "hn-code-crypto"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-crypto-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+]
+
+[[package]]
+name = "hn-code-crypto-base"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "hkdf",
+ "hn-code-base",
+ "hn-code-integrity-base",
+ "rand_core 0.9.5",
+ "snow",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-error-base"
+version = "0.1.0"
+
+[[package]]
+name = "hn-code-event-records"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-integrity-base",
+ "hn-code-money-base",
+ "hn-code-serde-base",
+ "hn-code-time-base",
+ "serde",
+]
+
+[[package]]
+name = "hn-code-exec"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-integrity-base",
+ "hn-code-runtime-base",
+]
+
+[[package]]
+name = "hn-code-fuzz"
+version = "0.0.0"
+dependencies = [
+ "arbitrary",
+ "hn-code-agent-http-base",
+ "hn-code-agent-openai",
+ "hn-code-agent-openrouter",
+ "hn-code-codec-postcard",
+ "hn-code-crypto",
+ "hn-code-event-records",
+ "hn-code-id-base",
+ "hn-code-key-store",
+ "hn-code-money-base",
+ "hn-code-protocol",
+ "hn-code-secure-channel",
+ "hn-code-worktree",
+ "libfuzzer-sys",
+]
+
+[[package]]
+name = "hn-code-id-base"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hn-code-error-base",
+ "hn-code-integrity-base",
+ "hn-code-serde-base",
+ "serde",
+]
+
+[[package]]
+name = "hn-code-integrity-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "sha2",
+]
+
+[[package]]
+name = "hn-code-json-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "serde_json",
+]
+
+[[package]]
+name = "hn-code-key-store"
+version = "0.1.0"
+dependencies = [
+ "hn-code-crypto",
+ "hn-code-error-base",
+ "security-framework",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-money-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+]
+
+[[package]]
+name = "hn-code-observe-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "tracing",
+]
+
+[[package]]
+name = "hn-code-protocol"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-serde-base",
+ "serde",
+ "zeroize",
+]
+
+[[package]]
+name = "hn-code-runtime-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "hn-code-secure-channel"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-crypto",
+ "hn-code-crypto-base",
+ "hn-code-error-base",
+]
+
+[[package]]
+name = "hn-code-serde-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "postcard",
+ "serde",
+]
+
+[[package]]
+name = "hn-code-time-base"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+]
+
+[[package]]
+name = "hn-code-worktree"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-runtime-base",
+]
+
+[[package]]
 name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1282,265 +1541,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "tau-agent"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-error-base",
- "tau-exec",
- "tau-id-base",
- "tau-integrity-base",
- "tau-money-base",
- "tau-runtime-base",
- "tau-time-base",
- "tau-worktree",
-]
-
-[[package]]
-name = "tau-agent-http-base"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "reqwest",
- "tau-error-base",
- "tau-runtime-base",
-]
-
-[[package]]
-name = "tau-agent-openai"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "futures-util",
- "serde",
- "tau-agent",
- "tau-agent-http-base",
- "tau-base",
- "tau-error-base",
- "tau-json-base",
- "tau-observe-base",
- "tau-runtime-base",
- "zeroize",
-]
-
-[[package]]
-name = "tau-agent-openrouter"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "futures-util",
- "serde",
- "tau-agent",
- "tau-agent-http-base",
- "tau-base",
- "tau-error-base",
- "tau-json-base",
- "tau-money-base",
- "tau-observe-base",
- "tau-runtime-base",
- "tau-time-base",
- "zeroize",
-]
-
-[[package]]
-name = "tau-base"
-version = "0.1.0"
-dependencies = [
- "futures-core",
-]
-
-[[package]]
-name = "tau-codec-postcard"
-version = "0.1.0"
-dependencies = [
- "serde",
- "tau-error-base",
- "tau-protocol",
- "tau-serde-base",
-]
-
-[[package]]
-name = "tau-crypto"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-crypto-base",
- "tau-error-base",
- "tau-id-base",
-]
-
-[[package]]
-name = "tau-crypto-base"
-version = "0.1.0"
-dependencies = [
- "chacha20poly1305",
- "ed25519-dalek",
- "getrandom 0.3.4",
- "hkdf",
- "rand_core 0.9.5",
- "snow",
- "tau-base",
- "tau-integrity-base",
- "zeroize",
-]
-
-[[package]]
-name = "tau-error-base"
-version = "0.1.0"
-
-[[package]]
-name = "tau-event-records"
-version = "0.1.0"
-dependencies = [
- "serde",
- "tau-error-base",
- "tau-id-base",
- "tau-integrity-base",
- "tau-money-base",
- "tau-serde-base",
- "tau-time-base",
-]
-
-[[package]]
-name = "tau-exec"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-error-base",
- "tau-integrity-base",
- "tau-runtime-base",
-]
-
-[[package]]
-name = "tau-fuzz"
-version = "0.0.0"
-dependencies = [
- "arbitrary",
- "libfuzzer-sys",
- "tau-agent-http-base",
- "tau-agent-openai",
- "tau-agent-openrouter",
- "tau-codec-postcard",
- "tau-crypto",
- "tau-event-records",
- "tau-id-base",
- "tau-key-store",
- "tau-money-base",
- "tau-protocol",
- "tau-secure-channel",
- "tau-worktree",
-]
-
-[[package]]
-name = "tau-id-base"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "serde",
- "tau-error-base",
- "tau-integrity-base",
- "tau-serde-base",
-]
-
-[[package]]
-name = "tau-integrity-base"
-version = "0.1.0"
-dependencies = [
- "sha2",
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-json-base"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tau-base",
-]
-
-[[package]]
-name = "tau-key-store"
-version = "0.1.0"
-dependencies = [
- "security-framework",
- "tau-crypto",
- "tau-error-base",
- "zeroize",
-]
-
-[[package]]
-name = "tau-money-base"
-version = "0.1.0"
-dependencies = [
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-observe-base"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tracing",
-]
-
-[[package]]
-name = "tau-protocol"
-version = "0.1.0"
-dependencies = [
- "serde",
- "tau-error-base",
- "tau-id-base",
- "tau-serde-base",
- "zeroize",
-]
-
-[[package]]
-name = "tau-runtime-base"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-error-base",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "tau-secure-channel"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-crypto",
- "tau-crypto-base",
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-serde-base"
-version = "0.1.0"
-dependencies = [
- "postcard",
- "serde",
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-time-base"
-version = "0.1.0"
-dependencies = [
- "tau-error-base",
-]
-
-[[package]]
-name = "tau-worktree"
-version = "0.1.0"
-dependencies = [
- "tau-base",
- "tau-error-base",
- "tau-id-base",
- "tau-runtime-base",
 ]
 
 [[package]]

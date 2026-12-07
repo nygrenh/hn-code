@@ -1,4 +1,4 @@
-//! `tau profiles` and `tau models`: flags to wire settings, JSON shapes, and
+//! `hn-code profiles` and `hn-code models`: flags to wire settings, JSON shapes, and
 //! usage errors caught before the master is contacted.
 
 use protocol::{

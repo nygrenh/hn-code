@@ -1,5 +1,5 @@
 [package]
-name = "tau-master-runtime"
+name = "hn-code-master-runtime"
 version.workspace = true
 edition.workspace = true
 publish = false

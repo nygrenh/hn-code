@@ -160,7 +160,7 @@ impl App {
         if !self.create_invite(master) {
             self.device_failed(crate::errors::with_reason(
                 "The connection link was not created",
-                "Tau is not connected to the master",
+                "hn-code is not connected to the master",
             ));
         }
     }

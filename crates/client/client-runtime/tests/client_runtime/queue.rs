@@ -1,9 +1,9 @@
 //! Followed queues in snapshots, and long messages uploaded over the real codec.
 
-use tau_client_runtime::re_exports::view::{
+use hn_code_client_runtime::re_exports::view::{
     ClientEvent, Delivery, Intent, IntentReply, IntentStatus, LaneKind, Mutation, Q, TurnOverrides,
 };
-use tau_client_runtime::{EventStream, RuntimeEvent};
+use hn_code_client_runtime::{EventStream, RuntimeEvent};
 
 use crate::common::{Fixture, bounded, config, deadline, wait_event, wait_for, wait_ready};
 use crate::fake::{FakeMaster, Options, SESSION};

@@ -234,7 +234,7 @@ impl Client {
                 Some(MasterPhase::PairingRequired) => {
                     return Err(cli_err!(
                         Pairing,
-                        "the master does not know this device; pair again with `tau masters add`"
+                        "the master does not know this device; pair again with `hn-code masters add`"
                     ));
                 }
                 Some(MasterPhase::Revoked) => {
@@ -457,7 +457,7 @@ pub(crate) fn session_failure(session: Q<SessionId>, event: &ClientEvent) -> Res
             Err(cli_err!(Runtime, "the session history failed verification"))
         }
         ClientEvent::UpgradeRequired { session: newer, .. } if *newer == session => {
-            Err(cli_err!(Runtime, "this session needs a newer tau"))
+            Err(cli_err!(Runtime, "this session needs a newer hn-code"))
         }
         _ => Ok(()),
     }
@@ -478,7 +478,7 @@ pub(crate) fn select(records: &[RegistryRecord], wanted: Option<&str>) -> Result
         ([record], _) => Ok(record.master_id()),
         ([], None) => Err(cli_err!(
             Usage,
-            "no master is registered; run `tau setup` or pair with `tau masters add`"
+            "no master is registered; run `hn-code setup` or pair with `hn-code masters add`"
         )),
         ([], Some(wanted)) => Err(cli_err!(
             Usage,
@@ -495,7 +495,7 @@ pub(crate) fn select(records: &[RegistryRecord], wanted: Option<&str>) -> Result
     }
 }
 
-/// The warning a local-store failure prints, without the `tau: ` prefix.
+/// The warning a local-store failure prints, without the `hn-code: ` prefix.
 pub(crate) fn local_store_warning(
     label: Option<&str>,
     operation: LocalStoreOperation,
@@ -545,7 +545,7 @@ pub(crate) fn unreachable_message(record: Option<&RegistryRecord>, timed_out: bo
     };
     let address = record.endpoints.first().map_or("", String::as_str);
     let fix = if is_loopback(address) {
-        "it runs on this machine; start it with `tau master start`"
+        "it runs on this machine; start it with `hn-code master start`"
     } else {
         "check your network connection and that the master is running"
     };
@@ -599,7 +599,7 @@ fn warn_local_store(
     match warnings {
         Warnings::Text => {
             eprintln!(
-                "tau: {}",
+                "hn-code: {}",
                 local_store_warning(label.as_deref(), operation, message)
             );
         }

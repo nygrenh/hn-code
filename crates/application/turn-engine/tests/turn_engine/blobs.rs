@@ -1,9 +1,9 @@
 //! Blob user messages: the model sees their full text, bounded by the context budget.
 
 use agent::ChatMessage;
+use hn_code_turn_engine::{ContextBudget, Outcome, TurnConfig};
 use runtime_base::CancellationToken;
 use session::re_exports::{BlobDigest, BlobRef, BoundedText, Content, MediaType, Mode};
-use tau_turn_engine::{ContextBudget, Outcome, TurnConfig};
 
 use crate::fixtures::*;
 

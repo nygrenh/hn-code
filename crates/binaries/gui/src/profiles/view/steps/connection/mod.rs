@@ -93,7 +93,7 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     all.extend(items);
     all.push(
         l.label(
-            "Your key stays on the master. Tau shows it nowhere.",
+            "Your key stays on the master. hn-code shows it nowhere.",
             11.5,
             p.faint,
         )

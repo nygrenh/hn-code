@@ -209,7 +209,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         None if app.no_master() => empty(
             l,
             "No master paired",
-            "Pair one with `tau masters add <invite>` in a terminal, then reopen Tau.",
+            "Pair one with `hn-code masters add <invite>` in a terminal, then reopen hn-code.",
         ),
         None if app.model.list.sessions.is_empty() => empty(
             l,

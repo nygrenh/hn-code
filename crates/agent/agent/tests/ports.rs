@@ -9,19 +9,19 @@
 )]
 use exec::NoProgress;
 use futures_util::{StreamExt, stream};
+use hn_code_agent::{
+    re_exports::{
+        BlobDigest, BlockingPool, BoxFuture, BoxStream, CancellationToken, CommandExecutor,
+        OutputSpool, OutputStream, PicoUsd, SessionId, TurnId,
+    },
+    *,
+};
 use proptest::prelude::*;
 use runtime_base::BlockingPoolLimits;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
-};
-use tau_agent::{
-    re_exports::{
-        BlobDigest, BlockingPool, BoxFuture, BoxStream, CancellationToken, CommandExecutor,
-        OutputSpool, OutputStream, PicoUsd, SessionId, TurnId,
-    },
-    *,
 };
 use worktree::{FileLimits, LocalWorkspaceHandle, ReadWindow, WorkspacePath};
 
@@ -185,7 +185,7 @@ struct TempRoot(PathBuf);
 impl TempRoot {
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!(
-            "tau-agent-ports-{}-{:?}",
+            "hn-code-agent-ports-{}-{:?}",
             std::process::id(),
             SessionId::random().unwrap()
         ));

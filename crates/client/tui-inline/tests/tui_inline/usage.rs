@@ -1,6 +1,6 @@
 //! The usage line under a finished turn: tokens, cost and the served model.
 use client_state::view::{CostView, RoundView, TurnOutcome, UsageView};
-use tau_tui_inline::{Committer, RowStyle, WrapWidth};
+use hn_code_tui_inline::{Committer, RowStyle, WrapWidth};
 
 use crate::common::{done, turn, user, view};
 

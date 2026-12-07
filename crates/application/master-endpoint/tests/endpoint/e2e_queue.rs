@@ -1,4 +1,4 @@
-//! `tau-client-runtime` against this endpoint for queues and uploads: a followed queue,
+//! `hn-code-client-runtime` against this endpoint for queues and uploads: a followed queue,
 //! a stale-revision conflict the client rebases, and a long message uploaded then adopted.
 
 use std::time::Duration;

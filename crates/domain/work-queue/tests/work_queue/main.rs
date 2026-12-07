@@ -1,4 +1,4 @@
-//! Public API tests of `tau-work-queue`.
+//! Public API tests of `hn-code-work-queue`.
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,

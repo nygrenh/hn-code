@@ -3,20 +3,20 @@
 use std::time::Duration;
 
 use event_records::EventHash;
+use hn_code_client_state::re_exports::Timestamp;
+use hn_code_client_state::view::{
+    ClientEvent, Delivery, Intent, IntentFailure, IntentStatus, MasterPhase, MasterSpec, Mutation,
+    OutboxPersistence, OutboxState, QueueEntry, SyncState, TurnOverrides, ViewSource,
+};
+use hn_code_client_state::{
+    CacheMode, CacheWrite, CachedCursor, CachedMaster, CachedRecord, CatalogKey, CatalogRow,
+    ClaimedIntent, ClientConfig, CursorScope, Effect, Input, MasterState, OutboxDurability,
+    StoreWrite, StoredIntent,
+};
 use id_base::{IdempotencyKey, SessionId};
 use protocol::{
     ClientBody, FeedCursor, Goodbye, GoodbyeReason, Live, Page, ServerBody, SessionEvents,
     SessionListSnapshotPage, WireEvent,
-};
-use tau_client_state::re_exports::Timestamp;
-use tau_client_state::view::{
-    ClientEvent, Delivery, Intent, IntentFailure, IntentStatus, MasterPhase, MasterSpec, Mutation,
-    OutboxPersistence, OutboxState, QueueEntry, SyncState, TurnOverrides, ViewSource,
-};
-use tau_client_state::{
-    CacheMode, CacheWrite, CachedCursor, CachedMaster, CachedRecord, CatalogKey, CatalogRow,
-    ClaimedIntent, ClientConfig, CursorScope, Effect, Input, MasterState, OutboxDurability,
-    StoreWrite, StoredIntent,
 };
 
 use crate::common::{
@@ -88,7 +88,7 @@ fn claim(harness: &mut Harness, intent: u64, stored: StoredIntent) -> Vec<Effect
     harness.input(Input::IntentsClaimed {
         master: master(),
         intents: vec![ClaimedIntent {
-            intent: tau_client_state::view::IntentId::new(intent),
+            intent: hn_code_client_state::view::IntentId::new(intent),
             stored,
         }],
     })
@@ -135,7 +135,7 @@ fn outbox_rows_flag_changes_that_are_held_in_memory_only() {
     harness.intent(turn("hello"));
     // Over the stored bound: it needs an upload and has no stored form.
     let (_, effects) = harness.intent(turn(
-        &"x".repeat(tau_client_state::MAX_OUTBOX_PAYLOAD_BYTES),
+        &"x".repeat(hn_code_client_state::MAX_OUTBOX_PAYLOAD_BYTES),
     ));
     assert_eq!(stored(&effects), [], "the long message is not written");
     let rows = harness.state.outbox(master());
@@ -163,7 +163,7 @@ fn provisional_queue_rows_carry_their_outbox_persistence() {
     harness.push(sub, snapshot(Vec::new(), 1));
     harness.intent(turn("hello"));
     harness.intent(turn(
-        &"x".repeat(tau_client_state::MAX_OUTBOX_PAYLOAD_BYTES),
+        &"x".repeat(hn_code_client_state::MAX_OUTBOX_PAYLOAD_BYTES),
     ));
     let persistence: Vec<_> = harness
         .queue()
@@ -210,11 +210,12 @@ fn secret_bearing_and_invite_intents_are_never_written_to_the_outbox() {
         Intent::Mutate(Mutation::AddProfile {
             master: master(),
             name: String::from("p"),
-            provider: tau_client_state::view::ProviderView::OpenAi,
+            provider: hn_code_client_state::view::ProviderView::OpenAi,
             model: String::from("gpt"),
             base_url: None,
-            params: tau_client_state::view::ProfileParams::default(),
-            secret: secret.map(|bytes| tau_client_state::view::SecretBytes::new(bytes.to_vec())),
+            params: hn_code_client_state::view::ProfileParams::default(),
+            secret: secret
+                .map(|bytes| hn_code_client_state::view::SecretBytes::new(bytes.to_vec())),
         })
     };
     let (_, with_secret) = harness.intent(profile(Some(b"sk-live-secret")));
@@ -244,7 +245,7 @@ fn claimed_sent_entry_is_resent_as_uncertain_under_its_stored_key() {
     let mut second = harness(durable());
     let effects = claim(&mut second, 90, entry.clone());
     assert_eq!(
-        statuses(&effects, tau_client_state::view::IntentId::new(90)),
+        statuses(&effects, hn_code_client_state::view::IntentId::new(90)),
         [&IntentStatus::Uncertain]
     );
     let rows = second.state.outbox(master());
@@ -284,16 +285,16 @@ fn every_storable_change_round_trips_through_its_stored_form() {
             invite: id_base::InviteId::from_bytes([5; 16]),
         },
         Mutation::UpdateProject {
-            project: tau_client_state::view::Q::new(master(), crate::common::PROJECT),
+            project: hn_code_client_state::view::Q::new(master(), crate::common::PROJECT),
             expected_revision: 3,
             name: Some(String::from("renamed")),
             default_branch: None,
         },
         Mutation::ArchiveProject {
-            project: tau_client_state::view::Q::new(master(), crate::common::PROJECT),
+            project: hn_code_client_state::view::Q::new(master(), crate::common::PROJECT),
         },
         Mutation::UnarchiveProject {
-            project: tau_client_state::view::Q::new(master(), crate::common::PROJECT),
+            project: hn_code_client_state::view::Q::new(master(), crate::common::PROJECT),
             expected_revision: 4,
         },
     ];
@@ -355,7 +356,7 @@ fn unreadable_claimed_entry_fails_and_is_deleted() {
     };
     let effects = claim(&mut harness, 3, entry);
     assert_eq!(
-        statuses(&effects, tau_client_state::view::IntentId::new(3)),
+        statuses(&effects, hn_code_client_state::view::IntentId::new(3)),
         [&IntentStatus::Failed(IntentFailure::InvalidRequest {
             field: String::from("payload")
         })]
@@ -379,7 +380,7 @@ fn claimed_entry_older_than_the_outbox_age_is_abandoned_on_the_next_tick() {
     claim(&mut second, 8, entry);
     let effects = second.advance(Duration::from_millis(1));
     assert_eq!(
-        statuses(&effects, tau_client_state::view::IntentId::new(8)),
+        statuses(&effects, hn_code_client_state::view::IntentId::new(8)),
         [&IntentStatus::Failed(IntentFailure::Abandoned)]
     );
 }
@@ -529,8 +530,8 @@ fn cached_session_opens_offline_and_resubscribes_after_its_cached_head() {
     );
     harness.intent(Intent::OpenSession {
         session: qsession(),
-        deltas: tau_client_state::view::DeltaPreference::On,
-        follow: tau_client_state::view::FollowMode::Live,
+        deltas: hn_code_client_state::view::DeltaPreference::On,
+        follow: hn_code_client_state::view::FollowMode::Live,
     });
     let view = harness.session_view();
     assert_eq!(view.sync, SyncState::Cached);
@@ -561,8 +562,8 @@ fn tampered_cached_session_is_dropped_and_replayed_from_the_start() {
     );
     let (_, effects) = harness.intent(Intent::OpenSession {
         session: qsession(),
-        deltas: tau_client_state::view::DeltaPreference::On,
-        follow: tau_client_state::view::FollowMode::Live,
+        deltas: hn_code_client_state::view::DeltaPreference::On,
+        follow: hn_code_client_state::view::FollowMode::Live,
     });
     assert!(cache_writes(&effects).contains(&&CacheWrite::DropSession {
         master: master(),

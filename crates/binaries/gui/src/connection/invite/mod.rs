@@ -1,4 +1,4 @@
-//! A pasted `tau://pair?…` invite, parsed by [`InviteParts`] before anything is sent.
+//! A pasted `hn-code://pair?…` invite, parsed by [`InviteParts`] before anything is sent.
 use crate::prelude::*;
 
 use std::fmt;
@@ -65,14 +65,14 @@ pub(crate) fn parse(uri: &SecretText, label: &str, device_name: &str) -> Result<
     })
 }
 
-/// This device's default name: the host name, else `tau-gui`.
+/// This device's default name: the host name, else `hn-code-gui`.
 pub(crate) fn default_device_name() -> String {
     ["HOSTNAME", "COMPUTERNAME"]
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())
         .map(|name| truncate(name.trim(), MAX_NAME))
         .find(|name| !name.is_empty())
-        .unwrap_or_else(|| String::from("tau-gui"))
+        .unwrap_or_else(|| String::from("hn-code-gui"))
 }
 
 fn bounded(text: &str, what: &str) -> Result<String, Error> {

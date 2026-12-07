@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApplyStrategy, ApplyTarget, ApprovalTimeout, Argv,
     Attachment, AttachmentName, BackgroundPayload, BranchName, CommandDigest, CommandDigestBuilder,
     CommandKind, ContentPreview, Delivery, EditCommand, Effect, EnqueueCommand, ExecuteCommand,
@@ -307,18 +307,18 @@ fn digest_bytes_are_frozen() {
     let frozen = [
         (
             WorkCommand::Stop(StopScope::Everything),
-            "06f858e62cf681be04cf0483513c788975de846b5b3a43cf660cc3f9901ee764",
+            "2aad7e7cb475599219a3626a920a84883e59a4c40a998ed21e86c1a626eca68a",
         ),
         (
             turn_command("fix the test"),
-            "b1f06e451cbd55dc3d6b76cca9b3f12bc17a906bde85ac11c1e510151ed98178",
+            "dfea3b38468031fc96c0941942f8256d67bb7b72174bb5472db7c69951c29f58",
         ),
         (
             WorkCommand::Retry(RetryCommand {
                 item: item(1),
                 overrides: None,
             }),
-            "a9b5d073eb72bac3b78519335b8eb6522760b35504460f2568b909d40604c911",
+            "1c890b9339dc9f318253092666ec1fc10dda7f80151a8963d94e10b7cfdc5432",
         ),
     ];
     for (command, expected) in frozen {

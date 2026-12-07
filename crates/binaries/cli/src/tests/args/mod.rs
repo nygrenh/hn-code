@@ -141,7 +141,7 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
         ),
         // Invites and codes are never accepted as arguments.
         (
-            vec!["masters", "add", "tau://pair?code=00"],
+            vec!["masters", "add", "hn-code://pair?code=00"],
             Fails(ClapKind::UnknownArgument),
         ),
         (
@@ -200,13 +200,20 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
             Fails(ClapKind::InvalidValue),
         ),
         (
-            vec!["projects", "add", "tau", "/srv/tau", "--branch", "main"],
+            vec![
+                "projects",
+                "add",
+                "hn-code",
+                "/srv/hn-code",
+                "--branch",
+                "main",
+            ],
             Parses(
-                |cli| matches!(&cli.command, Some(Command::Projects(ProjectsCommand::Add(add))) if add.path == "/srv/tau"),
+                |cli| matches!(&cli.command, Some(Command::Projects(ProjectsCommand::Add(add))) if add.path == "/srv/hn-code"),
             ),
         ),
         (
-            vec!["projects", "add", "tau"],
+            vec!["projects", "add", "hn-code"],
             Fails(ClapKind::MissingRequiredArgument),
         ),
         (
@@ -815,7 +822,7 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
 #[test]
 fn argument_table_parses_or_refuses_each_row() {
     for (args, expect) in table() {
-        let argv = std::iter::once("tau").chain(args.iter().copied());
+        let argv = std::iter::once("hn-code").chain(args.iter().copied());
         match (parse(argv), expect) {
             (Ok(cli), Expect::Parses(check)) => {
                 assert!(check(&cli), "{args:?} parsed into {cli:?}")

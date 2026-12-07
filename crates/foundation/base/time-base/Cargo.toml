@@ -1,5 +1,5 @@
 [package]
-name = "tau-time-base"
+name = "hn-code-time-base"
 version.workspace = true
 edition.workspace = true
 publish = false

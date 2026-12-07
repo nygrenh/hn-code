@@ -23,7 +23,7 @@ impl RuleKind {
     }
 }
 
-/// What a rule lets Tau do, in words.
+/// What a rule lets hn-code do, in words.
 pub(crate) const fn effect_label(effect: ToolEffect) -> &'static str {
     match effect {
         ToolEffect::ReadWorkspace => "Read project files",

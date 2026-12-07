@@ -4,14 +4,14 @@ use crate::prelude::*;
 use std::path::PathBuf;
 
 /// Help text.
-pub(crate) const USAGE: &str = "usage: tau-gui [--demo | --reset-db] [--config-dir <dir>]
+pub(crate) const USAGE: &str = "usage: hn-code-gui [--demo | --reset-db] [--config-dir <dir>]
 
   --demo               show built-in sample sessions
   --reset-db           delete paired master registry, outbox and offline cache,
                        then exit without opening a window (no confirmation)
                        device keys and preferences are preserved
   --config-dir <dir>   client config: paired masters, device keys, UI state
-                       (default: TAU_CONFIG_DIR, then the platform dir)
+                       (default: HN_CODE_CONFIG_DIR, then the platform dir)
   -h, --help           print this help";
 
 /// What the process should do.

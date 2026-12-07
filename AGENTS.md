@@ -1,17 +1,17 @@
-# Tau development conventions
+# hn-code development conventions
 
 ## Workspace layout
 
 - Crate directories use concise kebab-case names: `crates/<category>/<crate>`.
-- Internal Cargo package names use the `tau-` namespace, for example `tau-event-log`.
+- Internal Cargo package names use the `hn-code-` namespace, for example `hn-code-event-log`.
 - Keep dependency direction aligned with the crate plan. Lower layers must not depend on domain, application, transport, or executable crates.
 - Keep protocol DTOs, domain types, and persistence row types separate. Convert explicitly at boundaries.
 - Crate graph rules, enforced by `scripts/check_crate_graph.*` in `scripts/verify.sh`:
   - `crates/protocol/protocol` has no domain or application dependencies.
-  - `tau-event-records` is the only protocol-category crate that domain crates may use.
-  - Wire-to-domain conversion lives only in `tau-master-endpoint` and `tau-client-state`.
+  - `hn-code-event-records` is the only protocol-category crate that domain crates may use.
+  - Wire-to-domain conversion lives only in `hn-code-master-endpoint` and `hn-code-client-state`.
   - Application crates never depend on concrete adapters.
-  - Core crates never depend on `crates/client/*`; client crates never depend on `crates/application/*`, `tau-session-sqlite`, or `tau-master-sqlite`.
+  - Core crates never depend on `crates/client/*`; client crates never depend on `crates/application/*`, `hn-code-session-sqlite`, or `hn-code-master-sqlite`.
 
 ## Compatibility
 
@@ -49,7 +49,7 @@
 
 - The ripgrep practices are engineering guidance, not a mandate to add a
   search engine, matcher hierarchy, SIMD, unsafe code, or a benchmark suite to
-  Tau. Use the practice that matches Tau's event/protocol workload and record
+  hn-code. Use the practice that matches hn-code's event/protocol workload and record
   non-applicable practices as accepted exceptions.
 - The current project scope has no benchmark harness, benchmark CI job,
   latency budget, allocation budget, allocator change, SIMD/unsafe fast path,
@@ -80,7 +80,7 @@
 - Move tests from large implementation files to `src/tests/mod.rs`; use integration tests when testing the public API.
 - Keep implementation modules private or pub(crate) unless their module path is a supported API. Public module paths and root re-exports are compatibility commitments.
 - Crate roots declare `pub mod prelude;` and `pub mod re_exports;` when those support modules are public; keep their bodies in `src/prelude.rs` and `src/re_exports.rs`, never inline in `lib.rs` or `main.rs`.
-- Every Rust source file under a crate's `src` tree begins with `use crate::prelude::*;` after inner attributes and inner documentation. The crate roots and the `prelude.rs`/`re_exports.rs` support files are exceptions. The Tau convention checker autofixes this layout and must remain enabled in hk.
+- Every Rust source file under a crate's `src` tree begins with `use crate::prelude::*;` after inner attributes and inner documentation. The crate roots and the `prelude.rs`/`re_exports.rs` support files are exceptions. The hn-code convention checker autofixes this layout and must remain enabled in hk.
 - A module split is justified by an independent responsibility or compatibility
   boundary, not by line count alone. Preserve supported root re-exports while
   moving implementation behind private modules.
@@ -92,10 +92,10 @@
 
 ## API design
 
-- Tau APIs use Rust vocabulary for casing, getters, iterators, constructors,
+- hn-code APIs use Rust vocabulary for casing, getters, iterators, constructors,
   and as_/to_/into_; single-value conversions use
   From/TryFrom/AsRef/AsMut, not direct Into/TryInto impls.
-- Tau uses distinct newtypes for semantically distinct identifiers, hashes,
+- hn-code uses distinct newtypes for semantically distinct identifiers, hashes,
   units, and validated values. A mode/choice uses an enum, struct, tuple, or
   newtype instead of an ambiguous positional bool/Option.
 - Invariant-bearing fields stay private. Public fields are limited to
@@ -117,7 +117,7 @@
 - Public semantic identifiers, hashes, timestamps, units, and validated values
   have one owner. A protocol representation is a separate wire type with one
   explicit conversion; do not publish a raw digest alias for a domain identity.
-- Exception: identifier newtypes in `tau-id-base` derive Serde transparently
+- Exception: identifier newtypes in `hn-code-id-base` derive Serde transparently
   and are used directly in wire DTOs and event records. No other domain type
   gains Serde.
 
@@ -126,7 +126,7 @@
 - Do not add `anyhow` or `thiserror`.
 - Every fallible crate owns its `Error` and `ErrorKind`.
 - Define one crate-local error-construction macro per fallible crate using `error-base`.
-- Construct Tau errors through that macro, not direct `Error::new` calls.
+- Construct hn-code errors through that macro, not direct `Error::new` calls.
 - Use short error-kind syntax:
 
   ```rust
@@ -138,7 +138,7 @@
 - Error categories are semantic and machine-readable; messages are human-readable.
 - Protocol error responses are separate stable wire DTOs.
 - Wire error codes are produced by exactly one mapping function in
-  `tau-master-endpoint`. Durable outcomes are never RPC errors; there is no
+  `hn-code-master-endpoint`. Durable outcomes are never RPC errors; there is no
   `Unknown` outcome.
 - Display contains the concise safe human message. ErrorKind or a dedicated
   wire code carries machine-readable classification; internal debug
@@ -183,7 +183,7 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
 
 - Put shared external dependencies in the lowest logical base crate.
 - Keep base preludes and re-exports narrow and intentional; do not glob-import upstream preludes into public APIs.
-- Ordinary Tau APIs do not expose whole upstream crates, SQLx pools,
+- Ordinary hn-code APIs do not expose whole upstream crates, SQLx pools,
   persistence rows, migration helpers, or implementation facades. An
   unavoidable upstream type has an explicit supported compatibility surface.
 - Protocol DTOs own wire representation and codec-facing Serde. Domain and
@@ -191,7 +191,7 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
   an optional serde feature requires an explicit boundary decision.
 - Public dependencies, aliases, trait bounds, and conversion implementations
   do not leak replaceable implementation dependencies from a stable-facing
-  Tau API.
+  hn-code API.
 - SQLite adapters configure migrations and required connection-local pragmas
   on every supported construction path. Injected pools are rejected, wrapped,
   or validated before use; raw pools are internal or test-only.
@@ -204,13 +204,13 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
   `query_as!`, `query_scalar!`, and their file variants); runtime query
   functions are not permitted. SQLx builds and checks require `SQLX_OFFLINE=1`
   and checked query metadata must be kept up to date.
-- Whole upstream crates are never re-exported from ordinary Tau APIs. Keep
+- Whole upstream crates are never re-exported from ordinary hn-code APIs. Keep
   `serde`, `serde_json`, `clap`, `tracing-subscriber`, and equivalent
   implementation crates private, or isolate a deliberately unstable adapter
   whose upstream compatibility contract is explicit.
 - A selected upstream type in a public signature (`Uuid`, `OffsetDateTime`,
   `Bytes`, hash types, Snow state, or similar) is either an explicitly
-  supported compatibility surface or is wrapped in a Tau-owned boundary type.
+  supported compatibility surface or is wrapped in a hn-code-owned boundary type.
   Do not replace such a type silently.
 - Direct Serde DTO conversion is a format/diagnostic adapter, not an untrusted
   frame boundary. `JsonCodec` or the owning validated codec remains
@@ -222,14 +222,14 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
   broad dependency features such as Tokio `full` without a bounded policy
   decision.
 - Transport is raw I/O; it must not own protocol, synchronization, crypto policy, or persistence.
-- `tau-client-state` is sans-I/O: no tokio, transport, crypto, or key-store dependency.
+- `hn-code-client-state` is sans-I/O: no tokio, transport, crypto, or key-store dependency.
 - SQLite adapters own their schemas and migrations. One session database represents one session; global indexes belong to the master database.
 - Each schema crate has its own `.sqlx/`, generated by `scripts/sqlx-prepare.sh` and checked per crate by `scripts/verify.sh`. Migrations start at 0001 per crate.
-- Every SQLite open goes through `tau-storage-base::open_sqlite`.
+- Every SQLite open goes through `hn-code-storage-base::open_sqlite`.
 
 ## Event and wire format
 
-- Event and wire bodies are frozen per kind from 1.0. Until then a body change is deliberate: update its encoded-body snapshot (`TAU_UPDATE_SNAPSHOTS=1` with the snapshot tests in `tau-event-records` and `tau-protocol`) and wipe stored session databases. Kind registries are append-only `u16` values; codes are open; evolution happens through `ext` tails. Forbidden serde attributes are rejected by the lint test.
+- Event and wire bodies are frozen per kind from 1.0. Until then a body change is deliberate: update its encoded-body snapshot (`HN_CODE_UPDATE_SNAPSHOTS=1` with the snapshot tests in `hn-code-event-records` and `hn-code-protocol`) and wipe stored session databases. Kind registries are append-only `u16` values; codes are open; evolution happens through `ext` tails. Forbidden serde attributes are rejected by the lint test.
 - `MAX_EVENT_BYTES` is 32 KiB and every event fits the 64 KiB frame; larger content is stored as blobs.
 
 ## Documentation
@@ -246,7 +246,7 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
   and cleanup guarantees.
 - One supervised actor per session is the single writer of its database.
   Library crates have no process-global mutable statics (enforced by the
-  tau-conventions check). Test fault injection goes only through test-only
+  hn-code-conventions check). Test fault injection goes only through test-only
   constructors.
 - Synchronous filesystem, process, CPU-heavy, and other potentially blocking
   work is isolated from async executor workers. Runtime coupling is
@@ -257,9 +257,9 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
 
 ## Platforms
 
-- `tau-master` supports Unix and Windows. Platform-specific code lives behind
+- `hn-code-master` supports Unix and Windows. Platform-specific code lives behind
   small per-platform modules. `unsafe` is allowed only in
-  `tau-process-tree-base`'s Windows job module, each block with a `SAFETY`
+  `hn-code-process-tree-base`'s Windows job module, each block with a `SAFETY`
   comment.
 
 ## Verification
@@ -304,7 +304,7 @@ nix develop --command cargo nextest run --workspace --all-targets
 nix develop --command cargo nextest run --workspace --all-features --all-targets
 nix develop --command cargo test --workspace --doc --all-features
 nix develop --command cargo clippy --workspace --all-targets --all-features -- -D warnings
-nix develop --command hk run tau-conventions --all --check
+nix develop --command hk run hn-code-conventions --all --check
 nix develop --command env PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_check_conventions.py
 nix develop --command scripts/check_crate_graph.*
 nix develop --command scripts/sqlx-prepare.sh -p <schema-crate> --check   # per crate with .sqlx/
@@ -339,23 +339,23 @@ nix develop .#fuzz --command cargo fuzz build --fuzz-dir fuzz
 Run the Windows check when touching platform code: process execution,
 filesystem permissions, the admin channel, or signals.
 
-### Local dev session (`scripts/tau-dev-zellij.sh`)
+### Local dev session (`scripts/hn-code-dev-zellij.sh`)
 
 - The script starts a Zellij session with a master pane and a client pane,
   each auto-rebuilding via `watchexec` on source changes. State lives in
-  `.tau/`; the client pane pairs through `tau-master invite | tau masters add`
+  `.hn-code/`; the client pane pairs through `hn-code-master invite | hn-code masters add`
   and creates a project, profile and session on first run.
-- `TAU_DATA_DIR` is the master data directory; `TAU_CONFIG_DIR` is the CLI's.
-  Logs live under `$TAU_DATA_DIR/logs`.
+- `HN_CODE_DATA_DIR` is the master data directory; `HN_CODE_CONFIG_DIR` is the CLI's.
+  Logs live under `$HN_CODE_DATA_DIR/logs`.
 - Processes call `process_base::init_tracing`, which writes structured
-  logs to stderr and, when `TAU_LOG_FILE` is set, also appends them to a file.
+  logs to stderr and, when `HN_CODE_LOG_FILE` is set, also appends them to a file.
   Read those files (e.g. `tail -f` on the log under the data dir) instead of
   a Zellij pane's screen: `zellij action dump-screen` needs an attached
   interactive client and does not work from a non-TTY shell, and scrollback
-  is lossy under high-volume `TAU_LOG=debug` output.
+  is lossy under high-volume `HN_CODE_LOG=debug` output.
 - The inline TUI renders into the terminal, so its pane cannot be read by
   an agent; use logs.
-- `TAU_LOG` (an `EnvFilter` expression, e.g. `debug` or `tau_master=debug`)
+- `HN_CODE_LOG` (an `EnvFilter` expression, e.g. `debug` or `hn_code_master=debug`)
   controls verbosity.
 
 ### Hooks

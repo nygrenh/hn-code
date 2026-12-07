@@ -13,13 +13,13 @@ use agent::{
     re_exports::{BoxStream, CancellationToken},
 };
 use futures_util::StreamExt;
+use hn_code_agent_openrouter::{
+    OpenRouterConfig, OpenRouterProvider, Reasoning, ReasoningEffort, model_provider,
+};
 use httpmock::{Method::POST, MockServer};
 use id_base::TurnId;
 use serde_json::{Value, json};
 use std::{error::Error as StdError, io, time::Duration};
-use tau_agent_openrouter::{
-    OpenRouterConfig, OpenRouterProvider, Reasoning, ReasoningEffort, model_provider,
-};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -124,7 +124,7 @@ async fn request_carries_auth_title_and_openrouter_fields() {
             when.method(POST)
                 .path(PATH)
                 .header("authorization", format!("Bearer {SECRET}"))
-                .header("x-openrouter-title", "Tau")
+                .header("x-openrouter-title", "hn-code")
                 .header("accept", "text/event-stream")
                 .json_body_includes(r#"{"models":["openai/gpt-5"]}"#)
                 .json_body_includes(r#"{"reasoning":{"effort":"high"}}"#)

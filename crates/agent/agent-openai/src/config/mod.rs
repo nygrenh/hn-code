@@ -61,9 +61,9 @@ impl OpenAiConfig {
     /// # Example
     ///
     /// ```
-    /// use tau_agent_openai::OpenAiConfig;
+    /// use hn_code_agent_openai::OpenAiConfig;
     ///
-    /// # fn main() -> Result<(), tau_agent_openai::Error> {
+    /// # fn main() -> Result<(), hn_code_agent_openai::Error> {
     /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini")?;
     /// assert_eq!(config.model(), "gpt-4o-mini");
     /// # Ok(())
@@ -83,9 +83,9 @@ impl OpenAiConfig {
     /// # Example
     ///
     /// ```
-    /// use tau_agent_openai::OpenAiConfig;
+    /// use hn_code_agent_openai::OpenAiConfig;
     ///
-    /// # fn main() -> Result<(), tau_agent_openai::Error> {
+    /// # fn main() -> Result<(), hn_code_agent_openai::Error> {
     /// let config = OpenAiConfig::try_new_with_base_url(
     ///     "sk-test-key",
     ///     "gpt-4o-mini",
@@ -127,9 +127,9 @@ impl OpenAiConfig {
     /// # Example
     ///
     /// ```
-    /// use tau_agent_openai::{OpenAiConfig, ReasoningEffort};
+    /// use hn_code_agent_openai::{OpenAiConfig, ReasoningEffort};
     ///
-    /// # fn main() -> Result<(), tau_agent_openai::Error> {
+    /// # fn main() -> Result<(), hn_code_agent_openai::Error> {
     /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini")?
     ///     .with_max_tokens(512)?
     ///     .with_temperature(0.7)?

@@ -1,11 +1,11 @@
 //! Deadline expiry and cancellation kill and reap a stalled git process group.
 use crate::support::Fixture;
+use hn_code_worktree_git::GitWorkspace;
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use tau_worktree_git::GitWorkspace;
 use worktree::{
     ErrorKind, OperationControl, RepositoryPath, Workspace, re_exports::CancellationToken,
 };

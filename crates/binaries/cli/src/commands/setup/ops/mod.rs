@@ -28,7 +28,7 @@ pub(in crate::commands::setup) struct ModelPage {
 /// Operations of the setup flows. Every call is bounded by the client's
 /// request deadline; a dropped call may still take effect on the master.
 pub(in crate::commands::setup) trait Ops {
-    /// Starts (or reuses) the Tau server on this computer. With `invite`
+    /// Starts (or reuses) the hn-code server on this computer. With `invite`
     /// it also returns a single-use connection link.
     async fn start_local(&mut self, invite: bool) -> Result<Option<Zeroizing<String>>, Error>;
     /// Pairs this device under `device_name`; returns the master's id.

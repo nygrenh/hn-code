@@ -20,7 +20,8 @@ use super::{msg, one_line, text_btn};
 
 /// Marks a row whose change is held in memory only.
 const UNSAVED: &str = "not saved";
-const UNSAVED_TIP: &str = "Held in memory only: lost if Tau exits before the master confirms it";
+const UNSAVED_TIP: &str =
+    "Held in memory only: lost if hn-code exits before the master confirms it";
 
 pub(super) fn lane_view<'a>(
     app: &'a App,

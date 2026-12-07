@@ -82,7 +82,7 @@ impl LocalMaster {
         if invite == InviteRequest::None {
             return Ok(None);
         }
-        if !uri.starts_with("tau://pair?") || uri.lines().count() != 1 {
+        if !uri.starts_with("hn-code://pair?") || uri.lines().count() != 1 {
             return Err(process_err!(Startup, "master pairing output is invalid"));
         }
         Ok(Some(uri.to_owned()))
@@ -104,7 +104,7 @@ mod tests {
     }
     #[test]
     fn missing_executable_preserves_io_source() {
-        let error = LocalMaster::at("missing-tau-master-executable")
+        let error = LocalMaster::at("missing-hn-code-master-executable")
             .start_background(
                 Path::new("data"),
                 Duration::from_secs(1),
@@ -119,12 +119,12 @@ mod tests {
     #[test]
     fn a_failed_start_surfaces_the_masters_own_cause() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("tau-process-base-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hn-code-process-base-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("fake-master");
         std::fs::write(
             &script,
-            "#!/bin/sh\necho 'tau-master: port 9 is already in use (config)' >&2\nexit 2\n",
+            "#!/bin/sh\necho 'hn-code-master: port 9 is already in use (config)' >&2\nexit 2\n",
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -141,7 +141,7 @@ mod tests {
     fn no_invite_request_passes_no_flag_and_returns_no_uri() {
         use std::os::unix::fs::PermissionsExt;
         let dir =
-            std::env::temp_dir().join(format!("tau-process-base-noinv-{}", std::process::id()));
+            std::env::temp_dir().join(format!("hn-code-process-base-noinv-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("fake-master");
         // Fails when `--invite` is passed.

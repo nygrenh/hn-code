@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use protocol::ClientBody;
-use tau_client_runtime::re_exports::view::{ClientEvent, Intent, IntentFailure, IntentStatus};
-use tau_client_runtime::{
+use hn_code_client_runtime::re_exports::view::{ClientEvent, Intent, IntentFailure, IntentStatus};
+use hn_code_client_runtime::{
     ClientRuntime, ErrorKind, MasterKey, MemoryRegistry, RuntimeConfig, RuntimeEvent,
 };
+use protocol::ClientBody;
 
 use crate::common::{Fixture, bounded, config, deadline, wait_event, wait_ready};
 use crate::fake::{FakeMaster, Options, Seen};
@@ -102,9 +102,9 @@ async fn zero_capacities_are_rejected_before_anything_starts() {
                 ..config()
             },
             keys,
-            tau_client_runtime::RuntimeStores {
+            hn_code_client_runtime::RuntimeStores {
                 registry: Some(Arc::new(MemoryRegistry::new())),
-                ..tau_client_runtime::RuntimeStores::default()
+                ..hn_code_client_runtime::RuntimeStores::default()
             },
         )
         .await

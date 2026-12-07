@@ -16,7 +16,7 @@ const POLL: Duration = Duration::from_millis(50);
 /// The command that shows `body` as a desktop notification.
 pub(crate) fn command(body: &str) -> Command {
     let mut cmd = Command::new("notify-send");
-    cmd.args(["--app-name=Tau", "--", "Tau", body])
+    cmd.args(["--app-name=hn-code", "--", "hn-code", body])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

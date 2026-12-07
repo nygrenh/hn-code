@@ -4,11 +4,11 @@ use crate::prelude::*;
 fn event_hash_matches_known_answer_vectors() {
     assert_eq!(
         EventHash::of_record(b"").to_string(),
-        "2de476bd80698366e3ae3e50bc01a2fcd0ca9743db1cd7f9dca04be088c3b3f9"
+        "46a9a5b8a3e0b8447e09d0de8abe97fa6b241857e565cf7439c6e292277c6e91"
     );
     assert_eq!(
         EventHash::of_record(b"abc").to_string(),
-        "1be12f8685c26aab52b3cfe62eb82265fb449129b3ce3ba800f25b279ea1b71d"
+        "1626631fdaf666a9e312705f388db321c6fdc8e841d34237ed67c19d662b4f31"
     );
 }
 
@@ -27,17 +27,17 @@ fn tagged_hasher_prefixes_the_tag() {
     let mut tagged = Sha256Hasher::tagged(DomainTag::EVENT_V1);
     tagged.update(b"abc");
     let mut manual = Sha256Hasher::new();
-    manual.update(b"tau:event:v1\0abc");
+    manual.update(b"hn-code:event:v1\0abc");
     assert_eq!(tagged.finalize(), manual.finalize());
 }
 
 #[test]
 fn registered_tags_are_exact_and_distinct() {
-    assert_eq!(DomainTag::COMMAND_V1.as_bytes(), b"tau:command:v1\0");
-    assert_eq!(DomainTag::EVENT_V1.as_bytes(), b"tau:event:v1\0");
-    assert_eq!(DomainTag::MASTER_ID_V1.as_bytes(), b"tau:master-id:v1");
-    assert_eq!(DomainTag::DEVICE_ID_V1.as_bytes(), b"tau:device-id:v1");
-    assert_eq!(DomainTag::INVITE_CODE_V1.as_bytes(), b"tau:invite:v1");
+    assert_eq!(DomainTag::COMMAND_V1.as_bytes(), b"hn-code:command:v1\0");
+    assert_eq!(DomainTag::EVENT_V1.as_bytes(), b"hn-code:event:v1\0");
+    assert_eq!(DomainTag::MASTER_ID_V1.as_bytes(), b"hn-code:master-id:v1");
+    assert_eq!(DomainTag::DEVICE_ID_V1.as_bytes(), b"hn-code:device-id:v1");
+    assert_eq!(DomainTag::INVITE_CODE_V1.as_bytes(), b"hn-code:invite:v1");
     for (index, tag) in DomainTag::ALL.iter().enumerate() {
         for other in DomainTag::ALL.iter().skip(index + 1) {
             assert_ne!(tag, other);
@@ -88,7 +88,7 @@ fn debug_names_the_semantic_type() {
     );
     assert_eq!(
         format!("{:?}", DomainTag::EVENT_V1),
-        "DomainTag(tau:event:v1\\x00)"
+        "DomainTag(hn-code:event:v1\\x00)"
     );
 }
 

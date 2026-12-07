@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use tau_process_tree_base::{ErrorKind, Job, spawn};
+use hn_code_process_tree_base::{ErrorKind, Job, spawn};
 use tokio::process::Command;
 
 /// Upper bound for any single test wait.
@@ -23,7 +23,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
-            "tau-process-tree-{}-{}",
+            "hn-code-process-tree-{}-{}",
             std::process::id(),
             FIXTURES.fetch_add(1, Ordering::Relaxed)
         ));
@@ -123,7 +123,7 @@ async fn a_natural_exit_leaves_an_empty_job() {
 
 #[tokio::test]
 async fn a_missing_program_is_a_spawn_error() {
-    let mut command = Command::new("tau-process-tree-missing-program.exe");
+    let mut command = Command::new("hn-code-process-tree-missing-program.exe");
     let error = spawn(&mut command).expect_err("missing program");
     assert_eq!(error.kind(), ErrorKind::Spawn);
 }

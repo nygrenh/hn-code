@@ -1,10 +1,10 @@
-//! `tau-master invite` offline and against a running master.
+//! `hn-code-master invite` offline and against a running master.
 
 use crate::common::Dirs;
 
-/// The value of `name` in a `tau://pair?…` query.
+/// The value of `name` in a `hn-code://pair?…` query.
 fn param<'a>(uri: &'a str, name: &str) -> Option<&'a str> {
-    uri.strip_prefix("tau://pair?")?
+    uri.strip_prefix("hn-code://pair?")?
         .split('&')
         .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
 }
@@ -24,7 +24,7 @@ async fn invite_offline_prints_only_a_pair_uri_and_keeps_the_identity() {
     assert_eq!(first.code, 0, "{first:?}");
     let uri = first.stdout.trim_end();
     assert_eq!(first.stdout.lines().count(), 1, "{first:?}");
-    assert!(uri.starts_with("tau://pair?"), "{first:?}");
+    assert!(uri.starts_with("hn-code://pair?"), "{first:?}");
     assert_eq!(param(uri, "endpoint"), Some("ws%3A%2F%2F127.0.0.1%3A4999"));
     assert_eq!(param(uri, "label"), Some("my%20phone"));
     assert_eq!(param(uri, "code").map(str::len), Some(32));
@@ -53,7 +53,7 @@ async fn invite_offline_without_an_endpoint_uses_the_listen_address() {
         crate::common::RUN_BOUND,
         command
             .args(["invite"])
-            .env("TAU_LISTEN", "127.0.0.1:4777")
+            .env("HN_CODE_LISTEN", "127.0.0.1:4777")
             .output(),
     )
     .await
@@ -109,7 +109,7 @@ async fn background_reuses_running_master_without_changing_its_listener() {
         .await;
     assert_eq!(run.code, 0, "{run:?}");
     assert_eq!(run.stdout.lines().count(), 1);
-    assert!(run.stdout.starts_with("tau://pair?"), "{run:?}");
+    assert!(run.stdout.starts_with("hn-code://pair?"), "{run:?}");
     assert!(master.terminate().await.success());
 }
 

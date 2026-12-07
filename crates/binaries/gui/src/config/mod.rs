@@ -18,7 +18,7 @@ pub(crate) fn reset_db(explicit: Option<&Path>) -> Result<(), Error> {
     let dir = config_dir(explicit).ok_or_else(|| {
         gui_err!(
             LocalState,
-            "no config directory: set TAU_CONFIG_DIR or --config-dir"
+            "no config directory: set HN_CODE_CONFIG_DIR or --config-dir"
         )
     })?;
     let path = dir.join("client.db");
@@ -31,7 +31,7 @@ pub(crate) fn reset_db(explicit: Option<&Path>) -> Result<(), Error> {
     })
 }
 
-/// The client config directory: explicit, `TAU_CONFIG_DIR`, then the platform default.
+/// The client config directory: explicit, `HN_CODE_CONFIG_DIR`, then the platform default.
 pub(crate) fn config_dir(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(dir) = explicit {
         return Some(dir.to_path_buf());
@@ -41,15 +41,15 @@ pub(crate) fn config_dir(explicit: Option<&Path>) -> Option<PathBuf> {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
     };
-    if let Some(dir) = from("TAU_CONFIG_DIR") {
+    if let Some(dir) = from("HN_CODE_CONFIG_DIR") {
         return Some(dir);
     }
     if cfg!(windows) {
-        return from("APPDATA").map(|dir| dir.join("tau"));
+        return from("APPDATA").map(|dir| dir.join("hn-code"));
     }
     from("XDG_CONFIG_HOME")
-        .map(|dir| dir.join("tau"))
-        .or_else(|| from("HOME").map(|home| home.join(".config").join("tau")))
+        .map(|dir| dir.join("hn-code"))
+        .or_else(|| from("HOME").map(|home| home.join(".config").join("hn-code")))
 }
 
 /// The UI state file inside `dir`.

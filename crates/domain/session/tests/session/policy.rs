@@ -1,7 +1,7 @@
 //! The mode × effect table, rule matching and policy changes.
 
 use event_records::EffectSet;
-use tau_session::{
+use hn_code_session::{
     AllowRule, ErrorKind, IdSource, MAX_LIVE_RULES, Policy, ToolArgs, ToolDecision, ValidationRule,
     re_exports::{
         AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Effect, Mode, RuleId,

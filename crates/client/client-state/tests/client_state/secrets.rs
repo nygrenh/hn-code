@@ -1,17 +1,17 @@
 //! Secrets never reach `Debug`, on any path through the core.
 
-use id_base::{InviteId, ProfileId};
-use protocol::{
-    ClientBody, ErrorDetail, HasSecret, NotFoundEntity, ProfileInfo, ProfileParamsW,
-    ProfileUpdated, ProviderKindCode, Replayed, ServerBody, UnixMillis, WireActor,
-};
-use tau_client_state::view::{
+use hn_code_client_state::view::{
     DeviceKind, Intent, IntentFailure, IntentReply, IntentStatus, Mutation, MutationKind,
     NotFoundEntity as NotFoundView, PairingSecret, PairingTicket, ProfileParams, ProviderView,
     RpcFailureDetail, SecretBytes,
 };
-use tau_client_state::{
+use hn_code_client_state::{
     CacheMode, ClientConfig, Effect, Input, OutboxDurability, StoreWrite, TransportEvent,
+};
+use id_base::{InviteId, ProfileId};
+use protocol::{
+    ClientBody, ErrorDetail, HasSecret, NotFoundEntity, ProfileInfo, ProfileParamsW,
+    ProfileUpdated, ProviderKindCode, Replayed, ServerBody, UnixMillis, WireActor,
 };
 
 use crate::common::{Harness, MASTER_KEY, master, sends, statuses, welcome};
@@ -64,7 +64,7 @@ fn api_key_is_absent_from_the_debug_of_every_stage() {
     assert_clean(&format!("{intent:?}"));
     assert_clean(&format!(
         "{:?}",
-        Input::Intent(tau_client_state::view::IntentId::new(1), add_profile())
+        Input::Intent(hn_code_client_state::view::IntentId::new(1), add_profile())
     ));
 
     let mut harness = Harness::ready();
@@ -97,7 +97,7 @@ fn pairing_code_is_absent_from_debug_but_reaches_the_wire() {
     ));
     let mut harness = Harness::new();
     harness.add_master(Some(ticket()));
-    harness.transport(tau_client_state::TransportEvent::Connected);
+    harness.transport(hn_code_client_state::TransportEvent::Connected);
     harness.handshake(MASTER_KEY);
     let effects: Vec<Effect> = harness.notice(welcome(None));
     assert_clean(&format!("{effects:?}"));
@@ -168,7 +168,7 @@ fn replaced_api_key_is_absent_from_debug_and_never_stored() {
     assert_clean(&format!(
         "{:?}",
         Input::Intent(
-            tau_client_state::view::IntentId::new(1),
+            hn_code_client_state::view::IntentId::new(1),
             Intent::Mutate(set_secret(API_KEY))
         )
     ));

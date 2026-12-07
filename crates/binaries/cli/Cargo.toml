@@ -1,5 +1,5 @@
 [package]
-name = "tau-cli"
+name = "hn-code-cli"
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -7,7 +7,7 @@ publish = false
 workspace = true
 
 [[bin]]
-name = "tau"
+name = "hn-code"
 path = "src/main.rs"
 
 [dependencies]

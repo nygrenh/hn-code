@@ -1,4 +1,4 @@
-//! `tau-master devices list|revoke`: the paired devices, read straight from `master.db`.
+//! `hn-code-master devices list|revoke`: the paired devices, read straight from `master.db`.
 //! Revoking goes through the running master's admin socket, which also closes the device's
 //! connections, or straight to `master.db` while no master runs. Either may revoke the last
 //! device, which no paired client can (S3-1 §7.4).

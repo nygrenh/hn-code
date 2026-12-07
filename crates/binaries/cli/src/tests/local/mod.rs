@@ -75,14 +75,14 @@ fn unreachable_text_names_the_master_and_address_and_the_fix() {
         local.contains("\"work\"") && local.contains("ws://127.0.0.1:4321"),
         "{local}"
     );
-    assert!(local.contains("tau master start"), "{local}");
+    assert!(local.contains("hn-code master start"), "{local}");
     let remote = unreachable_message(Some(&record("wss://box.example:443")), true);
     assert!(
         remote.contains("in time") && remote.contains("box.example"),
         "{remote}"
     );
     assert!(
-        remote.contains("network") && !remote.contains("tau master start"),
+        remote.contains("network") && !remote.contains("hn-code master start"),
         "{remote}"
     );
     assert_eq!(

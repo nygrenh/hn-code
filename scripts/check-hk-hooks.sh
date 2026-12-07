@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
 cd "${repo_root}"
 
-hooks=(pre-commit post-commit tau-conventions)
+hooks=(pre-commit post-commit hn-code-conventions)
 
 for hook in "${hooks[@]}"; do
 	key="hook.hk-${hook}.command"

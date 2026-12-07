@@ -1,5 +1,5 @@
 [package]
-name = "tau-crypto"
+name = "hn-code-crypto"
 version.workspace = true
 edition.workspace = true
 publish = false

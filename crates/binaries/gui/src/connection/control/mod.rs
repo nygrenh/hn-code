@@ -118,7 +118,7 @@ impl LocalControl {
         }
     }
 
-    /// Whether to offer "Start it": the local master is not running and Tau cannot reach it.
+    /// Whether to offer "Start it": the local master is not running and hn-code cannot reach it.
     pub(crate) fn offers_start(&self, c: &Connections, entry: &MasterEntry) -> bool {
         self.busy.is_none()
             && !c.starting_local
@@ -190,7 +190,7 @@ impl App {
             return Task::none();
         }
         if c.local_data_dir.is_none() {
-            c.fail("Tau has no place to keep a master on this computer.");
+            c.fail("hn-code has no place to keep a master on this computer.");
             return Task::none();
         }
         c.ok(action.progress());

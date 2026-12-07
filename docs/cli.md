@@ -1,58 +1,58 @@
-# Using Tau
+# Using hn-code
 
-How to drive sessions from the `tau` CLI, the inline TUI and `tau-gui`. `tau --help` and `tau <command> --help` list every flag and its limits.
+How to drive sessions from the `hn-code` CLI, the inline TUI and `hn-code-gui`. `hn-code --help` and `hn-code <command> --help` list every flag and its limits.
 
 ## Config directory and `client.db`
 
-The CLI and `tau-gui` share one config directory: `--config-dir` or `TAU_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tau`, `~/.config/tau`, or `%APPDATA%\tau` on Windows. It holds:
+The CLI and `hn-code-gui` share one config directory: `--config-dir` or `HN_CODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/hn-code`, `~/.config/hn-code`, or `%APPDATA%\hn-code` on Windows. It holds:
 
 - `client.db`: the master registry, the durable outbox of unconfirmed changes, and the offline cache of session lists and transcripts. Both clients may have it open at once.
 - `keys/`: this device's key for each master. Keys never enter `client.db`.
 
 A `client.db` that SQLite cannot read, or whose schema this build does not know, is replaced by a fresh one. The registered masters are kept when they can still be read; unconfirmed changes and the cache are dropped. A file of another database kind is a local store failure and is left alone.
 
-To delete the shared client database explicitly, close both clients and run `tau --reset-db` (or `tau-gui --reset-db`). This deletes `client.db` and its SQLite sidecars, then exits without connecting. It permanently forgets registered masters, unconfirmed changes and cached sessions, with no confirmation prompt. Keys and GUI preferences remain; pair again on the next launch. The usual config-directory selection applies, and a missing database is harmless. Reset refuses while another Tau client holds the database open.
+To delete the shared client database explicitly, close both clients and run `hn-code --reset-db` (or `hn-code-gui --reset-db`). This deletes `client.db` and its SQLite sidecars, then exits without connecting. It permanently forgets registered masters, unconfirmed changes and cached sessions, with no confirmation prompt. Keys and GUI preferences remain; pair again on the next launch. The usual config-directory selection applies, and a missing database is harmless. Reset refuses while another hn-code client holds the database open.
 
-To reset the master's catalog, stop the master and run `tau-master --reset-db`, optionally with `--data-dir <dir>`. It deletes `master.db` and its SQLite sidecars, then exits. Devices, projects, profiles and the session index are lost. Keys, configuration and session files remain; startup may quarantine retained sessions whose projects are no longer registered. Reset uses the data-directory lock and refuses while the master is running.
+To reset the master's catalog, stop the master and run `hn-code-master --reset-db`, optionally with `--data-dir <dir>`. It deletes `master.db` and its SQLite sidecars, then exits. Devices, projects, profiles and the session index are lost. Keys, configuration and session files remain; startup may quarantine retained sessions whose projects are no longer registered. Reset uses the data-directory lock and refuses while the master is running.
 
 ## Global options
 
-| option                     | variable         | meaning                                                      |
-| -------------------------- | ---------------- | ------------------------------------------------------------ |
-| `--master <master>`        | `TAU_MASTER`     | the master to use; needed when several are registered        |
-| `--json`                   |                  | machine-readable output (NDJSON for `follow`)                |
-| `--config-dir <dir>`       | `TAU_CONFIG_DIR` | the config directory                                         |
-| `--reset-db`               |                  | delete the shared client database and exit                   |
-| `--timeout <s>`            | `TAU_TIMEOUT`    | seconds to wait for the master and each request              |
-| `--idempotency-key <uuid>` |                  | see [Retrying a change safely](#retrying-a-change-safely)    |
-| `--rebase`                 |                  | re-issue a queue edit that lost a revision race              |
-| `-v`                       | `TAU_LOG`        | more log output on stderr; `TAU_LOG` takes a filter and wins |
+| option                     | variable             | meaning                                                          |
+| -------------------------- | -------------------- | ---------------------------------------------------------------- |
+| `--master <master>`        | `HN_CODE_MASTER`     | the master to use; needed when several are registered            |
+| `--json`                   |                      | machine-readable output (NDJSON for `follow`)                    |
+| `--config-dir <dir>`       | `HN_CODE_CONFIG_DIR` | the config directory                                             |
+| `--reset-db`               |                      | delete the shared client database and exit                       |
+| `--timeout <s>`            | `HN_CODE_TIMEOUT`    | seconds to wait for the master and each request                  |
+| `--idempotency-key <uuid>` |                      | see [Retrying a change safely](#retrying-a-change-safely)        |
+| `--rebase`                 |                      | re-issue a queue edit that lost a revision race                  |
+| `-v`                       | `HN_CODE_LOG`        | more log output on stderr; `HN_CODE_LOG` takes a filter and wins |
 
-Commands that take `--session` also read `TAU_SESSION`.
+Commands that take `--session` also read `HN_CODE_SESSION`.
 
-A failed local write (cache, outbox, registry) does not stop a command: it prints `tau: warning: …` on stderr, or a `{"warning": {"kind": "local_store", "operation": …}}` line with `--json`. The inline TUI shows it as a notice.
+A failed local write (cache, outbox, registry) does not stop a command: it prints `hn-code: warning: …` on stderr, or a `{"warning": {"kind": "local_store", "operation": …}}` line with `--json`. The inline TUI shows it as a notice.
 
 ## Masters
 
 ```text
-tau setup [--data-dir <dir>]
-tau setup --non-interactive [flags]                       # scripted, see below
-tau masters add [--label <label>] [--device-name <name>]    # invite URI on stdin
-tau masters add --master-key <hex> --endpoint <url>... --invite-id <id>   # code on stdin
-tau masters ls
-tau masters set <master> --auto-connect on|off
-tau masters rm <master> [--revoke]
+hn-code setup [--data-dir <dir>]
+hn-code setup --non-interactive [flags]                       # scripted, see below
+hn-code masters add [--label <label>] [--device-name <name>]    # invite URI on stdin
+hn-code masters add --master-key <hex> --endpoint <url>... --invite-id <id>   # code on stdin
+hn-code masters ls
+hn-code masters set <master> --auto-connect on|off
+hn-code masters rm <master> [--revoke]
 ```
 
 ### Setup wizards
 
-`tau setup` is the first-run wizard. A bare `tau` opens it when no master is
+`hn-code setup` is the first-run wizard. A bare `hn-code` opens it when no master is
 registered, and offers it when the registered master still lacks a model, a
 project or a session. It needs an interactive terminal and refuses `--json`.
 
 The wizards are full-screen. A header shows the title and "Step N of M";
 Enter continues, Esc goes back, Ctrl-C asks before cancelling, and a wrong
-answer shows an inline message without losing what you typed. `tau setup` walks
+answer shows an inline message without losing what you typed. `hn-code setup` walks
 through these steps, skipping those already done:
 
 1. **Server**: use the one on this computer (started in the background if it is
@@ -63,13 +63,13 @@ through these steps, skipping those already done:
 4. **Project**: a Git repository on the server's computer.
 5. **Session**: mode, title and the model to use. It ends by opening the chat.
 
-The same flows run on their own as `tau profiles setup`, `tau projects setup`,
-`tau sessions setup`, `tau policy setup` and `tau invites setup`; each adds the
+The same flows run on their own as `hn-code profiles setup`, `hn-code projects setup`,
+`hn-code sessions setup`, `hn-code policy setup` and `hn-code invites setup`; each adds the
 earlier steps only when something is missing.
 
 ### Scripted setup
 
-`tau setup --non-interactive` does the same from flags, prints what it created
+`hn-code setup --non-interactive` does the same from flags, prints what it created
 or reused, and changes nothing that already exists, so it is safe to rerun.
 With `--json` it prints `{"master", "device", "profile", "project", "session"}`,
 each `{"id", "name", "created"}` (the device is a name). Anything created before a
@@ -78,10 +78,10 @@ failure stays; a rerun continues. Every flag except `--data-dir` needs
 
 | flag                            | meaning                                                                                       |
 | ------------------------------- | --------------------------------------------------------------------------------------------- |
-| `--data-dir <dir>`              | the local master's data directory (`TAU_DATA_DIR`); default as for `tau master`               |
+| `--data-dir <dir>`              | the local master's data directory (`HN_CODE_DATA_DIR`); default as for `hn-code master`       |
 | `--local-master`                | use the server on this computer, starting it if needed; conflicts with `--master-link-stdin`  |
 | `--master-link-stdin`           | read a connection link from stdin (first line) and pair with that server                      |
-| `--device-name <name>`          | this device's name (`TAU_DEVICE_NAME`); default the host name                                 |
+| `--device-name <name>`          | this device's name (`HN_CODE_DEVICE_NAME`); default the host name                             |
 | `--provider openai\|openrouter` | provider of the profile to create; default `openrouter`                                       |
 | `--model <id>`                  | creates a profile; without it an existing profile is used                                     |
 | `--base-url <url>`              | OpenAI-compatible server; only with `--provider openai`                                       |
@@ -103,15 +103,15 @@ openai` has a `--base-url`. With no server registered, `--local-master` or
 profile is used. Example, a local OpenAI-compatible server:
 
 ```text
-echo local | tau setup --non-interactive --local-master \
+echo local | hn-code setup --non-interactive --local-master \
     --provider openai --model qwen --base-url http://127.0.0.1:30000 \
     --api-key-stdin --project-path "$PWD"
 ```
 
 ### Pairing
 
-Local setup finds `tau-master` beside the client executable or on `PATH`. Its
-data directory is `--data-dir`, then `TAU_DATA_DIR`, then the master's default
+Local setup finds `hn-code-master` beside the client executable or on `PATH`. Its
+data directory is `--data-dir`, then `HN_CODE_DATA_DIR`, then the master's default
 (see [Local master](#local-master)). A master already running there is reused;
 otherwise a background master starts and survives client exit. Startup has a
 deadline and writes diagnostics to `logs/master.log` in the data directory. The
@@ -123,7 +123,7 @@ Pairing a master that is already registered (same master id) is a re-pair: the
 stored address, label and credential are replaced once the master answers, the
 cache is kept, and a failed pairing changes nothing. Use it to point a registered master at a new address.
 
-`masters add` reads the `tau://pair?…` URI from stdin without echo, so the code never appears in the shell history. With `--master-key` it reads only the code and takes the master's key, endpoints and invite id from the flags. `--device-name` (or `TAU_DEVICE_NAME`) names this device on the master.
+`masters add` reads the `hn-code://pair?…` URI from stdin without echo, so the code never appears in the shell history. With `--master-key` it reads only the code and takes the master's key, endpoints and invite id from the flags. `--device-name` (or `HN_CODE_DEVICE_NAME`) names this device on the master.
 
 `<master>` is a label or a prefix of the master's id; `--master` selects one the same way for every other command and is needed when several are registered. With `--master`, and for `masters rm`, only that master is connected.
 
@@ -134,17 +134,17 @@ cache is kept, and a failed pairing changes nothing. Use it to point a registere
 ## Local master
 
 ```text
-tau master start  [--data-dir <dir>] [--invite]
-tau master stop   [--data-dir <dir>]
-tau master status [--data-dir <dir>]
+hn-code master start  [--data-dir <dir>] [--invite]
+hn-code master stop   [--data-dir <dir>]
+hn-code master status [--data-dir <dir>]
 ```
 
-These control the `tau-master` process on this machine; they never connect to
-it as a client. `tau-master` is found beside the `tau` executable, then on
+These control the `hn-code-master` process on this machine; they never connect to
+it as a client. `hn-code-master` is found beside the `hn-code` executable, then on
 `PATH`; when it is missing the command says to install it there (exit 3).
 
-The data directory is `--data-dir`, then `TAU_DATA_DIR`, then the master's own
-default (`$XDG_DATA_HOME/tau/master`, else `~/.local/share/tau/master`).
+The data directory is `--data-dir`, then `HN_CODE_DATA_DIR`, then the master's own
+default (`$XDG_DATA_HOME/hn-code/master`, else `~/.local/share/hn-code/master`).
 
 - `start` starts the master in the background and prints its address and log
   file. A master that already runs is reported, not restarted. The first start
@@ -164,38 +164,38 @@ With `--json` each prints one object with `state` (`running`, `stopped` or
 ## Devices and invites
 
 ```text
-tau devices ls
-tau devices rename <device> <name>
-tau devices revoke <device>
-tau invites create [--label <label>] [--ttl <seconds>]
-tau invites setup
-tau invites ls
-tau invites revoke <invite>
+hn-code devices ls
+hn-code devices rename <device> <name>
+hn-code devices revoke <device>
+hn-code invites create [--label <label>] [--ttl <seconds>]
+hn-code invites setup
+hn-code invites ls
+hn-code invites revoke <invite>
 ```
 
 `<device>` is a device name or a prefix of its id. `devices ls` includes revoked devices and marks this one. The master refuses to revoke its last active device (exit 12, `last_device`).
 
-`invites create` prints the single-use `tau://pair?…` URI on stdout, which another device pipes into `tau masters add`. The URI holds the pairing code: it is printed once and never logged or stored. `invites ls` never shows codes. With `--idempotency-key`, a rerun prints the same invite while it is open; once it was used, expired or revoked the rerun exits 12 (`invite_consumed`).
+`invites create` prints the single-use `hn-code://pair?…` URI on stdout, which another device pipes into `hn-code masters add`. The URI holds the pairing code: it is printed once and never logged or stored. `invites ls` never shows codes. With `--idempotency-key`, a rerun prints the same invite while it is open; once it was used, expired or revoked the rerun exits 12 (`invite_consumed`).
 
-Run `tau --master <master> invites create` on any connected client to get a
+Run `hn-code --master <master> invites create` on any connected client to get a
 connection URL for the setup wizard on another device. The URL includes the
 master's identity and a temporary pairing credential; an endpoint address
 alone is insufficient.
 
 `invites setup` guides you through selecting a master, naming the new device's
-invite and choosing its lifetime, then prints the link; redeem it with `tau setup`
+invite and choosing its lifetime, then prints the link; redeem it with `hn-code setup`
 on the other device. The printed link is a temporary
 credential and follows the same single-use rules as `invites create`.
 
 ## Projects
 
 ```text
-tau projects add <name> <absolute repo path> [--branch <branch>]
-tau projects setup
-tau projects ls [--archived]
-tau projects rename <project> <name>
-tau projects archive <project>
-tau projects unarchive <project>
+hn-code projects add <name> <absolute repo path> [--branch <branch>]
+hn-code projects setup
+hn-code projects ls [--archived]
+hn-code projects rename <project> <name>
+hn-code projects archive <project>
+hn-code projects unarchive <project>
 ```
 
 `<project>` is a project id. `rename` reads the project's revision and renames against it; an edit made meanwhile by another client exits 12; rerun to rename the current revision. `archive` exits 12 (`active_sessions`) while any of the project's sessions is not archived. Archived projects are listed only with `--archived`. `unarchive` reads the project's revision and unarchives against it; it exits 12 when the project changed meanwhile or is not archived; rerun.
@@ -212,13 +212,13 @@ machine.
 ## Model profiles
 
 ```text
-tau profiles setup
-tau profiles add <name> --provider openai|openrouter --model <model> [--base-url <url>]
+hn-code profiles setup
+hn-code profiles add <name> --provider openai|openrouter --model <model> [--base-url <url>]
                  [<parameter flags>] [<routing flags>] [--no-secret]
-tau profiles update <profile> [--set-key] [--name <name>] [--model <model>]
+hn-code profiles update <profile> [--set-key] [--name <name>] [--model <model>]
                  [--base-url <url>|--clear-base-url]
                  [<parameter flags>] [--clear-routing] [<routing flags>]
-tau profiles ls
+hn-code profiles ls
 ```
 
 `profiles setup` is the model wizard: provider, key, model (OpenRouter models
@@ -227,7 +227,7 @@ price; a model id can also be typed), reasoning when the model supports it,
 fallbacks and routing for OpenRouter, then a review. The key is hidden while
 typing and travels through the normal encrypted profile mutation. Use
 `--master` when more than one master is registered. It refuses nonterminal input
-and `--json`; use `profiles add` or `tau setup --non-interactive` for scripts.
+and `--json`; use `profiles add` or `hn-code setup --non-interactive` for scripts.
 
 `profiles add` reads the API key from stdin without echo; `--no-secret` stores none, for a provider that needs none. The key is stored in the master's key store and never shown again. `openai` covers any OpenAI-compatible chat-completions endpoint given by `--base-url`; `openrouter` talks to OpenRouter, with its default endpoint unless `--base-url` overrides it.
 
@@ -256,7 +256,7 @@ Routing flags apply only to `openrouter` profiles and are refused for `openai`. 
 ## Models
 
 ```text
-tau models ls [--provider openai|openrouter] [--query <text>] [--tools] [--reasoning]
+hn-code models ls [--provider openai|openrouter] [--query <text>] [--tools] [--reasoning]
               [--refresh] [--limit <n>]
 ```
 
@@ -267,16 +267,16 @@ The text output is `id  <n>k ctx  in $<price>  out $<price>` per million tokens 
 ## Sessions
 
 ```text
-tau sessions ls [--project <id>] [--archived] [--limit <n>]
-tau sessions new [--project <id>] [--title <title>] [--mode ask|plan|agent [--profile <id>]]
-tau sessions setup
-tau sessions show <session>
-tau sessions rename <session> <title>
-tau sessions archive <session>
-tau sessions unarchive <session>
-tau sessions delete <session> --yes
-tau sessions search <words> [--project <id>] [--archived] [--limit <n>]
-tau title generate <session>
+hn-code sessions ls [--project <id>] [--archived] [--limit <n>]
+hn-code sessions new [--project <id>] [--title <title>] [--mode ask|plan|agent [--profile <id>]]
+hn-code sessions setup
+hn-code sessions show <session>
+hn-code sessions rename <session> <title>
+hn-code sessions archive <session>
+hn-code sessions unarchive <session>
+hn-code sessions delete <session> --yes
+hn-code sessions search <words> [--project <id>] [--archived] [--limit <n>]
+hn-code title generate <session>
 ```
 
 With several masters registered and no `--master`, `sessions ls` lists every master, grouped by master and then by project; `--json` prints `{"masters": [{"id", "label", "source", "projects": [{"id", "name", "sessions": […]}]}]}`, and a master that cannot be listed carries an `error` instead.
@@ -294,8 +294,8 @@ When a master cannot be reached, `sessions ls` lists the sessions cached in `cli
 ## Sending and stopping
 
 ```text
-tau send --session <id> [--steer] [--profile <id>] [--mode <mode>] [--wait] [<text>|-]
-tau stop --session <id> [--all]
+hn-code send --session <id> [--steer] [--profile <id>] [--mode <mode>] [--wait] [<text>|-]
+hn-code stop --session <id> [--all]
 ```
 
 `send` queues a turn; the text comes from stdin when omitted or `-`. `--steer` delivers it into the running turn at its next tool round instead, or runs it as a normal turn if none is running. `--profile` and `--mode` apply to this turn only. `--wait` waits for the turn, prints it, and sets the exit code from its outcome.
@@ -305,26 +305,26 @@ tau stop --session <id> [--all]
 ## Queue
 
 ```text
-tau queue <session> [--follow] [--finished <n>]
-tau queue move <session> <item> --head|--tail|--before <item>|--after <item> [--revision <n>]
-tau queue edit <session> <item> [<text>|-] [--revision <n>]
-tau queue steer <session> <item> [--off] [--revision <n>]
-tau queue cancel <session> <item> [--revision <n>]
+hn-code queue <session> [--follow] [--finished <n>]
+hn-code queue move <session> <item> --head|--tail|--before <item>|--after <item> [--revision <n>]
+hn-code queue edit <session> <item> [<text>|-] [--revision <n>]
+hn-code queue steer <session> <item> [--off] [--revision <n>]
+hn-code queue cancel <session> <item> [--revision <n>]
 ```
 
-`queue <session>` lists the queue; `--follow` keeps printing it as it changes. Edits are made against the item's revision, read from the master unless `--revision` gives it. An edit that loses a race against another client exits 12; the global `--rebase` re-issues it against the current revision instead, a few times at most. `--follow` also shows this client's unconfirmed changes as `pending` rows (JSON `provisional`); one held only in memory, such as a message too large for the stored outbox, is marked `[not saved]` (`"saved": false`) and is lost if `tau` exits before the master confirms it.
+`queue <session>` lists the queue; `--follow` keeps printing it as it changes. Edits are made against the item's revision, read from the master unless `--revision` gives it. An edit that loses a race against another client exits 12; the global `--rebase` re-issues it against the current revision instead, a few times at most. `--follow` also shows this client's unconfirmed changes as `pending` rows (JSON `provisional`); one held only in memory, such as a message too large for the stored outbox, is marked `[not saved]` (`"saved": false`) and is lost if `hn-code` exits before the master confirms it.
 
 ## History, branches and policy
 
 ```text
-tau regenerate <session> [--turn <turn>] [--profile <id>] [--mode <mode>] [--wait]
-tau edit-resend <session> <turn> [<text>|-] [--profile <id>] [--mode <mode>] [--wait]
-tau retry <session> <item> [--profile <id>] [--mode <mode>]
-tau branch list <session>
-tau branch switch <session> <turn> [--exact]
-tau policy show <session>
-tau policy setup [<session>]
-tau policy set <session> [--mode <mode>] [--profile <id>|--clear-profile]
+hn-code regenerate <session> [--turn <turn>] [--profile <id>] [--mode <mode>] [--wait]
+hn-code edit-resend <session> <turn> [<text>|-] [--profile <id>] [--mode <mode>] [--wait]
+hn-code retry <session> <item> [--profile <id>] [--mode <mode>]
+hn-code branch list <session>
+hn-code branch switch <session> <turn> [--exact]
+hn-code policy show <session>
+hn-code policy setup [<session>]
+hn-code policy set <session> [--mode <mode>] [--profile <id>|--clear-profile]
                [--approval-timeout <s>|--no-approval-timeout]
                [--allow TOOL:EFFECT[:MATCHER]]... [--remove-rule <rule id>]...
 ```
@@ -342,12 +342,12 @@ reported by the session-detail API. Existing allow-rules are preserved. A
 successful submission means the change is queued behind current session work.
 
 All setup wizards require an interactive terminal and refuse `--json`; use the
-plain commands or `tau setup --non-interactive` in scripts.
+plain commands or `hn-code setup --non-interactive` in scripts.
 
 ## Following a session
 
 ```text
-tau follow --session <id> [--replay-only | --stream]
+hn-code follow --session <id> [--replay-only | --stream]
 ```
 
 `follow` prints the transcript as it commits. `--stream` also prints live records once each, in arrival order: text deltas, tool and workspace-action output (`output`, UTF-8 text with byte offsets), tool-argument text (`tool_args_delta`) and gaps; it implies NDJSON.
@@ -360,7 +360,7 @@ With `--json`, each finished turn prints a `turn_finished` record with its `outc
 
 ## Modes and tools
 
-A session has a mode; `tau send --mode` overrides it for one turn.
+A session has a mode; `hn-code send --mode` overrides it for one turn.
 
 | mode    | tools offered to the model                         |
 | ------- | -------------------------------------------------- |
@@ -368,7 +368,7 @@ A session has a mode; `tau send --mode` overrides it for one turn.
 | `plan`  | read-only tools: `read_file`, `search`             |
 | `agent` | all built-in tools, gated by allow-rules/approvals |
 
-Built-in workspace tools (`tau-tools-workspace`):
+Built-in workspace tools (`hn-code-tools-workspace`):
 
 - `read_file`: read a UTF-8 text file in the worktree (`read_workspace`).
 - `search`: search the worktree's text files line by line (`read_workspace`).
@@ -380,25 +380,25 @@ Reads are always allowed. In `agent` mode every other effect needs a matching se
 
 ## Worktrees
 
-Each session works in its own git worktree at `<data>/sessions/<session-id>/worktree`, where `<data>` is the master's `TAU_DATA_DIR`. Its branch is `tau/<project-slug>/<session-id>`. The project's repository is left alone until `tau apply`.
+Each session works in its own git worktree at `<data>/sessions/<session-id>/worktree`, where `<data>` is the master's `HN_CODE_DATA_DIR`. Its branch is `hn-code/<project-slug>/<session-id>`. The project's repository is left alone until `hn-code apply`.
 
 ## Approvals
 
 When a tool call needs approval, the turn waits until someone answers. The first answer wins, from any client.
 
 ```text
-tau approvals [--session <id> [--recent]] [--limit <n>]
-tau approve <session> <approval> [--remember TOOL:EFFECT[:MATCHER]]
-tau deny <session> <approval> [--reason <text>]
+hn-code approvals [--session <id> [--recent]] [--limit <n>]
+hn-code approve <session> <approval> [--remember TOOL:EFFECT[:MATCHER]]
+hn-code deny <session> <approval> [--reason <text>]
 ```
 
-`tau approvals` lists pending approvals of every session, or of one session with `--session`; `--recent` adds recently resolved ones. `--remember` approves and adds a session allow-rule:
+`hn-code approvals` lists pending approvals of every session, or of one session with `--session`; `--recent` adds recently resolved ones. `--remember` approves and adds a session allow-rule:
 
 - `TOOL`: a tool name or `*`.
 - `EFFECT`: `read_workspace`, `write_workspace`, `run_process`, `network` or `external`.
 - `MATCHER`: `*` (any arguments, the default), `argv=WORD…` (commands whose argv starts with these space-separated words) or `glob=PATTERN` (paths matching a glob).
 
-For example `tau approve <session> <approval> --remember 'run_command:run_process:argv=cargo test'`. The deny reason is shown to the model.
+For example `hn-code approve <session> <approval> --remember 'run_command:run_process:argv=cargo test'`. The deny reason is shown to the model.
 
 `approve` and `deny` exit with code 11 (`approval_resolved`) when the approval was already answered; the message says how and by whom.
 
@@ -407,9 +407,9 @@ For example `tau approve <session> <approval> --remember 'run_command:run_proces
 These run on the session's workspace lane, queued behind other work. They are not mode-gated.
 
 ```text
-tau exec <session> [--cwd <dir>] [--timeout-s <seconds>] [--wait] -- <argv>...
-tau commit <session> -m <message> [--wait]
-tau apply <session> [--target <branch>] [--wait]
+hn-code exec <session> [--cwd <dir>] [--timeout-s <seconds>] [--wait] -- <argv>...
+hn-code commit <session> -m <message> [--wait]
+hn-code apply <session> [--target <branch>] [--wait]
 ```
 
 - `exec` runs `argv` directly (no shell) in the worktree; `--cwd` is relative to the worktree root and must stay inside it. `--timeout-s` kills the command after that many seconds.
@@ -449,7 +449,7 @@ With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on s
 
 ## Inline TUI
 
-`tau` with no command opens the inline TUI on the latest session (or `--session <id>`). Finished history goes to the terminal's scrollback; only the live region at the bottom is redrawn. When stdout is not a terminal, or with `--plain`, it prints the transcript as plain text instead. `--reflow` (`TAU_REFLOW_ON_RESIZE`) reprints the transcript at the new width on resize.
+`hn-code` with no command opens the inline TUI on the latest session (or `--session <id>`). Finished history goes to the terminal's scrollback; only the live region at the bottom is redrawn. When stdout is not a terminal, or with `--plain`, it prints the transcript as plain text instead. `--reflow` (`HN_CODE_REFLOW_ON_RESIZE`) reprints the transcript at the new width on resize.
 
 | keys                | action                                                                      |
 | ------------------- | --------------------------------------------------------------------------- |
@@ -476,8 +476,8 @@ While an approval waits, a prompt takes the composer's place:
 - `d` or `n`: deny; type a reason for the model, then Enter to deny or Esc to go back.
 - Esc outside the reason editor stops the running turn.
 
-The terminal bell rings when a session awaits approval and when a turn finishes or fails. `--no-bell` or `TAU_NO_BELL` turns it off.
+The terminal bell rings when a session awaits approval and when a turn finishes or fails. `--no-bell` or `HN_CODE_NO_BELL` turns it off.
 
 ## GUI
 
-`tau-gui` is the desktop client; see [Using the Tau GUI](gui.md). It runs the client runtime over the same config directory and `client.db` as the CLI, so masters paired with `tau masters add` appear in its sidebar. A master that cannot be reached but has cached sessions shows `offline · cached`, and its sessions stay listed. `tau-gui --demo` shows built-in sample sessions; `--config-dir` sets the config directory. On Linux the Nix dev shell puts the windowing and graphics libraries on `LD_LIBRARY_PATH`, so `cargo run -p tau-gui -- --demo` opens a window from it.
+`hn-code-gui` is the desktop client; see [Using the hn-code GUI](gui.md). It runs the client runtime over the same config directory and `client.db` as the CLI, so masters paired with `hn-code masters add` appear in its sidebar. A master that cannot be reached but has cached sessions shows `offline · cached`, and its sessions stay listed. `hn-code-gui --demo` shows built-in sample sessions; `--config-dir` sets the config directory. On Linux the Nix dev shell puts the windowing and graphics libraries on `LD_LIBRARY_PATH`, so `cargo run -p hn-code-gui -- --demo` opens a window from it.

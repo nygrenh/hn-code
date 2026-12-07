@@ -1,14 +1,14 @@
 //! Outbox conflicts: rebase or discard, by policy or by the embedder; and
 //! uncertain queue edits resent with the same key.
 
-use protocol::{ClientBody, ItemState, ItemStateW, PreconditionCurrent};
-use tau_client_state::ClientConfig;
-use tau_client_state::TransportEvent;
-use tau_client_state::view::{
+use hn_code_client_state::ClientConfig;
+use hn_code_client_state::TransportEvent;
+use hn_code_client_state::view::{
     ConflictPolicy, ConflictResolution, Delivery, Intent, IntentFailure, IntentReply, IntentStatus,
     MAX_AUTO_REBASES, Mutation, OutboxState, PreconditionView, QueueMove, Replayed,
     RpcFailureDetail, TurnOverrides,
 };
+use protocol::{ClientBody, ItemState, ItemStateW, PreconditionCurrent};
 
 use crate::common::{Harness, master, qsession, statuses};
 use crate::fixtures::{edited, item, item_id, precondition, request, snapshot};
@@ -26,7 +26,9 @@ fn stale(revision: u32) -> protocol::ServerBody {
     precondition(&PreconditionCurrent::Revision(revision))
 }
 
-fn moves(effects: &[tau_client_state::Effect]) -> Vec<(protocol::Corr, protocol::MoveQueueItem)> {
+fn moves(
+    effects: &[hn_code_client_state::Effect],
+) -> Vec<(protocol::Corr, protocol::MoveQueueItem)> {
     crate::fixtures::requests(effects)
         .into_iter()
         .filter_map(|(corr, body)| match body {

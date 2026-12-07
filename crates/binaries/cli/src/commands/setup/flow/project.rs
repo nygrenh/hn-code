@@ -19,7 +19,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
             "Where is the project?",
             TextInput::new().placeholder("e.g. ~/code/my-app"),
         )
-        .help("The folder of a git repository, on the computer where the Tau server runs.")
+        .help("The folder of a git repository, on the computer where the hn-code server runs.")
         .review_as("Project folder")
         .validate(move |_, answer| {
             let Answer::Text(raw) = answer else {
@@ -54,7 +54,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
         .review_as("Model"),
         Step::select(
             "mode",
-            "How should Tau work?",
+            "How should hn-code work?",
             Select::new()
                 .item(
                     SelectItem::new("agent", "Do the work")
@@ -76,7 +76,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
             "Name this session",
             TextInput::new().placeholder("e.g. Fix the login bug (optional)"),
         )
-        .help("Leave empty and Tau picks a title from your first message.")
+        .help("Leave empty and hn-code picks a title from your first message.")
         .review_as("Session title"),
     ]
 }

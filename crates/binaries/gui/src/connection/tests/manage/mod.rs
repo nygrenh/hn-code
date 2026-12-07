@@ -266,7 +266,7 @@ fn auto_connect_toggle_shows_the_saved_value_or_reverts() {
     let (mut app, _recorder) = app_with(Some(MasterPhase::Ready));
     send(&mut app, ConnMsg::AutoConnect(master(), false));
     assert!(
-        status(&app).contains("Restart Tau"),
+        status(&app).contains("Restart hn-code"),
         "no store without a runtime"
     );
     let shown = |app: &App| app.connection.auto_connect_of(&app.connection.masters[0]);

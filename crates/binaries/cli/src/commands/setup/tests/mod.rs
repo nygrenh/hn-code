@@ -129,7 +129,7 @@ pub(super) fn model(id: &str, thinks: bool) -> ModelView {
 impl Ops for FakeOps {
     async fn start_local(&mut self, invite: bool) -> Result<Option<Zeroizing<String>>, Error> {
         self.note(format!("start_local invite={invite}"));
-        Ok(invite.then(|| Zeroizing::new("tau://pair?fake".to_owned())))
+        Ok(invite.then(|| Zeroizing::new("hn-code://pair?fake".to_owned())))
     }
 
     async fn pair(&mut self, _link: &str, device_name: &str) -> Result<String, Error> {
@@ -207,7 +207,7 @@ impl Ops for FakeOps {
 
     async fn create_invite(&mut self, label: &str, ttl_s: u32) -> Result<Zeroizing<String>, Error> {
         self.note(format!("create_invite {label} {ttl_s}"));
-        Ok(Zeroizing::new("tau://pair?link".to_owned()))
+        Ok(Zeroizing::new("hn-code://pair?link".to_owned()))
     }
 
     async fn policy_facts(&mut self, _session: &SessionLite) -> Result<PolicyFacts, Error> {
@@ -231,7 +231,7 @@ impl Ops for FakeOps {
         self.note("probe".to_owned());
         if self.down > 0 {
             self.down -= 1;
-            return Err(cli_err!(Unreachable, "the Tau server did not answer"));
+            return Err(cli_err!(Unreachable, "the hn-code server did not answer"));
         }
         Ok(())
     }

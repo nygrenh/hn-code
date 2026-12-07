@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::str::FromStr;
 
-use error_base::TauError;
+use error_base::HnCodeError;
 use event_records::{
     self as records, BlockKind, BoundedText, FinishReason, GitRev, ModelCallStatus, ToolStatus,
     Usage, WorkspaceAction, re_exports::PicoUsd,
@@ -323,7 +323,7 @@ pub(crate) fn text_from<T>(
 ) -> StoreResult<T>
 where
     T: FromStr,
-    T::Err: TauError,
+    T::Err: HnCodeError,
 {
     text.parse::<T>().stored(entity, detail)
 }
@@ -337,7 +337,7 @@ pub(crate) fn optional_text_from<T>(
 ) -> StoreResult<Option<T>>
 where
     T: FromStr,
-    T::Err: TauError,
+    T::Err: HnCodeError,
 {
     text.map(|text| text_from(text, entity, detail)).transpose()
 }

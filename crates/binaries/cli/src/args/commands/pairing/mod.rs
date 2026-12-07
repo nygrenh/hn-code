@@ -1,4 +1,4 @@
-//! Arguments of `tau masters …`, `tau devices …` and `tau invites …`.
+//! Arguments of `hn-code masters …`, `hn-code devices …` and `hn-code invites …`.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -52,7 +52,7 @@ pub(crate) struct MastersAdd {
     #[arg(long)]
     pub(crate) label: Option<String>,
     /// Name this device registers under.
-    #[arg(long, env = "TAU_DEVICE_NAME")]
+    #[arg(long, env = "HN_CODE_DEVICE_NAME")]
     pub(crate) device_name: Option<String>,
     /// The master's static key (64 hex digits), instead of an invite URI.
     #[arg(long, requires_all = ["endpoint", "invite_id"])]
@@ -93,7 +93,7 @@ pub(crate) struct DevicesRename {
 pub(crate) enum InvitesCommand {
     /// Guide connecting another device with a single-use invite.
     Setup,
-    /// Create a single-use invite and print its `tau://pair` URI on stdout.
+    /// Create a single-use invite and print its `hn-code://pair` URI on stdout.
     Create(InvitesCreate),
     /// List the master's invites, never their codes.
     Ls,
@@ -103,7 +103,7 @@ pub(crate) enum InvitesCommand {
 
 #[derive(Debug, Args)]
 pub(crate) struct InvitesCreate {
-    /// Label shown in `tau invites ls`.
+    /// Label shown in `hn-code invites ls`.
     #[arg(long, default_value = "")]
     pub(crate) label: String,
     /// Lifetime in seconds.

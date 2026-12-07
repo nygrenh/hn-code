@@ -1,4 +1,4 @@
-//! Tau's canonical binary encoding and Serde representation helpers.
+//! hn-code's canonical binary encoding and Serde representation helpers.
 //!
 //! This crate pins the postcard 1.x wire format for event records and wire
 //! DTOs. Postcard stays private: callers encode with [`encode`], decode with
@@ -12,10 +12,10 @@
 //! [`text`] (types with a canonical `FromStr`/`Display` text form).
 //!
 //! ```
-//! # fn main() -> Result<(), tau_serde_base::Error> {
-//! let bytes = tau_serde_base::encode(&(1_u16, true))?;
+//! # fn main() -> Result<(), hn_code_serde_base::Error> {
+//! let bytes = hn_code_serde_base::encode(&(1_u16, true))?;
 //! assert_eq!(bytes, [0x01, 0x01]);
-//! let value: (u16, bool) = tau_serde_base::decode_strict(&bytes)?;
+//! let value: (u16, bool) = hn_code_serde_base::decode_strict(&bytes)?;
 //! assert_eq!(value, (1, true));
 //! # Ok(())
 //! # }

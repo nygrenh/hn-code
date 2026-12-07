@@ -11,7 +11,7 @@ const INVITE: &str = "00000000-0000-4000-8000-0000000000aa";
 const CODE: &str = "c0dec0dec0dec0dec0dec0dec0dec0de";
 
 fn uri(extra: &str) -> String {
-    format!("tau://pair?key={KEY}&invite={INVITE}&code={CODE}{extra}")
+    format!("hn-code://pair?key={KEY}&invite={INVITE}&code={CODE}{extra}")
 }
 
 #[test]
@@ -37,10 +37,10 @@ fn the_invite_label_or_the_override_or_the_short_id_names_the_master() {
 #[test]
 fn malformed_uris_are_usage_errors_naming_the_problem_without_the_code() {
     let cases = [
-        (String::from("https://pair?x=1"), "tau://pair"),
+        (String::from("https://pair?x=1"), "hn-code://pair"),
         (uri(""), "no endpoint"),
         (
-            format!("tau://pair?key={KEY}&invite={INVITE}&code=1234&endpoint=ws://a"),
+            format!("hn-code://pair?key={KEY}&invite={INVITE}&code=1234&endpoint=ws://a"),
             "32 hex",
         ),
         (uri(&format!("&endpoint=ws://a&code={CODE}")), "repeats"),

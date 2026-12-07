@@ -16,7 +16,7 @@ pub enum Effect {
     RunProcess,
     /// Reaches the network.
     Network,
-    /// Anything else outside Tau's control; the default for MCP tools.
+    /// Anything else outside hn-code's control; the default for MCP tools.
     External,
 }
 

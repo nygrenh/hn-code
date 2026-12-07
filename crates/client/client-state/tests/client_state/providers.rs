@@ -2,6 +2,13 @@
 
 use event_records::re_exports::PicoUsd;
 use event_records::{BoundedText, ExtList, ModelCallCompleted, ModelCallStatus, Usage};
+use hn_code_client_state::view::{
+    BaseUrlChange, CatalogFreshness, CatalogRefresh, CivilDate, CostView, FailureClass,
+    FallbackPolicy, Intent, IntentFailure, IntentReply, IntentStatus, MAX_MODEL_PAGE,
+    ModelPageView, ModelParam, ModelsQuery, Mutation, MutationKind, OpenRouterView, PageReset,
+    PriceView, ProfileParams, ProfileView, ProviderKind, ProviderView, Quantization, ReadRequest,
+    ReasoningChoice, ReasoningLevel, ReasoningVisibility, SortBy, format_usd,
+};
 use id_base::ProfileId;
 use protocol::{
     CatalogStale, ClientBody, FallbackPolicyCode, HasSecret, MasterInfo, ModelInfoW, ModelPage,
@@ -9,13 +16,6 @@ use protocol::{
     ProfileInfo, ProfileList, ProfileParamsW, ProviderKindCode, ProviderKindW, QuantizationCode,
     ReasoningLevel as WireLevel, ReasoningModeCode, ReasoningVisibilityCode, ReasoningW,
     RefreshCatalog, ServerBody, SessionEvents, SortByCode, UnixMillis, WireActor, WireBytes,
-};
-use tau_client_state::view::{
-    BaseUrlChange, CatalogFreshness, CatalogRefresh, CivilDate, CostView, FailureClass,
-    FallbackPolicy, Intent, IntentFailure, IntentReply, IntentStatus, MAX_MODEL_PAGE,
-    ModelPageView, ModelParam, ModelsQuery, Mutation, MutationKind, OpenRouterView, PageReset,
-    PriceView, ProfileParams, ProfileView, ProviderKind, ProviderView, Quantization, ReadRequest,
-    ReasoningChoice, ReasoningLevel, ReasoningVisibility, SortBy, format_usd,
 };
 
 use crate::common::{Chain, Harness, SESSION, TURN, master, sends, statuses, turn_started};
@@ -389,7 +389,7 @@ fn page(models: Vec<ModelInfoW>, next: Option<&[u8]>, reset: WireReset) -> Serve
     })
 }
 
-fn query(after: Option<tau_client_state::view::PageCursor>) -> ModelsQuery {
+fn query(after: Option<hn_code_client_state::view::PageCursor>) -> ModelsQuery {
     ModelsQuery {
         provider: ProviderKind::OpenRouter,
         text: Some(String::from("gpt")),

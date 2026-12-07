@@ -1,7 +1,7 @@
 //! Device and master fingerprint checks and device rules.
 use std::time::Duration;
 
-use tau_catalog::{
+use hn_code_catalog::{
     Actor, CatalogEntity, ChangeSeq, Device, DeviceKind, DeviceName, DeviceParts, DeviceStaticPub,
     ErrorKind, KeyStoreBackend, LAST_SEEN_WRITE_INTERVAL, MasterDisplayName, MasterMetadata,
     MasterParts, Precondition, Revocation, RevokeOrigin,
@@ -46,8 +46,8 @@ fn master_parts() -> MasterParts {
         key_store_backend: KeyStoreBackend::File,
         display_name: MasterDisplayName::try_from("home").expect("name"),
         created_at: at(1),
-        boot_epoch: tau_catalog::BootEpoch::MIN,
-        tombstone_floor: tau_catalog::TombstoneFloor::MIN,
+        boot_epoch: hn_code_catalog::BootEpoch::MIN,
+        tombstone_floor: hn_code_catalog::TombstoneFloor::MIN,
         default_profile: None,
         title_profile: None,
     }

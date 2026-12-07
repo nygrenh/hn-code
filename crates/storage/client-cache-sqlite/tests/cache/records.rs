@@ -2,13 +2,13 @@ use std::time::Duration;
 
 use client_state::{CacheWrite, ClientCache, ErrorKind};
 use event_records::EventHash;
+use hn_code_client_cache_sqlite::CacheLimits;
 use id_base::{MasterId, SessionId};
-use tau_client_cache_sqlite::CacheLimits;
 
 use crate::support::{Fixture, chain, is_conflict, kind_of, session};
 
 fn store(
-    cache: &mut tau_client_cache_sqlite::SqliteClientCache,
+    cache: &mut hn_code_client_cache_sqlite::SqliteClientCache,
     master: MasterId,
     id: SessionId,
     records: Vec<client_state::CachedRecord>,

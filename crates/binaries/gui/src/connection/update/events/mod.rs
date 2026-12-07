@@ -184,7 +184,7 @@ impl App {
             (Request::Pair(_), _) => {}
             (request, _) => {
                 tracing::warn!(?request, "unexpected reply kind");
-                c.fail("The master answered in a way this version of Tau does not understand.");
+                c.fail("The master answered in a way this version of hn-code does not understand.");
             }
         }
         Task::none()

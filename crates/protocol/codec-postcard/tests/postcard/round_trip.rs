@@ -1,8 +1,8 @@
 //! Every kind round-trips through a postcard frame.
 use std::collections::BTreeSet;
 
-use tau_codec_postcard::PostcardCodec;
-use tau_protocol::*;
+use hn_code_codec_postcard::PostcardCodec;
+use hn_code_protocol::*;
 
 use crate::common::{C2S, S2C, all_bodies, context_for, frame_fault, is_bootstrap, raw_frame};
 use crate::samples::{hello, reject, welcome};

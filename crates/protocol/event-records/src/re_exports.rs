@@ -1,7 +1,7 @@
 //! Boundary types that appear in record and body signatures.
 //!
-//! Identifiers, timestamps and money are owned by `tau-id-base`, `tau-time-base`
-//! and `tau-money-base`;
+//! Identifiers, timestamps and money are owned by `hn-code-id-base`, `hn-code-time-base`
+//! and `hn-code-money-base`;
 //! serde and postcard are intentionally not re-exported.
 
 pub use id_base::{

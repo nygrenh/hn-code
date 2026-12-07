@@ -15,8 +15,8 @@ fn global_flags_work_before_and_after_every_subcommand() {
         vec!["devices", "list"],
         vec!["serve"],
     ] {
-        let before = [&["tau-master"][..], &flags, &sub].concat();
-        let after = [&["tau-master"][..], &sub, &flags].concat();
+        let before = [&["hn-code-master"][..], &flags, &sub].concat();
+        let after = [&["hn-code-master"][..], &sub, &flags].concat();
         for argv in [before, after] {
             let cli =
                 args::parse(argv.clone()).unwrap_or_else(|error| panic!("{argv:?}: {error:?}"));
@@ -34,7 +34,7 @@ fn global_flags_work_before_and_after_every_subcommand() {
 
 #[test]
 fn background_invite_is_opt_in() {
-    let cli = args::parse(["tau-master", "background"]).unwrap();
+    let cli = args::parse(["hn-code-master", "background"]).unwrap();
     assert!(matches!(
         cli.command,
         Some(Command::Background { invite: false, .. })
@@ -44,9 +44,9 @@ fn background_invite_is_opt_in() {
 #[test]
 fn reset_db_is_refused_with_any_subcommand() {
     for argv in [
-        vec!["tau-master", "--reset-db", "background"],
-        vec!["tau-master", "--reset-db", "status"],
-        vec!["tau-master", "--data-dir", "/d", "--reset-db", "invite"],
+        vec!["hn-code-master", "--reset-db", "background"],
+        vec!["hn-code-master", "--reset-db", "status"],
+        vec!["hn-code-master", "--data-dir", "/d", "--reset-db", "invite"],
     ] {
         let error = args::parse(argv.clone()).unwrap_err();
         assert_eq!(
@@ -55,6 +55,6 @@ fn reset_db_is_refused_with_any_subcommand() {
             "{argv:?}"
         );
     }
-    let cli = args::parse(["tau-master", "--data-dir", "/d", "--reset-db"]).unwrap();
+    let cli = args::parse(["hn-code-master", "--data-dir", "/d", "--reset-db"]).unwrap();
     assert!(cli.reset_db);
 }

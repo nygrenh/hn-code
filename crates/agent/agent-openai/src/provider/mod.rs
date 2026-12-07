@@ -62,9 +62,9 @@ impl OpenAiProvider {
     /// # Example
     ///
     /// ```
-    /// use tau_agent_openai::{OpenAiConfig, OpenAiProvider};
+    /// use hn_code_agent_openai::{OpenAiConfig, OpenAiProvider};
     ///
-    /// # fn main() -> Result<(), tau_agent_openai::Error> {
+    /// # fn main() -> Result<(), hn_code_agent_openai::Error> {
     /// let config = OpenAiConfig::try_new("sk-test-key", "gpt-4o-mini")?;
     /// let provider = OpenAiProvider::new(config)?;
     /// assert_eq!(provider.config().model(), "gpt-4o-mini");

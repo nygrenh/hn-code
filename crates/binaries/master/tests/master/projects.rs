@@ -1,4 +1,4 @@
-//! Project rename and archive end to end: real `tau-master` and `tau` processes.
+//! Project rename and archive end to end: real `hn-code-master` and `hn-code` processes.
 
 use crate::common::{Dirs, repo};
 use crate::e2e::pair;

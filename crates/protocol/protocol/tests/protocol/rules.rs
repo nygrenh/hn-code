@@ -1,7 +1,7 @@
 //! Allow-rule identities on the wire.
 
-use tau_protocol::re_exports::RuleId;
-use tau_protocol::{AllowRuleW, OpenEnum, RuleMatcher, ToolEffect};
+use hn_code_protocol::re_exports::RuleId;
+use hn_code_protocol::{AllowRuleW, OpenEnum, RuleMatcher, ToolEffect};
 
 const RULE: [u8; 16] = [
     0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0x4c, 0xde, 0x8f, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,

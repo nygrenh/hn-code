@@ -4,7 +4,7 @@ use std::{backtrace::Backtrace, fmt, panic::Location, sync::Arc};
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
-/// Dependency-neutral diagnostic information carried by a Tau error.
+/// Dependency-neutral diagnostic information carried by a hn-code error.
 ///
 /// Span diagnostics can be implemented by an observability crate without
 /// making this foundational crate depend on a tracing implementation.
@@ -84,7 +84,7 @@ fn capture_backtrace() -> Option<Arc<Backtrace>> {
     }
 }
 
-pub trait TauError: std::error::Error + Send + Sync + 'static {
+pub trait HnCodeError: std::error::Error + Send + Sync + 'static {
     type Kind: fmt::Debug + Send + Sync + 'static;
 
     fn kind(&self) -> &Self::Kind;
@@ -113,8 +113,8 @@ pub trait TauError: std::error::Error + Send + Sync + 'static {
 #[track_caller]
 pub fn translate<From, To>(error: From, kind: To::Kind, message: impl Into<String>) -> To
 where
-    From: TauError,
-    To: TauError,
+    From: HnCodeError,
+    To: HnCodeError,
 {
     let context = error.context().clone();
     To::new_with_traces_and_location(
@@ -128,7 +128,7 @@ where
 }
 
 /// Generates the public error type, machine-readable kind, and module-local
-/// constructor macro used by Tau crates.
+/// constructor macro used by hn-code crates.
 ///
 /// This is an internal cross-crate generator, exported only so workspace
 /// crates can invoke it from their crate roots. Invoke it at module scope:
@@ -175,7 +175,7 @@ macro_rules! define_error {
         impl $error {
             #[track_caller]
             pub fn new(kind: $kind, message: impl Into<String>) -> Self {
-                <Self as $crate::TauError>::new_with_traces_and_location(
+                <Self as $crate::HnCodeError>::new_with_traces_and_location(
                     kind,
                     message,
                     None,
@@ -191,7 +191,7 @@ macro_rules! define_error {
                 message: impl Into<String>,
                 source: Option<$crate::BoxError>,
             ) -> Self {
-                <Self as $crate::TauError>::new_with_traces_and_location(
+                <Self as $crate::HnCodeError>::new_with_traces_and_location(
                     kind,
                     message,
                     source,
@@ -217,7 +217,7 @@ macro_rules! define_error {
                 source: Option<$crate::BoxError>,
                 context: $crate::ErrorContext,
             ) -> Self {
-                <Self as $crate::TauError>::new_with_traces_and_location(
+                <Self as $crate::HnCodeError>::new_with_traces_and_location(
                     kind,
                     message,
                     source,
@@ -235,7 +235,7 @@ macro_rules! define_error {
                 backtrace: Option<::std::sync::Arc<::std::backtrace::Backtrace>>,
                 span: Option<::std::sync::Arc<dyn $crate::DiagnosticContext>>,
             ) -> Self {
-                <Self as $crate::TauError>::new_with_traces_and_location(
+                <Self as $crate::HnCodeError>::new_with_traces_and_location(
                     kind,
                     message,
                     source,
@@ -253,7 +253,7 @@ macro_rules! define_error {
                 span: Option<::std::sync::Arc<dyn $crate::DiagnosticContext>>,
                 location: Option<&'static ::std::panic::Location<'static>>,
             ) -> Self {
-                <Self as $crate::TauError>::new_with_traces_and_location(
+                <Self as $crate::HnCodeError>::new_with_traces_and_location(
                     kind, message, source, backtrace, span, location,
                 )
             }
@@ -282,7 +282,7 @@ macro_rules! define_error {
             }
         }
 
-        impl $crate::TauError for $error {
+        impl $crate::HnCodeError for $error {
             type Kind = $kind;
 
             fn kind(&self) -> &Self::Kind { &self.kind }

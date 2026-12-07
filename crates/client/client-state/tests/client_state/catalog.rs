@@ -2,15 +2,15 @@
 
 use std::time::Duration;
 
+use hn_code_client_state::TransportEvent;
+use hn_code_client_state::view::{
+    ClientEvent, IncludeArchived, Intent, IntentReply, IntentStatus, Mutation, ReadRequest,
+    SessionStatus,
+};
 use protocol::{
     Archived, CatalogChange, CatalogChangeEntry, ClientBody, FeedCursor, Page, ProjectInfo,
     ProjectUpdated, Replayed, ServerBody, SessionListChanges, SessionListSnapshotPage, SessionPage,
     SessionUpdated, UnixMillis, WireActor,
-};
-use tau_client_state::TransportEvent;
-use tau_client_state::view::{
-    ClientEvent, IncludeArchived, Intent, IntentReply, IntentStatus, Mutation, ReadRequest,
-    SessionStatus,
 };
 
 use crate::common::{
@@ -55,7 +55,7 @@ fn changes(entries: Vec<(u64, CatalogChange)>) -> ServerBody {
     })
 }
 
-fn list(harness: &Harness) -> tau_client_state::view::SessionListView {
+fn list(harness: &Harness) -> hn_code_client_state::view::SessionListView {
     harness.state.session_list(master()).unwrap()
 }
 
@@ -65,7 +65,7 @@ fn snapshot_pages_replace_the_projection_atomically_at_last() {
     assert!(!list(&harness).loaded);
     let effects = harness.push(
         FEED_SUB,
-        page(Page::More, vec![project("tau", 1)], Vec::new(), 0),
+        page(Page::More, vec![project("hn-code", 1)], Vec::new(), 0),
     );
     assert!(
         events(&effects)
@@ -82,7 +82,7 @@ fn snapshot_pages_replace_the_projection_atomically_at_last() {
     );
     let view = list(&harness);
     assert!(view.loaded);
-    assert_eq!(view.projects[0].name, "tau");
+    assert_eq!(view.projects[0].name, "hn-code");
     assert_eq!(view.sessions[0].title, "a");
 }
 
@@ -93,7 +93,7 @@ fn sessions_sort_by_activity_and_group_by_project() {
         FEED_SUB,
         page(
             Page::Last,
-            vec![project("tau", 1)],
+            vec![project("hn-code", 1)],
             vec![summary(SESSION, "old", 5), summary(OTHER_SESSION, "new", 9)],
             10,
         ),
@@ -131,7 +131,7 @@ fn changes_apply_in_order_and_ones_at_or_below_the_cursor_are_skipped() {
                 CatalogChange::SessionUpsert(summary(SESSION, "stale", 6)),
             ),
             (11, CatalogChange::SessionUpsert(summary(SESSION, "b", 7))),
-            (12, CatalogChange::ProjectUpsert(project("tau", 2))),
+            (12, CatalogChange::ProjectUpsert(project("hn-code", 2))),
         ]),
     );
     let view = list(&harness);
@@ -196,7 +196,7 @@ fn create_reply_adds_the_row_before_the_feed_does() {
     let mut harness = Harness::ready();
     let (id, effects) = harness.intent(Intent::Mutate(Mutation::RegisterProject {
         master: master(),
-        name: String::from("tau"),
+        name: String::from("hn-code"),
         repo_path: String::from("/repo"),
         default_branch: None,
     }));
@@ -204,7 +204,7 @@ fn create_reply_adds_the_row_before_the_feed_does() {
     let effects = harness.reply(
         corr,
         ServerBody::ProjectUpdated(ProjectUpdated {
-            project: project("tau", 2),
+            project: project("hn-code", 2),
             replayed: Replayed::No,
         }),
     );
@@ -217,7 +217,7 @@ fn create_reply_adds_the_row_before_the_feed_does() {
     // An older revision in a later reply does not move the row backwards.
     let (_, effects) = harness.intent(Intent::Mutate(Mutation::RegisterProject {
         master: master(),
-        name: String::from("tau"),
+        name: String::from("hn-code"),
         repo_path: String::from("/repo"),
         default_branch: None,
     }));
@@ -225,14 +225,14 @@ fn create_reply_adds_the_row_before_the_feed_does() {
     harness.reply(
         corr,
         ServerBody::ProjectUpdated(ProjectUpdated {
-            project: project("tau", 1),
+            project: project("hn-code", 1),
             replayed: Replayed::Yes,
         }),
     );
     assert_eq!(list(&harness).projects[0].revision, 2);
 
     let (_, effects) = harness.intent(Intent::Mutate(Mutation::CreateSession {
-        project: tau_client_state::view::Q::new(master(), PROJECT),
+        project: hn_code_client_state::view::Q::new(master(), PROJECT),
         title: None,
         policy: None,
     }));
@@ -279,9 +279,9 @@ fn list_sessions_reply_converts_rows_and_keeps_the_page_cursor_opaque() {
 
 #[test]
 fn session_detail_reply_keeps_policy_rule_ids_and_unknown_matchers() {
+    use hn_code_client_state::re_exports::RuleId;
+    use hn_code_client_state::view::RuleMatcher as ViewMatcher;
     use protocol::{AllowRuleW, OpenEnum, RuleMatcher, SessionDetail, SessionPolicyW, ToolEffect};
-    use tau_client_state::re_exports::RuleId;
-    use tau_client_state::view::RuleMatcher as ViewMatcher;
 
     let known = RuleId::from_bytes([7; 16]);
     let unknown = RuleId::from_bytes([8; 16]);

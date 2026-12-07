@@ -1,5 +1,5 @@
 //! Compile-time contracts of the public cross-task API.
-use tau_session_runtime::{
+use hn_code_session_runtime::{
     IndexWatch, SessionActor, SessionHandle, StatusWatch, Subscription, SubscriptionItem,
 };
 

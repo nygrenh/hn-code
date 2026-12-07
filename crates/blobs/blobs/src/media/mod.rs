@@ -11,8 +11,8 @@ pub enum MediaType {
     TextMarkdown,
     /// `application/json`
     Json,
-    /// `application/vnd.tau.diff+postcard`
-    TauDiff,
+    /// `application/vnd.hn-code.diff+postcard`
+    HnCodeDiff,
     /// `application/octet-stream`
     OctetStream,
     /// `image/png`
@@ -31,7 +31,7 @@ impl MediaType {
         Self::TextPlain,
         Self::TextMarkdown,
         Self::Json,
-        Self::TauDiff,
+        Self::HnCodeDiff,
         Self::OctetStream,
         Self::Png,
         Self::Jpeg,
@@ -45,7 +45,7 @@ impl MediaType {
             Self::TextPlain => "text/plain; charset=utf-8",
             Self::TextMarkdown => "text/markdown",
             Self::Json => "application/json",
-            Self::TauDiff => "application/vnd.tau.diff+postcard",
+            Self::HnCodeDiff => "application/vnd.hn-code.diff+postcard",
             Self::OctetStream => "application/octet-stream",
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
@@ -60,7 +60,7 @@ impl MediaType {
             Self::TextPlain => 1,
             Self::TextMarkdown => 2,
             Self::Json => 3,
-            Self::TauDiff => 4,
+            Self::HnCodeDiff => 4,
             Self::OctetStream => 5,
             Self::Png => 6,
             Self::Jpeg => 7,

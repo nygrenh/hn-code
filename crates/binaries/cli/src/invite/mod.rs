@@ -1,4 +1,4 @@
-//! Invite input: a `tau://pair?…` URI, or the key/endpoint/id flags plus a code,
+//! Invite input: a `hn-code://pair?…` URI, or the key/endpoint/id flags plus a code,
 //! both checked by [`InviteParts::parse`].
 use crate::prelude::*;
 
@@ -38,7 +38,7 @@ pub(crate) fn from_parts(
         .map(|value| value.len() * 3 + 16)
         .sum();
     let mut uri = Zeroizing::new(String::with_capacity(encoded + 64));
-    let _infallible = write!(uri, "tau://pair?invite={invite_id}&key=");
+    let _infallible = write!(uri, "hn-code://pair?invite={invite_id}&key=");
     encode(&mut uri, key);
     uri.push_str("&code=");
     encode(&mut uri, code);

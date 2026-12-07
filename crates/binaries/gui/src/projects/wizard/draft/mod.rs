@@ -28,7 +28,7 @@ pub(crate) enum Preset {
     Custom,
 }
 
-/// How long Tau waits for an approval answer.
+/// How long hn-code waits for an approval answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Wait {
     /// The master's default, or the session's current setting.

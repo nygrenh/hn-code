@@ -1,6 +1,6 @@
 //! Read validation: rows that break an invariant are rejected.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     Actor, Delivery, EndedBy, ErrorKind, FailureClass, ItemPayload, ItemState, Lane, LaneKey, Mode,
     ResourceRequest, ResourceSet, TurnOverrides, TurnPayload, WorkItem, WorkItemParts, WorkQueue,
 };
@@ -50,8 +50,8 @@ fn lane_and_kind_must_match() {
 
 #[test]
 fn control_row_must_be_succeeded() {
-    let payload = ItemPayload::Control(tau_work_queue::ControlPayload::Stop(
-        tau_work_queue::StopScope::Everything,
+    let payload = ItemPayload::Control(hn_code_work_queue::ControlPayload::Stop(
+        hn_code_work_queue::StopScope::Everything,
     ));
     invalid(parts(1, Lane::Control, payload, 0), "state");
 }

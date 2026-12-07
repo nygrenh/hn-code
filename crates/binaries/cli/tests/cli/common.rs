@@ -64,17 +64,17 @@ impl Env {
         self.extra.push((name.to_owned(), value.to_owned()));
     }
 
-    /// Runs `tau args…` with `stdin`, killing it at the bound.
+    /// Runs `hn-code args…` with `stdin`, killing it at the bound.
     pub(crate) async fn run(&self, args: &[&str], stdin: &str) -> Run {
-        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_tau"));
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_hn-code"));
         command
             .args(args)
-            .env("TAU_CONFIG_DIR", self.config_dir())
-            .env("TAU_TIMEOUT", "10")
-            .env("TAU_LOG", "warn")
-            .env_remove("TAU_MASTER")
-            .env_remove("TAU_SESSION")
-            .env_remove("TAU_LOG_FILE")
+            .env("HN_CODE_CONFIG_DIR", self.config_dir())
+            .env("HN_CODE_TIMEOUT", "10")
+            .env("HN_CODE_LOG", "warn")
+            .env_remove("HN_CODE_MASTER")
+            .env_remove("HN_CODE_SESSION")
+            .env_remove("HN_CODE_LOG_FILE")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -88,7 +88,7 @@ impl Env {
         drop(input);
         let output = tokio::time::timeout(RUN_BOUND, child.wait_with_output())
             .await
-            .unwrap_or_else(|_| panic!("tau {args:?} finished in time"))
+            .unwrap_or_else(|_| panic!("hn-code {args:?} finished in time"))
             .unwrap();
         Run {
             code: output.status.code().unwrap_or(-1),
@@ -97,21 +97,21 @@ impl Env {
         }
     }
 
-    /// Runs `tau args…` and reads NDJSON lines until `done` holds for them,
+    /// Runs `hn-code args…` and reads NDJSON lines until `done` holds for them,
     /// then kills it; panics when the bound passes first.
     pub(crate) async fn run_until(
         &self,
         args: &[&str],
         mut done: impl FnMut(&[Value]) -> bool,
     ) -> Vec<Value> {
-        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_tau"))
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_hn-code"))
             .args(args)
-            .env("TAU_CONFIG_DIR", self.config_dir())
-            .env("TAU_TIMEOUT", "10")
-            .env("TAU_LOG", "warn")
-            .env_remove("TAU_MASTER")
-            .env_remove("TAU_SESSION")
-            .env_remove("TAU_LOG_FILE")
+            .env("HN_CODE_CONFIG_DIR", self.config_dir())
+            .env("HN_CODE_TIMEOUT", "10")
+            .env("HN_CODE_LOG", "warn")
+            .env_remove("HN_CODE_MASTER")
+            .env_remove("HN_CODE_SESSION")
+            .env_remove("HN_CODE_LOG_FILE")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -123,14 +123,14 @@ impl Env {
         let read = async {
             while !done(&records) {
                 let Some(line) = lines.next_line().await.unwrap() else {
-                    panic!("tau {args:?} ended early after {records:?}");
+                    panic!("hn-code {args:?} ended early after {records:?}");
                 };
                 records.push(serde_json::from_str(&line).unwrap());
             }
         };
         tokio::time::timeout(RUN_BOUND, read)
             .await
-            .unwrap_or_else(|_| panic!("tau {args:?} printed the records in time"));
+            .unwrap_or_else(|_| panic!("hn-code {args:?} printed the records in time"));
         child.kill().await.unwrap();
         records
     }

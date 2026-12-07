@@ -199,7 +199,7 @@ impl FakeMaster {
     pub(crate) fn invite_uri(&self) -> String {
         let (invite, code) = self.shared.options.invite;
         format!(
-            "tau://pair?key={}&invite={invite}&code={}&endpoint={}&label=fake",
+            "hn-code://pair?key={}&invite={invite}&code={}&endpoint={}&label=fake",
             hex(self.shared.key.public_key().as_bytes()),
             hex(&code),
             self.url.replace(':', "%3A").replace('/', "%2F"),

@@ -45,7 +45,7 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
         );
         app.notice.clone_from(&notice);
         if matches!(content, Content::Live) {
-            app.connection.local_data_dir = std::env::var_os("TAU_DATA_DIR")
+            app.connection.local_data_dir = std::env::var_os("HN_CODE_DATA_DIR")
                 .filter(|value| !value.is_empty())
                 .map(std::path::PathBuf::from)
                 .or_else(|| process_base::default_master_data_dir().ok());
@@ -62,7 +62,7 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
                 })
             }
             (Content::Live, None) => {
-                let reason = "no config directory: set TAU_CONFIG_DIR or --config-dir";
+                let reason = "no config directory: set HN_CODE_CONFIG_DIR or --config-dir";
                 app.link = Link::Down(reason.into());
                 app.notice = Some(reason.into());
                 Task::none()

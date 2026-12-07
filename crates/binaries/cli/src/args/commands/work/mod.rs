@@ -11,7 +11,7 @@ use client_state::re_exports::{ApprovalId, SessionId};
 #[derive(Debug, Args)]
 pub(crate) struct ApprovalsArgs {
     /// Only this session; otherwise pending approvals of every session.
-    #[arg(long, env = "TAU_SESSION")]
+    #[arg(long, env = "HN_CODE_SESSION")]
     pub(crate) session: Option<SessionId>,
     /// Include recently resolved approvals (needs --session).
     #[arg(long, requires = "session")]

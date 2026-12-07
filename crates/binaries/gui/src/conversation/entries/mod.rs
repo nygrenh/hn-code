@@ -254,7 +254,7 @@ pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> 
     }
     if unsupported > 0 {
         let note = l.label(
-            format!("{unsupported} rows need a newer Tau"),
+            format!("{unsupported} rows need a newer hn-code"),
             12.0,
             l.pal.faint,
         );

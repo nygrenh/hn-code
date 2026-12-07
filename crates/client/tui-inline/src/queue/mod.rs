@@ -113,7 +113,7 @@ impl QueuePanel {
                             } else {
                                 "  (sending)"
                             },
-                            // Lost if tau exits before the master confirms it.
+                            // Lost if hn-code exits before the master confirms it.
                             if provisional.persistence == OutboxPersistence::MemoryOnly {
                                 "  [not saved]"
                             } else {

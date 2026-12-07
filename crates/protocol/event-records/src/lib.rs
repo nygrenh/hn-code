@@ -1,4 +1,4 @@
-//! Tau's canonical durable event format (S3-3 §4).
+//! hn-code's canonical durable event format (S3-3 §4).
 //!
 //! A stored event is the postcard encoding of an [`EventRecord`]: a fixed
 //! header (format, session, sequence, previous hash, event id, time, actor,
@@ -14,13 +14,13 @@
 //! intact, so it still verifies.
 //!
 //! ```
-//! use tau_event_records::{
+//! use hn_code_event_records::{
 //!     Actor, ChainLink, EncodedRecord, EventBody, EventRecord, ExtList, Mode, RecordMeta,
 //!     SessionCreated,
 //!     re_exports::{EventId, MasterId, ProjectId, SessionId, Timestamp},
 //! };
 //!
-//! # fn main() -> Result<(), tau_event_records::Error> {
+//! # fn main() -> Result<(), hn_code_event_records::Error> {
 //! let body = SessionCreated {
 //!     master_id: MasterId::from_bytes([1; 32]),
 //!     project_id: ProjectId::from_bytes([2; 16]),

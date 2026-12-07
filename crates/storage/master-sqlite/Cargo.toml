@@ -1,5 +1,5 @@
 [package]
-name = "tau-master-sqlite"
+name = "hn-code-master-sqlite"
 version.workspace = true
 edition.workspace = true
 publish = false

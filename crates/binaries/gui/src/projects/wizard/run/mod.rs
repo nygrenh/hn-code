@@ -128,11 +128,11 @@ impl App {
             Some(Ok(_)) if held => w.conflict = false,
             Some(Ok(id)) => w.pending = Some(id),
             Some(Err(error)) => {
-                let text = with_reason("Tau could not send the request", &error.to_string());
+                let text = with_reason("hn-code could not send the request", &error.to_string());
                 self.wizard_phase_failed(index, text);
             }
             None => {
-                let text = "Tau is still starting. Try again in a moment.".to_owned();
+                let text = "hn-code is still starting. Try again in a moment.".to_owned();
                 self.wizard_phase_failed(index, text);
             }
         }
@@ -239,7 +239,7 @@ impl App {
         };
         let sent = read.and_then(|read| self.sink.as_ref().map(|s| s.submit(Intent::Read(read))));
         let Some(Ok(id)) = sent else {
-            let text = "Tau could not check whether it was made. Retry to check again.";
+            let text = "hn-code could not check whether it was made. Retry to check again.";
             return self.wizard_phase_failed(index, text.into());
         };
         if let Some(w) = self.catalog.wizard.as_mut() {

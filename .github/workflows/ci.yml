@@ -57,8 +57,8 @@ jobs:
       - name: Strict Clippy
         run: nix develop --command cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-      - name: Tau conventions
-        run: nix develop --command hk run tau-conventions --all --check
+      - name: hn-code conventions
+        run: nix develop --command hk run hn-code-conventions --all --check
 
       - name: Convention tests
         run: nix develop --command python3 -m unittest scripts.test_check_conventions

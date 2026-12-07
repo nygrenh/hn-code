@@ -1,4 +1,4 @@
-//! The `tau://pair?…` invite link and its percent encoding.
+//! The `hn-code://pair?…` invite link and its percent encoding.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -9,7 +9,7 @@ use std::fmt;
 
 use master_runtime::InviteCreated;
 
-/// A `tau://pair?…` invite link. It carries the one-time code, so `Debug` redacts it.
+/// A `hn-code://pair?…` invite link. It carries the one-time code, so `Debug` redacts it.
 #[derive(Clone, Eq, PartialEq)]
 pub struct InviteLink(pub(super) String);
 
@@ -20,7 +20,7 @@ impl fmt::Debug for InviteLink {
 }
 
 impl InviteLink {
-    /// The URI, in the format the `tau` CLI's invite parser reads.
+    /// The URI, in the format the `hn-code` CLI's invite parser reads.
     pub fn as_uri(&self) -> &str {
         &self.0
     }
@@ -44,7 +44,7 @@ pub fn invite_link(created: &InviteCreated, endpoints: &[String]) -> Option<Invi
     let code = created.code.as_ref()?;
     let parts = created.invite.parts();
     let mut uri = format!(
-        "tau://pair?key={}&invite={}&code={}",
+        "hn-code://pair?key={}&invite={}&code={}",
         hex(&created.master_static_pub),
         parts.invite_id,
         hex(code.as_bytes()),

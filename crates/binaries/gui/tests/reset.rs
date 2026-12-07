@@ -12,12 +12,12 @@ use std::time::Duration;
 use client_cache_sqlite::SqliteClientCache;
 
 async fn run(root: &Path, args: &[&str]) -> Output {
-    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_tau-gui"))
+    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_hn-code-gui"))
         .args(args)
-        .env("TAU_CONFIG_DIR", root.join("config"))
+        .env("HN_CODE_CONFIG_DIR", root.join("config"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("TAU_LOG_FILE")
+        .env_remove("HN_CODE_LOG_FILE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

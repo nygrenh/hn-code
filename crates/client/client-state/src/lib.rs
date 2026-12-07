@@ -3,7 +3,7 @@
 //! [`ClientState::handle`] takes the current time and one [`Input`] and returns
 //! [`Effect`]s; the async runtime performs them and feeds results back. The crate
 //! owns correlation, the outbox, Hello/Welcome, subscriptions and cursors, chain
-//! verification with `tau-event-log`, and the projections. It holds no socket,
+//! verification with `hn-code-event-log`, and the projections. It holds no socket,
 //! task, timer, codec or key material.
 //!
 //! The [`view`] module is the only part user interfaces build on; it names no

@@ -1,4 +1,4 @@
-//! Arguments of `tau master …`.
+//! Arguments of `hn-code master …`.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -20,7 +20,7 @@ pub(crate) enum MasterCommand {
 #[derive(Debug, Args)]
 pub(crate) struct MasterTarget {
     /// Master data directory; defaults to the master's own default directory.
-    #[arg(long, env = "TAU_DATA_DIR")]
+    #[arg(long, env = "HN_CODE_DATA_DIR")]
     pub(crate) data_dir: Option<std::path::PathBuf>,
 }
 

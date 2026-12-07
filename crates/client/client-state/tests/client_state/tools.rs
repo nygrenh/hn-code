@@ -3,13 +3,13 @@
 use std::time::Duration;
 
 use event_records::{Ext, ExtList, PolicyDecision as RecordDecision, ToolStatus as RecordStatus};
-use protocol::{ClientBody, Live, OutputStream as WireStream, ServerBody, SubHead, Subscribed};
-use tau_client_state::view::{
+use hn_code_client_state::view::{
     ClientEvent, ContentView, Effects, LiveOutput, OutputSource, OutputStream, PolicyDecision,
     ProjectionState, ProtocolViolation, SessionChange, StreamState, ToolCallState, ToolCallView,
     ToolEffect, ToolStatus, TranscriptEntry,
 };
-use tau_client_state::{Effect, TransportEvent};
+use hn_code_client_state::{Effect, TransportEvent};
+use protocol::{ClientBody, Live, OutputStream as WireStream, ServerBody, SubHead, Subscribed};
 
 use crate::common::{Harness, TURN, events, sends, session_changes};
 use crate::tool_events::{

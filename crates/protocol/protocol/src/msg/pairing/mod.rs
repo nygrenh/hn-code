@@ -100,7 +100,7 @@ pub struct InviteCreated {
     pub endpoints: Vec<String>,
     /// Expiry.
     pub expires_at_ms: UnixMillis,
-    /// `tau://pair?…` (redacted in `Debug`).
+    /// `hn-code://pair?…` (redacted in `Debug`).
     pub uri: InviteUri,
 }
 

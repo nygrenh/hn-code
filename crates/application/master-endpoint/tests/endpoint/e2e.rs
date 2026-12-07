@@ -1,4 +1,4 @@
-//! `tau-client-runtime`, unchanged, against this endpoint: pairing through an admin-socket
+//! `hn-code-client-runtime`, unchanged, against this endpoint: pairing through an admin-socket
 //! invite, a project, a session, a streamed turn, the attention feed and Stop.
 
 use std::{
@@ -20,15 +20,15 @@ use client_runtime::{
         },
     },
 };
+use hn_code_master_endpoint::{AdminSocket, request_invite};
 use key_store::FileKeyStore;
-use tau_master_endpoint::{AdminSocket, request_invite};
 
 use crate::fixture::{Master, Step, bounded, start_block, text, text_round};
 
 pub(crate) const BOUND: Duration = Duration::from_secs(20);
 
 fn param<'a>(uri: &'a str, name: &str) -> Option<&'a str> {
-    uri.strip_prefix("tau://pair?")?
+    uri.strip_prefix("hn-code://pair?")?
         .split('&')
         .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
 }

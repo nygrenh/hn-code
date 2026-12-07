@@ -8,5 +8,5 @@ components = [
   "rust-src",
   "rustfmt",
 ]
-# Cross-checks that tau-master compiles for Windows.
+# Cross-checks that hn-code-master compiles for Windows.
 targets = ["x86_64-pc-windows-gnu"]

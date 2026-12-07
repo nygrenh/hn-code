@@ -12,7 +12,7 @@
 //! reply) and refuses its later `Hello` with `Reject{unauthorized}`.
 //!
 //! [`AdminSocket`] serves the local `admin.sock` (decision E-P3-1): `CreateInvite`, answered
-//! with a `tau://pair?…` link, and a local `RevokeDevice` that may revoke the last device
+//! with a `hn-code://pair?…` link, and a local `RevokeDevice` that may revoke the last device
 //! and closes its connections through [`Endpoint::connections`]. [`request_invite`] and
 //! [`request_revoke`] are its clients.
 //!

@@ -1,5 +1,5 @@
 //! First-run setup: master, this device's name, model, project, session, then
-//! chat. Progress is derived from state, so closing Tau never strands the user;
+//! chat. Progress is derived from state, so closing hn-code never strands the user;
 //! afterwards the same data feeds the Setup checklist.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;

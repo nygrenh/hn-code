@@ -1,4 +1,4 @@
-//! Shared HTTP plumbing for Tau's model-provider adapters.
+//! Shared HTTP plumbing for hn-code's model-provider adapters.
 //!
 //! - [`SseDecoder`]: bounded server-sent-events framing over byte chunks.
 //! - [`read_bounded_body`]: reads a response body up to a byte limit.

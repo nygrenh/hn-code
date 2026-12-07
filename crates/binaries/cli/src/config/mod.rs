@@ -28,7 +28,7 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    /// Settings from `--config-dir`/`TAU_CONFIG_DIR`, else the platform default.
+    /// Settings from `--config-dir`/`HN_CODE_CONFIG_DIR`, else the platform default.
     ///
     /// # Errors
     ///
@@ -40,7 +40,7 @@ impl Settings {
             None => default_dir().ok_or_else(|| {
                 cli_err!(
                     Config,
-                    "no config directory: set TAU_CONFIG_DIR or --config-dir"
+                    "no config directory: set HN_CODE_CONFIG_DIR or --config-dir"
                 )
             })?,
         };
@@ -132,7 +132,7 @@ impl Settings {
         RuntimeConfig {
             client: ClientConfig {
                 client_kind: String::from("cli"),
-                client_name: String::from("tau"),
+                client_name: String::from("hn-code"),
                 client_build: String::from(env!("CARGO_PKG_VERSION")),
                 request_deadline: self.timeout,
                 connect_deadline: self.timeout,
@@ -145,7 +145,7 @@ impl Settings {
     }
 }
 
-/// `$XDG_CONFIG_HOME/tau`, `~/.config/tau`, or `%APPDATA%\tau` on Windows.
+/// `$XDG_CONFIG_HOME/hn-code`, `~/.config/hn-code`, or `%APPDATA%\hn-code` on Windows.
 fn default_dir() -> Option<PathBuf> {
     let from = |name: &str| {
         std::env::var_os(name)
@@ -153,11 +153,11 @@ fn default_dir() -> Option<PathBuf> {
             .map(PathBuf::from)
     };
     if cfg!(windows) {
-        return from("APPDATA").map(|dir| dir.join("tau"));
+        return from("APPDATA").map(|dir| dir.join("hn-code"));
     }
     from("XDG_CONFIG_HOME")
-        .map(|dir| dir.join("tau"))
-        .or_else(|| from("HOME").map(|home| home.join(".config").join("tau")))
+        .map(|dir| dir.join("hn-code"))
+        .or_else(|| from("HOME").map(|home| home.join(".config").join("hn-code")))
 }
 
 /// The name this device pairs under when none is given: the machine's host name.
@@ -165,7 +165,7 @@ pub(crate) fn default_device_name() -> String {
     host_name()
         .map(|name| name.trim().chars().take(64).collect::<String>())
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| String::from("tau-cli"))
+        .unwrap_or_else(|| String::from("hn-code-cli"))
 }
 
 /// The host name from the operating system, not from an environment variable a

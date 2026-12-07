@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
-use protocol::{
-    ClientBody, ItemState, MoveTo, QueueChange, ResetReason, ServerBody, SubscriptionReset,
-};
-use tau_client_state::TransportEvent;
-use tau_client_state::view::{
+use hn_code_client_state::TransportEvent;
+use hn_code_client_state::view::{
     ClientEvent, Delivery, Intent, IntentFailure, IntentStatus, ItemState as ViewState, LaneKind,
     Mutation, OutboxState, QueueEntry, QueueMove, SyncState, TurnOverrides,
+};
+use protocol::{
+    ClientBody, ItemState, MoveTo, QueueChange, ResetReason, ServerBody, SubscriptionReset,
 };
 
 use crate::common::{Harness, events, qsession, sends, statuses};
@@ -142,7 +142,7 @@ fn reply_ahead_of_the_feed_shows_at_once_and_an_older_feed_row_does_not_regress_
     assert!(matches!(
         statuses(&effects, id).as_slice(),
         [IntentStatus::Completed(
-            tau_client_state::view::IntentReply::QueueItemEdited(..)
+            hn_code_client_state::view::IntentReply::QueueItemEdited(..)
         )]
     ));
     assert_eq!(order(&harness)[0], 3);
@@ -313,7 +313,7 @@ fn closing_the_queue_unsubscribes_and_forgets_it() {
 fn list_queue_is_a_one_shot_read() {
     let mut harness = Harness::ready();
     let (id, effects) = harness.intent(Intent::Read(
-        tau_client_state::view::ReadRequest::ListQueue {
+        hn_code_client_state::view::ReadRequest::ListQueue {
             session: qsession(),
             include_terminal: 4,
         },
@@ -329,7 +329,7 @@ fn list_queue_is_a_one_shot_read() {
     );
     let found = statuses(&effects, id);
     let [
-        IntentStatus::Completed(tau_client_state::view::IntentReply::Queue {
+        IntentStatus::Completed(hn_code_client_state::view::IntentReply::Queue {
             items,
             change_seq: 5,
             complete: false,

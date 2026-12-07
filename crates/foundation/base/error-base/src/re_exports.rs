@@ -1,1 +1,1 @@
-pub use crate::{BoxError, DiagnosticContext, ErrorContext, TauError, translate};
+pub use crate::{BoxError, DiagnosticContext, ErrorContext, HnCodeError, translate};

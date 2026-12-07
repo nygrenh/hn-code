@@ -3,6 +3,7 @@ use event_records::{
     BlockAbortReason, BoundedText, Content, FinishReason, GitRev, RecoveryReason, ToolStatus,
     WorkspaceAction,
 };
+use hn_code_session_sqlite::SqliteSessionStore;
 use proptest::prelude::*;
 use session::{
     ActorInstance, ApprovalDecision, BlockAborted, BlockCompleted, Completion, CompletionPath,
@@ -10,7 +11,6 @@ use session::{
     WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceEnd, WorkspacePrepared,
     re_exports::{Actor, AttemptId, ItemId, TurnId},
 };
-use tau_session_sqlite::SqliteSessionStore;
 use work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, AttemptAction, AttemptState, CommitMessage,
     Delivery, EditCommand, Effect, EnqueueCommand, ExecutionAttempt, FailureClass, InterruptReason,
@@ -325,7 +325,7 @@ async fn run_workspace(fixture: &mut Fixture, choice: u8) {
                     Actor::Master,
                     WorkspacePrepared {
                         project_id: project_id(),
-                        branch: BoundedText::new("tau/x").unwrap(),
+                        branch: BoundedText::new("hn-code/x").unwrap(),
                         base_revision: GitRev::new("a".repeat(40)).unwrap(),
                         attempt_id: attempt,
                     },

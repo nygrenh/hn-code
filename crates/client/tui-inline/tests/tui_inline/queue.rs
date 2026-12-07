@@ -6,7 +6,7 @@ use client_state::view::{
     ProvisionalItem, Q, QueueEntry, QueueItemRow, QueueLane, QueueMove, QueueView, SyncState,
     WorkItemView,
 };
-use tau_tui_inline::{ChoicePrompt, ComposerKey, QueueAction, QueuePanel};
+use hn_code_tui_inline::{ChoicePrompt, ComposerKey, QueueAction, QueuePanel};
 
 use crate::common::{Vt, master, session_id, terminal};
 

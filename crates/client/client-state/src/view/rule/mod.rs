@@ -56,7 +56,7 @@ impl ToolCallView {
 /// ASCII words of `[A-Za-z0-9_\-./=:,+@%]`, the first not a `NAME=value`
 /// assignment. `None` otherwise.
 ///
-/// The same rule as `run_command`'s policy subject in tau-tools-workspace on POSIX masters.
+/// The same rule as `run_command`'s policy subject in hn-code-tools-workspace on POSIX masters.
 pub fn simple_argv(command: &str) -> Option<Vec<String>> {
     let plain = command.chars().all(|character| {
         character.is_ascii_alphanumeric()

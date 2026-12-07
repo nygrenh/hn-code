@@ -48,7 +48,7 @@ fn wait_text(w: &Wizard) -> String {
 fn permission_lines(w: &Wizard) -> Vec<(&'static str, String)> {
     let rules = w.rules_chosen();
     let allowed = match (w.preset, rules.is_empty()) {
-        (Preset::Ask, _) | (_, true) => "Nothing; Tau asks first".to_owned(),
+        (Preset::Ask, _) | (_, true) => "Nothing; hn-code asks first".to_owned(),
         _ => rules.iter().map(describe).collect::<Vec<_>>().join("; "),
     };
     let mut lines = vec![("Without asking", allowed), ("Waits for you", wait_text(w))];

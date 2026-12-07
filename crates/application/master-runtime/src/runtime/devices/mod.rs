@@ -92,7 +92,7 @@ impl MasterRuntime {
         pairing::revoke_device(&self.shared, device_id, by, key).await
     }
 
-    /// Revokes a device for the local master CLI (`tau-master devices revoke`), attributed
+    /// Revokes a device for the local master CLI (`hn-code-master devices revoke`), attributed
     /// to the master; unlike [`Self::revoke_device`] it may revoke the last device. An
     /// already revoked device is returned unchanged as `AlreadyRevoked`. Live connections
     /// are the caller's to close.

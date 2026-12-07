@@ -1,5 +1,5 @@
 //! Non-bootstrap DTOs reject unknown JSON fields, including in enum struct variants.
-use tau_protocol::*;
+use hn_code_protocol::*;
 
 #[test]
 fn deny_variant_rejects_an_unknown_field() {

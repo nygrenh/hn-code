@@ -1,14 +1,14 @@
 //! Device registry and invite intents, replies and typed failures.
 
+use hn_code_client_state::view::{
+    Actor, Intent, IntentFailure, IntentReply, IntentStatus, MasterPhase, Mutation,
+    NotFoundEntity as NotFoundView, PreconditionView, ReadRequest, Replayed, RpcFailureDetail,
+};
 use id_base::{DeviceId, InviteId};
 use protocol::{
     ClientBody, DeviceInfo, DeviceList, DeviceUpdated, ErrorDetail, Goodbye, GoodbyeReason,
     InviteCreated, InviteInfoW, InviteList, InviteRevoked, InviteUri, IsSelf, NotFoundEntity,
     PairingCode, PreconditionCurrent, ServerBody, StaticPub, UnixMillis, WireActor,
-};
-use tau_client_state::view::{
-    Actor, Intent, IntentFailure, IntentReply, IntentStatus, MasterPhase, Mutation,
-    NotFoundEntity as NotFoundView, PreconditionView, ReadRequest, Replayed, RpcFailureDetail,
 };
 
 use crate::common::{Harness, master, paired_device, statuses};
@@ -37,8 +37,8 @@ fn mutate(
     harness: &mut Harness,
     mutation: Mutation,
 ) -> (
-    tau_client_state::view::IntentId,
-    Vec<tau_client_state::Effect>,
+    hn_code_client_state::view::IntentId,
+    Vec<hn_code_client_state::Effect>,
 ) {
     harness.intent(Intent::Mutate(mutation))
 }
@@ -117,7 +117,7 @@ fn created_invite_reveals_its_link_but_redacts_it_and_the_code_in_debug() {
     assert_eq!(create.ttl_s, 300);
     // Sent once, not queued.
     assert!(harness.state.outbox(master()).is_empty());
-    let link = "tau://pair?code=5a5a5a5a";
+    let link = "hn-code://pair?code=5a5a5a5a";
     let effects = harness.reply(
         corr,
         ServerBody::InviteCreated(InviteCreated {

@@ -1,6 +1,6 @@
 //! Frame builders and decode helpers.
-use tau_codec_postcard::PostcardCodec;
-use tau_protocol::*;
+use hn_code_codec_postcard::PostcardCodec;
+use hn_code_protocol::*;
 
 use crate::bodies::client_bodies;
 use crate::server_bodies::server_bodies;

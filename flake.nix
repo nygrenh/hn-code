@@ -60,7 +60,7 @@
           # overridden package. Include the native compiler used by Cargo's
           # default linker in the Clippy step's package.
           cargoClippyPackage = pkgs.buildEnv {
-            name = "tau-cargo-clippy";
+            name = "hn-code-cargo-clippy";
             paths = [
               rustToolchain
               pkgs.stdenv.cc
@@ -72,15 +72,15 @@
           # dependencies once in the Nix store so hk's per-crate Clippy steps
           # remain reproducible and offline.
           cargoVendor = pkgs.rustPlatform.fetchCargoVendor {
-            name = "tau-cargo-vendor";
+            name = "hn-code-cargo-vendor";
             src = ./.;
-            hash = "sha256-LiJorcafMiUVJneZPityOUb0/b9qkyn6EWqOXHosi/Y=";
+            hash = "sha256-ZgrUET/7GOIb0XISF0K/1qvz7LfTZnhDhivgUtn+RD0=";
           };
 
           # libsqlite3-sys's build script copies bindings with std::fs::copy, which
           # keeps the store's read-only mode, so a rerun can't overwrite its own
           # output. Patch it to replace the file with a writable one.
-          cargoVendorDir = pkgs.runCommand "tau-cargo-vendor-patched" { } ''
+          cargoVendorDir = pkgs.runCommand "hn-code-cargo-vendor-patched" { } ''
             mkdir -p "$out"
             for crate in ${cargoVendor}/source-registry-0/*; do
               ln -s "$crate" "$out/''${crate##*/}"
@@ -96,7 +96,7 @@
             done
           '';
 
-          cargoHome = pkgs.runCommand "tau-cargo-home" { } ''
+          cargoHome = pkgs.runCommand "hn-code-cargo-home" { } ''
             mkdir -p "$out"
             cat >"$out/config.toml" <<EOF
             [source.crates-io]
@@ -107,7 +107,7 @@
             EOF
           '';
 
-          # The manual Tau convention checker uses a Nix-provided Python environment so
+          # The manual hn-code convention checker uses a Nix-provided Python environment so
           # hk-nix and CI never need to install Python packages at hook time.
           conventionPython = pkgs.python3.withPackages (pythonPackages: [
             pythonPackages.mypy
@@ -237,11 +237,11 @@
             };
           };
 
-          tauConventionFix = {
+          hnCodeConventionFix = {
             fix = "${conventionPython}/bin/python3 ${./scripts/check_conventions.py} --fix {{files}}";
           };
 
-          tauConventionCheck = {
+          hnCodeConventionCheck = {
             check = "${conventionPython}/bin/python3 ${./scripts/check_conventions.py} {{files}}";
           };
 
@@ -250,7 +250,7 @@
             // textCleanupSteps
             // safetySteps
             // {
-              "tau-conventions" = tauConventionFix // tauConventionCheck;
+              "hn-code-conventions" = hnCodeConventionFix // hnCodeConventionCheck;
             };
 
           comprehensiveSteps = preCommitSteps // qualitySteps;
@@ -285,7 +285,7 @@
             pkgs.sccache
             pkgs.watchexec
 
-            # Python and Tree-sitter for the manual `tau-conventions` hk group.
+            # Python and Tree-sitter for the manual `hn-code-conventions` hk group.
             conventionPython
 
             # Formatters for editors and direct invocation.
@@ -343,7 +343,7 @@
               # SQLx compile-time query macros use checked-in metadata.
               SQLX_OFFLINE = "1";
 
-              # tau-gui loads windowing and graphics libraries at runtime (dlopen).
+              # hn-code-gui loads windowing and graphics libraries at runtime (dlopen).
               LD_LIBRARY_PATH = lib.optionalString pkgs.stdenv.isLinux (lib.makeLibraryPath guiRuntimeLibraries);
 
               # Regenerate hk config, then repair/install the local Git hooks if
@@ -355,9 +355,9 @@
                 # Keep ordinary Cargo builds in a worktree-local writable
                 # target, separate from hk's Nix-vendored Clippy target.
                 if [ -e .git ]; then
-                  tau_repo_root="$(git rev-parse --show-toplevel)"
-                  export CARGO_TARGET_DIR="''${tau_repo_root}/.local/cargo-target"
-                  unset tau_repo_root
+                  hn_code_repo_root="$(git rev-parse --show-toplevel)"
+                  export CARGO_TARGET_DIR="''${hn_code_repo_root}/.local/cargo-target"
+                  unset hn_code_repo_root
                 fi
 
                 if [ -e .git ] && ! ${./scripts/check-hk-hooks.sh}; then
@@ -378,7 +378,7 @@
             };
 
           cargoOfflineCheck =
-            pkgs.runCommand "tau-cargo-offline-check"
+            pkgs.runCommand "hn-code-cargo-offline-check"
               {
                 nativeBuildInputs = [ rustToolchain ];
                 CARGO_HOME = "${cargoHome}";
@@ -445,17 +445,17 @@
                   formatterSteps
                   // textCleanupSteps
                   // {
-                    "tau-conventions" = tauConventionFix;
+                    "hn-code-conventions" = hnCodeConventionFix;
                   };
               };
 
               # Manual-only structural checks. Run with:
-              # `hk run tau-conventions --all --check`.
-              "tau-conventions" = {
+              # `hk run hn-code-conventions --all --check`.
+              "hn-code-conventions" = {
                 fix = false;
                 stash = "none";
                 steps = {
-                  "check-conventions" = tauConventionCheck;
+                  "check-conventions" = hnCodeConventionCheck;
 
                   "test-conventions" = {
                     check = "cd {{root}} && PYTHONDONTWRITEBYTECODE=1 ${conventionPython}/bin/python3 -m unittest scripts.test_check_conventions";
@@ -502,9 +502,9 @@
           };
 
           packages = {
-            dev-tools = mkToolEnv "tau-dev-tools" corePackages;
+            dev-tools = mkToolEnv "hn-code-dev-tools" corePackages;
 
-            full-dev-tools = mkToolEnv "tau-full-dev-tools" fullPackages;
+            full-dev-tools = mkToolEnv "hn-code-full-dev-tools" fullPackages;
           };
 
           checks.cargo-offline = cargoOfflineCheck;

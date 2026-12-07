@@ -55,7 +55,7 @@ pub(crate) fn model() -> Result<Model, Error> {
         })
     };
     let projects = vec![
-        project(1, "tau", "~/code/tau")?,
+        project(1, "hn-code", "~/code/hn-code")?,
         project(2, "dotfiles", "~/dotfiles")?,
     ];
     let row =

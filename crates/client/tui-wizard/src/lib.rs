@@ -12,21 +12,21 @@
 //! discard input.
 //!
 //! ```
-//! use tau_tui_wizard::{Input, Key, Outcome, Select, SelectItem, Step, TextInput, Wizard};
+//! use hn_code_tui_wizard::{Input, Key, Outcome, Select, SelectItem, Step, TextInput, Wizard};
 //!
 //! let mut wizard = Wizard::new(
 //!     "Add a project",
 //!     vec![
 //!         Step::text("name", "Name the project", TextInput::new().initial("demo"))
 //!             .validate(|_, answer| match answer {
-//!                 tau_tui_wizard::Answer::Text(name) if name.is_empty() => {
+//!                 hn_code_tui_wizard::Answer::Text(name) if name.is_empty() => {
 //!                     Err("The name cannot be empty.".to_owned())
 //!                 }
 //!                 _ => Ok(()),
 //!             }),
 //!         Step::select(
 //!             "mode",
-//!             "How should Tau work?",
+//!             "How should hn-code work?",
 //!             Select::new()
 //!                 .item(SelectItem::new("ask", "Ask first").describe("Approve each change"))
 //!                 .default_key("ask"),

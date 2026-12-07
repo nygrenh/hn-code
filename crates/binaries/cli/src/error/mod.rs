@@ -38,7 +38,7 @@ pub(crate) fn report(error: &Error, json: bool) -> Exit {
         });
         eprintln!("{value}");
     } else {
-        eprintln!("tau: {}", error.message());
+        eprintln!("hn-code: {}", error.message());
     }
     exit
 }

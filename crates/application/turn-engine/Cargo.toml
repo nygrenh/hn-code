@@ -1,5 +1,5 @@
 [package]
-name = "tau-turn-engine"
+name = "hn-code-turn-engine"
 version.workspace = true
 edition.workspace = true
 publish = false

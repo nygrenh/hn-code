@@ -1,4 +1,4 @@
-//! `tau queue`: list or follow a session's queue, and revision-checked edits.
+//! `hn-code queue`: list or follow a session's queue, and revision-checked edits.
 //!
 //! An edit without `--revision` reads the item's current revision first. A
 //! stale revision fails with exit 12 unless `--rebase` re-issues the edit.
@@ -22,7 +22,7 @@ use crate::client::{Client, Update};
 use crate::config::Settings;
 use crate::output;
 
-/// Runs `tau queue …`.
+/// Runs `hn-code queue …`.
 ///
 /// # Errors
 ///
@@ -68,7 +68,7 @@ async fn list_on(
 ) -> Result<Exit, Error> {
     let session = args
         .session
-        .ok_or_else(|| cli_err!(Usage, "name the session: tau queue <SESSION>"))?;
+        .ok_or_else(|| cli_err!(Usage, "name the session: hn-code queue <SESSION>"))?;
     let session = Q::new(master, session);
     if args.follow {
         return follow(client, session, args.finished, json).await;

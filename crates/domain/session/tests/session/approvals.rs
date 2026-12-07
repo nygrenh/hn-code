@@ -1,7 +1,7 @@
 //! Approvals: first writer wins, Stop resolves, and rules are minted when remembered.
 
 use event_records::{ApprovalOutcome, EventKind, ToolStatus};
-use tau_session::{
+use hn_code_session::{
     ApprovalDecision, ApprovalResolution, ApprovalState, ConflictCurrent, ErrorKind, SessionEntity,
     SessionStatus, ToolPhase, approval_digest,
     re_exports::{AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalId, Effect},
@@ -29,7 +29,7 @@ fn respond(
     harness: &mut Harness,
     approval: ApprovalId,
     decision: &ApprovalDecision,
-) -> Result<tau_session::PlannedCommit, tau_session::Error> {
+) -> Result<hn_code_session::PlannedCommit, hn_code_session::Error> {
     let by = harness.by();
     harness
         .session
@@ -70,7 +70,7 @@ fn an_approved_call_may_start_and_the_wait_ends() {
 fn a_denied_call_can_only_complete_without_running() {
     let (mut harness, approval) = pending();
     let decision = ApprovalDecision::Deny {
-        reason: Some(tau_session::DenyReason::new("no").unwrap()),
+        reason: Some(hn_code_session::DenyReason::new("no").unwrap()),
     };
     let plan = respond(&mut harness, approval, &decision).unwrap();
     harness.commit(plan);
@@ -85,21 +85,22 @@ fn a_denied_call_can_only_complete_without_running() {
     let turn = running.turn_id();
     let call = *running.tools().keys().next().unwrap();
     assert_eq!(running.tools()[&call].phase, ToolPhase::Refused);
-    let start = tau_session::ToolCallStarted {
+    let start = hn_code_session::ToolCallStarted {
         turn_id: turn,
         tool_call_id: call,
-        attempt_id: tau_session::re_exports::AttemptId::from_bytes([1; 16]),
+        attempt_id: hn_code_session::re_exports::AttemptId::from_bytes([1; 16]),
         deadline_ms: 1,
     };
-    let id = tau_session::re_exports::EventId::from_bytes([1; 16]);
+    let id = hn_code_session::re_exports::EventId::from_bytes([1; 16]);
     let at = harness.session.summary().unwrap().last_activity_at;
-    let result = harness
-        .session
-        .begin(at)
-        .event(id, tau_session::re_exports::Actor::Master, start);
+    let result =
+        harness
+            .session
+            .begin(at)
+            .event(id, hn_code_session::re_exports::Actor::Master, start);
     assert_eq!(
         crate::fixtures::rule_of(result),
-        tau_session::ValidationRule::InvalidToolCallState
+        hn_code_session::ValidationRule::InvalidToolCallState
     );
     harness.finish_tool(turn, call, ToolStatus::Denied);
 }
@@ -134,8 +135,8 @@ fn replaying_a_stored_resolution_through_the_projector_conflicts() {
     harness.commit(plan);
     let at = harness.session.summary().unwrap().last_activity_at;
     let result = harness.session.begin(at).event(
-        tau_session::re_exports::EventId::from_bytes([1; 16]),
-        tau_session::re_exports::Actor::Master,
+        hn_code_session::re_exports::EventId::from_bytes([1; 16]),
+        hn_code_session::re_exports::Actor::Master,
         event,
     );
     assert!(matches!(
@@ -270,7 +271,7 @@ fn stop_everything_lists_executing_targets_first_within_the_event_bound() {
         257,
         "the table keeps every target"
     );
-    let tau_session::SessionEvent::StopRequested(event) =
+    let hn_code_session::SessionEvent::StopRequested(event) =
         crate::rows::typed(&commit.events()[0].record)
     else {
         panic!("first event is the stop");
@@ -296,7 +297,7 @@ fn a_timeout_resolves_as_timed_out_by_the_master() {
     assert_eq!(row.resolution, Some(ApprovalResolution::TimedOut));
     assert_eq!(
         row.resolved_by,
-        Some(tau_session::re_exports::Actor::Master)
+        Some(hn_code_session::re_exports::Actor::Master)
     );
 }
 

@@ -2,7 +2,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use tau_tui_inline::{Error, TermSize, TerminalBackend};
+use hn_code_tui_inline::{Error, TermSize, TerminalBackend};
 
 /// Clears scrollback; vt100 ignores it, so the harness emulates it.
 const CLEAR_SCROLLBACK: &[u8] = b"\x1b[3J";

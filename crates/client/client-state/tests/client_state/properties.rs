@@ -1,11 +1,11 @@
 //! Property tests of block assembly and chain verification.
 
 use event_records::BlockKind;
+use hn_code_client_state::view::{BlockState, ClientEvent, ProjectionState, StreamState};
 use proptest::prelude::*;
 use protocol::{
     BlockDelta, BlockSnapshot, DeltaGap, GapTarget, ServerBody, SessionEvents, WireBytes, WireEvent,
 };
-use tau_client_state::view::{BlockState, ClientEvent, ProjectionState, StreamState};
 
 use crate::common::{
     Chain, Harness, SESSION, TEXT_BLOCK, TURN, block_started, events, master, open_block_events,

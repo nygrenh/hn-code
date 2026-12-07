@@ -26,7 +26,7 @@ pub(super) fn live_tools() -> Result<Vec<TranscriptEntry>, Error> {
         ordinal: 0,
         tool: "run".into(),
         effects: vec![ToolEffect::RunProcess],
-        args: text(r#"{"argv":["cargo","nextest","run","-p","tau-gui"]}"#),
+        args: text(r#"{"argv":["cargo","nextest","run","-p","hn-code-gui"]}"#),
         decision: PolicyDecision::RuleAllowed,
         matched_rule: None,
         requested_at: at(-1)?,

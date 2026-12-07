@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-/// The small set of Noise types used by Tau's security crates.
+/// The small set of Noise types used by hn-code's security crates.
 ///
 /// The upstream `snow` crate is intentionally not exposed wholesale. This
 /// module is an internal compatibility facade for the reviewed Noise pattern;
@@ -17,7 +17,7 @@ pub mod snow {
     }
 }
 
-/// The zeroization operation needed by Tau's private-key owner.
+/// The zeroization operation needed by hn-code's private-key owner.
 pub mod zeroize {
     pub use ::zeroize::Zeroize;
 }

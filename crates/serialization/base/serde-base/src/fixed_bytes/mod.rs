@@ -3,10 +3,10 @@
 //!
 //! ```
 //! #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
-//! struct Digest(#[serde(with = "tau_serde_base::fixed_bytes")] [u8; 2]);
+//! struct Digest(#[serde(with = "hn_code_serde_base::fixed_bytes")] [u8; 2]);
 //!
-//! # fn main() -> Result<(), tau_serde_base::Error> {
-//! assert_eq!(tau_serde_base::encode(&Digest([0xab, 0x01]))?, [0xab, 0x01]);
+//! # fn main() -> Result<(), hn_code_serde_base::Error> {
+//! assert_eq!(hn_code_serde_base::encode(&Digest([0xab, 0x01]))?, [0xab, 0x01]);
 //! # Ok(())
 //! # }
 //! ```

@@ -4,7 +4,7 @@ use event_records::{
     BoundedText, Content, EventKind, FinishReason, GitRev, ModelCallStatus, RecoveryReason,
     ToolStatus, Usage, WorkspaceAction,
 };
-use tau_session::{
+use hn_code_session::{
     BlockState, Completion, CompletionPath, ErrorReason, OpenBlockEnd, RecoveryInput,
     SessionCommit, SessionEvent, SessionStatus, StopOrigin, ToolCallState, ToolDecision, TurnClaim,
     TurnEnd, TurnFinished, TurnState, ValidationRule as Rule, WorkspaceActionEnd,
@@ -100,7 +100,7 @@ fn close_costed_round(
     upstream: Option<u64>,
 ) {
     let round = harness.open_round(turn);
-    harness.event(tau_session::ModelCallCompleted {
+    harness.event(hn_code_session::ModelCallCompleted {
         turn_id: turn,
         round,
         status: ModelCallStatus::Ok,
@@ -379,8 +379,8 @@ fn interrupted_path_with_a_running_tool_reports_possible_effects() {
         recovery_reason: RecoveryReason::Crash,
         prior_fence: 4,
         attempts,
-        spools: vec![tau_session::SpooledOutput {
-            owner: tau_session::SpoolOwner::ToolCall(call),
+        spools: vec![hn_code_session::SpooledOutput {
+            owner: hn_code_session::SpoolOwner::ToolCall(call),
             output: output.clone(),
             preview: BoundedText::new("spo").unwrap(),
         }],
@@ -434,7 +434,7 @@ fn interrupted_path_with_a_running_tool_reports_possible_effects() {
     let finishes = commit
         .attempts()
         .iter()
-        .filter(|change| matches!(change, tau_session::AttemptChange::Finished { .. }))
+        .filter(|change| matches!(change, hn_code_session::AttemptChange::Finished { .. }))
         .count();
     assert_eq!(finishes, 1, "the attempt closes once");
 }
@@ -492,7 +492,7 @@ fn recovery_resolves_a_pending_approval_as_interrupted() {
     harness.commit(plan);
     assert_eq!(
         harness.rows.approvals[&approval].resolution,
-        Some(tau_session::ApprovalResolution::Interrupted)
+        Some(hn_code_session::ApprovalResolution::Interrupted)
     );
 }
 
@@ -545,7 +545,7 @@ fn turn_finished_without_the_item_change_is_refused() {
     let mut harness = Harness::new();
     let (_, turn) = harness.start_turn();
     let plan = harness.build(|builder, ids| {
-        let id = tau_session::IdSource::event_id(ids)?;
+        let id = hn_code_session::IdSource::event_id(ids)?;
         builder.event(
             id,
             Actor::Master,
@@ -592,7 +592,7 @@ fn a_turn_outcome_that_disagrees_with_the_item_state_is_refused() {
         .finish(item, FinishOutcome::Succeeded, by)
         .unwrap();
     let plan = harness.build(|builder, ids| {
-        let id = tau_session::IdSource::event_id(ids)?;
+        let id = hn_code_session::IdSource::event_id(ids)?;
         builder.event(
             id,
             Actor::Master,
@@ -693,7 +693,7 @@ fn workspace_success_is_atomic_and_closes_its_attempt() {
     );
     assert!(matches!(
         commit.attempts(),
-        [tau_session::AttemptChange::Finished { .. }]
+        [hn_code_session::AttemptChange::Finished { .. }]
     ));
 }
 
@@ -792,8 +792,8 @@ fn workspace_interruption_comes_only_from_recovery_with_its_spool_attached() {
         recovery_reason: RecoveryReason::Crash,
         prior_fence: 0,
         attempts: harness.rows.attempts.values().copied().collect(),
-        spools: vec![tau_session::SpooledOutput {
-            owner: tau_session::SpoolOwner::Item(item),
+        spools: vec![hn_code_session::SpooledOutput {
+            owner: hn_code_session::SpoolOwner::Item(item),
             output: output.clone(),
             preview: BoundedText::new("spool").unwrap(),
         }],
@@ -832,7 +832,11 @@ fn workspace_finish_without_the_item_change_is_refused() {
     let item = workspace_item(&mut harness);
     let event = action_end(item, WorkspaceActionEnd::Succeeded);
     let plan = harness.build(|builder, ids| {
-        builder.event(tau_session::IdSource::event_id(ids)?, Actor::Master, event)?;
+        builder.event(
+            hn_code_session::IdSource::event_id(ids)?,
+            Actor::Master,
+            event,
+        )?;
         Ok(())
     });
     assert_eq!(rule_of(plan), Rule::CompletionMismatch);

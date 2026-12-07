@@ -2,7 +2,7 @@
 use std::sync::Barrier;
 
 use client_state::{CachedMaster, ClientCache, ClientRegistry, OutboxStore};
-use tau_client_cache_sqlite::{ErrorKind, OpenOutcome, RebuiltRegistry, SqliteClientCache};
+use hn_code_client_cache_sqlite::{ErrorKind, OpenOutcome, RebuiltRegistry, SqliteClientCache};
 use tempfile::TempDir;
 
 use crate::schema::{add_unknown_migration, assert_rebuilt, populated};

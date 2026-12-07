@@ -72,7 +72,7 @@ fn escape_on_the_masters_pane_forgets_the_pasted_invite() {
     let mut app = App::new(Model::default(), UiState::default(), true, None);
     drop(app.update(Message::Connection(ConnMsg::Open)));
     drop(app.update(Message::Connection(ConnMsg::AddOpen)));
-    let pasted = crate::connection::SecretText::new("tau://pair?code=x".into());
+    let pasted = crate::connection::SecretText::new("hn-code://pair?code=x".into());
     drop(app.update(Message::Connection(ConnMsg::InviteText(pasted))));
     escape(&mut app);
     assert!(!app.connection.open);

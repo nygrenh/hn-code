@@ -1,4 +1,4 @@
-//! `tau approvals`, `tau approve`, `tau deny`.
+//! `hn-code approvals`, `hn-code approve`, `hn-code deny`.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;

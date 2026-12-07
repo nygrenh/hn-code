@@ -2,21 +2,23 @@
 
 use std::time::Duration;
 
+use hn_code_client_state::view::{
+    Delivery, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation, OutboxState,
+    PreconditionView, Replayed, RpcCode, RpcFailureDetail, StopRequest, TurnOverrides,
+};
+use hn_code_client_state::{
+    ClientConfig, ClientState, Effect, Entropy, Error, Input, TransportEvent,
+};
 use id_base::{IdempotencyKey, ProjectId, SessionId};
 use protocol::{
     BusyScope, ClientBody, Corr, Enqueued, ErrorDetail, ItemKind, ItemState, ItemStateW, LaneKind,
     LaneW, ServerBody, TimeoutOp, UnixMillis, WireActor, WireError, WorkItemSummary,
 };
-use tau_client_state::view::{
-    Delivery, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation, OutboxState,
-    PreconditionView, Replayed, RpcCode, RpcFailureDetail, StopRequest, TurnOverrides,
-};
-use tau_client_state::{ClientConfig, ClientState, Effect, Entropy, Error, Input, TransportEvent};
 
 use crate::common::{
     Harness, OTHER_SESSION, SESSION, disconnected, master, qsession, sends, statuses,
 };
-use tau_client_state::view::Q;
+use hn_code_client_state::view::Q;
 
 fn turn_in(session: SessionId, text: &str) -> Intent {
     Intent::Mutate(Mutation::SendTurn {
@@ -369,13 +371,13 @@ fn entropy_failure_rejects_the_intent_and_queues_nothing() {
     let now = std::time::Instant::now();
     state.handle(
         now,
-        Input::AddMaster(tau_client_state::view::MasterSpec {
+        Input::AddMaster(hn_code_client_state::view::MasterSpec {
             id: master(),
             label: String::new(),
             endpoints: Vec::new(),
             auto_connect: false,
             ticket: None,
-            state: tau_client_state::MasterState::Active,
+            state: hn_code_client_state::MasterState::Active,
         }),
     );
     let id = IntentId::new(1);

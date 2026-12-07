@@ -1,4 +1,4 @@
-//! The git implementation of the `tau_worktree::Workspace` port.
+//! The git implementation of the `hn_code_worktree::Workspace` port.
 //!
 //! [`GitWorkspace`] runs the `git` CLI as async child processes in their own
 //! process tree (a unix process group or a Windows job object),
@@ -7,7 +7,7 @@
 //! cancellation the whole tree is killed and the child reaped before the call
 //! returns.
 //!
-//! Error kinds (translated to `tau_worktree::ErrorKind` at the port):
+//! Error kinds (translated to `hn_code_worktree::ErrorKind` at the port):
 //! `Collision`, `Dirty`, `NotFound`, `NotARepository`, `NotFastForward`,
 //! `Spawn`, `InvalidConfiguration`, `Git`, `Io`, `OutputTooLarge`, `Timeout`,
 //! `Cancelled`, `Cleanup`, `Sink`, `Internal`.

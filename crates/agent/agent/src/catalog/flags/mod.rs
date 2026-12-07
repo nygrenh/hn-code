@@ -27,7 +27,7 @@ macro_rules! flag_set {
                 }
             }
 
-            /// Parses a provider name; `None` for a name Tau does not know.
+            /// Parses a provider name; `None` for a name hn-code does not know.
             pub fn from_name(name: &str) -> Option<Self> {
                 match name {
                     $( $text => Some(Self::$variant), )+

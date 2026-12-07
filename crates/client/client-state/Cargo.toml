@@ -1,5 +1,5 @@
 [package]
-name = "tau-client-state"
+name = "hn-code-client-state"
 version.workspace = true
 edition.workspace = true
 publish = false

@@ -13,7 +13,9 @@ pub(crate) fn human_failure(failure: &IntentFailure) -> String {
         IntentFailure::NotConnected => {
             "The master is not connected. Connect it and try again.".into()
         }
-        IntentFailure::Busy => "Tau is busy sending other changes. Try again in a moment.".into(),
+        IntentFailure::Busy => {
+            "hn-code is busy sending other changes. Try again in a moment.".into()
+        }
         IntentFailure::OutboxFull => {
             "Too many changes are waiting for the master. Reconnect it and let them finish.".into()
         }
@@ -29,8 +31,8 @@ pub(crate) fn human_failure(failure: &IntentFailure) -> String {
             "The connection to the master dropped. Reconnect and try again.".into()
         }
         IntentFailure::UnexpectedResponse { .. } | IntentFailure::MalformedResponse => {
-            "The master answered in a way this version of Tau does not understand. \
-             Update Tau and the master."
+            "The master answered in a way this version of hn-code does not understand. \
+             Update hn-code and the master."
                 .into()
         }
         IntentFailure::Rejected(rpc) | IntentFailure::Conflict(rpc) => human_rpc(rpc),
@@ -90,7 +92,7 @@ pub(crate) fn human_rpc(rpc: &RpcFailure) -> String {
             "The master had an internal problem. Check its log, then try again.".into()
         }
         RpcCode::InvalidFrame | RpcCode::UnsupportedMessage | RpcCode::SubscriptionError => {
-            "Tau and the master do not fully agree. Update both and try again.".into()
+            "hn-code and the master do not fully agree. Update both and try again.".into()
         }
         _ => "The master refused the request.".into(),
     }

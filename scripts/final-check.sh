@@ -24,8 +24,8 @@ cargo test --workspace --all-features --doc
 echo "Running strict all-feature Clippy..."
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-echo "Running Tau convention checks and tests..."
-hk run tau-conventions --all --check
+echo "Running hn-code convention checks and tests..."
+hk run hn-code-conventions --all --check
 
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts.test_check_conventions
 

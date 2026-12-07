@@ -1,5 +1,5 @@
 [package]
-name = "tau-gui"
+name = "hn-code-gui"
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -7,7 +7,7 @@ publish = false
 workspace = true
 
 [[bin]]
-name = "tau-gui"
+name = "hn-code-gui"
 path = "src/main.rs"
 
 [dependencies]

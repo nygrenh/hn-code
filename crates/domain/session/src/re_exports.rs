@@ -1,7 +1,7 @@
 //! Explicit boundary exports: the upstream types in this crate's public signatures.
 //!
-//! Shared stored-event values stay owned by `tau-event-records`, ids and time by
-//! their base crates, and queue types by `tau-work-queue`.
+//! Shared stored-event values stay owned by `hn-code-event-records`, ids and time by
+//! their base crates, and queue types by `hn-code-work-queue`.
 
 pub use event_log::ChainHead;
 pub use event_records::{

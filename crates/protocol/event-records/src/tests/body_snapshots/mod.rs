@@ -14,7 +14,7 @@ const HEADER: &str =
     "Encoded event bodies per kind: `<code> <name> <criticality> <encoding> = <hex>`.
 `body` is the canonical postcard body; `record-hash` hashes a fixed header plus that body.
 Repeats are `<byte>*<n>` or `(<hex>)*<n>`. Regenerate deliberately with
-TAU_UPDATE_SNAPSHOTS=1 cargo nextest run -p tau-event-records event_body_snapshots";
+HN_CODE_UPDATE_SNAPSHOTS=1 cargo nextest run -p hn-code-event-records event_body_snapshots";
 
 fn key(info: &KindInfo, encoding: &str) -> String {
     let criticality = match info.criticality() {

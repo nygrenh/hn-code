@@ -1,1 +1,1 @@
-"""Tau development tooling."""
+"""hn-code development tooling."""

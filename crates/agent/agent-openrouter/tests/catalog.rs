@@ -6,10 +6,10 @@
     reason = "test assertions and fixtures"
 )]
 use agent::{ErrorKind, ModelCatalogSource, re_exports::CancellationToken};
+use hn_code_agent_openrouter::{MAX_CATALOG_BODY_BYTES, OpenRouterCatalog, model_catalog_source};
 use httpmock::{Method::GET, MockServer};
 use serde_json::json;
 use std::time::Duration;
-use tau_agent_openrouter::{MAX_CATALOG_BODY_BYTES, OpenRouterCatalog, model_catalog_source};
 use tokio::time::timeout;
 
 const FIXTURE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -43,7 +43,7 @@ async fn fetch_is_unauthenticated_filters_text_and_skips_bad_entries() {
             when.method(GET)
                 .path(PATH)
                 .query_param("output_modalities", "text")
-                .header("x-openrouter-title", "Tau")
+                .header("x-openrouter-title", "hn-code")
                 .header_missing("authorization");
             then.status(200).body(body());
         })
@@ -132,5 +132,8 @@ async fn a_fired_token_cancels_the_fetch() {
 #[test]
 fn an_invalid_base_url_is_rejected() {
     let error = OpenRouterCatalog::try_new(Some("ftp://example.com")).unwrap_err();
-    assert_eq!(error.kind(), tau_agent_openrouter::ErrorKind::InvalidConfig);
+    assert_eq!(
+        error.kind(),
+        hn_code_agent_openrouter::ErrorKind::InvalidConfig
+    );
 }

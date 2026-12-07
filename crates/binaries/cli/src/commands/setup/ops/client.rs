@@ -66,7 +66,7 @@ impl Ops for ClientOps {
                 .map_err(|error| {
                     cli_err!(
                         Runtime,
-                        format!("the Tau server could not start: {}", error.message()),
+                        format!("the hn-code server could not start: {}", error.message()),
                         error
                     )
                 })
@@ -76,7 +76,7 @@ impl Ops for ClientOps {
 
     async fn pair(&mut self, link: &str, device_name: &str) -> Result<String, Error> {
         let parts = invite::from_uri(link)
-            .map_err(|_error| cli_err!(Usage, "that is not a valid Tau connection link"))?;
+            .map_err(|_error| cli_err!(Usage, "that is not a valid hn-code connection link"))?;
         let master = parts.master().to_string();
         // The server of this computer gets a name that says so, not its invite's label.
         let local = parts
@@ -304,7 +304,7 @@ impl Ops for ClientOps {
         let (client, master) = self.client()?;
         match tokio::time::timeout(PROBE, client.ready(master)).await {
             Ok(result) => result,
-            Err(_elapsed) => Err(cli_err!(Unreachable, "the Tau server did not answer")),
+            Err(_elapsed) => Err(cli_err!(Unreachable, "the hn-code server did not answer")),
         }
     }
 

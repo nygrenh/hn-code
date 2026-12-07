@@ -1,6 +1,6 @@
 //! Growable codes and typed `OpenEnum` payloads (S3-2 §6.2).
-use tau_protocol::re_exports::*;
-use tau_protocol::*;
+use hn_code_protocol::re_exports::*;
+use hn_code_protocol::*;
 
 use crate::samples::{actor, item_state};
 

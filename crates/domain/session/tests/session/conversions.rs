@@ -7,7 +7,7 @@ use event_records::{
     RecordMeta, RecoveryReason, ReplayBody, ReplayContent, StopResult, StopTarget, ToolStatus,
     Usage, WorkspaceAction, re_exports::PicoUsd,
 };
-use tau_session::{
+use hn_code_session::{
     ActiveBranchSet, AllowRule, AllowRuleAdded, ApprovalRequested, ApprovalResolution,
     ApprovalResolved, BlockAborted, BlockCompleted, BlockStarted, ErrorKind, ModelCallCompleted,
     ModelCallStarted, PolicySet, Recovered, SessionCreated, SessionEvent, SteerDelivered,
@@ -344,7 +344,7 @@ fn every_event() -> Vec<SessionEvent> {
         resolved(ApprovalResolution::Interrupted, None).into(),
         WorkspacePrepared {
             project_id: project_id(),
-            branch: text("tau/p/s"),
+            branch: text("hn-code/p/s"),
             base_revision: rev(),
             attempt_id: AttemptId::from_bytes([1; 16]),
         }
@@ -440,7 +440,7 @@ fn started_body() -> records::TurnStarted {
     records::TurnStarted::try_from(turn_started(TurnLineage::New)).unwrap()
 }
 
-fn field_of(result: Result<TurnStarted, tau_session::Error>) -> &'static str {
+fn field_of(result: Result<TurnStarted, hn_code_session::Error>) -> &'static str {
     match result.unwrap_err().kind() {
         ErrorKind::InvalidEvent { field } => field,
         other => panic!("{other:?}"),

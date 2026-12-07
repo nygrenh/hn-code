@@ -1,7 +1,7 @@
 //! Commit preconditions (fence first, then `expected_head`) and attempt history reads.
 use event_records::{BoundedText, EventSeq, GitRev};
+use hn_code_session_sqlite::SqliteSessionStore;
 use session::{ErrorKind, SessionDb, SessionEntity, SessionStore, WorkspacePrepared};
-use tau_session_sqlite::SqliteSessionStore;
 use work_queue::{AttemptAction, AttemptState, ExecutionAttempt};
 
 use crate::support::{Fixture, assert_corrupt, at, instance, kind_of, project_id, turn_payload};
@@ -146,7 +146,7 @@ async fn workspace_prepared_naming_an_unknown_attempt_is_corrupt_and_writes_noth
                 session::re_exports::Actor::Master,
                 WorkspacePrepared {
                     project_id: project_id(),
-                    branch: BoundedText::new("tau/x").unwrap(),
+                    branch: BoundedText::new("hn-code/x").unwrap(),
                     base_revision: GitRev::new("a".repeat(40)).unwrap(),
                     attempt_id: session::re_exports::AttemptId::from_bytes([77; 16]),
                 },
@@ -183,14 +183,14 @@ async fn workspace_prepare_finishes_its_started_attempt() {
     fixture
         .event(WorkspacePrepared {
             project_id: project_id(),
-            branch: BoundedText::new("tau/x").unwrap(),
+            branch: BoundedText::new("hn-code/x").unwrap(),
             base_revision: GitRev::new("a".repeat(40)).unwrap(),
             attempt_id: attempt,
         })
         .await;
     let snapshot = fixture.db.load().await.unwrap();
     assert!(snapshot.attempts.is_empty());
-    assert_eq!(snapshot.workspace.unwrap().branch.as_str(), "tau/x");
+    assert_eq!(snapshot.workspace.unwrap().branch.as_str(), "hn-code/x");
     fixture.assert_reloads().await;
 }
 

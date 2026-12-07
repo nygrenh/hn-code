@@ -1,5 +1,5 @@
 //! Identifier, time and money types that appear in the catalog API. They stay owned
-//! by `tau-id-base`, `tau-time-base` and `tau-money-base`; raw UUIDs are not re-exported.
+//! by `hn-code-id-base`, `hn-code-time-base` and `hn-code-money-base`; raw UUIDs are not re-exported.
 
 pub use id_base::{
     ApprovalId, DeviceId, IdempotencyKey, InviteId, MasterId, ProfileId, ProjectId, SessionId,

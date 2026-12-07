@@ -30,7 +30,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
-            "tau-exec-local-{}-{}",
+            "hn-code-exec-local-{}-{}",
             std::process::id(),
             FIXTURES.fetch_add(1, Ordering::Relaxed)
         ));
@@ -188,7 +188,8 @@ async fn dropping_the_execution_kills_the_tree() {
 #[tokio::test]
 async fn a_missing_program_is_a_spawn_error() {
     let fixture = Fixture::new();
-    let line = CommandLine::argv("tau-exec-local-missing-program.exe", Vec::new()).expect("argv");
+    let line =
+        CommandLine::argv("hn-code-exec-local-missing-program.exe", Vec::new()).expect("argv");
     let request = CommandRequest::new(line, BOUND).expect("request");
     let error = run(fixture.path(), request, CancellationToken::new())
         .await
@@ -203,7 +204,7 @@ async fn environment_does_not_inherit_a_planted_secret() {
         .into_iter()
         .filter_map(|key| std::env::var_os(key).map(|value| (OsString::from(key), value)))
         .chain([(
-            OsString::from("TAU_PLANTED_SECRET"),
+            OsString::from("HN_CODE_PLANTED_SECRET"),
             OsString::from("planted-secret-value"),
         )]);
     let executor = executor().with_parent_environment(parent);

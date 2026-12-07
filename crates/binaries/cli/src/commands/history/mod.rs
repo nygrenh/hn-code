@@ -1,5 +1,5 @@
-//! `tau regenerate|edit-resend|retry`, `tau branch …`, `tau policy set` and
-//! `tau title generate`: turn-lane changes against the session history.
+//! `hn-code regenerate|edit-resend|retry`, `hn-code branch …`, `hn-code policy set` and
+//! `hn-code title generate`: turn-lane changes against the session history.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
@@ -369,7 +369,7 @@ pub(crate) async fn policy_set(
     if unchanged {
         return Err(cli_err!(
             Usage,
-            "nothing to change; see `tau policy set --help`"
+            "nothing to change; see `hn-code policy set --help`"
         ));
     }
     let reply = super::catalog::ask(settings, wanted, |master| {

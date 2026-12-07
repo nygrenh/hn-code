@@ -1,5 +1,5 @@
 //! Composer editing, layout and its rendering in the live region.
-use tau_tui_inline::{Composer, ComposerAction, ComposerKey};
+use hn_code_tui_inline::{Composer, ComposerAction, ComposerKey};
 
 use crate::common::{Vt, terminal};
 

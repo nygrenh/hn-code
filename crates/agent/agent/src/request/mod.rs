@@ -39,7 +39,7 @@ impl ModelCallRef {
 
 /// A provider-assigned tool call id.
 ///
-/// Distinct from Tau's own `id_base::ToolCallId`, which the actor assigns when
+/// Distinct from hn-code's own `id_base::ToolCallId`, which the actor assigns when
 /// it records the call.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct ProviderCallId(String);

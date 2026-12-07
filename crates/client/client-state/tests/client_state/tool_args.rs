@@ -2,9 +2,9 @@
 //! marked, and dropped once the call is requested.
 
 use event_records::PolicyDecision;
+use hn_code_client_state::TransportEvent;
+use hn_code_client_state::view::{DeltaPreference, FollowMode, Intent, SessionChange};
 use protocol::{Capability, ClientBody, DeltaGap, DeltaMode, GapTarget, ServerBody, ToolArgsDelta};
-use tau_client_state::TransportEvent;
-use tau_client_state::view::{DeltaPreference, FollowMode, Intent, SessionChange};
 
 use crate::common::{
     Harness, MASTER_KEY, paired_device, qsession, sends, session_changes, welcome,

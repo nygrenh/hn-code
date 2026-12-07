@@ -5,12 +5,12 @@ use std::fmt;
 use crypto::{FINGERPRINT_LEN, FingerprintDomain};
 
 /// Channel-family label that starts every prologue; changes only if L1/L2 do.
-pub const PROLOGUE_LABEL: &[u8; 12] = b"tau/noise/1\0";
+pub const PROLOGUE_LABEL: &[u8; 16] = b"hn-code/noise/1\0";
 
 /// Prologue length: label plus a 32-byte `MasterId`.
 pub const PROLOGUE_LEN: usize = PROLOGUE_LABEL.len() + FINGERPRINT_LEN;
 
-/// Noise prologue `b"tau/noise/1\0" ‖ master_id` (S3-2 §1.2).
+/// Noise prologue `b"hn-code/noise/1\0" ‖ master_id` (S3-2 §1.2).
 ///
 /// Both peers hash it into the handshake, so a client that targets a
 /// different master fails the handshake.

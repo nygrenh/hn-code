@@ -31,7 +31,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
-            "tau-exec-local-{}-{}",
+            "hn-code-exec-local-{}-{}",
             std::process::id(),
             FIXTURES.fetch_add(1, Ordering::Relaxed)
         ));
@@ -531,14 +531,14 @@ async fn environment_does_not_inherit_a_planted_secret() {
     // PATH. Emit only the facts under test, using shell builtins exclusively.
     let long_path = OsString::from("/nonexistent:".repeat(2048));
     let script = "printf 'PATH_PRESENT=%s\\nPATH_LENGTH=%s\\nSECRET_PRESENT=%s\\nSECRET_VALUE=%s\\nEXPLICIT=%s\\n' \
-        \"${PATH+yes}\" \"${#PATH}\" \"${TAU_PLANTED_SECRET+yes}\" \
-        \"${TAU_PLANTED_SECRET-}\" \"${EXPLICIT-}\"";
+        \"${PATH+yes}\" \"${#PATH}\" \"${HN_CODE_PLANTED_SECRET+yes}\" \
+        \"${HN_CODE_PLANTED_SECRET-}\" \"${EXPLICIT-}\"";
     for path in [inherited_path, long_path] {
         let path_length = path.len();
         let executor = executor(fast()).with_parent_environment([
             (OsString::from("PATH"), path),
             (
-                OsString::from("TAU_PLANTED_SECRET"),
+                OsString::from("HN_CODE_PLANTED_SECRET"),
                 OsString::from("planted-secret-value"),
             ),
         ]);
@@ -569,7 +569,7 @@ async fn environment_does_not_inherit_a_planted_secret() {
 
         // The planted variable is real: an explicit allowlist entry passes it through.
         let environment = Environment::empty()
-            .inherit("TAU_PLANTED_SECRET")
+            .inherit("HN_CODE_PLANTED_SECRET")
             .expect("environment");
         let request = shell(script, BOUND).with_environment(environment);
         let opted_in = run_simple(&executor, fixture.path(), request)

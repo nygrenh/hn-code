@@ -318,7 +318,7 @@ fn set_application_id(db: &std::path::Path, id: u32) {
 async fn an_unreachable_master_exits_with_the_unreachable_code() {
     let (mut env, fake) = paired().await;
     drop(fake);
-    env.set("TAU_TIMEOUT", "2");
+    env.set("HN_CODE_TIMEOUT", "2");
     let run = env.run(&["--json", "projects", "ls"], "").await;
     assert_eq!(run.code, 4, "{run:?}");
 }
@@ -330,7 +330,7 @@ async fn an_empty_registry_prints_a_hint_in_text_and_stays_empty_in_json() {
     assert_eq!(text.code, 0, "{text:?}");
     assert_eq!(text.stdout, "", "stdout stays machine-clean");
     assert!(text.stderr.contains("No masters yet"), "{text:?}");
-    assert!(text.stderr.contains("tau setup"), "{text:?}");
+    assert!(text.stderr.contains("hn-code setup"), "{text:?}");
     let json = env.run(&["--json", "masters", "ls"], "").await;
     assert_eq!(json.json()["masters"], serde_json::json!([]));
     assert_eq!(json.stderr, "");

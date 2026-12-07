@@ -1,4 +1,4 @@
-//! `tau-master devices list|revoke`: the local revoke of the last device through a running
+//! `hn-code-master devices list|revoke`: the local revoke of the last device through a running
 //! master or offline, read-only listing while a master runs, and the refusals.
 
 use crate::{common::Dirs, e2e::pair};

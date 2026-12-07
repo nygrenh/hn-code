@@ -44,7 +44,7 @@ fn debug_output_never_shows_secrets() {
     };
     assert!(!format!("{profile:?}").contains("sk-live"));
     let uri = format!(
-        "tau://pair?key={KEY}&invite=00000000-0000-4000-8000-0000000000aa&code={CODE}&endpoint=ws://a"
+        "hn-code://pair?key={KEY}&invite=00000000-0000-4000-8000-0000000000aa&code={CODE}&endpoint=ws://a"
     );
     let invite = invite::from_uri(&uri).unwrap();
     assert!(!format!("{invite:?}").contains(CODE));

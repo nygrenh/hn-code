@@ -1,6 +1,6 @@
 //! Secrets never appear in `Debug` output (S3-2 §8.3).
-use tau_protocol::re_exports::*;
-use tau_protocol::*;
+use hn_code_protocol::re_exports::*;
+use hn_code_protocol::*;
 
 use crate::common::PostcardCodec;
 
@@ -106,7 +106,7 @@ fn pairing_code_and_invite_uri_are_redacted() {
         master_static_pub: StaticPub::from_bytes([5; 32]),
         endpoints: vec!["ws://127.0.0.1:1".to_owned()],
         expires_at_ms: UnixMillis(0),
-        uri: InviteUri::new("tau://pair?code=SECRET"),
+        uri: InviteUri::new("hn-code://pair?code=SECRET"),
     };
     assert_redacted(&format!("{created:?}"));
     assert_redacted(&format!("{:?}", ServerBody::from(created)));

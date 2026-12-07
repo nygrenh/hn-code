@@ -74,7 +74,7 @@ fn prompt_line(view: &SessionView, call: &ToolCallView, approval: &ApprovalView)
         .collect::<Vec<_>>()
         .join(" ");
     format!(
-        "? approval {id}: {tool} {args} — answer with `tau approve {session} {id}` or `tau deny {session} {id}`",
+        "? approval {id}: {tool} {args} — answer with `hn-code approve {session} {id}` or `hn-code deny {session} {id}`",
         id = approval.id,
         tool = call.tool,
     )

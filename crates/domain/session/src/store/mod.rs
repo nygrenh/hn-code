@@ -57,7 +57,7 @@ pub trait SessionStore: Send + Sync {
     ) -> BoxFuture<'a, Result<Box<dyn SessionDb>, Error>>;
 }
 
-/// One session database. An open, object-safe port; `tau-session-sqlite` implements it.
+/// One session database. An open, object-safe port; `hn-code-session-sqlite` implements it.
 ///
 /// # Contract of every method
 ///

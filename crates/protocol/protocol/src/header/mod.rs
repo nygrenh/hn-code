@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const HEADER_LEN: usize = 16;
 /// Header layout version.
 pub const HEADER_VERSION: u8 = 1;
-/// Largest secure-channel plaintext (`tau-secure-channel::MAX_PLAINTEXT_SIZE`).
+/// Largest secure-channel plaintext (`hn-code-secure-channel::MAX_PLAINTEXT_SIZE`).
 pub const MAX_PLAINTEXT: usize = 65_511;
 /// Largest body of any frame: `MAX_PLAINTEXT - HEADER_LEN`.
 pub const MAX_BODY: usize = MAX_PLAINTEXT - HEADER_LEN;

@@ -103,9 +103,9 @@ impl OpenRouterConfig {
     /// non-printable key or an empty or oversized model. No I/O occurs.
     ///
     /// ```
-    /// use tau_agent_openrouter::{OpenRouterConfig, Reasoning, ReasoningEffort};
+    /// use hn_code_agent_openrouter::{OpenRouterConfig, Reasoning, ReasoningEffort};
     ///
-    /// # fn main() -> Result<(), tau_agent_openrouter::Error> {
+    /// # fn main() -> Result<(), hn_code_agent_openrouter::Error> {
     /// let config = OpenRouterConfig::try_new("sk-or-v1-test", "anthropic/claude-sonnet-4.5")?
     ///     .with_fallback_models(["openai/gpt-5"])?
     ///     .with_reasoning(Reasoning::Effort(ReasoningEffort::High));

@@ -1,4 +1,4 @@
-//! The P3 slice end to end: real `tau-master` and `tau` processes, a fake
+//! The P3 slice end to end: real `hn-code-master` and `hn-code` processes, a fake
 //! OpenAI-compatible server, pairing through a pipe, a streamed turn, and shutdown.
 
 use httpmock::{Method::POST, MockServer};
@@ -24,7 +24,7 @@ fn sse_reply() -> String {
     body
 }
 
-/// `tau-master invite | tau masters add`, through a real shell pipe.
+/// `hn-code-master invite | hn-code masters add`, through a real shell pipe.
 pub(crate) async fn pair(dirs: &Dirs) -> Run {
     let mut command = tokio::process::Command::new("sh");
     dirs.master_env(&mut command);

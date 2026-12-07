@@ -111,7 +111,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
                 Ok(())
             }),
         Step::secret("key", "API key", SecretInput::new().placeholder("paste your key here"))
-            .help("The key is sent to your Tau server and kept there. Tau never shows it again. Leave it empty only for a server at your own address.")
+            .help("The key is sent to your hn-code server and kept there. hn-code never shows it again. Leave it empty only for a server at your own address.")
             .review_as("API key")
             .validate(|answers, answer| {
                 let Answer::Secret(key) = answer else {
@@ -132,7 +132,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
             "Backup models",
             TextInput::new().placeholder("e.g. vendor/model-a, vendor/model-b (optional)"),
         )
-        .help("If the main model fails or is busy, Tau tries these in order. Leave empty to skip.")
+        .help("If the main model fails or is busy, hn-code tries these in order. Leave empty to skip.")
         .review_as("Backup models")
         .validate(|_, answer| match answer {
             Answer::Text(list) if list.split(',').any(|id| id.trim().contains(char::is_whitespace)) => {
@@ -256,7 +256,7 @@ fn effort_item(level: ReasoningLevel) -> SelectItem {
         ReasoningLevel::High => ("High", "Thinks hard; slower and costs more."),
         ReasoningLevel::XHigh => ("Very high", "Even more thinking."),
         ReasoningLevel::Max => ("Maximum", "As much as the model allows."),
-        _ => ("Other", "A level this Tau does not describe."),
+        _ => ("Other", "A level this hn-code does not describe."),
     };
     SelectItem::new(&level.to_string(), label).describe(text)
 }

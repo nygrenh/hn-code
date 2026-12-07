@@ -69,8 +69,8 @@ pub struct ClientConfig {
 impl Default for ClientConfig {
     fn default() -> Self {
         Self {
-            client_kind: String::from("tau"),
-            client_name: String::from("tau"),
+            client_kind: String::from("hn-code"),
+            client_name: String::from("hn-code"),
             client_build: String::new(),
             codecs: vec![WireCodec::Postcard, WireCodec::Json],
             idle_ms: DEFAULT_IDLE_MS,

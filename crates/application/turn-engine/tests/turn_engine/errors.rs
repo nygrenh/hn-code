@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use agent::ErrorKind as Kind;
+use hn_code_turn_engine::{
+    Disposition, Outcome, disposition, effect_from_agent, effect_set_to_record, effect_to_agent,
+};
 use session::{
     Policy,
     re_exports::{FailureClass, Mode},
-};
-use tau_turn_engine::{
-    Disposition, Outcome, disposition, effect_from_agent, effect_set_to_record, effect_to_agent,
 };
 
 use crate::{deadlines::class, fixtures::*};
@@ -111,7 +111,7 @@ async fn port_commit_failure_fails_the_turn_internal() {
     let port = FakePort::new("hi");
     port.edit(|state| {
         state.fail_commit =
-            Some(|fact| matches!(fact, tau_turn_engine::TurnFact::RoundCompleted { .. }))
+            Some(|fact| matches!(fact, hn_code_turn_engine::TurnFact::RoundCompleted { .. }))
     });
     let report = run_default(&provider, Vec::new(), &port).await;
     assert_eq!(class(&report), FailureClass::Internal);

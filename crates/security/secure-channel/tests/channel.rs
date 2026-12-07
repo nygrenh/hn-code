@@ -8,7 +8,7 @@
 use std::{sync::mpsc, thread, time::Duration};
 
 use crypto::{FingerprintDomain, generate_noise_keypair};
-use tau_secure_channel::{
+use hn_code_secure_channel::{
     ChannelPrologue, ClientConfig, ClientHandshake, ErrorKind, HandshakeRole, MAX_DATA_FRAME_SIZE,
     MAX_HANDSHAKE_FRAME_SIZE, MAX_PLAINTEXT_SIZE, PROLOGUE_LABEL, PROLOGUE_LEN, RecvHalf,
     SecureChannel, SendHalf, ServerConfig, ServerHandshake,
@@ -83,10 +83,10 @@ fn frame_limits_match_protocol_specification() {
 fn prologue_is_label_followed_by_master_id() {
     let master_id = [0x42; 32];
     let prologue = ChannelPrologue::for_master_id(master_id);
-    assert_eq!(PROLOGUE_LABEL, b"tau/noise/1\0");
-    assert_eq!(PROLOGUE_LEN, 44);
-    assert_eq!(&prologue.as_bytes()[..12], PROLOGUE_LABEL);
-    assert_eq!(&prologue.as_bytes()[12..], &master_id);
+    assert_eq!(PROLOGUE_LABEL, b"hn-code/noise/1\0");
+    assert_eq!(PROLOGUE_LEN, 48);
+    assert_eq!(&prologue.as_bytes()[..PROLOGUE_LABEL.len()], PROLOGUE_LABEL);
+    assert_eq!(&prologue.as_bytes()[PROLOGUE_LABEL.len()..], &master_id);
     assert_eq!(prologue.master_id(), master_id);
 
     let fixture = Fixture::new();
@@ -509,5 +509,5 @@ fn public_channel_types_are_send_and_sync() {
     assert_send_sync::<SendHalf>();
     assert_send_sync::<RecvHalf>();
     assert_send_sync::<ChannelPrologue>();
-    assert_send_sync::<tau_secure_channel::Error>();
+    assert_send_sync::<hn_code_secure_channel::Error>();
 }

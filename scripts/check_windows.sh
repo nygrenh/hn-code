@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-checks tau-master and its process-supervising crates for Windows.
+# Cross-checks hn-code-master and its process-supervising crates for Windows.
 # Run as: nix develop .#windows --command scripts/check_windows.sh
 set -euo pipefail
 
@@ -13,7 +13,7 @@ if ! command -v "${CC_x86_64_pc_windows_gnu:-x86_64-w64-mingw32-gcc}" >/dev/null
 	exit 1
 fi
 
-packages=(-p tau-master -p tau-exec -p tau-exec-local -p tau-worktree-git -p tau-process-tree-base)
+packages=(-p hn-code-master -p hn-code-exec -p hn-code-exec-local -p hn-code-worktree-git -p hn-code-process-tree-base)
 
 cargo check --locked --target "${target}" "${packages[@]}" --all-targets
 cargo clippy --locked --target "${target}" "${packages[@]}" --all-targets --all-features -- -D warnings

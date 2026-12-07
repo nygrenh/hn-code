@@ -23,9 +23,9 @@ const MAX_IDENTIFIER_LEN: usize = 128;
 /// A [`KeyStore`] backed by the operating system's secret service.
 ///
 /// macOS uses the user's Keychain. Other targets return
-/// [`ErrorKind::Unavailable`] from [`OsKeyStore::new`]; Tau never falls back to
+/// [`ErrorKind::Unavailable`] from [`OsKeyStore::new`]; hn-code never falls back to
 /// plaintext silently. Records live under `service` with account
-/// `<namespace>/<alias>` (the master uses service `tau-master` and its
+/// `<namespace>/<alias>` (the master uses service `hn-code-master` and its
 /// `master_id` hex as namespace).
 ///
 /// Blocking: calls may wait on an OS unlock prompt; run them on a blocking

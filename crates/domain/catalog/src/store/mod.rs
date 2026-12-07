@@ -26,7 +26,7 @@ mod commands;
 
 /// Durable storage of the master catalog (S3-3 §2, §10).
 ///
-/// This is an open, object-safe port: `tau-master-sqlite` implements it, and tests
+/// This is an open, object-safe port: `hn-code-master-sqlite` implements it, and tests
 /// may provide their own implementation.
 ///
 /// # Contract of every method

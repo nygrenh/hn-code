@@ -19,8 +19,8 @@ mod units;
 mod wizard;
 
 #[test]
-fn window_title_is_tau() {
-    assert_eq!(crate::app::TITLE, "Tau");
+fn window_title_is_hn_code() {
+    assert_eq!(crate::app::TITLE, "hn-code");
 }
 
 #[test]

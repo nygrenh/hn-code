@@ -1,4 +1,4 @@
-//! `tau send`, `tau stop`, `tau follow`, and the plain default view.
+//! `hn-code send`, `hn-code stop`, `hn-code follow`, and the plain default view.
 use crate::prelude::*;
 
 use std::io::Read;
@@ -149,10 +149,10 @@ async fn auth_profile_name(
 pub(crate) fn auth_hint(profile: Option<&str>) -> String {
     match profile {
         Some(name) => format!(
-            "the provider rejected the API key of profile \"{name}\"; replace it with `tau profiles update \"{name}\" --set-key`"
+            "the provider rejected the API key of profile \"{name}\"; replace it with `hn-code profiles update \"{name}\" --set-key`"
         ),
         None => String::from(
-            "the provider rejected the API key; replace it with `tau profiles update <profile> --set-key`",
+            "the provider rejected the API key; replace it with `hn-code profiles update <profile> --set-key`",
         ),
     }
 }

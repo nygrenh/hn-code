@@ -1,13 +1,13 @@
-//! `tau-master`: composes and runs one Tau master.
+//! `hn-code-master`: composes and runs one hn-code master.
 //!
-//! `tau-master` (or `tau-master serve`) opens the data directory, starts the master
+//! `hn-code-master` (or `hn-code-master serve`) opens the data directory, starts the master
 //! runtime, the protocol endpoint and the local admin socket, and drains them on SIGINT
-//! or SIGTERM (Ctrl-C, console close or shutdown on Windows). `tau-master invite` prints one `tau://pair?…` link on stdout, asking a
-//! running master over `admin.sock` or creating it offline. `tau-master status` and
-//! `tau-master stop` inspect and stop the master of the data directory; `background`
-//! starts a detached one on a persisted loopback port. `tau-master devices list`
-//! prints the paired devices; `tau-master devices revoke <id>` revokes one, the last
-//! included, through the running master's admin socket or offline. Configuration comes from flags, then `TAU_*`
+//! or SIGTERM (Ctrl-C, console close or shutdown on Windows). `hn-code-master invite` prints one `hn-code://pair?…` link on stdout, asking a
+//! running master over `admin.sock` or creating it offline. `hn-code-master status` and
+//! `hn-code-master stop` inspect and stop the master of the data directory; `background`
+//! starts a detached one on a persisted loopback port. `hn-code-master devices list`
+//! prints the paired devices; `hn-code-master devices revoke <id>` revokes one, the last
+//! included, through the running master's admin socket or offline. Configuration comes from flags, then `HN_CODE_*`
 //! variables, then `master.toml` in the data directory.
 //!
 //! Exit codes: 0 success, 1 internal failure, 2 usage or configuration error, 3 data

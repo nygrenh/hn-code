@@ -1,5 +1,5 @@
 [package]
-name = "tau-agent-openrouter"
+name = "hn-code-agent-openrouter"
 version.workspace = true
 edition.workspace = true
 publish = false

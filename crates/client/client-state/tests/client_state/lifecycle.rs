@@ -3,14 +3,14 @@
 
 use std::time::Duration;
 
+use hn_code_client_state::TransportEvent;
+use hn_code_client_state::view::{
+    Delivery, IncludeArchived, Intent, IntentFailure, IntentReply, IntentStatus, Mode, Mutation,
+    MutationKind, ProfileParams, ReadRequest, Replayed, SecretBytes, TurnOverrides,
+};
 use protocol::{
     Archived, ClientBody, FeedCursor, Page, ServerBody, SessionDeleted, SessionListSnapshotPage,
     SessionUpdated,
-};
-use tau_client_state::TransportEvent;
-use tau_client_state::view::{
-    Delivery, IncludeArchived, Intent, IntentFailure, IntentReply, IntentStatus, Mode, Mutation,
-    MutationKind, ProfileParams, ReadRequest, Replayed, SecretBytes, TurnOverrides,
 };
 
 use crate::common::{
@@ -38,7 +38,7 @@ fn listed() -> Harness {
 fn row(
     harness: &Harness,
     session: id_base::SessionId,
-) -> Option<tau_client_state::view::SessionRow> {
+) -> Option<hn_code_client_state::view::SessionRow> {
     harness
         .state
         .session_list(master())?
@@ -220,7 +220,7 @@ fn add_profile() -> Mutation {
     Mutation::AddProfile {
         master: master(),
         name: String::from("p"),
-        provider: tau_client_state::view::ProviderView::OpenAi,
+        provider: hn_code_client_state::view::ProviderView::OpenAi,
         model: String::from("m"),
         base_url: None,
         params: ProfileParams::default(),

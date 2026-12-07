@@ -7,9 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use hn_code_master_endpoint::{AdminSocket, ErrorKind, request_invite};
 use id_base::InviteId;
 use protocol::{ServerBody, WireCodec};
-use tau_master_endpoint::{AdminSocket, ErrorKind, request_invite};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
 };
 
 fn param<'a>(uri: &'a str, name: &str) -> Option<&'a str> {
-    uri.strip_prefix("tau://pair?")?
+    uri.strip_prefix("hn-code://pair?")?
         .split('&')
         .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
 }
@@ -52,7 +52,7 @@ async fn the_admin_socket_is_private_and_its_invite_link_pairs_a_device() {
             .await
             .unwrap();
         assert!(
-            !format!("{link:?}").contains("tau://"),
+            !format!("{link:?}").contains("hn-code://"),
             "Debug redacts the link"
         );
         let uri = link.as_uri();

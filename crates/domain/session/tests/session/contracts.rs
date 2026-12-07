@@ -6,7 +6,7 @@ use event_records::{
     ArgsContent, BlobRef, BlockKind, BoundedText, Content, MediaType, REPLAY_MEDIA_TYPE,
     ReplayBody, ReplayContent,
 };
-use tau_session::{
+use hn_code_session::{
     ActorInstance, ActorKey, BlockRecord, BlockState, BranchLimits, BranchTurn, BranchViewBuilder,
     BudgetStep, CommandKindText, CommitReceipt, ContentPlacement, ErrorKind, EventPage, Fence,
     IdempotencyOutcome, IdempotencyRecord, IdempotencyRef, IdempotencyStatus, Lease,
@@ -37,8 +37,8 @@ fn values_and_ports_have_the_intended_auto_traits() {
     assert_send_sync::<SessionSnapshot>();
     assert_send_sync::<SessionSummary>();
     assert_send_sync::<Lease>();
-    assert_send_sync::<tau_session::BranchView>();
-    assert_send_sync::<tau_session::Error>();
+    assert_send_sync::<hn_code_session::BranchView>();
+    assert_send_sync::<hn_code_session::Error>();
     assert_send_sync::<EventPage>();
     assert_send_sync::<QueueRead>();
 }
@@ -51,7 +51,7 @@ fn ports_are_object_safe_and_futures_are_send(
     lease: &Lease,
     commit: SessionCommit,
     path: &Path,
-    meta: tau_session::SessionMeta,
+    meta: hn_code_session::SessionMeta,
     genesis: SessionCommit,
 ) {
     fn send<F: std::future::Future + Send>(_: F) {}
@@ -61,9 +61,9 @@ fn ports_are_object_safe_and_futures_are_send(
         include_thinking: false,
         current: None,
     };
-    let turn = tau_session::re_exports::TurnId::from_bytes([0; 16]);
+    let turn = hn_code_session::re_exports::TurnId::from_bytes([0; 16]);
     let item = ItemId::from_bytes([0; 16]);
-    let approval = tau_session::re_exports::ApprovalId::from_bytes([0; 16]);
+    let approval = hn_code_session::re_exports::ApprovalId::from_bytes([0; 16]);
     let digest = BlobDigest::of(b"");
     send(store.create(path, meta, genesis));
     send(store.open(path, OpenMode::Writer));
@@ -102,10 +102,10 @@ fn a_lease_reports_what_acquire_gave() {
 #[test]
 fn genesis_writes_the_seeded_policy_and_title() {
     let mut seed = seed();
-    seed.title = Some(tau_session::re_exports::Title::new("named").unwrap());
+    seed.title = Some(hn_code_session::re_exports::Title::new("named").unwrap());
     seed.policy = Some(
-        tau_session::re_exports::SetPolicy::new(
-            Some(tau_session::re_exports::Mode::Plan),
+        hn_code_session::re_exports::SetPolicy::new(
+            Some(hn_code_session::re_exports::Mode::Plan),
             work_queue::ProfileChoice::Keep,
             work_queue::TimeoutChoice::Keep,
             Vec::new(),
@@ -121,11 +121,14 @@ fn genesis_writes_the_seeded_policy_and_title() {
     );
     assert_eq!(commit.events().len(), 3);
     assert!(commit.events()[0].record.record().seq().is_first());
-    assert_eq!(commit.summary().mode, tau_session::re_exports::Mode::Plan);
+    assert_eq!(
+        commit.summary().mode,
+        hn_code_session::re_exports::Mode::Plan
+    );
     assert_eq!(commit.summary().title.as_str(), "named");
     assert_eq!(
         commit.summary().title_origin,
-        tau_session::TitleOrigin::User
+        hn_code_session::TitleOrigin::User
     );
     assert_eq!(commit.summary().summary_version, 1);
     assert_eq!(commit.summary().policy_revision, 2);
@@ -214,7 +217,7 @@ fn resolving_a_message_fills_in_blob_metadata() {
     assert_eq!(
         error.kind(),
         ErrorKind::NotFound {
-            entity: tau_session::SessionEntity::Blob
+            entity: hn_code_session::SessionEntity::Blob
         }
     );
 
@@ -400,7 +403,7 @@ fn a_branch_view_keeps_completed_blocks_and_thinking_only_on_request() {
     assert_eq!(view(true).turns[0].blocks.len(), 2);
 }
 
-fn digest_of(text: &str) -> tau_session::re_exports::CommandDigest {
+fn digest_of(text: &str) -> hn_code_session::re_exports::CommandDigest {
     let mut builder = CommandDigestBuilder::new("test");
     builder.text(text);
     builder.finish()
@@ -454,7 +457,7 @@ fn the_idempotency_row_travels_in_the_commands_commit() {
     let mut harness = Harness::new();
     let item = harness.item_id();
     let by = harness.by();
-    let title = tau_session::re_exports::Title::new("t").unwrap();
+    let title = hn_code_session::re_exports::Title::new("t").unwrap();
     let record = idempotency_record();
     let plan = harness
         .session

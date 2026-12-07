@@ -1,6 +1,6 @@
 //! Every state against every transition.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     Actor, Delivery, Effects, EndedBy, ErrorKind, FailureClass, FailureMessage, InterruptReason,
     ItemState, Lane, StateKind, Transition, TransitionKind, WorkItem, WorkItemParts,
 };

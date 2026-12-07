@@ -1,6 +1,6 @@
 //! Value validation, redaction and auto-trait contracts.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     ApprovalTimeout, Argv, Attachment, AttachmentName, BranchName, CommitMessage, ContentPreview,
     Error, ExecuteTimeout, FailureMessage, Holding, InlineText, ItemRevision, MessageContent,
     ResourceTable, RulePattern, Schedule, SetPolicy, Title, TurnMessage, WorkCommand, WorkItem,
@@ -90,7 +90,7 @@ fn message_bounds_cover_blob_size_and_attachment_count() {
 
 #[test]
 fn policy_bounds_rule_changes() {
-    use tau_work_queue::{PolicyRuleChange, ProfileChoice, TimeoutChoice, re_exports::RuleId};
+    use hn_code_work_queue::{PolicyRuleChange, ProfileChoice, TimeoutChoice, re_exports::RuleId};
     let change = PolicyRuleChange::Remove(RuleId::from_bytes([1; 16]));
     let policy = |count: usize| {
         SetPolicy::new(

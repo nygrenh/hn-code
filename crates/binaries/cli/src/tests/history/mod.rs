@@ -58,7 +58,7 @@ fn regenerate_and_edit_target_the_last_turn_once_it_finished() {
     assert_eq!(regenerate_target(&done), Some(TURN));
     assert_eq!(
         last_message(&done),
-        Some((TURN, String::from("what is tau?")))
+        Some((TURN, String::from("what is hn-code?")))
     );
     let busy = view(&[(FIRST, open("x"))], running());
     assert_eq!(
@@ -193,7 +193,7 @@ fn edit_last_loads_the_message_and_submit_resends_it_as_a_branch() {
     .unwrap();
     let loaded = apply(&mut terminal, &mut shown, RenderMsg::EditLast).unwrap();
     assert!(matches!(loaded, Some(UiEvent::Notice(_))));
-    assert_eq!(terminal.composer().text(), "what is tau?");
+    assert_eq!(terminal.composer().text(), "what is hn-code?");
     apply(
         &mut terminal,
         &mut shown,
@@ -208,7 +208,7 @@ fn edit_last_loads_the_message_and_submit_resends_it_as_a_branch() {
     .unwrap();
     assert!(matches!(
         sent,
-        Some(UiEvent::EditResend { turn, ref text }) if turn == TURN && text == "what is tau?!"
+        Some(UiEvent::EditResend { turn, ref text }) if turn == TURN && text == "what is hn-code?!"
     ));
     apply(
         &mut terminal,

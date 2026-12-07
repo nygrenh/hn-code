@@ -99,7 +99,7 @@ impl Kind {
 
     const fn title(self) -> &'static str {
         match self {
-            Self::FirstRun => "Set up Tau",
+            Self::FirstRun => "Set up hn-code",
             Self::Profile => "Add a model",
             Self::Project => "Add a project",
             Self::Session => "Start a session",
@@ -204,16 +204,16 @@ fn head(inputs: &Inputs) -> Vec<Step> {
         .collect();
     if first && !inputs.masters.iter().any(|master| master.local) {
         items.push(
-            SelectItem::new("new-local", "Run Tau on this computer").describe(
-                "Recommended. Starts a Tau server here; your code stays on this computer.",
+            SelectItem::new("new-local", "Run hn-code on this computer").describe(
+                "Recommended. Starts a hn-code server here; your code stays on this computer.",
             ),
         );
     }
     if first {
         let label = if inputs.masters.is_empty() {
-            "Connect to a Tau server on another computer"
+            "Connect to a hn-code server on another computer"
         } else {
-            "Connect to a different Tau server"
+            "Connect to a different hn-code server"
         };
         items.push(
             SelectItem::new("new-remote", label)
@@ -250,24 +250,24 @@ fn head(inputs: &Inputs) -> Vec<Step> {
     };
     let select = select.default_key(&default);
     vec![
-        Step::select("master", "Which Tau server do you want to use?", select)
-            .help("Tau works through a small server, called the master, on the computer that holds your code.")
-            .review_as("Tau server"),
+        Step::select("master", "Which hn-code server do you want to use?", select)
+            .help("hn-code works through a small server, called the master, on the computer that holds your code.")
+            .review_as("hn-code server"),
         Step::secret(
             "link",
             "Paste the connection link",
-            SecretInput::new().placeholder("tau://pair?..."),
+            SecretInput::new().placeholder("hn-code://pair?..."),
         )
-        .help("Create one on the server's computer with `tau-master invite`, or on a connected device with `tau invites create`.")
+        .help("Create one on the server's computer with `hn-code-master invite`, or on a connected device with `hn-code invites create`.")
         .validate(|_, answer| match answer {
             Answer::Secret(link) if invite::from_uri(link.expose().trim()).is_ok() => Ok(()),
-            _ => Err("That is not a Tau connection link; it starts with tau://pair.".to_owned()),
+            _ => Err("That is not a hn-code connection link; it starts with hn-code://pair.".to_owned()),
         }),
-        Step::confirm("start_local", "Start the Tau server?", Confirm::new(true))
-            .help("The Tau server on this computer is not running. Tau needs it to work.")
+        Step::confirm("start_local", "Start the hn-code server?", Confirm::new(true))
+            .help("The hn-code server on this computer is not running. hn-code needs it to work.")
             .validate(|_, answer| match answer {
                 Answer::Bool(false) => Err(
-                    "Tau needs its server. Choose Yes, or press Esc to go back.".to_owned(),
+                    "hn-code needs its server. Choose Yes, or press Esc to go back.".to_owned(),
                 ),
                 _ => Ok(()),
             }),

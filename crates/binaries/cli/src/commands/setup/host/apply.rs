@@ -36,7 +36,7 @@ impl<O: Ops> SetupHost<O> {
         let created = &self.created;
         let mut made = Vec::new();
         if self.started {
-            made.push("the Tau server was started".to_owned());
+            made.push("the hn-code server was started".to_owned());
         }
         if self.paired {
             made.push("this device is connected to the server".to_owned());
@@ -114,16 +114,16 @@ impl<O: Ops> SetupHost<O> {
         }
         let local = self.facts.as_ref().is_some_and(|facts| facts.local);
         if !local {
-            return Err("The Tau server could not be reached. Check that it is running and your network, then press Enter to try again.".to_owned());
+            return Err("The hn-code server could not be reached. Check that it is running and your network, then press Enter to try again.".to_owned());
         }
         if !self.restart_offered {
             self.restart_offered = true;
-            return Err("The Tau server on this computer is not running. Press Enter to start it and try again.".to_owned());
+            return Err("The hn-code server on this computer is not running. Press Enter to start it and try again.".to_owned());
         }
         let key = match (&self.master_key, &self.facts) {
             (Some(key), _) => key.clone(),
             (None, Some(facts)) => facts.master.to_string(),
-            (None, None) => return Err("The Tau server is not connected.".to_owned()),
+            (None, None) => return Err("The hn-code server is not connected.".to_owned()),
         };
         self.ops
             .start_local(false)
@@ -276,7 +276,7 @@ impl<O: Ops> SetupHost<O> {
             Kind::Invite => lines(
                 Done::new("The connection link is ready"),
                 &[
-                    "On the other device run `tau setup`, choose to connect to a Tau server on another computer, and paste the link.",
+                    "On the other device run `hn-code setup`, choose to connect to a hn-code server on another computer, and paste the link.",
                     "It works once and expires soon. Keep it private.",
                     "",
                     "Press Enter and the link is printed below, ready to copy.",
@@ -292,13 +292,13 @@ impl<O: Ops> SetupHost<O> {
             ),
             Kind::Profile => lines(
                 Done::new("Your model is saved"),
-                &["Next: `tau sessions setup` starts a session with it."],
+                &["Next: `hn-code sessions setup` starts a session with it."],
             ),
             Kind::Project | Kind::Session | Kind::FirstRun => {
                 let mut done = Done::new(if made.is_empty() {
                     "Everything is already set up"
                 } else {
-                    "Tau is ready"
+                    "hn-code is ready"
                 });
                 for item in &made {
                     done = done.line(&format!("- {item}"));
@@ -309,7 +309,7 @@ impl<O: Ops> SetupHost<O> {
                 if self.opens_chat {
                     done.line("Press Enter to open the chat.")
                 } else {
-                    done.line("Run `tau` to start chatting.")
+                    done.line("Run `hn-code` to start chatting.")
                 }
             }
         }

@@ -1,4 +1,4 @@
-//! `tau profiles …` and `tau models …` arguments.
+//! `hn-code profiles …` and `hn-code models …` arguments.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"

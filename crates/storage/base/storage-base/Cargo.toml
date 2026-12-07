@@ -1,5 +1,5 @@
 [package]
-name = "tau-storage-base"
+name = "hn-code-storage-base"
 version.workspace = true
 edition.workspace = true
 publish = false

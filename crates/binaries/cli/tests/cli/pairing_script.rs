@@ -101,7 +101,7 @@ pub(crate) fn respond(
                     endpoints: vec![String::from("ws://127.0.0.1:1")],
                     expires_at_ms: UnixMillis(9_000),
                     uri: InviteUri::new(format!(
-                        "tau://pair?key={}&invite={CREATED}&code={}&endpoint=ws%3A%2F%2F127.0.0.1%3A1",
+                        "hn-code://pair?key={}&invite={CREATED}&code={}&endpoint=ws%3A%2F%2F127.0.0.1%3A1",
                         hex(&key),
                         hex(&CODE)
                     )),

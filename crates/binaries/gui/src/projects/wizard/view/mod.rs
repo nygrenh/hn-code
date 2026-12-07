@@ -126,7 +126,7 @@ fn leaving<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
     let mut lines = Vec::new();
     if w.busy() {
         lines.push(
-            "Tau is still waiting for the master. If you close now, what was already sent may still appear in your lists."
+            "hn-code is still waiting for the master. If you close now, what was already sent may still appear in your lists."
                 .to_owned(),
         );
     } else {

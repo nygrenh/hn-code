@@ -22,7 +22,7 @@ pub use workspace::{
 
 /// Defines a domain event whose fields equal its body's, and both conversions.
 ///
-/// Contract: the field names and types match the `tau-event-records` struct of the
+/// Contract: the field names and types match the `hn-code-event-records` struct of the
 /// same name. Conversions to a body leave `ext` empty (rule E10). `Debug` is separate.
 macro_rules! mirror_event {
     (

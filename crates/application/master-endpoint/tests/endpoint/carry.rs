@@ -200,7 +200,7 @@ fn session_error(kind: session_runtime::ErrorKind) -> master_runtime::Error {
 
 #[test]
 fn a_late_approval_answer_maps_to_precondition_failed_approval_resolved() {
-    let error = tau_master_endpoint::wire_error(
+    let error = hn_code_master_endpoint::wire_error(
         &session_error(session_runtime::ErrorKind::ApprovalResolved {
             outcome: event_records::ApprovalOutcome::CancelledByStop,
             by: Some(work_queue::Actor::Master),
@@ -224,7 +224,7 @@ fn a_late_approval_answer_maps_to_precondition_failed_approval_resolved() {
 
 #[test]
 fn workspace_kinds_map_to_busy_and_internal_and_an_unknown_approval_to_not_found() {
-    let busy = tau_master_endpoint::wire_error(
+    let busy = hn_code_master_endpoint::wire_error(
         &session_error(session_runtime::ErrorKind::WorkspaceBusy),
         Kind::ENQUEUE_EXECUTE,
         None,
@@ -232,7 +232,7 @@ fn workspace_kinds_map_to_busy_and_internal_and_an_unknown_approval_to_not_found
     );
     assert_eq!(busy.code, ErrorCode::BUSY);
     assert!(busy.retry_after_ms.is_some());
-    let failed = tau_master_endpoint::wire_error(
+    let failed = hn_code_master_endpoint::wire_error(
         &session_error(session_runtime::ErrorKind::Workspace),
         Kind::ENQUEUE_EXECUTE,
         None,
@@ -240,7 +240,7 @@ fn workspace_kinds_map_to_busy_and_internal_and_an_unknown_approval_to_not_found
     );
     assert_eq!(failed.code, ErrorCode::INTERNAL);
     assert_eq!(failed.message, "internal error");
-    let missing = tau_master_endpoint::wire_error(
+    let missing = hn_code_master_endpoint::wire_error(
         &session_error(session_runtime::ErrorKind::NotFound {
             entity: session_runtime::RuntimeEntity::Approval,
         }),

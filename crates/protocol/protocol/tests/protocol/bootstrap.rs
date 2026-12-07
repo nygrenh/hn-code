@@ -1,5 +1,5 @@
 //! Bootstrap JSON (S3-2 §2): additive, unknown fields ignored.
-use tau_protocol::*;
+use hn_code_protocol::*;
 
 const MASTER_HEX: &str = "0101010101010101010101010101010101010101010101010101010101010101";
 

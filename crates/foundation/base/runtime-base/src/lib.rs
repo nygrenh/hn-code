@@ -1,4 +1,4 @@
-//! Task lifecycle primitives and a small Tokio facade for runtime-owning Tau
+//! Task lifecycle primitives and a small Tokio facade for runtime-owning hn-code
 //! crates.
 //!
 //! - [`CancellationToken`]: hierarchical cancellation shared by owners and

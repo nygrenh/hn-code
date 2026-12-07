@@ -1,12 +1,14 @@
 //! Attention feed lifecycle, notifications to the embedder, and approval answers.
 
-use protocol::ClientBody;
-use tau_client_runtime::re_exports::MasterId;
-use tau_client_runtime::re_exports::view::{
+use hn_code_client_runtime::re_exports::MasterId;
+use hn_code_client_runtime::re_exports::view::{
     Actor, ApprovalDecision, ApprovalState, ClientEvent, Intent, IntentFailure, IntentId,
     IntentReply, IntentStatus, Mutation, NotifyKind, Q, ReadRequest,
 };
-use tau_client_runtime::{AttentionFeed, ClientHandle, EventStream, RuntimeConfig, RuntimeEvent};
+use hn_code_client_runtime::{
+    AttentionFeed, ClientHandle, EventStream, RuntimeConfig, RuntimeEvent,
+};
+use protocol::ClientBody;
 
 use crate::common::{Fixture, bounded, config, deadline, wait_event, wait_for, wait_ready};
 use crate::fake::{APPROVAL, ATTENTION_CURSOR, FakeMaster, Options, SESSION, Seen};

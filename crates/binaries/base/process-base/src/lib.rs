@@ -1,4 +1,4 @@
-//! Shared startup and lifecycle helpers for Tau executables.
+//! Shared startup and lifecycle helpers for hn-code executables.
 //!
 //! This crate intentionally owns only process concerns: argument-parser
 //! access, diagnostics initialization, runtime creation, and finite deadline
@@ -34,11 +34,11 @@ pub fn deadline_after(timeout: Duration) -> Option<Instant> {
 
 /// Initializes process diagnostics without making logging a startup failure.
 ///
-/// `TAU_LOG` may contain a regular `tracing_subscriber` filter expression. If
+/// `HN_CODE_LOG` may contain a regular `tracing_subscriber` filter expression. If
 /// it is absent, verbosity selects `info`, `debug`, or `trace`. Logs are
 /// written to stderr so they never interleave with a process's own stdout
 /// output (e.g. the CLI's machine-readable JSON or interactive prompts). If
-/// `TAU_LOG_FILE` names a path, logs are also appended there (parent
+/// `HN_CODE_LOG_FILE` names a path, logs are also appended there (parent
 /// directories are created as needed); a file that cannot be opened is
 /// reported once on stderr and otherwise ignored, since a broken log
 /// destination must never stop a process from starting. A process may call
@@ -52,9 +52,10 @@ pub fn init_tracing(verbosity: u8) {
         1 => "debug",
         _ => "trace",
     };
-    let filter = std::env::var("TAU_LOG").unwrap_or_else(|_| default_filter.to_owned());
+    let filter = std::env::var("HN_CODE_LOG").unwrap_or_else(|_| default_filter.to_owned());
     let env_filter = tracing_subscriber::EnvFilter::new(filter);
-    let log_file = std::env::var_os("TAU_LOG_FILE").and_then(|path| open_log_file(path.as_ref()));
+    let log_file =
+        std::env::var_os("HN_CODE_LOG_FILE").and_then(|path| open_log_file(path.as_ref()));
 
     let _initialization_result = match log_file {
         Some(file) => tracing_subscriber::fmt()
@@ -74,7 +75,7 @@ fn open_log_file(path: &std::path::Path) -> Option<std::fs::File> {
         && let Err(error) = std::fs::create_dir_all(parent)
     {
         eprintln!(
-            "tau: failed to create log directory {}: {error}",
+            "hn-code: failed to create log directory {}: {error}",
             parent.display()
         );
         return None;
@@ -83,11 +84,16 @@ fn open_log_file(path: &std::path::Path) -> Option<std::fs::File> {
         .create(true)
         .append(true)
         .open(path)
-        .map_err(|error| eprintln!("tau: failed to open log file {}: {error}", path.display()))
+        .map_err(|error| {
+            eprintln!(
+                "hn-code: failed to open log file {}: {error}",
+                path.display()
+            )
+        })
         .ok()
 }
 
-/// Runs one process future on Tau's configured multithreaded runtime.
+/// Runs one process future on hn-code's configured multithreaded runtime.
 ///
 /// Runtime construction is kept here so executables have one consistent
 /// startup boundary. The returned I/O error only describes runtime creation;
@@ -107,7 +113,7 @@ where
 /// details unsuitable for a CLI user. Callers that need structured logging
 /// should log the error before calling this helper.
 pub fn report_error(error: &(dyn StdError + Send + Sync + 'static)) {
-    eprintln!("tau: {error}");
+    eprintln!("hn-code: {error}");
 }
 
 error_base::define_error!(

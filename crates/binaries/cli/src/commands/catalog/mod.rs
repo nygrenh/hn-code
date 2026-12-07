@@ -1,4 +1,4 @@
-//! `tau sessions new` and the one-intent helpers.
+//! `hn-code sessions new` and the one-intent helpers.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
@@ -105,7 +105,7 @@ pub(crate) async fn only_project(
         [project] => Ok(*project.id.id()),
         [] => Err(cli_err!(
             Usage,
-            "the master has no project; add one with `tau projects add`"
+            "the master has no project; add one with `hn-code projects add`"
         )),
         _ => Err(cli_err!(
             Usage,

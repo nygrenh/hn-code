@@ -1,4 +1,4 @@
-//! Tau identifier newtypes.
+//! hn-code identifier newtypes.
 //!
 //! Every semantic identifier has its own type. UUID ids (`SessionId`,
 //! `ItemId`, ..., `IdempotencyKey`) are 16 bytes; [`MasterId`] and
@@ -13,9 +13,9 @@
 //! type gains Serde.
 //!
 //! ```
-//! use tau_id_base::{MasterId, SessionId};
+//! use hn_code_id_base::{MasterId, SessionId};
 //!
-//! # fn main() -> Result<(), tau_id_base::Error> {
+//! # fn main() -> Result<(), hn_code_id_base::Error> {
 //! let session = SessionId::random()?;
 //! assert_eq!(session.to_string().parse::<SessionId>()?, session);
 //!

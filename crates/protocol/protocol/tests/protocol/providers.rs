@@ -1,6 +1,6 @@
 //! `Validate` negatives of profile, OpenRouter and model-catalogue DTOs.
-use tau_protocol::re_exports::*;
-use tau_protocol::*;
+use hn_code_protocol::re_exports::*;
+use hn_code_protocol::*;
 
 use crate::samples::*;
 use crate::validate::{K, ext_over, key, rejects};

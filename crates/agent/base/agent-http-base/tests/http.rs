@@ -6,15 +6,15 @@
     clippy::assertions_on_result_states,
     reason = "test assertions and fixtures"
 )]
-use httpmock::{Method::GET, MockServer};
-use std::{error::Error as StdError, time::Duration};
-use tau_agent_http_base::{
+use hn_code_agent_http_base::{
     Error, ErrorKind, HttpFailure, parse_retry_after,
     re_exports::CancellationToken,
     read_bounded_body,
     reqwest::{Client, Response, StatusCode, header::HeaderMap, header::HeaderValue},
     retry_after, until_cancelled,
 };
+use httpmock::{Method::GET, MockServer};
+use std::{error::Error as StdError, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -28,7 +28,7 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Error>();
     assert_send_sync::<HttpFailure>();
-    assert_send_sync::<tau_agent_http_base::SseDecoder>();
+    assert_send_sync::<hn_code_agent_http_base::SseDecoder>();
 };
 
 async fn get(url: &str) -> Response {

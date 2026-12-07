@@ -1,5 +1,5 @@
 //! Project and profile rules, idempotency replay, and the actor scope.
-use tau_catalog::{
+use hn_code_catalog::{
     Actor, ActorKey, Archival, BaseUrl, BranchName, CatalogEntity, ChangeSeq, CommandDigest,
     CommandKind, CredentialRef, ErrorKind, IdempotencyClaim, IdempotencyOutcome, IdempotencyRecord,
     IdempotencyRef, IdempotencyState, ModelName, ModelProfile, ModelProfileParts, Precondition,

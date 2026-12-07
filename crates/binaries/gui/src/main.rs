@@ -1,8 +1,8 @@
-//! `tau-gui`: the Tau desktop client.
+//! `hn-code-gui`: the hn-code desktop client.
 //!
-//! The shell renders `tau-client-state` view types: a session sidebar, a tiling
+//! The shell renders `hn-code-client-state` view types: a session sidebar, a tiling
 //! dock with the conversation pane, a command palette and settings. It runs the
-//! client runtime for every master paired with `tau masters add`, sharing the
+//! client runtime for every master paired with `hn-code masters add`, sharing the
 //! CLI's config directory; `--demo` shows built-in sample content instead.
 #![forbid(unsafe_code)]
 

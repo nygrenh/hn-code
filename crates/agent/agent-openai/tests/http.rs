@@ -15,6 +15,7 @@ use agent::{
     re_exports::{BoxStream, CancellationToken},
 };
 use futures_util::StreamExt;
+use hn_code_agent_openai::{OpenAiConfig, OpenAiProvider, ReasoningEffort, model_provider};
 use httpmock::{Method::POST, MockServer};
 use id_base::TurnId;
 use serde_json::{Value, json};
@@ -24,7 +25,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tau_agent_openai::{OpenAiConfig, OpenAiProvider, ReasoningEffort, model_provider};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},

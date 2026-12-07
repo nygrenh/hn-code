@@ -13,6 +13,10 @@ use agent::{
     ToolStatus as AgentToolStatus,
     re_exports::{BoxFuture, BoxStream, CancellationToken, OutputSpool, OutputStream},
 };
+use hn_code_turn_engine::{
+    ApprovalVerdict, ContextBudget, Error, ErrorKind, TurnConfig, TurnConfigParts, TurnDelta,
+    TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec, run_turn,
+};
 use session::{
     BlockRecord, BlockState, BranchLimits, BranchTurn, BranchView, MessageOrigin, MessageRecord,
     Policy, RoundRecord, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord, TurnState,
@@ -21,10 +25,6 @@ use session::{
         MessageId, Mode, ReplayBody, ReplayContent, SessionId, Timestamp, ToolCallId, ToolStatus,
         TurnId, Usage,
     },
-};
-use tau_turn_engine::{
-    ApprovalVerdict, ContextBudget, Error, ErrorKind, TurnConfig, TurnConfigParts, TurnDelta,
-    TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec, run_turn,
 };
 
 use crate::stubs::{MemorySpool, Ports};

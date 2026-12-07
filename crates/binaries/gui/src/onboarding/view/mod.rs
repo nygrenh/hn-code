@@ -17,7 +17,7 @@ use super::{Hold, OnbMsg, Screen};
 
 mod list;
 
-const TITLE: &str = "Set up Tau";
+const TITLE: &str = "Set up hn-code";
 
 fn nav(nav: Nav) -> Message {
     Message::Onboarding(OnbMsg::Nav(nav))
@@ -154,7 +154,7 @@ fn handoff_body<'a>(app: &'a App, l: Look, step: Step, hold: Option<Hold>) -> El
     let (what, why) = match step {
         Step::Model => (
             "Add a model",
-            "Tau needs a model profile: the AI provider to use and your key for it. The key stays on the master.",
+            "hn-code needs a model profile: the AI provider to use and your key for it. The key stays on the master.",
         ),
         Step::Project => (
             "Add a project",

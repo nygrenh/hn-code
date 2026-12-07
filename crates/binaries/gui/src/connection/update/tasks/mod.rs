@@ -55,7 +55,7 @@ impl App {
             return Task::none();
         }
         let Link::Live(live) = &self.link else {
-            c.fail("Tau is not connected to its background service. Restart Tau.");
+            c.fail("hn-code is not connected to its background service. Restart hn-code.");
             return Task::none();
         };
         c.pairing = Some(master);
@@ -79,7 +79,7 @@ impl App {
     pub(super) fn set_auto_connect(&mut self, master: MasterId, on: bool) -> Task<Message> {
         let Link::Live(live) = &self.link else {
             self.connection
-                .fail("Tau is not connected to its background service. Restart Tau.");
+                .fail("hn-code is not connected to its background service. Restart hn-code.");
             return Task::none();
         };
         let registry = live.registry();
@@ -131,7 +131,7 @@ impl App {
     pub(in crate::connection) fn remove_master(&mut self, master: MasterId) -> Task<Message> {
         let Link::Live(live) = &self.link else {
             self.connection
-                .fail("Tau is not connected to its background service. Restart Tau.");
+                .fail("hn-code is not connected to its background service. Restart hn-code.");
             return Task::none();
         };
         self.connection.removing = Some(master);

@@ -1,5 +1,5 @@
 [package]
-name = "tau-session-runtime"
+name = "hn-code-session-runtime"
 version.workspace = true
 edition.workspace = true
 publish = false

@@ -5,6 +5,7 @@ use event_records::{
     ArgsContent, BlockKind, BoundedText, BoundedVec, Content, EffectSet, FinishReason,
     ModelCallStatus, ToolStatus, Usage,
 };
+use hn_code_session_sqlite::{SqliteSessionDb, SqliteSessionStore};
 use session::{
     ActorInstance, ApprovalRequested, BlockStarted, Completion, CompletionPath, Error, ErrorKind,
     IdSource, Lease, ModelCallCompleted, ModelCallStarted, ModelChoice, PlannedCommit,
@@ -18,7 +19,6 @@ use session::{
 };
 use sqlx::migrate::Migrator;
 use storage_base::{OpenMode, Pragmas, SqliteDb, open_sqlite};
-use tau_session_sqlite::{SqliteSessionDb, SqliteSessionStore};
 use tempfile::TempDir;
 use work_queue::{
     Delivery, EnqueueCommand, ItemPayload, Lane, MessageContent, TurnMessage, TurnOverrides,

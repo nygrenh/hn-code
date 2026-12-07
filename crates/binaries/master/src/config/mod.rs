@@ -1,4 +1,4 @@
-//! Master settings: flags and `TAU_*` variables win over `master.toml` in the data
+//! Master settings: flags and `HN_CODE_*` variables win over `master.toml` in the data
 //! directory, which wins over the defaults.
 use crate::prelude::*;
 
@@ -24,7 +24,7 @@ pub(crate) const CONFIG_FILE: &str = "master.toml";
 /// Listener address when none is configured.
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:4321";
 /// Display name when none is configured.
-pub(crate) const DEFAULT_NAME: &str = "tau master";
+pub(crate) const DEFAULT_NAME: &str = "hn-code master";
 /// Largest config file read.
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 

@@ -4,10 +4,10 @@
 //!
 //! ```
 //! #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
-//! struct Body(#[serde(with = "tau_serde_base::byte_buf")] Vec<u8>);
+//! struct Body(#[serde(with = "hn_code_serde_base::byte_buf")] Vec<u8>);
 //!
-//! # fn main() -> Result<(), tau_serde_base::Error> {
-//! assert_eq!(tau_serde_base::encode(&Body(vec![7, 8]))?, [0x02, 7, 8]);
+//! # fn main() -> Result<(), hn_code_serde_base::Error> {
+//! assert_eq!(hn_code_serde_base::encode(&Body(vec![7, 8]))?, [0x02, 7, 8]);
 //! # Ok(())
 //! # }
 //! ```

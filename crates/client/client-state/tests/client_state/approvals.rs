@@ -4,17 +4,17 @@ use event_records::{
     Actor as RecordActor, ApprovalOutcome as RecordOutcome, PolicyDecision as RecordDecision,
     ToolStatus as RecordStatus,
 };
-use protocol::{
-    ApprovalFilter as WireFilter, ApprovalList, ApprovalResponded, ApprovalState as WireState,
-    ApprovalSummaryW, ClientBody, Corr, ErrorDetail, PreconditionCurrent, RespondApproval,
-    ServerBody, UnixMillis, WireActor, WireError,
-};
-use tau_client_state::TransportEvent;
-use tau_client_state::view::{
+use hn_code_client_state::TransportEvent;
+use hn_code_client_state::view::{
     Actor, AllowRule, ApprovalCardState, ApprovalDecision, ApprovalFilter, ApprovalOutcome,
     ApprovalState, ClientEvent, Intent, IntentFailure, IntentReply, IntentStatus, Mutation,
     ProjectionState, ReadRequest, Replayed, RuleMatcher, SessionChange, ToolCallState, ToolEffect,
     ToolStatus,
+};
+use protocol::{
+    ApprovalFilter as WireFilter, ApprovalList, ApprovalResponded, ApprovalState as WireState,
+    ApprovalSummaryW, ClientBody, Corr, ErrorDetail, PreconditionCurrent, RespondApproval,
+    ServerBody, UnixMillis, WireActor, WireError,
 };
 
 use crate::common::{
@@ -51,7 +51,7 @@ fn respond(decision: ApprovalDecision, remember: Option<AllowRule>) -> Intent {
     })
 }
 
-fn respond_sent(effects: &[tau_client_state::Effect]) -> (Corr, RespondApproval) {
+fn respond_sent(effects: &[hn_code_client_state::Effect]) -> (Corr, RespondApproval) {
     sends(effects)
         .into_iter()
         .find_map(|frame| match &frame.body {

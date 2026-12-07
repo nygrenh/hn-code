@@ -1,6 +1,6 @@
 //! Compile-time cross-task contracts.
-use tau_codec_postcard::{MAX_BLOB_CHUNK, PostcardCodec};
-use tau_protocol::*;
+use hn_code_codec_postcard::{MAX_BLOB_CHUNK, PostcardCodec};
+use hn_code_protocol::*;
 
 use crate::common::{C2S, encode, ping};
 
@@ -8,7 +8,7 @@ const fn assert_send_sync<T: Send + Sync + ?Sized>() {}
 
 const _: () = {
     assert_send_sync::<PostcardCodec>();
-    assert_send_sync::<tau_codec_postcard::Error>();
+    assert_send_sync::<hn_code_codec_postcard::Error>();
 };
 
 #[test]

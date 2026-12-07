@@ -124,7 +124,7 @@ impl GitWorkspace {
                     &[
                         os("update-ref"),
                         os("-m"),
-                        os("tau: apply workspace"),
+                        os("hn-code: apply workspace"),
                         os(&target_ref),
                         os(revision.as_str()),
                         os(from.as_str()),

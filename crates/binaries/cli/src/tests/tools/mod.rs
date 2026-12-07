@@ -39,7 +39,7 @@ fn plain_sink_prompts_once_per_approval_and_prints_the_finished_tool_row() {
         .filter(|line| line.starts_with("? approval"))
         .collect();
     assert_eq!(prompts.len(), 1, "{first:?}");
-    assert!(prompts[0].contains("tau approve"), "{first:?}");
+    assert!(prompts[0].contains("hn-code approve"), "{first:?}");
     assert!(prompts[0].contains(&APPROVAL.to_string()), "{first:?}");
     assert!(
         first.iter().all(|line| !line.contains("test result")),

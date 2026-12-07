@@ -36,7 +36,7 @@ pub(super) fn model<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mes
         Load::Ready(0) => column![
             l.label("You have no models yet.", 14.0, p.text),
             l.label(
-                "A model is the AI service Tau talks to, such as OpenAI or OpenRouter, with your key for it.",
+                "A model is the AI service hn-code talks to, such as OpenAI or OpenRouter, with your key for it.",
                 12.5,
                 p.muted
             ),
@@ -95,15 +95,15 @@ const fn explain(mode: Mode) -> (&'static str, &'static str) {
     match mode {
         Mode::Ask => (
             crate::labels::mode_name(Mode::Ask),
-            "Tau answers questions about your code. It only reads and never changes anything.",
+            "hn-code answers questions about your code. It only reads and never changes anything.",
         ),
         Mode::Plan => (
             crate::labels::mode_name(Mode::Plan),
-            "Tau looks through the project and writes a plan, without changing anything.",
+            "hn-code looks through the project and writes a plan, without changing anything.",
         ),
         Mode::Agent => (
             crate::labels::mode_name(Mode::Agent),
-            "Tau edits files and runs commands to do the work, asking you before risky steps.",
+            "hn-code edits files and runs commands to do the work, asking you before risky steps.",
         ),
         _ => ("Other", "Another way of working this master offers."),
     }
@@ -135,7 +135,7 @@ pub(super) fn mode<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mess
     }
     field(
         l,
-        "How should Tau work?",
+        "How should hn-code work?",
         Some("You can change this later in the session's settings."),
         None,
         cards,

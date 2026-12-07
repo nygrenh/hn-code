@@ -306,6 +306,6 @@ fn tool_args_reject_oversized_text_before_any_tool_sees_it() {
     let huge = "x".repeat(agent::MAX_TOOL_ARGS_BYTES + 1);
     let error = ToolArgs::try_new(huge).unwrap_err();
     assert_eq!(error.kind(), agent::ErrorKind::InvalidRequest);
-    let registry = tau_tools_workspace::WorkspaceTools::try_new().expect("registry");
+    let registry = hn_code_tools_workspace::WorkspaceTools::try_new().expect("registry");
     assert!(registry.get("read_file").is_some());
 }

@@ -158,7 +158,7 @@ impl MasterRuntime {
             .map(drop)
     }
 
-    /// Creates a single-use invite. `key` is `None` for the local `tau-master invite`.
+    /// Creates a single-use invite. `key` is `None` for the local `hn-code-master invite`.
     /// The code is returned once and never stored; a replay returns no code.
     ///
     /// # Errors

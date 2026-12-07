@@ -49,10 +49,10 @@ impl Started {
         let next = if self.link.is_some() {
             ""
         } else {
-            "; pair a client with `tau-master invite`"
+            "; pair a client with `hn-code-master invite`"
         };
         format!(
-            "tau-master {state}{pid}, listening on {}{next}\nlog: {}",
+            "hn-code-master {state}{pid}, listening on {}{next}\nlog: {}",
             self.listen,
             log.display()
         )
@@ -260,7 +260,7 @@ fn spawn(settings: &Settings, listen: SocketAddr) -> Result<Child, Error> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log))
-        .env_remove("TAU_LOG_FILE");
+        .env_remove("HN_CODE_LOG_FILE");
     platform::detach(&mut command);
     command
         .spawn()

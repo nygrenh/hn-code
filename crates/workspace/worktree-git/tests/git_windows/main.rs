@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tau_worktree_git::GitWorkspace;
+use hn_code_worktree_git::GitWorkspace;
 use worktree::{
     ErrorKind, OperationControl, RepositoryPath, Workspace, re_exports::CancellationToken,
 };
@@ -32,7 +32,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let base = std::env::temp_dir().join(format!(
-            "tau-worktree-git-{}-{}",
+            "hn-code-worktree-git-{}-{}",
             std::process::id(),
             FIXTURES.fetch_add(1, Ordering::Relaxed)
         ));

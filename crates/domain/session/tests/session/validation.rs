@@ -4,7 +4,7 @@ use event_records::{
     BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, Content, EffectSet,
     FinishReason, GitRev, ItemState, StopResult, StopTarget, ToolStatus, Usage, WorkspaceAction,
 };
-use tau_session::{
+use hn_code_session::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, BlockAborted, BlockStarted, ErrorKind,
     MessageSource, ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, SessionCreated,
     SessionEvent, SessionLimit, SteerDelivered, StopApplied, StopRequested, TitleSet, TitleSource,
@@ -23,7 +23,10 @@ use crate::fixtures::{
     write_effects,
 };
 
-fn try_event(harness: &Harness, event: impl Into<SessionEvent>) -> Result<(), tau_session::Error> {
+fn try_event(
+    harness: &Harness,
+    event: impl Into<SessionEvent>,
+) -> Result<(), hn_code_session::Error> {
     let mut builder = harness
         .session
         .begin(harness.session.summary().unwrap().last_activity_at);
@@ -83,7 +86,7 @@ fn genesis_is_first_once_and_bound_to_this_master() {
     let mut seed = crate::fixtures::seed();
     seed.key.master_id = MasterId::from_bytes([9; 32]);
     let log = &harness.log;
-    let state = tau_session::SessionState::empty(seed.key).unwrap();
+    let state = hn_code_session::SessionState::empty(seed.key).unwrap();
     assert_eq!(
         rule_of(project(&state, log.first().unwrap().record())),
         Rule::ForeignMaster
@@ -95,17 +98,17 @@ fn a_chain_must_start_with_genesis_and_have_no_gap() {
     let mut harness = Harness::new();
     harness.finished_turn();
     let log = harness.log.clone();
-    let empty = tau_session::SessionState::empty(crate::fixtures::key()).unwrap();
+    let empty = hn_code_session::SessionState::empty(crate::fixtures::key()).unwrap();
     assert_eq!(rule_of(project(&empty, log[1].record())), Rule::SequenceGap);
 
     let state = harness.session.state();
     assert_eq!(rule_of(project(state, log[1].record())), Rule::SequenceGap);
 
-    let foreign = tau_session::SessionKey {
-        session_id: tau_session::re_exports::SessionId::from_bytes([9; 16]),
+    let foreign = hn_code_session::SessionKey {
+        session_id: hn_code_session::re_exports::SessionId::from_bytes([9; 16]),
         master_id: master_id(),
     };
-    let other = tau_session::SessionState::empty(foreign).unwrap();
+    let other = hn_code_session::SessionState::empty(foreign).unwrap();
     assert_eq!(
         rule_of(project(&other, log[0].record())),
         Rule::ForeignSession
@@ -184,7 +187,9 @@ fn supersedes_must_exist_and_share_the_parent() {
 }
 
 /// Composes a claim that leaves the active leaf, up to the given number of follow-ups.
-fn branch_claim(with_branch_set: bool) -> Result<tau_session::PlannedCommit, tau_session::Error> {
+fn branch_claim(
+    with_branch_set: bool,
+) -> Result<hn_code_session::PlannedCommit, hn_code_session::Error> {
     let mut harness = Harness::new();
     let (_, first) = harness.finished_turn();
     let (_, second) = harness.finished_turn();
@@ -670,7 +675,7 @@ fn an_approval_needs_a_call_waiting_for_one_and_no_other_pending() {
 #[test]
 fn policy_rows_refuse_dead_removals_and_reused_ids() {
     let mut harness = Harness::new();
-    let policy = |added: Vec<tau_session::AllowRule>, removed: Vec<RuleId>| PolicySet {
+    let policy = |added: Vec<hn_code_session::AllowRule>, removed: Vec<RuleId>| PolicySet {
         item_id: None,
         mode: Mode::Agent,
         default_profile_id: None,
@@ -679,7 +684,7 @@ fn policy_rows_refuse_dead_removals_and_reused_ids() {
         rules_removed: removed,
     };
     let id = RuleId::from_bytes([1; 16]);
-    let rule = tau_session::AllowRule {
+    let rule = hn_code_session::AllowRule {
         id,
         tool: work_queue::AllowRuleTool::new("t").unwrap(),
         effect: work_queue::Effect::RunProcess,
@@ -711,7 +716,7 @@ fn policy_rows_refuse_dead_removals_and_reused_ids() {
 #[test]
 fn live_rule_count_is_bounded() {
     let mut harness = Harness::new();
-    let rule = |n: u16| tau_session::AllowRule {
+    let rule = |n: u16| hn_code_session::AllowRule {
         id: {
             let mut bytes = [0; 16];
             bytes[..2].copy_from_slice(&n.to_be_bytes());
@@ -745,7 +750,7 @@ fn live_rule_count_is_bounded() {
 fn allow_rule_added_needs_the_approval_that_remembered_it() {
     let harness = Harness::new();
     let event = AllowRuleAdded {
-        rule: tau_session::AllowRule {
+        rule: hn_code_session::AllowRule {
             id: RuleId::from_bytes([1; 16]),
             tool: work_queue::AllowRuleTool::new("t").unwrap(),
             effect: work_queue::Effect::RunProcess,
@@ -780,7 +785,7 @@ fn steer_needs_the_next_round_and_its_delivery() {
 }
 
 fn ids_event(ids: &mut crate::fixtures::Ids) -> EventId {
-    tau_session::IdSource::event_id(ids).unwrap()
+    hn_code_session::IdSource::event_id(ids).unwrap()
 }
 
 #[test]
@@ -961,7 +966,7 @@ fn placement_of_a_retried_item_supersedes_its_turn_under_the_same_parent() {
     let failed_turn = harness.claim(item);
     harness.complete(
         item,
-        tau_session::CompletionPath::Failed {
+        hn_code_session::CompletionPath::Failed {
             class: work_queue::FailureClass::Internal,
             message: None,
         },
@@ -1058,7 +1063,7 @@ fn placement_rejects_a_replaced_turn_that_does_not_exist() {
     assert_eq!(
         error.kind(),
         ErrorKind::NotFound {
-            entity: tau_session::SessionEntity::Turn
+            entity: hn_code_session::SessionEntity::Turn
         }
     );
 }

@@ -69,11 +69,11 @@ pub(crate) fn locked_message(data_dir: &Path, reset: bool) -> String {
     };
     let dir = data_dir.display();
     if reset {
-        format!("a master{pid} is running on {dir}; stop it first with `tau-master stop`")
+        format!("a master{pid} is running on {dir}; stop it first with `hn-code-master stop`")
     } else {
         format!(
-            "a master{pid} already runs on {dir}; stop it first with `tau-master stop`, \
-             or pair a client with `tau-master invite`"
+            "a master{pid} already runs on {dir}; stop it first with `hn-code-master stop`, \
+             or pair a client with `hn-code-master invite`"
         )
     }
 }

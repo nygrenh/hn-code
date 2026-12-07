@@ -4,12 +4,12 @@ use event_records::{
     ExtList, GitRev, WorkspaceAction as RecordAction, WorkspaceActionFinished,
     WorkspaceActionStarted, WorkspaceOutcome as RecordOutcome, WorkspacePrepared,
 };
-use id_base::{AttemptId, ItemId, ProjectId, ToolCallId};
-use protocol::{ClientBody, OutputStream as WireStream};
-use tau_client_state::view::{
+use hn_code_client_state::view::{
     ApplyTarget, ClientEvent, Intent, IntentFailure, IntentStatus, ItemKind, Mutation,
     OutputSource, SessionChange, WorkspaceAction, WorkspaceActionState, WorkspaceOutcome,
 };
+use id_base::{AttemptId, ItemId, ProjectId, ToolCallId};
+use protocol::{ClientBody, OutputStream as WireStream};
 
 use crate::common::{Harness, PROJECT, events, master, qsession, sends, session_changes, statuses};
 use crate::tool_events::{blob, feed, output, running_turn};
@@ -21,7 +21,7 @@ const REV_B: &str = "89abcdef0123456789abcdef0123456789abcdef";
 fn prepared(project: ProjectId) -> event_records::EventBody {
     WorkspacePrepared {
         project_id: project,
-        branch: "tau/session-1".try_into().unwrap(),
+        branch: "hn-code/session-1".try_into().unwrap(),
         base_revision: GitRev::new(REV_A).unwrap(),
         attempt_id: AttemptId::from_bytes([71; 16]),
         ext: ExtList::empty(),
@@ -143,7 +143,7 @@ fn worktree_and_workspace_action_project_with_live_output_and_result() {
     assert!(session_changes(&effects).contains(&&SessionChange::WorkspacePrepared));
     let view = harness.session_view();
     let workspace = view.workspace.as_ref().unwrap();
-    assert_eq!(workspace.branch, "tau/session-1");
+    assert_eq!(workspace.branch, "hn-code/session-1");
     assert_eq!(workspace.base_revision, REV_A);
 
     feed(&mut harness, sub, vec![chain.event(action_started())]);

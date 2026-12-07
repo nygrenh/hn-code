@@ -1,4 +1,4 @@
-//! Tau wire protocol v10: frame header, kind registry and message DTOs.
+//! hn-code wire protocol v10: frame header, kind registry and message DTOs.
 //!
 //! Every app frame is a 16-byte big-endian [`FrameHeader`] followed by a body.
 //! Bootstrap kinds (`Hello`, `Welcome`, `Reject`) are always JSON; every other

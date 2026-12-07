@@ -15,16 +15,16 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long the master gets to drain on `stop`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// A `tau-master` executable to control a local master with.
+/// A `hn-code-master` executable to control a local master with.
 #[derive(Clone, Debug)]
 pub struct LocalMaster {
     executable: PathBuf,
 }
 
 impl LocalMaster {
-    /// The `tau-master` beside the current executable, else the one on `PATH`.
+    /// The `hn-code-master` beside the current executable, else the one on `PATH`.
     pub fn locate() -> Self {
-        let name = format!("tau-master{}", std::env::consts::EXE_SUFFIX);
+        let name = format!("hn-code-master{}", std::env::consts::EXE_SUFFIX);
         let beside = std::env::current_exe()
             .ok()
             .map(|path| path.with_file_name(&name))
@@ -131,7 +131,7 @@ impl RunningMaster {
         self.listen
     }
 
-    /// The version of the `tau-master` executable that answered.
+    /// The version of the `hn-code-master` executable that answered.
     pub fn version(&self) -> &str {
         &self.version
     }
@@ -158,7 +158,7 @@ pub fn master_log_path(data_dir: &Path) -> PathBuf {
 
 /// Whether a master holds `data_dir`.
 ///
-/// Runs `tau-master status` from [`LocalMaster::locate`]; blocks for at most a few
+/// Runs `hn-code-master status` from [`LocalMaster::locate`]; blocks for at most a few
 /// seconds and has no cancellation point.
 ///
 /// # Errors
@@ -174,7 +174,7 @@ pub fn local_master_status(data_dir: &Path) -> Result<LocalMasterStatus, Error> 
 
 /// Gracefully stops the master of `data_dir` and waits until it has exited.
 ///
-/// Runs `tau-master stop` from [`LocalMaster::locate`]: the master drains its
+/// Runs `hn-code-master stop` from [`LocalMaster::locate`]: the master drains its
 /// connections and releases the data directory. Blocks up to the drain bound (15 s plus
 /// a margin) and has no cancellation point. Stopping a stopped master succeeds with
 /// [`StopOutcome::NotRunning`].
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn missing_executable_is_an_io_error() {
-        let master = LocalMaster::at("missing-tau-master-executable");
+        let master = LocalMaster::at("missing-hn-code-master-executable");
         assert_eq!(
             master.status(Path::new("data")).unwrap_err().kind(),
             crate::ErrorKind::Io

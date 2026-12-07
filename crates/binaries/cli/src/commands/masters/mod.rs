@@ -1,4 +1,4 @@
-//! `tau masters add|ls|set|rm`.
+//! `hn-code masters add|ls|set|rm`.
 use crate::prelude::*;
 
 use client_runtime::re_exports::view::{Intent, IntentReply, Mutation};
@@ -228,7 +228,7 @@ pub(crate) async fn list(settings: &Settings, json: bool) -> Result<Exit, Error>
         output::json_line(&json!({ "masters": masters }))?;
     } else {
         let rows: Vec<_> = records.iter().map(output::master_text).collect();
-        output::lines_or_note(&rows, "No masters yet. Set one up with `tau setup`.")?;
+        output::lines_or_note(&rows, "No masters yet. Set one up with `hn-code setup`.")?;
     }
     Ok(Exit::Success)
 }

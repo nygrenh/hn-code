@@ -12,7 +12,7 @@
 //! - [`WorkCommand::digest`] is the idempotency digest over validated commands.
 //!
 //! ```
-//! use tau_work_queue::{
+//! use hn_code_work_queue::{
 //!     Actor, Attribution, Delivery, EnqueueCommand, ItemPayload, Lane, LaneLimits, MessageContent,
 //!     QueueConfig, QueueLimits, ResourceCapacity, ResourceTable, TurnMessage, TurnOverrides,
 //!     TurnPayload, WorkQueue, re_exports::{ItemId, ProjectId, Timestamp},

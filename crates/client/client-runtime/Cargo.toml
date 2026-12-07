@@ -1,5 +1,5 @@
 [package]
-name = "tau-client-runtime"
+name = "hn-code-client-runtime"
 version.workspace = true
 edition.workspace = true
 publish = false

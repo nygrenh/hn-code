@@ -12,7 +12,7 @@ use crate::config::{DEFAULT_NAME, FileConfig, Overrides, Settings};
 
 fn resolve(text: &str) -> Result<Settings, Error> {
     let file = FileConfig::parse(text)?;
-    Settings::resolve(PathBuf::from("/srv/tau"), Overrides::default(), file)
+    Settings::resolve(PathBuf::from("/srv/hn-code"), Overrides::default(), file)
 }
 
 fn defaults() -> (RuntimeConfigParts, EndpointConfigParts) {

@@ -1,7 +1,7 @@
 //! Every kind encodes and decodes through a JSON frame.
+use hn_code_codec_json::JsonCodec;
 use protocol::re_exports::*;
 use protocol::*;
-use tau_codec_json::JsonCodec;
 
 use crate::common::{all_bodies, decode};
 

@@ -1,12 +1,12 @@
 //! The allow-rule approve-and-remember offers, shared by the CLI and the GUI.
 
 use event_records::re_exports::BlobDigest;
-use id_base::ToolCallId;
-use tau_client_state::re_exports::Timestamp;
-use tau_client_state::view::{
+use hn_code_client_state::re_exports::Timestamp;
+use hn_code_client_state::view::{
     BlobRefView, ContentView, PolicyDecision, RuleMatcher, ToolCallState, ToolCallView, ToolEffect,
     simple_argv,
 };
+use id_base::ToolCallId;
 
 fn call(tool: &str, effects: Vec<ToolEffect>, args: &str) -> ToolCallView {
     ToolCallView {

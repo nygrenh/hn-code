@@ -65,11 +65,11 @@ pub struct ModelDescriptor {
     pub max_completion_tokens: Option<u32>,
     /// Prices.
     pub pricing: ModelPricing,
-    /// Request parameters Tau knows that the model accepts.
+    /// Request parameters hn-code knows that the model accepts.
     pub supported: SupportedParams,
     /// Reasoning support, when listed.
     pub reasoning: Option<ReasoningSupport>,
-    /// Input modalities Tau knows.
+    /// Input modalities hn-code knows.
     pub input_modalities: ModalitySet,
     /// Date after which the model is withdrawn, when listed.
     pub expires_on: Option<CatalogDate>,

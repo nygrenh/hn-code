@@ -2,7 +2,7 @@
 use catalog::{
     CatalogEntity, ErrorKind, IdempotencyState, IdempotentWrite, MasterStore, PendingResolution,
 };
-use tau_master_sqlite::SqliteMasterStore;
+use hn_code_master_sqlite::SqliteMasterStore;
 
 use crate::support::{
     Fixture, at, claim_with, kind_of, limit, outcome, project_id, register, session_id,

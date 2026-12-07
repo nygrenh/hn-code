@@ -1,4 +1,4 @@
-//! `tau profiles add|update|ls`.
+//! `hn-code profiles add|update|ls`.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
@@ -228,7 +228,7 @@ pub(crate) async fn list_profiles(
         let rows: Vec<_> = profiles.iter().map(output::profile_text).collect();
         output::lines_or_note(
             &rows,
-            "No profiles yet. Create one with `tau setup` or `tau profiles add`.",
+            "No profiles yet. Create one with `hn-code setup` or `hn-code profiles add`.",
         )?;
     }
     Ok(Exit::Success)
@@ -253,7 +253,7 @@ pub(crate) fn resolve_profile(
             .ok_or_else(|| cli_err!(Usage, "no such profile")),
         0 => Err(cli_err!(
             Usage,
-            format!("no profile named {wanted}; list them with `tau profiles ls`")
+            format!("no profile named {wanted}; list them with `hn-code profiles ls`")
         )),
         _ => Err(cli_err!(
             Usage,

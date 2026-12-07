@@ -1,4 +1,4 @@
-use tau_protocol::*;
+use hn_code_protocol::*;
 
 use crate::common::PostcardCodec;
 

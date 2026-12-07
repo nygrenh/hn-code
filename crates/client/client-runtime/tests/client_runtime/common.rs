@@ -4,14 +4,14 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use key_store::{DeviceCredential, FileKeyStore, KeyStore};
-use tau_client_runtime::re_exports::view::MasterPhase;
-use tau_client_runtime::re_exports::{ClientConfig, MasterId};
-use tau_client_runtime::re_exports::{ClientRegistry, MasterState, RegistryRecord};
-use tau_client_runtime::{
+use hn_code_client_runtime::re_exports::view::MasterPhase;
+use hn_code_client_runtime::re_exports::{ClientConfig, MasterId};
+use hn_code_client_runtime::re_exports::{ClientRegistry, MasterState, RegistryRecord};
+use hn_code_client_runtime::{
     ClientHandle, ClientRuntime, ClientSnapshot, EventStream, KeyStoreCredentials, MasterKey,
     MemoryRegistry, RuntimeConfig, RuntimeEvent, RuntimeStores,
 };
+use key_store::{DeviceCredential, FileKeyStore, KeyStore};
 use tempfile::TempDir;
 
 use crate::fake::FakeMaster;
@@ -83,7 +83,7 @@ pub(crate) fn record(
         device_id: id_base::DeviceId::from_bytes([3; 32]),
         auto_connect,
         state: MasterState::Active,
-        added_at: tau_client_runtime::re_exports::Timestamp::UNIX_EPOCH,
+        added_at: hn_code_client_runtime::re_exports::Timestamp::UNIX_EPOCH,
         last_ready_at: None,
     }
 }

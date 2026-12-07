@@ -1,5 +1,5 @@
 [package]
-name = "tau-tools-workspace"
+name = "hn-code-tools-workspace"
 version.workspace = true
 edition.workspace = true
 publish = false

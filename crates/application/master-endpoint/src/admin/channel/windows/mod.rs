@@ -1,4 +1,4 @@
-//! A local named pipe `\\.\pipe\tau-master-<digest of the data directory>`. Remote clients
+//! A local named pipe `\\.\pipe\hn-code-master-<digest of the data directory>`. Remote clients
 //! are rejected and the first instance must be ours, so no other process holds the name;
 //! access follows the default pipe DACL, which grants write only to the owner,
 //! administrators and LocalSystem.
@@ -31,7 +31,7 @@ pub(super) fn address(data_dir: &Path) -> PathBuf {
         .take(16)
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    PathBuf::from(format!(r"\\.\pipe\tau-master-{name}"))
+    PathBuf::from(format!(r"\\.\pipe\hn-code-master-{name}"))
 }
 
 pub(super) struct Listener {

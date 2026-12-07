@@ -1,4 +1,4 @@
-//! Tau's money unit.
+//! hn-code's money unit.
 //!
 //! [`PicoUsd`] is a non-negative amount in whole 10⁻¹² USD in a `u64`, the one
 //! owner of money values. [`Price`] is a provider per-unit price, which may be
@@ -6,9 +6,9 @@
 //! `pricing` strings.
 //!
 //! ```
-//! use tau_money_base::{PicoUsd, Price};
+//! use hn_code_money_base::{PicoUsd, Price};
 //!
-//! # fn main() -> Result<(), tau_money_base::Error> {
+//! # fn main() -> Result<(), hn_code_money_base::Error> {
 //! let price: Price = "0.0000025".parse()?;
 //! assert_eq!(price, Price::Fixed(PicoUsd::from_pico(2_500_000)));
 //! assert_eq!("-1".parse::<Price>()?, Price::Dynamic);

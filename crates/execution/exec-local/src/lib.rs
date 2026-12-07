@@ -9,7 +9,7 @@
 //! On Unix the tree is a process group: it gets SIGTERM, then SIGKILL after the kill
 //! grace. Shell scripts are POSIX `sh` syntax and run under `/bin/sh -c`.
 //!
-//! On Windows the tree is a job object (`tau-process-tree-base`): the child starts
+//! On Windows the tree is a job object (`hn-code-process-tree-base`): the child starts
 //! suspended and joins the job before it runs, and the job kills every member when
 //! closed. Windows has no SIGTERM, so a stop terminates the job at once, reports
 //! [`exec::Termination::Killed`] and ignores the kill grace. Shell scripts are `cmd.exe`

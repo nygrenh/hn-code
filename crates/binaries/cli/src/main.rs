@@ -1,4 +1,4 @@
-//! `tau`: the Tau command-line client.
+//! `hn-code`: the hn-code command-line client.
 //!
 //! Without a subcommand it opens a session in the inline terminal UI, or
 //! follows it through the plain sink when stdout is not a terminal. Every

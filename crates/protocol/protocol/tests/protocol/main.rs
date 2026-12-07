@@ -7,7 +7,7 @@
     reason = "test fixtures assert their setup invariants by panicking"
 )]
 
-use tau_protocol::test_support::{bodies, samples, server_bodies};
+use hn_code_protocol::test_support::{bodies, samples, server_bodies};
 
 mod actor_fields;
 mod bootstrap;

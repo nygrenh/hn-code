@@ -39,7 +39,7 @@ pub(crate) const fn exit_code(kind: &ErrorKind) -> u8 {
 pub(crate) fn report(error: &Error) -> ExitCode {
     debug!(?error, "command failed");
     let kind = error.kind();
-    eprintln!("tau-master: {} ({})", error.message(), kind_name(&kind));
+    eprintln!("hn-code-master: {} ({})", error.message(), kind_name(&kind));
     ExitCode::from(exit_code(&kind))
 }
 
@@ -52,7 +52,7 @@ pub(crate) fn report_in(error: &Error, data_dir: &std::path::Path, reset: bool) 
     }
     debug!(?error, "command failed");
     eprintln!(
-        "tau-master: {}",
+        "hn-code-master: {}",
         crate::control::locked_message(data_dir, reset)
     );
     ExitCode::from(exit_code(&kind))

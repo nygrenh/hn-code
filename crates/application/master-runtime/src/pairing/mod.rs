@@ -25,7 +25,7 @@ pub(crate) use registry::{rename_device, revoke_device, revoke_device_locally, r
 mod codes;
 mod registry;
 
-/// Creates a single-use invite. `key` is `None` for the local `tau-master invite`.
+/// Creates a single-use invite. `key` is `None` for the local `hn-code-master invite`.
 /// A replay returns the same code while the invite is open and this process kept it.
 pub(crate) async fn create_invite(
     shared: &Shared,

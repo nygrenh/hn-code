@@ -32,7 +32,7 @@ pub(super) fn exited(mark: &LogMark, log: &Path) -> String {
     )
 }
 
-/// The last `tau-master: …` line written after `mark`, without its kind suffix.
+/// The last `hn-code-master: …` line written after `mark`, without its kind suffix.
 fn last_error(mark: &LogMark, log: &Path) -> Option<String> {
     let mut file = std::fs::File::open(log).ok()?;
     // The newest lines matter: debug logging can exceed the window before the error.
@@ -45,7 +45,7 @@ fn last_error(mark: &LogMark, log: &Path) -> Option<String> {
     let line = text
         .lines()
         .rev()
-        .find_map(|line| line.strip_prefix("tau-master: "))?;
+        .find_map(|line| line.strip_prefix("hn-code-master: "))?;
     let message = match line.rsplit_once(" (") {
         Some((message, kind)) if kind.ends_with(')') => message,
         _ => line,
@@ -61,11 +61,11 @@ mod tests {
     fn reports_the_last_error_written_after_the_mark() {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("master.log");
-        std::fs::write(&log, "tau-master: old failure (config)\n").unwrap();
+        std::fs::write(&log, "hn-code-master: old failure (config)\n").unwrap();
         let mark = LogMark::new(&log);
         std::fs::write(
             &log,
-            "tau-master: old failure (config)\nINFO x\ntau-master: cannot listen on 127.0.0.1:9 (endpoint)\n",
+            "hn-code-master: old failure (config)\nINFO x\nhn-code-master: cannot listen on 127.0.0.1:9 (endpoint)\n",
         )
         .unwrap();
         let message = exited(&mark, &log);
@@ -97,7 +97,7 @@ mod tests {
         let log = dir.path().join("master.log");
         let mark = LogMark::new(&log);
         let noise = "DEBUG filler line\n".repeat(5_000);
-        std::fs::write(&log, format!("{noise}tau-master: boom (config)\n")).unwrap();
+        std::fs::write(&log, format!("{noise}hn-code-master: boom (config)\n")).unwrap();
         assert!(exited(&mark, &log).contains(": boom;"));
     }
 }

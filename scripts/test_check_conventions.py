@@ -125,7 +125,7 @@ class CheckConventionsTests(unittest.TestCase):
                 "fn run() {}\n",
             )
 
-    def test_direct_tau_error_constructor_is_reported(self) -> None:
+    def test_direct_hn_code_error_constructor_is_reported(self) -> None:
         diagnostics = scan_source(
             """
             error_base::define_error!(Error, ErrorKind, crate_err { Invalid });

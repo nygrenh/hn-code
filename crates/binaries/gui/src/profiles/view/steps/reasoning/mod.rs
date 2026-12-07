@@ -35,7 +35,7 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     if form.picked_model().is_none() {
         items.push(
             l.label(
-                "Tau cannot tell whether this model can think. If unsure, keep the default.",
+                "hn-code cannot tell whether this model can think. If unsure, keep the default.",
                 12.0,
                 p.amber,
             )

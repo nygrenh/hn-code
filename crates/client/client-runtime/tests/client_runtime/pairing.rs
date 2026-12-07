@@ -1,11 +1,13 @@
 //! Pairing with an invite, persisting the credential, and reconnecting as paired.
 
+use hn_code_client_runtime::re_exports::ClientRegistry;
+use hn_code_client_runtime::re_exports::view::{
+    ClientEvent, DeviceKind, PairingSecret, PairingTicket,
+};
+use hn_code_client_runtime::{ErrorKind, Invite, KeyStoreCredentials, RuntimeEvent};
 use id_base::InviteId;
 use key_store::KeyStore;
 use protocol::ClientBody;
-use tau_client_runtime::re_exports::ClientRegistry;
-use tau_client_runtime::re_exports::view::{ClientEvent, DeviceKind, PairingSecret, PairingTicket};
-use tau_client_runtime::{ErrorKind, Invite, KeyStoreCredentials, RuntimeEvent};
 
 use crate::common::{Fixture, bounded, config, deadline, wait_event, wait_ready};
 use crate::fake::{FakeMaster, Options, Seen};
@@ -101,7 +103,7 @@ async fn removing_an_unknown_master_fails_and_removing_a_known_one_forgets_it() 
         let (runtime, _events) = fixture.start(config()).await;
         let mut handle = runtime.handle();
         wait_ready(&mut handle, fake.id()).await;
-        let unknown = tau_client_runtime::MasterKey::from_bytes([3; 32]).master_id();
+        let unknown = hn_code_client_runtime::MasterKey::from_bytes([3; 32]).master_id();
         let error = handle.remove_master(unknown).await.unwrap_err();
         assert_eq!(error.kind(), ErrorKind::UnknownMaster);
         handle.remove_master(fake.id()).await.unwrap();

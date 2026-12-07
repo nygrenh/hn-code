@@ -122,7 +122,7 @@ async fn interactive(
     let (render, messages) = mpsc::channel(RENDER_QUEUE);
     let (events, mut ui_events) = mpsc::channel(16);
     let thread = std::thread::Builder::new()
-        .name(String::from("tau-render"))
+        .name(String::from("hn-code-render"))
         .spawn(move || {
             let mut terminal = InlineTerminal::new(StdoutBackend::new(), options)
                 .map_err(|error| Error::terminal("the terminal size cannot be read", error))?;

@@ -1,6 +1,6 @@
 //! Tool rows, workspace actions, the approval prompt and the bell on a vt100 screen.
 use client_state::view::{ToolCallState, TurnOutcome};
-use tau_tui_inline::{
+use hn_code_tui_inline::{
     ApprovalPrompt, ApprovalRequest, BellPolicy, ComposerKey, InlineOptions, InlineTerminal,
     PromptAction, PromptKey,
 };
@@ -12,7 +12,7 @@ use crate::common::{
 
 fn started(rows: u16, cols: u16) -> (Vt, InlineTerminal<Vt>) {
     let vt = Vt::new(rows, cols);
-    vt.feed(b"$ tau\r\n");
+    vt.feed(b"$ hn-code\r\n");
     let ui = terminal(&vt);
     (vt, ui)
 }

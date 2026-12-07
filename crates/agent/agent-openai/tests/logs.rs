@@ -9,13 +9,13 @@ use agent::{
     re_exports::CancellationToken,
 };
 use futures_util::StreamExt;
+use hn_code_agent_openai::{OpenAiConfig, OpenAiProvider};
 use httpmock::{Method::POST, MockServer};
 use id_base::TurnId;
 use std::{
     io,
     sync::{Arc, Mutex},
 };
-use tau_agent_openai::{OpenAiConfig, OpenAiProvider};
 
 const SECRET: &str = "sk-very-secret-key";
 const PATH: &str = "/v1/chat/completions";

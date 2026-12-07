@@ -1,5 +1,5 @@
 [package]
-name = "tau-codec-postcard"
+name = "hn-code-codec-postcard"
 version.workspace = true
 edition.workspace = true
 publish = false

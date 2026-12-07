@@ -1,6 +1,6 @@
 //! `Validate` negatives: one past each bound fails with the field named.
-use tau_protocol::re_exports::*;
-use tau_protocol::*;
+use hn_code_protocol::re_exports::*;
+use hn_code_protocol::*;
 
 use crate::samples::*;
 use crate::server_bodies::wire_error;

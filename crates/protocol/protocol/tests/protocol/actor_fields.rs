@@ -7,8 +7,8 @@
 //! still checked.
 use std::collections::{BTreeMap, BTreeSet};
 
+use hn_code_protocol::*;
 use serde::ser::{self, Serialize};
-use tau_protocol::*;
 
 use crate::bodies::client_bodies;
 use crate::lint::{all_sources, derived_items};

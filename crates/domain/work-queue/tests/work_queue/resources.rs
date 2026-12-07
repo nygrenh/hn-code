@@ -1,6 +1,6 @@
 //! Acquisition order and all-or-nothing acquisition.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     ApplyStrategy, ApplyTarget, ErrorKind, ItemPayload, Resource, ResourceKind, ResourceMode,
     ResourceRequest, ResourceSet, WorkspacePayload, admission_resources, re_exports::ProfileId,
 };

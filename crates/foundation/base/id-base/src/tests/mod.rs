@@ -17,11 +17,11 @@ fn sequential_key() -> [u8; 32] {
 fn master_id_from_static_pub_matches_known_answer_vectors() {
     assert_eq!(
         MasterId::from_static_pub(&[0; 32]).to_string(),
-        "c978ef5d6a12fe7b372be8858264906a4836791e1407b85a9fc3ba5fc43efe67"
+        "4060aa670482dc3a67edb7806738e5971bdcb6c724df88987291d1d6cf5e92f9"
     );
     assert_eq!(
         MasterId::from_static_pub(&sequential_key()).to_string(),
-        "387837f0920b5eab21cf4103f8049f02c07aa7ad8bde918efc7ad68a2ae9b0dd"
+        "7301cde4cba07d081ff14b8c85562ecb25f0394ee3b1f64bdf8ed9d82879e23d"
     );
 }
 
@@ -29,11 +29,11 @@ fn master_id_from_static_pub_matches_known_answer_vectors() {
 fn device_id_from_static_pub_matches_known_answer_vectors() {
     assert_eq!(
         DeviceId::from_static_pub(&[0; 32]).to_string(),
-        "fc2c576baabae6b8ccded9a5e1749daec04f0d6562512e48bc5860b8b4cbaabb"
+        "426450781c46fc4004998fffe24d06f339593cbb0c2a8be73ded831873aaad08"
     );
     assert_eq!(
         DeviceId::from_static_pub(&sequential_key()).to_string(),
-        "048cd0768909f2806393f567f214df8efc917df1efdda40b4c11a5f5c15bf074"
+        "45cdfca14e4cc43b70410fe90e73285fd42a4f72e098cfc1c469cc02a557c062"
     );
 }
 
@@ -210,7 +210,7 @@ fn fingerprint_postcard_is_32_raw_bytes_and_json_is_hex() {
 #[test]
 fn fingerprint_short_form_is_a_prefix() {
     let id = MasterId::from_static_pub(&[0; 32]);
-    assert_eq!(id.to_short_string(), "c978ef5d6a12fe7b");
+    assert_eq!(id.to_short_string(), "4060aa670482dc3a");
     assert!(id.to_string().starts_with(&id.to_short_string()));
 }
 

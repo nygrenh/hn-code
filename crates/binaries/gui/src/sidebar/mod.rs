@@ -144,7 +144,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         container(icon(Icon::Sparkles, 13.0, p.on_accent))
             .padding(5)
             .style(theme::pill(p.accent, 7.0)),
-        l.label("Tau", 14.0, p.text).font(SEMIBOLD),
+        l.label("hn-code", 14.0, p.text).font(SEMIBOLD),
         Space::new().width(Fill),
         l.tip(
             l.icon_btn(Icon::Sidebar, 16.0, false, Message::ToggleSidebar),

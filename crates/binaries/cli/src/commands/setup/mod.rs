@@ -1,4 +1,4 @@
-//! Guided setup: full-screen wizards on `tau-tui-wizard`, plus the scripted `--non-interactive` mode.
+//! Guided setup: full-screen wizards on `hn-code-tui-wizard`, plus the scripted `--non-interactive` mode.
 use crate::prelude::*;
 
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ mod overview;
 #[cfg(test)]
 mod tests;
 
-/// The wizards besides `tau setup` and `tau profiles setup`.
+/// The wizards besides `hn-code setup` and `hn-code profiles setup`.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Wizard {
     Project,
@@ -42,7 +42,7 @@ pub(super) enum Wizard {
     Policy(Option<SessionId>),
 }
 
-/// `tau setup`: the guided first run, or the scripted run with `--non-interactive`.
+/// `hn-code setup`: the guided first run, or the scripted run with `--non-interactive`.
 ///
 /// # Errors
 ///
@@ -63,7 +63,7 @@ pub(super) async fn run(settings: &Settings, args: SetupArgs) -> Result<Exit, Er
     }
 }
 
-/// The first run of bare `tau` on a machine with nothing set up.
+/// The first run of bare `hn-code` on a machine with nothing set up.
 ///
 /// # Errors
 ///
@@ -75,7 +75,7 @@ pub(super) async fn first_run(
     launch(settings, Kind::FirstRun, data_dir, None, true).await
 }
 
-/// `tau profiles setup`.
+/// `hn-code profiles setup`.
 ///
 /// # Errors
 ///
@@ -99,12 +99,12 @@ pub(super) async fn wizard(settings: &Settings, wizard: Wizard) -> Result<Exit, 
     launch(settings, kind, None, session, false).await
 }
 
-/// The local master's data directory: `--data-dir`, else `TAU_DATA_DIR`, else the
+/// The local master's data directory: `--data-dir`, else `HN_CODE_DATA_DIR`, else the
 /// master's own default. The one place every wizard resolves it.
 fn local_data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, Error> {
     resolve_data_dir(
         explicit,
-        std::env::var_os("TAU_DATA_DIR").map(PathBuf::from),
+        std::env::var_os("HN_CODE_DATA_DIR").map(PathBuf::from),
         process_base::default_master_data_dir,
     )
 }
@@ -168,7 +168,7 @@ async fn launch(
     if settings.json() || !interactive() {
         return Err(cli_err!(
             Usage,
-            "setup needs an interactive terminal; for scripts use `tau setup --non-interactive` (see `tau setup --help`), `tau profiles add`, `tau projects add`, `tau sessions new` or `tau invites create`"
+            "setup needs an interactive terminal; for scripts use `hn-code setup --non-interactive` (see `hn-code setup --help`), `hn-code profiles add`, `hn-code projects add`, `hn-code sessions new` or `hn-code invites create`"
         ));
     }
     let data_dir = local_data_dir(data_dir)?;
@@ -176,7 +176,7 @@ async fn launch(
     if kind != Kind::FirstRun && masters.is_empty() {
         return Err(cli_err!(
             Usage,
-            "no Tau server is set up yet; run `tau setup` first"
+            "no hn-code server is set up yet; run `hn-code setup` first"
         ));
     }
     let shared = Arc::new(Shared::default());

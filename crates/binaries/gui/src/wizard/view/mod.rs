@@ -15,7 +15,7 @@ const SCROLL_GAP: f32 = 16.0;
 
 /// Everything the frame needs from a wizard.
 pub(crate) struct Chrome<'a, M> {
-    /// The wizard's name, e.g. "Set up Tau".
+    /// The wizard's name, e.g. "Set up hn-code".
     pub(crate) title: &'a str,
     pub(crate) flow: &'a Flow,
     pub(crate) body: Element<'a, M>,

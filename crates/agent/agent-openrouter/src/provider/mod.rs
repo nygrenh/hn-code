@@ -18,7 +18,7 @@ use runtime_base::CancellationToken;
 use std::{collections::VecDeque, fmt, pin::Pin, sync::Arc};
 
 pub(crate) const TITLE_HEADER: &str = "x-openrouter-title";
-pub(crate) const TITLE: &str = "Tau";
+pub(crate) const TITLE: &str = "hn-code";
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 // Equals the largest blob a reply could become.
 const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;

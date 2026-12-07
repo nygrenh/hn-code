@@ -14,7 +14,7 @@ use client_state::view::{
     UsageView, UserMessageView, WorkspaceAction, WorkspaceActionResult, WorkspaceActionState,
     WorkspaceActionView, WorkspaceOutcome,
 };
-use tau_tui_inline::{InlineOptions, InlineTerminal};
+use hn_code_tui_inline::{InlineOptions, InlineTerminal};
 
 pub use crate::vt::Vt;
 

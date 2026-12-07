@@ -3,7 +3,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use client_state::ClientRegistry;
-use tau_client_cache_sqlite::{ErrorKind, OpenOutcome, SqliteClientCache};
+use hn_code_client_cache_sqlite::{ErrorKind, OpenOutcome, SqliteClientCache};
 use tempfile::TempDir;
 
 use crate::schema::{add_unknown_migration, populated};

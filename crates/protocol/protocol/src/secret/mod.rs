@@ -120,7 +120,7 @@ impl<'de> Deserialize<'de> for PairingCode {
     }
 }
 
-/// A `tau://pair?…` URI. It embeds the pairing code, so `Debug` is redacted.
+/// A `hn-code://pair?…` URI. It embeds the pairing code, so `Debug` is redacted.
 #[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct InviteUri(String);
 

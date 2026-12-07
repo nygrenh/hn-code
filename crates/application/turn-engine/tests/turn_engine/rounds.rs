@@ -3,11 +3,11 @@
 use std::{sync::Arc, time::Duration};
 
 use agent::{ChatMessage, FinishReason, ModelEvent, re_exports::CancellationToken};
+use hn_code_turn_engine::{Outcome, TurnDelta, TurnFact};
 use session::{
     ToolDecision,
     re_exports::{FailureClass, Mode, ModelCallStatus, ToolStatus},
 };
-use tau_turn_engine::{Outcome, TurnDelta, TurnFact};
 
 use crate::{deadlines::class, fixtures::*};
 
@@ -174,8 +174,9 @@ async fn unknown_tool_is_refused_in_every_mode_and_the_model_sees_it() {
                 _ => None,
             })
             .collect();
-        let external =
-            tau_turn_engine::effect_set_to_record(agent::EffectSet::from(agent::Effect::External));
+        let external = hn_code_turn_engine::effect_set_to_record(agent::EffectSet::from(
+            agent::Effect::External,
+        ));
         assert_eq!(
             requested,
             [(external, ToolDecision::NotPermitted)],
@@ -250,7 +251,7 @@ async fn workspace_busy_at_tool_start_completes_the_call_and_continues() {
     ));
     let provider = FakeProvider::new(vec![tool_round("c1", "read"), text_round("ok")]);
     let port = FakePort::new("hi");
-    port.edit(|state| state.busy = Some(tau_turn_engine::ErrorKind::WorkspaceBusy));
+    port.edit(|state| state.busy = Some(hn_code_turn_engine::ErrorKind::WorkspaceBusy));
     let report = run_default(&provider, vec![tool.clone()], &port).await;
     assert!(matches!(report.outcome, Outcome::Completed { .. }));
     assert_eq!(completed_statuses(&port), [ToolStatus::WorkspaceBusy]);

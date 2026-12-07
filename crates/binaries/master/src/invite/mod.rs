@@ -1,4 +1,4 @@
-//! `tau-master invite`: a single-use pairing link from the running master over
+//! `hn-code-master invite`: a single-use pairing link from the running master over
 //! `admin.sock`, or, when none holds the data directory, from the runtime started offline.
 use crate::prelude::*;
 
@@ -18,7 +18,7 @@ const ADMIN_DEADLINE: Duration = Duration::from_secs(15);
 /// Creating the invite in the offline runtime.
 const CREATE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// Creates an invite and returns its `tau://pair?…` link.
+/// Creates an invite and returns its `hn-code://pair?…` link.
 ///
 /// # Errors
 ///

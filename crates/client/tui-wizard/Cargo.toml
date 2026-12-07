@@ -1,5 +1,5 @@
 [package]
-name = "tau-tui-wizard"
+name = "hn-code-tui-wizard"
 version.workspace = true
 edition.workspace = true
 publish = false

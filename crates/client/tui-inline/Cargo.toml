@@ -1,5 +1,5 @@
 [package]
-name = "tau-tui-inline"
+name = "hn-code-tui-inline"
 version.workspace = true
 edition.workspace = true
 publish = false

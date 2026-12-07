@@ -1,4 +1,4 @@
-//! `tau master start|stop|status`: the local master process of one data directory.
+//! `hn-code master start|stop|status`: the local master process of one data directory.
 use crate::prelude::*;
 
 use process_base::{InviteRequest, LocalMaster, LocalMasterStatus, RunningMaster, StopOutcome};
@@ -9,11 +9,11 @@ use crate::client::{blocking, is_loopback};
 use crate::config::Settings;
 use crate::output;
 
-/// Runs one `tau master` subcommand.
+/// Runs one `hn-code master` subcommand.
 ///
 /// # Errors
 ///
-/// [`ErrorKind::Config`] when `tau-master` is missing or no data directory can be
+/// [`ErrorKind::Config`] when `hn-code-master` is missing or no data directory can be
 /// derived, [`ErrorKind::Timeout`] when the master stalls, [`ErrorKind::Runtime`]
 /// when it fails to start, stop or report.
 pub(super) async fn run(
@@ -55,7 +55,7 @@ async fn status(settings: &Settings, target: MasterTarget, json: bool) -> Result
             } else {
                 output::line("The local master is not running.")?;
                 output::line(&format!("Data directory: {}", data_dir.display()))?;
-                output::line("Start it with `tau master start`.")?;
+                output::line("Start it with `hn-code master start`.")?;
             }
         }
     }
@@ -208,7 +208,7 @@ fn control_error(error: process_base::Error) -> Error {
         {
             return cli_err!(
                 Config,
-                "tau-master not found; install it next to tau or on PATH",
+                "hn-code-master not found; install it next to hn-code or on PATH",
                 error
             );
         }
@@ -219,7 +219,7 @@ fn control_error(error: process_base::Error) -> Error {
             cli_err!(Timeout, "the local master did not answer in time", error)
         }
         process_base::ErrorKind::Io => {
-            cli_err!(Config, "tau-master could not be run", error)
+            cli_err!(Config, "hn-code-master could not be run", error)
         }
         _ => {
             let message = error.message().to_owned();
@@ -228,7 +228,7 @@ fn control_error(error: process_base::Error) -> Error {
     }
 }
 
-/// `--data-dir` or `TAU_DATA_DIR`, else the master's default directory.
+/// `--data-dir` or `HN_CODE_DATA_DIR`, else the master's default directory.
 fn resolve_dir(explicit: Option<std::path::PathBuf>) -> Result<std::path::PathBuf, Error> {
     match explicit.filter(|path| !path.as_os_str().is_empty()) {
         Some(path) => std::path::absolute(path)

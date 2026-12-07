@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
-use tau_tui_inline::{Error, ErrorKind, TerminalGuard, TerminalModes};
+use hn_code_tui_inline::{Error, ErrorKind, TerminalGuard, TerminalModes};
 
 #[derive(Clone, Default)]
 struct Recorder {

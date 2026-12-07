@@ -1,7 +1,7 @@
 //! Negative paths: every fault keeps the header unless the header itself is
 //! unreadable.
-use tau_codec_postcard::PostcardCodec;
-use tau_protocol::*;
+use hn_code_codec_postcard::PostcardCodec;
+use hn_code_protocol::*;
 
 use crate::common::{
     C2S, S2C, all_bodies, body_fault, context_for, encode, frame_fault, is_bootstrap, ping,

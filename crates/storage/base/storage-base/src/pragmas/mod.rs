@@ -5,7 +5,7 @@
 use crate::prelude::*;
 use std::time::Duration;
 
-/// SQLite `application_id` identifying which Tau database a file is.
+/// SQLite `application_id` identifying which hn-code database a file is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApplicationId(i32);
 
@@ -38,7 +38,7 @@ pub enum Synchronous {
     Normal,
 }
 
-/// Required connection-local settings for one kind of Tau database.
+/// Required connection-local settings for one kind of hn-code database.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Pragmas {
     application_id: ApplicationId,

@@ -1,4 +1,4 @@
-//! The postcard body codec of Tau protocol v10 (S3-2 §1.4, §6).
+//! The postcard body codec of hn-code protocol v10 (S3-2 §1.4, §6).
 //!
 //! [`PostcardCodec`] implements [`protocol::Codec`] for every kind after
 //! `Welcome`. Bootstrap kinds (`Hello`, `Welcome`, `Reject`) are always JSON:
@@ -8,7 +8,7 @@
 //!
 //! Bodies are decoded strictly: a body must be the canonical postcard encoding
 //! of its decoded value (re-encoding yields the same bytes, as
-//! `tau_serde_base::decode_strict` checks for event records). Non-minimal
+//! `hn_code_serde_base::decode_strict` checks for event records). Non-minimal
 //! varints, unsorted map keys and other non-canonical forms are
 //! `invalid_frame{body_decode}`; bytes after the value are
 //! `invalid_frame{trailing_bytes}`. One value has exactly one encoding, so the

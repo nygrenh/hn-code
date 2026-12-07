@@ -1,5 +1,5 @@
 [package]
-name = "tau-key-store"
+name = "hn-code-key-store"
 version.workspace = true
 edition.workspace = true
 publish = false

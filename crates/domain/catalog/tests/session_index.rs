@@ -1,5 +1,5 @@
 //! Lifecycle, archive and delete preconditions, and the `summary_version` guard.
-use tau_catalog::{
+use hn_code_catalog::{
     Actor, ApprovalOutcome, Archival, AttentionChange, AttentionDetail, AttentionRecord,
     AttentionState, AvailabilityReason, CatalogChange, CatalogEntity, ChangeSeq, DeleteRequest,
     ErrorKind, IndexUpdate, IndexUpdateDrop, IndexUpdateOutcome, Precondition, QueuedCount,

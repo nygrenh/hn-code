@@ -9,6 +9,7 @@ use agent::{
     re_exports::CancellationToken,
 };
 use futures_util::StreamExt;
+use hn_code_agent_openrouter::{OpenRouterConfig, OpenRouterProvider};
 use httpmock::{Method::POST, MockServer};
 use id_base::TurnId;
 use std::{
@@ -16,7 +17,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tau_agent_openrouter::{OpenRouterConfig, OpenRouterProvider};
 
 const SECRET: &str = "sk-or-v1-very-secret-key";
 const PATH: &str = "/api/v1/chat/completions";

@@ -37,7 +37,10 @@ fn the_remote_choice_validates_the_link_before_connecting() {
     send(&mut app, ConnMsg::InviteText(secret("https://example.com")));
     let blocked = connect_blocked(&app.connection, true).unwrap();
     assert!(blocked.contains("not a connection link"), "{blocked}");
-    send(&mut app, ConnMsg::InviteText(secret("tau://pair?key=zz")));
+    send(
+        &mut app,
+        ConnMsg::InviteText(secret("hn-code://pair?key=zz")),
+    );
     let blocked = connect_blocked(&app.connection, true).unwrap();
     assert!(blocked.contains("incomplete or damaged"), "{blocked}");
     assert!(!blocked.contains("zz"));

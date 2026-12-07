@@ -14,11 +14,11 @@ use crate::{
 };
 
 fn dir() -> PathBuf {
-    PathBuf::from("/srv/tau")
+    PathBuf::from("/srv/hn-code")
 }
 
 fn cli(args: &[&str]) -> Overrides {
-    let mut full = vec!["tau-master"];
+    let mut full = vec!["hn-code-master"];
     full.extend_from_slice(args);
     args::parse(full).unwrap().overrides()
 }
@@ -50,9 +50,9 @@ fn settings_take_flags_over_the_file_over_the_defaults() {
         Row {
             name: "file only",
             cli: &[],
-            file: "listen = \"0.0.0.0:9000\"\nendpoints = [\"wss://tau.example\"]\nname = \"box\"\n",
+            file: "listen = \"0.0.0.0:9000\"\nendpoints = [\"wss://hn-code.example\"]\nname = \"box\"\n",
             listen: "0.0.0.0:9000",
-            endpoints: &["wss://tau.example"],
+            endpoints: &["wss://hn-code.example"],
             display: "box",
         },
         Row {
@@ -65,7 +65,7 @@ fn settings_take_flags_over_the_file_over_the_defaults() {
                 "--name",
                 "flag",
             ],
-            file: "listen = \"0.0.0.0:9000\"\nendpoints = [\"wss://tau.example\"]\nname = \"box\"\n",
+            file: "listen = \"0.0.0.0:9000\"\nendpoints = [\"wss://hn-code.example\"]\nname = \"box\"\n",
             listen: "127.0.0.1:1",
             endpoints: &["ws://a:1", "ws://b:2"],
             display: "flag",
@@ -168,7 +168,7 @@ fn endpoint_urls_are_structurally_validated() {
     }
     for endpoint in [
         "ws://localhost",
-        "wss://tau.example/ws",
+        "wss://hn-code.example/ws",
         "ws://127.0.0.1:4321/path?query#fragment",
         "ws://[::1]:4321",
     ] {
@@ -218,7 +218,7 @@ fn data_dir_comes_from_flags_then_xdg_then_home_and_is_made_absolute() {
                 .map(|(_, value)| OsString::from(value))
         }
     };
-    let missing = PathBuf::from("/nonexistent/tau-master-test");
+    let missing = PathBuf::from("/nonexistent/hn-code-master-test");
     let flagged = Overrides {
         data_dir: Some(missing.clone()),
         ..Overrides::default()
@@ -232,13 +232,13 @@ fn data_dir_comes_from_flags_then_xdg_then_home_and_is_made_absolute() {
     .unwrap();
     assert_eq!(
         settings.data_dir(),
-        PathBuf::from("/nonexistent/xdg/tau/master")
+        PathBuf::from("/nonexistent/xdg/hn-code/master")
     );
     let settings =
         Settings::load(Overrides::default(), &env(&[("HOME", "/nonexistent/h")])).unwrap();
     assert_eq!(
         settings.data_dir(),
-        PathBuf::from("/nonexistent/h/.local/share/tau/master")
+        PathBuf::from("/nonexistent/h/.local/share/hn-code/master")
     );
     let error = Settings::load(Overrides::default(), &env(&[])).unwrap_err();
     assert!(matches!(error.kind(), ErrorKind::Config), "{error}");
@@ -264,12 +264,20 @@ fn invite_output_treats_a_closed_pipe_as_success() {
         }
     }
 
-    args::write_invite_to(ClosedPipe, "tau://pair").unwrap();
+    args::write_invite_to(ClosedPipe, "hn-code://pair").unwrap();
 }
 
 #[test]
 fn invite_arguments_parse_label_and_ttl() {
-    let cli = args::parse(["tau-master", "invite", "--label", "phone", "--ttl", "120"]).unwrap();
+    let cli = args::parse([
+        "hn-code-master",
+        "invite",
+        "--label",
+        "phone",
+        "--ttl",
+        "120",
+    ])
+    .unwrap();
     match cli.command {
         Some(args::Command::Invite(invite)) => {
             assert_eq!(invite.label, "phone");
@@ -277,6 +285,6 @@ fn invite_arguments_parse_label_and_ttl() {
         }
         other => panic!("not an invite: {other:?}"),
     }
-    let error = args::parse(["tau-master", "invite", "--ttl", "soon"]).unwrap_err();
+    let error = args::parse(["hn-code-master", "invite", "--ttl", "soon"]).unwrap_err();
     assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
 }

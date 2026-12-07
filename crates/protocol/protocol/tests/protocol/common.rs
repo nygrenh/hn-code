@@ -1,11 +1,11 @@
 //! Test-only codecs built on the protocol's shared frame helpers.
 
-use tau_protocol::{
+use hn_code_protocol::{
     Body, BodyOutcome, Codec, DecodeContext, Decoded, Error, FrameBytes, FrameHeaderParts,
     InvalidFrameReason, Validate, decode_frame, encode_frame,
 };
 
-/// Postcard, as `tau-codec-postcard` will do it.
+/// Postcard, as `hn-code-codec-postcard` will do it.
 pub struct PostcardCodec;
 
 impl Codec for PostcardCodec {
@@ -36,7 +36,7 @@ impl Codec for PostcardCodec {
     }
 }
 
-/// JSON body encoding, as `tau-codec-json` will do it.
+/// JSON body encoding, as `hn-code-codec-json` will do it.
 pub fn json_body(body: &Body) -> Vec<u8> {
     serde_json::to_vec(body).expect("json encodes every dto")
 }

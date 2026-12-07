@@ -63,7 +63,7 @@ pub(crate) struct Model {
     pub(crate) masters: Vec<MasterRow>,
     /// Approvals waiting on any master, oldest first.
     pub(crate) awaiting: Vec<AttentionEntry>,
-    /// Unconfirmed changes held only in memory: lost if Tau exits first.
+    /// Unconfirmed changes held only in memory: lost if hn-code exits first.
     pub(crate) unsaved: HashSet<IntentId>,
 }
 

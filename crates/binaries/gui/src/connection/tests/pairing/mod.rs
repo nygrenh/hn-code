@@ -33,7 +33,7 @@ fn malformed_invites_are_refused_locally_without_echoing_the_code() {
     let good = uri();
     let key = "11".repeat(32);
     let cases = [
-        good.replace("tau://pair?", "https://pair?"),
+        good.replace("hn-code://pair?", "https://pair?"),
         good.replace(&format!("&code={CODE_HEX}"), ""),
         good.replace(CODE_HEX, &format!("{CODE_HEX}ff")),
         good.replace(CODE_HEX, "00112233445566778899aabbccddeezz"),
@@ -94,7 +94,7 @@ fn a_new_master_without_a_running_client_is_refused() {
     submit(&mut app);
     assert!(recorder.take().is_empty());
     assert!(app.connection.add.uri.is_blank());
-    assert!(status(&app).contains("Restart Tau"));
+    assert!(status(&app).contains("Restart hn-code"));
     assert_eq!(app.connection.pairing, None);
 }
 

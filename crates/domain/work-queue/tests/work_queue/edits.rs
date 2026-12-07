@@ -1,6 +1,6 @@
 //! Queue edits: revision preconditions and same-lane anchors.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     Delivery, EditCommand, EndedBy, ErrorKind, FinishOutcome, ItemKind, ItemPayload, ItemRevision,
     ItemState, Lane, LanePosition, Mode, MoveTo, QueueChangeKind, QueueLimitKind, QueueLimits,
     StateKind, TurnOverrides, TurnPayload, WorkItem, WorkQueue,

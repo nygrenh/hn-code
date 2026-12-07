@@ -1,14 +1,14 @@
 //! Client-side chain verification of `SessionEvents` (S3-3 §4.1, §11).
 
 use event_records::{BlockCompleted, BlockKind, Content, ExtList};
+use hn_code_client_state::view::{
+    ClientEvent, DeltaPreference, FollowMode, IntegrityFault, Intent, ProjectionState,
+    SessionChange, SyncState,
+};
 use id_base::MasterId;
 use protocol::{
     ClientBody, ErrorDetail, Live, ServerBody, SessionEvents, SubId, SubscriptionErrorReason,
     WireBytes, WireError, WireEvent, WireEventHash,
-};
-use tau_client_state::view::{
-    ClientEvent, DeltaPreference, FollowMode, IntegrityFault, Intent, ProjectionState,
-    SessionChange, SyncState,
 };
 
 use crate::common::{
@@ -26,11 +26,11 @@ fn feed(
     harness: &mut Harness,
     sub: SubId,
     events: Vec<WireEvent>,
-) -> Vec<tau_client_state::Effect> {
+) -> Vec<hn_code_client_state::Effect> {
     harness.push(sub, ServerBody::SessionEvents(SessionEvents { events }))
 }
 
-fn failure(effects: &[tau_client_state::Effect]) -> Option<IntegrityFault> {
+fn failure(effects: &[hn_code_client_state::Effect]) -> Option<IntegrityFault> {
     events(effects).iter().find_map(|event| match event {
         ClientEvent::IntegrityFailed { failure, .. } => Some(failure.fault),
         _ => None,

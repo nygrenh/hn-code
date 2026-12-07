@@ -4,7 +4,7 @@
 //! `seq = n + 1`, the same `session_id` and `prev_hash` = the hash of record
 //! `n`; record 1 is `SessionCreated` with no `prev_hash`. Each hash is
 //! [`EventHash::of_record`] over the exact stored bytes, which
-//! [`EncodedRecord`] computes. Bodies stay opaque here: `tau-session` and the
+//! [`EncodedRecord`] computes. Bodies stay opaque here: `hn-code-session` and the
 //! client projection validate body semantics.
 //!
 //! [`verify_genesis`] and [`verify_next`] check one record against the chain
@@ -14,7 +14,7 @@
 //! §4.5 for readers that project.
 //!
 //! ```
-//! use tau_event_log::{UnknownKinds, Verifier};
+//! use hn_code_event_log::{UnknownKinds, Verifier};
 //! use event_records::{
 //!     Actor, ChainLink, EncodedRecord, EventRecord, ExtList, Mode, RecordMeta, SessionCreated,
 //!     re_exports::{EventId, MasterId, ProjectId, SessionId, Timestamp},

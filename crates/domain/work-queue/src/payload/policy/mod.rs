@@ -1,4 +1,4 @@
-//! The `set_policy` payload. `tau-session` owns how a policy is evaluated.
+//! The `set_policy` payload. `hn-code-session` owns how a policy is evaluated.
 use crate::prelude::*;
 
 use id_base::{ProfileId, RuleId};
@@ -21,7 +21,7 @@ text_enum!(
         RunProcess = "run_process",
         /// Uses the network.
         Network = "network",
-        /// Touches something outside Tau's model.
+        /// Touches something outside hn-code's model.
         External = "external",
     }
 );

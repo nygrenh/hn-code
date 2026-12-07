@@ -87,7 +87,7 @@ fn done<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message
         );
     }
     let detail = format!(
-        "{name} is stored on {master}. Next, point Tau at a project so you can start a conversation."
+        "{name} is stored on {master}. Next, point hn-code at a project so you can start a conversation."
     );
     let main = done_screen(
         l,

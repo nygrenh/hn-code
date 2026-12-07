@@ -1,5 +1,5 @@
 [package]
-name = "tau-master-endpoint"
+name = "hn-code-master-endpoint"
 version.workspace = true
 edition.workspace = true
 publish = false

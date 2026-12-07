@@ -1,4 +1,4 @@
-//! Async client runtime: drives `tau-client-state` over transport and secure channel.
+//! Async client runtime: drives `hn-code-client-state` over transport and secure channel.
 //!
 //! [`ClientRuntime::start`] spawns one state-owner task that holds the
 //! [`client_state::ClientState`] and performs its effects, plus one connection

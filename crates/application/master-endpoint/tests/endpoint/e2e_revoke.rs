@@ -1,4 +1,4 @@
-//! `tau-client-runtime` against this endpoint: another device revokes it, its live
+//! `hn-code-client-runtime` against this endpoint: another device revokes it, its live
 //! connection gets `Goodbye{revoked}` and the runtime stops in `Revoked`.
 
 use std::time::Duration;

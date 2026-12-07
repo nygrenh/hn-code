@@ -1,5 +1,5 @@
 [package]
-name = "tau-agent-http-base"
+name = "hn-code-agent-http-base"
 version.workspace = true
 edition.workspace = true
 publish = false

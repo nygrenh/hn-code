@@ -1,10 +1,10 @@
 //! Unknown event kinds and frames (S3-3 §4.5, S3-2 §6.2).
 
 use event_records::{EventFlags, EventHash};
-use protocol::{FrameFlags, ServerBody, SessionEvents, SubId};
-use tau_client_state::view::{
+use hn_code_client_state::view::{
     ClientEvent, IntegrityFault, KeptRecordView, ProjectionState, SyncState,
 };
+use protocol::{FrameFlags, ServerBody, SessionEvents, SubId};
 
 use crate::common::{
     Chain, Harness, SESSION, TURN, events, master, qsession, turn_started, unknown_frame, wire,
@@ -31,11 +31,11 @@ fn feed(
     harness: &mut Harness,
     sub: SubId,
     events: Vec<protocol::WireEvent>,
-) -> Vec<tau_client_state::Effect> {
+) -> Vec<hn_code_client_state::Effect> {
     harness.push(sub, ServerBody::SessionEvents(SessionEvents { events }))
 }
 
-fn upgrades(effects: &[tau_client_state::Effect]) -> usize {
+fn upgrades(effects: &[hn_code_client_state::Effect]) -> usize {
     events(effects)
         .iter()
         .filter(|event| matches!(event, ClientEvent::UpgradeRequired { .. }))

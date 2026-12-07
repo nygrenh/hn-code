@@ -16,9 +16,9 @@ use agent::{
 };
 use exec::{BlobDigest, SpooledOutput};
 use exec_local::{LocalExecutor, LocalExecutorConfig};
+use hn_code_tools_workspace::WorkspaceTools;
 use id_base::SessionId;
 use runtime_base::{BlockingPool, BlockingPoolLimits, CancellationToken};
-use tau_tools_workspace::WorkspaceTools;
 use worktree::{FileLimits, LocalWorkspaceHandle};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -42,7 +42,7 @@ impl Fixture {
 
     pub fn with_limits(limits: FileLimits) -> Self {
         let base = std::env::temp_dir().join(format!(
-            "tau-tools-workspace-{}-{}",
+            "hn-code-tools-workspace-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));

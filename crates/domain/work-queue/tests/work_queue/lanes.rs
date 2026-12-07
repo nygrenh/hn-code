@@ -1,6 +1,6 @@
 //! Lane keys, the lane/kind table and queue bounds.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     ControlPayload, Delivery, EnqueueCommand, ErrorKind, ItemKind, ItemPayload, Lane, LaneKey,
     LaneKind, Mode, QueueLimitKind, QueueLimits, StopScope, TurnOverrides,
 };

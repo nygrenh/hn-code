@@ -1,4 +1,4 @@
-use tau_protocol::*;
+use hn_code_protocol::*;
 
 use crate::bodies::client_bodies;
 use crate::common::{PostcardCodec, json_body, postcard_body};

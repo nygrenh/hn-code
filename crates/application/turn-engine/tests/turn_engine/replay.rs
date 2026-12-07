@@ -6,15 +6,15 @@ use agent::{
     ChatMessage, FinishReason, ModelCallRef, ModelEvent, ProviderCaps, ReasoningReplay,
     ReplayFormat, ReplayState, ServedModel, ServedProvider, TokenUsage, re_exports::PicoUsd,
 };
+use hn_code_turn_engine::{
+    BlobTexts, ContextBudget, ContextInput, ErrorKind, Outcome, TurnFact, assemble, usage_to_record,
+};
 use session::{
     BranchView, RoundRecord,
     re_exports::{
         BlobDigest, BlobRef, BoundedText, FailureClass, MediaType, ModelCallStatus,
         REPLAY_MEDIA_TYPE, ReplayBody, ReplayContent,
     },
-};
-use tau_turn_engine::{
-    BlobTexts, ContextBudget, ContextInput, ErrorKind, Outcome, TurnFact, assemble, usage_to_record,
 };
 
 use crate::{deadlines::class, fixtures::*};

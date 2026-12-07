@@ -1,5 +1,5 @@
 //! Setup never consumes script input or starts a daemon without a terminal,
-//! and the scripted and terminal paths work against a real `tau-master`.
+//! and the scripted and terminal paths work against a real `hn-code-master`.
 
 use std::path::{Path, PathBuf};
 
@@ -23,7 +23,7 @@ async fn explicit_wizards_reject_piped_input_without_creating_configuration() {
     ] {
         let env = Env::new();
         let run = env
-            .run(args, "2\ntau://pair?secret=must-not-be-printed\n")
+            .run(args, "2\nhn-code://pair?secret=must-not-be-printed\n")
             .await;
         assert_eq!(run.code, 2, "{run:?}");
         assert!(run.stderr.contains("interactive terminal"), "{run:?}");
@@ -40,7 +40,7 @@ async fn first_launch_in_a_pipe_prints_setup_guidance_without_prompting() {
         let env = Env::new();
         let run = env.run(args, "must-not-be-read\n").await;
         assert_eq!(run.code, 2, "{run:?}");
-        assert!(run.stderr.contains("tau setup"), "{run:?}");
+        assert!(run.stderr.contains("hn-code setup"), "{run:?}");
         assert!(!run.stderr.contains("must-not-be-read"), "{run:?}");
         let masters = env.run(&["--json", "masters", "ls"], "").await.json();
         assert_eq!(masters["masters"], serde_json::json!([]));
@@ -53,7 +53,7 @@ async fn help_exposes_setup_and_the_scripted_flags() {
     for (args, expected) in [
         (&["--help"][..], "setup"),
         (&["profiles", "--help"][..], "setup"),
-        (&["invites", "create", "--help"][..], "tau://pair"),
+        (&["invites", "create", "--help"][..], "hn-code://pair"),
         (&["setup", "--help"][..], "--data-dir"),
         (&["setup", "--help"][..], "--non-interactive"),
         (&["setup", "--help"][..], "--api-key-stdin"),
@@ -76,12 +76,12 @@ async fn scripted_flags_need_non_interactive_and_a_server_choice() {
     assert!(run.stderr.contains("--local-master"), "{run:?}");
 }
 
-/// The `tau-master` built next to the `tau` under test.
+/// The `hn-code-master` built next to the `hn-code` under test.
 fn master_exe() -> PathBuf {
     crate::master::build_master();
-    let tau = PathBuf::from(env!("CARGO_BIN_EXE_tau"));
-    let name = format!("tau-master{}", std::env::consts::EXE_SUFFIX);
-    let exe = tau.with_file_name(name);
+    let hn_code = PathBuf::from(env!("CARGO_BIN_EXE_hn-code"));
+    let name = format!("hn-code-master{}", std::env::consts::EXE_SUFFIX);
+    let exe = hn_code.with_file_name(name);
     assert!(exe.is_file(), "{} was not built", exe.display());
     exe
 }
@@ -89,7 +89,7 @@ fn master_exe() -> PathBuf {
 /// A short-path data directory: the master's admin socket path has a length limit.
 fn short_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
-        .prefix("tau-w2e")
+        .prefix("hn-code-w2e")
         .tempdir_in(if cfg!(unix) {
             Path::new("/tmp")
         } else {
@@ -228,12 +228,12 @@ async fn pty(mode: &str, env: &Env, data: &Path, repo: &Path) -> std::process::O
     let mut command = tokio::process::Command::new("python3");
     command
         .args(["-c", include_str!("setup_pty.py"), mode])
-        .arg(env!("CARGO_BIN_EXE_tau"))
+        .arg(env!("CARGO_BIN_EXE_hn-code"))
         .arg(env.config_dir())
         .arg(data)
         .arg(repo)
-        .env_remove("TAU_MASTER")
-        .env_remove("TAU_LOG_FILE")
+        .env_remove("HN_CODE_MASTER")
+        .env_remove("HN_CODE_LOG_FILE")
         .kill_on_drop(true);
     tokio::time::timeout(std::time::Duration::from_secs(240), command.output())
         .await
@@ -296,7 +296,7 @@ async fn paired_master(env: &Env, data: &Path) {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn bare_tau_offers_setup_when_the_registered_master_lacks_a_model_project_or_session() {
+async fn bare_hn_code_offers_setup_when_the_registered_master_lacks_a_model_project_or_session() {
     let env = Env::new();
     let scratch = short_dir();
     let data = scratch.path().join("m");
@@ -308,7 +308,7 @@ async fn bare_tau_offers_setup_when_the_registered_master_lacks_a_model_project_
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn bare_tau_offers_to_start_a_stopped_local_master() {
+async fn bare_hn_code_offers_to_start_a_stopped_local_master() {
     let env = Env::new();
     let scratch = short_dir();
     let data = scratch.path().join("m");
@@ -323,7 +323,7 @@ async fn bare_tau_offers_to_start_a_stopped_local_master() {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn topic_wizards_honour_tau_data_dir_for_a_running_master() {
+async fn topic_wizards_honour_hn_code_data_dir_for_a_running_master() {
     let env = Env::new();
     let scratch = short_dir();
     let data = scratch.path().join("m");
@@ -334,7 +334,7 @@ async fn topic_wizards_honour_tau_data_dir_for_a_running_master() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn bare_tau_without_a_keyboard_exits_with_a_message_instead_of_waiting() {
+async fn bare_hn_code_without_a_keyboard_exits_with_a_message_instead_of_waiting() {
     let env = Env::new();
     let scratch = short_dir();
     let data = scratch.path().join("m");

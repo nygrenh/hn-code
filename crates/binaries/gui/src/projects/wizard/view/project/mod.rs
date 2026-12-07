@@ -56,7 +56,7 @@ fn masters<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Option<Element<'a, Messa
 fn folder_field<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
     let label = app.wizard_master_label(w.master);
     let check = if app.wizard_master_local(w.master) {
-        "Tau checks that it exists and is a Git repository."
+        "hn-code checks that it exists and is a Git repository."
     } else {
         "It is checked when the project is added."
     };
@@ -160,7 +160,7 @@ fn pick<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
     let mut col = column![].spacing(14);
     if projects.is_empty() {
         col = col.push(l.label(
-            "You have no projects yet. A project is a Git repository Tau works in; add one to start.",
+            "You have no projects yet. A project is a Git repository hn-code works in; add one to start.",
             13.0,
             p.muted,
         ));

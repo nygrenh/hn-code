@@ -3,12 +3,12 @@
 use std::{sync::Arc, time::Duration};
 
 use agent::{ChatMessage, EffectSet, PolicySubject, re_exports::CancellationToken};
+use hn_code_turn_engine::{
+    ApprovalVerdict, MAX_DELTA_BYTES, Outcome, TurnConfig, TurnDelta, TurnFact, TurnReport,
+};
 use session::{
     ToolDecision,
     re_exports::{Effect, Effects, FailureClass, Mode, ToolStatus},
-};
-use tau_turn_engine::{
-    ApprovalVerdict, MAX_DELTA_BYTES, Outcome, TurnConfig, TurnDelta, TurnFact, TurnReport,
 };
 use tokio::time::{Instant, sleep};
 
@@ -328,7 +328,7 @@ async fn approval_is_requested_durably_before_the_wait_and_start_follows_approva
             _ => None,
         })
         .collect();
-    assert!(phases.contains(&tau_turn_engine::TurnPhase::AwaitingApproval));
+    assert!(phases.contains(&hn_code_turn_engine::TurnPhase::AwaitingApproval));
     assert_eq!(completed_statuses(&port), [ToolStatus::Ok]);
 }
 

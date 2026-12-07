@@ -1,15 +1,15 @@
 //! Reading a queued item's whole message for editing, not its 512-byte preview.
 
 use event_records::re_exports::BlobDigest;
+use hn_code_client_state::ErrorKind;
+use hn_code_client_state::view::{
+    AttemptState, BlobChunkView, BlobRefView, BlobText, BlobTextStep, ContentView, Intent,
+    IntentFailure, IntentReply, IntentStatus, MAX_BLOB_TEXT_BYTES, ReadRequest, WorkItemDetailView,
+};
 use protocol::{
     AttemptW, BlobChunk, BlobRefW, ClientBody, Delivery, End, ItemKind, ItemState, MessageContent,
     OpenEnum, ServerBody, TurnItem, TurnOverrides, UnixMillis, WireBytes, WireDigest,
     WorkItemDetail, WorkItemPayload,
-};
-use tau_client_state::ErrorKind;
-use tau_client_state::view::{
-    AttemptState, BlobChunkView, BlobRefView, BlobText, BlobTextStep, ContentView, Intent,
-    IntentFailure, IntentReply, IntentStatus, MAX_BLOB_TEXT_BYTES, ReadRequest, WorkItemDetailView,
 };
 
 use crate::common::{Harness, qsession, statuses};
@@ -286,7 +286,7 @@ fn reading_while_disconnected_fails_without_sending() {
     );
 }
 
-fn invalid_field(error: &tau_client_state::Error) -> &'static str {
+fn invalid_field(error: &hn_code_client_state::Error) -> &'static str {
     let ErrorKind::Invalid { field } = error.kind() else {
         panic!("invalid, got {error:?}");
     };

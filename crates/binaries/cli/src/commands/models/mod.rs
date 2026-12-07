@@ -1,4 +1,4 @@
-//! `tau models ls`: a provider's catalogue, paged from the master's cache.
+//! `hn-code models ls`: a provider's catalogue, paged from the master's cache.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;

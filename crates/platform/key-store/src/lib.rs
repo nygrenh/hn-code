@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Secret storage for Tau: the master Noise identity, client per-master device
+//! Secret storage for hn-code: the master Noise identity, client per-master device
 //! credentials, and provider API keys.
 //!
 //! Only secrets live here; device registries and trust metadata belong to the

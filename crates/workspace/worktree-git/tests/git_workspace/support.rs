@@ -1,10 +1,10 @@
 //! Temporary repositories with cleanup guards and bounded git fixture calls.
+use hn_code_worktree_git::GitWorkspace;
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
-use tau_worktree_git::GitWorkspace;
 use tokio::process::Command;
 use worktree::{
     BranchName, Error, OperationControl, OutputSink, PrepareRequest, RepositoryPath, Revision,
@@ -23,7 +23,7 @@ pub struct Fixture {
 impl Fixture {
     pub async fn new() -> Self {
         let base = std::env::temp_dir().join(format!(
-            "tau-git-workspace-{}-{}",
+            "hn-code-git-workspace-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
@@ -43,8 +43,8 @@ impl Fixture {
     pub async fn repository(&self) -> RepositoryPath {
         let repo = self.base.join("repo");
         git(&repo, &["init", "-q", "-b", "main"]).await;
-        git(&repo, &["config", "user.name", "Tau Test"]).await;
-        git(&repo, &["config", "user.email", "tau@example.invalid"]).await;
+        git(&repo, &["config", "user.name", "hn-code Test"]).await;
+        git(&repo, &["config", "user.email", "hn-code@example.invalid"]).await;
         tokio::fs::write(repo.join("README"), b"fixture\n")
             .await
             .expect("readme");
@@ -94,7 +94,7 @@ pub fn control() -> OperationControl {
 }
 
 pub fn branch() -> BranchName {
-    BranchName::new("tau/project/session").expect("branch")
+    BranchName::new("hn-code/project/session").expect("branch")
 }
 
 pub async fn head(directory: &Path) -> Revision {

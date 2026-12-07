@@ -4,7 +4,7 @@ use event_records::{
     ArgsContent, BlockKind, BoundedText, BoundedVec, Content, EffectSet, EncodedRecord,
     FinishReason, ModelCallStatus, ToolStatus, Usage,
 };
-use tau_session::{
+use hn_code_session::{
     ApprovalRequested, BlockStarted, Completion, CompletionPath, Error, ErrorKind, IdSource,
     ModelCallCompleted, ModelCallStarted, ModelChoice, PlannedCommit, ResolvedMessage, Session,
     SessionCommit, SessionKey, SessionSeed, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
@@ -199,7 +199,7 @@ impl Harness {
     /// Runs a closure that composes a commit with fresh event ids.
     pub fn build(
         &mut self,
-        compose: impl FnOnce(&mut tau_session::CommitBuilder<'_>, &mut Ids) -> Result<(), Error>,
+        compose: impl FnOnce(&mut hn_code_session::CommitBuilder<'_>, &mut Ids) -> Result<(), Error>,
     ) -> Result<PlannedCommit, Error> {
         let now = self.now();
         let mut builder = self.session.begin(now);
@@ -251,7 +251,7 @@ impl Harness {
         (item, turn)
     }
 
-    pub fn event(&mut self, event: impl Into<tau_session::SessionEvent>) {
+    pub fn event(&mut self, event: impl Into<hn_code_session::SessionEvent>) {
         let event = event.into();
         let plan = self
             .build(|builder, ids| {

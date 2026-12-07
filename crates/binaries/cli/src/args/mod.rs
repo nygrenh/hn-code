@@ -28,27 +28,27 @@ pub(crate) use commands::{
 
 mod commands;
 
-/// The Tau client.
+/// The hn-code client.
 #[derive(Debug, Parser)]
-#[command(name = "tau", version, about, propagate_version = true)]
+#[command(name = "hn-code", version, about, propagate_version = true)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Command>,
     /// Master to use: a label or a prefix of its id. Needed when several are registered.
-    #[arg(long, global = true, env = "TAU_MASTER")]
+    #[arg(long, global = true, env = "HN_CODE_MASTER")]
     pub(crate) master: Option<String>,
     /// Print machine-readable JSON (NDJSON for `follow`).
     #[arg(long, global = true)]
     pub(crate) json: bool,
     /// Directory holding `client.db` (master registry, outbox, offline cache) and device keys.
-    #[arg(long, global = true, env = "TAU_CONFIG_DIR")]
+    #[arg(long, global = true, env = "HN_CODE_CONFIG_DIR")]
     pub(crate) config_dir: Option<PathBuf>,
     /// Delete the paired master registry, outbox and offline cache, then exit.
     /// Device keys and preferences are preserved. No confirmation is requested.
     #[arg(long, global = true)]
     pub(crate) reset_db: bool,
     /// Seconds to wait for the master and each request.
-    #[arg(long, global = true, env = "TAU_TIMEOUT", default_value = "30", value_parser = seconds)]
+    #[arg(long, global = true, env = "HN_CODE_TIMEOUT", default_value = "30", value_parser = seconds)]
     pub(crate) timeout: Duration,
     /// Re-issue a queue edit that lost a revision race against the item's
     /// current revision (at most a few times) instead of failing with exit 12.
@@ -61,7 +61,7 @@ pub(crate) struct Cli {
     /// Queue edits need `--revision` so a rerun sends the same change.
     #[arg(long, global = true, value_name = "KEY", value_parser = idempotency_key)]
     pub(crate) idempotency_key: Option<IdempotencyKey>,
-    /// More log output on stderr (`TAU_LOG` overrides it).
+    /// More log output on stderr (`HN_CODE_LOG` overrides it).
     #[arg(short, long, global = true, action = ArgAction::Count)]
     pub(crate) verbose: u8,
     /// Session to open; defaults to the most recently active one.
@@ -71,10 +71,10 @@ pub(crate) struct Cli {
     #[arg(long)]
     pub(crate) plain: bool,
     /// Reprint the transcript at the new width on resize.
-    #[arg(long, env = "TAU_REFLOW_ON_RESIZE")]
+    #[arg(long, env = "HN_CODE_REFLOW_ON_RESIZE")]
     pub(crate) reflow: bool,
     /// Do not ring the terminal bell for approvals and finished turns.
-    #[arg(long, env = "TAU_NO_BELL")]
+    #[arg(long, env = "HN_CODE_NO_BELL")]
     pub(crate) no_bell: bool,
 }
 

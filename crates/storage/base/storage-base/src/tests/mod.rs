@@ -216,7 +216,7 @@ async fn changed_migration_checksum_is_schema_mismatch() {
 }
 
 #[tokio::test]
-async fn create_on_non_tau_sqlite_file_is_schema_mismatch() {
+async fn create_on_non_hn_code_sqlite_file_is_schema_mismatch() {
     let (_dir, path) = db_path();
     let plain = sqlx::sqlite::SqlitePoolOptions::new()
         .connect_with(

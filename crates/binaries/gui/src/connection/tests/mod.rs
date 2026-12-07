@@ -36,7 +36,7 @@ mod text;
 
 const KEY: [u8; 32] = [0x11; 32];
 const CODE_HEX: &str = "00112233445566778899aabbccddeeff";
-const LINK: &str = "tau://pair?key=11&code=00112233445566778899aabbccddeeff";
+const LINK: &str = "hn-code://pair?key=11&code=00112233445566778899aabbccddeeff";
 
 /// Records intents under ids 1, 2, 3, … across `take` calls.
 #[derive(Debug, Default)]
@@ -81,7 +81,7 @@ fn at() -> Timestamp {
 
 fn uri() -> String {
     format!(
-        "tau://pair?key={}&invite={}&code={CODE_HEX}&endpoint=wss%3A%2F%2Fhost%3A7000&label=Home",
+        "hn-code://pair?key={}&invite={}&code={CODE_HEX}&endpoint=wss%3A%2F%2Fhost%3A7000&label=Home",
         "11".repeat(32),
         invite_id()
     )

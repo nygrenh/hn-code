@@ -43,7 +43,7 @@ impl BranchName {
         Ok(Self(value))
     }
 
-    /// Returns the session branch `tau/<project-slug>/<session-id>`.
+    /// Returns the session branch `hn-code/<project-slug>/<session-id>`.
     ///
     /// # Errors
     ///
@@ -63,7 +63,7 @@ impl BranchName {
                 "project slug is invalid"
             ));
         }
-        Self::new(format!("tau/{project_slug}/{session}"))
+        Self::new(format!("hn-code/{project_slug}/{session}"))
     }
 
     /// Returns the branch text.

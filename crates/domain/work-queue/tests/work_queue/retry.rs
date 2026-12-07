@@ -1,6 +1,6 @@
 //! Retry only on Failed, Interrupted or Stopped.
 
-use tau_work_queue::{
+use hn_code_work_queue::{
     Delivery, Effects, EndedBy, ErrorKind, FailureClass, InterruptReason, ItemState, Lane, Mode,
     QueueChangeKind, RetryCommand, StateKind, TurnOverrides, WorkItem,
 };
@@ -14,7 +14,7 @@ fn row(state: ItemState) -> WorkItem {
     with_state(parts(1, Lane::Turn, turn_payload("x"), 1), state)
 }
 
-fn with_state(mut row: tau_work_queue::WorkItemParts, state: ItemState) -> WorkItem {
+fn with_state(mut row: hn_code_work_queue::WorkItemParts, state: ItemState) -> WorkItem {
     if state.is_executing() {
         row.claimed_at = Some(at(1));
     }
