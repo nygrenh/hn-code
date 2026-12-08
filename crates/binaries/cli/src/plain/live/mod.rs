@@ -64,7 +64,29 @@ impl LiveSink {
                 self.pending.retain(|(pending, _), _| *pending != source);
                 None
             }
-            _ => None,
+            SessionChange::ProjectionReset
+            | SessionChange::Metadata
+            | SessionChange::Status(..)
+            | SessionChange::Sync
+            | SessionChange::CaughtUp
+            | SessionChange::TurnStarted(..)
+            | SessionChange::TurnProgress { .. }
+            | SessionChange::TurnFinished { .. }
+            | SessionChange::ActiveBranch(..)
+            | SessionChange::UserMessage(..)
+            | SessionChange::BlockStarted { .. }
+            | SessionChange::BlockDelta { .. }
+            | SessionChange::BlockSnapshot { .. }
+            | SessionChange::BlockFrozen { .. }
+            | SessionChange::BlockCompleted { .. }
+            | SessionChange::BlockAborted { .. }
+            | SessionChange::ToolRequested { .. }
+            | SessionChange::ToolStarted { .. }
+            | SessionChange::ApprovalRequested { .. }
+            | SessionChange::ApprovalResolved { .. }
+            | SessionChange::WorkspacePrepared
+            | SessionChange::WorkspaceActionStarted(..)
+            | SessionChange::WorkspaceActionFinished { .. } => None,
         }
     }
 

@@ -221,7 +221,8 @@ impl Outbox {
             if !held.contains(&scope) && entry.due(now) {
                 match entry.state {
                     OutboxState::Uncertain => uncertain.push(entry.intent),
-                    _ => pending.push(entry.intent),
+                    OutboxState::Pending => pending.push(entry.intent),
+                    OutboxState::Sent | OutboxState::Conflict => {}
                 }
             }
             held.insert(scope);

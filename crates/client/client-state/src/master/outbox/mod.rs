@@ -280,11 +280,41 @@ impl MasterState {
                         state,
                         by,
                     }) => IntentFailure::ApprovalResolved { state, by },
-                    _ => IntentFailure::Conflict(failure),
+                    RpcFailureDetail::None
+                    | RpcFailureDetail::Field(_)
+                    | RpcFailureDetail::NotFound(_)
+                    | RpcFailureDetail::Precondition(PreconditionView::Revision(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::SessionBusy(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::Archived)
+                    | RpcFailureDetail::Precondition(PreconditionView::ProjectArchived)
+                    | RpcFailureDetail::Precondition(PreconditionView::AlreadyRegistered(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::NameTaken)
+                    | RpcFailureDetail::Precondition(PreconditionView::InUse(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::ItemState(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::UploadOffset(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::UploadIncomplete)
+                    | RpcFailureDetail::Precondition(PreconditionView::LaneMismatch)
+                    | RpcFailureDetail::Precondition(PreconditionView::ActiveSessions(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::LastDevice)
+                    | RpcFailureDetail::Precondition(PreconditionView::InviteConsumed)
+                    | RpcFailureDetail::Precondition(PreconditionView::Other) => {
+                        IntentFailure::Conflict(failure)
+                    }
                 };
                 self.fail_entry(ctx, intent, failure);
             }
-            _ => self.fail_entry(ctx, intent, IntentFailure::Rejected(failure)),
+            RpcCode::InvalidRequest
+            | RpcCode::InvalidFrame
+            | RpcCode::UnsupportedMessage
+            | RpcCode::PairingRequired
+            | RpcCode::Unauthorized
+            | RpcCode::NotFound
+            | RpcCode::ResourceLimit
+            | RpcCode::Unavailable
+            | RpcCode::SubscriptionError
+            | RpcCode::Cancelled
+            | RpcCode::Internal
+            | RpcCode::Unknown(_) => self.fail_entry(ctx, intent, IntentFailure::Rejected(failure)),
         }
     }
 
@@ -295,12 +325,14 @@ impl MasterState {
         intent: IntentId,
         failure: &RpcFailure,
     ) -> bool {
-        let restart_key = match (&failure.code, &failure.detail) {
-            (RpcCode::NotFound, RpcFailureDetail::NotFound(NotFoundEntity::Upload)) => {
-                Some(ctx.entropy.idempotency_key())
-            }
-            _ => None,
-        };
+        let restart_key = matches!(
+            (&failure.code, &failure.detail),
+            (
+                RpcCode::NotFound,
+                RpcFailureDetail::NotFound(NotFoundEntity::Upload)
+            )
+        )
+        .then(|| ctx.entropy.idempotency_key());
         let Some(upload) = self
             .outbox
             .get_mut(intent)
@@ -308,23 +340,39 @@ impl MasterState {
         else {
             return false;
         };
-        let outcome = match (&failure.code, &failure.detail) {
-            (
-                RpcCode::PreconditionFailed,
-                RpcFailureDetail::Precondition(PreconditionView::UploadOffset(received)),
-            ) => {
-                upload.resync(*received);
-                Ok(())
-            }
-            (
-                RpcCode::PreconditionFailed,
-                RpcFailureDetail::Precondition(PreconditionView::UploadIncomplete),
-            ) => {
-                upload.resume();
+        let outcome = match failure.code {
+            RpcCode::PreconditionFailed => {
+                match failure.detail {
+                    RpcFailureDetail::Precondition(PreconditionView::UploadOffset(received)) => {
+                        upload.resync(received);
+                    }
+                    RpcFailureDetail::Precondition(PreconditionView::UploadIncomplete) => {
+                        upload.resume();
+                    }
+                    RpcFailureDetail::None
+                    | RpcFailureDetail::Field(_)
+                    | RpcFailureDetail::NotFound(_)
+                    | RpcFailureDetail::Precondition(PreconditionView::Revision(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::SessionBusy(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::Archived)
+                    | RpcFailureDetail::Precondition(PreconditionView::ProjectArchived)
+                    | RpcFailureDetail::Precondition(PreconditionView::AlreadyRegistered(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::NameTaken)
+                    | RpcFailureDetail::Precondition(PreconditionView::InUse(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::ApprovalResolved {
+                        ..
+                    })
+                    | RpcFailureDetail::Precondition(PreconditionView::ItemState(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::LaneMismatch)
+                    | RpcFailureDetail::Precondition(PreconditionView::ActiveSessions(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::LastDevice)
+                    | RpcFailureDetail::Precondition(PreconditionView::InviteConsumed)
+                    | RpcFailureDetail::Precondition(PreconditionView::Other) => return false,
+                }
                 Ok(())
             }
             // Expired or unknown: a fresh key, since the old one replays the dead upload.
-            (RpcCode::NotFound, _) => match restart_key {
+            RpcCode::NotFound => match restart_key {
                 Some(Ok(key)) => upload
                     .restart(key)
                     .map_err(|_fault| IntentFailure::UploadFailed),
@@ -332,8 +380,20 @@ impl MasterState {
                 None => return false,
             },
             // The master discarded the upload: the bytes we sent are not the ones we hashed.
-            (RpcCode::InvalidRequest, _) => Err(IntentFailure::UploadFailed),
-            _ => return false,
+            RpcCode::InvalidRequest => Err(IntentFailure::UploadFailed),
+            RpcCode::InvalidFrame
+            | RpcCode::UnsupportedMessage
+            | RpcCode::PairingRequired
+            | RpcCode::Unauthorized
+            | RpcCode::IdempotencyConflict
+            | RpcCode::ResourceLimit
+            | RpcCode::Busy
+            | RpcCode::Unavailable
+            | RpcCode::SubscriptionError
+            | RpcCode::Cancelled
+            | RpcCode::Timeout
+            | RpcCode::Internal
+            | RpcCode::Unknown(_) => return false,
         };
         match outcome {
             Ok(()) => self.outbox.mark_step_done(intent),
@@ -471,6 +531,23 @@ fn check_caller_key(key: IdempotencyKey) -> Result<(), IntentFailure> {
 const fn conflict_revision(failure: &RpcFailure) -> Option<u32> {
     match failure.detail {
         RpcFailureDetail::Precondition(PreconditionView::Revision(current)) => Some(current),
-        _ => None,
+        RpcFailureDetail::None
+        | RpcFailureDetail::Field(_)
+        | RpcFailureDetail::NotFound(_)
+        | RpcFailureDetail::Precondition(PreconditionView::SessionBusy(_))
+        | RpcFailureDetail::Precondition(PreconditionView::Archived)
+        | RpcFailureDetail::Precondition(PreconditionView::ProjectArchived)
+        | RpcFailureDetail::Precondition(PreconditionView::AlreadyRegistered(_))
+        | RpcFailureDetail::Precondition(PreconditionView::NameTaken)
+        | RpcFailureDetail::Precondition(PreconditionView::InUse(_))
+        | RpcFailureDetail::Precondition(PreconditionView::ApprovalResolved { .. })
+        | RpcFailureDetail::Precondition(PreconditionView::ItemState(_))
+        | RpcFailureDetail::Precondition(PreconditionView::UploadOffset(_))
+        | RpcFailureDetail::Precondition(PreconditionView::UploadIncomplete)
+        | RpcFailureDetail::Precondition(PreconditionView::LaneMismatch)
+        | RpcFailureDetail::Precondition(PreconditionView::ActiveSessions(_))
+        | RpcFailureDetail::Precondition(PreconditionView::LastDevice)
+        | RpcFailureDetail::Precondition(PreconditionView::InviteConsumed)
+        | RpcFailureDetail::Precondition(PreconditionView::Other) => None,
     }
 }

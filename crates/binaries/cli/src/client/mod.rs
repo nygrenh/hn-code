@@ -298,7 +298,19 @@ impl Client {
                 Some(key) => Intent::MutateKeyed { mutation, key },
                 None => Intent::Mutate(mutation),
             },
-            other => other,
+            other @ (Intent::Connect(..)
+            | Intent::Disconnect(..)
+            | Intent::Pair { .. }
+            | Intent::MutateKeyed { .. }
+            | Intent::Read(..)
+            | Intent::OpenSession { .. }
+            | Intent::CloseSession(..)
+            | Intent::SubscribeAttention(..)
+            | Intent::UnsubscribeAttention(..)
+            | Intent::OpenQueue { .. }
+            | Intent::CloseQueue(..)
+            | Intent::DiscardFailedDraft { .. }
+            | Intent::ResolveConflict { .. }) => other,
         };
         debug!(?intent, "sending");
         let master = intent.master();
@@ -306,7 +318,18 @@ impl Client {
             Intent::Mutate(mutation) | Intent::MutateKeyed { mutation, .. } => {
                 Some(mutation.kind())
             }
-            _ => None,
+            Intent::Connect(..)
+            | Intent::Disconnect(..)
+            | Intent::Pair { .. }
+            | Intent::Read(..)
+            | Intent::OpenSession { .. }
+            | Intent::CloseSession(..)
+            | Intent::SubscribeAttention(..)
+            | Intent::UnsubscribeAttention(..)
+            | Intent::OpenQueue { .. }
+            | Intent::CloseQueue(..)
+            | Intent::DiscardFailedDraft { .. }
+            | Intent::ResolveConflict { .. } => None,
         };
         let id = self.handle.intent(intent).map_err(Error::runtime)?;
         loop {

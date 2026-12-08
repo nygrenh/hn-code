@@ -258,7 +258,21 @@ pub(crate) fn mutation_body(
             idempotency_key: key,
         }),
         // Every work and queue mutation was built above.
-        _ => {
+        Mutation::SendTurn { .. }
+        | Mutation::Regenerate { .. }
+        | Mutation::EditAndResend { .. }
+        | Mutation::Retry { .. }
+        | Mutation::SetActiveBranch { .. }
+        | Mutation::SetPolicy { .. }
+        | Mutation::GenerateTitle { .. }
+        | Mutation::MoveQueueItem { .. }
+        | Mutation::ReplaceQueueItem { .. }
+        | Mutation::SetQueueItemOptions { .. }
+        | Mutation::CancelQueueItem { .. }
+        | Mutation::Stop { .. }
+        | Mutation::Execute { .. }
+        | Mutation::Commit { .. }
+        | Mutation::Apply { .. } => {
             return Err(IntentFailure::InvalidRequest {
                 field: String::from("mutation"),
             });

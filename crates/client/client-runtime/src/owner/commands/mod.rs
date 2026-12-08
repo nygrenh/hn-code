@@ -26,7 +26,16 @@ impl Owner {
                     Intent::CloseQueue(session) => {
                         self.queues.remove(session);
                     }
-                    _ => {}
+                    Intent::Connect(_)
+                    | Intent::Disconnect(_)
+                    | Intent::Pair { .. }
+                    | Intent::Mutate(_)
+                    | Intent::MutateKeyed { .. }
+                    | Intent::Read(_)
+                    | Intent::SubscribeAttention(_)
+                    | Intent::UnsubscribeAttention(_)
+                    | Intent::DiscardFailedDraft { .. }
+                    | Intent::ResolveConflict { .. } => {}
                 }
                 self.apply(Input::Intent(id, intent));
             }

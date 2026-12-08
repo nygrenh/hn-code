@@ -33,7 +33,9 @@ impl SessionModel {
             .ok_or_else(|| Self::invalid(seq))?;
         match std::sync::Arc::make_mut(turn).entries.get_mut(entry_index) {
             Some(TranscriptEntry::Tool(view)) => Ok(view),
-            _ => Err(Self::invalid(seq)),
+            Some(TranscriptEntry::Block(_) | TranscriptEntry::User(_)) | None => {
+                Err(Self::invalid(seq))
+            }
         }
     }
 

@@ -105,7 +105,7 @@ impl Exit {
             TurnOutcome::Completed => Self::Success,
             TurnOutcome::Stopped => Self::TurnStopped,
             TurnOutcome::Interrupted => Self::TurnInterrupted,
-            _ => Self::TurnFailed,
+            TurnOutcome::Failed | TurnOutcome::Unknown(_) => Self::TurnFailed,
         }
     }
 
@@ -115,7 +115,7 @@ impl Exit {
             WorkspaceOutcome::Succeeded => Self::Success,
             WorkspaceOutcome::Stopped => Self::TurnStopped,
             WorkspaceOutcome::Interrupted => Self::TurnInterrupted,
-            _ => Self::TurnFailed,
+            WorkspaceOutcome::Failed | WorkspaceOutcome::Unknown(_) => Self::TurnFailed,
         }
     }
 }

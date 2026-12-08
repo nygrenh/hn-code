@@ -130,9 +130,9 @@ impl SessionModel {
             return Ok(match Arc::make_mut(turn).entries.get_mut(entry_index) {
                 Some(TranscriptEntry::Tool(view)) => match &mut view.state {
                     ToolCallState::Running { output, .. } => Some((source, output)),
-                    _ => None,
+                    ToolCallState::Requested | ToolCallState::Completed(_) => None,
                 },
-                _ => None,
+                Some(TranscriptEntry::Block(_) | TranscriptEntry::User(_)) | None => None,
             });
         }
         // Workspace actions stream under their item id (S3-3 §6.3).

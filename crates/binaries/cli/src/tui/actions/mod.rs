@@ -136,7 +136,31 @@ impl Ui<'_> {
                 "profiles could not be listed: {}",
                 crate::error::intent_message(failure, Some(self.master))
             ),
-            IntentStatus::Completed(_)
+            IntentStatus::Completed(
+                IntentReply::Done
+                | IntentReply::Project(..)
+                | IntentReply::Session(..)
+                | IntentReply::Profile(..)
+                | IntentReply::Enqueued(..)
+                | IntentReply::StopAccepted(..)
+                | IntentReply::Projects(..)
+                | IntentReply::Sessions { .. }
+                | IntentReply::SessionDetail(..)
+                | IntentReply::MasterInfo(..)
+                | IntentReply::Models(..)
+                | IntentReply::BlobChunk(..)
+                | IntentReply::ApprovalResponded(..)
+                | IntentReply::QueueItemEdited(..)
+                | IntentReply::SessionDeleted(..)
+                | IntentReply::Queue { .. }
+                | IntentReply::Approvals(..)
+                | IntentReply::Devices(..)
+                | IntentReply::Device(..)
+                | IntentReply::Invites(..)
+                | IntentReply::InviteCreated(..)
+                | IntentReply::InviteRevoked(..)
+                | IntentReply::WorkItem(..),
+            )
             | IntentStatus::Queued
             | IntentStatus::Uncertain
             | IntentStatus::Conflict(_) => return Ok(()),

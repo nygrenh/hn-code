@@ -517,7 +517,28 @@ impl Mutation {
             Self::Execute { .. } => Some(ItemKind::Execute),
             Self::Commit { .. } => Some(ItemKind::Commit),
             Self::Apply { .. } => Some(ItemKind::Apply),
-            _ => None,
+            Self::RegisterProject { .. }
+            | Self::UpdateProject { .. }
+            | Self::ArchiveProject { .. }
+            | Self::UnarchiveProject { .. }
+            | Self::CreateSession { .. }
+            | Self::RenameSession { .. }
+            | Self::ArchiveSession { .. }
+            | Self::UnarchiveSession { .. }
+            | Self::DeleteSession { .. }
+            | Self::Retry { .. }
+            | Self::MoveQueueItem { .. }
+            | Self::ReplaceQueueItem { .. }
+            | Self::SetQueueItemOptions { .. }
+            | Self::CancelQueueItem { .. }
+            | Self::AddProfile { .. }
+            | Self::UpdateProfile { .. }
+            | Self::SetProfileSecret { .. }
+            | Self::RespondApproval { .. }
+            | Self::CreateInvite { .. }
+            | Self::RevokeInvite { .. }
+            | Self::RenameDevice { .. }
+            | Self::RevokeDevice { .. } => None,
         }
     }
 
@@ -529,7 +550,33 @@ impl Mutation {
             | Self::SetQueueItemOptions { item, .. }
             | Self::CancelQueueItem { item, .. }
             | Self::Retry { item, .. } => Some(*item),
-            _ => None,
+            Self::RegisterProject { .. }
+            | Self::UpdateProject { .. }
+            | Self::ArchiveProject { .. }
+            | Self::UnarchiveProject { .. }
+            | Self::CreateSession { .. }
+            | Self::RenameSession { .. }
+            | Self::ArchiveSession { .. }
+            | Self::UnarchiveSession { .. }
+            | Self::DeleteSession { .. }
+            | Self::SendTurn { .. }
+            | Self::Regenerate { .. }
+            | Self::EditAndResend { .. }
+            | Self::SetActiveBranch { .. }
+            | Self::SetPolicy { .. }
+            | Self::GenerateTitle { .. }
+            | Self::Stop { .. }
+            | Self::AddProfile { .. }
+            | Self::UpdateProfile { .. }
+            | Self::SetProfileSecret { .. }
+            | Self::RespondApproval { .. }
+            | Self::Execute { .. }
+            | Self::Commit { .. }
+            | Self::Apply { .. }
+            | Self::CreateInvite { .. }
+            | Self::RevokeInvite { .. }
+            | Self::RenameDevice { .. }
+            | Self::RevokeDevice { .. } => None,
         }
     }
 
@@ -548,7 +595,34 @@ impl Mutation {
             Self::CancelQueueItem {
                 expected_revision, ..
             } => *expected_revision,
-            _ => None,
+            Self::RegisterProject { .. }
+            | Self::UpdateProject { .. }
+            | Self::ArchiveProject { .. }
+            | Self::UnarchiveProject { .. }
+            | Self::CreateSession { .. }
+            | Self::RenameSession { .. }
+            | Self::ArchiveSession { .. }
+            | Self::UnarchiveSession { .. }
+            | Self::DeleteSession { .. }
+            | Self::SendTurn { .. }
+            | Self::Regenerate { .. }
+            | Self::EditAndResend { .. }
+            | Self::Retry { .. }
+            | Self::SetActiveBranch { .. }
+            | Self::SetPolicy { .. }
+            | Self::GenerateTitle { .. }
+            | Self::Stop { .. }
+            | Self::AddProfile { .. }
+            | Self::UpdateProfile { .. }
+            | Self::SetProfileSecret { .. }
+            | Self::RespondApproval { .. }
+            | Self::Execute { .. }
+            | Self::Commit { .. }
+            | Self::Apply { .. }
+            | Self::CreateInvite { .. }
+            | Self::RevokeInvite { .. }
+            | Self::RenameDevice { .. }
+            | Self::RevokeDevice { .. } => None,
         }
     }
 
@@ -568,7 +642,38 @@ impl Mutation {
                 expected_revision: Some(expected),
                 ..
             } => *expected = revision,
-            _ => {}
+            Self::RegisterProject { .. }
+            | Self::UpdateProject { .. }
+            | Self::ArchiveProject { .. }
+            | Self::UnarchiveProject { .. }
+            | Self::CreateSession { .. }
+            | Self::RenameSession { .. }
+            | Self::ArchiveSession { .. }
+            | Self::UnarchiveSession { .. }
+            | Self::DeleteSession { .. }
+            | Self::SendTurn { .. }
+            | Self::Regenerate { .. }
+            | Self::EditAndResend { .. }
+            | Self::Retry { .. }
+            | Self::SetActiveBranch { .. }
+            | Self::SetPolicy { .. }
+            | Self::GenerateTitle { .. }
+            | Self::Stop { .. }
+            | Self::AddProfile { .. }
+            | Self::UpdateProfile { .. }
+            | Self::SetProfileSecret { .. }
+            | Self::RespondApproval { .. }
+            | Self::Execute { .. }
+            | Self::Commit { .. }
+            | Self::Apply { .. }
+            | Self::CreateInvite { .. }
+            | Self::RevokeInvite { .. }
+            | Self::RenameDevice { .. }
+            | Self::RevokeDevice { .. }
+            | Self::CancelQueueItem {
+                expected_revision: None,
+                ..
+            } => {}
         }
     }
 
@@ -578,7 +683,35 @@ impl Mutation {
             Self::SendTurn { markdown, .. }
             | Self::EditAndResend { markdown, .. }
             | Self::ReplaceQueueItem { markdown, .. } => Some(markdown),
-            _ => None,
+            Self::RegisterProject { .. }
+            | Self::UpdateProject { .. }
+            | Self::ArchiveProject { .. }
+            | Self::UnarchiveProject { .. }
+            | Self::CreateSession { .. }
+            | Self::RenameSession { .. }
+            | Self::ArchiveSession { .. }
+            | Self::UnarchiveSession { .. }
+            | Self::DeleteSession { .. }
+            | Self::Regenerate { .. }
+            | Self::Retry { .. }
+            | Self::SetActiveBranch { .. }
+            | Self::SetPolicy { .. }
+            | Self::GenerateTitle { .. }
+            | Self::MoveQueueItem { .. }
+            | Self::SetQueueItemOptions { .. }
+            | Self::CancelQueueItem { .. }
+            | Self::Stop { .. }
+            | Self::AddProfile { .. }
+            | Self::UpdateProfile { .. }
+            | Self::SetProfileSecret { .. }
+            | Self::RespondApproval { .. }
+            | Self::Execute { .. }
+            | Self::Commit { .. }
+            | Self::Apply { .. }
+            | Self::CreateInvite { .. }
+            | Self::RevokeInvite { .. }
+            | Self::RenameDevice { .. }
+            | Self::RevokeDevice { .. } => None,
         }
     }
 

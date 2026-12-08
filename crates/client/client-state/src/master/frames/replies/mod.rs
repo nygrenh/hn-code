@@ -194,7 +194,19 @@ impl MasterState {
                     RpcCode::Timeout => IntentFailure::Timeout,
                     RpcCode::PreconditionFailed => IntentFailure::Conflict(failure),
                     RpcCode::IdempotencyConflict => IntentFailure::IdempotencyConflict(failure),
-                    _ => IntentFailure::Rejected(failure),
+                    RpcCode::InvalidRequest
+                    | RpcCode::InvalidFrame
+                    | RpcCode::UnsupportedMessage
+                    | RpcCode::PairingRequired
+                    | RpcCode::Unauthorized
+                    | RpcCode::NotFound
+                    | RpcCode::ResourceLimit
+                    | RpcCode::Busy
+                    | RpcCode::Unavailable
+                    | RpcCode::SubscriptionError
+                    | RpcCode::Cancelled
+                    | RpcCode::Internal
+                    | RpcCode::Unknown(_) => IntentFailure::Rejected(failure),
                 };
                 ctx.intent(intent, IntentStatus::Failed(result));
             }
@@ -273,7 +285,18 @@ impl MasterState {
                     .map_or(ctx.config.backoff_max / 4, millis);
                 self.subs.delay(target, ctx.now + delay);
             }
-            _ => {
+            RpcCode::InvalidRequest
+            | RpcCode::InvalidFrame
+            | RpcCode::UnsupportedMessage
+            | RpcCode::PairingRequired
+            | RpcCode::Unauthorized
+            | RpcCode::NotFound
+            | RpcCode::PreconditionFailed
+            | RpcCode::IdempotencyConflict
+            | RpcCode::ResourceLimit
+            | RpcCode::SubscriptionError
+            | RpcCode::Cancelled
+            | RpcCode::Unknown(_) => {
                 self.subs.unwant(target);
                 match session {
                     Some(session) => ctx.emit(ClientEvent::SessionGone {

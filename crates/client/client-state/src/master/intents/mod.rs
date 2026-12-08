@@ -127,7 +127,18 @@ impl MasterState {
         }
         let deadline = match read {
             ReadRequest::ReadBlob { .. } => ctx.config.blob_deadline,
-            _ => ctx.config.request_deadline,
+            ReadRequest::ListProjects { .. }
+            | ReadRequest::ListSessions { .. }
+            | ReadRequest::GetSession(..)
+            | ReadRequest::ListProfiles(..)
+            | ReadRequest::ListDevices(..)
+            | ReadRequest::ListInvites(..)
+            | ReadRequest::GetMasterInfo(..)
+            | ReadRequest::ListModels(..)
+            | ReadRequest::SearchSessions { .. }
+            | ReadRequest::ListQueue { .. }
+            | ReadRequest::GetWorkItem { .. }
+            | ReadRequest::ListApprovals { .. } => ctx.config.request_deadline,
         };
         let body = read_body(read);
         if let Err(failure) = check_bounds(&body) {

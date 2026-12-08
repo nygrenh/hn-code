@@ -12,8 +12,8 @@ use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{SessionId, Timestamp};
 use client_state::view::{
-    ClientEvent, DeltaPreference, FollowMode, Intent, IntentFailure, IntentId, IntentStatus,
-    Notification, Q, TurnOverrides,
+    ClientEvent, DeltaPreference, FollowMode, Intent, IntentFailure, IntentId, IntentReply,
+    IntentStatus, Notification, Q, TurnOverrides,
 };
 use crossterm::event::{Event, EventStream};
 use futures_util::StreamExt;
@@ -91,11 +91,36 @@ async fn profile_names(
 ) -> HashMap<client_state::re_exports::ProfileId, String> {
     let read = Intent::Read(client_state::view::ReadRequest::ListProfiles(master));
     match client.request(read).await {
-        Ok(client_state::view::IntentReply::Profiles { profiles, .. }) => profiles
+        Ok(IntentReply::Profiles { profiles, .. }) => profiles
             .into_iter()
             .map(|view| (*view.id.id(), view.name))
             .collect(),
-        _ => HashMap::new(),
+        Ok(
+            IntentReply::Done
+            | IntentReply::Project(..)
+            | IntentReply::Session(..)
+            | IntentReply::Profile(..)
+            | IntentReply::Enqueued(..)
+            | IntentReply::StopAccepted(..)
+            | IntentReply::Projects(..)
+            | IntentReply::Sessions { .. }
+            | IntentReply::SessionDetail(..)
+            | IntentReply::MasterInfo(..)
+            | IntentReply::Models(..)
+            | IntentReply::BlobChunk(..)
+            | IntentReply::ApprovalResponded(..)
+            | IntentReply::QueueItemEdited(..)
+            | IntentReply::SessionDeleted(..)
+            | IntentReply::Queue { .. }
+            | IntentReply::Approvals(..)
+            | IntentReply::Devices(..)
+            | IntentReply::Device(..)
+            | IntentReply::Invites(..)
+            | IntentReply::InviteCreated(..)
+            | IntentReply::InviteRevoked(..)
+            | IntentReply::WorkItem(..),
+        )
+        | Err(_) => HashMap::new(),
     }
 }
 

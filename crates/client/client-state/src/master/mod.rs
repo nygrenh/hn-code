@@ -24,8 +24,8 @@ use crate::store::StoreWrite;
 use crate::subscriptions::{SubTable, Target, Wanted};
 use crate::view::{
     AttentionView, ClientEvent, ConnectionView, DeltaPreference, DeviceView, Fetch, FollowMode,
-    IntentFailure, IntentId, IntentStatus, MasterPhase, MasterSpec, OutboxRow, PairingTicket,
-    ProtocolViolation, QueueView, Remote, RemoteSource, RequestViews, SessionChange,
+    IntentFailure, IntentId, IntentStatus, MasterPhase, MasterSpec, Mutation, OutboxRow,
+    PairingTicket, ProtocolViolation, QueueView, Remote, RemoteSource, RequestViews, SessionChange,
     SessionListView, SessionView, SyncState,
 };
 
@@ -182,7 +182,7 @@ impl MasterState {
                 continue;
             }
             match &entry.mutation {
-                crate::view::Mutation::UpdateProject {
+                Mutation::UpdateProject {
                     project,
                     name,
                     default_branch,
@@ -198,37 +198,99 @@ impl MasterState {
                     }
                     continue;
                 }
-                crate::view::Mutation::ArchiveProject { project } => {
+                Mutation::ArchiveProject { project } => {
                     if let Some(row) = view.projects.iter_mut().find(|row| row.id == *project) {
                         row.archived = true;
                     }
                     continue;
                 }
-                crate::view::Mutation::UnarchiveProject { project, .. } => {
+                Mutation::UnarchiveProject { project, .. } => {
                     if let Some(row) = view.projects.iter_mut().find(|row| row.id == *project) {
                         row.archived = false;
                     }
                     continue;
                 }
-                _ => {}
+                Mutation::RegisterProject { .. }
+                | Mutation::CreateSession { .. }
+                | Mutation::RenameSession { .. }
+                | Mutation::ArchiveSession { .. }
+                | Mutation::UnarchiveSession { .. }
+                | Mutation::DeleteSession { .. }
+                | Mutation::SendTurn { .. }
+                | Mutation::Regenerate { .. }
+                | Mutation::EditAndResend { .. }
+                | Mutation::Retry { .. }
+                | Mutation::SetActiveBranch { .. }
+                | Mutation::SetPolicy { .. }
+                | Mutation::GenerateTitle { .. }
+                | Mutation::MoveQueueItem { .. }
+                | Mutation::ReplaceQueueItem { .. }
+                | Mutation::SetQueueItemOptions { .. }
+                | Mutation::CancelQueueItem { .. }
+                | Mutation::Stop { .. }
+                | Mutation::AddProfile { .. }
+                | Mutation::UpdateProfile { .. }
+                | Mutation::SetProfileSecret { .. }
+                | Mutation::RespondApproval { .. }
+                | Mutation::Execute { .. }
+                | Mutation::Commit { .. }
+                | Mutation::Apply { .. }
+                | Mutation::CreateInvite { .. }
+                | Mutation::RevokeInvite { .. }
+                | Mutation::RenameDevice { .. }
+                | Mutation::RevokeDevice { .. } => {}
             }
             let Some(session) = entry.mutation.session() else {
                 continue;
             };
             let row = view.sessions.iter_mut().find(|row| *row.id.id() == session);
             match (&entry.mutation, row) {
-                (crate::view::Mutation::ArchiveSession { .. }, Some(row)) => row.archived = true,
-                (crate::view::Mutation::UnarchiveSession { .. }, Some(row)) => {
+                (Mutation::ArchiveSession { .. }, Some(row)) => row.archived = true,
+                (Mutation::UnarchiveSession { .. }, Some(row)) => {
                     row.archived = false;
                 }
-                (crate::view::Mutation::RenameSession { title, .. }, Some(row)) => {
+                (Mutation::RenameSession { title, .. }, Some(row)) => {
                     row.title.clone_from(title);
                     row.title_source = crate::view::TitleSource::User;
                 }
-                (crate::view::Mutation::DeleteSession { .. }, Some(_)) => {
+                (Mutation::DeleteSession { .. }, Some(_)) => {
                     view.sessions.retain(|row| *row.id.id() != session);
                 }
-                _ => {}
+                (
+                    Mutation::ArchiveSession { .. }
+                    | Mutation::DeleteSession { .. }
+                    | Mutation::RenameSession { .. }
+                    | Mutation::UnarchiveSession { .. },
+                    None,
+                )
+                | (Mutation::RegisterProject { .. }, _)
+                | (Mutation::UpdateProject { .. }, _)
+                | (Mutation::ArchiveProject { .. }, _)
+                | (Mutation::UnarchiveProject { .. }, _)
+                | (Mutation::CreateSession { .. }, _)
+                | (Mutation::SendTurn { .. }, _)
+                | (Mutation::Regenerate { .. }, _)
+                | (Mutation::EditAndResend { .. }, _)
+                | (Mutation::Retry { .. }, _)
+                | (Mutation::SetActiveBranch { .. }, _)
+                | (Mutation::SetPolicy { .. }, _)
+                | (Mutation::GenerateTitle { .. }, _)
+                | (Mutation::MoveQueueItem { .. }, _)
+                | (Mutation::ReplaceQueueItem { .. }, _)
+                | (Mutation::SetQueueItemOptions { .. }, _)
+                | (Mutation::CancelQueueItem { .. }, _)
+                | (Mutation::Stop { .. }, _)
+                | (Mutation::AddProfile { .. }, _)
+                | (Mutation::UpdateProfile { .. }, _)
+                | (Mutation::SetProfileSecret { .. }, _)
+                | (Mutation::RespondApproval { .. }, _)
+                | (Mutation::Execute { .. }, _)
+                | (Mutation::Commit { .. }, _)
+                | (Mutation::Apply { .. }, _)
+                | (Mutation::CreateInvite { .. }, _)
+                | (Mutation::RevokeInvite { .. }, _)
+                | (Mutation::RenameDevice { .. }, _)
+                | (Mutation::RevokeDevice { .. }, _) => {}
             }
         }
         view
@@ -315,7 +377,16 @@ impl MasterState {
     pub(crate) fn next_deadline(&self, now: Instant) -> Option<Instant> {
         let backoff = match self.phase {
             MasterPhase::Backoff { until } => Some(until),
-            _ => None,
+            MasterPhase::Disconnected
+            | MasterPhase::Connecting
+            | MasterPhase::Handshaking
+            | MasterPhase::Negotiating
+            | MasterPhase::PairingRequired
+            | MasterPhase::Pairing
+            | MasterPhase::Ready
+            | MasterPhase::Revoked
+            | MasterPhase::VersionMismatch { .. }
+            | MasterPhase::WrongMaster => None,
         };
         // Retries only run while connected; other phases wake for their own deadline.
         let ready = self.phase == MasterPhase::Ready;
@@ -464,9 +535,17 @@ impl MasterState {
     fn connection_ended(&mut self, ctx: &mut Ctx<'_>, retry_after: Option<Duration>) {
         self.clear_connection(ctx);
         match self.phase {
-            MasterPhase::PairingRequired | MasterPhase::Disconnected => {}
-            phase if phase.is_terminal() => {}
-            _ => self.schedule_backoff(ctx, retry_after),
+            MasterPhase::Disconnected
+            | MasterPhase::PairingRequired
+            | MasterPhase::Revoked
+            | MasterPhase::VersionMismatch { .. }
+            | MasterPhase::WrongMaster => {}
+            MasterPhase::Connecting
+            | MasterPhase::Handshaking
+            | MasterPhase::Negotiating
+            | MasterPhase::Pairing
+            | MasterPhase::Ready
+            | MasterPhase::Backoff { .. } => self.schedule_backoff(ctx, retry_after),
         }
     }
 

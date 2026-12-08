@@ -322,7 +322,29 @@ pub(crate) async fn resolve_session(
     };
     match client.request(Intent::Mutate(create)).await? {
         IntentReply::Session(row, _) => Ok(row.id),
-        _ => Err(unexpected()),
+        IntentReply::Done
+        | IntentReply::Project(..)
+        | IntentReply::Profile(..)
+        | IntentReply::Enqueued(..)
+        | IntentReply::StopAccepted(..)
+        | IntentReply::Projects(..)
+        | IntentReply::Sessions { .. }
+        | IntentReply::SessionDetail(..)
+        | IntentReply::Profiles { .. }
+        | IntentReply::MasterInfo(..)
+        | IntentReply::Models(..)
+        | IntentReply::BlobChunk(..)
+        | IntentReply::ApprovalResponded(..)
+        | IntentReply::QueueItemEdited(..)
+        | IntentReply::SessionDeleted(..)
+        | IntentReply::Queue { .. }
+        | IntentReply::Approvals(..)
+        | IntentReply::Devices(..)
+        | IntentReply::Device(..)
+        | IntentReply::Invites(..)
+        | IntentReply::InviteCreated(..)
+        | IntentReply::InviteRevoked(..)
+        | IntentReply::WorkItem(..) => Err(unexpected()),
     }
 }
 

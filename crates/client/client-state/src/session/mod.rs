@@ -369,7 +369,15 @@ impl SessionModel {
                 state: BlockState::Open(overlay),
                 ..
             })) => Ok((turn_id, Some(overlay))),
-            _ => Ok((turn_id, None)),
+            Some(
+                TranscriptEntry::Block(BlockView {
+                    state: BlockState::Completed { .. } | BlockState::Aborted { .. },
+                    ..
+                })
+                | TranscriptEntry::User(_)
+                | TranscriptEntry::Tool(_),
+            )
+            | None => Ok((turn_id, None)),
         }
     }
 }

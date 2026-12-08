@@ -304,7 +304,7 @@ impl TurnView {
     pub fn block(&self, id: BlockId) -> Option<&BlockView> {
         self.entries.iter().find_map(|entry| match entry {
             TranscriptEntry::Block(block) if block.id == id => Some(block),
-            _ => None,
+            TranscriptEntry::Block(_) | TranscriptEntry::Tool(_) | TranscriptEntry::User(_) => None,
         })
     }
 
@@ -317,7 +317,7 @@ impl TurnView {
     pub fn tool_calls(&self) -> impl Iterator<Item = &ToolCallView> {
         self.entries.iter().filter_map(|entry| match entry {
             TranscriptEntry::Tool(call) => Some(call.as_ref()),
-            _ => None,
+            TranscriptEntry::Block(_) | TranscriptEntry::User(_) => None,
         })
     }
 }

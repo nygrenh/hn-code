@@ -328,7 +328,9 @@ impl MasterState {
             crate::view::ProjectionState::UpgradeRequired { seq, kind } if !was_upgrade => {
                 Some((seq, kind))
             }
-            _ => None,
+            crate::view::ProjectionState::Current
+            | crate::view::ProjectionState::IntegrityFailed(_)
+            | crate::view::ProjectionState::UpgradeRequired { .. } => None,
         };
         for change in changes {
             ctx.emit(ClientEvent::Session {

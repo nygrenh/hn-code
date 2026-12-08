@@ -127,7 +127,29 @@ async fn rows(
                 };
                 match client.request(Intent::Read(read)).await? {
                     IntentReply::Projects(projects) => projects,
-                    _ => return Err(unexpected()),
+                    IntentReply::Done
+                    | IntentReply::Project(..)
+                    | IntentReply::Session(..)
+                    | IntentReply::Profile(..)
+                    | IntentReply::Enqueued(..)
+                    | IntentReply::StopAccepted(..)
+                    | IntentReply::Sessions { .. }
+                    | IntentReply::SessionDetail(..)
+                    | IntentReply::Profiles { .. }
+                    | IntentReply::MasterInfo(..)
+                    | IntentReply::Models(..)
+                    | IntentReply::BlobChunk(..)
+                    | IntentReply::ApprovalResponded(..)
+                    | IntentReply::QueueItemEdited(..)
+                    | IntentReply::SessionDeleted(..)
+                    | IntentReply::Queue { .. }
+                    | IntentReply::Approvals(..)
+                    | IntentReply::Devices(..)
+                    | IntentReply::Device(..)
+                    | IntentReply::Invites(..)
+                    | IntentReply::InviteCreated(..)
+                    | IntentReply::InviteRevoked(..)
+                    | IntentReply::WorkItem(..) => return Err(unexpected()),
                 }
             } else {
                 Vec::new()

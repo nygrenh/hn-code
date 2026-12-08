@@ -256,7 +256,7 @@ fn effort_item(level: ReasoningLevel) -> SelectItem {
         ReasoningLevel::High => ("High", "Thinks hard; slower and costs more."),
         ReasoningLevel::XHigh => ("Very high", "Even more thinking."),
         ReasoningLevel::Max => ("Maximum", "As much as the model allows."),
-        _ => ("Other", "A level this hn-code does not describe."),
+        ReasoningLevel::Unknown(_) => ("Other", "A level this hn-code does not describe."),
     };
     SelectItem::new(level.wire_name(), label).describe(text)
 }

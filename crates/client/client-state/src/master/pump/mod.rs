@@ -113,7 +113,9 @@ impl MasterState {
                     {
                         protocol::DeltaMode::On
                     }
-                    _ => protocol::DeltaMode::Off,
+                    DeltaPreference::Off
+                    | DeltaPreference::On
+                    | DeltaPreference::OnWithToolArgs => protocol::DeltaMode::Off,
                 };
                 ClientBody::SubscribeSession(SubscribeSession {
                     session_id: session,

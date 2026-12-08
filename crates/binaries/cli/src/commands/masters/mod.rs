@@ -325,6 +325,28 @@ async fn revoke_self(client: &mut Client, master: MasterId) -> Result<(), Error>
         .await?
     {
         IntentReply::Device(..) => Ok(()),
-        _ => Err(unexpected()),
+        IntentReply::Done
+        | IntentReply::Project(..)
+        | IntentReply::Session(..)
+        | IntentReply::Profile(..)
+        | IntentReply::Enqueued(..)
+        | IntentReply::StopAccepted(..)
+        | IntentReply::Projects(..)
+        | IntentReply::Sessions { .. }
+        | IntentReply::SessionDetail(..)
+        | IntentReply::Profiles { .. }
+        | IntentReply::MasterInfo(..)
+        | IntentReply::Models(..)
+        | IntentReply::BlobChunk(..)
+        | IntentReply::ApprovalResponded(..)
+        | IntentReply::QueueItemEdited(..)
+        | IntentReply::SessionDeleted(..)
+        | IntentReply::Queue { .. }
+        | IntentReply::Approvals(..)
+        | IntentReply::Devices(..)
+        | IntentReply::Invites(..)
+        | IntentReply::InviteCreated(..)
+        | IntentReply::InviteRevoked(..)
+        | IntentReply::WorkItem(..) => Err(unexpected()),
     }
 }

@@ -156,6 +156,40 @@ fn revision_hint(current: u32, change: Option<MutationKind>) -> String {
         Some(MutationKind::UpdateProject | MutationKind::UnarchiveProject) => {
             format!(" (the project changed and is at revision {current}; rerun)")
         }
-        _ => format!(" (the item is at revision {current}; rerun or pass --rebase)"),
+        None
+        | Some(
+            MutationKind::RegisterProject
+            | MutationKind::ArchiveProject
+            | MutationKind::CreateSession
+            | MutationKind::RenameSession
+            | MutationKind::ArchiveSession
+            | MutationKind::UnarchiveSession
+            | MutationKind::DeleteSession
+            | MutationKind::SendTurn
+            | MutationKind::Regenerate
+            | MutationKind::EditAndResend
+            | MutationKind::Retry
+            | MutationKind::SetActiveBranch
+            | MutationKind::SetPolicy
+            | MutationKind::GenerateTitle
+            | MutationKind::MoveQueueItem
+            | MutationKind::ReplaceQueueItem
+            | MutationKind::SetQueueItemOptions
+            | MutationKind::CancelQueueItem
+            | MutationKind::Stop
+            | MutationKind::AddProfile
+            | MutationKind::UpdateProfile
+            | MutationKind::SetProfileSecret
+            | MutationKind::RespondApproval
+            | MutationKind::Execute
+            | MutationKind::Commit
+            | MutationKind::Apply
+            | MutationKind::CreateInvite
+            | MutationKind::RevokeInvite
+            | MutationKind::RenameDevice
+            | MutationKind::RevokeDevice,
+        ) => {
+            format!(" (the item is at revision {current}; rerun or pass --rebase)")
+        }
     }
 }

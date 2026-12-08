@@ -56,7 +56,8 @@ pub(crate) fn cap_per_mtok(cap: Option<CostView>) -> Value {
 fn per_mtok_text(price: PriceView) -> String {
     match price {
         PriceView::Dynamic => String::from("dynamic"),
-        price => price
+        PriceView::Unknown(_) => String::from("?"),
+        price @ (PriceView::Free | PriceView::Fixed(_)) => price
             .per_million()
             .map_or_else(|| String::from("?"), format_usd),
     }

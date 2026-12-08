@@ -57,7 +57,28 @@ fn new_item_lane(mutation: &Mutation) -> Option<LaneKey> {
             (LaneKind::Workspace, None)
         }
         Mutation::Stop { .. } => (LaneKind::Control, None),
-        _ => return None,
+        Mutation::RegisterProject { .. }
+        | Mutation::UpdateProject { .. }
+        | Mutation::ArchiveProject { .. }
+        | Mutation::UnarchiveProject { .. }
+        | Mutation::CreateSession { .. }
+        | Mutation::RenameSession { .. }
+        | Mutation::ArchiveSession { .. }
+        | Mutation::UnarchiveSession { .. }
+        | Mutation::DeleteSession { .. }
+        | Mutation::Retry { .. }
+        | Mutation::MoveQueueItem { .. }
+        | Mutation::ReplaceQueueItem { .. }
+        | Mutation::SetQueueItemOptions { .. }
+        | Mutation::CancelQueueItem { .. }
+        | Mutation::AddProfile { .. }
+        | Mutation::UpdateProfile { .. }
+        | Mutation::SetProfileSecret { .. }
+        | Mutation::RespondApproval { .. }
+        | Mutation::CreateInvite { .. }
+        | Mutation::RevokeInvite { .. }
+        | Mutation::RenameDevice { .. }
+        | Mutation::RevokeDevice { .. } => return None,
     };
     Some((kind.code(), key))
 }
@@ -69,7 +90,34 @@ fn provisional_preview(mutation: &Mutation) -> String {
         }
         Mutation::Commit { message, .. } => message.as_str(),
         Mutation::Execute { argv, .. } => return utf8_prefix(&argv.join(" "), ITEM_PREVIEW),
-        _ => "",
+        Mutation::RegisterProject { .. }
+        | Mutation::UpdateProject { .. }
+        | Mutation::ArchiveProject { .. }
+        | Mutation::UnarchiveProject { .. }
+        | Mutation::CreateSession { .. }
+        | Mutation::RenameSession { .. }
+        | Mutation::ArchiveSession { .. }
+        | Mutation::UnarchiveSession { .. }
+        | Mutation::DeleteSession { .. }
+        | Mutation::Regenerate { .. }
+        | Mutation::Retry { .. }
+        | Mutation::SetActiveBranch { .. }
+        | Mutation::SetPolicy { .. }
+        | Mutation::GenerateTitle { .. }
+        | Mutation::MoveQueueItem { .. }
+        | Mutation::ReplaceQueueItem { .. }
+        | Mutation::SetQueueItemOptions { .. }
+        | Mutation::CancelQueueItem { .. }
+        | Mutation::Stop { .. }
+        | Mutation::AddProfile { .. }
+        | Mutation::UpdateProfile { .. }
+        | Mutation::SetProfileSecret { .. }
+        | Mutation::RespondApproval { .. }
+        | Mutation::Apply { .. }
+        | Mutation::CreateInvite { .. }
+        | Mutation::RevokeInvite { .. }
+        | Mutation::RenameDevice { .. }
+        | Mutation::RevokeDevice { .. } => "",
     };
     utf8_prefix(text, ITEM_PREVIEW)
 }
@@ -170,10 +218,40 @@ fn apply_edit(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry) -> b
                 row.item.overrides = *overrides;
             }
         }
-        Mutation::CancelQueueItem { .. } if row.item.state == ItemState::Queued => {
-            row.item.state = ItemState::Cancelled;
+        Mutation::CancelQueueItem { .. } => {
+            if row.item.state == ItemState::Queued {
+                row.item.state = ItemState::Cancelled;
+            }
         }
-        _ => {}
+        Mutation::RegisterProject { .. }
+        | Mutation::UpdateProject { .. }
+        | Mutation::ArchiveProject { .. }
+        | Mutation::UnarchiveProject { .. }
+        | Mutation::CreateSession { .. }
+        | Mutation::RenameSession { .. }
+        | Mutation::ArchiveSession { .. }
+        | Mutation::UnarchiveSession { .. }
+        | Mutation::DeleteSession { .. }
+        | Mutation::SendTurn { .. }
+        | Mutation::Regenerate { .. }
+        | Mutation::EditAndResend { .. }
+        | Mutation::Retry { .. }
+        | Mutation::SetActiveBranch { .. }
+        | Mutation::SetPolicy { .. }
+        | Mutation::GenerateTitle { .. }
+        | Mutation::MoveQueueItem { .. }
+        | Mutation::Stop { .. }
+        | Mutation::AddProfile { .. }
+        | Mutation::UpdateProfile { .. }
+        | Mutation::SetProfileSecret { .. }
+        | Mutation::RespondApproval { .. }
+        | Mutation::Execute { .. }
+        | Mutation::Commit { .. }
+        | Mutation::Apply { .. }
+        | Mutation::CreateInvite { .. }
+        | Mutation::RevokeInvite { .. }
+        | Mutation::RenameDevice { .. }
+        | Mutation::RevokeDevice { .. } => {}
     }
     row.pending.push(entry.intent);
     true
@@ -181,25 +259,25 @@ fn apply_edit(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry) -> b
 
 /// A provisional row for a change that creates an item.
 fn add_provisional(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry) {
-    let (lane, kind, retry_of) = match &entry.mutation {
-        Mutation::Retry { item, .. } => {
-            let original = lanes.iter().find_map(|(key, lane)| {
-                lane.active
-                    .iter()
-                    .chain(&lane.terminal)
-                    .find(|row| *row.item.id.id() == *item)
-                    .map(|row| (key.clone(), row.item.kind))
+    let mutation = &entry.mutation;
+    let (lane, kind, retry_of) = if let Mutation::Retry { item, .. } = mutation {
+        let original = lanes.iter().find_map(|(key, lane)| {
+            lane.active
+                .iter()
+                .chain(&lane.terminal)
+                .find(|row| *row.item.id.id() == *item)
+                .map(|row| (key.clone(), row.item.kind))
+        });
+        let (lane, kind) = original
+            .map_or(((LaneKind::Turn.code(), None), None), |(lane, kind)| {
+                (lane, Some(kind))
             });
-            let (lane, kind) = original
-                .map_or(((LaneKind::Turn.code(), None), None), |(lane, kind)| {
-                    (lane, Some(kind))
-                });
-            (lane, kind, Some(*item))
-        }
-        mutation => match new_item_lane(mutation) {
-            Some(lane) => (lane, mutation.item_kind(), None),
-            None => return,
-        },
+        (lane, kind, Some(*item))
+    } else {
+        let Some(lane) = new_item_lane(mutation) else {
+            return;
+        };
+        (lane, mutation.item_kind(), None)
     };
     let (delivery, overrides) = match &entry.mutation {
         Mutation::SendTurn {
@@ -211,7 +289,34 @@ fn add_provisional(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry)
             (None, Some(*overrides))
         }
         Mutation::Retry { overrides, .. } => (None, *overrides),
-        _ => (None, None),
+        Mutation::RegisterProject { .. }
+        | Mutation::UpdateProject { .. }
+        | Mutation::ArchiveProject { .. }
+        | Mutation::UnarchiveProject { .. }
+        | Mutation::CreateSession { .. }
+        | Mutation::RenameSession { .. }
+        | Mutation::ArchiveSession { .. }
+        | Mutation::UnarchiveSession { .. }
+        | Mutation::DeleteSession { .. }
+        | Mutation::SetActiveBranch { .. }
+        | Mutation::SetPolicy { .. }
+        | Mutation::GenerateTitle { .. }
+        | Mutation::MoveQueueItem { .. }
+        | Mutation::ReplaceQueueItem { .. }
+        | Mutation::SetQueueItemOptions { .. }
+        | Mutation::CancelQueueItem { .. }
+        | Mutation::Stop { .. }
+        | Mutation::AddProfile { .. }
+        | Mutation::UpdateProfile { .. }
+        | Mutation::SetProfileSecret { .. }
+        | Mutation::RespondApproval { .. }
+        | Mutation::Execute { .. }
+        | Mutation::Commit { .. }
+        | Mutation::Apply { .. }
+        | Mutation::CreateInvite { .. }
+        | Mutation::RevokeInvite { .. }
+        | Mutation::RenameDevice { .. }
+        | Mutation::RevokeDevice { .. } => (None, None),
     };
     lanes
         .entry(lane)

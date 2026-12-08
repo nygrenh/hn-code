@@ -119,7 +119,7 @@ impl QueueView {
             .flat_map(|lane| &lane.entries)
             .find_map(|entry| match entry {
                 QueueEntry::Item(row) if *row.item.id.id() == item => Some(row.as_ref()),
-                _ => None,
+                QueueEntry::Item(_) | QueueEntry::Provisional(_) => None,
             })
     }
 

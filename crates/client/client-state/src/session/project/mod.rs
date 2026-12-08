@@ -348,10 +348,21 @@ impl SessionModel {
         }
         let entry = self.turn_mut(turn, seq)?.entries.get_mut(entry_index);
         match entry {
-            Some(TranscriptEntry::Block(view)) if matches!(view.state, BlockState::Open(_)) => {
-                Ok(view)
-            }
-            _ => Err(Self::invalid(seq)),
+            Some(TranscriptEntry::Block(
+                view @ BlockView {
+                    state: BlockState::Open(_),
+                    ..
+                },
+            )) => Ok(view),
+            Some(
+                TranscriptEntry::Block(BlockView {
+                    state: BlockState::Completed { .. } | BlockState::Aborted { .. },
+                    ..
+                })
+                | TranscriptEntry::Tool(_)
+                | TranscriptEntry::User(_),
+            )
+            | None => Err(Self::invalid(seq)),
         }
     }
 

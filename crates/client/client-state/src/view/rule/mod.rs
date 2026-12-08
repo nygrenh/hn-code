@@ -37,12 +37,15 @@ impl ToolCallView {
             .and_then(simple_argv)
             .and_then(|argv| argv.into_iter().next());
         let path = field("path").filter(|path| plain_path(path));
-        let matcher = match (effect, program, path) {
-            (ToolEffect::RunProcess, Some(program), _) => RuleMatcher::ArgvPrefix(vec![program]),
-            (ToolEffect::WriteWorkspace | ToolEffect::ReadWorkspace, _, Some(path)) => {
-                RuleMatcher::PathGlob(path.to_owned())
-            }
-            _ => RuleMatcher::Any,
+        let matcher = match effect {
+            ToolEffect::RunProcess => program.map_or(RuleMatcher::Any, |program| {
+                RuleMatcher::ArgvPrefix(vec![program])
+            }),
+            ToolEffect::WriteWorkspace | ToolEffect::ReadWorkspace => path
+                .map_or(RuleMatcher::Any, |path| {
+                    RuleMatcher::PathGlob(path.to_owned())
+                }),
+            ToolEffect::Network | ToolEffect::External | ToolEffect::Unknown(_) => RuleMatcher::Any,
         };
         Some(AllowRule {
             tool: self.tool.clone(),

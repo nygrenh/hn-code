@@ -217,7 +217,23 @@ pub(super) fn work_body(
                 },
             },
         }),
-        _ => return Ok(None),
+        Mutation::RegisterProject { .. }
+        | Mutation::UpdateProject { .. }
+        | Mutation::ArchiveProject { .. }
+        | Mutation::UnarchiveProject { .. }
+        | Mutation::CreateSession { .. }
+        | Mutation::RenameSession { .. }
+        | Mutation::ArchiveSession { .. }
+        | Mutation::UnarchiveSession { .. }
+        | Mutation::DeleteSession { .. }
+        | Mutation::AddProfile { .. }
+        | Mutation::UpdateProfile { .. }
+        | Mutation::SetProfileSecret { .. }
+        | Mutation::RespondApproval { .. }
+        | Mutation::CreateInvite { .. }
+        | Mutation::RevokeInvite { .. }
+        | Mutation::RenameDevice { .. }
+        | Mutation::RevokeDevice { .. } => return Ok(None),
     };
     Ok(Some(body))
 }

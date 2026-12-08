@@ -22,11 +22,12 @@ pub(super) fn model_id(answers: &Answers) -> Option<String> {
         .filter(|id| !id.is_empty())
 }
 
-fn mode_of(key: &str) -> Mode {
+fn mode_of(key: &str) -> Result<Mode, Error> {
     match key {
-        "ask" => Mode::Ask,
-        "plan" => Mode::Plan,
-        _ => Mode::Agent,
+        "ask" => Ok(Mode::Ask),
+        "plan" => Ok(Mode::Plan),
+        "agent" => Ok(Mode::Agent),
+        _ => Err(cli_err!(Usage, "choose a supported session mode")),
     }
 }
 
@@ -229,7 +230,7 @@ impl<O: Ops> SetupHost<O> {
         Ok(NewSession {
             project,
             title: title.map(str::to_owned),
-            mode: mode_of(answers.choice("mode").unwrap_or("agent")),
+            mode: mode_of(answers.choice("mode").unwrap_or("agent"))?,
             profile,
         })
     }
@@ -249,7 +250,8 @@ impl<O: Ops> SetupHost<O> {
         let mode = answers
             .choice("policy_mode")
             .filter(|key| *key != "keep")
-            .map(mode_of);
+            .map(mode_of)
+            .transpose()?;
         let timeout = match answers.choice("policy_timeout") {
             Some("none") => Timeout::Unlimited,
             Some(seconds) => seconds.parse().map_or(Timeout::Keep, Timeout::Seconds),
@@ -313,5 +315,16 @@ impl<O: Ops> SetupHost<O> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_wizard_mode_is_rejected() {
+        let error = mode_of("future-mode").unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Usage);
     }
 }
