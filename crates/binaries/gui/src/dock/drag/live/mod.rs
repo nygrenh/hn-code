@@ -189,10 +189,18 @@ impl Live {
     pub(super) fn release(mut self) -> (Drag, Vec<Effect>) {
         let src = self.f.src;
         let mut fx = Vec::new();
-        // Letting go on a zone still waiting out its delay counts as a drop.
-        if let (None, Some((c, _))) = (self.target, self.cand) {
-            self.target = Some(c);
-            fx.push(Effect::Preview(Some(c)));
+        let tab = self
+            .f
+            .arrangement
+            .tabs()
+            .find(|tab| tab.bounds.contains(self.at));
+        if let Some(tab) = tab {
+            let target = Target::Tab { to: tab.pane };
+            self.target = self.f.allowed(target).then_some(target);
+        } else if let (None, Some((candidate, _))) = (self.target, self.cand) {
+            // Letting go on a zone still waiting out its delay counts as a drop.
+            self.target = Some(candidate);
+            fx.push(Effect::Preview(Some(candidate)));
         }
         match self.target {
             Some(target) => fx.push(Effect::Drop { src, target }),

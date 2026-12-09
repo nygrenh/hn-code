@@ -10,8 +10,9 @@ use iced::advanced::{Clipboard, Shell, Widget, overlay};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Size, Vector, mouse};
 
 use super::drag::{Ctx, Drag, Effect, Input};
-use super::geom::{Geo, openness, place};
-use super::pane::{Pane, Panes};
+use super::fit::{Arrangement, FitOptions, fit};
+use super::geom::{translate, visible};
+use super::pane::{PANE_COUNT, Pane, Panes};
 use super::params::Params;
 use super::spring::{self, Springs};
 use super::target::{PREVIEW_ID, Target, apply};
@@ -22,6 +23,7 @@ use state::DockState;
 mod draw;
 mod events;
 mod state;
+mod tabs;
 
 /// Height of the pane title bar that starts a drag.
 const TITLE_H: f32 = 36.0;
@@ -54,7 +56,10 @@ pub(crate) struct Dock<'a, M> {
     view: DockView,
     children: Vec<Element<'a, M>>,
     spacing: f32,
-    min: f32,
+    active: Option<Pane>,
+    title_height: f32,
+    tab_height: f32,
+    label_size: f32,
     params: Params,
     handlers: Handlers<'a, M>,
 }
@@ -81,41 +86,76 @@ impl<'a, M> Dock<'a, M> {
         panes: Panes<Element<'a, M>>,
         handlers: Handlers<'a, M>,
     ) -> Self {
+        let initial = view.shown.set().next().unwrap_or(Pane::Conversation);
         Self {
             view,
             children: panes.into_values().into(),
             spacing: 8.0,
-            min: 200.0,
+            active: None,
+            title_height: 0.0,
+            tab_height: 0.0,
+            label_size: 0.0,
             params: Params::DEFAULT,
             handlers,
         }
+        .with_active(initial)
+        .with_metrics(8.0, TITLE_H, 32.0, 13.0)
+        .with_tabs(Panes::from_fn(|pane| Element::new(tabs::Label(pane))))
     }
 
     fn layout_of<'s>(&'s self, st: &'s DockState) -> &'s Node {
         st.preview.as_ref().unwrap_or(&self.view.tree)
     }
 
-    /// Where every pane is headed, relative to the dock's origin.
-    fn target_geo(&self, st: &DockState, size: Size, interactive: bool) -> Geo {
-        let mut g = Geo::default();
-        let dock = Rectangle::new(Point::ORIGIN, size);
-        let open = openness(&self.view.shown);
-        place(
-            self.layout_of(st),
-            dock,
-            &open,
-            self.spacing,
-            interactive,
-            &mut g,
-        );
-        g
+    /// Honors an app pane activation, such as a command palette action.
+    pub(crate) fn with_active(mut self, active: Pane) -> Self {
+        self.active = Some(active);
+        self
     }
 
-    /// Rectangles as shown, with dividers once everything has settled.
-    fn geo(&self, st: &DockState, size: Size) -> Geo {
-        let mut g = self.target_geo(st, size, !st.moving && !st.drag.is_active());
-        g.leaves = st.springs.cur;
-        g
+    /// Shell-derived logical pixel sizes. Outer padding is already in the iced limits.
+    pub(crate) fn with_metrics(
+        mut self,
+        spacing: f32,
+        title_height: f32,
+        tab_height: f32,
+        label_size: f32,
+    ) -> Self {
+        self.spacing = spacing;
+        self.title_height = title_height;
+        self.tab_height = tab_height;
+        self.label_size = label_size;
+        self
+    }
+
+    /// Replaces the labels on the tab entries without changing the pane child indices.
+    pub(crate) fn with_tabs(mut self, labels: Panes<Element<'a, M>>) -> Self {
+        self.children.truncate(PANE_COUNT);
+        self.children.extend(labels.into_values());
+        self
+    }
+
+    fn fit_options(&self, st: &DockState) -> FitOptions {
+        let mut options = FitOptions::for_dock(self.view.shown, self.spacing, &self.params);
+        options.tab_height = self.tab_height;
+        let extra_chrome = (self.title_height - TITLE_H).max(0.0);
+        options.mins = options
+            .mins
+            .map(|min| Size::new(min.width, min.height + extra_chrome));
+        options.preferred = st.preferred;
+        if let Some(active) = st.active.or(self.active) {
+            options.preferred[active] = u64::MAX;
+        }
+        options
+    }
+
+    /// The only geometry used to lay out pane bodies and tab entries.
+    fn target_geometry(&self, st: &DockState, size: Size) -> Arrangement {
+        fit(
+            self.layout_of(st),
+            Rectangle::new(Point::ORIGIN, size),
+            &self.fit_options(st),
+        )
     }
 
     /// Feeds one input to the drag machine and carries out its effects.
@@ -129,9 +169,8 @@ impl<'a, M> Dock<'a, M> {
         let before = std::mem::discriminant(&st.drag);
         let cx = Ctx {
             tree: &self.view.tree,
-            shown: self.view.shown,
+            options: self.fit_options(st),
             size,
-            spacing: self.spacing,
             params: &self.params,
         };
         let (drag, fx) = std::mem::take(&mut st.drag).step(input, &cx);
@@ -141,9 +180,7 @@ impl<'a, M> Dock<'a, M> {
             match e {
                 // Only outlined: the displayed layout stays the one the zones were computed on.
                 Effect::Preview(t) => {
-                    st.ghost = t
-                        .zip(st.drag.pane())
-                        .map(|(t, src)| apply(&self.view.tree, src, t, PREVIEW_ID));
+                    st.ghost = t;
                 }
                 Effect::Retarget => {
                     self.launch(st, size);
@@ -152,6 +189,7 @@ impl<'a, M> Dock<'a, M> {
                 Effect::Drop { src, target } => {
                     st.ghost = None;
                     st.preview = Some(apply(&self.view.tree, src, target, PREVIEW_ID));
+                    self.activate(st, src, shell);
                     self.launch(st, size);
                     relayout = true;
                     shell.publish((self.handlers.drop)(src, target));
@@ -169,7 +207,7 @@ impl<'a, M> Dock<'a, M> {
     /// Sends the dragged pane toward its slot, keeping the pointer's momentum.
     fn launch(&self, st: &mut DockState, size: Size) {
         let Some(k) = st.drag.pane() else { return };
-        let target = self.target_geo(st, size, false).leaves[k];
+        let target = self.target_geometry(st, size).panes[k];
         st.springs.vel[k] = spring::momentum(st.springs.cur[k], st.pv.v, target);
     }
 }
@@ -180,7 +218,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(DockState::new(self.view.version))
+        tree::State::new(DockState::new(self.view.version, self.active))
     }
 
     fn children(&self) -> Vec<WidgetTree> {
@@ -190,6 +228,12 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
     fn diff(&self, tree: &mut WidgetTree) {
         tree.diff_children(&self.children);
         let st = tree.state.downcast_mut::<DockState>();
+        if self.active != st.requested_active {
+            st.requested_active = self.active;
+            if let Some(pane) = self.active {
+                st.activate(pane);
+            }
+        }
         if st.version != self.view.version {
             st.version = self.view.version;
             // The app has committed the dropped layout; it replaces the preview.
@@ -208,54 +252,50 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let max = limits.max();
-        // Panes are laid out once at the larger of their current and target sizes, then slid
-        // and clipped while they spring, so motion costs no relayout.
-        let specs: Panes<(Point, Size)> = {
-            let st = tree.state.downcast_mut::<DockState>();
-            let tgt = self.target_geo(st, max, false).leaves;
-            if !st.initialised || st.size != max {
-                // First layout or a window resize: jump, don't glide.
-                st.springs = Springs {
-                    cur: tgt,
-                    vel: Panes::default(),
-                };
-                st.initialised = true;
-                st.size = max;
-                st.moving = false;
+        let st = tree.state.downcast_mut::<DockState>();
+        let layout = self.target_geometry(st, max);
+        let targets = layout.panes;
+        if st.arrangement != layout && matches!(st.drag, Drag::Pressed { .. }) {
+            st.drag = Drag::Idle;
+            st.tab_pressed = None;
+        }
+        if !st.initialised || st.size != max || st.arrangement.groups != layout.groups {
+            st.springs = Springs {
+                cur: targets,
+                vel: Panes::default(),
+            };
+            st.initialised = true;
+            st.size = max;
+            st.moving = false;
+        }
+        for pane in Pane::ALL {
+            if layout.tab(pane).is_none() {
+                st.tab_focus[pane].0 = false;
             }
-            st.targets = tgt;
-            let st = &*st;
-            Panes::from_fn(|k| {
-                // A lifted pane keeps its home slot reserved.
-                if let (true, Some(f)) = (
-                    st.drag.is_lifted() && st.drag.pane() == Some(k),
-                    st.drag.frozen(),
-                ) {
-                    return (f.rects[k].position(), f.rects[k].size());
-                }
-                let (c, t) = (st.springs.cur[k], tgt[k]);
-                (
-                    t.position(),
-                    Size::new(c.width.max(t.width), c.height.max(t.height)),
-                )
-            })
-        };
-        let min = Size::new(
-            self.params.min_w.min(max.width),
-            self.params.min_h.min(max.height),
-        );
-        let nodes = specs
+        }
+        st.targets = targets;
+        st.arrangement = layout;
+        let labels = Panes::from_fn(|pane| {
+            st.arrangement
+                .tab(pane)
+                .map_or(Rectangle::default(), |tab| tab.bounds)
+        });
+        let nodes = targets
             .into_values()
             .into_iter()
+            .chain(labels.into_values())
             .zip(self.children.iter_mut())
             .zip(tree.children.iter_mut())
-            .map(|(((pos, sz), child), state)| {
-                let size = Size::new(sz.width.max(min.width), sz.height.max(min.height));
-                let l = layout::Limits::new(size, size);
-                child
-                    .as_widget_mut()
-                    .layout(state, renderer, &l)
-                    .move_to(pos)
+            .map(|((bounds, child), state)| {
+                if visible(bounds) {
+                    let limits = layout::Limits::new(bounds.size(), bounds.size());
+                    child
+                        .as_widget_mut()
+                        .layout(state, renderer, &limits)
+                        .move_to(bounds.position())
+                } else {
+                    layout::Node::new(Size::ZERO)
+                }
             })
             .collect();
         layout::Node::with_children(max, nodes)
@@ -281,15 +321,31 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
         renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        operation.container(None, layout.bounds());
+        let bounds = layout.bounds();
+        let origin = Vector::new(bounds.x, bounds.y);
+        let st = tree.state.downcast_mut::<DockState>();
+        #[cfg(test)]
+        operation.custom(
+            None,
+            bounds,
+            &mut DockMeasure::new(bounds, &st.arrangement, &self.view.shown),
+        );
+        operation.container(None, bounds);
         operation.traverse(&mut |operation| {
-            for ((child, state), l) in self
-                .children
-                .iter_mut()
+            for tab in st.arrangement.tabs().filter(|tab| visible(tab.bounds)) {
+                let area = translate(tab.bounds, origin);
+                operation.focusable(None, area, &mut st.tab_focus[tab.pane]);
+                operation.text(None, area, tab.pane.title());
+            }
+            for (((pane, child), state), l) in Pane::ALL
+                .into_iter()
+                .zip(self.children.iter_mut())
                 .zip(&mut tree.children)
                 .zip(layout.children())
             {
-                child.as_widget_mut().operate(state, l, renderer, operation);
+                if visible(st.arrangement.panes[pane]) {
+                    child.as_widget_mut().operate(state, l, renderer, operation);
+                }
             }
         });
     }
@@ -329,14 +385,30 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
-        overlay::from_children(
-            &mut self.children,
-            tree,
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
+        let st = tree.state.downcast_ref::<DockState>();
+        if st.drag.is_active() {
+            return None;
+        }
+        let visible_children = Pane::ALL
+            .into_iter()
+            .map(|pane| visible(st.arrangement.panes[pane]))
+            .chain(Pane::ALL.into_iter().map(|pane| {
+                st.arrangement
+                    .tab(pane)
+                    .is_some_and(|tab| visible(tab.bounds))
+            }));
+        let overlays: Vec<_> = visible_children
+            .zip(self.children.iter_mut())
+            .zip(&mut tree.children)
+            .zip(layout.children())
+            .filter(|(((visible, _), _), _)| *visible)
+            .filter_map(|(((_, child), state), child_layout)| {
+                child
+                    .as_widget_mut()
+                    .overlay(state, child_layout, renderer, viewport, translation)
+            })
+            .collect();
+        (!overlays.is_empty()).then(|| overlay::Group::with_children(overlays).overlay())
     }
 }
 
@@ -349,4 +421,30 @@ impl<'a, M: 'a> From<Dock<'a, M>> for Element<'a, M> {
 /// Whether the drag is idle.
 const fn idle(drag: &Drag) -> bool {
     matches!(drag, Drag::Idle)
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct DockMeasure {
+    pub(crate) bounds: Rectangle,
+    pub(crate) panes: Panes<Rectangle>,
+    pub(crate) tabs: Panes<Rectangle>,
+    pub(crate) expected: usize,
+}
+
+#[cfg(test)]
+impl DockMeasure {
+    fn new(bounds: Rectangle, arrangement: &Arrangement, shown: &Panes<bool>) -> Self {
+        let origin = Vector::new(bounds.x, bounds.y);
+        Self {
+            bounds,
+            panes: arrangement.panes.map(|pane| translate(pane, origin)),
+            tabs: Panes::from_fn(|pane| {
+                arrangement
+                    .tab(pane)
+                    .map_or(Rectangle::default(), |tab| translate(tab.bounds, origin))
+            }),
+            expected: shown.count(),
+        }
+    }
 }

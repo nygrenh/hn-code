@@ -10,14 +10,14 @@ use iced::{
     Background, Border, Color, Element, Point, Rectangle, Size, Transformation, Vector, mouse,
 };
 
-use super::super::geom::{
-    Geo, center_rect, openness, outer_band, place, translate, visible, zone_strips,
-};
-use super::super::pane::Pane;
+use super::super::fit::Arrangement;
+use super::super::geom::{center_rect, outer_band, translate, visible, zone_strips};
+use super::super::pane::{PANE_COUNT, Pane};
 use super::super::target::Target;
 use super::super::tree::{Axis, Zone};
 use super::Dock;
 use super::state::DockState;
+use super::tabs;
 use crate::ui::paint_shadow;
 
 mod zones;
@@ -173,16 +173,57 @@ impl<M> Dock<'_, M> {
         let st = tree.state.downcast_ref::<DockState>();
         let bounds = layout.bounds();
         let origin = Vector::new(bounds.x, bounds.y);
-        let geo = self.geo(st, bounds.size());
-        let dragged = st.drag.pane();
+        let geo = &st.arrangement;
+        let dragged = st.drag.frozen().map(|f| f.src);
+        let lifted_tab = st
+            .drag
+            .frozen()
+            .and_then(|f| f.arrangement.tab(f.src).filter(|tab| tab.bounds == f.home));
         let mut lifted = None;
+        for (((pane, label), state), label_layout) in Pane::ALL
+            .into_iter()
+            .zip(self.children.iter().skip(PANE_COUNT))
+            .zip(tree.children.iter().skip(PANE_COUNT))
+            .zip(layout.children().skip(PANE_COUNT))
+        {
+            let Some(group) = geo
+                .groups
+                .iter()
+                .find(|group| group.tabs.iter().any(|tab| tab.pane == pane))
+            else {
+                continue;
+            };
+            let area = label_layout.bounds();
+            if visible(area)
+                && let Some(clip) = area.intersection(viewport)
+            {
+                renderer.with_layer(clip, |r| {
+                    tabs::paint_skin(
+                        r,
+                        area,
+                        self.view.accent,
+                        group.selected == pane,
+                        st.tab_focus[pane].0,
+                    );
+                    label
+                        .as_widget()
+                        .draw(state, r, theme, style, label_layout, cursor, &clip);
+                });
+            }
+        }
         for (((k, child), state), child_layout) in Pane::ALL
             .into_iter()
             .zip(&self.children)
             .zip(&tree.children)
             .zip(layout.children())
         {
-            let rect = translate(st.springs.cur[k], origin);
+            let tethered = Some(k) == dragged && lifted_tab.is_none();
+            let area = translate(geo.panes[k], origin);
+            let rect = if tethered || lifted_tab.is_none_or(|tab| tab.pane != k) {
+                translate(st.springs.cur[k], origin)
+            } else {
+                area
+            };
             let pane = PaneDraw {
                 child,
                 tree: state,
@@ -196,13 +237,23 @@ impl<M> Dock<'_, M> {
                 sc: 1.0,
                 anchor: Point::ORIGIN,
             };
-            if Some(k) == dragged {
+            if tethered {
                 lifted = Some(pane);
-            } else {
-                pane.draw(renderer, theme, style, viewport);
+            } else if let Some(clip) = area.intersection(viewport) {
+                pane.draw(renderer, theme, style, &clip);
             }
         }
-        self.draw_handles(st, &geo, renderer, origin);
+        self.draw_handles(st, geo, renderer, origin);
+        if let Some(tab) = lifted_tab {
+            let at = translate(st.springs.cur[tab.pane], origin);
+            if let Some(clip) = at.intersection(viewport) {
+                renderer.with_layer(clip, |r| {
+                    tabs::paint_skin(r, at, self.view.accent, true, false);
+                    tabs::paint_label(r, at, tab.pane, style.text_color, self.label_size);
+                });
+            }
+            self.draw_zones(st, renderer, origin, viewport);
+        }
 
         // The dragged pane goes on top, shrunk about the grab point, with a shadow while lifted.
         let Some(mut pane) = lifted else { return };
@@ -230,7 +281,7 @@ impl<M> Dock<'_, M> {
     fn draw_handles(
         &self,
         st: &DockState,
-        geo: &Geo,
+        geo: &Arrangement,
         renderer: &mut iced::Renderer,
         origin: Vector,
     ) {

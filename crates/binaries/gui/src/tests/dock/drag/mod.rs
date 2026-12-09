@@ -8,6 +8,7 @@ use iced::Point;
 
 use crate::dock::Zone;
 use crate::dock::drag::{Ctx, Decision, Drag, Effect, Input, Motion, Time, decide};
+use crate::dock::fit::FitOptions;
 use crate::dock::params::Params;
 use crate::dock::target::{Hit, Target};
 
@@ -43,9 +44,8 @@ fn run_with_from(params: &Params, start: Drag, script: &[Input]) -> (Drag, Vec<E
     let tree = sample();
     let cx = Ctx {
         tree: &tree,
-        shown: all(),
+        options: FitOptions::for_dock(all(), 8.0, params),
         size: SIZE,
-        spacing: 8.0,
         params,
     };
     let (mut d, mut fx) = (start, Vec::new());
@@ -108,9 +108,8 @@ fn single_visible_pane_cannot_drag() {
     let one = shown([false, false, true, false, false, false]);
     let cx = Ctx {
         tree: &tree,
-        shown: one,
+        options: FitOptions::for_dock(one, 8.0, &P),
         size: SIZE,
-        spacing: 8.0,
         params: &P,
     };
     let (d, _) = Drag::Idle.step(Input::Press(p(2), START), &cx);

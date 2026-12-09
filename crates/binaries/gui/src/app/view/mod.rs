@@ -172,7 +172,8 @@ impl App {
             drop: Box::new(Message::DropPane),
             activate: Box::new(Message::Activate),
         };
-        let grid = Dock::new(view, Panes::from_fn(|k| self.pane(l, k)), handlers);
+        let grid = Dock::new(view, Panes::from_fn(|k| self.pane(l, k)), handlers)
+            .with_active(self.active_pane);
         let shell_input = self.layers.inline().is_none();
         let main = column![
             gate(super::notices::view(self, l), shell_input),

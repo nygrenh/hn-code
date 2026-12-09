@@ -34,7 +34,6 @@ fn zones_partition_every_pane() {
         Rectangle::new(Point::ORIGIN, Size::new(1200.0, 800.0)),
         &open(),
         8.0,
-        false,
         &mut g,
     );
     for (_, r) in g.leaves.iter().filter(|(_, r)| visible(**r)) {
@@ -127,7 +126,7 @@ fn hidden_pane_collapses() {
     let mut g = Geo::default();
     let vis = shown([true, false, true, false, false, false]);
     let dock = Rectangle::new(Point::ORIGIN, Size::new(1000.0, 800.0));
-    place(&sample(), dock, &openness(&vis), 8.0, false, &mut g);
+    place(&sample(), dock, &openness(&vis), 8.0, &mut g);
     assert!(!visible(g.leaves[p(1)]));
     assert!((g.leaves[p(2)].height - 800.0).abs() < 1e-3);
 }

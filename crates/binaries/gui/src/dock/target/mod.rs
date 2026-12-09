@@ -4,9 +4,8 @@ use crate::prelude::*;
 
 use iced::{Point, Rectangle, Size};
 
-use super::geom::{
-    Geo, dist_to_pane_zone, dist_to_rect, openness, outer_band, pane_zone, place, visible,
-};
+use super::fit::{Arrangement, FitOptions, fit};
+use super::geom::{dist_to_pane_zone, dist_to_rect, outer_band, pane_zone, visible};
 use super::pane::{Pane, Panes};
 use super::params::Params;
 use super::tree::{Node, SplitId, Zone};
@@ -19,6 +18,8 @@ pub(crate) const PREVIEW_ID: SplitId = SplitId::new(u32::MAX);
 pub(crate) enum Target {
     /// Next to (or, for `Center`, swapped with) another pane.
     Pane { to: Pane, zone: Zone },
+    /// Swap with a pane represented on a tab strip.
+    Tab { to: Pane },
     /// Docked to one side of the whole dock; never `Center`.
     Outer(Zone),
 }
@@ -30,7 +31,10 @@ impl Target {
         let panes = Pane::ALL
             .into_iter()
             .flat_map(|to| Zone::ALL.map(|zone| Self::Pane { to, zone }));
-        panes.chain(Zone::EDGES.map(Self::Outer)).collect()
+        panes
+            .chain(Zone::EDGES.map(Self::Outer))
+            .chain(Pane::ALL.map(|to| Self::Tab { to }))
+            .collect()
     }
 }
 
@@ -82,9 +86,11 @@ pub(crate) enum Hit {
 pub(crate) struct Frozen {
     pub(crate) src: Pane,
     pub(crate) tree: Node,
-    pub(crate) shown: Panes<bool>,
+    pub(crate) options: FitOptions,
     pub(crate) dock: Rectangle,
     pub(crate) rects: Panes<Rectangle>,
+    pub(crate) arrangement: Arrangement,
+    pub(crate) home: Rectangle,
     pub(crate) params: Params,
     allowed: Vec<Target>,
 }
@@ -92,11 +98,12 @@ pub(crate) struct Frozen {
 /// The tree after moving `src` to `target`; the only way a move changes the tree.
 pub(crate) fn apply(tree: &Node, src: Pane, target: Target, new_id: SplitId) -> Node {
     match target {
-        Target::Pane { to, .. } if to == src => tree.clone(),
+        Target::Pane { to, .. } | Target::Tab { to } if to == src => tree.clone(),
         Target::Pane {
             to,
             zone: Zone::Center,
-        } => {
+        }
+        | Target::Tab { to } => {
             let mut t = tree.clone();
             t.swap(src, to);
             t
@@ -114,7 +121,7 @@ pub(crate) fn apply(tree: &Node, src: Pane, target: Target, new_id: SplitId) -> 
 }
 
 impl Frozen {
-    /// Freezes the live layout and works out which drops it offers.
+    #[cfg(test)]
     pub(crate) fn new(
         tree: &Node,
         shown: Panes<bool>,
@@ -123,15 +130,40 @@ impl Frozen {
         src: Pane,
         params: &Params,
     ) -> Self {
+        Self::at(
+            tree,
+            size,
+            FitOptions::for_dock(shown, spacing, params),
+            src,
+            None,
+            params,
+        )
+    }
+
+    /// Freezes the same fit used by the displayed dock.
+    pub(crate) fn at(
+        tree: &Node,
+        size: Size,
+        options: FitOptions,
+        src: Pane,
+        press: Option<Point>,
+        params: &Params,
+    ) -> Self {
         let dock = Rectangle::new(Point::ORIGIN, size);
-        let mut g = Geo::default();
-        place(tree, dock, &openness(&shown), spacing, false, &mut g);
+        let arrangement = fit(tree, dock, &options);
+        let rects = arrangement.panes;
+        let home = arrangement
+            .tab(src)
+            .filter(|tab| press.is_none_or(|at| tab.bounds.contains(at)))
+            .map_or(rects[src], |tab| tab.bounds);
         let mut f = Self {
             src,
             tree: tree.clone(),
-            shown,
+            options,
             dock,
-            rects: g.leaves,
+            rects,
+            arrangement,
+            home,
             params: *params,
             allowed: Vec::new(),
         };
@@ -147,13 +179,18 @@ impl Frozen {
             .into_iter()
             .flat_map(|to| Zone::EDGES.map(|zone| Target::Pane { to, zone }));
         let outer = Zone::EDGES.map(Target::Outer);
-        for t in swaps.into_iter().chain(edges).chain(outer) {
-            if !f.compute_allowed(t, spacing) {
+        let tabs: Vec<_> = f
+            .arrangement
+            .tabs()
+            .map(|tab| Target::Tab { to: tab.pane })
+            .collect();
+        for t in swaps.into_iter().chain(edges).chain(outer).chain(tabs) {
+            if !f.compute_allowed(t) {
                 continue;
             }
             let canon = apply(&f.tree, src, t, PREVIEW_ID).canon();
             // Outer sides differ in size from pane targets, so only the layout itself rules them out.
-            let ok = if matches!(t, Target::Outer(_)) {
+            let ok = if matches!(t, Target::Outer(_) | Target::Tab { .. }) {
                 canon != current
             } else if seen.contains(&canon) {
                 false
@@ -174,32 +211,39 @@ impl Frozen {
     }
 
     /// Whether the live layout still equals the frozen one.
-    pub(crate) fn matches(&self, tree: &Node, shown: &Panes<bool>, size: Size) -> bool {
-        self.tree == *tree && self.shown == *shown && self.dock.size() == size
+    pub(crate) fn matches(&self, tree: &Node, options: &FitOptions, size: Size) -> bool {
+        self.tree == *tree && self.options == *options && self.dock.size() == size
     }
 
-    /// The move must be possible and keep panes at least minimum size (or as big as they were).
-    fn compute_allowed(&self, t: Target, spacing: f32) -> bool {
-        let src = self.src;
-        if !self.shown[src] {
+    pub(crate) fn preview(&self, target: Target) -> Arrangement {
+        let moved = apply(&self.tree, self.src, target, PREVIEW_ID);
+        let mut options = self.options;
+        options.preferred = options.preferred.map(|rank| rank.min(u64::MAX - 1));
+        options.preferred[self.src] = u64::MAX;
+        fit(&moved, self.dock, &options)
+    }
+
+    /// The move must keep the number of available regions and offer a real
+    /// extraction when dragging a tab to an edge.
+    fn compute_allowed(&self, target: Target) -> bool {
+        if !self.options.shown[self.src] {
             return false;
         }
-        match t {
-            Target::Pane { to, .. } if to == src || !self.shown[to] => return false,
+        let edge = match target {
+            Target::Tab { to } => return to != self.src && self.arrangement.tab(to).is_some(),
+            Target::Pane { to, zone } => {
+                if to == self.src || !visible(self.rects[to]) {
+                    return false;
+                }
+                zone != Zone::Center
+            }
             Target::Outer(Zone::Center) => return false,
-            Target::Pane { .. } | Target::Outer(_) => {}
-        }
-        let moved = apply(&self.tree, src, t, PREVIEW_ID);
-        let (mut old, mut new) = (Geo::default(), Geo::default());
-        let p = openness(&self.shown);
-        place(&self.tree, self.dock, &p, spacing, false, &mut old);
-        place(&moved, self.dock, &p, spacing, false, &mut new);
-        // Half a gap of slack: splitting a pane exactly twice the minimum must stay allowed.
-        let slack = spacing / 2.0;
-        self.shown.set().all(|k| {
-            new.leaves[k].width >= self.params.min_w.min(old.leaves[k].width) - slack
-                && new.leaves[k].height >= self.params.min_h.min(old.leaves[k].height) - slack
-        })
+            Target::Outer(Zone::Left | Zone::Right | Zone::Top | Zone::Bottom) => true,
+        };
+        let moved = self.preview(target);
+        let regions = |layout: &Arrangement| layout.handles.len() + 1;
+        regions(&moved) >= regions(&self.arrangement)
+            && (!edge || self.arrangement.tab(self.src).is_none() || moved.pane_is_tiled(self.src))
     }
 
     /// `zone` of pane `to` if offered, else the nearest offered zone of the same pane.
@@ -221,7 +265,19 @@ pub(crate) fn resolve_with(f: &Frozen, at: Point, off: Edges) -> Hit {
     if !f.dock.contains(at) {
         return Hit::Free;
     }
-    // Outer bands win; the nearest edge first, so corners pick one side.
+    if let Some(tab) = f
+        .arrangement
+        .tabs()
+        .find(|tab| visible(tab.bounds) && tab.bounds.contains(at))
+    {
+        let target = Target::Tab { to: tab.pane };
+        return if f.allowed(target) {
+            Hit::Target(target)
+        } else {
+            Hit::Gap
+        };
+    }
+    // Outer bands win among pane surfaces; the nearest edge first, so corners pick one side.
     let mut sides: Vec<(Zone, f32)> = Zone::EDGES
         .into_iter()
         .filter(|&z| !off.get(z) && outer_band(f.dock, z, &f.params).contains(at))
@@ -258,6 +314,10 @@ pub(crate) fn resolve_with(f: &Frozen, at: Point, off: Edges) -> Hit {
 /// Distance from the pointer to the area of a target (0 inside it).
 pub(crate) fn dist(f: &Frozen, t: Target, at: Point) -> f32 {
     match t {
+        Target::Tab { to } => f
+            .arrangement
+            .tab(to)
+            .map_or(f32::INFINITY, |tab| dist_to_rect(tab.bounds, at)),
         Target::Outer(z) => dist_to_rect(outer_band(f.dock, z, &f.params), at),
         Target::Pane { to, zone } => dist_to_pane_zone(f.rects[to], zone, at, &f.params),
     }

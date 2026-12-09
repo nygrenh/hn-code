@@ -7,10 +7,13 @@ use iced::Size;
 use crate::dock::{Axis, Node, PANE_COUNT, Pane, Panes, SplitId};
 
 mod drag;
+mod fit;
 mod geom;
 mod spring;
+mod tabs;
 mod target;
 mod tree;
+mod widget;
 
 /// Tests use the first three panes; the rest sit hidden in the tree.
 pub(super) const LIVE: usize = 3;

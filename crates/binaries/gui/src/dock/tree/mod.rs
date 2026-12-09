@@ -4,7 +4,8 @@ use crate::prelude::*;
 
 use iced::{Point, Rectangle, Size};
 
-use super::geom::{Geo, place, visible};
+use super::fit::{FitOptions, fit};
+use super::geom::visible;
 use super::pane::{Pane, Panes};
 
 /// Share of the target pane a docked pane takes.
@@ -208,19 +209,24 @@ impl Node {
 
     /// The visible pane nearest to `from` in a direction, judged on a nominal layout.
     pub(crate) fn neighbor(&self, from: Pane, dir: Dir, shown: &Panes<bool>) -> Option<Pane> {
-        let open = shown.map(|on| if on { 1.0 } else { 0.0 });
-        let mut g = Geo::default();
+        let options = FitOptions {
+            shown: *shown,
+            mins: Panes::default(),
+            spacing: 8.0,
+            tab_height: 0.0,
+            preferred: Panes::default(),
+        };
         let nominal = Rectangle::new(Point::ORIGIN, Size::new(1000.0, 1000.0));
-        place(self, nominal, &open, 8.0, false, &mut g);
-        let a = g.leaves[from];
+        let g = fit(self, nominal, &options);
+        let a = g.panes[from];
         let overlap = |lo1: f32, hi1: f32, lo2: f32, hi2: f32| lo1 < hi2 && lo2 < hi1;
         let rows = |r: Rectangle| overlap(a.y, a.y + a.height, r.y, r.y + r.height);
         let cols = |r: Rectangle| overlap(a.x, a.x + a.width, r.x, r.x + r.width);
         Pane::ALL
             .into_iter()
-            .filter(|&k| k != from && visible(g.leaves[k]))
+            .filter(|&k| k != from && visible(g.panes[k]))
             .filter_map(|k| {
-                let r = g.leaves[k];
+                let r = g.panes[k];
                 let dist = match dir {
                     Dir::Left if rows(r) => a.x - (r.x + r.width),
                     Dir::Right if rows(r) => r.x - (a.x + a.width),
@@ -328,6 +334,7 @@ impl Node {
     }
 
     /// How open the subtree is: the most open of its panes.
+    #[cfg(test)]
     pub(crate) fn openness(&self, p: &Panes<f32>) -> f32 {
         match self {
             Self::Leaf(k) => p[*k],

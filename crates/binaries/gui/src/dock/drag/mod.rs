@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use iced::{Point, Size, Vector};
 
+use super::fit::FitOptions;
 use super::geom::outer_band;
-use super::pane::{Pane, Panes};
+use super::pane::Pane;
 use super::params::Params;
 use super::target::{Edges, Frozen, Target};
 use super::tree::{Node, Zone};
@@ -83,9 +84,8 @@ pub(crate) enum Effect {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ctx<'a> {
     pub(crate) tree: &'a Node,
-    pub(crate) shown: Panes<bool>,
+    pub(crate) options: FitOptions,
     pub(crate) size: Size,
-    pub(crate) spacing: f32,
     pub(crate) params: &'a Params,
 }
 
@@ -134,14 +134,19 @@ impl Drag {
         match (self.live(), input) {
             (Err(Self::Idle), Input::Press(pane, at)) => (Self::Pressed { pane, at }, vec![]),
             (Err(Self::Pressed { pane, at }), Input::Move(p, t)) => {
-                let crowded = cx.shown.count() > 1;
+                let crowded = cx.options.shown.count() > 1;
                 if p.distance(at) <= cx.params.drag_threshold || !crowded {
                     return (Self::Pressed { pane, at }, vec![]);
                 }
-                let f = Box::new(Frozen::new(
-                    cx.tree, cx.shown, cx.size, cx.spacing, pane, cx.params,
+                let f = Box::new(Frozen::at(
+                    cx.tree,
+                    cx.size,
+                    cx.options,
+                    pane,
+                    Some(at),
+                    cx.params,
                 ));
-                let grab = Vector::new(at.x - f.rects[pane].x, at.y - f.rects[pane].y);
+                let grab = Vector::new(at.x - f.home.x, at.y - f.home.y);
                 // A grab inside an outer band must not dock to it until the pointer left it once.
                 let mut off = Edges::default();
                 for z in Zone::EDGES {

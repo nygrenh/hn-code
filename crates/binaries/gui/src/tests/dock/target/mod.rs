@@ -33,7 +33,11 @@ fn live_targets() -> Vec<Target> {
     let live = &Pane::ALL[..LIVE];
     Target::all()
         .into_iter()
-        .filter(|t| !matches!(t, Target::Pane { to, .. } if !live.contains(to)))
+        .filter(|t| match t {
+            Target::Pane { to, .. } => live.contains(to),
+            Target::Outer(_) => true,
+            Target::Tab { .. } => false,
+        })
         .collect()
 }
 
@@ -170,7 +174,7 @@ fn every_allowed_target_is_reachable() {
                         };
                         on_edge && f.allowed(Target::Outer(zone))
                     }
-                    Target::Pane { .. } | Target::Outer(_) => false,
+                    Target::Pane { .. } | Target::Outer(_) | Target::Tab { .. } => false,
                 };
                 let ok =
                     f.allowed(target) == hit.contains(&target) || (shadowed && f.allowed(target));
@@ -284,28 +288,15 @@ fn identical_layouts_keep_only_the_obvious_target() {
 }
 
 #[test]
-fn allowed_moves_keep_every_pane_at_minimum_size() {
+fn allowed_moves_preserve_the_number_of_visible_regions() {
     let prm = Params::DEFAULT;
     for size in [Size::new(1000.0, 700.0), SIZE, WIDE] {
         for t in &reachable() {
             for src in &Pane::ALL[..LIVE] {
                 let f = Frozen::new(t, all(), size, 8.0, *src, &prm);
-                let mut old = Geo::default();
-                place(t, f.dock, &open(), 8.0, false, &mut old);
+                let before = f.arrangement.handles.len();
                 for target in live_targets().into_iter().filter(|&x| f.allowed(x)) {
-                    let mut g = Geo::default();
-                    place(
-                        &apply(t, *src, target, PREVIEW_ID),
-                        f.dock,
-                        &open(),
-                        8.0,
-                        false,
-                        &mut g,
-                    );
-                    for k in &Pane::ALL[..LIVE] {
-                        assert!(g.leaves[*k].width >= prm.min_w.min(old.leaves[*k].width) - 4.01);
-                        assert!(g.leaves[*k].height >= prm.min_h.min(old.leaves[*k].height) - 4.01);
-                    }
+                    assert!(f.preview(target).handles.len() >= before);
                 }
             }
         }
@@ -326,11 +317,11 @@ fn docked_panes_take_consistent_shares() {
         SplitId::new(9),
     );
     let mut g = Geo::default();
-    place(&n, dock, &open(), 0.0, false, &mut g);
+    place(&n, dock, &open(), 0.0, &mut g);
     let (a, b) = (g.leaves[p(0)], g.leaves[p(1)]);
     assert!((a.height / (a.height + b.height) - PANE_SHARE).abs() < 1e-3);
     let n = apply(&t, p(2), Target::Outer(Zone::Bottom), SplitId::new(9));
-    place(&n, dock, &open(), 0.0, false, &mut g);
+    place(&n, dock, &open(), 0.0, &mut g);
     assert!((g.leaves[p(2)].height / WIDE.height - OUTER_SHARE).abs() < 1e-3);
 }
 

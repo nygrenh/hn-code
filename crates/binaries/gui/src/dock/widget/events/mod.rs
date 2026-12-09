@@ -8,11 +8,12 @@ use iced::{Event, Point, Rectangle, Size, Vector, keyboard, mouse, window};
 
 use super::super::drag::{Drag, Input, Time};
 use super::super::geom::{translate, visible};
-use super::super::pane::Pane;
+use super::super::pane::{PANE_COUNT, Pane};
 use super::super::spring;
 use super::super::tree::Axis;
 use super::state::DockState;
-use super::{Dock, TITLE_H, idle};
+use super::tabs;
+use super::{Dock, idle};
 
 /// Stiffness of the lifted pane's glide after the pointer, rad/s.
 const FOLLOW_OMEGA: f32 = 38.0;
@@ -51,12 +52,13 @@ impl<M> Dock<'_, M> {
         // The tree, the shown panes or the size changed mid-drag: the frozen zones are stale.
         {
             let st = tree.state.downcast_mut::<DockState>();
-            let (tree_now, shown) = (&self.view.tree, &self.view.shown);
+            let options = self.fit_options(st);
             if st
                 .drag
                 .frozen()
-                .is_some_and(|f| !f.matches(tree_now, shown, size))
+                .is_some_and(|f| !f.matches(&self.view.tree, &options, size))
             {
+                st.tab_pressed = None;
                 self.run(st, Input::LayoutChanged, size, shell);
             }
         }
@@ -64,10 +66,19 @@ impl<M> Dock<'_, M> {
             self.frame(tree.state.downcast_mut(), *now, size, shell);
         }
 
-        let (geo, moving, dragging) = {
-            let st = tree.state.downcast_ref::<DockState>();
-            (self.geo(st, size), st.moving, st.drag.is_active())
-        };
+        let st = tree.state.downcast_mut::<DockState>();
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Enter | keyboard::key::Named::Space),
+            ..
+        }) = event
+            && let Some(pane) = Pane::ALL.into_iter().find(|pane| st.tab_focus[*pane].0)
+        {
+            self.activate(st, pane, shell);
+            shell.capture_event();
+            return;
+        }
+        let (moving, dragging) = (st.moving, st.drag.is_active());
+        let geo = &st.arrangement;
         if !dragging && !(moving && matches!(event, Event::Mouse(_))) {
             for (((k, child), state), child_layout) in Pane::ALL
                 .into_iter()
@@ -75,7 +86,7 @@ impl<M> Dock<'_, M> {
                 .zip(tree.children.iter_mut())
                 .zip(layout.children())
             {
-                let r = translate(geo.leaves[k], origin);
+                let r = translate(geo.panes[k], origin);
                 if !visible(r) {
                     continue;
                 }
@@ -97,11 +108,38 @@ impl<M> Dock<'_, M> {
             }
         }
 
-        let st = tree.state.downcast_mut::<DockState>();
+        if !dragging {
+            for (((pane, label), state), label_layout) in Pane::ALL
+                .into_iter()
+                .zip(self.children.iter_mut().skip(PANE_COUNT))
+                .zip(tree.children.iter_mut().skip(PANE_COUNT))
+                .zip(layout.children().skip(PANE_COUNT))
+            {
+                if let Some(tab) = geo.tab(pane).filter(|tab| visible(tab.bounds)) {
+                    let at = translate(tab.bounds, origin);
+                    let cursor = if cursor.is_over(at) {
+                        cursor
+                    } else {
+                        mouse::Cursor::Unavailable
+                    };
+                    label.as_widget_mut().update(
+                        state,
+                        event,
+                        label_layout,
+                        cursor,
+                        renderer,
+                        clipboard,
+                        shell,
+                        viewport,
+                    );
+                }
+            }
+        }
         let over_handle = cursor.position().filter(|_| !dragging).and_then(|pos| {
             geo.handles
                 .iter()
                 .find(|h| translate(h.hit, origin).contains(pos))
+                .copied()
         });
         let hovered = over_handle.map(|h| h.id);
         if hovered != st.hovered {
@@ -112,16 +150,33 @@ impl<M> Dock<'_, M> {
         let lifted = st.drag.is_lifted();
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                if let Some((pane, point)) = cursor.position().and_then(|point| {
+                    let local = local(point);
+                    geo.tabs()
+                        .find(|tab| visible(tab.bounds) && tab.bounds.contains(local))
+                        .map(|tab| (tab.pane, local))
+                }) && !lifted
+                {
+                    if matches!(st.drag, Drag::Settling { .. }) {
+                        st.drag = Drag::Idle;
+                    }
+                    st.tab_pressed = Some(pane);
+                    tabs::focus(st, pane);
+                    self.run(st, Input::Press(pane, point), size, shell);
+                    shell.capture_event();
+                    return;
+                }
+                st.tab_focus = Default::default();
                 // Remember which pane was used last, for keyboard moves.
-                let leaf = |k: Pane| translate(geo.leaves[k], origin);
+                let panes = geo.panes;
+                let leaf = |k: Pane| translate(panes[k], origin);
                 let under = cursor.position().and_then(|pos| {
                     Pane::ALL
                         .into_iter()
                         .find(|&k| leaf(k).contains(pos) && visible(leaf(k)))
                 });
                 if let Some(k) = under.filter(|&k| st.active != Some(k)) {
-                    st.active = Some(k);
-                    shell.publish((self.handlers.activate)(k));
+                    self.activate(st, k, shell);
                 }
                 if shell.is_event_captured() || lifted {
                     return;
@@ -137,7 +192,7 @@ impl<M> Dock<'_, M> {
                 } else if let Some(pos) = cursor.position() {
                     let title = Pane::ALL.into_iter().find(|&k| {
                         let r = leaf(k);
-                        let bar = Size::new(r.width, TITLE_H.min(r.height));
+                        let bar = Size::new(r.width, self.title_height.min(r.height));
                         visible(r) && Rectangle::new(r.position(), bar).contains(pos)
                     });
                     if let Some(k) = title {
@@ -149,16 +204,9 @@ impl<M> Dock<'_, M> {
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let Some(id) = st.resizing {
-                    if let Some(h) = geo.handles.iter().find(|h| h.id == id) {
-                        let c = translate(h.container, origin);
-                        let (pos, start, total) = match h.axis {
-                            Axis::Row => (position.x, c.x, c.width),
-                            Axis::Col => (position.y, c.y, c.height),
-                        };
-                        let avail = (total - self.spacing).max(1.0);
-                        let lo = (self.min / avail).min(0.5);
-                        let ratio =
-                            ((pos - start - self.spacing / 2.0) / avail).clamp(lo, 1.0 - lo);
+                    if let Some(h) = geo.handles.iter().find(|h| h.id == id)
+                        && let Some(ratio) = h.ratio_at(local(*position), self.spacing)
+                    {
                         shell.publish((self.handlers.resize)(id, ratio));
                     }
                     shell.capture_event();
@@ -169,13 +217,29 @@ impl<M> Dock<'_, M> {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 st.resizing = None;
+                let tab = st.tab_pressed.take();
+                let select = tab.filter(|pane| {
+                    matches!(st.drag, Drag::Pressed { .. })
+                        && st.arrangement.tab(*pane).is_some_and(|tab| {
+                            cursor
+                                .position()
+                                .is_some_and(|at| tab.bounds.contains(local(at)))
+                        })
+                });
                 self.run(st, Input::Release, size, shell);
+                if let Some(pane) = select {
+                    self.activate(st, pane, shell);
+                    shell.capture_event();
+                }
             }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
             }) if lifted => self.run(st, Input::Cancel, size, shell),
-            Event::Window(window::Event::Unfocused) => self.run(st, Input::Cancel, size, shell),
+            Event::Window(window::Event::Unfocused) => {
+                st.tab_pressed = None;
+                self.run(st, Input::Cancel, size, shell);
+            }
             _ => {}
         }
     }
@@ -198,13 +262,13 @@ impl<M> Dock<'_, M> {
         }
         let dt = spring::dt(st.last_tick, now_t);
         st.last_tick = Some(now_t);
-        let targets = self.target_geo(st, size, false).leaves;
+        let targets = self.target_geometry(st, size).panes;
         // The lifted pane glides after the pointer instead of snapping to it.
         let held = (
             st.drag.pane(),
             st.drag.at(),
             st.drag.grab(),
-            st.drag.frozen().map(|f| f.rects[f.src]),
+            st.drag.frozen().map(|f| f.home),
         );
         let pinned = if let (Some(k), Some(at), Some(grab), Some(home)) = held {
             let start = ([st.springs.cur[k].x, st.springs.cur[k].y], [0.0; 2]);
@@ -265,8 +329,14 @@ impl<M> Dock<'_, M> {
         }
         let bounds = layout.bounds();
         let origin = Vector::new(bounds.x, bounds.y);
-        let geo = self.geo(st, bounds.size());
-        let over = |h: &&super::super::geom::Handle| {
+        let geo = &st.arrangement;
+        if geo
+            .tabs()
+            .any(|tab| visible(tab.bounds) && cursor.is_over(translate(tab.bounds, origin)))
+        {
+            return mouse::Interaction::Pointer;
+        }
+        let over = |h: &&super::super::fit::FitHandle| {
             st.resizing == Some(h.id) || cursor.is_over(translate(h.hit, origin))
         };
         if let Some(h) = geo.handles.iter().find(over) {
@@ -281,7 +351,7 @@ impl<M> Dock<'_, M> {
             .zip(&tree.children)
             .zip(layout.children())
         {
-            if cursor.is_over(translate(geo.leaves[k], origin)) {
+            if cursor.is_over(translate(geo.panes[k], origin)) {
                 return child.as_widget().mouse_interaction(
                     state,
                     child_layout,

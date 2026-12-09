@@ -2,10 +2,14 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use iced::{Point, Rectangle, Size, Vector};
+#[cfg(test)]
+use iced::{Point, Size};
+use iced::{Rectangle, Vector};
 
+#[cfg(test)]
 use super::pane::Panes;
-use super::tree::{Axis, Node, SplitId};
+#[cfg(test)]
+use super::tree::{Axis, Node};
 
 pub(crate) use zone::{
     center_rect, dist_to_pane_zone, dist_to_rect, outer_band, pane_zone, zone_strips,
@@ -13,45 +17,26 @@ pub(crate) use zone::{
 
 mod zone;
 
-/// A divider that can be dragged.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Handle {
-    pub(crate) id: SplitId,
-    pub(crate) axis: Axis,
-    pub(crate) hit: Rectangle,
-    /// The whole area the split occupies, for converting the pointer to a ratio.
-    pub(crate) container: Rectangle,
-}
-
-/// Placed panes and dividers.
+/// Reference unfolded geometry used by dock differential tests.
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct Geo {
     pub(crate) leaves: Panes<Rectangle>,
-    pub(crate) handles: Vec<Handle>,
 }
 
 /// Per-pane openness: 1 when shown, 0 when hidden.
+#[cfg(test)]
 pub(crate) fn openness(shown: &Panes<bool>) -> Panes<f32> {
     shown.map(|on| if on { 1.0 } else { 0.0 })
 }
 
 /// Places `node` into `rect`; hidden subtrees collapse to nothing.
-pub(crate) fn place(
-    node: &Node,
-    rect: Rectangle,
-    p: &Panes<f32>,
-    spacing: f32,
-    interactive: bool,
-    out: &mut Geo,
-) {
+#[cfg(test)]
+pub(crate) fn place(node: &Node, rect: Rectangle, p: &Panes<f32>, spacing: f32, out: &mut Geo) {
     match node {
         Node::Leaf(k) => out.leaves[*k] = rect,
         Node::Split {
-            id,
-            axis,
-            ratio,
-            a,
-            b,
+            axis, ratio, a, b, ..
         } => {
             let (pa, pb) = (a.openness(p), b.openness(p));
             let total = if *axis == Axis::Row {
@@ -77,27 +62,8 @@ pub(crate) fn place(
                 }
             };
             let (ra, rb) = (slot(0.0, la), slot(la + gap, lb));
-            if interactive && pa >= 0.999 && pb >= 0.999 {
-                let g = 3.0;
-                let hit = match axis {
-                    Axis::Row => Rectangle::new(
-                        Point::new(ra.x + ra.width - g, rect.y),
-                        Size::new(spacing + 2.0 * g, rect.height),
-                    ),
-                    Axis::Col => Rectangle::new(
-                        Point::new(rect.x, ra.y + ra.height - g),
-                        Size::new(rect.width, spacing + 2.0 * g),
-                    ),
-                };
-                out.handles.push(Handle {
-                    id: *id,
-                    axis: *axis,
-                    hit,
-                    container: rect,
-                });
-            }
-            place(a, ra, p, spacing, interactive, out);
-            place(b, rb, p, spacing, interactive, out);
+            place(a, ra, p, spacing, out);
+            place(b, rb, p, spacing, out);
         }
     }
 }

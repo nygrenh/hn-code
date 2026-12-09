@@ -4,9 +4,7 @@ use crate::prelude::*;
 use iced::advanced::Renderer as _;
 use iced::{Color, Rectangle, Vector};
 
-use super::super::super::geom::{
-    Geo, center_rect, openness, outer_band, place, translate, visible, zone_strips,
-};
+use super::super::super::geom::{center_rect, outer_band, translate, visible, zone_strips};
 use super::super::super::pane::Pane;
 use super::super::super::target::Target;
 use super::super::super::tree::Zone;
@@ -42,7 +40,7 @@ impl<M> Dock<'_, M> {
         let hint = 0.07;
         renderer.with_layer(*viewport, |r| {
             // The vacated slot: a clear placeholder rather than an empty hole.
-            let home = abs(f.rects[f.src]);
+            let home = abs(f.home);
             fill(r, home, a(0.05), 10.0);
             dashed(r, home, a(0.55));
 
@@ -81,7 +79,7 @@ impl<M> Dock<'_, M> {
                 .find(|&k| k != f.src && visible(f.rects[k]) && f.rects[k].contains(at));
             let held = match pending {
                 Some(Target::Pane { to, .. }) => Some(to),
-                Some(Target::Outer(_)) | None => None,
+                Some(Target::Outer(_) | Target::Tab { .. }) | None => None,
             };
             let mut panes = Vec::new();
             for k in [under, held].into_iter().flatten() {
@@ -121,23 +119,37 @@ impl<M> Dock<'_, M> {
                             fill(r, abs(s), a(strong), 0.0);
                         }
                     }
-                    Some(Target::Pane { .. } | Target::Outer(_)) | None => {}
+                    Some(Target::Pane { .. } | Target::Outer(_) | Target::Tab { .. }) | None => {}
                 }
             }
 
-            // Once snapped: where every pane would end up.
-            if let Some(g) = &st.ghost {
-                let mut geo = Geo::default();
-                place(
-                    g,
-                    f.dock,
-                    &openness(&f.shown),
-                    self.spacing,
-                    false,
-                    &mut geo,
-                );
-                for k in Pane::ALL.into_iter().filter(|&k| visible(geo.leaves[k])) {
-                    let b = abs(geo.leaves[k]);
+            for tab in f
+                .arrangement
+                .tabs()
+                .filter(|tab| f.allowed(Target::Tab { to: tab.pane }))
+            {
+                let target = Target::Tab { to: tab.pane };
+                let strength = if pending == Some(target) {
+                    strong
+                } else {
+                    hint
+                };
+                fill(r, abs(tab.bounds), a(strength), 4.0);
+            }
+
+            // Preview the fitted body or tab of every pane in the proposed move.
+            if let Some(target) = st.ghost {
+                let arrangement = f.preview(target);
+                for k in Pane::ALL {
+                    let pane = arrangement.panes[k];
+                    let local = arrangement
+                        .tab(k)
+                        .filter(|_| k == f.src)
+                        .map_or(pane, |tab| tab.bounds);
+                    if !visible(local) {
+                        continue;
+                    }
+                    let b = abs(local);
                     if k == f.src {
                         fill(r, b, a(0.12), 10.0);
                         outline(r, b, a(0.9), 2.0, 10.0);
