@@ -93,9 +93,9 @@ fn phases<'a, M: 'a>(l: Look, flow: &'a Flow) -> Element<'a, M> {
     for phase in flow.submission.phases() {
         let (mark, color, note) = match &phase.state {
             PhaseState::Pending => ("○", p.faint, None),
-            PhaseState::Running => ("…", p.amber, Some("working")),
-            PhaseState::Done => ("✓", p.green, Some("done")),
-            PhaseState::Failed(why) => ("✗", p.red, Some(why.as_str())),
+            PhaseState::Running => ("…", p.amber, Some("working".to_owned())),
+            PhaseState::Done => ("✓", p.green, Some("done".to_owned())),
+            PhaseState::Failed(why) => ("✗", p.red, Some(why.text())),
         };
         let mut line = column![
             row![
@@ -147,7 +147,7 @@ pub(crate) fn frame<'a, M: Clone + 'a>(l: Look, c: Chrome<'a, M>) -> Element<'a,
         footer = footer.push(outline(l, "Back", wrap(Nav::Back)));
     }
     footer = footer.push(primary);
-    let mut col = column![
+    let col = column![
         header,
         anchored(
             scrollable(
@@ -166,23 +166,6 @@ pub(crate) fn frame<'a, M: Clone + 'a>(l: Look, c: Chrome<'a, M>) -> Element<'a,
     ]
     .spacing(18)
     .height(Fill);
-    if flow.confirming() {
-        col = col.push(
-            container(
-                row![
-                    l.label("Discard what you entered?", 13.0, p.text),
-                    Space::new().width(Fill),
-                    outline(l, "Keep editing", wrap(Nav::KeepEditing)),
-                    outline(l, "Discard", wrap(Nav::Discard)),
-                ]
-                .spacing(8)
-                .align_y(Center),
-            )
-            .padding(10)
-            .width(Fill)
-            .style(theme::bordered(p, theme::alpha(p.amber, 0.14), theme::R_MD)),
-        );
-    }
     col.push(footer).into()
 }
 

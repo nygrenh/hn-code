@@ -10,7 +10,7 @@ use super::ProfileAction;
 impl App {
     pub(crate) fn profile_mutate(&mut self, mutation: Mutation, action: ProfileAction) -> bool {
         let id = self.submit_id(Intent::Mutate(mutation));
-        if let Some(form) = &mut self.profiles {
+        if let Some(form) = self.layers.profiles_mut() {
             form.changing = id.map(|id| (id, action));
         }
         id.is_some()
@@ -21,7 +21,10 @@ impl App {
         id: IntentId,
         result: &Result<&IntentReply, IntentFailure>,
     ) -> bool {
-        let Some(form) = &mut self.profiles else {
+        if self.rekey_reply(id, result) {
+            return true;
+        }
+        let Some(form) = self.layers.profiles_mut() else {
             return false;
         };
         if form.checking == Some(id) {
@@ -41,8 +44,13 @@ impl App {
         }
         if form.search.asked.is_some_and(|asked| asked.id == id) {
             match result {
-                Ok(IntentReply::Models(page)) => self.models_reply(id, page),
-                Ok(_) => form.search.asked = None,
+                Ok(reply) => {
+                    if let IntentReply::Models(page) = reply {
+                        self.models_reply(id, page);
+                    } else {
+                        form.search.asked = None;
+                    }
+                }
                 Err(failure) => self.models_failed(id, failure),
             }
             return true;
@@ -51,15 +59,17 @@ impl App {
             return false;
         };
         let failure = match result {
-            Ok(IntentReply::Profile(profile, _)) => {
-                match kind {
-                    ProfileAction::Create => self.profile_added(profile.id.master(), profile),
-                    ProfileAction::Save => self.profile_updated(profile.id.master(), profile),
-                    ProfileAction::Key => self.profile_rekeyed(profile.id.master(), profile),
+            Ok(reply) => {
+                if let IntentReply::Profile(profile, _) = reply {
+                    match kind {
+                        ProfileAction::Create => self.profile_added(profile.id.master(), profile),
+                        ProfileAction::Save => self.profile_updated(profile.id.master(), profile),
+                        ProfileAction::Key => self.profile_rekeyed(profile.id.master(), profile),
+                    }
+                    return true;
                 }
-                return true;
+                IntentFailure::MalformedResponse
             }
-            Ok(_) => IntentFailure::MalformedResponse,
             Err(failure) => failure.clone(),
         };
         match kind {

@@ -87,7 +87,9 @@ impl From<&ProfileParams> for ParamsDraft {
             ReasoningChoice::Budget(tokens) => {
                 (ReasoningMode::Budget, ReasoningLevel::Medium, Some(tokens))
             }
-            _ => (ReasoningMode::Default, ReasoningLevel::Medium, None),
+            ReasoningChoice::Default | ReasoningChoice::Unknown(_) => {
+                (ReasoningMode::Default, ReasoningLevel::Medium, None)
+            }
         };
         Self {
             context_window: number(params.context_window_tokens),

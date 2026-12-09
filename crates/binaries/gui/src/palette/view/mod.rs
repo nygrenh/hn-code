@@ -86,12 +86,12 @@ fn item<'a>(l: Look, e: &Entry, h: &Hit, idx: usize) -> Element<'a, Message> {
 }
 
 /// The open palette over a dimmed scrim.
-pub(crate) fn view<'a>(app: &'a App, look: Look) -> Element<'a, Message> {
-    let Some(st) = app.palette.as_ref() else {
+pub(crate) fn view<'a>(app: &'a App, ctx: crate::ui::Ctx) -> Element<'a, Message> {
+    let Some(st) = app.layers.palette() else {
         return Space::new().into();
     };
-    let t = st.fade.value(standard);
-    let l = look.faded(t);
+    let t = st.fade.value_at(ctx.now, standard);
+    let l = ctx.look.faded(t);
     let p = l.pal;
     let (entries, hits) = app.palette_hits();
     let (rows, total) = rows(&hits);
@@ -228,11 +228,12 @@ pub(crate) fn view<'a>(app: &'a App, look: Look) -> Element<'a, Message> {
 /// Top-bar button that opens the palette.
 pub(crate) fn hint<'a>(l: Look) -> Element<'a, Message> {
     let p = l.pal;
+    let command = crate::app::CommandId::Palette;
     let r = row![
         icon(Icon::Search, 13.0, p.faint),
         l.label("Search or run a command", 12.5, p.muted),
         Space::new().width(Fill),
-        l.mono("Ctrl K", 10.5, p.faint)
+        l.mono(command.hint().unwrap_or_default(), 10.5, p.faint)
             .wrapping(iced::widget::text::Wrapping::None),
     ]
     .spacing(8)
@@ -241,7 +242,7 @@ pub(crate) fn hint<'a>(l: Look) -> Element<'a, Message> {
         .width(Fill)
         .padding([4, 10])
         .style(theme::outline(p))
-        .on_press(msg(PaletteMsg::Toggle));
+        .on_press(command.press());
     container(l.fx(btn, Color::TRANSPARENT, p.hover, theme::R_MD))
         .max_width(320)
         .width(Fill)

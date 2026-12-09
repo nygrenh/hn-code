@@ -8,7 +8,7 @@ use client_runtime::{ClientSnapshot, LocalStoreOperation, RuntimeEvent};
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream};
 
-use crate::app::Message;
+use crate::app::{Cause, Message};
 
 use super::Live;
 use super::snapshot;
@@ -31,9 +31,9 @@ fn event_message(event: RuntimeEvent, latest: Arc<ClientSnapshot>) -> Option<Mes
         RuntimeEvent::Client(event) => Some(Message::Client(event)),
         // Events were dropped for this reader: the snapshot is authoritative.
         RuntimeEvent::Resync { .. } => Some(snapshot_message(latest)),
-        RuntimeEvent::WrongMasterKey { master } => Some(Message::RuntimeNotice(format!(
-            "master {master} answered with a different key; not connecting to it"
-        ))),
+        RuntimeEvent::WrongMasterKey { master } => {
+            Some(Message::RuntimeNotice(Cause::WrongMaster, Some(master)))
+        }
         RuntimeEvent::LocalStoreFailed {
             master: Some(master),
             operation: LocalStoreOperation::SaveCredential | LocalStoreOperation::SaveEntry,
@@ -42,19 +42,16 @@ fn event_message(event: RuntimeEvent, latest: Arc<ClientSnapshot>) -> Option<Mes
             crate::connection::ConnMsg::CredentialSaveFailed(master, message),
         )),
         RuntimeEvent::LocalStoreFailed {
-            operation, message, ..
+            master,
+            operation,
+            message,
         } => {
-            let what = match operation {
-                LocalStoreOperation::SaveCredential => "device key",
-                LocalStoreOperation::SaveEntry => "master registry",
-                _ => "local store",
-            };
-            Some(Message::RuntimeNotice(format!(
-                "{what} could not be saved: {message}"
-            )))
+            tracing::warn!(?operation, %message, "local store operation failed");
+            Some(Message::RuntimeNotice(Cause::Store(operation), master))
         }
         RuntimeEvent::TaskFailed { task } => {
-            Some(Message::RuntimeNotice(format!("client task {task} failed")))
+            tracing::warn!(task, "runtime task failed");
+            Some(Message::RuntimeNotice(Cause::TaskStopped, None))
         }
         _ => None,
     }

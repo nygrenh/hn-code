@@ -45,17 +45,27 @@ impl App {
                 c.fail(format!(
                     "{text} Fix that, then paste a new connection link."
                 ));
-                self.notice = Some(text);
+                self.notice(
+                    crate::app::Severity::Error,
+                    crate::app::Cause::CredentialStore,
+                    Some(master),
+                );
             }
             ConnMsg::ConnectGo => return self.connect_go(),
             ConnMsg::ConnectMode(mode) => {
-                c.add.mode = mode;
-                c.add.attempted = false;
+                if let Some(add) = self.layers.add_draft_mut() {
+                    add.mode = mode;
+                    add.attempted = false;
+                }
                 if mode == super::ConnectMode::Remote {
                     return iced::widget::operation::focus("connect-link");
                 }
             }
-            ConnMsg::ToggleReveal => c.add.reveal = !c.add.reveal,
+            ConnMsg::ToggleReveal => {
+                if let Some(add) = self.layers.add_draft_mut() {
+                    add.reveal = !add.reveal;
+                }
+            }
             ConnMsg::Device(message) => return self.device_update(message),
             ConnMsg::LocalStarted(result) => return self.local_master_started(result),
             ConnMsg::LocalDo(master, action) => return self.local_do(master, action),
@@ -63,22 +73,14 @@ impl App {
             ConnMsg::LocalDone(action, result) => return self.local_done(action, result),
             ConnMsg::OpenLog => return self.open_log_folder(),
             ConnMsg::LogOpened(result) => self.log_opened(result),
-            ConnMsg::Open => c.open = true,
+            ConnMsg::Open => self.layers.set_masters(true),
             ConnMsg::ConnectDevice => {
                 self.device_open();
                 return crate::wizard::focus_first();
             }
-            ConnMsg::Close => {
-                c.open = false;
-                c.add = super::AddForm::default();
-                // The new invite's code is not kept once the pane is gone.
-                if let Some(detail) = &mut c.detail {
-                    detail.created = None;
-                    detail.revealed = false;
-                }
-            }
+            ConnMsg::Close => self.layers.set_masters(false),
             ConnMsg::Show(master) => {
-                self.connection.open = true;
+                self.layers.set_masters(true);
                 self.select(master);
                 return self.local_refresh_for(master);
             }
@@ -87,24 +89,33 @@ impl App {
                 return self.local_refresh_for(master);
             }
             ConnMsg::AddOpen => {
-                c.open = true;
-                c.add.open = true;
-                if !c.masters.is_empty() {
-                    c.add.mode = super::ConnectMode::Remote;
+                self.layers.set_masters(true);
+                if self.layers.connect_form().is_none() {
+                    let mut add = super::AddForm::default();
+                    if !c.masters.is_empty() {
+                        add.mode = super::ConnectMode::Remote;
+                    }
+                    self.layers.set_connect_form(Some(add));
                 }
             }
-            ConnMsg::AddCancel => {
-                c.add = super::AddForm::default();
-            }
+            ConnMsg::AddCancel => self.layers.set_connect_form(None),
             ConnMsg::InviteText(text) => {
-                c.add.uri = text;
+                if let Some(add) = self.layers.add_draft_mut() {
+                    add.uri = text;
+                }
                 self.onboarding.flow.touch();
             }
             ConnMsg::LabelText(text) => {
-                c.add.label = text;
+                if let Some(add) = self.layers.add_draft_mut() {
+                    add.label = text;
+                }
                 self.onboarding.flow.touch();
             }
-            ConnMsg::DeviceNameText(text) => c.add.device_name = text,
+            ConnMsg::DeviceNameText(text) => {
+                if let Some(add) = self.layers.add_draft_mut() {
+                    add.device_name = text;
+                }
+            }
             ConnMsg::Added(Ok(_)) => {}
             ConnMsg::Added(Err(reason)) => {
                 c.pairing = None;
@@ -124,17 +135,17 @@ impl App {
                 c.fail(with_reason("The setting was not saved", &reason));
             }
             ConnMsg::RemoveAsk(master) => {
-                c.remove = Some(RemoveAsk {
+                self.layers.set_remove_master(Some(RemoveAsk {
                     master,
                     revoke: false,
-                });
+                }));
             }
             ConnMsg::RemoveRevoke(on) => {
-                if let Some(ask) = &mut c.remove {
+                if let Some(ask) = self.layers.remove_master_mut() {
                     ask.revoke = on;
                 }
             }
-            ConnMsg::RemoveCancel => c.remove = None,
+            ConnMsg::RemoveCancel => self.layers.set_remove_master(None),
             ConnMsg::RemoveConfirm => return self.confirm_remove(),
             ConnMsg::Removed(master, result) => self.removed(master, result),
             ConnMsg::DismissStatus => c.status = None,
@@ -160,21 +171,33 @@ impl App {
                     .find(|row| row.id == device)
                     .map(|row| row.name.clone())
                     .unwrap_or_default();
-                detail.rename = Some((device, name));
+                self.layers
+                    .set_device_rename(Some(crate::app::NameEdit::new(
+                        client_state::view::Q::new(master, device),
+                        name,
+                    )));
             }
             ConnMsg::RenameText(text) => {
-                if let Some((_, name)) = &mut detail.rename {
-                    *name = text;
+                if let Some(edit) = self.layers.device_rename_mut() {
+                    edit.name = text;
                 }
             }
-            ConnMsg::RenameCancel => detail.rename = None,
-            ConnMsg::RenameSubmit => self.rename_device(master),
-            ConnMsg::RevokeAsk(device) => detail.confirm_revoke = Some(device),
-            ConnMsg::RevokeCancel => detail.confirm_revoke = None,
+            ConnMsg::RenameCancel => self.layers.set_device_rename(None),
+            ConnMsg::RenameSubmit => self.rename_device(),
+            ConnMsg::RevokeAsk(device) => self
+                .layers
+                .set_revoke_device(Some(client_state::view::Q::new(master, device))),
+            ConnMsg::RevokeCancel => self.layers.set_revoke_device(None),
             ConnMsg::RevokeConfirm => {
-                if let Some(device) = detail.confirm_revoke.take() {
-                    let revoke = Mutation::RevokeDevice { master, device };
-                    self.track(Intent::Mutate(revoke), Request::RevokeDevice(master));
+                if let Some(device) = self.layers.take_revoke_device() {
+                    let revoke = Mutation::RevokeDevice {
+                        master: device.master(),
+                        device: *device.id(),
+                    };
+                    self.track(
+                        Intent::Mutate(revoke),
+                        Request::RevokeDevice(device.master()),
+                    );
                 }
             }
             ConnMsg::RevokeInvite(invite) => {
@@ -214,30 +237,34 @@ impl App {
         );
     }
 
-    fn rename_device(&mut self, master: MasterId) {
-        let Some(detail) = self.connection.detail_of(master) else {
+    fn rename_device(&mut self) {
+        let Some(edit) = self.layers.device_rename() else {
             return;
         };
-        let Some((device, name)) = detail.rename.take() else {
-            return;
-        };
-        let name = name.trim().to_owned();
+        let name = edit.name.trim().to_owned();
         if name.is_empty() || name.len() > MAX_LABEL {
-            detail.rename = Some((device, name));
             self.connection
                 .fail(format!("A device name is 1 to {MAX_LABEL} characters."));
             return;
         }
+        let target = edit.target;
         let rename = Mutation::RenameDevice {
-            master,
-            device,
+            master: target.master(),
+            device: *target.id(),
             name,
         };
-        self.track(Intent::Mutate(rename), Request::Rename(master));
+        if self.track(Intent::Mutate(rename), Request::Rename(target.master())) {
+            self.layers.set_device_rename(None);
+        }
     }
 
     /// Asks the master for a connection link; false when nothing was sent.
-    pub(in crate::connection) fn create_invite(&mut self, master: MasterId) -> bool {
+    pub(in crate::connection) fn create_invite(
+        &mut self,
+        master: MasterId,
+        label: String,
+        ttl_minutes: u32,
+    ) -> bool {
         if self.connection.invite_request.is_some()
             || self
                 .model
@@ -246,18 +273,12 @@ impl App {
         {
             return false;
         }
-        let Some(detail) = self.connection.detail_of(master) else {
-            return false;
-        };
-        let label = detail.invite_label.trim().to_owned();
         if label.len() > MAX_LABEL {
             self.connection
                 .fail(format!("A name is at most {MAX_LABEL} bytes"));
             return false;
         }
-        let ttl_s = detail.ttl_minutes.clamp(1, 15) * 60;
-        detail.created = None;
-        detail.revealed = false;
+        let ttl_s = ttl_minutes.clamp(1, 15) * 60;
         let create = Mutation::CreateInvite {
             master,
             label,
@@ -292,6 +313,7 @@ impl App {
                     Request::Pair(master) => self.connection.pair_request = Some((id, master)),
                     Request::RevokeSelf(master) => self.connection.revoke_self = Some((id, master)),
                     Request::CreateInvite(master) => {
+                        self.connection.invite_form = self.layers.device_id();
                         self.connection.invite_request = Some((id, master))
                     }
                     Request::Devices(_)

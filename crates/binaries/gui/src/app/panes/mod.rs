@@ -82,6 +82,14 @@ impl App {
     }
 
     pub(super) fn pane_update(&mut self, message: Message) -> Task<Message> {
+        if self.layers.inline().is_some()
+            && matches!(
+                message,
+                Message::Resize(..) | Message::DropPane(..) | Message::Activate(_)
+            )
+        {
+            return Task::none();
+        }
         match message {
             Message::ResetLayout => {
                 let l = layouts::default_layout();

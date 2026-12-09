@@ -275,9 +275,9 @@ fn without_a_master_setup_cannot_be_skipped_and_asks_before_discarding() {
         crate::connection::SecretText::new("hn-code://pair?x".into()),
     ))));
     onb(&mut app, OnbMsg::Nav(Nav::Esc));
-    assert!(app.onboarding.flow.confirming());
+    assert!(app.layers.confirmation().is_some());
     onb(&mut app, OnbMsg::Nav(Nav::Esc));
-    assert!(!app.onboarding.flow.confirming(), "esc keeps editing");
+    assert!(!app.layers.confirmation().is_some(), "esc keeps editing");
 }
 
 #[test]
@@ -337,10 +337,10 @@ fn the_routing_hook_opens_the_page_of_each_step() {
     );
     assert_eq!(Route::of(Step::Master, master()), None);
     onb(&mut app, OnbMsg::Nav(Nav::Primary));
-    assert_eq!(app.profiles.as_ref().unwrap().master, Some(master()));
-    app.profiles = None;
+    assert_eq!(app.layers.profiles().unwrap().master, Some(master()));
+    app.layers.set_profiles(None);
     drop(app.open_route(Route::Project(master())));
-    assert!(app.catalog.wizard.is_some());
+    assert!(app.layers.wizard().is_some());
 }
 
 /// The demo's projects and sessions behind one connected master with a profile.
@@ -384,10 +384,7 @@ fn the_palette_offers_setup_and_add_master_outside_appearance() {
         assert_eq!(entry.section, Section::Setup);
         assert!(!entry.detail.is_empty());
     }
-    assert!(matches!(
-        Cmd::Setup.message(),
-        Message::Onboarding(OnbMsg::OpenChecklist)
-    ));
+    assert!(matches!(Cmd::Setup.press(), Message::Command(Cmd::Setup)));
 }
 
 #[test]

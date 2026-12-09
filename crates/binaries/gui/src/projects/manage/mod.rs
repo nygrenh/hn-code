@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use client_state::re_exports::ProjectId;
 use client_state::view::{Mutation, ProjectView, Q};
-use iced::widget::{Space, button, column, operation, row, text, text_input};
+use iced::widget::{Space, button, column, container, operation, row, text, text_input};
 use iced::{Center, Color, Element, Fill, Task};
 
 use crate::app::{App, Message};
@@ -12,7 +12,7 @@ use crate::icons::{Icon, icon};
 use crate::theme;
 use crate::ui::{Look, MEDIUM};
 
-use super::dialog::{Dialog, DialogMsg};
+use super::dialog::DialogMsg;
 use super::state::CatalogMsg;
 
 /// Project rename field id.
@@ -28,25 +28,22 @@ impl App {
         let Some(name) = self.project(project).map(|p| p.name.clone()) else {
             return Task::none();
         };
-        let Some(dialog) = &mut self.catalog.dialog else {
+        if self.layers.dialog().is_none() {
             return Task::none();
-        };
-        dialog.rename = Some((project, name));
+        }
+        self.layers
+            .set_project_rename(Some(crate::app::NameEdit::new(project, name)));
         operation::focus(PROJECT_RENAME_ID)
     }
 
     /// Sends the rename against the revision shown; an empty or unchanged name
     /// sends nothing.
     pub(super) fn project_rename_submit(&mut self) {
-        let Some((project, name)) = self
-            .catalog
-            .dialog
-            .as_mut()
-            .and_then(|dialog| dialog.rename.take())
-        else {
+        let Some(edit) = self.layers.take_project_rename() else {
             return;
         };
-        let name = name.trim().to_owned();
+        let project = edit.target;
+        let name = edit.name.trim().to_owned();
         let Some(revision) = self
             .project(project)
             .filter(|p| !name.is_empty() && p.name != name)
@@ -68,7 +65,7 @@ impl App {
     pub(super) fn project_archive(&mut self, project: Q<ProjectId>) {
         let live = self.live_sessions(project);
         if live > 0 {
-            if let Some(dialog) = &mut self.catalog.dialog {
+            if let Some(dialog) = self.layers.dialog_mut() {
                 dialog.note = Some(archive_blocked(live));
             }
             return;
@@ -133,18 +130,10 @@ fn rename_field<'a>(l: Look, value: &'a str) -> Element<'a, Message> {
 pub(super) fn project_line<'a>(
     l: Look,
     app: &'a App,
-    dialog: &'a Dialog,
     project: &'a ProjectView,
 ) -> Element<'a, Message> {
     let p = l.pal;
-    let renaming = dialog
-        .rename
-        .as_ref()
-        .filter(|(id, _)| *id == project.id)
-        .map(|(_, value)| value.as_str());
-    let head: Element<'a, Message> = if let Some(value) = renaming {
-        rename_field(l, value)
-    } else {
+    let head: Element<'a, Message> = {
         let sessions = app.model.sessions_in(project.id).count();
         let mut head = row![
             icon(Icon::Folder, 14.0, p.muted),
@@ -199,4 +188,24 @@ pub(super) fn project_line<'a>(
     .spacing(3)
     .padding([6, 4])
     .into()
+}
+
+pub(crate) fn rename_view<'a>(
+    l: Look,
+    edit: &'a crate::app::NameEdit<ProjectId>,
+) -> Element<'a, Message> {
+    let panel = container(
+        column![
+            l.label("Rename project", 15.0, l.pal.text),
+            rename_field(l, &edit.name),
+        ]
+        .spacing(10),
+    )
+    .max_width(460)
+    .padding(18)
+    .style(theme::bordered(l.pal, l.pal.surface, theme::R_MD));
+    container(panel)
+        .center(Fill)
+        .style(theme::flat(theme::alpha(l.pal.bg, 0.6)))
+        .into()
 }

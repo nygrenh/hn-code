@@ -25,7 +25,7 @@ pub(super) fn send(app: &mut App, message: WizardMsg) {
 /// Presses Next until the review shows.
 pub(super) fn to_review(app: &mut App) {
     for _ in 0..10 {
-        if app.catalog.wizard.as_ref().is_none_or(|w| w.flow.is_last()) {
+        if app.layers.wizard().is_none_or(|w| w.flow.is_last()) {
             return;
         }
         go(app, Nav::Primary);
@@ -73,13 +73,13 @@ fn project_wizard_checks_the_folder_names_it_and_registers_once() {
     drop(app.view());
     send(&mut app, WizardMsg::Folder("relative/path".into()));
     go(&mut app, Nav::Primary);
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     assert_eq!(w.flow.current(), 0);
     assert!(app.wizard_folder_issue(w).is_some());
     drop(app.view());
     send(&mut app, WizardMsg::Folder("/master/my-repo".into()));
     go(&mut app, Nav::Primary);
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     assert_eq!(w.name_shown(), "my-repo");
     go(&mut app, Nav::Primary);
     drop(app.view());
@@ -101,7 +101,7 @@ fn project_wizard_checks_the_folder_names_it_and_registers_once() {
     );
     drop(app.view());
     go(&mut app, Nav::Primary);
-    let next = app.catalog.wizard.as_ref().unwrap();
+    let next = app.layers.wizard().unwrap();
     assert_eq!(next.kind, Kind::Session);
     assert_eq!(next.project, Some(project.id));
 }
@@ -111,17 +111,25 @@ fn stale_folder_answers_are_ignored() {
     let (mut app, _) = demo();
     send(&mut app, WizardMsg::Open(Kind::Project));
     send(&mut app, WizardMsg::Folder("/master/my-repo".into()));
-    app.catalog.wizard.as_mut().unwrap().checking = Some(7);
-    send(&mut app, WizardMsg::FolderChecked(6, Err("old".into())));
-    assert!(app.catalog.wizard.as_ref().unwrap().folder_error.is_none());
-    let gone = Err("That folder does not exist".to_owned());
-    send(&mut app, WizardMsg::FolderChecked(7, gone));
-    let w = app.catalog.wizard.as_ref().unwrap();
+    app.layers.wizard_mut().unwrap().checking = Some(7);
+    let layer = app.layers.wizard_id().unwrap();
+    send(
+        &mut app,
+        WizardMsg::FolderChecked(
+            layer,
+            6,
+            Err(crate::projects::wizard::FolderCheckError::Read),
+        ),
+    );
+    assert!(app.layers.wizard().unwrap().folder_error.is_none());
+    let gone = Err(crate::projects::wizard::FolderCheckError::Missing);
+    send(&mut app, WizardMsg::FolderChecked(layer, 7, gone));
+    let w = app.layers.wizard().unwrap();
     assert!(w.checking.is_none() && w.folder_error.is_some());
     send(&mut app, WizardMsg::Close);
     go(&mut app, Nav::Discard);
-    send(&mut app, WizardMsg::FolderChecked(7, Ok(())));
-    assert!(app.catalog.wizard.is_none());
+    send(&mut app, WizardMsg::FolderChecked(layer, 7, Ok(())));
+    assert!(app.layers.wizard().is_none());
 }
 
 #[test]
@@ -132,7 +140,7 @@ fn settings_wizard_blocks_a_no_op_and_sends_only_the_changed_fields() {
     send(&mut app, WizardMsg::Open(Kind::Settings(session)));
     recorder.take();
     to_review(&mut app);
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     assert_eq!(
         app.wizard_blocked(w).as_deref(),
         Some("Nothing changed yet")
@@ -141,7 +149,7 @@ fn settings_wizard_blocks_a_no_op_and_sends_only_the_changed_fields() {
     assert!(recorder.take().is_empty());
     send(&mut app, WizardMsg::Wait(Wait::Seconds));
     send(&mut app, WizardMsg::WaitSeconds("bad".into()));
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     assert!(app.wizard_blocked(w).is_some());
     send(&mut app, WizardMsg::WaitSeconds("60".into()));
     drop(app.view());
@@ -223,8 +231,8 @@ fn a_failed_rules_read_shows_and_can_be_retried() {
     send(&mut app, WizardMsg::Open(Kind::Settings(session)));
     let id = read_id(&recorder);
     fail(&mut app, id, IntentFailure::Timeout);
-    assert!(app.catalog.wizard.as_ref().unwrap().rules_failed);
+    assert!(app.layers.wizard().unwrap().rules_failed);
     send(&mut app, WizardMsg::ReloadRules);
-    assert!(!app.catalog.wizard.as_ref().unwrap().rules_failed);
+    assert!(!app.layers.wizard().unwrap().rules_failed);
     assert_eq!(recorder.take().len(), 1);
 }

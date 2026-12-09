@@ -69,7 +69,7 @@ fn a_blob_is_read_at_the_negotiated_chunk_limit() {
     }
     assert!(lens.iter().all(|len| *len <= 1000), "{lens:?}");
     assert_eq!(lens.len(), 3);
-    assert!(app.queue.editing.as_ref().unwrap().ready());
+    assert!(app.layers.queue_edit().unwrap().ready());
 }
 
 #[test]
@@ -85,8 +85,11 @@ fn edit_is_unavailable_until_the_chunk_limit_is_negotiated() {
     drop(app.view());
     act(&mut app, QueueMsg::Edit(t));
     assert!(recorder.take().is_empty());
-    assert!(app.queue.editing.is_none());
-    assert_eq!(app.notice.as_deref(), Some(EDIT_UNAVAILABLE));
+    assert!(app.layers.queue_edit().is_none());
+    assert_eq!(
+        app.notices.latest_text().as_deref(),
+        Some(format!("{EDIT_UNAVAILABLE}.").as_str())
+    );
 
     // A zero limit is no limit to read with either.
     negotiate(&mut app, Some(0));
@@ -122,7 +125,7 @@ fn the_read_shows_attempts_and_retries() {
         &mut app,
         IntentStatus::Completed(IntentReply::WorkItem(read)),
     );
-    let editing = app.queue.editing.as_ref().unwrap();
+    let editing = app.layers.queue_edit().unwrap();
     assert_eq!(editing.attempts, vec![done, running]);
     assert_eq!(
         attempt_line(&done),

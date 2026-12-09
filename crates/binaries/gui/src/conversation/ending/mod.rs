@@ -3,8 +3,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{TurnOutcome, TurnState, TurnView, UsageView, WorkStatus, format_usd};
-use iced::widget::{column, container, row};
+use client_state::view::{Q, TurnOutcome, TurnState, TurnView, UsageView, WorkStatus, format_usd};
+use iced::widget::{button, column, container, row};
 use iced::{Center, Element};
 
 use crate::app::Message;
@@ -87,7 +87,11 @@ pub(super) fn working(l: Look, status: WorkStatus) -> Element<'static, Message> 
     .into()
 }
 
-pub(super) fn ending<'a>(l: Look, turn: &'a TurnView) -> Option<Element<'a, Message>> {
+pub(super) fn ending<'a>(
+    l: Look,
+    master: client_state::re_exports::MasterId,
+    turn: &'a TurnView,
+) -> Option<Element<'a, Message>> {
     let p = l.pal;
     let TurnState::Finished(f) = &turn.state else {
         return None;
@@ -106,9 +110,23 @@ pub(super) fn ending<'a>(l: Look, turn: &'a TurnView) -> Option<Element<'a, Mess
     let details = details
         .into_iter()
         .map(|line| l.label(line, 11.5, p.faint).into());
+    let replacement = client_present::turn_ending(f, turn.profile)
+        .failure
+        .and_then(|failure| match failure.next {
+            Some(client_present::NextStep::ReplaceKey {
+                profile: Some(profile),
+            }) => Some(profile),
+            _ => None,
+        })
+        .map(|profile| {
+            button(l.label("Replace key", 12.0, p.text))
+                .style(theme::outline(p))
+                .on_press(Message::ReplaceProfileKey(Q::new(master, profile)))
+        });
     Some(
         column![head]
             .extend(details)
+            .push(replacement)
             .push(usage_row(l, turn, None))
             .spacing(4)
             .into(),

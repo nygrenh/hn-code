@@ -9,7 +9,7 @@ use client_state::re_exports::{MasterId, ProjectId, SessionId, TurnId};
 use client_state::view::{IntentId, Q, SessionRow, TurnOverrides};
 use iced::widget::text_editor;
 
-use super::dialog::{Dialog, DialogMsg};
+use super::dialog::DialogMsg;
 use super::offers::{ModeChoice, Offers, ProfileChoice};
 
 /// Search results asked of each master.
@@ -23,6 +23,7 @@ pub(crate) struct EditDraft {
     pub(crate) turn: TurnId,
     /// The edited text.
     pub(crate) content: text_editor::Content,
+    pub(crate) original: String,
     pub(crate) sending: Option<IntentId>,
 }
 
@@ -48,7 +49,6 @@ pub(crate) struct SearchResults {
 /// Catalog state of the shell.
 #[derive(Debug, Default)]
 pub(crate) struct Catalog {
-    pub(crate) wizard: Option<super::wizard::Wizard>,
     /// Modes and profiles each master reported.
     pub(crate) offers: HashMap<MasterId, Offers>,
     /// Masters asked for their offers on the current connection.
@@ -57,18 +57,8 @@ pub(crate) struct Catalog {
     pub(crate) overrides: HashMap<Q<SessionId>, TurnOverrides>,
     /// Whether archived projects and sessions are listed.
     pub(crate) show_archived: bool,
-    /// The session whose action menu is open.
-    pub(crate) menu: Option<Q<SessionId>>,
-    /// The session being renamed and the new title.
-    pub(crate) rename: Option<(Q<SessionId>, String)>,
-    /// The session a delete waits on confirmation for.
-    pub(crate) confirm_delete: Option<Q<SessionId>>,
     /// Master answers to the last submitted search.
     pub(crate) results: Option<SearchResults>,
-    /// The project management dialog.
-    pub(crate) dialog: Option<Dialog>,
-    /// A user message being edited.
-    pub(crate) edit: Option<EditDraft>,
 }
 
 impl Catalog {

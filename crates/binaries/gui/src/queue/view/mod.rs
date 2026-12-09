@@ -59,12 +59,17 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         }
         Fetch::Idle | Fetch::InFlight => None,
     };
+    let ordinary_input = app.layers.inline().is_none();
     let feedback = |message| {
-        column![
-            l.label(message, 12.5, l.pal.muted),
-            retry.then(|| text_btn(l, "Try again", l.pal.text, Some(msg(QueueMsg::Refresh)))),
-        ]
-        .spacing(4)
+        crate::app::layers::gate(
+            column![
+                l.label(message, 12.5, l.pal.muted),
+                retry.then(|| text_btn(l, "Try again", l.pal.text, Some(msg(QueueMsg::Refresh)))),
+            ]
+            .spacing(4)
+            .into(),
+            ordinary_input,
+        )
     };
     let Some(view) = app.model.queue(session).filter(|v| v.loaded) else {
         return match status {
@@ -77,7 +82,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         body = body.push(feedback(message));
     }
     if let Some(banner) = banner::banner(app, l, view) {
-        body = body.push(banner);
+        body = body.push(crate::app::layers::gate(banner, ordinary_input));
     }
     let shown = lanes(view);
     if shown.is_empty() {

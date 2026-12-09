@@ -15,41 +15,17 @@ use crate::app::App;
 
 use client_state::view::{IntentId, Mutation, MutationKind, Target};
 
-fn failure_title(kind: MutationKind) -> Option<&'static str> {
-    Some(match kind {
-        MutationKind::RenameSession => "Session not renamed",
-        MutationKind::ArchiveSession => "Session not archived",
-        MutationKind::UnarchiveSession => "Session not unarchived",
-        MutationKind::DeleteSession => "Session not deleted",
-        MutationKind::UpdateProject => "Project not saved",
-        MutationKind::ArchiveProject => "Project not archived",
-        MutationKind::UnarchiveProject => "Project not restored",
-        MutationKind::SetActiveBranch => "Conversation path not changed",
-        MutationKind::Regenerate => "Response not regenerated",
-        MutationKind::EditAndResend => "Edited message not sent",
-        MutationKind::MoveQueueItem => "Item not moved",
-        MutationKind::ReplaceQueueItem => "Message not updated",
-        MutationKind::SetQueueItemOptions => "Delivery options not updated",
-        MutationKind::CancelQueueItem => "Item not cancelled",
-        MutationKind::Retry => "Item not retried",
-        MutationKind::Stop => "Work did not stop",
-        MutationKind::RespondApproval
-        | MutationKind::SendTurn
-        | MutationKind::RegisterProject
-        | MutationKind::CreateSession
-        | MutationKind::SetPolicy
-        | MutationKind::GenerateTitle
-        | MutationKind::AddProfile
-        | MutationKind::UpdateProfile
-        | MutationKind::SetProfileSecret
-        | MutationKind::Execute
-        | MutationKind::Commit
-        | MutationKind::Apply
-        | MutationKind::CreateInvite
-        | MutationKind::RevokeInvite
-        | MutationKind::RenameDevice
-        | MutationKind::RevokeDevice => return None,
-    })
+fn target_master(target: Target) -> MasterId {
+    match target {
+        Target::Session(id) => id.master(),
+        Target::Queue(id) => id.master(),
+        Target::Approval(id) => id.master(),
+        Target::Profile(id) => id.master(),
+        Target::Project(id) => id.master(),
+        Target::Device(id) => id.master(),
+        Target::Invite(id) => id.master(),
+        Target::Projects(id) | Target::Profiles(id) | Target::Invites(id) => id,
+    }
 }
 
 impl App {
@@ -82,11 +58,16 @@ impl App {
                     if self.project_unarchive_failed(&failure) => {}
                 (_, _, Err(IntentFailure::Discarded)) => {}
                 (_, kind, Err(failure)) => {
-                    if let Some(title) = failure_title(kind) {
-                        self.notice = Some(format!(
-                            "{title}. {}",
-                            crate::errors::human_failure(&failure)
-                        ));
+                    if crate::errors::failure_title(kind).is_some() {
+                        self.notice(
+                            crate::app::Severity::Error,
+                            crate::app::Cause::Failed {
+                                failure,
+                                context: Some(kind),
+                                target: Some(action.target),
+                            },
+                            Some(target_master(action.target)),
+                        );
                     }
                 }
                 (_, _, Ok(_)) => {}
@@ -103,26 +84,35 @@ impl App {
             return true;
         }
         if self
-            .catalog
-            .edit
-            .as_ref()
+            .layers
+            .resend()
             .is_some_and(|edit| edit.sending == Some(id))
         {
             match result {
-                Ok(_) => self.catalog.edit = None,
+                Ok(_) => self.layers.set_resend(None),
                 Err(failure) => {
-                    if let Some(edit) = &mut self.catalog.edit {
+                    if let Some(edit) = self.layers.resend_mut() {
                         edit.sending = None;
                     }
-                    self.notice = Some(crate::errors::human_failure(failure));
+                    self.notice(
+                        crate::app::Severity::Error,
+                        crate::app::Cause::Failed {
+                            failure: failure.clone(),
+                            context: Some(MutationKind::EditAndResend),
+                            target: self
+                                .layers
+                                .resend()
+                                .map(|edit| Target::Session(edit.session)),
+                        },
+                        None,
+                    );
                 }
             }
             return true;
         }
         if let Some(dialog) = self
-            .catalog
-            .dialog
-            .as_mut()
+            .layers
+            .dialog_mut()
             .filter(|dialog| dialog.registering == Some(id))
         {
             dialog.registering = None;
@@ -157,10 +147,25 @@ impl App {
         let sink = self.sink.as_ref()?;
         let profiles = sink.submit(Intent::Read(ReadRequest::ListProfiles(master)));
         let info = sink.submit(Intent::Read(ReadRequest::GetMasterInfo(master)));
-        if let Some(error) = profiles.as_ref().err().or_else(|| info.as_ref().err()) {
-            self.notice = Some(format!("Could not refresh model profiles: {error}"));
+        let profiles = match profiles {
+            Ok(id) => Some(id),
+            Err(error) => {
+                self.local_notice(
+                    crate::app::LocalOperation::RefreshOffers,
+                    error,
+                    Some(crate::app::Retry::Offers(master)),
+                );
+                None
+            }
+        };
+        if let Err(error) = info {
+            self.local_notice(
+                crate::app::LocalOperation::RefreshOffers,
+                error,
+                Some(crate::app::Retry::Offers(master)),
+            );
         }
-        profiles.ok()
+        profiles
     }
 
     pub(crate) fn profile_count_remote(&self, master: MasterId) -> Remote<usize> {
@@ -184,13 +189,8 @@ impl App {
     fn forget_session(&mut self, session: Q<SessionId>) {
         self.catalog.overrides.remove(&session);
         self.session_ui.remove(&session);
-        if self
-            .catalog
-            .edit
-            .as_ref()
-            .is_some_and(|e| e.session == session)
-        {
-            self.catalog.edit = None;
+        if self.layers.resend().is_some_and(|e| e.session == session) {
+            self.layers.set_resend(None);
         }
         if self.active == Some(session) {
             self.active = None;

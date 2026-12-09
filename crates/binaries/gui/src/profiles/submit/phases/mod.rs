@@ -6,12 +6,9 @@ use client_state::re_exports::MasterId;
 use client_state::view::{Intent, IntentFailure, Mutation, ProfileView, SecretBytes};
 
 use crate::app::App;
-use crate::errors::human_failure;
-use crate::wizard::{Effect, PhaseState, Submission};
+use crate::wizard::{Effect, PhaseFailure, PhaseState, Recovery, Submission};
 
 use super::super::{Editing, ProfileForm, Task};
-
-const OFFLINE: &str = "hn-code is not connected to the master. Reconnect it and retry";
 
 impl Task {
     const fn label(self) -> &'static str {
@@ -43,7 +40,7 @@ impl ProfileForm {
 impl App {
     /// Starts the submission of the draft.
     pub(crate) fn profile_submit(&mut self) {
-        let Some(form) = &mut self.profiles else {
+        let Some(form) = self.layers.profiles_mut() else {
             return;
         };
         if form.submitting() {
@@ -91,14 +88,18 @@ impl App {
 
     /// Sends the work of phase `index`; the phase fails when it cannot be sent.
     fn profile_send(&mut self, index: usize) {
-        let Some(form) = &self.profiles else { return };
+        let Some(form) = self.layers.profiles() else {
+            return;
+        };
         let Some(task) = form.tasks.get(index).copied() else {
             return;
         };
         if task == Task::Create && form.unsure {
             return self.profile_check(index);
         }
-        let Some(form) = &self.profiles else { return };
+        let Some(form) = self.layers.profiles() else {
+            return;
+        };
         let built = match task {
             Task::Create => form.check(&self.model).map(|checked| {
                 let master = checked.master;
@@ -135,23 +136,23 @@ impl App {
                     Task::StoreKey | Task::ReplaceKey => crate::profiles::ProfileAction::Key,
                 };
                 if !self.profile_mutate(mutation, action) {
-                    self.profile_phase_failed(OFFLINE.into());
+                    self.profile_phase_failed(PhaseFailure::MissingConnection);
                 }
             }
             Ok(None) => self.profile_phase_done(),
-            Err(why) => self.profile_phase_failed(why.into()),
+            Err(why) => self.profile_phase_failed(PhaseFailure::InvalidDraft(why)),
         }
     }
 
     /// Asks the master for its profiles and waits for them before a retry decides.
     fn profile_check(&mut self, index: usize) {
-        let master = self.profiles.as_ref().and_then(|f| f.target(&self.model));
+        let master = self.layers.profiles().and_then(|f| f.target(&self.model));
         let read = master.and_then(|master| self.refresh_offers(master));
-        let Some(form) = &mut self.profiles else {
+        let Some(form) = self.layers.profiles_mut() else {
             return;
         };
         if read.is_none() {
-            return self.profile_phase_failed(OFFLINE.into());
+            return self.profile_phase_failed(PhaseFailure::MissingConnection);
         }
         form.checking = read;
         if let Submission::Running(phases) = &mut form.flow.submission
@@ -163,7 +164,7 @@ impl App {
 
     /// The profile list answered (or failed) while a retry waited for it.
     pub(crate) fn profile_checked(&mut self, ok: bool) {
-        let Some(form) = self.profiles.as_mut().filter(|f| f.checking.is_some()) else {
+        let Some(form) = self.layers.profiles_mut().filter(|f| f.checking.is_some()) else {
             return;
         };
         form.checking = None;
@@ -175,20 +176,19 @@ impl App {
             phase.label = task.label().into();
         }
         if !ok {
-            let text = "hn-code could not check whether it was created. Retry to check again.";
-            return self.profile_phase_failed(text.into());
+            return self.profile_phase_failed(PhaseFailure::CheckUnavailable);
         }
         if self.profile_adopt() {
             return;
         }
-        if let Some(form) = &mut self.profiles {
+        if let Some(form) = self.layers.profiles_mut() {
             form.unsure = false;
         }
         self.profile_send(index);
     }
 
     fn profile_refresh_offers(&mut self) {
-        let master = self.profiles.as_ref().and_then(|f| f.target(&self.model));
+        let master = self.layers.profiles().and_then(|f| f.target(&self.model));
         if let Some(master) = master {
             let _ = self.refresh_offers(master);
         }
@@ -196,7 +196,7 @@ impl App {
 
     /// Takes over a profile an unanswered create already made, found by name.
     fn profile_adopt(&mut self) -> bool {
-        let Some(form) = &self.profiles else {
+        let Some(form) = self.layers.profiles() else {
             return false;
         };
         let name = form.name.trim();
@@ -206,7 +206,7 @@ impl App {
             .and_then(|offers| offers.profiles.iter().find(|p| p.name == name))
             .cloned();
         let Some(found) = found else { return false };
-        if let Some(form) = &mut self.profiles {
+        if let Some(form) = self.layers.profiles_mut() {
             form.unsure = false;
             form.editing = Some(Editing { original: found });
             form.replace_key = !form.secret.is_blank();
@@ -217,7 +217,7 @@ impl App {
 
     /// Marks the running phase done and starts the next, if any.
     fn profile_phase_done(&mut self) {
-        let Some(form) = &mut self.profiles else {
+        let Some(form) = self.layers.profiles_mut() else {
             return;
         };
         let Some(index) = form.running() else { return };
@@ -231,18 +231,18 @@ impl App {
         }
     }
 
-    fn profile_phase_failed(&mut self, text: String) {
-        if let Some(form) = &mut self.profiles
+    fn profile_phase_failed(&mut self, cause: PhaseFailure) {
+        if let Some(form) = self.layers.profiles_mut()
             && let Some(index) = form.running()
         {
-            form.flow.submission.set(index, PhaseState::Failed(text));
+            form.flow.submission.set(index, PhaseState::Failed(cause));
         }
     }
 
     /// The wizard waits on a reply of `task`.
     fn waiting_for(&self, task: impl Fn(Task) -> bool) -> bool {
-        self.profiles
-            .as_ref()
+        self.layers
+            .profiles()
             .is_some_and(|f| f.running_task().is_some_and(task))
     }
 
@@ -254,7 +254,7 @@ impl App {
         if !self.waiting_for(|t| t == Task::Create) {
             return;
         }
-        if let Some(form) = &mut self.profiles {
+        if let Some(form) = self.layers.profiles_mut() {
             // From here on the draft edits the created profile, so a retry never adds twice.
             form.editing = Some(Editing {
                 original: profile.clone(),
@@ -275,7 +275,7 @@ impl App {
         if !self.waiting_for(|t| t == Task::Save) {
             return;
         }
-        if let Some(form) = &mut self.profiles {
+        if let Some(form) = self.layers.profiles_mut() {
             form.editing = Some(Editing {
                 original: profile.clone(),
             });
@@ -288,7 +288,7 @@ impl App {
         if !self.waiting_for(|t| matches!(t, Task::StoreKey | Task::ReplaceKey)) {
             return;
         }
-        if let Some(form) = &mut self.profiles {
+        if let Some(form) = self.layers.profiles_mut() {
             form.editing = Some(Editing {
                 original: profile.clone(),
             });
@@ -308,8 +308,8 @@ impl App {
 
     pub(crate) fn phase_failure(&mut self, failure: &IntentFailure) -> bool {
         let waiting = self
-            .profiles
-            .as_ref()
+            .layers
+            .profiles()
             .is_some_and(|f| f.running().is_some());
         if waiting {
             let unsure = matches!(
@@ -317,18 +317,19 @@ impl App {
                 IntentFailure::Timeout | IntentFailure::ConnectionLost | IntentFailure::Abandoned
             );
             let creating = self
-                .profiles
-                .as_ref()
+                .layers
+                .profiles()
                 .is_some_and(|f| f.running_task() == Some(Task::Create));
-            let mut text = human_failure(failure);
-            if unsure && creating {
-                text.push_str(" The profile may have been created; retrying checks first.");
+            let recovery = if unsure && creating {
                 self.profile_refresh_offers();
-            }
-            if let Some(form) = &mut self.profiles {
+                Recovery::VerifyProfile
+            } else {
+                Recovery::Normal
+            };
+            if let Some(form) = self.layers.profiles_mut() {
                 form.unsure = unsure && creating;
             }
-            self.profile_phase_failed(text);
+            self.profile_phase_failed(PhaseFailure::Request(failure.clone(), recovery));
         }
         waiting
     }

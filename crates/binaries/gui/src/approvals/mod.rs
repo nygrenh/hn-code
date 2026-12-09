@@ -2,8 +2,6 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::collections::HashMap;
-
 use client_state::re_exports::{ApprovalId, SessionId};
 use client_state::view::{Actor, ApprovalState, IntentFailure, Q, Target};
 
@@ -88,30 +86,6 @@ pub(crate) fn answer(model: &Model, key: Key) -> Option<Answer> {
             by: *by,
         }),
         Err(_) => None,
-    }
-}
-
-/// Open approval editors.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Approvals {
-    drafts: HashMap<Key, Draft>,
-}
-
-impl Approvals {
-    /// The open editor of `key`.
-    pub(crate) fn draft(&self, key: Key) -> Option<&Draft> {
-        self.drafts.get(&key)
-    }
-
-    /// Drops editors of approvals no longer pending.
-    pub(crate) fn prune(&mut self, model: &Model) {
-        let pending = |key: &Key| {
-            model.transcript(key.0).is_none_or(|view| {
-                view.pending_approvals()
-                    .any(|(_, _, pending)| pending.id == key.1)
-            })
-        };
-        self.drafts.retain(|key, _| pending(key));
     }
 }
 

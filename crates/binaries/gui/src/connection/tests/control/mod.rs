@@ -167,7 +167,7 @@ fn without_a_data_dir_start_fails_with_a_message() {
 #[test]
 fn the_pane_renders_for_each_local_state() {
     let mut app = local_app(MasterPhase::Disconnected);
-    app.connection.open = true;
+    app.layers.set_masters(true);
     send(&mut app, ConnMsg::Select(master()));
     for state in [LocalState::Unknown, LocalState::Stopped, running()] {
         app.connection.local.state = state;
@@ -205,7 +205,7 @@ fn a_different_running_master_gets_no_start_offer() {
         address: "127.0.0.1:7001".into(),
         version: "0.1.0".into(),
     };
-    app.connection.open = true;
+    app.layers.set_masters(true);
     send(&mut app, ConnMsg::Select(master()));
     let c = &app.connection;
     assert!(!c.local.offers_start(c, &c.masters[0]));

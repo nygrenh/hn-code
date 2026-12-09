@@ -59,13 +59,15 @@ fn assert_key_hidden(app: &App) {
 }
 
 fn key_kept(app: &App) -> bool {
-    let form = app.profiles.as_ref().unwrap();
-    form.rekey.as_ref().is_some_and(|r| !r.secret.is_blank())
+    app.layers.rekey().is_some_and(|r| !r.secret.is_blank())
 }
 
 fn note(app: &App) -> String {
-    app.profiles
-        .as_ref()
+    if let Some(rekey) = app.layers.rekey() {
+        return rekey.issue_text().unwrap_or_default();
+    }
+    app.layers
+        .profiles()
         .unwrap()
         .note
         .clone()
@@ -106,7 +108,7 @@ fn the_new_key_is_sent_once_and_kept_only_until_stored() {
         IntentReply::Profile(updated.clone(), Replayed::No),
     );
     assert_eq!(app.catalog.offers[&master].profiles, vec![updated]);
-    assert!(app.profiles.as_ref().unwrap().rekey.is_none());
+    assert!(app.layers.rekey().is_none());
     assert_eq!(note(&app), "Replaced the key of fast");
     assert_key_hidden(&app);
 }
@@ -159,14 +161,29 @@ fn an_unknown_profile_on_the_master_is_reported() {
         status,
         action: None,
     })));
-    let form = app.profiles.as_ref().unwrap();
-    assert!(!form.rekey.as_ref().unwrap().sending);
+    assert!(app.layers.rekey().unwrap().sending.is_none());
     let text = note(&app);
     assert!(text.starts_with("The key was not replaced"), "{text}");
     assert!(!text.contains("profile not found"), "{text}");
-    assert!(app.notice.is_none());
+    assert!(app.notices.is_empty());
     assert!(key_kept(&app));
     assert_key_hidden(&app);
     pm(&mut app, ProfilesMsg::RekeyCancel);
-    assert!(app.profiles.as_ref().unwrap().rekey.is_none());
+    assert!(app.layers.rekey().is_none());
+}
+
+#[test]
+fn an_old_key_reply_leaves_the_replacement_editor_untouched() {
+    let (mut app, recorder, master, listed) = typed();
+    pm(&mut app, ProfilesMsg::RekeySubmit);
+    let (id, _) = recorder.take().remove(0);
+    pm(&mut app, ProfilesMsg::RekeyCancel);
+    pm(&mut app, ProfilesMsg::RekeyStart(master, *listed.id.id()));
+    type_key(&mut app, "new draft");
+    let replacement = app.layers.focus_key();
+    let mut updated = listed;
+    updated.has_secret = true;
+    reply(&mut app, id, IntentReply::Profile(updated, Replayed::No));
+    assert_eq!(app.layers.focus_key(), replacement);
+    assert_eq!(app.layers.rekey().unwrap().secret.expose(), "new draft");
 }

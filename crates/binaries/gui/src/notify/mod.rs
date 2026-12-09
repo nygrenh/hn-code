@@ -52,10 +52,6 @@ pub(crate) struct Toast {
     pub(crate) id: ToastId,
     /// The notification it shows.
     pub(crate) note: Notification,
-    /// One-line text.
-    pub(crate) text: String,
-    /// Whether it asks for action.
-    pub(crate) urgency: Urgency,
 }
 
 impl Toast {
@@ -67,11 +63,11 @@ impl Toast {
 
 /// One-line text and urgency of `n`, titled from `model`.
 pub(crate) fn describe(n: &Notification, model: &Model) -> (String, Urgency) {
-    let title = model
-        .row(n.session)
-        .map(|r| r.title.as_str())
-        .filter(|t| !t.is_empty())
-        .unwrap_or("a session");
+    let title = model.row(n.session).map_or_else(
+        || "Untitled session".to_owned(),
+        |row| crate::labels::session_label(model, row, true),
+    );
+    let title = crate::labels::with_master(model, n.session.master(), title);
     let urgency = match n.kind {
         NotifyKind::AwaitingApproval { .. } => Urgency::Action,
         NotifyKind::TurnFinished { .. }
@@ -108,18 +104,15 @@ impl Default for Notifier {
 impl Notifier {
     /// Shows `n`; an identical shown notification is not repeated, and the
     /// oldest is dropped beyond [`MAX_TOASTS`].
-    pub(crate) fn push(&mut self, n: &Notification, model: &Model) {
+    pub(crate) fn push(&mut self, n: &Notification) {
         if self.shown.iter().any(|t| t.note == *n) {
             return;
         }
-        let (text, urgency) = describe(n, model);
         self.next = self.next.saturating_add(1);
         let id = ToastId(self.next);
         self.shown.push(Toast {
             id,
             note: n.clone(),
-            text,
-            urgency,
         });
         if self.shown.len() > MAX_TOASTS {
             self.shown.remove(0);
@@ -187,7 +180,7 @@ impl App {
         let desktop = wants_desktop(&self.settings, self.notify.focused);
         let text = desktop.then(|| describe(n, &self.model).0);
         if self.settings.toasts {
-            self.notify.push(n, &self.model);
+            self.notify.push(n);
         }
         match text {
             Some(text) => os::send(text),

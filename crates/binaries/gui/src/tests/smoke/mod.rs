@@ -160,11 +160,11 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     let mut h = Harness::new(&live);
 
     // Pair through the masters pane with the pasted link.
-    h.send(Message::Connection(ConnMsg::Open));
+    h.send(Message::Connection(ConnMsg::AddOpen));
     h.send(Message::Connection(ConnMsg::InviteText(SecretText::new(
         link,
     ))));
-    h.app.connection.add.mode = crate::connection::ConnectMode::Remote;
+    h.app.layers.add_draft_mut().unwrap().mode = crate::connection::ConnectMode::Remote;
     h.send(Message::Connection(ConnMsg::ConnectGo));
     h.until("the master to be ready", |h| {
         h.app
@@ -210,7 +210,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
             .is_some_and(|o| o.profiles.iter().any(|p| p.name == "mock" && p.has_secret))
     })
     .await;
-    let form = h.app.profiles.take().unwrap();
+    let form = h.app.layers.take_profiles().unwrap();
     assert!(form.secret.is_blank() && !format!("{form:?}").contains(API_KEY));
     let profile: ProfileId = *h.app.catalog.offers[&row.id]
         .profiles
@@ -240,11 +240,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         h.send(Message::Catalog(CatalogMsg::Wizard(message)));
     }
     h.until("the session to be created", |h| {
-        h.app
-            .catalog
-            .wizard
-            .as_ref()
-            .is_some_and(|w| w.created.is_some())
+        h.app.layers.wizard().is_some_and(|w| w.created.is_some())
     })
     .await;
     h.send(Message::Catalog(CatalogMsg::Wizard(next())));
@@ -292,14 +288,13 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     }
     h.until("settings queued", |h| {
         h.app
-            .catalog
-            .wizard
-            .as_ref()
+            .layers
+            .wizard()
             .is_some_and(|w| w.flow.submission == crate::wizard::Submission::Done)
     })
     .await;
     h.send(Message::Catalog(CatalogMsg::Wizard(next())));
-    assert!(h.app.catalog.wizard.is_none());
+    assert!(h.app.layers.wizard().is_none());
     h.until("the updated session policy", |h| {
         h.app
             .model
@@ -345,7 +340,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         "{turn:?}"
     );
     assert_eq!((turn.usage.input, turn.usage.output), (7, 5));
-    assert!(h.app.notice.is_none(), "{:?}", h.app.notice);
+    assert!(h.app.notices.is_empty(), "{:?}", h.app.notices);
     completions.assert_async().await;
     drop(h.app.view());
 
@@ -380,7 +375,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         registry.masters().unwrap().is_empty()
     })
     .await;
-    assert!(h.app.notice.is_none(), "{:?}", h.app.notice);
+    assert!(h.app.notices.is_empty(), "{:?}", h.app.notices);
 
     drop(h);
     timeout(STEP, live.shutdown())

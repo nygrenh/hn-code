@@ -84,7 +84,10 @@ fn status<'a>(l: Look, form: &'a ProfileForm, query: &str) -> Element<'a, Messag
     if let Some(why) = &search.failed {
         return row![
             l.label(
-                format!("The catalogue could not be loaded. {why}"),
+                format!(
+                    "The catalogue could not be loaded. {}",
+                    crate::errors::human_failure(why)
+                ),
                 12.0,
                 p.red
             )

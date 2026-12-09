@@ -52,9 +52,10 @@ impl Request {
 /// What the pane says when `request` fails with `failure`.
 pub(crate) fn failure_text(request: Request, failure: &IntentFailure) -> String {
     let action = request.action();
-    let reason = match (request, failure) {
-        (Request::Pair(_), IntentFailure::Rejected(rpc)) => human_pairing(rpc),
-        _ => human_failure(failure),
+    let reason = if let (Request::Pair(_), IntentFailure::Rejected(rpc)) = (request, failure) {
+        human_pairing(rpc)
+    } else {
+        human_failure(failure)
     };
     format!("{action}. {reason}")
 }

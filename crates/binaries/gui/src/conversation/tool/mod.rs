@@ -132,7 +132,7 @@ pub(super) fn view<'a>(cx: Ctx<'a>, t: &'a ToolCallView) -> Element<'a, Message>
     } else {
         head.into()
     };
-    let mut col = column![head].spacing(6);
+    let mut col = column![crate::app::layers::gate(head, cx.layers.inline().is_none())].spacing(6);
     if let ToolCallState::Running { output, .. } = &t.state
         && let Some(out) = live_output(l, output)
     {
@@ -148,7 +148,7 @@ pub(super) fn view<'a>(cx: Ctx<'a>, t: &'a ToolCallView) -> Element<'a, Message>
     let card = CardCx {
         look: l,
         session: cx.session,
-        approvals: cx.approvals,
+        layers: cx.layers,
         model: cx.model,
         connected: cx.connected,
     };

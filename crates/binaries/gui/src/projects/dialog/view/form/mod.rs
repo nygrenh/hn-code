@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use iced::widget::{Space, button, column, pick_list, row, text_input};
+use iced::widget::{Space, button, column, row, text_input};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
@@ -45,12 +45,13 @@ pub(super) fn form<'a>(app: &'a App, l: Look, dialog: &'a Dialog) -> Element<'a,
         let selected = dialog
             .master
             .and_then(|id| masters.iter().find(|m| m.0 == id).cloned());
-        col = col.push(
-            pick_list(masters, selected, |m| msg(DialogMsg::Master(m)))
-                .placeholder("Master")
-                .text_size(l.ui(13.0))
-                .width(Fill),
-        );
+        col = col.push(crate::app::pick_button(
+            l,
+            "Master",
+            masters,
+            selected.as_ref(),
+            |m| msg(DialogMsg::Master(m)),
+        ));
     }
     col = col
         .push(input(l, "Name", &dialog.name, DialogMsg::Name))

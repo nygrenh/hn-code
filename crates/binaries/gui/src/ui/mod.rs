@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+pub(crate) use ctx::{Ctx, SizeClass};
+
 use iced::widget::{button, container, row, text, tooltip};
 use iced::{Center, Color, Element, Font, Length, Padding};
 
@@ -13,6 +15,7 @@ use crate::theme::{self, Pal};
 
 pub(crate) use shadow::{PANEL_RADIUS, modal_shadow, paint as paint_shadow, shadowed};
 
+mod ctx;
 pub(crate) mod shadow;
 
 /// Monospace face.

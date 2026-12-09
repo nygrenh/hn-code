@@ -135,3 +135,81 @@ fn a_transparent_or_unblurred_shadow_draws_little() {
     assert_eq!(rs.len(), 1);
     assert!((rs[0].alpha - 0.4).abs() < 1e-3);
 }
+
+#[test]
+fn suspended_input_does_not_receive_focus_pointer_or_enter() {
+    use crate::app::{Message, layers::gate};
+    use iced::advanced::widget::{
+        Id, Operation,
+        operation::{Outcome, focusable},
+    };
+    use iced::keyboard::{self, Key, Location, Modifiers, key};
+    use iced::widget::{column, text_input};
+    use iced::{Event, Point};
+
+    let root = column![
+        gate(
+            text_input("Composer", "message")
+                .id("test-composer")
+                .on_input(Message::SearchChanged)
+                .on_submit(Message::JumpLatest)
+                .into(),
+            false
+        ),
+        gate(
+            text_input("Rename", "new title")
+                .id("test-rename")
+                .on_input(Message::SearchChanged)
+                .on_submit(Message::ResetLayout)
+                .into(),
+            true
+        ),
+    ];
+    let mut renderer =
+        iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(14.0)));
+    let mut ui = UserInterface::build(
+        root,
+        Size::new(400.0, 300.0),
+        Cache::default(),
+        &mut renderer,
+    );
+    let mut blocked_focus = focusable::focus::<()>(Id::new("test-composer"));
+    ui.operate(&renderer, &mut blocked_focus);
+
+    let mut messages = Vec::new();
+    let mut clipboard = iced::advanced::clipboard::Null;
+    let clicked = mouse::Cursor::Available(Point::new(5.0, 5.0));
+    let _ = ui.update(
+        &[
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ],
+        clicked,
+        &mut renderer,
+        &mut clipboard,
+        &mut messages,
+    );
+    let mut focus_next = focusable::focus_next::<()>();
+    ui.operate(&renderer, &mut focus_next);
+    let Outcome::Chain(mut cycle) = focus_next.finish() else {
+        panic!("focus cycle must measure before moving");
+    };
+    ui.operate(&renderer, cycle.as_mut());
+    let enter = Key::Named(key::Named::Enter);
+    let _ = ui.update(
+        &[Event::Keyboard(keyboard::Event::KeyPressed {
+            key: enter.clone(),
+            modified_key: enter,
+            physical_key: key::Physical::Code(key::Code::Enter),
+            location: Location::Standard,
+            modifiers: Modifiers::default(),
+            text: None,
+            repeat: false,
+        })],
+        clicked,
+        &mut renderer,
+        &mut clipboard,
+        &mut messages,
+    );
+    assert!(matches!(messages.as_slice(), [Message::ResetLayout]));
+}

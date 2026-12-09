@@ -79,7 +79,12 @@ fn oversized_file_is_rejected_with_a_warning() {
     std::fs::write(&path, vec![b' '; size]).unwrap();
     let loaded = load(&path);
     assert_eq!(loaded.state, UiState::default());
-    assert!(loaded.warnings[0].contains("too large"));
+    assert!(
+        loaded.warnings[0]
+            .wording()
+            .detail
+            .is_some_and(|detail| detail.contains("too large"))
+    );
 }
 
 #[test]

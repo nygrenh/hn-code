@@ -58,6 +58,7 @@ fn malformed_invites_are_refused_locally_without_echoing_the_code() {
 fn submitting_for_a_registered_master_sends_pair_and_clears_the_field() {
     let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
     send(&mut app, ConnMsg::AddOpen);
+    send(&mut app, ConnMsg::AddOpen);
     send(&mut app, ConnMsg::InviteText(secret(&uri())));
     submit(&mut app);
     let sent = recorder.take();
@@ -67,7 +68,7 @@ fn submitting_for_a_registered_master_sends_pair_and_clears_the_field() {
     assert_eq!(*to, master());
     assert_eq!(ticket.invite_id, invite_id());
     assert_eq!(ticket.device_kind, DeviceKind::Gui);
-    assert!(app.connection.add.uri.is_blank());
+    assert!(app.layers.add_draft().unwrap().uri.is_blank());
     assert_eq!(app.connection.pairing, Some(master()));
 }
 
@@ -75,13 +76,19 @@ fn submitting_for_a_registered_master_sends_pair_and_clears_the_field() {
 fn malformed_submit_sends_nothing_and_keeps_the_link_for_correction() {
     let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
     send(&mut app, ConnMsg::AddOpen);
+    send(&mut app, ConnMsg::AddOpen);
     send(&mut app, ConnMsg::InviteText(secret(LINK)));
     submit(&mut app);
     assert!(recorder.take().is_empty());
-    assert!(!app.connection.add.uri.is_blank());
-    assert!(app.connection.add.open, "the form stays for another paste");
-    assert!(app.connection.add.attempted);
-    let why = crate::connection::connect_blocked(&app.connection, true).unwrap();
+    assert!(!app.layers.add_draft().unwrap().uri.is_blank());
+    assert!(
+        app.layers.add_draft().is_some(),
+        "the form stays for another paste"
+    );
+    assert!(app.layers.add_draft().unwrap().attempted);
+    let why =
+        crate::connection::connect_blocked(&app.connection, app.layers.add_draft().unwrap(), true)
+            .unwrap();
     assert!(why.contains("incomplete or damaged"), "{why}");
     assert!(!why.contains(CODE_HEX));
     assert_eq!(app.connection.pairing, None);
@@ -90,10 +97,11 @@ fn malformed_submit_sends_nothing_and_keeps_the_link_for_correction() {
 #[test]
 fn a_new_master_without_a_running_client_is_refused() {
     let (mut app, recorder) = app_with(None);
+    send(&mut app, ConnMsg::AddOpen);
     send(&mut app, ConnMsg::InviteText(secret(&uri())));
     submit(&mut app);
     assert!(recorder.take().is_empty());
-    assert!(app.connection.add.uri.is_blank());
+    assert!(app.layers.add_draft().unwrap().uri.is_blank());
     assert!(status(&app).contains("Restart hn-code"));
     assert_eq!(app.connection.pairing, None);
 }
@@ -101,6 +109,7 @@ fn a_new_master_without_a_running_client_is_refused() {
 #[test]
 fn secrets_never_appear_in_debug_output() {
     let (mut app, _recorder) = app_with(Some(MasterPhase::Ready));
+    send(&mut app, ConnMsg::AddOpen);
     let typed = ConnMsg::InviteText(secret(&uri()));
     assert!(!format!("{:?}", Message::Connection(typed.clone())).contains(CODE_HEX));
     send(&mut app, typed);
@@ -114,13 +123,16 @@ fn secrets_never_appear_in_debug_output() {
         link: secret(LINK),
     };
     assert!(!format!("{new:?}").contains(CODE_HEX));
-    app.connection.detail.as_mut().unwrap().created = Some(new);
-    assert!(!format!("{:?}", app.connection).contains(CODE_HEX));
+    send(&mut app, ConnMsg::ConnectDevice);
+    let origin = app.layers.device_id().unwrap();
+    app.device_created(origin, new);
+    assert!(!format!("{app:?}").contains(CODE_HEX));
 }
 
 #[test]
 fn paired_event_finishes_pairing_and_selects_the_master() {
     let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
+    send(&mut app, ConnMsg::AddOpen);
     send(&mut app, ConnMsg::InviteText(secret(&uri())));
     submit(&mut app);
     recorder.take();
@@ -179,5 +191,39 @@ fn terminal_phase_while_pairing_stops_it() {
 fn pairing_required_points_to_the_masters_pane() {
     let (mut app, _recorder) = app_with(Some(MasterPhase::PairingRequired));
     event(&mut app, ClientEvent::PairingRequired { master: master() });
-    assert!(app.notice.as_deref().unwrap().contains("Open Masters"));
+    assert!(
+        app.notices
+            .latest_text()
+            .as_deref()
+            .unwrap()
+            .contains("Pair this device")
+    );
+}
+
+#[test]
+fn pairing_completion_preserves_a_replacement_connection_form() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
+    send(&mut app, ConnMsg::AddOpen);
+    send(&mut app, ConnMsg::InviteText(secret(&uri())));
+    submit(&mut app);
+    recorder.take();
+    let original = app.layers.add_draft_id().unwrap();
+    send(&mut app, ConnMsg::AddCancel);
+    send(&mut app, ConnMsg::AddOpen);
+    let replacement = app.layers.add_draft_id().unwrap();
+    assert_ne!(original, replacement);
+    send(&mut app, ConnMsg::InviteText(secret("new link draft")));
+    event(
+        &mut app,
+        ClientEvent::Paired {
+            master: master(),
+            device: own_device(),
+            device_name: "laptop".into(),
+        },
+    );
+    assert_eq!(app.layers.add_draft_id(), Some(replacement));
+    assert_eq!(
+        app.layers.add_draft().unwrap().uri.expose(),
+        "new link draft"
+    );
 }

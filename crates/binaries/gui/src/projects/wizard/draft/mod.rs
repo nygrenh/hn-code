@@ -1,7 +1,7 @@
 //! The draft a wizard collects and the progress of its submission.
 use crate::prelude::*;
 
-use client_state::re_exports::{MasterId, ProfileId, ProjectId, RuleId, SessionId};
+use client_state::re_exports::{MasterId, ProjectId, RuleId, SessionId};
 use client_state::view::{
     AllowRule, ApprovalTimeoutChange, IntentId, Mode, Q, RuleMatcher, SessionRuleView, ToolEffect,
 };
@@ -63,11 +63,7 @@ pub(crate) struct Wizard {
     pub(crate) wait: Wait,
     pub(crate) wait_text: String,
     pub(crate) title: String,
-    /// The model page has the screen; the draft waits behind it.
-    pub(crate) away: bool,
-    /// Profiles that existed when the draft left for the model page.
-    pub(crate) known_profiles: Vec<ProfileId>,
-    /// Phases of the submission, parallel to the flow's phase list.
+    /// Phases of the submission, parallel to the flow.
     pub(crate) jobs: Vec<Job>,
     /// The request in flight.
     pub(crate) pending: Option<IntentId>,
@@ -81,13 +77,11 @@ pub(crate) struct Wizard {
     pub(crate) created: Option<Q<SessionId>>,
     /// Sessions of the project before the create was sent.
     pub(crate) known_sessions: Vec<Q<SessionId>>,
-    /// The leave question is showing.
-    pub(crate) leaving: bool,
     /// The folder check in flight, by number.
     pub(crate) checking: Option<u64>,
     pub(crate) checks: u64,
     /// Why the folder was refused, shown on its field.
-    pub(crate) folder_error: Option<String>,
+    pub(crate) folder_error: Option<super::folder::Issue>,
     /// The folder last seen to be a repository on this computer.
     pub(crate) folder_ok: Option<String>,
     /// Why the typed rule cannot be added.
@@ -124,8 +118,6 @@ impl Wizard {
             wait: Wait::Keep,
             wait_text: String::new(),
             title: String::new(),
-            away: false,
-            known_profiles: Vec::new(),
             jobs: Vec::new(),
             pending: None,
             conflict: false,
@@ -133,7 +125,6 @@ impl Wizard {
             registered: None,
             created: None,
             known_sessions: Vec::new(),
-            leaving: false,
             checking: None,
             checks: 0,
             folder_error: None,
@@ -239,19 +230,5 @@ impl Wizard {
     /// Whether something this wizard created exists on the master.
     pub(crate) const fn partial(&self) -> bool {
         self.registered.is_some() || self.created.is_some()
-    }
-
-    /// The first profile added since the draft left for the model page.
-    pub(crate) fn newly_added<'a>(
-        &self,
-        offered: impl IntoIterator<Item = &'a ProfileId>,
-    ) -> Option<ProfileId> {
-        if !self.away {
-            return None;
-        }
-        offered
-            .into_iter()
-            .find(|id| !self.known_profiles.contains(id))
-            .copied()
     }
 }

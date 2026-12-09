@@ -234,7 +234,7 @@ fn cancel_closes_the_editor_and_sends_nothing() {
     let key = pending_approval(&app);
     send(&mut app, ApprovalMsg::Remember(key));
     send(&mut app, ApprovalMsg::Cancel(key));
-    assert!(app.approvals.draft(key).is_none());
+    assert!(app.layers.approval_draft(key).is_none());
     send(&mut app, ApprovalMsg::ApproveRemembered(key));
     assert!(recorder.take().is_empty());
 }
@@ -247,7 +247,7 @@ fn resolution_in_a_newer_snapshot_clears_answering_and_open_editors() {
     send(&mut app, ApprovalMsg::DenyOpen(key));
     let model = resolved(&app, key, Actor::Master);
     drop(app.update(Message::Snapshot(model)));
-    assert!(app.approvals.draft(key).is_none());
+    assert!(app.layers.approval_draft(key).is_none());
     drop(app.view());
 }
 

@@ -8,6 +8,7 @@ pub(crate) use dialog::{Dialog, DialogMsg, MasterChoice, view as dialog_view};
 pub(crate) use group::{Filter, ProjectGroup, groups};
 #[cfg(test)]
 pub(crate) use manage::archive_blocked;
+pub(crate) use manage::rename_view;
 pub(crate) use offers::{ModeChoice, Offers, ProfileChoice};
 pub(crate) use state::{Catalog, CatalogMsg, EditDraft};
 

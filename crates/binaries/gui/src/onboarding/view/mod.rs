@@ -69,7 +69,10 @@ fn done_page<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
 
 fn step_page<'a>(app: &'a App, l: Look, step: Step, hold: Option<Hold>) -> Element<'a, Message> {
     let (body, primary) = match step {
-        Step::Master => (master_body(app, l), connect_primary(&app.connection)),
+        Step::Master => (
+            master_body(app, l),
+            app.layers.add_draft().map_or("Connect", connect_primary),
+        ),
         Step::Device => (device_body(app, l), "Continue"),
         other => (
             handoff_body(app, l, other, hold),
@@ -104,7 +107,10 @@ fn master_body<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         explain: true,
         enter: false,
     };
-    let mut col = column![connect_form(l, c, opts)].spacing(12);
+    let Some(add) = app.layers.add_draft() else {
+        return Space::new().into();
+    };
+    let mut col = column![connect_form(l, c, add, opts)].spacing(12);
     if let Some(status) = &c.status {
         let color = if status.error { p.red } else { p.muted };
         col = col.push(l.label(status.text.as_str(), 12.5, color));

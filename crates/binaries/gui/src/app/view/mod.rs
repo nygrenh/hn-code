@@ -12,14 +12,15 @@ use crate::conversation;
 use crate::dock::{Dock, DockView, Handlers, Pane, Panes};
 use crate::icons::{Icon, icon};
 use crate::notify;
-use crate::palette::{self, pane_icon};
+use crate::palette;
 use crate::queue;
 use crate::settings;
 use crate::sidebar;
 use crate::theme;
-use crate::ui::{Look, MEDIUM};
+use crate::ui::{Look, MEDIUM, SizeClass};
 
-use super::{App, Message};
+use super::layers::gate;
+use super::{App, CommandId, Layer, Message, pane_icon};
 
 /// What a placeholder pane says.
 const fn placeholder(pane: Pane) -> &'static str {
@@ -35,9 +36,8 @@ impl App {
         use iced::widget::tooltip::Position::Bottom;
         let p = l.pal;
         let mut left = row![].spacing(8).align_y(Center);
-        if !self.sidebar {
-            let show = l.icon_btn(Icon::Sidebar, 16.0, false, Message::ToggleSidebar);
-            left = left.push(l.tip(show, "Show sidebar", Some("Ctrl B"), Bottom));
+        if !self.sidebar || SizeClass::of(self.viewport) == SizeClass::Compact {
+            left = left.push(self.command_icon(CommandId::ToggleSidebar, l, 16.0, false, Bottom));
         }
         if let Some(row) = self.active.and_then(|id| self.model.row(id)) {
             if let Some(project) = self.model.project_of(row) {
@@ -45,16 +45,27 @@ impl App {
                     .push(l.label(project.name.as_str(), 13.0, p.muted))
                     .push(icon(Icon::ChevronRight, 12.0, p.faint));
             }
-            left = left.push(l.label(row.title.as_str(), 13.0, p.text).font(MEDIUM));
+            let title = crate::labels::with_master(
+                &self.model,
+                row.id.master(),
+                crate::labels::session_label(&self.model, row, false),
+            );
+            left = left.push(l.label(title, 13.0, p.text).font(MEDIUM));
         }
         let mut right = row![].spacing(2).align_y(Center);
         if let Some(badge) = approvals::badge(self, l) {
             right = right.push(badge);
         }
-        for k in Pane::ALL {
-            let toggle = l.icon_btn(pane_icon(k), 16.0, self.vis(k), Message::TogglePane(k));
-            right = right.push(l.tip(toggle, k.title(), None, Bottom));
+        for pane in [Pane::Conversation, Pane::Queue, Pane::Activity] {
+            right = right.push(self.command_icon(
+                CommandId::TogglePane(pane),
+                l,
+                16.0,
+                self.vis(pane),
+                Bottom,
+            ));
         }
+        right = right.push(self.command_icon(CommandId::PaneMenu, l, 16.0, false, Bottom));
         let bar = row![
             left,
             Space::new().width(Fill),
@@ -113,23 +124,21 @@ impl App {
         ]
         .spacing(8)
         .align_y(Center);
-        let max_icon = if self.maximized == Some(pane) {
-            Icon::Columns
-        } else {
-            Icon::Maximize
-        };
-        title = title.push(l.icon_btn(max_icon, 13.0, false, Message::PaneMaximize(pane)));
+        let bottom = iced::widget::tooltip::Position::Bottom;
+        title =
+            title.push(self.command_icon(CommandId::MaximizePane(pane), l, 13.0, false, bottom));
         if self.visible_count() > 1 {
-            title = title.push(l.icon_btn(Icon::X, 13.0, false, Message::TogglePane(pane)));
+            title =
+                title.push(self.command_icon(CommandId::TogglePane(pane), l, 13.0, false, bottom));
         }
         let title = container(title).padding([0, 10]).height(36).center_y(36);
         let frame = column![
-            title,
+            gate(title.into(), self.layers.inline().is_none()),
             container(Space::new())
                 .width(Fill)
                 .height(1)
                 .style(theme::flat(p.border)),
-            body
+            gate(body, self.layers.pane_input(pane))
         ];
         container(frame)
             .width(Fill)
@@ -149,7 +158,8 @@ impl App {
 
     /// The whole window.
     pub(crate) fn view(&self) -> Element<'_, Message> {
-        let l = self.look();
+        let ctx = self.view_ctx();
+        let l = ctx.look;
         let p = l.pal;
         let view = DockView {
             tree: self.layout.clone(),
@@ -163,70 +173,71 @@ impl App {
             activate: Box::new(Message::Activate),
         };
         let grid = Dock::new(view, Panes::from_fn(|k| self.pane(l, k)), handlers);
-        let notice = self.notice.as_ref().map(|text| {
-            let close = button(l.label("Dismiss", 12.0, p.amber))
-                .padding([2, 8])
-                .style(theme::ghost(p, false, theme::R_SM))
-                .on_press(Message::DismissNotice);
-            container(
-                row![
-                    l.label(text.as_str(), 13.0, p.amber),
-                    Space::new().width(Fill),
-                    close
-                ]
-                .align_y(Center),
-            )
-            .width(Fill)
-            .padding([7, 14])
-            .style(theme::flat(theme::alpha(p.amber, 0.18)))
-        });
+        let shell_input = self.layers.inline().is_none();
         let main = column![
-            notice,
-            self.top_bar(l),
+            gate(super::notices::view(self, l), shell_input),
+            gate(self.top_bar(l), shell_input),
             container(grid).padding([0, 8]).height(Fill),
-            self.status_bar(l)
+            gate(self.status_bar(l), shell_input)
         ];
         let main = container(main)
             .width(Fill)
             .height(Fill)
             .style(theme::flat(p.sidebar));
         let side = row![
-            sidebar::view(self, l),
+            gate(sidebar::view(self, l), self.layers.sidebar_input()),
             container(Space::new())
                 .width(1)
                 .height(Fill)
                 .style(theme::flat(p.border)),
         ];
-        let content: Element<'_, Message> = if self.onboarding_visible() {
-            crate::onboarding::view(self, l)
-        } else {
-            row![reveal(side, self.sidebar, l.reduce).horizontal(), main].into()
-        };
-        let mut layers = vec![content];
-        if self.connection.open {
-            layers.push(connection::view(self, l));
+        let show_inline = self.sidebar && ctx.size != SizeClass::Compact;
+        let content = row![reveal(side, show_inline, l.reduce).horizontal(), main];
+        let base_active = self.layers.active_frame(None);
+        let mut layers = vec![super::layers::gate(content.into(), base_active)];
+        if let Some(toasts) = notify::view(self, l) {
+            layers.push(super::layers::gate(toasts, base_active && shell_input));
         }
-        if let Some(dialog) = crate::projects::dialog_view(self, l) {
-            layers.push(dialog);
-        }
-        if let Some(screen) = crate::profiles::view(self, l) {
-            layers.push(screen);
-        }
-        if let Some(wizard) = crate::projects::wizard::view(self, l) {
-            layers.push(wizard);
-        }
-        if let Some(device) = crate::connection::device_view(self, l) {
-            layers.push(device);
-        }
-        if let Some(modal) = &self.settings_ui {
-            layers.push(settings::view(modal, self.settings, l));
-        }
-        if let Some(toasts) = notify::view(&self.notify, l) {
-            layers.push(toasts);
-        }
-        if self.palette.is_some() {
-            layers.push(palette::view(self, l));
-        }
+        layers.extend(self.layers.iter().filter_map(|layer| {
+            let view = match layer {
+                Layer::Palette(_) => Some(palette::view(self, ctx)),
+                Layer::Settings(modal) => Some(settings::view(modal, self.settings, l)),
+                Layer::Rekey(rekey) => Some(crate::profiles::rekey_view(self, l, rekey)),
+                Layer::Profiles(form) => crate::profiles::view(self, l, form),
+                Layer::Projects(_) => crate::projects::dialog_view(self, l),
+                Layer::Wizard(_) => crate::projects::wizard::view(self, l),
+                Layer::Device(_) => crate::connection::device_view(self, l),
+                Layer::Masters => Some(connection::view(self, l)),
+                Layer::ConnectForm(form) => Some(connection::add_view(self, l, form)),
+                Layer::DeviceRename(edit) => Some(connection::device_rename_view(l, edit)),
+                Layer::ProjectRename(edit) => Some(crate::projects::rename_view(l, edit)),
+                Layer::RevokeDevice(device) => Some(connection::revoke_view(self, l, **device)),
+                Layer::RemoveMaster(ask) => Some(connection::remove_view(self, l, **ask)),
+                Layer::Setup(_) => Some(crate::onboarding::view(self, l)),
+                Layer::Choices(menu) => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| super::layers::choices_view(menu, id, l)),
+                Layer::Confirmation(confirm) => {
+                    Some(super::layers::confirm_view(self, **confirm, l))
+                }
+                Layer::Sidebar => Some(
+                    container(sidebar::view(self, l))
+                        .width(Fill)
+                        .height(Fill)
+                        .style(theme::flat(theme::alpha(p.bg, 0.45)))
+                        .into(),
+                ),
+                Layer::SessionMenu(_)
+                | Layer::SessionRename(_)
+                | Layer::DeleteSession(_)
+                | Layer::Resend(_)
+                | Layer::QueueEdit(_)
+                | Layer::ApprovalEditor(_) => None,
+            };
+            let active = self.layers.active_frame(Some(layer));
+            view.map(|view| super::layers::gate(view, active))
+        }));
         stack(layers).into()
     }
 }

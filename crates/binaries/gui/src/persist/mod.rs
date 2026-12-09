@@ -47,7 +47,34 @@ impl Default for UiState {
 #[derive(Debug, Default)]
 pub(crate) struct Loaded {
     pub(crate) state: UiState,
-    pub(crate) warnings: Vec<String>,
+    pub(crate) warnings: Vec<StateWarning>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum StateWarning {
+    Read(std::sync::Arc<Error>),
+    Corrupt,
+    Layout,
+    Sidebar,
+    Settings,
+    SavedLayout,
+}
+
+impl StateWarning {
+    pub(crate) fn wording(&self) -> client_present::Wording {
+        use client_present::Wording;
+        match self {
+            Self::Read(error) => Wording::label("Window preferences could not be read")
+                .with_detail(error.to_string()),
+            Self::Corrupt => {
+                Wording::label("Saved preferences are unreadable. Defaults are in use")
+            }
+            Self::Layout => Wording::label("The window layout could not be restored"),
+            Self::Sidebar => Wording::label("The sidebar preference could not be restored"),
+            Self::Settings => Wording::label("Appearance settings could not be restored"),
+            Self::SavedLayout => Wording::label("A saved layout could not be restored"),
+        }
+    }
 }
 
 /// Loads the state at `path`; never fails, see the module docs.
@@ -59,7 +86,7 @@ pub(crate) fn load(path: &Path) -> Loaded {
         Ok(None) => Loaded::default(),
         Err(error) => Loaded {
             state: UiState::default(),
-            warnings: vec![error.to_string()],
+            warnings: vec![StateWarning::Read(std::sync::Arc::new(error))],
         },
     }
 }
@@ -96,16 +123,9 @@ pub(crate) fn parse(bytes: &[u8]) -> Loaded {
     let root = match serde_json::from_slice::<Map<String, Value>>(bytes) {
         Ok(root) => root,
         Err(_) => {
-            loaded
-                .warnings
-                .push("ui state file is corrupt; using defaults".into());
+            loaded.warnings.push(StateWarning::Corrupt);
             return loaded;
         }
-    };
-    let mut warn = |what: &str| {
-        loaded
-            .warnings
-            .push(format!("ui state: {what}; using the default"))
     };
     let state = &mut loaded.state;
     let field = |name: &str| root.get(name).cloned();
@@ -121,11 +141,11 @@ pub(crate) fn parse(bytes: &[u8]) -> Loaded {
             state.shown = shown;
         }
         (None, None) => {}
-        _ => warn("layout is invalid"),
+        _ => loaded.warnings.push(StateWarning::Layout),
     }
     match field("sidebar").map(|v| v.as_bool()) {
         Some(Some(on)) => state.sidebar = on,
-        Some(None) => warn("sidebar flag is invalid"),
+        Some(None) => loaded.warnings.push(StateWarning::Sidebar),
         None => {}
     }
     match field("settings").map(|v| {
@@ -134,7 +154,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Loaded {
             .and_then(|s| Settings::try_from(&s).ok())
     }) {
         Some(Some(settings)) => state.settings = settings,
-        Some(None) => warn("settings are invalid"),
+        Some(None) => loaded.warnings.push(StateWarning::Settings),
         None => {}
     }
     if let Some(list) = field("layouts") {
@@ -146,7 +166,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Loaded {
             .filter_map(|l| Layout::try_from(&l).ok())
             .collect();
         if state.layouts.len() != total {
-            warn("a saved layout is invalid");
+            loaded.warnings.push(StateWarning::SavedLayout);
         }
     }
     loaded

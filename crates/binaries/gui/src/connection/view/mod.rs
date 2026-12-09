@@ -27,8 +27,15 @@ fn phase_tone(p: Pal, phase: MasterPhase) -> (Color, bool) {
     match phase {
         MasterPhase::Ready => (p.green, false),
         MasterPhase::Disconnected => (p.faint, false),
-        phase if phase.is_terminal() || phase == MasterPhase::PairingRequired => (p.red, false),
-        _ => (p.amber, true),
+        MasterPhase::Revoked
+        | MasterPhase::WrongMaster
+        | MasterPhase::VersionMismatch { .. }
+        | MasterPhase::PairingRequired => (p.red, false),
+        MasterPhase::Connecting
+        | MasterPhase::Handshaking
+        | MasterPhase::Negotiating
+        | MasterPhase::Pairing
+        | MasterPhase::Backoff { .. } => (p.amber, true),
     }
 }
 
@@ -110,18 +117,15 @@ fn list<'a>(l: Look, c: &'a Connections) -> Element<'a, Message> {
     for m in &c.masters {
         col = col.push(master_row(l, c, m));
     }
-    let add = action(l, "Add master…", (!c.add.open).then_some(ConnMsg::AddOpen));
+    let add = action(l, "Add master…", Some(ConnMsg::AddOpen));
     column![scrollable(col).height(Fill), add]
         .spacing(10)
         .width(LIST_W)
         .into()
 }
 
-fn right<'a>(l: Look, c: &'a Connections, live: bool) -> Element<'a, Message> {
+fn right<'a>(l: Look, c: &'a Connections) -> Element<'a, Message> {
     let p = l.pal;
-    if c.add.open {
-        return master::add_form(l, c, live);
-    }
     match c.selected().and_then(|id| c.entry(id)) {
         Some(m) => master::detail(l, c, m),
         None => container(l.label("Select a master, or add one.", 13.0, p.faint))
@@ -154,7 +158,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
                 .width(1)
                 .height(Fill)
                 .style(theme::flat(p.border)),
-            container(right(l, c, matches!(app.link, crate::app::Link::Live(_)))).width(Fill),
+            container(right(l, c)).width(Fill),
         ]
         .spacing(14)
         .height(Fill),
@@ -190,5 +194,90 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     mouse_area(layer)
         .on_press(msg(ConnMsg::Close))
         .interaction(mouse::Interaction::Idle)
+        .into()
+}
+
+pub(crate) fn add_view<'a>(app: &'a App, l: Look, add: &'a super::AddForm) -> Element<'a, Message> {
+    crate::wizard::modal(
+        l,
+        master::add_form(
+            l,
+            &app.connection,
+            add,
+            matches!(app.link, crate::app::Link::Live(_)),
+        ),
+    )
+}
+
+pub(crate) fn device_rename_view<'a>(
+    l: Look,
+    edit: &'a crate::app::NameEdit<client_state::re_exports::DeviceId>,
+) -> Element<'a, Message> {
+    let field = iced::widget::text_input("Device name", &edit.name)
+        .on_input(|text| msg(ConnMsg::RenameText(text)))
+        .on_submit(msg(ConnMsg::RenameSubmit))
+        .style(theme::field(l.pal))
+        .padding(8)
+        .id("rename-device");
+    edit_panel(
+        l,
+        column![
+            l.label("Rename device", 15.0, l.pal.text),
+            field,
+            row![
+                action(l, "Cancel", Some(ConnMsg::RenameCancel)),
+                action(l, "Save", Some(ConnMsg::RenameSubmit))
+            ]
+            .spacing(8),
+        ]
+        .spacing(10)
+        .into(),
+    )
+}
+
+pub(crate) fn revoke_view(
+    app: &App,
+    l: Look,
+    target: client_state::view::Q<client_state::re_exports::DeviceId>,
+) -> Element<'_, Message> {
+    let name = app
+        .connection
+        .detail
+        .as_ref()
+        .filter(|detail| detail.master == target.master())
+        .and_then(|detail| detail.devices.as_ref())
+        .and_then(|devices| devices.iter().find(|row| row.id == *target.id()))
+        .map_or("this device", |row| row.name.as_str());
+    edit_panel(
+        l,
+        column![
+            l.label(format!("Revoke access for {name}?"), 15.0, l.pal.text),
+            row![
+                action(l, "Cancel", Some(ConnMsg::RevokeCancel)),
+                danger(l, "Revoke", ConnMsg::RevokeConfirm)
+            ]
+            .spacing(8),
+        ]
+        .spacing(10)
+        .into(),
+    )
+}
+
+pub(crate) fn remove_view(app: &App, l: Look, ask: super::RemoveAsk) -> Element<'_, Message> {
+    let Some(master) = app.connection.entry(ask.master) else {
+        return Space::new().into();
+    };
+    edit_panel(l, master::remove_confirm(l, master, ask.revoke))
+}
+
+fn edit_panel(l: Look, content: Element<'_, Message>) -> Element<'_, Message> {
+    let p = l.pal;
+    let panel = container(crate::wizard::anchored(content))
+        .max_width(460)
+        .padding(18)
+        .style(theme::bordered(p, p.surface, theme::R_MD));
+    container(panel)
+        .center(Fill)
+        .style(theme::flat(theme::alpha(p.bg, 0.6)))
         .into()
 }

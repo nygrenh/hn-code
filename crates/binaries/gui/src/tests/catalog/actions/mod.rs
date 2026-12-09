@@ -18,7 +18,7 @@ fn new_session_button_opens_a_draft_without_mutation() {
     let project = app.model.list.projects[1].id;
     cat(&mut app, CatalogMsg::NewSession(project));
     assert!(recorder.take().is_empty());
-    let wizard = app.catalog.wizard.as_ref().unwrap();
+    let wizard = app.layers.wizard().unwrap();
     assert_eq!(wizard.project, Some(project));
     assert_eq!(wizard.flow.current(), 1, "starts at the model step");
     drop(app.view());
@@ -30,7 +30,7 @@ fn rename_sends_the_trimmed_title_and_an_empty_one_sends_nothing() {
     let session = app.model.list.sessions[1].id;
     cat(&mut app, CatalogMsg::StartRename(session));
     assert_eq!(
-        app.catalog.rename.as_ref().map(|(_, t)| t.as_str()),
+        app.layers.session_rename().map(|(_, t)| t.as_str()),
         Some("Explain the session actor"),
         "rename starts from the current title"
     );
@@ -47,7 +47,7 @@ fn rename_sends_the_trimmed_title_and_an_empty_one_sends_nothing() {
     cat(&mut app, CatalogMsg::RenameInput("   ".into()));
     cat(&mut app, CatalogMsg::RenameSubmit);
     assert!(recorder.intents().is_empty());
-    assert!(app.catalog.rename.is_none());
+    assert!(app.layers.session_rename().is_none());
 }
 
 #[test]
@@ -55,9 +55,9 @@ fn archive_and_unarchive_send_their_mutations_and_close_the_menu() {
     let (mut app, recorder) = demo();
     let session = app.model.list.sessions[0].id;
     cat(&mut app, CatalogMsg::Menu(session));
-    assert_eq!(app.catalog.menu, Some(session));
+    assert_eq!(app.layers.session_menu().copied(), Some(session));
     cat(&mut app, CatalogMsg::Archive(session));
-    assert!(app.catalog.menu.is_none());
+    assert!(app.layers.session_menu().copied().is_none());
     cat(&mut app, CatalogMsg::Unarchive(session));
     assert_eq!(
         recorder.intents(),
@@ -74,7 +74,7 @@ fn delete_sends_nothing_until_confirmed() {
     let session = app.model.list.sessions[2].id;
     cat(&mut app, CatalogMsg::Delete(session));
     assert!(recorder.intents().is_empty(), "asking is not deleting");
-    assert_eq!(app.catalog.confirm_delete, Some(session));
+    assert_eq!(app.layers.delete_session().copied(), Some(session));
     cat(&mut app, CatalogMsg::CancelDelete);
     cat(&mut app, CatalogMsg::ConfirmDelete);
     assert!(
@@ -117,7 +117,7 @@ fn failed_change_becomes_the_notice() {
         &request,
         IntentStatus::Failed(IntentFailure::NotConnected),
     );
-    let notice = app.notice.clone().unwrap_or_default();
+    let notice = app.notices.latest_text().unwrap_or_default();
     assert!(notice.starts_with("Session not archived"), "{notice}");
 }
 
@@ -196,7 +196,7 @@ fn register_dialog_sends_register_project_only_when_complete() {
         sent[0].0,
         IntentReply::Project(project, Replayed::No),
     );
-    let dialog = app.catalog.dialog.clone().unwrap();
+    let dialog = app.layers.dialog().unwrap();
     assert!(dialog.name.is_empty() && dialog.path.is_empty());
 }
 

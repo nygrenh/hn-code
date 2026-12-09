@@ -13,25 +13,24 @@ use crate::wizard::{Effect, Nav, Submission};
 use super::Step;
 
 impl App {
-    /// Whether keys drive the profile wizard right now.
-    pub(crate) fn profile_wizard_active(&self) -> bool {
-        self.profiles.as_ref().is_some_and(|f| f.wizard)
-    }
-
     /// Applies a navigation key or button to the wizard.
     pub(crate) fn profiles_nav(&mut self, nav: Nav) -> Task<Message> {
+        if matches!(nav, Nav::Discard) && self.layers.confirmation().is_some() {
+            self.layers.set_confirmation(None);
+        }
+
         let done = self
-            .profiles
-            .as_ref()
+            .layers
+            .profiles()
             .is_some_and(|f| matches!(f.flow.submission, Submission::Done));
         if done {
             return self.profile_done_nav(nav);
         }
         let blocked = self
-            .profiles
-            .as_ref()
+            .layers
+            .profiles()
             .and_then(|form| self.profile_blocked(form));
-        let Some(form) = &mut self.profiles else {
+        let Some(form) = self.layers.profiles_mut() else {
             return Task::none();
         };
         if !form.wizard {
@@ -40,6 +39,10 @@ impl App {
         let before = form.current_step();
         let effect = form.flow.update(nav, blocked.as_deref());
         let task = match effect {
+            Effect::ConfirmDiscard => {
+                self.ask_discard();
+                return Task::none();
+            }
             Effect::Cancel => {
                 self.profile_leave();
                 return Task::none();
@@ -56,7 +59,7 @@ impl App {
             Effect::Moved => self.profile_entered(before),
             Effect::None | Effect::Finish => Task::none(),
         };
-        if let Some(form) = &mut self.profiles {
+        if let Some(form) = self.layers.profiles_mut() {
             form.sync();
         }
         task
@@ -64,7 +67,7 @@ impl App {
 
     /// A step was entered: fills its defaults and starts what it shows.
     fn profile_entered(&mut self, before: Step) -> Task<Message> {
-        let Some(form) = &mut self.profiles else {
+        let Some(form) = self.layers.profiles_mut() else {
             return Task::none();
         };
         match form.current_step() {
@@ -94,24 +97,52 @@ impl App {
 
     /// Whether a project or session wizard waits behind this page.
     pub(crate) fn profile_returns(&self) -> bool {
-        self.catalog.wizard.as_ref().is_some_and(|w| w.away)
+        self.layers.profile_returns_to_wizard()
     }
 
     /// The done screen's main action: a project for a new profile, else close.
     pub(crate) fn profile_finish(&mut self) -> Task<Message> {
         let created = self
-            .profiles
-            .as_ref()
+            .layers
+            .profiles()
             .filter(|f| f.fresh)
             .and_then(|f| f.editing.as_ref())
-            .map(|e| e.original.id.master());
-        self.profiles = None;
-        if self.profile_returns() {
-            return Task::none();
+            .map(|e| e.original.id);
+        let parent = self.layers.profile_parent();
+        drop(self.layers.take_profiles());
+        if let Some(parent) = parent {
+            if let Some(profile) = created {
+                self.finish_child(parent, crate::app::FlowResult::ProfileCreated(profile));
+            }
+            return crate::wizard::focus_first();
         }
         match created {
-            Some(master) => self.open_route(Route::Project(master)),
-            None => Task::none(),
+            Some(profile) => self.open_route(Route::Project(profile.master())),
+            None => self.restore_layer_focus(),
+        }
+    }
+
+    pub(crate) fn finish_child(
+        &mut self,
+        parent: crate::app::LayerId,
+        result: crate::app::FlowResult,
+    ) {
+        match result {
+            crate::app::FlowResult::ProfileCreated(profile) => {
+                let choice = self
+                    .catalog
+                    .offers
+                    .get(&profile.master())
+                    .and_then(|offers| offers.profiles.iter().find(|row| row.id == profile))
+                    .map(crate::projects::wizard::choice_of);
+                if let Some(wizard) = self
+                    .layers
+                    .wizard_at(parent)
+                    .filter(|w| w.master == Some(profile.master()))
+                {
+                    wizard.profile = choice;
+                }
+            }
         }
     }
 }

@@ -6,9 +6,9 @@ use crate::prelude::*;
 use client_state::view::{ClientEvent, Intent, Mutation, Q, QueueMove};
 use iced::Task;
 
-use crate::app::{App, Message};
+use crate::app::{App, Cause, LocalOperation, Message, Retry, Severity};
 
-use super::{Change, QueueMsg, RECENT_FINISHED, Target};
+use super::{QueueMsg, RECENT_FINISHED, Target};
 
 impl App {
     /// Applies a queue pane message.
@@ -19,7 +19,11 @@ impl App {
                     && let Err(error) = sink.submit(Intent::CloseQueue(session))
                 {
                     self.queue.open = Some(session);
-                    self.notice = Some(format!("Could not refresh the queue: {error}"));
+                    self.local_notice(
+                        LocalOperation::RefreshQueue,
+                        error,
+                        Some(Retry::Queue(session)),
+                    );
                     return Task::none();
                 }
                 self.queue.refused = None;
@@ -35,7 +39,7 @@ impl App {
                     delivery: Some(delivery),
                     overrides: None,
                 };
-                self.queue_submit(Intent::Mutate(steer), Change::Steer);
+                self.queue_submit(Intent::Mutate(steer));
             }
             QueueMsg::Cancel(t) => {
                 let cancel = Mutation::CancelQueueItem {
@@ -43,7 +47,7 @@ impl App {
                     item: t.item,
                     expected_revision: Some(t.revision),
                 };
-                self.queue_submit(Intent::Mutate(cancel), Change::Cancel);
+                self.queue_submit(Intent::Mutate(cancel));
             }
             QueueMsg::Retry(t) => {
                 let retry = Mutation::Retry {
@@ -51,16 +55,16 @@ impl App {
                     item: t.item,
                     overrides: None,
                 };
-                self.queue_submit(Intent::Mutate(retry), Change::Retry);
+                self.queue_submit(Intent::Mutate(retry));
             }
             QueueMsg::Edit(t) => return self.queue_edit(t),
             QueueMsg::EditAction(action) => {
-                if let Some(editing) = self.queue.editing.as_mut().filter(|e| e.ready()) {
+                if let Some(editing) = self.layers.queue_edit_mut().filter(|e| e.ready()) {
                     editing.content.perform(action);
                 }
             }
             QueueMsg::SaveEdit => self.queue_save(),
-            QueueMsg::DiscardEdit => self.queue.editing = None,
+            QueueMsg::DiscardEdit => self.layers.set_queue_edit(None),
             QueueMsg::Resolve {
                 master,
                 intent,
@@ -71,7 +75,7 @@ impl App {
                     intent,
                     resolution,
                 };
-                self.queue_submit(resolve, Change::Resolve);
+                self.queue_submit(resolve);
             }
         }
         Task::none()
@@ -84,17 +88,22 @@ impl App {
             expected_revision: t.revision,
             to,
         };
-        self.queue_submit(Intent::Mutate(move_item), Change::Move);
+        self.queue_submit(Intent::Mutate(move_item));
     }
 
     /// Sends the edited text against the revision the edit started from.
     fn queue_save(&mut self) {
-        let Some(editing) = self.queue.editing.as_mut().filter(|e| e.ready()) else {
+        let Some(editing) = self.layers.queue_edit_mut().filter(|e| e.ready()) else {
             return;
         };
+        let target = editing.target;
         let markdown = editing.content.text().trim_end().to_owned();
         if markdown.trim().is_empty() {
-            self.notice = Some("A queued message cannot be empty".into());
+            self.notice(
+                Severity::Warning,
+                Cause::EmptyQueueMessage,
+                Some(target.session.master()),
+            );
             return;
         }
         let t = editing.target;
@@ -110,21 +119,31 @@ impl App {
                     editing.saving = Some(id);
                     editing.issue = None;
                 }
-                Err(error) => editing.issue = Some(format!("The edit was not sent: {error}")),
+                Err(error) => {
+                    editing.issue = Some(super::edit::EditProblem::SubmitSave(std::sync::Arc::new(
+                        error,
+                    )))
+                }
             }
         }
     }
 
     /// Submits a queue change and reports immediate submission failures.
-    fn queue_submit(&mut self, intent: Intent, change: Change) -> bool {
+    fn queue_submit(&mut self, intent: Intent) -> bool {
+        let kind = if let Intent::Mutate(mutation) = &intent {
+            Some(mutation.kind())
+        } else {
+            None
+        };
+        let operation = LocalOperation::QueueChange(kind);
         let Some(sink) = &self.sink else {
-            self.notice = Some("Queue changes need a running client".into());
+            self.notice(Severity::Warning, Cause::QueueRequiresApp, None);
             return false;
         };
         match sink.submit(intent) {
             Ok(_) => true,
             Err(error) => {
-                self.notice = Some(format!("{} not sent: {error}", change.text()));
+                self.local_notice(operation, error, None);
                 false
             }
         }
@@ -141,7 +160,7 @@ impl App {
             return;
         }
         self.queue.selected = None;
-        self.queue.editing = None;
+        self.layers.set_queue_edit(None);
         let Some(sink) = self.sink.clone() else {
             self.queue.open = None;
             return;
@@ -163,7 +182,11 @@ impl App {
             }
             Err(error) => {
                 self.queue.refused = Some(session);
-                self.notice = Some(format!("The queue could not be opened: {error}"));
+                self.local_notice(
+                    LocalOperation::OpenQueue,
+                    error,
+                    Some(Retry::Queue(session)),
+                );
             }
         }
     }

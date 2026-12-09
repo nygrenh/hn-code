@@ -18,7 +18,7 @@ fn at_review(app: &mut App) {
     send(app, WizardMsg::Project(project));
     send(app, WizardMsg::Profile(profile));
     to_review(app);
-    assert!(app.catalog.wizard.as_ref().unwrap().flow.is_last());
+    assert!(app.layers.wizard().unwrap().flow.is_last());
 }
 
 /// A session wizard adding a new project, on the review page.
@@ -29,7 +29,7 @@ fn adding_review(app: &mut App) {
     send(app, WizardMsg::Folder("/master/fresh".into()));
     send(app, WizardMsg::Profile(profile));
     to_review(app);
-    assert!(app.catalog.wizard.as_ref().unwrap().flow.is_last());
+    assert!(app.layers.wizard().unwrap().flow.is_last());
 }
 
 fn only(recorder: &Arc<Recorder>) -> (IntentId, Intent) {
@@ -60,7 +60,7 @@ fn partial_commit_retry_resumes_at_the_failed_phase_only() {
         Intent::Mutate(Mutation::CreateSession { project: p, .. }) if p == project.id
     ));
     fail(&mut app, id, IntentFailure::NotConnected);
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     assert_eq!(w.flow.submission.failed(), Some(1));
     assert!(w.registered.is_some());
     drop(app.view());
@@ -76,11 +76,11 @@ fn partial_commit_retry_resumes_at_the_failed_phase_only() {
         id,
         IntentReply::Session(row.clone(), Replayed::No),
     );
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     assert!(matches!(w.flow.submission, Submission::Done));
     drop(app.view());
     go(&mut app, Nav::Primary);
-    assert!(app.catalog.wizard.is_none());
+    assert!(app.layers.wizard().is_none());
     assert_eq!(app.active, Some(row.id));
 }
 
@@ -126,13 +126,13 @@ fn cancel_after_partial_commit_asks_and_can_remove_what_exists() {
     let (id, _) = only(&recorder);
     fail(&mut app, id, IntentFailure::NotConnected);
     go(&mut app, Nav::Cancel);
-    assert!(app.catalog.wizard.as_ref().unwrap().leaving);
+    assert!(app.layers.confirmation().is_some());
     drop(app.view());
     go(&mut app, Nav::Esc);
-    assert!(!app.catalog.wizard.as_ref().unwrap().leaving);
+    assert!(!app.layers.confirmation().is_some());
     go(&mut app, Nav::Cancel);
     send(&mut app, WizardMsg::Leave(Leave::Remove));
-    assert!(app.catalog.wizard.is_none());
+    assert!(app.layers.wizard().is_none());
     let (_, intent) = only(&recorder);
     assert!(matches!(
         intent,
@@ -151,7 +151,7 @@ fn keeping_after_partial_commit_removes_nothing() {
     recorder.take();
     send(&mut app, WizardMsg::Close);
     send(&mut app, WizardMsg::Leave(Leave::Keep));
-    assert!(app.catalog.wizard.is_none());
+    assert!(app.layers.wizard().is_none());
     assert!(recorder.take().is_empty());
 }
 
@@ -163,16 +163,16 @@ fn closing_while_pending_ignores_the_late_reply_and_never_double_submits() {
     go(&mut app, Nav::Primary);
     let (id, _) = only(&recorder);
     go(&mut app, Nav::Esc);
-    assert!(app.catalog.wizard.as_ref().unwrap().leaving);
+    assert!(app.layers.confirmation().is_some());
     go(&mut app, Nav::Esc);
-    assert!(!app.catalog.wizard.as_ref().unwrap().leaving);
+    assert!(!app.layers.confirmation().is_some());
     send(&mut app, WizardMsg::Close);
     send(&mut app, WizardMsg::Leave(Leave::Keep));
-    assert!(app.catalog.wizard.is_none() && app.notice.is_some());
+    assert!(app.layers.wizard().is_none() && !app.notices.is_empty());
     let before = app.active;
     let row = app.model.list.sessions[0].clone();
     reply(&mut app, id, IntentReply::Session(row, Replayed::No));
-    assert!(app.catalog.wizard.is_none());
+    assert!(app.layers.wizard().is_none());
     assert_eq!(app.active, before);
     assert!(recorder.take().is_empty());
 }
@@ -195,7 +195,7 @@ fn an_unsure_create_waits_for_the_read_and_adopts_what_it_finds() {
     go(&mut app, Nav::Primary);
     let (id, _) = only(&recorder);
     fail(&mut app, id, IntentFailure::Timeout);
-    assert!(app.catalog.wizard.as_ref().unwrap().uncertain);
+    assert!(app.layers.wizard().unwrap().uncertain);
     go(&mut app, Nav::Primary);
     let read = only_read(&recorder);
     drop(app.view());
@@ -206,7 +206,7 @@ fn an_unsure_create_waits_for_the_read_and_adopts_what_it_finds() {
     let found = renamed(&known, 0x77, "Made while waiting");
     reply(&mut app, read, sessions(vec![known, found.clone()]));
     assert!(recorder.take().is_empty());
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     assert!(matches!(w.flow.submission, Submission::Done));
     assert_eq!(w.created, Some(found.id));
 }
@@ -239,7 +239,7 @@ fn a_failed_check_keeps_the_phase_failed_without_sending() {
     go(&mut app, Nav::Primary);
     let read = only_read(&recorder);
     fail(&mut app, read, IntentFailure::Timeout);
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     assert!(w.uncertain && w.flow.submission.failed().is_some());
     assert!(recorder.take().is_empty());
 }
@@ -317,14 +317,13 @@ fn runtime_stop_marks_the_phase_unsure_without_a_blind_retry() {
     go(&mut app, Nav::Primary);
     assert_eq!(recorder.take().len(), 1);
     drop(app.update(crate::app::Message::RuntimeStopped));
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     assert!(w.uncertain && w.flow.submission.failed().is_some());
     go(&mut app, Nav::Primary);
     assert!(recorder.take().is_empty());
     assert!(
-        app.catalog
-            .wizard
-            .as_ref()
+        app.layers
+            .wizard()
             .unwrap()
             .flow
             .submission

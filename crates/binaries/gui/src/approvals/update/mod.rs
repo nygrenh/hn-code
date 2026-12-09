@@ -16,21 +16,21 @@ impl App {
             ApprovalMsg::Remember(key) => {
                 if let Some(rule) = self.suggestion(key) {
                     let draft = Draft::Remember(RuleDraft::from_rule(&rule));
-                    self.approvals.drafts.insert(key, draft);
+                    self.layers.set_approval_editor(Some((key, draft)));
                 }
             }
             ApprovalMsg::Matcher(key, kind) => {
-                if let Some(Draft::Remember(rule)) = self.approvals.drafts.get_mut(&key) {
+                if let Some(Draft::Remember(rule)) = self.layers.approval_draft_mut(key) {
                     rule.kind = kind;
                 }
             }
             ApprovalMsg::MatcherText(key, text) => {
-                if let Some(Draft::Remember(rule)) = self.approvals.drafts.get_mut(&key) {
+                if let Some(Draft::Remember(rule)) = self.layers.approval_draft_mut(key) {
                     rule.set_text(text);
                 }
             }
             ApprovalMsg::ApproveRemembered(key) => {
-                let rule = match self.approvals.drafts.get(&key) {
+                let rule = match self.layers.approval_draft(key) {
                     Some(Draft::Remember(draft)) => draft.rule(),
                     _ => None,
                 };
@@ -39,23 +39,26 @@ impl App {
                 }
             }
             ApprovalMsg::DenyOpen(key) => {
-                self.approvals
-                    .drafts
-                    .insert(key, Draft::Deny(String::new()));
+                self.layers
+                    .set_approval_editor(Some((key, Draft::Deny(String::new()))));
             }
             ApprovalMsg::DenyReason(key, text) => {
-                if let Some(Draft::Deny(reason)) = self.approvals.drafts.get_mut(&key) {
+                if let Some(Draft::Deny(reason)) = self.layers.approval_draft_mut(key) {
                     *reason = clamp_reason(text);
                 }
             }
             ApprovalMsg::Deny(key) => {
-                let reason = match self.approvals.drafts.get(&key) {
+                let reason = match self.layers.approval_draft(key) {
                     Some(Draft::Deny(reason)) => reason.trim().to_owned(),
                     _ => String::new(),
                 };
                 self.respond(key, ApprovalDecision::Deny { reason }, None);
             }
-            ApprovalMsg::Cancel(key) => drop(self.approvals.drafts.remove(&key)),
+            ApprovalMsg::Cancel(key) => {
+                if self.layers.approval_draft(key).is_some() {
+                    self.layers.set_approval_editor(None);
+                }
+            }
         }
     }
 

@@ -104,7 +104,8 @@ fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Ele
     if let Some(item) = r.item {
         summary = summary.on_press(msg(QueueMsg::Select(item)));
     }
-    let mut out = column![summary].spacing(4);
+    let ordinary_input = app.layers.inline().is_none();
+    let mut out = column![crate::app::layers::gate(summary.into(), ordinary_input)].spacing(4);
     if let (true, Some(item)) = (selected, r.item) {
         let t = Target {
             session,
@@ -114,7 +115,7 @@ fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Ele
         let pending = app
             .model
             .pending_for(client_state::view::Target::Queue(item));
-        match (&ui.editing, pending) {
+        match (app.layers.queue_edit(), pending) {
             (Some(editing), _)
                 if editing.target.item == t.item && editing.target.session == session =>
             {
@@ -131,7 +132,12 @@ fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Ele
                 };
                 out = out.push(l.label(text, 11.5, p.muted));
             }
-            (_, None) => out = out.push(actions(l, t, &r, app.edit_chunk(session).is_some())),
+            (_, None) => {
+                out = out.push(crate::app::layers::gate(
+                    actions(l, t, &r, app.edit_chunk(session).is_some()),
+                    ordinary_input,
+                ))
+            }
         }
     }
     out.into()

@@ -27,11 +27,6 @@ fn profile_line<'a>(
     } else {
         "no API key"
     };
-    let rekey = app
-        .profiles
-        .as_ref()
-        .and_then(|form| form.rekey.as_ref())
-        .filter(|r| r.master == master && r.profile == *profile.id.id());
     let small = |label: &'a str, m: ProfilesMsg| {
         button(l.label(label, 11.5, p.muted))
             .padding([2, 7])
@@ -39,11 +34,13 @@ fn profile_line<'a>(
             .on_press(msg(m))
     };
     let id = *profile.id.id();
-    let replace = (app.sink.is_some() && rekey.is_none())
+    let replace = app
+        .sink
+        .is_some()
         .then(|| small("Replace key", ProfilesMsg::RekeyStart(master, id)));
     let editing = app
-        .profiles
-        .as_ref()
+        .layers
+        .profiles()
         .and_then(|form| form.editing.as_ref())
         .is_some_and(|e| e.original.id == profile.id);
     let edit =
@@ -59,11 +56,7 @@ fn profile_line<'a>(
     .push(replace)
     .spacing(8)
     .align_y(Center);
-    let mut out = column![line].spacing(4).padding([4, 4]);
-    if let Some(rekey) = rekey {
-        out = out.push(super::super::rekey::field(l, rekey));
-    }
-    out.into()
+    column![line].spacing(4).padding([4, 4]).into()
 }
 
 pub(super) fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {

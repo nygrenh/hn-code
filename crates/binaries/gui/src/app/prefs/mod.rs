@@ -9,7 +9,7 @@ use super::App;
 impl App {
     /// Whether the settings modal is open and not closing.
     pub(crate) fn settings_open(&self) -> bool {
-        self.settings_ui.as_ref().is_some_and(|m| !m.closing())
+        self.layers.settings_ui().is_some_and(|m| !m.closing())
     }
 
     /// Sanitises and applies `next`, animating colours towards the result.
@@ -41,14 +41,14 @@ impl App {
         let reduce = s.reduce_motion;
         match msg {
             SettingsMsg::Toggle if self.settings_open() => self.settings_close(),
-            SettingsMsg::Toggle => match self.settings_ui.as_mut() {
+            SettingsMsg::Toggle => match self.layers.settings_ui_mut() {
                 Some(m) => m.reopen(reduce),
-                None => self.settings_ui = Some(Modal::opening(reduce)),
+                None => self.layers.set_settings_ui(Some(Modal::opening(reduce))),
             },
             SettingsMsg::Close => self.settings_close(),
             SettingsMsg::Frame => {
-                if self.settings_ui.as_ref().is_some_and(Modal::finished) {
-                    self.settings_ui = None;
+                if self.layers.settings_ui().is_some_and(Modal::finished) {
+                    self.layers.set_settings_ui(None);
                 }
             }
             SettingsMsg::Theme(theme) => self.apply_settings(Settings { theme, ..s }),
@@ -74,8 +74,10 @@ impl App {
 
     fn settings_close(&mut self) {
         let reduce = self.settings.reduce_motion;
-        if let Some(m) = self.settings_ui.as_mut() {
-            m.close(reduce);
+        if reduce {
+            self.layers.set_settings_ui(None);
+        } else if let Some(m) = self.layers.settings_ui_mut() {
+            m.close(false);
         }
     }
 }

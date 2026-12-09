@@ -38,7 +38,7 @@ pub(crate) fn badge(app: &App, l: Look) -> Option<Element<'_, Message>> {
     )
     .padding([3, 10])
     .style(theme::ghost(p, false, 100.0))
-    .on_press(Message::FocusPane(Pane::Activity));
+    .on_press(crate::app::CommandId::FocusPane(Pane::Activity).press());
     Some(l.tip(
         b,
         "Show waiting approvals",
@@ -64,7 +64,11 @@ fn entry<'a>(app: &'a App, l: Look, e: &'a AttentionEntry) -> Option<Element<'a,
             ("Work was interrupted", detail)
         }
         AttentionState::TurnFinished { .. } => ("Work finished", None),
-        AttentionState::None | AttentionState::Unknown(_) => return None,
+        AttentionState::None => return None,
+        AttentionState::Unknown(_) => (
+            "Session update needs attention",
+            Some("Update hn-code to read the reported state".into()),
+        ),
     };
     let title = app.model.row(e.session).map_or_else(
         || "Untitled session".to_owned(),
@@ -78,10 +82,12 @@ fn entry<'a>(app: &'a App, l: Look, e: &'a AttentionEntry) -> Option<Element<'a,
     ]
     .spacing(8)
     .align_y(Center);
-    if app.model.masters.len() > 1
-        && let Some(master) = app.model.master(e.session.master())
-    {
-        head = head.push(l.label(master.label.as_str(), 11.5, p.faint));
+    if app.model.masters.len() > 1 {
+        head = head.push(l.label(
+            crate::labels::master_label(&app.model, e.session.master()),
+            11.5,
+            p.faint,
+        ));
     }
     let mut body = column![head].spacing(4);
     if let Some(detail) = detail {
@@ -122,4 +128,30 @@ pub(crate) fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         .style(theme::scrollbar(p))
         .height(Fill)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn cleared_attention_is_filtered_but_unknown_attention_is_visible() {
+        let model = crate::demo::model().unwrap();
+        let app = App::new(model, crate::persist::UiState::default(), true, None);
+        let session = app.active.unwrap();
+        let project = *app.model.list.projects.first().unwrap().id.id();
+        let mut item = AttentionEntry {
+            session,
+            project,
+            seq: 1,
+            at: client_state::re_exports::Timestamp::now().unwrap(),
+            state: AttentionState::None,
+            resolved: None,
+        };
+        assert!(entry(&app, app.look(), &item).is_none());
+        item.state = AttentionState::Unknown(27);
+        assert!(entry(&app, app.look(), &item).is_some());
+    }
 }

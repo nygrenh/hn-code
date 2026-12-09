@@ -23,7 +23,10 @@ pub(crate) fn phase_tone(p: Pal, phase: MasterPhase) -> (Color, bool) {
         | MasterPhase::Pairing
         | MasterPhase::Backoff { .. } => (p.amber, true),
         MasterPhase::Disconnected => (p.faint, false),
-        _ => (p.red, false),
+        MasterPhase::Revoked
+        | MasterPhase::WrongMaster
+        | MasterPhase::VersionMismatch { .. }
+        | MasterPhase::PairingRequired => (p.red, false),
     }
 }
 

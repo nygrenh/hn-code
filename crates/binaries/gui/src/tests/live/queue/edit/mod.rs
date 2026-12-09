@@ -14,14 +14,14 @@ use crate::queue::QueueMsg;
 use super::{act, item_id, show, target, three, with_queue};
 
 pub(super) fn answer(app: &mut App, status: IntentStatus) {
-    if let Some(id) = app.queue.editing.as_ref().unwrap().waiting() {
+    if let Some(id) = app.layers.queue_edit().unwrap().waiting() {
         drop(app.update(Message::Client(ClientEvent::Intent {
             id,
             status,
             action: None,
         })));
     } else {
-        let target = app.queue.editing.as_ref().unwrap().target;
+        let target = app.layers.queue_edit().unwrap().target;
         let mut model = (*app.model).clone();
         let query = ReadRequest::GetWorkItem {
             session: target.session,
@@ -89,9 +89,8 @@ fn edit_reads_the_whole_item_and_saves_against_the_read_revision() {
     act(&mut app, QueueMsg::SaveEdit);
     assert!(recorder.take().is_empty());
     assert!(
-        app.queue
-            .editing
-            .as_ref()
+        app.layers
+            .queue_edit()
             .unwrap()
             .content
             .text()
@@ -109,7 +108,7 @@ fn edit_reads_the_whole_item_and_saves_against_the_read_revision() {
     drop(app.view());
     act(&mut app, QueueMsg::SaveEdit);
     assert_eq!(saved(recorder.take()), (7, format!("{long}!")));
-    assert!(app.queue.editing.as_ref().unwrap().saving.is_some());
+    assert!(app.layers.queue_edit().unwrap().saving.is_some());
 }
 
 #[test]
@@ -160,7 +159,7 @@ fn a_blob_message_is_read_in_chunks_and_saved_whole() {
         );
         offset = end;
     }
-    assert!(app.queue.editing.as_ref().unwrap().ready());
+    assert!(app.layers.queue_edit().unwrap().ready());
     act(&mut app, QueueMsg::SaveEdit);
     let (revision, markdown) = saved(recorder.take());
     assert_eq!(revision, 5);
@@ -177,13 +176,14 @@ fn a_failed_read_is_shown_and_nothing_can_be_saved() {
         &mut app,
         IntentStatus::Failed(IntentFailure::MasterUnavailable),
     );
-    let editing = app.queue.editing.as_ref().unwrap();
+    let editing = app.layers.queue_edit().unwrap();
     assert!(!editing.ready() && editing.waiting().is_none());
     assert!(
         editing
             .issue
-            .as_deref()
+            .as_ref()
             .unwrap()
+            .text()
             .starts_with("The message could not be read")
     );
     drop(app.view());
@@ -191,7 +191,7 @@ fn a_failed_read_is_shown_and_nothing_can_be_saved() {
     act(&mut app, QueueMsg::SaveEdit);
     assert!(recorder.take().is_empty());
     act(&mut app, QueueMsg::DiscardEdit);
-    assert!(app.queue.editing.is_none());
+    assert!(app.layers.queue_edit().is_none());
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn a_blob_that_fails_its_digest_is_refused() {
         &mut app,
         IntentStatus::Completed(IntentReply::BlobChunk(chunk)),
     );
-    assert!(!app.queue.editing.as_ref().unwrap().ready());
+    assert!(!app.layers.queue_edit().unwrap().ready());
     recorder.take();
     act(&mut app, QueueMsg::SaveEdit);
     assert!(recorder.take().is_empty());
@@ -233,9 +233,9 @@ fn an_empty_edit_is_not_sent_and_stays_open() {
     let status = detail(&app, 5, ContentView::Inline("text".into()));
     answer(&mut app, status);
     recorder.take();
-    app.queue.editing.as_mut().unwrap().content = text_editor::Content::with_text("  \n");
+    app.layers.queue_edit_mut().unwrap().content = text_editor::Content::with_text("  \n");
     act(&mut app, QueueMsg::SaveEdit);
     assert!(recorder.take().is_empty());
-    assert!(app.queue.editing.is_some());
-    assert!(app.notice.is_some());
+    assert!(app.layers.queue_edit().is_some());
+    assert!(!app.notices.is_empty());
 }

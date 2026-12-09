@@ -27,8 +27,6 @@ pub(crate) struct Dialog {
     pub(crate) registering: Option<IntentId>,
     /// The last outcome shown under the form.
     pub(crate) note: Option<String>,
-    /// The project being renamed and its new name.
-    pub(crate) rename: Option<(Q<ProjectId>, String)>,
 }
 
 /// Dialog events.

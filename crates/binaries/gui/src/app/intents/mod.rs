@@ -1,5 +1,4 @@
 //! Live state: runtime messages, per-session subscriptions and user intents.
-#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use std::sync::Arc;
@@ -13,7 +12,7 @@ use iced::widget::text_editor;
 
 use crate::live::Live;
 
-use super::{App, Message};
+use super::{App, Cause, LocalOperation, Message, Retry, Severity};
 
 /// Sessions followed at once; the least recently shown is closed first.
 pub(crate) const MAX_OPEN: usize = 8;
@@ -27,7 +26,31 @@ pub(crate) enum Link {
     /// The runtime is running.
     Live(Live),
     /// No runtime, with the reason shown to the user.
-    Down(String),
+    Down(LinkDown),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum LinkDown {
+    Startup(Arc<Error>),
+    MissingConfig,
+    Stopped,
+    Closing,
+}
+
+impl LinkDown {
+    pub(crate) fn wording(&self) -> client_present::Wording {
+        use client_present::Wording;
+        match self {
+            Self::Startup(error) => {
+                Wording::label("The app could not start").with_detail(error.to_string())
+            }
+            Self::MissingConfig => Wording::label("The app could not find a configuration folder"),
+            Self::Stopped => {
+                Wording::label("The app stopped").with_detail("Reopen hn-code to reconnect.")
+            }
+            Self::Closing => Wording::label("Closing"),
+        }
+    }
 }
 
 impl App {
@@ -43,17 +66,18 @@ impl App {
             }
             Message::Started(Err(reason)) => {
                 self.onboarding.enabled = false;
-                self.notice = Some(format!("The client did not start: {reason}"));
-                self.link = Link::Down(reason);
+                let reason = LinkDown::Startup(reason);
+                self.link = Link::Down(reason.clone());
+                self.notice(Severity::Error, Cause::Link(reason), None);
             }
             Message::Snapshot(model) => self.snapshot(model),
             Message::Client(event) => self.client_event(event),
-            Message::RuntimeNotice(text) => self.notice = Some(text),
+            Message::RuntimeNotice(cause, master) => self.notice(Severity::Error, cause, master),
             Message::RuntimeStopped => {
                 self.sink = None;
                 self.onboarding.enabled = false;
-                self.link = Link::Down("the client stopped".into());
-                self.notice = Some("The client stopped; reopen hn-code to reconnect".into());
+                self.link = Link::Down(LinkDown::Stopped);
+                self.notice(Severity::Error, Cause::Link(LinkDown::Stopped), None);
             }
             Message::Send => self.send(),
             Message::Stop => self.stop(),
@@ -68,7 +92,15 @@ impl App {
     fn snapshot(&mut self, mut model: Arc<crate::model::Model>) {
         Arc::make_mut(&mut model).label_sessions(self.clock.offset);
         self.model = model;
-        self.approvals.prune(&self.model);
+        if let Some(((session, approval), _)) = self.layers.approval_editor()
+            && self.model.transcript(*session).is_some_and(|view| {
+                !view
+                    .pending_approvals()
+                    .any(|(_, _, pending)| pending.id == *approval)
+            })
+        {
+            self.layers.set_approval_editor(None);
+        }
         self.notify.drop_answered(&self.model);
         if self.active.is_none()
             && let Some(newest) = self.model.newest()
@@ -82,9 +114,26 @@ impl App {
         if let ClientEvent::SessionGone { session } = event {
             self.opened.retain(|open| *open != session);
         }
-        if let Some(wording) = client_present::client_event(&event) {
-            self.notice = Some(crate::errors::wording_text(wording));
-        }
+        let master = match &event {
+            ClientEvent::OutboxVolatile { master }
+            | ClientEvent::UpgradeRequiredByFrame { master, .. }
+            | ClientEvent::Protocol { master, .. } => Some(*master),
+            ClientEvent::IntegrityFailed { session, .. }
+            | ClientEvent::UpgradeRequired { session, .. }
+            | ClientEvent::SessionGone { session } => Some(session.master()),
+            ClientEvent::Connection { .. }
+            | ClientEvent::PairingRequired { .. }
+            | ClientEvent::Paired { .. }
+            | ClientEvent::PairingFailed { .. }
+            | ClientEvent::CacheLoaded { .. }
+            | ClientEvent::Intent { .. }
+            | ClientEvent::SessionListChanged { .. }
+            | ClientEvent::Session { .. }
+            | ClientEvent::Attention { .. }
+            | ClientEvent::Notify(_)
+            | ClientEvent::QueueChanged { .. } => return,
+        };
+        self.notice(Severity::Warning, Cause::Client(Box::new(event)), master);
     }
 
     fn restore_draft(&mut self, session: Q<SessionId>, id: IntentId) {
@@ -117,7 +166,11 @@ impl App {
             follow: FollowMode::Live,
         };
         if let Err(error) = sink.submit(open) {
-            self.notice = Some(format!("The session could not be opened: {error}"));
+            self.local_notice(
+                LocalOperation::OpenSession,
+                error,
+                Some(Retry::OpenSession(id)),
+            );
             return;
         }
         self.opened.push_back(id);
@@ -140,7 +193,7 @@ impl App {
         match sink.submit(intent) {
             Ok(id) => Some(id),
             Err(error) => {
-                self.notice = Some(error.to_string());
+                self.local_notice(LocalOperation::Submit, error, None);
                 None
             }
         }
@@ -178,7 +231,7 @@ impl App {
     /// Ends the runtime before the window closes; nothing is sent afterwards.
     pub(crate) fn shutdown(&mut self) -> Task<Message> {
         self.sink = None;
-        match std::mem::replace(&mut self.link, Link::Down("closing".into())) {
+        match std::mem::replace(&mut self.link, Link::Down(LinkDown::Closing)) {
             Link::Live(live) => Task::perform(live.shutdown(), |()| Message::Noop),
             other => {
                 self.link = other;

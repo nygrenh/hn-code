@@ -64,7 +64,7 @@ fn every_notify_kind_shows_a_toast() {
         .notify
         .shown()
         .iter()
-        .map(|t| (t.text.clone(), t.urgency))
+        .map(|t| crate::notify::describe(&t.note, &app.model))
         .collect();
     assert_eq!(shown.len(), 4);
     assert_eq!(
@@ -222,4 +222,33 @@ fn desktop_notification_runs_notify_send_with_the_text_as_an_argument() {
             "run needs approval in x"
         ]
     );
+}
+
+#[test]
+fn the_same_session_title_on_two_masters_has_distinct_toast_attribution() {
+    use client_state::re_exports::MasterId;
+    use client_state::view::Q;
+
+    let mut model = crate::demo::model().unwrap();
+    let local = model.masters.first_mut().unwrap();
+    local.label = " Studio ".into();
+    let mut remote = local.clone();
+    remote.id = MasterId::from_static_pub(&[22; 32]);
+    remote.label = "Workshop".into();
+    let first = model.list.sessions.first().unwrap().clone();
+    let mut second = first.clone();
+    second.id = Q::new(remote.id, *first.id.id());
+    model.masters.push(remote);
+    model.list.sessions.push(second.clone());
+    model.label_sessions(client_present::re_exports::UtcOffset::UTC);
+    for (row, label) in [(first, "Studio"), (second, "Workshop")] {
+        let notification = Notification {
+            session: row.id,
+            project: row.project,
+            kind: finished(1),
+        };
+        let (text, _) = crate::notify::describe(&notification, &model);
+        assert!(text.contains(row.title.as_str()));
+        assert!(text.ends_with(label), "{text}");
+    }
 }

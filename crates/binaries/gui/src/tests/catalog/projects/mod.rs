@@ -20,7 +20,9 @@ fn rename_project_sends_the_trimmed_name_against_the_shown_revision() {
     dialog(&mut app, DialogMsg::Open);
     dialog(&mut app, DialogMsg::RenameStart(project.id));
     assert_eq!(
-        app.catalog.dialog.as_ref().and_then(|d| d.rename.clone()),
+        app.layers
+            .project_rename_mut()
+            .map(|edit| (edit.target, edit.name.clone())),
         Some((project.id, project.name.clone())),
         "rename starts from the current name"
     );
@@ -36,12 +38,7 @@ fn rename_project_sends_the_trimmed_name_against_the_shown_revision() {
             default_branch: None,
         })]
     );
-    assert!(
-        app.catalog
-            .dialog
-            .as_ref()
-            .is_some_and(|d| d.rename.is_none())
-    );
+    assert!(app.layers.project_rename_mut().is_none());
     let mut updated = project;
     updated.name = "renamed".into();
     reply(
@@ -49,7 +46,7 @@ fn rename_project_sends_the_trimmed_name_against_the_shown_revision() {
         sent[0].0,
         IntentReply::Project(updated, Replayed::No),
     );
-    assert!(app.notice.is_none());
+    assert!(app.notices.is_empty());
 }
 
 #[test]
@@ -63,12 +60,7 @@ fn empty_or_unchanged_project_name_sends_nothing() {
         dialog(&mut app, DialogMsg::RenameSubmit);
     }
     assert!(recorder.intents().is_empty());
-    assert!(
-        app.catalog
-            .dialog
-            .as_ref()
-            .is_some_and(|d| d.rename.is_none())
-    );
+    assert!(app.layers.project_rename_mut().is_none());
 }
 
 #[test]
@@ -90,7 +82,7 @@ fn rename_needs_the_dialog_open() {
     dialog(&mut app, DialogMsg::RenameStart(project));
     dialog(&mut app, DialogMsg::RenameSubmit);
     assert!(recorder.intents().is_empty());
-    assert!(app.catalog.dialog.is_none());
+    assert!(app.layers.dialog().is_none());
 }
 
 /// Marks every listed session archived, so no project has live sessions.
@@ -129,7 +121,7 @@ fn failed_project_rename_and_archive_become_the_notice() {
         &request,
         IntentStatus::Failed(IntentFailure::NotConnected),
     );
-    let notice = app.notice.take().unwrap_or_default();
+    let notice = app.notices.latest_text().unwrap_or_default();
     assert!(notice.starts_with("Project not saved"), "{notice}");
 
     archive_all_sessions(&mut app);
@@ -140,7 +132,7 @@ fn failed_project_rename_and_archive_become_the_notice() {
         &request,
         IntentStatus::Failed(IntentFailure::NotConnected),
     );
-    let notice = app.notice.take().unwrap_or_default();
+    let notice = app.notices.latest_text().unwrap_or_default();
     assert!(notice.starts_with("Project not archived"), "{notice}");
 }
 
@@ -154,7 +146,7 @@ fn a_project_with_live_sessions_is_not_archived() {
     drop(app.view());
     dialog(&mut app, DialogMsg::Archive(project));
     assert!(recorder.intents().is_empty());
-    let note = app.catalog.dialog.as_ref().unwrap().note.clone().unwrap();
+    let note = app.layers.dialog().unwrap().note.clone().unwrap();
     assert_eq!(note, archive_blocked(live));
 
     // Archived sessions do not block it.

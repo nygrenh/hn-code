@@ -17,11 +17,14 @@ impl App {
     pub(super) fn connect_go(&mut self) -> Task<Message> {
         let c = &mut self.connection;
         // Not-running is reported by the action itself.
-        if connect_blocked(c, true).is_some() {
-            c.add.attempted = true;
+        let Some(add) = self.layers.add_draft_mut() else {
+            return Task::none();
+        };
+        if connect_blocked(c, add, true).is_some() {
+            add.attempted = true;
             return Task::none();
         }
-        match c.add.mode {
+        match add.mode {
             ConnectMode::Local => self.start_local_master(),
             ConnectMode::Remote => self.submit_invite(),
         }
@@ -41,6 +44,7 @@ impl App {
             return Task::none();
         };
         c.starting_local = true;
+        c.local_form = self.layers.add_draft_id();
         c.ok("Starting the master on this computer…");
         Task::perform(
             async move {
@@ -72,9 +76,17 @@ impl App {
                 .chain(iced::window::close(id))
                 .chain(iced::exit());
         }
+        let form = self.connection.local_form.take();
         match result {
             Ok(uri) => {
-                let add = &mut self.connection.add;
+                if form.is_none() || form != self.layers.add_draft_id() {
+                    self.connection.ok("The master started on this computer.");
+                    return Task::none();
+                }
+                let Some(add) = self.layers.add_draft_mut() else {
+                    self.connection.ok("The master started on this computer.");
+                    return Task::none();
+                };
                 add.uri = uri;
                 if add.label.trim().is_empty() {
                     add.label = LOCAL_LABEL.into();

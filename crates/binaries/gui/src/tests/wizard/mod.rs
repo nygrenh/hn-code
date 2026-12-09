@@ -31,29 +31,18 @@ fn primary_advances_and_back_returns_without_cancelling() {
     assert_eq!(f.current(), 1);
     assert_eq!(f.update(Nav::Back, None), Effect::Moved);
     assert_eq!(f.current(), 0);
-    assert!(!f.confirming(), "back never asks to discard");
     assert_eq!(f.update(Nav::Primary, None), Effect::Moved);
     assert_eq!(f.update(Nav::Primary, None), Effect::Moved);
     assert!(f.is_last());
 }
 
 #[test]
-fn escape_goes_back_then_confirms_before_discarding_a_dirty_draft() {
+fn escape_asks_to_discard_without_stepping_back() {
     let mut f = flow();
     f.touch();
     f.update(Nav::Primary, None);
-    assert_eq!(f.update(Nav::Esc, None), Effect::Moved);
-    assert_eq!(f.current(), 0);
-    assert_eq!(f.update(Nav::Esc, None), Effect::None);
-    assert!(f.confirming());
-    assert_eq!(
-        f.update(Nav::Esc, None),
-        Effect::None,
-        "esc dismisses the question"
-    );
-    assert!(!f.confirming());
-    f.update(Nav::Cancel, None);
-    assert!(f.confirming());
+    assert_eq!(f.update(Nav::Esc, None), Effect::ConfirmDiscard);
+    assert_eq!(f.current(), 1);
     assert_eq!(f.update(Nav::Discard, None), Effect::Cancel);
 }
 
@@ -63,16 +52,6 @@ fn a_clean_first_step_cancels_without_asking() {
     assert_eq!(f.update(Nav::Esc, None), Effect::Cancel);
     let mut f = flow();
     assert_eq!(f.update(Nav::Cancel, None), Effect::Cancel);
-}
-
-#[test]
-fn typing_again_dismisses_the_discard_question() {
-    let mut f = flow();
-    f.touch();
-    f.update(Nav::Cancel, None);
-    assert!(f.confirming());
-    f.touch();
-    assert!(!f.confirming());
 }
 
 #[test]
@@ -113,8 +92,12 @@ fn submitting_runs_phases_and_a_failed_phase_can_be_retried() {
     assert_eq!(f.update(Nav::Cancel, None), Effect::None);
     f.submission.set(0, PhaseState::Done);
     assert_eq!(f.submission.phases()[1].state, PhaseState::Running);
-    f.submission
-        .set(1, PhaseState::Failed("The master is not connected.".into()));
+    f.submission.set(
+        1,
+        PhaseState::Failed(crate::wizard::PhaseFailure::InvalidDraft(
+            "The master is not connected.",
+        )),
+    );
     assert!(!f.submission.is_busy());
     assert_eq!(f.submission.failed(), Some(1));
     assert_eq!(f.update(Nav::Primary, None), Effect::Retry(1));
@@ -132,7 +115,10 @@ fn back_after_a_failed_submission_returns_to_the_review_with_values_intact() {
     f.update(Nav::Primary, None);
     f.update(Nav::Primary, None);
     f.submission.start(&["Create"]);
-    f.submission.set(0, PhaseState::Failed("nope".into()));
+    f.submission.set(
+        0,
+        PhaseState::Failed(crate::wizard::PhaseFailure::InvalidDraft("nope")),
+    );
     assert_eq!(f.update(Nav::Back, None), Effect::Moved);
     assert_eq!(f.submission, Submission::Idle);
     assert_eq!(f.current(), 2);
@@ -195,6 +181,9 @@ fn the_frame_builds_for_every_state() {
     build(&f, Some("Fill in the name".into()));
     f.submission.start(&["One", "Two"]);
     build(&f, None);
-    f.submission.set(0, PhaseState::Failed("Could not".into()));
+    f.submission.set(
+        0,
+        PhaseState::Failed(crate::wizard::PhaseFailure::InvalidDraft("Could not")),
+    );
     build(&f, None);
 }

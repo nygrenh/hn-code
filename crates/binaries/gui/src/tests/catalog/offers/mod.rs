@@ -163,7 +163,7 @@ fn a_failed_offer_read_is_shown_once_and_retried_only_on_refresh_or_reconnect() 
         drop(app.update(Message::Snapshot(Arc::clone(&model))));
     }
     assert!(recorder.take().is_empty(), "not retried on every snapshot");
-    assert_eq!(app.notice, None, "one notice");
+    assert!(app.notices.is_empty(), "one notice");
 
     drop(app.update(Message::Profiles(ProfilesMsg::Refresh(master))));
     assert_eq!(recorder.take().len(), 2, "an explicit refresh reads again");

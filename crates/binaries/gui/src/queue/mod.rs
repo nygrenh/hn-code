@@ -11,7 +11,7 @@ use crate::model::Model;
 
 #[cfg(test)]
 pub(crate) use detail::{attempt_line, linked_line};
-pub(crate) use edit::{EDIT_UNAVAILABLE, Editing};
+pub(crate) use edit::{EDIT_UNAVAILABLE, Editing, focus_editor};
 pub(crate) use rows::{LaneRows, QueueKey, Row, Shown, conflicts, lanes};
 pub(crate) use view::view;
 
@@ -67,28 +67,6 @@ pub(crate) enum QueueMsg {
     },
 }
 
-/// What a submitted queue intent was for, for its failure notice.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Change {
-    Move,
-    Steer,
-    Cancel,
-    Retry,
-    Resolve,
-}
-
-impl Change {
-    const fn text(self) -> &'static str {
-        match self {
-            Self::Move => "Move",
-            Self::Steer => "Steer change",
-            Self::Cancel => "Cancel",
-            Self::Retry => "Retry",
-            Self::Resolve => "Conflict answer",
-        }
-    }
-}
-
 /// Queue pane state: the followed queue, selection, edit and tracked intents.
 #[derive(Debug, Default)]
 pub(crate) struct QueueUi {
@@ -98,8 +76,6 @@ pub(crate) struct QueueUi {
     refused: Option<Q<SessionId>>,
     /// The selected item.
     pub(crate) selected: Option<Q<ItemId>>,
-    /// The text being edited.
-    pub(crate) editing: Option<Editing>,
 }
 
 impl Model {

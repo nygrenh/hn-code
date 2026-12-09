@@ -1,14 +1,18 @@
 //! A multi-phase submission: each phase pending, running, done or failed.
 use crate::prelude::*;
 
+pub(crate) use failure::{PhaseFailure, Recovery};
+
+mod failure;
+
 /// Where one phase stands.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PhaseState {
     Pending,
     Running,
     Done,
-    /// Failed, with text a person can read.
-    Failed(String),
+    /// Failed, with the cause and planned recovery.
+    Failed(PhaseFailure),
 }
 
 /// One step of the work a wizard does on submit.

@@ -19,7 +19,7 @@ use crate::wizard::{Flow, Nav};
 pub(crate) use kind::KindChoice;
 pub(crate) use models::{ModelSearch, TICK};
 pub(crate) use params::{ParamsDraft, ParamsMsg, ReasoningMode};
-pub(crate) use rekey::Rekey;
+pub(crate) use rekey::{Rekey, view as rekey_view};
 pub(crate) use routing::{PartitionChoice, RoutingDraft, RoutingMsg, SortChoice, Tri};
 #[cfg(test)]
 pub(crate) use routing::{parse_per_mtok, per_mtok_text};
@@ -128,8 +128,6 @@ pub(crate) struct ProfileForm {
     pub(crate) search: ModelSearch,
     /// The last outcome shown on the list.
     pub(crate) note: Option<String>,
-    /// A stored profile's key being replaced from the list.
-    pub(crate) rekey: Option<Rekey>,
 }
 
 impl Default for ProfileForm {
@@ -165,7 +163,6 @@ impl Default for ProfileForm {
             routing: RoutingDraft::default(),
             search: ModelSearch::default(),
             note: None,
-            rekey: None,
         }
     }
 }

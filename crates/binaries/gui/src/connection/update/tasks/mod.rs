@@ -22,22 +22,28 @@ impl App {
         if c.pairing.is_some() || c.starting_local {
             return Task::none();
         }
-        if c.add.uri.is_blank() {
-            c.add.attempted = true;
+        let form_id = self.layers.add_draft_id();
+        let Some(add) = self.layers.add_draft_mut() else {
+            return Task::none();
+        };
+        c.pairing_mode = Some(add.mode);
+        if add.uri.is_blank() {
+            add.attempted = true;
             c.fail("Paste a connection link first.");
             return Task::none();
         }
-        let invite = match invite::parse(&c.add.uri, &c.add.label, &c.add.device_name) {
+        let invite = match invite::parse(&add.uri, &add.label, &add.device_name) {
             Ok(invite) => invite,
             Err(error) => {
-                c.add.attempted = true;
-                let why = link_error(&c.add.uri).map_or_else(|| error.to_string(), String::from);
+                add.attempted = true;
+                let why = link_error(&add.uri).map_or_else(|| error.to_string(), String::from);
                 c.fail(format!("This connection link cannot be used. {why}"));
                 return Task::none();
             }
         };
-        drop(c.add.uri.take());
+        drop(add.uri.take());
         let master = invite.master_key.master_id();
+        c.pair_form = form_id;
         if c.entry(master).is_some() {
             c.pairing = Some(master);
             let label = c.label(master);
@@ -101,7 +107,7 @@ impl App {
     }
 
     pub(super) fn confirm_remove(&mut self) -> Task<Message> {
-        let Some(ask) = self.connection.remove.take() else {
+        let Some(ask) = self.layers.take_remove_master() else {
             return Task::none();
         };
         if !ask.revoke {

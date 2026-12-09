@@ -17,7 +17,7 @@ fn model_page(app: &mut App) {
 }
 
 fn blocked(app: &App) -> String {
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     app.wizard_blocked(w).unwrap_or_default()
 }
 
@@ -61,11 +61,10 @@ fn adding_a_model_keeps_the_draft_and_selects_the_new_model() {
     send(&mut app, WizardMsg::Folder("/master/draft".into()));
     go(&mut app, Nav::Primary);
     send(&mut app, WizardMsg::AddModel);
-    let w = app.catalog.wizard.as_ref().unwrap();
-    assert!(w.away && app.profiles.is_some());
+    assert!(app.layers.profile_returns_to_wizard());
     let added = ready(&mut app);
-    app.profiles = None;
-    let w = app.catalog.wizard.as_ref().unwrap();
+    app.layers.set_profiles(None);
+    let w = app.layers.wizard().unwrap();
     assert_eq!(w.folder, "/master/draft");
     assert_eq!(w.flow.current(), 1);
     assert_eq!(app.wizard_profile(w), Some(added));
@@ -84,7 +83,7 @@ fn every_page_of_every_wizard_draws() {
             drop(app.view());
             go(&mut app, Nav::Primary);
         }
-        app.catalog.wizard = None;
+        app.layers.set_wizard(None);
     }
 }
 
@@ -93,7 +92,7 @@ fn a_preselected_project_skips_the_project_step_and_pages_split_the_questions() 
     use crate::projects::wizard::Page;
     let (mut app, _) = demo();
     send(&mut app, WizardMsg::Open(Kind::Session));
-    let w = app.catalog.wizard.as_ref().unwrap();
+    let w = app.layers.wizard().unwrap();
     if w.project.is_some() {
         assert_eq!(w.page(), Page::Model);
     }
@@ -106,10 +105,28 @@ fn custom_rules_are_validated_before_they_are_added() {
     let (mut app, _) = demo();
     send(&mut app, WizardMsg::Open(Kind::Session));
     send(&mut app, WizardMsg::RuleAdd);
-    assert!(app.catalog.wizard.as_ref().unwrap().rule_error.is_some());
+    assert!(app.layers.wizard().unwrap().rule_error.is_some());
     send(&mut app, WizardMsg::RuleText("cargo test".into()));
     send(&mut app, WizardMsg::RuleAdd);
-    assert_eq!(app.catalog.wizard.as_ref().unwrap().rules.len(), 1);
+    assert_eq!(app.layers.wizard().unwrap().rules.len(), 1);
     send(&mut app, WizardMsg::RuleRemove(0));
-    assert!(app.catalog.wizard.as_ref().unwrap().rules.is_empty());
+    assert!(app.layers.wizard().unwrap().rules.is_empty());
+}
+
+#[test]
+fn replacing_a_wizard_removes_its_profile_child_and_invalidates_the_return_target() {
+    let (mut app, _) = demo();
+    send(&mut app, WizardMsg::Open(Kind::Session));
+    let parent = app.layers.focus_key().unwrap();
+    send(&mut app, WizardMsg::AddModel);
+    assert_eq!(app.layers.profile_parent(), Some(parent));
+    app.layers.set_wizard(None);
+    send(&mut app, WizardMsg::Open(Kind::Project));
+    assert_ne!(app.layers.focus_key(), Some(parent));
+    assert!(app.layers.profiles().is_none());
+    assert!(app.layers.wizard_at(parent).is_none());
+    assert_eq!(app.layers.wizard().unwrap().kind, Kind::Project);
+    app.layers.wizard_mut().unwrap().checking = Some(1);
+    send(&mut app, WizardMsg::FolderChecked(parent, 1, Ok(())));
+    assert_eq!(app.layers.wizard().unwrap().checking, Some(1));
 }

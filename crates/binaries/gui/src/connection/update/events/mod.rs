@@ -38,14 +38,21 @@ impl App {
                 let label = self.connection.label(master);
                 if self.connection.pairing == Some(master) {
                     self.connection.pairing = None;
+                    let origin = self.connection.pair_form.take();
+                    if origin.is_some() && origin == self.layers.add_draft_id() {
+                        if self.layers.connect_form().is_some() {
+                            self.layers.set_connect_form(None);
+                        } else if let Some(add) = self.layers.add_draft_mut() {
+                            *add = super::super::AddForm::default();
+                        }
+                    }
                 }
-                self.connection.add = super::super::AddForm::default();
                 let place = super::super::master_place(&label);
                 self.connection
                     .ok(format!("Connected to {place} as {device_name}."));
                 self.onboarding_paired(master);
                 if !self.onboarding_visible() {
-                    self.connection.open = true;
+                    self.layers.set_masters(true);
                 }
                 Routed::Handled(Task::done(super::msg(super::ConnMsg::Select(master))))
             }
@@ -59,17 +66,18 @@ impl App {
                     super::super::master_subject(&label),
                     crate::errors::human_pairing(&failure)
                 );
-                if self.connection.add.mode == super::super::ConnectMode::Local {
+                if self.connection.pairing_mode == Some(super::super::ConnectMode::Local) {
                     text.push_str(" Choose Start master and connect to try again.");
                 }
                 self.connection.fail(text);
                 Routed::Handled(Task::none())
             }
             ClientEvent::PairingRequired { master } => {
-                let label = self.connection.label(master);
-                self.notice = Some(format!(
-                    "{label} does not know this device. Open Masters and connect again with a new connection link."
-                ));
+                self.notice(
+                    crate::app::Severity::Warning,
+                    crate::app::Cause::Client(Box::new(ClientEvent::PairingRequired { master })),
+                    Some(master),
+                );
                 Routed::Handled(Task::none())
             }
             ClientEvent::Connection { master, phase } => {
@@ -133,7 +141,41 @@ impl App {
             (MutationKind::RevokeInvite, Target::Invite(invite)) => {
                 Some(Request::RevokeInvite(invite.master()))
             }
-            _ => None,
+            (
+                MutationKind::RegisterProject
+                | MutationKind::UpdateProject
+                | MutationKind::ArchiveProject
+                | MutationKind::UnarchiveProject
+                | MutationKind::CreateSession
+                | MutationKind::RenameSession
+                | MutationKind::ArchiveSession
+                | MutationKind::UnarchiveSession
+                | MutationKind::DeleteSession
+                | MutationKind::SendTurn
+                | MutationKind::Regenerate
+                | MutationKind::EditAndResend
+                | MutationKind::Retry
+                | MutationKind::SetActiveBranch
+                | MutationKind::SetPolicy
+                | MutationKind::GenerateTitle
+                | MutationKind::MoveQueueItem
+                | MutationKind::ReplaceQueueItem
+                | MutationKind::SetQueueItemOptions
+                | MutationKind::CancelQueueItem
+                | MutationKind::Stop
+                | MutationKind::AddProfile
+                | MutationKind::UpdateProfile
+                | MutationKind::SetProfileSecret
+                | MutationKind::RespondApproval
+                | MutationKind::Execute
+                | MutationKind::Commit
+                | MutationKind::Apply
+                | MutationKind::CreateInvite
+                | MutationKind::RenameDevice
+                | MutationKind::RevokeDevice
+                | MutationKind::RevokeInvite,
+                _,
+            ) => None,
         }
     }
 
@@ -157,12 +199,12 @@ impl App {
         match status {
             IntentStatus::Completed(reply) => self.request_done(request, reply),
             IntentStatus::Failed(failure) => {
-                self.request_failed(request, &requests::failure_text(request, &failure));
+                self.request_failed(request, failure);
                 Task::none()
             }
             IntentStatus::Conflict(problem) => {
                 let failure = client_state::view::IntentFailure::Conflict(problem);
-                self.request_failed(request, &requests::failure_text(request, &failure));
+                self.request_failed(request, failure);
                 Task::none()
             }
             IntentStatus::Queued | IntentStatus::Uncertain => Task::none(),
@@ -193,9 +235,17 @@ impl App {
         self.device_check();
     }
 
-    fn request_failed(&mut self, request: Request, text: &str) {
+    fn request_failed(&mut self, request: Request, failure: client_state::view::IntentFailure) {
         match request {
-            Request::CreateInvite(_) => self.device_failed(text.to_owned()),
+            Request::CreateInvite(_) => {
+                let origin = self.connection.invite_form.take();
+                if origin.is_some() && origin == self.layers.device_id() {
+                    self.device_failed(crate::wizard::PhaseFailure::Request(
+                        failure.clone(),
+                        crate::wizard::Recovery::Normal,
+                    ));
+                }
+            }
             Request::Pair(master) | Request::RevokeSelf(master) => {
                 if self.connection.pairing == Some(master) {
                     self.connection.pairing = None;
@@ -206,7 +256,8 @@ impl App {
             }
             _ => {}
         }
-        self.connection.fail(text);
+        self.connection
+            .fail(requests::failure_text(request, &failure));
     }
 
     fn request_done(&mut self, request: Request, reply: IntentReply) -> Task<Message> {
@@ -235,23 +286,46 @@ impl App {
                 return self.remove_master(master);
             }
             (Request::CreateInvite(_), IntentReply::InviteCreated(created)) => {
-                let id = created.id;
-                if (c.open || c.device.is_some())
-                    && let Some(detail) = c.detail_of(master)
+                if let Some(origin) = c.invite_form.take()
+                    && self.layers.device_id() == Some(origin)
                 {
-                    detail.created = Some((*created).into());
-                    detail.revealed = false;
+                    c.ok("Connection link created. It works once, until it expires.");
+                    self.device_created(origin, (*created).into());
                 }
-                c.ok("Connection link created. It works once, until it expires.");
-                self.device_created(id);
                 self.refresh_invites(master);
             }
             (Request::RevokeInvite(_), IntentReply::InviteRevoked(..)) => {
                 c.ok("Connection link revoked.");
                 self.refresh_invites(master);
             }
-            (Request::Pair(_), _) => {}
-            (request, _) => {
+            (Request::Pair(_), reply) => drop(reply),
+            (
+                request,
+                IntentReply::Done
+                | IntentReply::Project(..)
+                | IntentReply::Session(..)
+                | IntentReply::Profile(..)
+                | IntentReply::Enqueued(..)
+                | IntentReply::StopAccepted(..)
+                | IntentReply::Projects(..)
+                | IntentReply::Sessions { .. }
+                | IntentReply::SessionDetail(..)
+                | IntentReply::Profiles { .. }
+                | IntentReply::MasterInfo(..)
+                | IntentReply::Models(..)
+                | IntentReply::BlobChunk(..)
+                | IntentReply::ApprovalResponded(..)
+                | IntentReply::QueueItemEdited(..)
+                | IntentReply::SessionDeleted(..)
+                | IntentReply::Queue { .. }
+                | IntentReply::Approvals(..)
+                | IntentReply::Devices(..)
+                | IntentReply::Device(..)
+                | IntentReply::Invites(..)
+                | IntentReply::InviteCreated(..)
+                | IntentReply::InviteRevoked(..)
+                | IntentReply::WorkItem(..),
+            ) => {
                 tracing::warn!(?request, "unexpected reply kind");
                 c.fail("The master answered in a way this version of hn-code does not understand.");
             }

@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 use client_state::view::SortBy;
-use iced::widget::{Space, button, column, pick_list, row};
+use iced::widget::{Space, button, column, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
@@ -51,7 +51,7 @@ fn tri<'a>(
         label,
         Some(help),
         None,
-        pick_list(Tri::ALL, Some(value), move |t| rm(on(t))).text_size(l.ui(12.5)),
+        crate::app::pick_button(l, label, Tri::ALL, Some(&value), move |t| rm(on(t))),
     )
 }
 
@@ -232,10 +232,13 @@ fn advanced<'a>(l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
             "Ordering applies",
             Some("Sort within the model's providers, or across all of them."),
             None,
-            pick_list(PartitionChoice::ALL, Some(d.partition), |c| {
-                rm(RoutingMsg::Partition(c))
-            })
-            .text_size(l.ui(12.5)),
+            crate::app::pick_button(
+                l,
+                "Ordering applies",
+                PartitionChoice::ALL,
+                Some(&d.partition),
+                |c| rm(RoutingMsg::Partition(c)),
+            ),
         ));
     }
     col.push(text(

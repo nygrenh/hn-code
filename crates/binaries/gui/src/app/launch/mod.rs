@@ -1,7 +1,7 @@
 //! Startup: loads UI state, builds the model and runs the window.
 use crate::prelude::*;
 
-use iced::{Size, Task};
+use iced::{Task, window};
 
 use crate::args::{Content, Options};
 use crate::live;
@@ -10,7 +10,7 @@ use crate::persist;
 use crate::settings;
 use crate::{config, demo};
 
-use super::{App, Link, Message, TITLE};
+use super::{App, Cause, Link, LinkDown, Message, Severity, TITLE};
 
 /// Opens the main window and blocks until it closes.
 ///
@@ -26,14 +26,14 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
     let state_path = dir.as_deref().map(config::state_path);
     let loaded = state_path.as_deref().map(persist::load).unwrap_or_default();
     for warning in &loaded.warnings {
-        tracing::warn!(%warning, "ui state");
+        tracing::warn!(?warning, "ui state");
     }
     let model = match options.content {
         Content::Live => Model::default(),
         Content::Demo => demo::model()?,
     };
     let system_dark = settings::system_dark();
-    let notice = loaded.warnings.first().cloned();
+    let warnings = loaded.warnings;
     let state = loaded.state;
     let clock = crate::connection::Clock::read();
     let content = options.content;
@@ -44,7 +44,9 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
             system_dark,
             state_path.clone(),
         );
-        app.notice.clone_from(&notice);
+        for warning in &warnings {
+            app.notice(Severity::Warning, Cause::State(warning.clone()), None);
+        }
         app.clock = clock;
         std::sync::Arc::make_mut(&mut app.model).label_sessions(clock.offset);
         if matches!(content, Content::Live) {
@@ -60,14 +62,13 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
                 Task::perform(live::start(dir), |started| {
                     Message::Started(started.map_err(|error| {
                         tracing::error!(%error, "client runtime did not start");
-                        error.to_string()
+                        std::sync::Arc::new(error)
                     }))
                 })
             }
             (Content::Live, None) => {
-                let reason = "no config directory: set HN_CODE_CONFIG_DIR or --config-dir";
-                app.link = Link::Down(reason.into());
-                app.notice = Some(reason.into());
+                app.link = Link::Down(LinkDown::MissingConfig);
+                app.notice(Severity::Error, Cause::Link(LinkDown::MissingConfig), None);
                 Task::none()
             }
         };
@@ -78,8 +79,13 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
         .theme(App::theme)
         .subscription(App::subscription)
         .antialiasing(true)
-        .exit_on_close_request(false)
-        .window_size(Size::new(1280.0, 820.0))
+        .window(window::Settings {
+            size: super::viewport::DEFAULT_SIZE,
+            min_size: Some(super::viewport::MIN_SIZE),
+            visible: false,
+            exit_on_close_request: false,
+            ..window::Settings::default()
+        })
         .run()
         .map_err(|error| gui_err!(Window, "window could not be opened", error))
 }

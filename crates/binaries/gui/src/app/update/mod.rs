@@ -46,6 +46,7 @@ impl App {
                         | SettingsMsg::Reset
                 )
         );
+        let focus = self.layers.focus_key();
         let frame = matches!(message, Message::Frame(_));
         self.queue_observe(&message);
         let task = self.update_inner(message);
@@ -56,7 +57,11 @@ impl App {
         if persist {
             self.save();
         }
-        task
+        if self.layers.focus_key() != focus {
+            task.chain(self.restore_layer_focus())
+        } else {
+            task
+        }
     }
 
     fn update_inner(&mut self, message: Message) -> Task<Message> {
@@ -78,7 +83,10 @@ impl App {
                 }
                 self.clock = clock;
             }
-            Message::Key(event) => return self.key(event),
+            Message::Key(event, status) => return self.key(event, status),
+            Message::WindowOpened(id) => return self.opened_window(id),
+            Message::WindowResized(id, size) => self.resized_window(id, size),
+            Message::MonitorSize(id, size) => return self.initial_monitor(id, size),
             Message::CloseRequested(id) => {
                 if self.connection.starting_local {
                     self.connection.close_after_start = Some(id);
@@ -89,12 +97,39 @@ impl App {
                 return self.shutdown().chain(window::close(id)).chain(iced::exit());
             }
             Message::Palette(m) => return self.palette_update(m),
+            Message::Command(id) => return self.run_command(id),
+            Message::PaneMenu => {
+                let picks = crate::dock::Pane::ALL
+                    .into_iter()
+                    .map(|pane| {
+                        let id = super::CommandId::FocusPane(pane);
+                        let command = self.command(id);
+                        super::layers::ChoiceEntry {
+                            label: command.title,
+                            state: match command.availability {
+                                super::commands::Availability::Ready => {
+                                    super::layers::ChoiceState::Enabled(id.press())
+                                }
+                                super::commands::Availability::Disabled(reason) => {
+                                    super::layers::ChoiceState::Disabled(
+                                        client_present::Wording::label(reason),
+                                    )
+                                }
+                            },
+                        }
+                    })
+                    .collect();
+                return self.choices_update(super::layers::ChoiceMsg::Open(Box::new(
+                    super::layers::Choices::new("Panes", picks, 0),
+                )));
+            }
+            Message::Choices(message) => return self.choices_update(message),
+            Message::Confirm(message) => return self.confirm_update(message),
             Message::Catalog(m) => return self.catalog_update(m),
             Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::Profiles(m) => return self.profiles_update(m),
             Message::Onboarding(m) => return self.onboarding_update(m),
-            Message::WizardKey(nav) => return self.wizard_key(nav),
             Message::RuntimeStopped => {
                 self.wizard_runtime_stopped();
                 self.live_update(Message::RuntimeStopped);
@@ -116,8 +151,17 @@ impl App {
                 self.catalog_snapshot(&previous);
                 self.edit_sync();
             }
-            Message::DismissNotice => self.notice = None,
+            Message::DismissNotice(id) => self.notices.dismiss(id),
+            Message::RetryNotice(id) => self.retry_notice(id),
             Message::Frame(now) => return self.frame(now),
+            Message::ReplaceProfileKey(profile) => {
+                self.profiles_open();
+                let _ = self.refresh_offers(profile.master());
+                return self.profiles_update(crate::profiles::ProfilesMsg::RekeyStart(
+                    profile.master(),
+                    *profile.id(),
+                ));
+            }
             Message::SelectSession(id) => {
                 self.switch_to(id);
                 self.open_active();
@@ -144,12 +188,12 @@ impl App {
                     self.toggled.insert(key);
                 }
             }
-            Message::ToggleSidebar => self.sidebar = !self.sidebar,
+            Message::ToggleSidebar => self.toggle_sidebar(),
             Message::ToggleTheme => self.toggle_theme(),
             Message::Approval(m) => self.approval_update(m),
             Message::Notify(m) => self.notify_update(m),
             Message::Started(..)
-            | Message::RuntimeNotice(_)
+            | Message::RuntimeNotice(..)
             | Message::Send
             | Message::Stop
             | Message::RestoreDraft { .. }

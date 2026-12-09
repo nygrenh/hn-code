@@ -49,8 +49,11 @@ pub(super) fn small<'a>(l: Look, label: &'a str, on: Option<ProfilesMsg>) -> Ele
 }
 
 /// The screen over a dimmed scrim.
-pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
-    let state = app.profiles.as_ref()?;
+pub(crate) fn view<'a>(
+    app: &'a App,
+    l: Look,
+    state: &'a super::ProfileForm,
+) -> Option<Element<'a, Message>> {
     if state.wizard {
         return Some(page::page(app, l, state));
     }

@@ -7,8 +7,8 @@ use client_state::view::{
 };
 
 use crate::app::App;
-use crate::errors::{human_failure, with_reason};
 use crate::projects::ProfileChoice;
+use crate::wizard::{PhaseFailure, Recovery};
 use crate::wizard::{PhaseState, Submission};
 
 use super::{Kind, Wait, Wizard};
@@ -50,7 +50,7 @@ impl Wizard {
 impl App {
     /// Starts the submission of the review's choices.
     pub(super) fn wizard_submit(&mut self) {
-        let Some(w) = self.catalog.wizard.as_ref() else {
+        let Some(w) = self.layers.wizard() else {
             return;
         };
         if w.busy() || self.wizard_blocked(w).is_some() {
@@ -80,7 +80,7 @@ impl App {
                 .map(|s| s.id)
                 .collect()
         });
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some(w) = self.layers.wizard_mut() else {
             return;
         };
         let labels: Vec<&str> = jobs.iter().map(|job| job.label(w.kind)).collect();
@@ -94,17 +94,15 @@ impl App {
     /// Sends phase `index`, or adopts what an unsure earlier attempt made.
     pub(crate) fn wizard_run(&mut self, index: usize) {
         let Some(job) = self
-            .catalog
-            .wizard
-            .as_ref()
+            .layers
+            .wizard()
             .and_then(|w| w.jobs.get(index).copied())
         else {
             return;
         };
         if self
-            .catalog
-            .wizard
-            .as_ref()
+            .layers
+            .wizard()
             .is_some_and(|w| w.uncertain && !w.conflict)
         {
             return self.wizard_look(index, job);
@@ -116,11 +114,11 @@ impl App {
     fn wizard_send(&mut self, index: usize, job: Job) {
         let intent = match self.wizard_intent(job) {
             Ok(intent) => intent,
-            Err(text) => return self.wizard_phase_failed(index, text),
+            Err(cause) => return self.wizard_phase_failed(index, cause),
         };
-        let held = self.catalog.wizard.as_ref().is_some_and(|w| w.conflict);
+        let held = self.layers.wizard().is_some_and(|w| w.conflict);
         let result = self.sink.as_ref().map(|sink| sink.submit(intent));
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some(w) = self.layers.wizard_mut() else {
             return;
         };
         match result {
@@ -128,26 +126,27 @@ impl App {
             Some(Ok(_)) if held => w.conflict = false,
             Some(Ok(id)) => w.pending = Some(id),
             Some(Err(error)) => {
-                let text = with_reason("hn-code could not send the request", &error.to_string());
-                self.wizard_phase_failed(index, text);
+                tracing::warn!(%error, "wizard request could not be submitted");
+                self.wizard_phase_failed(index, PhaseFailure::SubmissionUnavailable);
             }
             None => {
-                let text = "hn-code is still starting. Try again in a moment.".to_owned();
-                self.wizard_phase_failed(index, text);
+                self.wizard_phase_failed(index, PhaseFailure::MissingConnection);
             }
         }
     }
 
     /// The request of `job`. A held conflict is rebased instead.
-    fn wizard_intent(&mut self, job: Job) -> Result<Intent, String> {
+    fn wizard_intent(&mut self, job: Job) -> Result<Intent, PhaseFailure> {
         let profile = self
-            .catalog
-            .wizard
-            .as_ref()
+            .layers
+            .wizard()
             .and_then(|w| self.wizard_profile(w))
             .as_ref()
             .and_then(ProfileChoice::profile);
-        let w = self.catalog.wizard.as_mut().ok_or("The wizard is closed")?;
+        let w = self
+            .layers
+            .wizard_mut()
+            .ok_or(PhaseFailure::InvalidDraft("The wizard is closed"))?;
         if w.conflict
             && let (Some(master), Some(intent)) = (w.master, w.pending)
         {
@@ -158,7 +157,7 @@ impl App {
             });
         }
         let Some(master) = w.master else {
-            return Err("Connect a master first".into());
+            return Err(PhaseFailure::MissingConnection);
         };
         let title = w.title.trim();
         Ok(Intent::Mutate(match job {
@@ -169,7 +168,9 @@ impl App {
                 default_branch: (!w.branch.trim().is_empty()).then(|| w.branch.trim().into()),
             },
             Job::Create => Mutation::CreateSession {
-                project: w.project.ok_or("Choose a project first")?,
+                project: w
+                    .project
+                    .ok_or(PhaseFailure::InvalidDraft("Choose a project first"))?,
                 title: (!title.is_empty()).then(|| title.to_owned()),
                 policy: Some(SessionPolicyChoice {
                     mode: w.mode,
@@ -177,9 +178,9 @@ impl App {
                 }),
             },
             Job::Policy => {
-                let wait = w
-                    .wait_change()
-                    .ok_or("Enter a wait between 30 and 86400 seconds")?;
+                let wait = w.wait_change().ok_or(PhaseFailure::InvalidDraft(
+                    "Enter a wait between 30 and 86400 seconds",
+                ))?;
                 let (session, mode, default_profile) = match w.kind {
                     Kind::Settings(session) => {
                         let before = w.original_profile.as_ref().and_then(ProfileChoice::profile);
@@ -194,7 +195,8 @@ impl App {
                         )
                     }
                     _ => (
-                        w.created.ok_or("The session does not exist yet")?,
+                        w.created
+                            .ok_or(PhaseFailure::InvalidDraft("The session does not exist yet"))?,
                         None,
                         ProfileChange::Keep,
                     ),
@@ -214,7 +216,7 @@ impl App {
     /// Reads what an attempt with an unknown outcome may have made, and waits
     /// for the answer before anything is sent again.
     fn wizard_look(&mut self, index: usize, job: Job) {
-        let Some(w) = self.catalog.wizard.as_ref() else {
+        let Some(w) = self.layers.wizard() else {
             return;
         };
         let (master, kind) = (w.master, w.kind);
@@ -239,10 +241,9 @@ impl App {
         };
         let sent = read.and_then(|read| self.sink.as_ref().map(|s| s.submit(Intent::Read(read))));
         let Some(Ok(id)) = sent else {
-            let text = "hn-code could not check whether it was made. Retry to check again.";
-            return self.wizard_phase_failed(index, text.into());
+            return self.wizard_phase_failed(index, PhaseFailure::CheckUnavailable);
         };
-        if let Some(w) = self.catalog.wizard.as_mut() {
+        if let Some(w) = self.layers.wizard_mut() {
             w.looking = Some(id);
         }
         self.wizard_label(index, Some("Checking whether it was made…"));
@@ -250,7 +251,7 @@ impl App {
 
     /// Shows `text` on phase `index`, or its usual name.
     fn wizard_label(&mut self, index: usize, text: Option<&str>) {
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some(w) = self.layers.wizard_mut() else {
             return;
         };
         let name = w.jobs.get(index).map(|job| job.label(w.kind));
@@ -264,7 +265,7 @@ impl App {
 
     /// The read of [`Self::wizard_look`] answered: adopt what exists, or send.
     pub(super) fn wizard_looked(&mut self, status: &IntentStatus) {
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some(w) = self.layers.wizard_mut() else {
             return;
         };
         let (Some(index), Some(job)) = (
@@ -288,8 +289,10 @@ impl App {
             IntentStatus::Failed(failure) => {
                 w.looking = None;
                 self.wizard_label(index, None);
-                let text = format!("{} Retry checks again.", human_failure(failure));
-                self.wizard_phase_failed(index, text);
+                self.wizard_phase_failed(
+                    index,
+                    PhaseFailure::Request(failure.clone(), Recovery::RetryVerification),
+                );
             }
             IntentStatus::Queued | IntentStatus::Uncertain | IntentStatus::Conflict(_) => {}
         }
@@ -297,7 +300,7 @@ impl App {
 
     /// Takes over what the read found; true when the phase needs no request.
     fn wizard_adopt(&mut self, _index: usize, job: Job, reply: &IntentReply) -> bool {
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some(w) = self.layers.wizard_mut() else {
             return false;
         };
         match (job, reply) {
@@ -330,7 +333,7 @@ impl App {
 
     /// Marks phase `index` done and starts the next one.
     pub(crate) fn wizard_phase_done(&mut self, index: usize) {
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some(w) = self.layers.wizard_mut() else {
             return;
         };
         w.pending = None;
@@ -343,10 +346,10 @@ impl App {
     }
 
     /// Marks phase `index` failed with text a person can read.
-    pub(crate) fn wizard_phase_failed(&mut self, index: usize, text: String) {
-        if let Some(w) = self.catalog.wizard.as_mut() {
+    pub(crate) fn wizard_phase_failed(&mut self, index: usize, cause: PhaseFailure) {
+        if let Some(w) = self.layers.wizard_mut() {
             w.pending = None;
-            w.flow.submission.set(index, PhaseState::Failed(text));
+            w.flow.submission.set(index, PhaseState::Failed(cause));
         }
     }
 }

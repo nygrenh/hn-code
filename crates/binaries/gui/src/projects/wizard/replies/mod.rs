@@ -6,12 +6,9 @@ use client_state::view::{
 };
 
 use crate::app::App;
-use crate::errors::human_failure;
-use crate::wizard::PhaseState;
+use crate::wizard::{PhaseFailure, PhaseState, Recovery};
 
 use super::{Job, Kind};
-
-const UNSURE: &str = "hn-code cannot tell whether it went through. Retry looks for it first.";
 
 impl App {
     pub(crate) fn wizard_event(&mut self, event: &ClientEvent) {
@@ -21,12 +18,7 @@ impl App {
         if self.wizard_read_event(*id, status) {
             return;
         }
-        let Some(w) = self
-            .catalog
-            .wizard
-            .as_mut()
-            .filter(|w| w.pending == Some(*id))
-        else {
+        let Some(w) = self.layers.wizard_mut().filter(|w| w.pending == Some(*id)) else {
             return;
         };
         let Some(index) = w.running() else {
@@ -51,15 +43,15 @@ impl App {
             }
             (IntentStatus::Completed(_), _) => {
                 w.uncertain = true;
-                let text = format!("The master answered unexpectedly. {UNSURE}");
-                self.wizard_phase_failed(index, text);
+                self.wizard_phase_failed(index, PhaseFailure::UnexpectedReply);
             }
-            (IntentStatus::Conflict(_), _) => {
+            (IntentStatus::Conflict(problem), _) => {
                 w.conflict = true;
-                let text = "Something changed on the master first. Retry applies your choices on top of it, or go Back to drop them.";
-                w.flow
-                    .submission
-                    .set(index, PhaseState::Failed(text.to_owned()));
+                let cause = PhaseFailure::Request(
+                    IntentFailure::Conflict(problem.clone()),
+                    Recovery::Rebase,
+                );
+                w.flow.submission.set(index, PhaseState::Failed(cause));
             }
             (IntentStatus::Failed(failure), job) => self.wizard_failed(index, job, failure),
             (IntentStatus::Queued | IntentStatus::Uncertain, _) => {}
@@ -68,7 +60,7 @@ impl App {
 
     /// Answers of the wizard's own reads; true when `id` was one of them.
     fn wizard_read_event(&mut self, id: IntentId, status: &IntentStatus) -> bool {
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some(w) = self.layers.wizard_mut() else {
             return false;
         };
         if w.looking == Some(id) {
@@ -95,12 +87,12 @@ impl App {
 
     /// Reads the live allow-rules of the session being changed.
     pub(crate) fn wizard_read_rules(&mut self) {
-        let Some(Kind::Settings(session)) = self.catalog.wizard.as_ref().map(|w| w.kind) else {
+        let Some(Kind::Settings(session)) = self.layers.wizard().map(|w| w.kind) else {
             return;
         };
         let read = Intent::Read(ReadRequest::GetSession(session));
         let sent = self.sink.as_ref().map(|sink| sink.submit(read));
-        if let Some(w) = self.catalog.wizard.as_mut() {
+        if let Some(w) = self.layers.wizard_mut() {
             w.rules_failed = !matches!(sent, Some(Ok(_)));
             w.rules_read = sent.and_then(Result::ok);
         }
@@ -111,33 +103,34 @@ impl App {
             failure,
             IntentFailure::Timeout | IntentFailure::ConnectionLost | IntentFailure::Abandoned
         );
-        let mut text = human_failure(failure);
-        if unsure {
-            text = format!("{text} {UNSURE}");
-        }
-        if let Some(w) = self.catalog.wizard.as_mut() {
+        let recovery = if unsure {
+            Recovery::VerifyProjectOrSession
+        } else {
+            Recovery::Normal
+        };
+        let cause = PhaseFailure::Request(failure.clone(), recovery);
+        if let Some(w) = self.layers.wizard_mut() {
             w.uncertain = unsure;
             let refused = matches!(
                 failure,
                 IntentFailure::Rejected(_) | IntentFailure::InvalidRequest { .. }
             );
             if job == Job::Register && refused {
-                w.folder_error = Some(text.clone());
+                w.folder_error = Some(super::folder::Issue::Request(cause.clone()));
             }
         }
-        self.wizard_phase_failed(index, text);
+        self.wizard_phase_failed(index, cause);
     }
 
     /// The runtime stopped: what was in flight has no known outcome.
     pub(crate) fn wizard_runtime_stopped(&mut self) {
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some(w) = self.layers.wizard_mut() else {
             return;
         };
         let (Some(index), Some(_)) = (w.running(), w.pending) else {
             return;
         };
         w.uncertain = true;
-        let text = format!("hn-code stopped before the master answered. {UNSURE}");
-        self.wizard_phase_failed(index, text);
+        self.wizard_phase_failed(index, PhaseFailure::AppStopped);
     }
 }

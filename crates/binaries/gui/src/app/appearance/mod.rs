@@ -32,7 +32,9 @@ impl App {
     /// Colours plus the size and motion knobs.
     pub(crate) fn look(&self) -> Look {
         let mut look = Look::new(self.pal(), &self.settings);
-        look.clock = self.clock;
+        look.clock = self
+            .clock
+            .sample_at(client_state::re_exports::Timestamp::now().ok());
         look
     }
 

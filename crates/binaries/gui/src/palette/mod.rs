@@ -11,7 +11,7 @@ use crate::dock::{Dir, Pane};
 use crate::icons::Icon;
 use crate::layouts::Which;
 
-pub(crate) use entries::pane_icon;
+pub(crate) use crate::app::CommandId as Cmd;
 pub(crate) use fuzzy::fuzzy;
 pub(crate) use state::{PaletteMsg, PaletteState};
 pub(crate) use view::{hint, view};
@@ -56,31 +56,6 @@ impl Section {
             Self::Appearance => "APPEARANCE",
         }
     }
-}
-
-/// What an entry does.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Cmd {
-    Session(Q<SessionId>),
-    TogglePane(Pane),
-    FocusPane(Pane),
-    MovePane(Dir),
-    ResetLayout,
-    ApplyLayout(Which),
-    SaveLayout,
-    DeleteLayout(usize),
-    ToggleTheme,
-    ToggleSidebar,
-    Settings,
-    Profiles,
-    /// The Setup checklist.
-    Setup,
-    /// Connect another master.
-    AddMaster,
-    ProjectWizard,
-    SessionWizard,
-    SessionSettings(Q<SessionId>),
-    ConnectDevice,
 }
 
 /// Leading glyph of an entry.

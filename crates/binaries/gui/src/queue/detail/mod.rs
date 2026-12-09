@@ -57,13 +57,13 @@ pub(super) fn editor<'a>(l: Look, editing: &'a Editing) -> Element<'a, Message> 
         .max_height(200)
         .style(crate::theme::editor(p));
     let (hint, color) = if let Some(why) = &editing.issue {
-        (why.as_str(), p.red)
+        (why.text(), p.red)
     } else if editing.saving.is_some() {
-        ("Waiting for the update to finish…", p.faint)
+        ("Waiting for the update to finish…".into(), p.faint)
     } else if editing.ready() {
-        ("Saving replaces the whole queued message.", p.faint)
+        ("Saving replaces the whole queued message.".into(), p.faint)
     } else {
-        ("Loading the whole message…", p.faint)
+        ("Loading the whole message…".into(), p.faint)
     };
     let save = editing.ready().then(|| msg(QueueMsg::SaveEdit));
     let mut out = column![

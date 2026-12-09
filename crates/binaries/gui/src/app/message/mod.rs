@@ -1,5 +1,4 @@
 //! Everything the UI reacts to.
-#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use std::sync::Arc;
@@ -24,7 +23,6 @@ use crate::profiles::ProfilesMsg;
 use crate::projects::CatalogMsg;
 use crate::queue::QueueMsg;
 use crate::settings::SettingsMsg;
-use crate::wizard::Nav;
 
 /// A UI event or a message from the client runtime.
 #[derive(Clone, Debug)]
@@ -33,13 +31,21 @@ pub(crate) enum Message {
     Frame(Instant),
     ClockTick,
     ClockChanged(crate::connection::Clock),
-    Key(keyboard::Event),
+    Key(keyboard::Event, iced::event::Status),
     CloseRequested(window::Id),
+    WindowOpened(window::Id),
+    WindowResized(window::Id, iced::Size),
+    MonitorSize(window::Id, Option<iced::Size>),
     Palette(PaletteMsg),
+    Command(super::CommandId),
+    PaneMenu,
+    Choices(super::layers::ChoiceMsg),
+    Confirm(super::layers::ConfirmMsg),
     Settings(SettingsMsg),
     /// The masters pane.
     Connection(ConnMsg),
-    DismissNotice,
+    DismissNotice(super::notices::NoticeId),
+    RetryNotice(super::notices::NoticeId),
     ResetLayout,
     ApplyLayout(Which),
     SaveLayout,
@@ -54,6 +60,7 @@ pub(crate) enum Message {
     ToggleSidebar,
     ToggleTheme,
     SelectSession(Q<SessionId>),
+    ReplaceProfileKey(Q<client_state::re_exports::ProfileId>),
     ToggleProject(Q<ProjectId>),
     SearchChanged(String),
     Edit(text_editor::Action),
@@ -61,13 +68,13 @@ pub(crate) enum Message {
     JumpLatest,
     ToggleRow(RowKey),
     /// The runtime started, or why it did not.
-    Started(Result<Live, String>),
+    Started(Result<Live, Arc<Error>>),
     /// A newer merged snapshot; replaces the model.
     Snapshot(Arc<Model>),
     /// An event of the client core.
     Client(ClientEvent),
     /// A runtime problem worth showing.
-    RuntimeNotice(String),
+    RuntimeNotice(super::Cause, Option<client_state::re_exports::MasterId>),
     /// The runtime stopped; nothing more arrives.
     RuntimeStopped,
     /// Sends the composer text to the active session.
@@ -96,6 +103,4 @@ pub(crate) enum Message {
     Profiles(ProfilesMsg),
     /// Setup and its checklist.
     Onboarding(OnbMsg),
-    /// Tab, Enter or Escape for the open wizard.
-    WizardKey(Nav),
 }

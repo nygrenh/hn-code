@@ -9,9 +9,12 @@ use client_state::view::{Mode, Q, ToolEffect};
 use super::ProfileChoice;
 
 pub(crate) use draft::{EFFECTS, Preset, RuleKind, Wait, Wizard, describe, effect_label};
+pub(crate) use folder::CheckError as FolderCheckError;
 pub(crate) use pages::{Kind, Page};
 pub(crate) use run::Job;
-pub(crate) use view::view;
+pub(crate) use view::{leave_question, view};
+
+pub(crate) use check::choice_of;
 
 mod check;
 mod draft;
@@ -70,6 +73,6 @@ pub(crate) enum WizardMsg {
     /// Reads the session's current rules again.
     ReloadRules,
     /// The answer of a folder check; stale ones are ignored.
-    FolderChecked(u64, Result<(), String>),
+    FolderChecked(crate::app::LayerId, u64, Result<(), FolderCheckError>),
     Leave(Leave),
 }

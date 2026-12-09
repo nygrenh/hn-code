@@ -13,14 +13,14 @@ use crate::model::Model;
 use crate::theme::{self, Pal};
 use crate::ui::{Look, MEDIUM, SEMIBOLD};
 
-use super::{ApprovalMsg, Approvals, Draft, MatcherKind, RuleDraft};
+use super::{ApprovalMsg, Draft, MatcherKind, RuleDraft};
 
 /// What a card needs besides the approval.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CardCx<'a> {
     pub(crate) look: Look,
     pub(crate) session: Q<SessionId>,
-    pub(crate) approvals: &'a Approvals,
+    pub(crate) layers: &'a crate::app::LayerStack,
     pub(crate) model: &'a Model,
     /// Whether intents reach a runtime.
     pub(crate) connected: bool,
@@ -187,7 +187,7 @@ pub(crate) fn card<'a>(
         l.label("Answer from a connected client", 12.0, p.faint)
             .into()
     } else {
-        match cx.approvals.draft(key) {
+        match cx.layers.approval_draft(key) {
             Some(Draft::Remember(d)) => remember_editor(cx, key, d),
             Some(Draft::Deny(reason)) => deny_editor(cx, key, reason),
             None => {

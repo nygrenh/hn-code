@@ -18,7 +18,7 @@ pub(crate) use invite::SecretText;
 pub(crate) use place::{LOCAL_LABEL, master_place, master_subject};
 pub(crate) use requests::Request;
 pub(crate) use update::Routed;
-pub(crate) use view::view;
+pub(crate) use view::{add_view, device_rename_view, remove_view, revoke_view, view};
 pub(crate) use when::Clock;
 
 mod connect;
@@ -104,7 +104,6 @@ pub(crate) struct Status {
 /// The connect form. The pasted link is cleared once it is sent.
 #[derive(Clone, Debug)]
 pub(crate) struct AddForm {
-    pub(crate) open: bool,
     pub(crate) mode: ConnectMode,
     /// Whether the link is shown in clear text.
     pub(crate) reveal: bool,
@@ -118,7 +117,6 @@ pub(crate) struct AddForm {
 impl Default for AddForm {
     fn default() -> Self {
         Self {
-            open: false,
             mode: ConnectMode::Local,
             reveal: false,
             attempted: false,
@@ -168,14 +166,6 @@ pub(crate) struct Detail {
     pub(crate) master: MasterId,
     pub(crate) devices: Option<Vec<DeviceInfoView>>,
     pub(crate) invites: Option<Vec<InviteInfoView>>,
-    pub(crate) rename: Option<(DeviceId, String)>,
-    pub(crate) confirm_revoke: Option<DeviceId>,
-    pub(crate) invite_label: String,
-    pub(crate) ttl_minutes: u32,
-    /// The invite just created; its code lives only here until dismissed.
-    pub(crate) created: Option<NewInvite>,
-    /// Whether the user asked to see the link.
-    pub(crate) revealed: bool,
 }
 
 impl Detail {
@@ -184,31 +174,17 @@ impl Detail {
             master,
             devices: None,
             invites: None,
-            rename: None,
-            confirm_revoke: None,
-            invite_label: String::new(),
-            ttl_minutes: 15,
-            created: None,
-            revealed: false,
         }
-    }
-
-    /// The new invite's link, only once the user asked to see it.
-    pub(crate) fn shown_link(&self) -> Option<&str> {
-        self.created
-            .as_ref()
-            .filter(|_| self.revealed)
-            .map(|created| created.link.expose())
     }
 }
 
 /// The masters pane state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Connections {
-    pub(crate) open: bool,
-    /// The connect-a-device wizard, when open.
-    pub(crate) device: Option<DeviceWizard>,
     pub(crate) starting_local: bool,
+    pub(crate) local_form: Option<crate::app::LayerId>,
+    pub(crate) pair_form: Option<crate::app::LayerId>,
+    pub(crate) invite_form: Option<crate::app::LayerId>,
     pub(crate) close_after_start: Option<iced::window::Id>,
     pub(crate) local_data_dir: Option<std::path::PathBuf>,
     pub(crate) local: LocalControl,
@@ -216,10 +192,9 @@ pub(crate) struct Connections {
     pub(crate) masters: Vec<MasterEntry>,
     pub(crate) auto_connect: BTreeMap<MasterId, Toggle>,
     pub(crate) detail: Option<Detail>,
-    pub(crate) add: AddForm,
+    pub(crate) pairing_mode: Option<ConnectMode>,
     /// The master an invite is being redeemed on.
     pub(crate) pairing: Option<MasterId>,
-    pub(crate) remove: Option<RemoveAsk>,
     pub(crate) removing: Option<MasterId>,
     pub(crate) pair_request: Option<(IntentId, MasterId)>,
     pub(crate) revoke_self: Option<(IntentId, MasterId)>,

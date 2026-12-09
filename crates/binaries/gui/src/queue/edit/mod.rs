@@ -18,8 +18,16 @@ use crate::app::{App, Message};
 
 use super::Target;
 
+pub(crate) use problem::EditProblem;
+
+mod problem;
+
 /// The queue editor's widget id.
 pub(crate) const EDITOR_ID: &str = "queue-edit";
+pub(crate) fn focus_editor() -> Task<Message> {
+    operation::focus(EDITOR_ID)
+}
+
 /// Why Edit is unavailable before the connection negotiated its chunk limit.
 pub(crate) const EDIT_UNAVAILABLE: &str = "Editing needs a connected master";
 
@@ -29,10 +37,11 @@ pub(crate) struct Editing {
     pub(crate) target: Target,
     /// The text.
     pub(crate) content: text_editor::Content,
+    pub(crate) original: String,
     /// Whether the whole message is available.
     pub(crate) loaded: bool,
     /// An error submitting or assembling this editor's read.
-    pub(crate) issue: Option<String>,
+    pub(crate) issue: Option<EditProblem>,
     /// The initial resource being read.
     detail: Option<ReadRequest>,
     /// Previous value of the resource, if this editor requested a refresh.
@@ -85,7 +94,11 @@ impl App {
     pub(super) fn queue_edit(&mut self, t: Target) -> Task<Message> {
         self.queue.selected = Some(Q::new(t.session.master(), t.item));
         if self.edit_chunk(t.session).is_none() {
-            self.notice = Some(EDIT_UNAVAILABLE.into());
+            self.notice(
+                crate::app::Severity::Warning,
+                crate::app::Cause::NeedQueueConnection,
+                Some(t.session.master()),
+            );
             return Task::none();
         }
         let read = ReadRequest::GetWorkItem {
@@ -99,12 +112,13 @@ impl App {
             .map(|sink| sink.submit(Intent::Read(read.clone())))
         {
             Some(Ok(_)) => None,
-            Some(Err(error)) => Some(format!("The message could not be read: {error}")),
-            None => Some("Editing needs a running app".into()),
+            Some(Err(error)) => Some(EditProblem::SubmitRead(Arc::new(error))),
+            None => Some(EditProblem::NoConnection),
         };
-        self.queue.editing = Some(Editing {
+        self.layers.set_queue_edit(Some(Editing {
             target: t,
             content: text_editor::Content::new(),
+            original: String::new(),
             detail: issue.is_none().then_some(read),
             previous,
             blob: None,
@@ -113,12 +127,12 @@ impl App {
             saving: None,
             attempts: Vec::new(),
             linked: Vec::new(),
-        });
+        }));
         operation::focus(EDITOR_ID)
     }
 
     pub(crate) fn edit_sync(&mut self) {
-        let Some(editing) = &self.queue.editing else {
+        let Some(editing) = self.layers.queue_edit() else {
             return;
         };
         let target = client_state::view::Target::Queue(Q::new(
@@ -129,11 +143,10 @@ impl App {
             && editing.saving == Some(outcome.intent)
         {
             match &outcome.result {
-                Ok(()) => self.queue.editing = None,
+                Ok(()) => self.layers.set_queue_edit(None),
                 Err(failure) => {
-                    let reason = crate::errors::human_failure(failure);
-                    if let Some(editing) = &mut self.queue.editing {
-                        editing.issue = Some(reason);
+                    if let Some(editing) = self.layers.queue_edit_mut() {
+                        editing.issue = Some(EditProblem::Save(failure.clone()));
                         editing.saving = None;
                     }
                 }
@@ -146,7 +159,7 @@ impl App {
     }
 
     pub(crate) fn edit_resource(&mut self, resource: Remote<Arc<IntentReply>>) {
-        let Some(editing) = &mut self.queue.editing else {
+        let Some(editing) = self.layers.queue_edit_mut() else {
             return;
         };
         if editing.detail.is_none() {
@@ -154,8 +167,7 @@ impl App {
         }
         let result = match resource.fetch {
             Fetch::Failed(failure) => {
-                let reason = crate::errors::human_failure(&failure);
-                editing.issue = Some(format!("The message could not be read: {reason}"));
+                editing.issue = Some(EditProblem::Read(failure));
                 return;
             }
             Fetch::InFlight => {
@@ -173,11 +185,33 @@ impl App {
                 }
                 match reply.as_ref() {
                     IntentReply::WorkItem(detail) => self.edit_detail(detail),
-                    _ => Err("unexpected answer".into()),
+                    IntentReply::Done
+                    | IntentReply::Project(..)
+                    | IntentReply::Session(..)
+                    | IntentReply::Profile(..)
+                    | IntentReply::Enqueued(..)
+                    | IntentReply::StopAccepted(..)
+                    | IntentReply::Projects(..)
+                    | IntentReply::Sessions { .. }
+                    | IntentReply::SessionDetail(..)
+                    | IntentReply::Profiles { .. }
+                    | IntentReply::MasterInfo(..)
+                    | IntentReply::Models(..)
+                    | IntentReply::BlobChunk(..)
+                    | IntentReply::ApprovalResponded(..)
+                    | IntentReply::QueueItemEdited(..)
+                    | IntentReply::SessionDeleted(..)
+                    | IntentReply::Queue { .. }
+                    | IntentReply::Approvals(..)
+                    | IntentReply::Devices(..)
+                    | IntentReply::Device(..)
+                    | IntentReply::Invites(..)
+                    | IntentReply::InviteCreated(..)
+                    | IntentReply::InviteRevoked(..) => Err(EditProblem::UnexpectedReply),
                 }
             }
         };
-        if let Some(editing) = &mut self.queue.editing {
+        if let Some(editing) = self.layers.queue_edit_mut() {
             editing.detail = None;
             editing.previous = None;
             editing.issue = None;
@@ -186,7 +220,7 @@ impl App {
     }
 
     pub(super) fn edit_observe(&mut self, id: IntentId, status: &IntentStatus) {
-        let Some(editing) = &mut self.queue.editing else {
+        let Some(editing) = self.layers.queue_edit_mut() else {
             return;
         };
         if editing
@@ -203,36 +237,35 @@ impl App {
                 };
                 reader
                     .push(chunk.clone())
-                    .map_err(|error| error.to_string())
+                    .map_err(EditProblem::InvalidContent)
                     .and_then(|step| self.edit_step(reader, step))
             }
-            IntentStatus::Failed(failure) => Err(crate::errors::human_failure(failure)),
-            IntentStatus::Completed(_) => Err("unexpected answer".into()),
+            IntentStatus::Failed(failure) => Err(EditProblem::Read(failure.clone())),
+            IntentStatus::Completed(_) => Err(EditProblem::UnexpectedReply),
             IntentStatus::Queued | IntentStatus::Uncertain | IntentStatus::Conflict(_) => return,
         };
         self.edit_result(result);
     }
 
-    fn edit_result(&mut self, result: Result<(), String>) {
+    fn edit_result(&mut self, result: Result<(), EditProblem>) {
         if let Err(why) = result
-            && let Some(editing) = &mut self.queue.editing
+            && let Some(editing) = self.layers.queue_edit_mut()
         {
             editing.blob = None;
-            editing.issue = Some(format!("The message could not be read: {why}"));
+            editing.issue = Some(why);
         }
     }
 
-    fn edit_detail(&mut self, detail: &WorkItemDetailView) -> Result<(), String> {
+    fn edit_detail(&mut self, detail: &WorkItemDetailView) -> Result<(), EditProblem> {
         let chunk = self
-            .queue
-            .editing
-            .as_ref()
+            .layers
+            .queue_edit()
             .and_then(|e| self.edit_chunk(e.target.session));
-        let Some(editing) = &mut self.queue.editing else {
-            return Err("the editor closed".into());
+        let Some(editing) = self.layers.queue_edit_mut() else {
+            return Err(EditProblem::EditorClosed);
         };
         if *detail.item.id.id() != editing.target.item {
-            return Err("another item was read".into());
+            return Err(EditProblem::ItemMismatch);
         }
         editing.target.revision = detail.item.revision;
         editing.attempts.clone_from(&detail.attempts);
@@ -244,24 +277,24 @@ impl App {
             }
             Some(ContentView::Blob { blob, .. }) => {
                 let session = editing.target.session;
-                let chunk = chunk.ok_or("the connection closed")?;
+                let chunk = chunk.ok_or(EditProblem::NoConnection)?;
                 let mut reader = BlobText::new(session, blob.clone(), chunk)
-                    .map_err(|error| error.to_string())?;
-                let step = reader.start().map_err(|error| error.to_string())?;
+                    .map_err(EditProblem::InvalidContent)?;
+                let step = reader.start().map_err(EditProblem::InvalidContent)?;
                 self.edit_step(Box::new(reader), step)
             }
-            None => Err("the item has no message".into()),
+            None => Err(EditProblem::MissingMessage),
         }
     }
 
-    fn edit_step(&mut self, reader: Box<BlobText>, step: BlobTextStep) -> Result<(), String> {
+    fn edit_step(&mut self, reader: Box<BlobText>, step: BlobTextStep) -> Result<(), EditProblem> {
         match step {
             BlobTextStep::Read(read) => {
-                let sink = self.sink.as_ref().ok_or("the client stopped")?;
+                let sink = self.sink.as_ref().ok_or(EditProblem::NoConnection)?;
                 let id = sink
                     .submit(Intent::Read(read))
-                    .map_err(|error| error.to_string())?;
-                if let Some(editing) = &mut self.queue.editing {
+                    .map_err(|error| EditProblem::SubmitRead(Arc::new(error)))?;
+                if let Some(editing) = self.layers.queue_edit_mut() {
                     editing.blob = Some((id, reader));
                 }
                 Ok(())
@@ -274,8 +307,9 @@ impl App {
     }
 
     fn edit_fill(&mut self, text: &str) {
-        if let Some(editing) = &mut self.queue.editing {
+        if let Some(editing) = self.layers.queue_edit_mut() {
             editing.loaded = true;
+            editing.original = text.to_owned();
             editing.content = text_editor::Content::with_text(text);
             editing
                 .content

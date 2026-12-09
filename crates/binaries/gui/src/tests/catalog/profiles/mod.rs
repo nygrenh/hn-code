@@ -45,11 +45,11 @@ pub(super) fn fill(app: &mut App, model: &str, base_url: &str) {
 }
 
 pub(super) fn key_kept(app: &App) -> bool {
-    !app.profiles.as_ref().unwrap().secret.is_blank()
+    !app.layers.profiles().unwrap().secret.is_blank()
 }
 
 fn assert_key_dropped(app: &App) {
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert!(form.secret.is_blank());
     assert!(!format!("{form:?} {app:?}").contains(KEY));
 }
@@ -96,7 +96,7 @@ pub(super) fn fail(app: &mut App, id: IntentId, message: &str) {
 }
 
 fn phase_states(app: &App) -> Vec<PhaseState> {
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     form.flow
         .submission
         .phases()
@@ -153,7 +153,7 @@ fn a_profile_is_created_then_its_key_is_stored_and_dropped() {
     };
     reply(&mut app, id, IntentReply::Profile(stored, Replayed::No));
     assert!(matches!(
-        app.profiles.as_ref().unwrap().flow.submission,
+        app.layers.profiles().unwrap().flow.submission,
         Submission::Done
     ));
     assert_key_dropped(&app);
@@ -169,11 +169,12 @@ fn a_rejected_create_keeps_the_key_and_retry_sends_it_again() {
     fail(&mut app, id, "unknown provider");
     assert!(key_kept(&app));
     let states = phase_states(&app);
-    let PhaseState::Failed(text) = &states[0] else {
+    let PhaseState::Failed(cause) = &states[0] else {
         panic!("a failed phase, got {states:?}");
     };
+    let text = cause.text();
     assert!(!text.contains("unknown provider"), "{text}");
-    assert_eq!(app.profiles.as_ref().unwrap().name, " fast ");
+    assert_eq!(app.layers.profiles().unwrap().name, " fast ");
     drop(app.view());
     nav(&mut app, Nav::Primary);
     let (_, add) = sent_add(&recorder);
@@ -224,7 +225,7 @@ fn invalid_input_is_refused_locally_and_the_key_stays() {
         fill(&mut app, model, base_url);
         app.profile_submit();
         assert!(recorder.take().is_empty(), "{model:?} {base_url:?}");
-        assert!(app.profiles.as_ref().unwrap().note.is_some());
+        assert!(app.layers.profiles().unwrap().note.is_some());
         assert!(key_kept(&app));
     }
     pm(&mut app, ProfilesMsg::Name("x".repeat(65)));
@@ -242,9 +243,9 @@ fn several_masters_need_one_chosen() {
     fill(&mut app, "gpt", "");
     app.profile_submit();
     assert!(recorder.take().is_empty());
-    let note = app.profiles.as_ref().unwrap().note.clone().unwrap();
+    let note = app.layers.profiles().unwrap().note.clone().unwrap();
     assert!(note.starts_with("Choose which master"), "{note}");
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     let why = app.profile_blocked(form).unwrap();
     assert!(why.contains("master"), "{why}");
 }
@@ -264,14 +265,14 @@ fn done_leads_to_a_project_and_close_leaves() {
         };
         reply(&mut app, id, IntentReply::Profile(created, Replayed::No));
         assert!(matches!(
-            app.profiles.as_ref().unwrap().flow.submission,
+            app.layers.profiles().unwrap().flow.submission,
             Submission::Done
         ));
         drop(app.view());
         nav(&mut app, if use_it { Nav::Primary } else { Nav::Esc });
-        assert!(app.profiles.is_none());
-        assert_eq!(app.catalog.wizard.is_some(), use_it);
-        app.catalog.wizard = None;
+        assert!(app.layers.profiles().is_none());
+        assert_eq!(app.layers.wizard().is_some(), use_it);
+        app.layers.set_wizard(None);
         let refreshes = recorder.take();
         assert!(refreshes.iter().any(|(_, intent)| matches!(
             intent,
@@ -294,7 +295,7 @@ fn a_timed_out_create_adopts_the_profile_found_by_name_instead_of_adding_twice()
         status,
         action: None,
     })));
-    assert!(app.profiles.as_ref().unwrap().unsure);
+    assert!(app.layers.profiles().unwrap().unsure);
     recorder.take();
     let made = profile(master);
     drop(app.view());
@@ -312,7 +313,7 @@ fn a_timed_out_create_adopts_the_profile_found_by_name_instead_of_adding_twice()
         })
         .expect("a refresh")
         .0;
-    assert!(app.profiles.as_ref().unwrap().checking.is_some());
+    assert!(app.layers.profiles().unwrap().checking.is_some());
     drop(app.view());
     let listed = |profiles| IntentReply::Profiles {
         profiles,
@@ -373,7 +374,7 @@ fn leaving_the_model_page_returns_to_the_session_wizard() {
             WizardMsg::Open(Kind::Session),
         ))),
     );
-    app.catalog.wizard.as_mut().unwrap().away = true;
+    drop(app.wizard_msg(WizardMsg::AddModel));
     drop(app.open_route(crate::onboarding::Route::Model(master)));
     fill(&mut app, "gpt-test", "");
     pm(&mut app, ProfilesMsg::Secret(SecretText::default()));
@@ -386,8 +387,8 @@ fn leaving_the_model_page_returns_to_the_session_wizard() {
     );
     drop(app.view());
     nav(&mut app, Nav::Primary);
-    assert!(app.profiles.is_none());
-    let wizard = app.catalog.wizard.as_ref().unwrap();
+    assert!(app.layers.profiles().is_none());
+    let wizard = app.layers.wizard().unwrap();
     assert_eq!(
         wizard.kind,
         Kind::Session,

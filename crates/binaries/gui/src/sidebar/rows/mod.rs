@@ -95,9 +95,12 @@ pub(crate) fn session<'a>(
     l: Look,
     s: &'a SessionRow,
     indent: f32,
+    render_editor: bool,
 ) -> Element<'a, Message> {
     let p = l.pal;
-    if let Some((_, value)) = app.catalog.rename.as_ref().filter(|(id, _)| *id == s.id) {
+    if render_editor
+        && let Some((_, value)) = app.layers.session_rename().filter(|(id, _)| *id == s.id)
+    {
         return rename(l, value, indent);
     }
     let selected = app.active == Some(s.id);
@@ -160,16 +163,20 @@ pub(crate) fn session<'a>(
         Color::TRANSPARENT
     };
     let hover = if selected { p.active } else { p.hover };
-    let open = app.catalog.menu == Some(s.id);
+    let open = render_editor && app.layers.session_menu().copied() == Some(s.id);
     let more = l.icon_btn(Icon::Sliders, 12.0, open, cat(CatalogMsg::Menu(s.id)));
     let head = row![l.fx(b, base, hover, theme::R_MD), more]
         .spacing(2)
         .align_y(Center);
-    let mut col = column![head].spacing(2);
+    let mut col = column![crate::app::layers::gate(
+        head.into(),
+        app.layers.inline().is_none()
+    )]
+    .spacing(2);
     if open {
         col = col.push(menu(l, s, indent));
     }
-    if app.catalog.confirm_delete == Some(s.id) {
+    if render_editor && app.layers.delete_session().copied() == Some(s.id) {
         col = col.push(confirm(l, &shown, indent));
     }
     col.into()

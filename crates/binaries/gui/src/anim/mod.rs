@@ -106,21 +106,29 @@ impl Tween {
 
     /// Share of the run done, `0..=1`.
     pub(crate) fn progress(&self) -> f32 {
+        self.progress_at(Instant::now())
+    }
+
+    fn progress_at(&self, now: Instant) -> f32 {
         let total = self.dur.as_secs_f32();
         self.start.map_or(1.0, |s| {
             if total <= 0.0 {
                 1.0
             } else {
-                (s.elapsed().as_secs_f32() / total).min(1.0)
+                (now.saturating_duration_since(s).as_secs_f32() / total).min(1.0)
             }
         })
     }
 
     /// The eased current value.
     pub(crate) fn value(&self, ease: Ease) -> f32 {
+        self.value_at(Instant::now(), ease)
+    }
+
+    pub(crate) fn value_at(&self, now: Instant, ease: Ease) -> f32 {
         match self.start {
             None => self.to,
-            Some(_) => lerp(self.from, self.to, ease(self.progress())),
+            Some(_) => lerp(self.from, self.to, ease(self.progress_at(now))),
         }
     }
 

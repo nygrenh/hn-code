@@ -37,7 +37,16 @@ impl MasterEntry {
             (_, MasterPhase::VersionMismatch { .. }) => {
                 Some("The master speaks another protocol version. Upgrade hn-code or the master.")
             }
-            _ => None,
+            (
+                _,
+                MasterPhase::Disconnected
+                | MasterPhase::Connecting
+                | MasterPhase::Handshaking
+                | MasterPhase::Negotiating
+                | MasterPhase::Pairing
+                | MasterPhase::Ready
+                | MasterPhase::Backoff { .. },
+            ) => None,
         }
     }
 

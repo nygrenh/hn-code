@@ -134,7 +134,7 @@ fn edit_and_resend_starts_from_the_message_and_sends_the_edit() {
     let (mut app, recorder) = app_with(model);
     let session = app.active.unwrap();
     cat(&mut app, CatalogMsg::EditStart(session, t2));
-    let draft = app.catalog.edit.as_ref().unwrap();
+    let draft = app.layers.resend().unwrap();
     assert_eq!(
         draft.content.text().trim_end(),
         "Port it to hn-code with tests."
@@ -155,9 +155,9 @@ fn edit_and_resend_starts_from_the_message_and_sends_the_edit() {
             overrides: TurnOverrides::default(),
         })]
     );
-    assert!(app.catalog.edit.as_ref().unwrap().sending.is_some());
+    assert!(app.layers.resend().unwrap().sending.is_some());
     super::reply(&mut app, sent[0].0, client_state::view::IntentReply::Done);
-    assert!(app.catalog.edit.is_none());
+    assert!(app.layers.resend().is_none());
 }
 
 #[test]

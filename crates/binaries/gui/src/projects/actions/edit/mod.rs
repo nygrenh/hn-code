@@ -24,22 +24,18 @@ impl App {
         };
         let mut content = text_editor::Content::with_text(&text);
         content.perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
-        self.catalog.edit = Some(EditDraft {
+        self.layers.set_resend(Some(EditDraft {
             session,
             turn,
             content,
+            original: text,
             sending: None,
-        });
+        }));
         operation::focus(crate::conversation::EDIT_ID)
     }
 
     pub(super) fn edit_submit(&mut self) {
-        let Some(edit) = self
-            .catalog
-            .edit
-            .as_ref()
-            .filter(|edit| edit.sending.is_none())
-        else {
+        let Some(edit) = self.layers.resend().filter(|edit| edit.sending.is_none()) else {
             return;
         };
         let (session, turn) = (edit.session, edit.turn);
@@ -54,7 +50,7 @@ impl App {
             overrides: self.turn_overrides(session),
         };
         let id = self.submit_id(Intent::Mutate(resend));
-        if let Some(edit) = &mut self.catalog.edit {
+        if let Some(edit) = self.layers.resend_mut() {
             edit.sending = id;
         }
         if id.is_some() {

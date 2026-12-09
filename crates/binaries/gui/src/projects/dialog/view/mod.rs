@@ -24,7 +24,7 @@ fn msg(m: DialogMsg) -> Message {
 
 /// The dialog over a dimmed scrim; clicking the scrim closes it.
 pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
-    let dialog = app.catalog.dialog.as_ref()?;
+    let dialog = app.layers.dialog()?;
     let p = l.pal;
     let header = row![
         l.label("Projects", 15.0, p.text).font(SEMIBOLD),
@@ -49,7 +49,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
             list = list.push(l.label("No projects yet", 12.0, p.faint));
         }
         for project in projects {
-            list = list.push(super::super::manage::project_line(l, app, dialog, project));
+            list = list.push(super::super::manage::project_line(l, app, project));
         }
     }
     let content = column![

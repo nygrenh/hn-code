@@ -11,7 +11,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill};
 
 use crate::anim::{ease_out, reveal};
-use crate::app::{App, Message};
+use crate::app::{App, Message, layers::gate};
 use crate::icons::{Icon, icon};
 use crate::theme::{self, alpha};
 use crate::ui::{Look, SEMIBOLD, pad};
@@ -55,13 +55,13 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
         look: l,
         session: view.session,
         toggled: &app.toggled,
-        approvals: &app.approvals,
+        layers: &app.layers,
         model: &app.model,
         connected: app.sink.is_some(),
         view,
         work: client_state::view::WorkStatus::of(view),
         regenerate: branch::regenerate_target(view),
-        edit: app.catalog.edit.as_ref(),
+        edit: app.layers.resend(),
     };
     let turns = keyed_column(view.active_turns().map(|t| {
         let key = keys::TurnKey {
@@ -113,7 +113,7 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
     )
     .style(theme::bordered(p, p.raised, 100.0));
     let live = view.sync == SyncState::Live;
-    layers.push(
+    layers.push(gate(
         container(reveal(pill, live && !app.follow, l.reduce))
             .width(Fill)
             .height(Fill)
@@ -121,17 +121,17 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
             .align_y(iced::alignment::Vertical::Bottom)
             .padding(pad(0.0, 0.0, 10.0, 0.0))
             .into(),
-    );
+        app.layers.inline().is_none(),
+    ));
     stack(layers).into()
 }
 
 /// Enter sends; Shift+Enter breaks the line.
 fn composer_keys(press: KeyPress) -> Option<Binding<Message>> {
-    let plain_enter = matches!(press.key, Key::Named(Named::Enter))
-        && !press.modifiers.shift()
+    let plain_enter = crate::app::CommandId::Send.matches_key(press.key.as_ref(), press.modifiers)
         && matches!(press.status, Status::Focused { .. });
     if plain_enter {
-        return Some(Binding::Custom(Message::Send));
+        return Some(Binding::Custom(crate::app::CommandId::Send.press()));
     }
     Binding::from_key_press(press)
 }
@@ -174,7 +174,8 @@ fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         l,
         Icon::ArrowUp,
         p.accent,
-        app.can_send().then_some(Message::Send),
+        app.can_send()
+            .then_some(crate::app::CommandId::Send.press()),
     );
     let mut toolbar = row![
         pickers::view(app, l),
@@ -185,15 +186,20 @@ fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     .spacing(6)
     .align_y(Center);
     if app.can_stop() {
-        let stop = round_btn(l, Icon::Square, p.red, Some(Message::Stop));
-        toolbar = toolbar.push(l.tip(stop, "Stop the running turn", None, Top));
+        let stop = round_btn(
+            l,
+            Icon::Square,
+            p.red,
+            Some(crate::app::CommandId::Stop.press()),
+        );
+        toolbar = toolbar.push(l.tip(stop, "Stop work", crate::app::CommandId::Stop.hint(), Top));
     }
     let hint = if app.sink.is_some() {
         "Send (Enter); Shift Enter for a new line"
     } else {
         "Sending needs a running client"
     };
-    toolbar = toolbar.push(l.tip(send, hint, None, Top));
+    toolbar = toolbar.push(l.tip(send, hint, crate::app::CommandId::Send.hint(), Top));
     let body = container(column![drafts(app, l), input, toolbar].spacing(4))
         .padding(iced::Padding {
             top: 10.0,
@@ -280,7 +286,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     };
     column![
         main,
-        container(composer(app, l))
+        container(gate(composer(app, l), app.layers.inline().is_none()))
             .center_x(Fill)
             .padding(pad(0.0, 0.0, 16.0, 0.0))
     ]

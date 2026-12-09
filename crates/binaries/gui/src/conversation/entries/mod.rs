@@ -16,7 +16,7 @@ use iced::widget::{
 use iced::{Center, Color, Element, Fill, Font, border};
 
 use crate::anim::{chevron, reveal};
-use crate::app::Message;
+use crate::app::{Layer, Message, layers::gate};
 use crate::icons::{Icon, icon};
 use crate::projects::{CatalogMsg, EditDraft};
 use crate::theme;
@@ -35,7 +35,7 @@ pub(super) struct Ctx<'a> {
     /// Expanded rows.
     pub(super) toggled: &'a HashSet<RowKey>,
     /// Approval answers and card editors.
-    pub(super) approvals: &'a crate::approvals::Approvals,
+    pub(super) layers: &'a crate::app::LayerStack,
     pub(super) model: &'a crate::model::Model,
     /// Whether intents reach a runtime.
     pub(super) connected: bool,
@@ -221,7 +221,7 @@ fn block<'a>(cx: Ctx<'a>, b: &'a BlockView) -> Element<'a, Message> {
     let mut col = column![].spacing(6);
     col = col.push(match b.kind {
         BlockKind::Thinking => thinking(cx, b, body, live),
-        _ => rich(l, body, 14.0, p.text),
+        BlockKind::Text | BlockKind::Unknown(_) => rich(l, body, 14.0, p.text),
     });
     if live {
         col = col.push(l.status_dot(p.accent, 6.0, true));
@@ -247,7 +247,20 @@ pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> 
             TranscriptEntry::Tool(t) => tool::view(cx, t),
         };
         if let Some(id) = row_id(entry) {
-            rows.push((key(id), element));
+            let active = match (cx.layers.inline(), entry) {
+                (None, _) => true,
+                (Some(Layer::Resend(edit)), TranscriptEntry::User(user)) => {
+                    edit.session == cx.session
+                        && edit.turn == turn.id
+                        && user.origin == MessageOrigin::TurnStart
+                }
+                (Some(Layer::ApprovalEditor(edit)), TranscriptEntry::Tool(tool)) => tool
+                    .approval
+                    .as_ref()
+                    .is_some_and(|approval| (cx.session, approval.id) == edit.0),
+                (Some(_), _) => false,
+            };
+            rows.push((key(id), gate(element, active)));
         }
     }
     let live = cx.work.filter(|status| status.turn == turn.id);
@@ -256,11 +269,17 @@ pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> 
             key(RowId::Ending(turn.id)),
             super::ending::working(l, status),
         ));
-    } else if let Some(end) = super::ending::ending(l, turn) {
-        rows.push((key(RowId::Ending(turn.id)), end));
+    } else if let Some(end) = super::ending::ending(l, cx.session.master(), turn) {
+        rows.push((
+            key(RowId::Ending(turn.id)),
+            gate(end, cx.layers.inline().is_none()),
+        ));
     }
     if let Some(footer) = branch::footer(cx, turn) {
-        rows.push((key(RowId::Branch(turn.id)), footer));
+        rows.push((
+            key(RowId::Branch(turn.id)),
+            gate(footer, cx.layers.inline().is_none()),
+        ));
     }
     keyed_column(rows).spacing(12).width(Fill).into()
 }

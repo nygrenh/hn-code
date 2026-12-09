@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 use client_state::view::{DeviceInfoView, InviteInfoView};
-use iced::widget::{Space, button, column, container, row, text_input};
+use iced::widget::{Space, button, column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::Message;
@@ -14,7 +14,7 @@ use super::super::update::msg;
 use super::super::{ConnMsg, Detail, MasterEntry};
 use super::{action, danger, heading};
 
-fn device_row<'a>(l: Look, d: &'a Detail, row_: &'a DeviceInfoView) -> Element<'a, Message> {
+fn device_row<'a>(l: Look, row_: &'a DeviceInfoView) -> Element<'a, Message> {
     let p = l.pal;
     let mut name = row![l.label(row_.name.as_str(), 12.5, p.text).font(MEDIUM)]
         .spacing(6)
@@ -41,36 +41,9 @@ fn device_row<'a>(l: Look, d: &'a Detail, row_: &'a DeviceInfoView) -> Element<'
     let info = column![name, l.label(state, 11.0, p.faint)].spacing(2);
     let mut line = row![info.width(Fill)].spacing(6).align_y(Center);
     if row_.revoked_at.is_none() {
-        match (&d.rename, d.confirm_revoke) {
-            (Some((id, text)), _) if *id == row_.id => {
-                let field = text_input("Device name", text)
-                    .on_input(|s| msg(ConnMsg::RenameText(s)))
-                    .on_submit(msg(ConnMsg::RenameSubmit))
-                    .padding([3, 8])
-                    .width(180)
-                    .style(theme::field(p));
-                line = line
-                    .push(field)
-                    .push(action(l, "Save", Some(ConnMsg::RenameSubmit)))
-                    .push(action(l, "Cancel", Some(ConnMsg::RenameCancel)));
-            }
-            (_, Some(id)) if id == row_.id => {
-                let what = if row_.this_device {
-                    "Revoke this device? It disconnects now."
-                } else {
-                    "Revoke it?"
-                };
-                line = line
-                    .push(l.label(what, 12.0, p.amber))
-                    .push(action(l, "Cancel", Some(ConnMsg::RevokeCancel)))
-                    .push(danger(l, "Revoke", ConnMsg::RevokeConfirm));
-            }
-            _ => {
-                line = line
-                    .push(action(l, "Rename", Some(ConnMsg::RenameStart(row_.id))))
-                    .push(danger(l, "Revoke", ConnMsg::RevokeAsk(row_.id)));
-            }
-        }
+        line = line
+            .push(action(l, "Rename", Some(ConnMsg::RenameStart(row_.id))))
+            .push(danger(l, "Revoke", ConnMsg::RevokeAsk(row_.id)));
     }
     line.into()
 }
@@ -118,7 +91,7 @@ pub(super) fn view<'a>(l: Look, m: &'a MasterEntry, d: &'a Detail) -> Element<'a
     match &d.devices {
         Some(rows) => {
             for row_ in rows {
-                col = col.push(device_row(l, d, row_));
+                col = col.push(device_row(l, row_));
             }
         }
         None if m.ready() => col = col.push(l.label("Loading…", 12.0, p.faint)),

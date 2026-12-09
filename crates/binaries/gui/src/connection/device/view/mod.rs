@@ -101,26 +101,23 @@ fn review_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Me
     )
 }
 
-fn link_screen<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Message> {
+fn link_screen<'a>(l: Look, w: &'a DeviceWizard) -> Element<'a, Message> {
     let p = l.pal;
     if let Some(name) = &w.paired {
         let detail = format!("{name} can now use this master.");
         let done = DeviceMsg::Nav(crate::wizard::Nav::Primary).into();
         return done_screen(l, format!("{name} is connected"), detail, "Done", done);
     }
-    let detail = app.connection.detail.as_ref();
-    let shown = detail.and_then(|d| d.shown_link());
+    let shown = w.shown_link();
     let link: Element<'_, Message> = match shown {
         Some(link) => l.mono(link, 11.5, p.text).into(),
         None => l
             .label("hn-code://pair?•••• (hidden)", 12.0, p.faint)
             .into(),
     };
-    let expires = detail
-        .and_then(|d| d.created.as_ref())
-        .map_or_else(String::new, |c| {
-            format!("It works once. {}.", l.clock.expiry(c.expires_at))
-        });
+    let expires = w.invite.as_ref().map_or_else(String::new, |c| {
+        format!("It works once. {}.", l.clock.expiry(c.expires_at))
+    });
     let mut buttons = row![].spacing(8);
     if !w.revealed {
         buttons = buttons.push(outline(l, "Show link", DeviceMsg::Reveal.into()));
@@ -149,9 +146,9 @@ fn link_screen<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Me
 
 /// The wizard modal, when open.
 pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
-    let w = app.connection.device.as_ref()?;
+    let w = app.layers.device()?;
     let body = if w.invite.is_some() {
-        link_screen(l, app, w)
+        link_screen(l, w)
     } else {
         let step = if w.flow.is_last() {
             review_step(l, app, w)

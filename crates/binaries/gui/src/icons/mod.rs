@@ -46,12 +46,48 @@ pub(crate) enum Icon {
     Layout,
     Trash,
     Diff,
+    Crosshair,
+    Move,
+    Save,
+    Server,
+    Cpu,
+    Monitor,
+    MessagePlus,
+    MessageOff,
+    Tune,
+    List,
 }
 
 impl Icon {
     /// The SVG document.
     const fn src(self) -> &'static str {
         match self {
+            Self::Crosshair => {
+                ic!(r#"<circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>"#)
+            }
+            Self::Move => ic!(
+                r#"<path d="M12 3v18M3 12h18m-12-6 3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/>"#
+            ),
+            Self::Save => ic!(r#"<path d="M4 3h13l4 4v14H3V3zm3 0v6h10V3M7 21v-7h10v7"/>"#),
+            Self::Server => ic!(
+                r#"<rect x="3" y="3" width="18" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/><path d="M7 7h.01M7 17h.01"/>"#
+            ),
+            Self::Cpu => ic!(
+                r#"<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/>"#
+            ),
+            Self::Monitor => ic!(
+                r#"<rect x="3" y="3" width="18" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/>"#
+            ),
+            Self::MessagePlus => ic!(
+                r#"<path d="M20 14a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2zM8 9h7m-3.5-3.5v7"/>"#
+            ),
+            Self::MessageOff => ic!(
+                r#"<path d="M20 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2zM8 10h7"/>"#
+            ),
+            Self::Tune => {
+                ic!(r#"<path d="M5 3v8m0 4v6M12 3v2m0 4v12m7-18v12m0 4v2M3 11h4m3-6h4m3 10h4"/>"#)
+            }
+            Self::List => ic!(r#"<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>"#),
             Self::Sidebar => {
                 ic!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>"#)
             }

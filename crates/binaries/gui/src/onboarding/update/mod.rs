@@ -16,13 +16,8 @@ impl App {
     pub(crate) fn onboarding_update(&mut self, message: OnbMsg) -> Task<Message> {
         match message {
             OnbMsg::Nav(Nav::Primary) => return self.onboarding_primary(),
-            OnbMsg::Nav(Nav::Esc) => {
-                let nav = if self.onboarding.flow.confirming() {
-                    Nav::KeepEditing
-                } else {
-                    Nav::Cancel
-                };
-                return self.onboarding_cancel(nav);
+            OnbMsg::Nav(Nav::Esc) if self.layers.confirmation().is_some() => {
+                self.layers.set_confirmation(None);
             }
             OnbMsg::Nav(nav) => return self.onboarding_cancel(nav),
             OnbMsg::DeviceName(name) => {
@@ -54,7 +49,13 @@ impl App {
         let can_skip = !self.connection.masters.is_empty();
         match self.onboarding.flow.update(nav, None) {
             Effect::Cancel if can_skip => self.onboarding_skip(),
-            Effect::Cancel => self.onboarding.flow.clean(),
+            Effect::Cancel => {
+                self.onboarding.flow.clean();
+                if let Some(form) = self.layers.add_draft_mut() {
+                    drop(form.uri.take());
+                }
+            }
+            Effect::ConfirmDiscard => self.ask_discard(),
             Effect::Focus(forward) => return crate::wizard::focus_step(forward),
             _ => {}
         }
@@ -69,7 +70,9 @@ impl App {
         self.onboarding.checklist = false;
         self.onboarding.device = None;
         self.onboarding.flow.clean();
-        drop(self.connection.add.uri.take());
+        if let Some(form) = self.layers.add_draft_mut() {
+            drop(form.uri.take());
+        }
     }
 
     fn onboarding_open_chat(&mut self) {

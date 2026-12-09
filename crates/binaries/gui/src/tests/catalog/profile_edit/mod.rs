@@ -48,7 +48,7 @@ fn editing() -> (App, std::sync::Arc<Recorder>, ProfileView) {
 #[test]
 fn an_edit_starts_prefilled_without_the_provider_step() {
     let (app, _, profile) = editing();
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert!(form.wizard && form.from_list && !form.fresh);
     assert_eq!(form.steps.first(), Some(&Step::Connection));
     assert!(form.steps.contains(&Step::Reasoning) && form.steps.contains(&Step::Routing));
@@ -62,7 +62,7 @@ fn an_edit_starts_prefilled_without_the_provider_step() {
 #[test]
 fn an_unchanged_edit_sends_nothing_and_says_why() {
     let (mut app, recorder, _) = editing();
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     let mut probe = form.clone();
     probe.flow.show(probe.steps.len() - 1);
     assert_eq!(
@@ -71,7 +71,7 @@ fn an_unchanged_edit_sends_nothing_and_says_why() {
     );
     app.profile_submit();
     assert!(recorder.take().is_empty());
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert_eq!(form.note.as_deref(), Some("Nothing changed"));
     assert!(matches!(form.flow.submission, Submission::Idle));
 }
@@ -104,7 +104,7 @@ fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
             openrouter: Some(Box::new(routing.clone())),
         }
     );
-    assert!(app.profiles.as_ref().unwrap().flow.submission.is_busy());
+    assert!(app.layers.profiles().unwrap().flow.submission.is_busy());
 
     let saved = ProfileView {
         model: "anthropic/claude-y".into(),
@@ -119,7 +119,7 @@ fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
         IntentReply::Profile(saved.clone(), Replayed::No),
     );
     assert_eq!(app.catalog.offers[&master].profiles, vec![saved.clone()]);
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert_eq!(form.editing.as_ref().unwrap().original, saved);
     assert!(matches!(form.flow.submission, Submission::Done));
     drop(app.view());
@@ -129,7 +129,7 @@ fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
 fn replacing_the_key_keeps_it_until_the_master_stored_it() {
     let (mut app, recorder, profile) = editing();
     pm(&mut app, ProfilesMsg::ReplaceKey(true));
-    let blocked = app.profile_blocked(app.profiles.as_ref().unwrap());
+    let blocked = app.profile_blocked(app.layers.profiles().unwrap());
     assert!(blocked.unwrap().contains("new key"));
     pm(
         &mut app,
@@ -155,7 +155,7 @@ fn replacing_the_key_keeps_it_until_the_master_stored_it() {
         ..profile
     };
     reply(&mut app, id, IntentReply::Profile(stored, Replayed::No));
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert!(matches!(form.flow.submission, Submission::Done));
     assert!(form.secret.is_blank() && !form.replace_key);
 }
@@ -222,14 +222,15 @@ fn a_stale_edit_is_reported_keeps_the_changes_and_can_retry() {
         status,
         action: None,
     })));
-    let form = app.profiles.as_ref().unwrap();
-    let PhaseState::Failed(text) = &form.flow.submission.phases()[0].state else {
+    let form = app.layers.profiles().unwrap();
+    let PhaseState::Failed(cause) = &form.flow.submission.phases()[0].state else {
         panic!("a failed phase");
     };
+    let text = cause.text();
     assert!(text.contains("conflicts with current state"), "{text}");
     assert!(!text.contains("revision mismatch"));
     assert_eq!(form.params.mode, ReasoningMode::Off);
-    assert!(app.notice.is_none());
+    assert!(app.notices.is_empty());
     nav(&mut app, Nav::Primary);
     assert!(matches!(
         only_mutation(&recorder).1,
@@ -241,6 +242,6 @@ fn a_stale_edit_is_reported_keeps_the_changes_and_can_retry() {
 fn cancelling_an_edit_returns_to_the_list() {
     let (mut app, _, _) = editing();
     nav(&mut app, Nav::Cancel);
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert!(!form.wizard && form.editing.is_none());
 }

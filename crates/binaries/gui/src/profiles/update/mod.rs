@@ -21,11 +21,11 @@ impl App {
                 return Task::none();
             }
             ProfilesMsg::Add => {
-                let master = self.profiles.as_ref().and_then(|f| f.master);
+                let master = self.layers.profiles().and_then(|f| f.master);
                 return self.profile_wizard_open(master);
             }
             ProfilesMsg::Close => {
-                self.profiles = None;
+                self.layers.set_profiles(None);
                 return Task::none();
             }
             ProfilesMsg::Nav(nav) => return self.profiles_nav(nav),
@@ -45,6 +45,25 @@ impl App {
                 self.models_request(CatalogRefresh::Cached, true);
                 return Task::none();
             }
+            ProfilesMsg::RekeyStart(master, profile) => {
+                self.layers
+                    .set_rekey(Some(super::Rekey::new(master, profile)));
+                return Task::none();
+            }
+            ProfilesMsg::RekeySecret(text) => {
+                if let Some(rekey) = self
+                    .layers
+                    .rekey_mut()
+                    .filter(|rekey| rekey.sending.is_none())
+                {
+                    rekey.secret = text;
+                }
+                return Task::none();
+            }
+            ProfilesMsg::RekeyCancel => {
+                self.layers.set_rekey(None);
+                return Task::none();
+            }
             ProfilesMsg::RekeySubmit => {
                 self.rekey_submit();
                 return Task::none();
@@ -54,10 +73,10 @@ impl App {
             }
             _ => {}
         }
-        let search = self.profiles.as_mut().is_some_and(|f| f.apply(message));
+        let search = self.layers.profiles_mut().is_some_and(|f| f.apply(message));
         self.profile_defaults();
         if search
-            && let Some(form) = &mut self.profiles
+            && let Some(form) = self.layers.profiles_mut()
             && form.is_openrouter()
         {
             form.search.schedule(Instant::now());
@@ -71,13 +90,7 @@ impl ProfileForm {
     fn apply(&mut self, message: ProfilesMsg) -> bool {
         let editing = self.editing.is_some();
         // The draft changed, so closing it asks first.
-        let draft = !matches!(
-            message,
-            ProfilesMsg::Close
-                | ProfilesMsg::RekeyStart(..)
-                | ProfilesMsg::RekeySecret(_)
-                | ProfilesMsg::RekeyCancel
-        );
+        let draft = !matches!(message, ProfilesMsg::Close);
         if self.wizard && draft {
             self.flow.touch();
         }
@@ -126,20 +139,6 @@ impl ProfileForm {
             ProfilesMsg::PickModel(id) => self.pick(&id),
             ProfilesMsg::AddFallback(id) => self.routing.add_fallback(&id),
             ProfilesMsg::RemoveFallback(id) => self.routing.remove_fallback(&id),
-            ProfilesMsg::RekeyStart(master, profile) => {
-                self.rekey = Some(super::Rekey {
-                    master,
-                    profile,
-                    secret: SecretText::default(),
-                    sending: false,
-                });
-            }
-            ProfilesMsg::RekeySecret(text) => {
-                if let Some(rekey) = self.rekey.as_mut().filter(|r| !r.sending) {
-                    rekey.secret = text;
-                }
-            }
-            ProfilesMsg::RekeyCancel => self.rekey = None,
             _ => {}
         }
         self.sync();

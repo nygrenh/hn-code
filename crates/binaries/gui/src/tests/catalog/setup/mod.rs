@@ -26,15 +26,15 @@ fn offered(app: &mut App) {
 }
 
 fn steps(app: &App) -> Vec<Step> {
-    app.profiles.as_ref().unwrap().steps.clone()
+    app.layers.profiles().unwrap().steps.clone()
 }
 
 fn current(app: &App) -> Step {
-    app.profiles.as_ref().unwrap().current_step()
+    app.layers.profiles().unwrap().current_step()
 }
 
 fn blocked(app: &App) -> Option<String> {
-    let form = app.profiles.as_ref()?;
+    let form = app.layers.profiles()?;
     app.profile_blocked(form)
 }
 
@@ -58,7 +58,7 @@ fn provider_kinds_show_loading_failed_then_a_recommended_default() {
     offered(&mut app);
     pm(&mut app, ProfilesMsg::ShowKey(false));
     assert_eq!(
-        app.profiles.as_ref().unwrap().kind,
+        app.layers.profiles().unwrap().kind,
         Some(ProviderKind::OpenRouter)
     );
     assert_eq!(blocked(&app), None);
@@ -86,7 +86,7 @@ fn steps_follow_the_provider_and_the_picked_model() {
     pm(&mut app, ProfilesMsg::Kind(openai()));
     assert!(!steps(&app).contains(&Step::Routing));
     pm(&mut app, ProfilesMsg::Kind(openrouter()));
-    let form = app.profiles.as_mut().unwrap();
+    let form = app.layers.profiles_mut().unwrap();
     let mut plain = model("a/plain", 1000);
     form.search.models = vec![plain.clone()];
     plain.reasoning = Some(ReasoningSupportView {
@@ -109,7 +109,7 @@ fn steps_follow_the_provider_and_the_picked_model() {
         &mut app,
         ProfilesMsg::Params(ParamsMsg::Mode(ReasoningMode::Off)),
     );
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert_eq!(form.effective_params().mode, ReasoningMode::Default);
 }
 
@@ -126,7 +126,7 @@ fn a_blocked_primary_stays_and_shows_the_reason_and_the_field_error() {
     assert!(why.contains("OpenRouter API key"), "{why}");
     nav(&mut app, Nav::Primary);
     assert_eq!(current(&app), Step::Connection);
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert!(form.flow.attempted());
     assert_eq!(
         app.profile_issue(form, Step::Connection, Field::Key),
@@ -155,7 +155,7 @@ fn back_keeps_every_value_and_the_key() {
         nav(&mut app, Nav::Back);
     }
     assert_eq!(current(&app), Step::Connection);
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert_eq!(form.model, "gpt-test");
     assert_eq!(form.base_url, "https://llm.example");
     assert_eq!(form.params.max_output, "512");
@@ -204,16 +204,21 @@ fn escape_asks_before_discarding_a_draft() {
     let (mut app, _) = demo();
     pm(&mut app, ProfilesMsg::Add);
     nav(&mut app, Nav::Esc);
-    assert!(app.profiles.is_none(), "an empty draft closes at once");
+    assert!(
+        app.layers.profiles().is_none(),
+        "an empty draft closes at once"
+    );
     pm(&mut app, ProfilesMsg::Add);
     pm(&mut app, ProfilesMsg::Model("gpt".into()));
     nav(&mut app, Nav::Esc);
-    assert!(app.profiles.as_ref().unwrap().flow.confirming());
-    nav(&mut app, Nav::KeepEditing);
-    assert!(app.profiles.is_some());
+    assert!(app.layers.confirmation().is_some());
+    drop(app.update(crate::app::Message::Confirm(
+        crate::app::ConfirmMsg::KeepEditing,
+    )));
+    assert!(app.layers.profiles().is_some());
     nav(&mut app, Nav::Cancel);
     nav(&mut app, Nav::Discard);
-    assert!(app.profiles.is_none());
+    assert!(app.layers.profiles().is_none());
 }
 
 #[test]
@@ -221,13 +226,13 @@ fn the_name_follows_the_model_until_typed() {
     let (mut app, _) = demo();
     pm(&mut app, ProfilesMsg::Add);
     pm(&mut app, ProfilesMsg::Model("openai/gpt-4o".into()));
-    assert_eq!(app.profiles.as_ref().unwrap().name, "gpt-4o");
+    assert_eq!(app.layers.profiles().unwrap().name, "gpt-4o");
     pm(&mut app, ProfilesMsg::Name("mine".into()));
     pm(&mut app, ProfilesMsg::Model("openai/other".into()));
-    assert_eq!(app.profiles.as_ref().unwrap().name, "mine");
+    assert_eq!(app.layers.profiles().unwrap().name, "mine");
     pm(&mut app, ProfilesMsg::Name(String::new()));
     pm(&mut app, ProfilesMsg::Model("openai/third".into()));
-    assert_eq!(app.profiles.as_ref().unwrap().name, "third");
+    assert_eq!(app.layers.profiles().unwrap().name, "third");
 }
 
 #[test]
@@ -236,7 +241,7 @@ fn fields_have_their_own_messages() {
     offered(&mut app);
     fill(&mut app, "gpt-test", "ftp://x");
     let issue =
-        |app: &App, step, field| app.profile_issue(app.profiles.as_ref().unwrap(), step, field);
+        |app: &App, step, field| app.profile_issue(app.layers.profiles().unwrap(), step, field);
     assert!(
         issue(&app, Step::Connection, Field::BaseUrl)
             .unwrap()

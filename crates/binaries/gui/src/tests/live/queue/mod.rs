@@ -188,14 +188,18 @@ fn a_refused_queue_open_is_shown_once_and_not_retried_every_message() {
     drop(app.update(Message::Snapshot(super::snapshot())));
     assert_eq!(app.queue.open, None);
     assert!(
-        app.notice
+        app.notices
+            .latest_text()
             .as_deref()
             .unwrap()
             .starts_with("The queue could not be opened")
     );
-    app.notice = None;
+    app.notices.clear();
     drop(app.update(Message::Noop));
-    assert_eq!(app.notice, None, "the refused open is not resubmitted");
+    assert!(
+        app.notices.is_empty(),
+        "the refused open is not resubmitted"
+    );
 }
 
 #[test]
@@ -443,13 +447,13 @@ fn a_failed_queue_change_is_shown_but_a_discarded_one_is_not() {
     act(&mut app, QueueMsg::Cancel(t));
     let ids = recorder.take_ids();
     assert_eq!(ids.len(), 2);
-    app.notice = None;
+    app.notices.clear();
     drop(app.update(Message::Client(ClientEvent::Intent {
         id: ids[0].0,
         status: IntentStatus::Failed(IntentFailure::Discarded),
         action: None,
     })));
-    assert_eq!(app.notice, None);
+    assert!(app.notices.is_empty());
     drop(app.update(Message::Client(ClientEvent::Intent {
         id: ids[1].0,
         status: IntentStatus::Failed(IntentFailure::MasterUnavailable),
@@ -459,7 +463,8 @@ fn a_failed_queue_change_is_shown_but_a_discarded_one_is_not() {
         })),
     })));
     assert!(
-        app.notice
+        app.notices
+            .latest_text()
             .as_deref()
             .unwrap()
             .starts_with("Item not cancelled")
@@ -473,6 +478,6 @@ fn queue_actions_without_a_runtime_send_nothing_and_say_why() {
     app.sink = None;
     act(&mut app, QueueMsg::Cancel(t));
     assert!(recorder.take().is_empty());
-    assert!(app.notice.is_some());
+    assert!(!app.notices.is_empty());
     drop(app.view());
 }

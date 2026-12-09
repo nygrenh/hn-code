@@ -12,7 +12,7 @@ use crate::ui::Look;
 use crate::wizard::{choice_card, field};
 
 use super::update::msg;
-use super::{ConnMsg, Connections, SecretText};
+use super::{AddForm, ConnMsg, Connections, SecretText};
 
 /// Where the master to connect runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,7 +38,7 @@ pub(crate) fn link_error(link: &SecretText) -> Option<&'static str> {
 }
 
 /// Why the primary action cannot run yet.
-pub(crate) fn connect_blocked(c: &Connections, live: bool) -> Option<&'static str> {
+pub(crate) fn connect_blocked(c: &Connections, add: &AddForm, live: bool) -> Option<&'static str> {
     if !live {
         return Some("Waiting for hn-code to finish starting");
     }
@@ -48,19 +48,19 @@ pub(crate) fn connect_blocked(c: &Connections, live: bool) -> Option<&'static st
     if c.pairing.is_some() {
         return Some("Connecting…");
     }
-    match c.add.mode {
+    match add.mode {
         ConnectMode::Local if c.local_data_dir.is_none() => {
             Some("No place to store the master is available on this computer")
         }
         ConnectMode::Local => None,
-        ConnectMode::Remote if c.add.uri.is_blank() => Some("Paste a connection link to continue"),
-        ConnectMode::Remote => link_error(&c.add.uri),
+        ConnectMode::Remote if add.uri.is_blank() => Some("Paste a connection link to continue"),
+        ConnectMode::Remote => link_error(&add.uri),
     }
 }
 
 /// The primary button's label for the chosen mode.
-pub(crate) const fn connect_primary(c: &Connections) -> &'static str {
-    match c.add.mode {
+pub(crate) const fn connect_primary(add: &AddForm) -> &'static str {
+    match add.mode {
         ConnectMode::Local => "Start master and connect",
         ConnectMode::Remote => "Connect",
     }
@@ -92,12 +92,12 @@ pub(crate) struct Opts {
     pub(crate) enter: bool,
 }
 
-fn link_field<'a>(l: Look, c: &'a Connections, idle: bool, enter: bool) -> Element<'a, Message> {
+fn link_field<'a>(l: Look, add: &'a AddForm, idle: bool, enter: bool) -> Element<'a, Message> {
     let p = l.pal;
-    let error = link_error(&c.add.uri)
-        .or_else(|| (c.add.attempted && c.add.uri.is_blank()).then_some("Paste the link first."));
-    let link = text_input("hn-code://pair?…", c.add.uri.expose())
-        .secure(!c.add.reveal)
+    let error = link_error(&add.uri)
+        .or_else(|| (add.attempted && add.uri.is_blank()).then_some("Paste the link first."));
+    let link = text_input("hn-code://pair?…", add.uri.expose())
+        .secure(!add.reveal)
         .padding([7, 10])
         .style(theme::field(p))
         .id("connect-link");
@@ -111,7 +111,7 @@ fn link_field<'a>(l: Look, c: &'a Connections, idle: bool, enter: bool) -> Eleme
     } else {
         link
     };
-    let toggle = button(l.label(if c.add.reveal { "Hide" } else { "Show" }, 12.0, p.accent))
+    let toggle = button(l.label(if add.reveal { "Hide" } else { "Show" }, 12.0, p.accent))
         .padding([5, 10])
         .style(theme::ghost(p, false, theme::R_SM))
         .on_press(msg(ConnMsg::ToggleReveal));
@@ -123,17 +123,22 @@ fn link_field<'a>(l: Look, c: &'a Connections, idle: bool, enter: bool) -> Eleme
         row![link, toggle].spacing(6).align_y(Center),
     )]
     .spacing(4);
-    if error.is_none() && !c.add.uri.is_blank() {
+    if error.is_none() && !add.uri.is_blank() {
         col = col.push(l.label("This link looks usable.", 12.0, p.green));
     }
     col.into()
 }
 
 /// The form body. Setup asks for the device name on its own step.
-pub(crate) fn connect_form<'a>(l: Look, c: &'a Connections, opts: Opts) -> Element<'a, Message> {
+pub(crate) fn connect_form<'a>(
+    l: Look,
+    c: &'a Connections,
+    add: &'a AddForm,
+    opts: Opts,
+) -> Element<'a, Message> {
     let p = l.pal;
     let idle = c.pairing.is_none() && !c.starting_local;
-    let mode = c.add.mode;
+    let mode = add.mode;
     let mut col = column![].spacing(14);
     if opts.explain {
         col = col.push(l.label(
@@ -159,7 +164,7 @@ pub(crate) fn connect_form<'a>(l: Look, c: &'a Connections, opts: Opts) -> Eleme
     );
     col = col.push(column![local, remote].spacing(8));
     if mode == ConnectMode::Remote {
-        col = col.push(link_field(l, c, idle, opts.enter));
+        col = col.push(link_field(l, add, idle, opts.enter));
         let name = field(
             l,
             "Name for this master (optional)",
@@ -168,7 +173,7 @@ pub(crate) fn connect_form<'a>(l: Look, c: &'a Connections, opts: Opts) -> Eleme
             input(
                 l,
                 "e.g. Home server",
-                &c.add.label,
+                &add.label,
                 idle.then_some(ConnMsg::LabelText),
             ),
         );
@@ -183,7 +188,7 @@ pub(crate) fn connect_form<'a>(l: Look, c: &'a Connections, opts: Opts) -> Eleme
             input(
                 l,
                 "e.g. Work laptop",
-                &c.add.device_name,
+                &add.device_name,
                 idle.then_some(ConnMsg::DeviceNameText),
             ),
         );

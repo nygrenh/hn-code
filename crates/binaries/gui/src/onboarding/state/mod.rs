@@ -2,11 +2,9 @@
 use crate::prelude::*;
 
 use client_state::re_exports::MasterId;
-use iced::Task;
 
-use crate::app::{App, Link, Message};
+use crate::app::{App, Link};
 use crate::connection::{MasterEntry, connect_blocked, master_place};
-use crate::wizard::Nav;
 
 use super::facts::{Facts, MasterFact, Step, derive};
 use super::{DeviceDraft, OnbMsg, Screen};
@@ -97,6 +95,7 @@ impl App {
 
     /// Keeps the stepper on the derived step; call after every update.
     pub(crate) fn onboarding_sync(&mut self) {
+        self.layers.set_setup(self.onboarding_visible());
         if !self.onboarding.enabled {
             return;
         }
@@ -118,37 +117,6 @@ impl App {
         }
     }
 
-    /// Whether Tab, Enter and Escape drive a wizard right now.
-    pub(crate) fn wizard_keys_active(&self) -> bool {
-        if self.profile_wizard_active() {
-            return !self.palette_open() && !self.settings_open();
-        }
-        if self.palette_open()
-            || self.settings_open()
-            || self.profiles.is_some()
-            || self.catalog.dialog.is_some()
-        {
-            return false;
-        }
-        self.catalog.wizard.is_some()
-            || self.connection.device.is_some()
-            || (!self.connection.open && self.onboarding_screen() != Screen::Hidden)
-    }
-
-    /// Routes a wizard key to the open wizard.
-    pub(crate) fn wizard_key(&mut self, nav: Nav) -> Task<Message> {
-        if self.profile_wizard_active() {
-            return self.profiles_nav(nav);
-        }
-        if self.catalog.wizard.is_some() {
-            return self.wizard_msg(crate::projects::wizard::WizardMsg::Nav(nav));
-        }
-        if self.connection.device.is_some() {
-            return self.device_update(crate::connection::DeviceMsg::Nav(nav));
-        }
-        self.onboarding_update(OnbMsg::Nav(nav))
-    }
-
     /// Why the current step's primary action cannot run.
     pub(crate) fn onboarding_blocked(
         &self,
@@ -159,10 +127,12 @@ impl App {
             .setup_master()
             .map_or_else(String::new, |m| m.label.clone());
         match (step, hold) {
-            (Step::Master, _) => {
-                connect_blocked(&self.connection, matches!(self.link, Link::Live(_)))
-                    .map(String::from)
-            }
+            (Step::Master, _) => connect_blocked(
+                &self.connection,
+                self.layers.add_draft()?,
+                matches!(self.link, Link::Live(_)),
+            )
+            .map(String::from),
             (Step::Device, _) => self.device_blocked(),
             (_, Some(super::Hold::Offline)) => {
                 Some(format!("Waiting for {} to connect", master_place(&label)))

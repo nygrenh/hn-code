@@ -147,7 +147,11 @@ fn send(app: &mut App, m: ConnMsg) {
 
 /// Pastes nothing; presses Connect for a link already typed.
 fn submit(app: &mut App) {
-    app.connection.add.mode = ConnectMode::Remote;
+    assert!(
+        app.layers.add_draft().is_some(),
+        "open a connection form before submitting"
+    );
+    app.layers.add_draft_mut().unwrap().mode = ConnectMode::Remote;
     send(app, ConnMsg::ConnectGo);
 }
 

@@ -69,10 +69,10 @@ impl App {
             return None;
         }
         let offers = self.catalog.offers.get(&w.master?)?;
-        let added = w.newly_added(offers.profiles.iter().map(|p| p.id.id()));
-        let sole =
-            (offers.profiles.len() == 1).then(|| offers.profiles.first().map(|p| *p.id.id()));
-        let id = added.or(sole.flatten())?;
+        let [profile] = offers.profiles.as_slice() else {
+            return None;
+        };
+        let id = *profile.id.id();
         offers
             .profiles
             .iter()
@@ -84,7 +84,7 @@ impl App {
     pub(crate) fn wizard_folder_issue(&self, w: &Wizard) -> Option<String> {
         folder::shape(&w.folder)
             .err()
-            .or_else(|| w.folder_error.clone())
+            .or_else(|| w.folder_error.as_ref().map(super::folder::Issue::text))
     }
 
     fn wizard_master_issue(&self, w: &Wizard) -> Option<String> {

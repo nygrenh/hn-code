@@ -24,7 +24,7 @@ impl App {
     /// Sends a catalogue read for the form's model text. Only OpenRouter
     /// offers a catalogue; other kinds clear the list.
     pub(crate) fn models_request(&mut self, refresh: CatalogRefresh, more: bool) {
-        let Some(form) = &mut self.profiles else {
+        let Some(form) = self.layers.profiles_mut() else {
             return;
         };
         form.search.due = None;
@@ -39,17 +39,17 @@ impl App {
         let query = form.search.query(kind, form.search_text(), refresh, more);
         let read = Intent::Read(ReadRequest::ListModels(master, query));
         let sent = self.submit_id(read);
-        if let Some(form) = &mut self.profiles {
+        if let Some(form) = self.layers.profiles_mut() {
             form.search.asked = sent.map(|id| Asked { id, more });
             if sent.is_none() {
-                form.search.failed = Some("hn-code is not connected to the master".into());
+                form.search.failed = Some(IntentFailure::NotConnected);
             }
         }
     }
 
     /// Sends the waiting first-page read once its time came.
     pub(crate) fn models_tick(&mut self, now: Instant) {
-        let due = self.profiles.as_ref().and_then(|f| f.search.due);
+        let due = self.layers.profiles().and_then(|f| f.search.due);
         if due.is_some_and(|due| due <= now) {
             self.models_request(CatalogRefresh::Cached, false);
         }
@@ -57,7 +57,7 @@ impl App {
 
     /// Lists an answered page of the latest read.
     pub(crate) fn models_reply(&mut self, id: IntentId, page: &ModelPageView) {
-        let Some(search) = self.profiles.as_mut().map(|f| &mut f.search) else {
+        let Some(search) = self.layers.profiles_mut().map(|f| &mut f.search) else {
             return;
         };
         if let Some(asked) = search.asked.filter(|a| a.id == id) {
@@ -68,12 +68,12 @@ impl App {
 
     /// Shows why the latest read failed; the list stays.
     pub(crate) fn models_failed(&mut self, id: IntentId, failure: &IntentFailure) {
-        let Some(search) = self.profiles.as_mut().map(|f| &mut f.search) else {
+        let Some(search) = self.layers.profiles_mut().map(|f| &mut f.search) else {
             return;
         };
         if search.asked.is_some_and(|a| a.id == id) {
             search.asked = None;
-            search.failed = Some(crate::errors::human_failure(failure));
+            search.failed = Some(failure.clone());
         }
     }
 }

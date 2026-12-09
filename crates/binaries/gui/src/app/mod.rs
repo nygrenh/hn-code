@@ -10,9 +10,8 @@ use std::time::Instant;
 use client_state::re_exports::{ProjectId, SessionId};
 use client_state::view::Q;
 use iced::widget::text_editor;
-use iced::{Subscription, keyboard, window};
+use iced::{Subscription, window};
 
-use crate::approvals::Approvals;
 use crate::connection::Connections;
 use crate::conversation::keys::RowKey;
 use crate::dock::{Node, Pane, Panes, SplitId};
@@ -21,31 +20,39 @@ use crate::live::{self, IntentSink};
 use crate::model::Model;
 use crate::notify::{self, Notifier};
 use crate::onboarding::Onboarding;
-use crate::palette::{Cmd, PaletteMsg, PaletteState};
+use crate::palette::{Cmd, PaletteMsg};
 use crate::persist::{self, UiState};
-use crate::profiles::ProfileForm;
 use crate::projects::Catalog;
 use crate::queue::QueueUi;
 use crate::session_ui::SessionUi;
 use crate::settings::{Modal, Settings, SettingsMsg};
 use crate::theme::Pal;
 
-pub(crate) use intents::Link;
+pub(crate) use commands::{Availability, CommandId, pane_icon};
 #[cfg(test)]
 pub(crate) use intents::MAX_OPEN;
+pub(crate) use intents::{Link, LinkDown};
 pub(crate) use launch::run;
+pub(crate) use layers::{
+    ConfirmMsg, Confirmation, FlowResult, Layer, LayerId, LayerStack, NameEdit, pick_button,
+};
 pub(crate) use message::Message;
+pub(crate) use notices::{Cause, LocalOperation, Retry, Severity};
 
 mod appearance;
+mod commands;
 mod composer;
 mod intents;
 mod keys;
 mod launch;
+pub(crate) mod layers;
 mod message;
+mod notices;
 mod panes;
 mod prefs;
 mod update;
 mod view;
+mod viewport;
 
 /// Main window title.
 pub(crate) const TITLE: &str = "hn-code";
@@ -60,14 +67,14 @@ pub(crate) struct App {
     /// The latest merged snapshot, swapped whole.
     pub(crate) model: Arc<Model>,
     pub(crate) clock: crate::connection::Clock,
+    pub(crate) viewport: iced::Size,
+    window: Option<window::Id>,
     /// Whether a runtime backs the window.
     pub(crate) link: Link,
     /// Where intents go; `None` without a running runtime.
     pub(crate) sink: Option<Arc<dyn IntentSink>>,
     /// Followed sessions, least recently shown first.
     pub(crate) opened: VecDeque<Q<SessionId>>,
-    /// Approval answers in flight, open card editors and own outcomes.
-    pub(crate) approvals: Approvals,
     /// Notification toasts and window focus.
     pub(crate) notify: Notifier,
     /// The masters pane.
@@ -90,10 +97,9 @@ pub(crate) struct App {
     pub(crate) layout_version: u64,
     pub(crate) active_pane: Pane,
     pub(crate) next_split: SplitId,
-    pub(crate) palette: Option<PaletteState>,
+    pub(crate) layers: layers::LayerStack,
     pub(crate) recent_cmds: Vec<Cmd>,
     pub(crate) settings: Settings,
-    pub(crate) settings_ui: Option<Modal>,
     pub(crate) system_dark: bool,
     pub(crate) dark: bool,
     pal_from: Pal,
@@ -104,13 +110,12 @@ pub(crate) struct App {
     /// Where UI state is saved; `None` disables saving.
     state_path: Option<PathBuf>,
     /// Shown above the dock until dismissed.
-    pub(crate) notice: Option<String>,
+    pub(crate) notices: notices::Notices,
     /// Queue pane state.
     pub(crate) queue: QueueUi,
     /// Session management, search, offers and branch-action state.
     pub(crate) catalog: Catalog,
     /// The model profile screen, when open.
-    pub(crate) profiles: Option<ProfileForm>,
     /// First-run setup and its checklist.
     pub(crate) onboarding: Onboarding,
 }
@@ -144,10 +149,11 @@ impl App {
         Self {
             model: Arc::new(model),
             clock,
+            viewport: viewport::DEFAULT_SIZE,
+            window: None,
             link: Link::Demo,
             sink: None,
             opened: VecDeque::new(),
-            approvals: Approvals::default(),
             notify: Notifier::default(),
             connection: Connections::default(),
             active,
@@ -167,10 +173,9 @@ impl App {
             layout_version: 0,
             active_pane: Pane::Conversation,
             next_split,
-            palette: None,
+            layers: layers::LayerStack::default(),
             recent_cmds: Vec::new(),
             settings,
-            settings_ui: None,
             system_dark,
             dark,
             pal_from: Pal::themed(dark, settings.accent),
@@ -179,10 +184,9 @@ impl App {
             switch_start: None,
             switch_t: 1.0,
             state_path,
-            notice: None,
+            notices: notices::Notices::default(),
             queue: QueueUi::default(),
             catalog: Catalog::default(),
-            profiles: None,
             onboarding: Onboarding::default(),
         }
     }
@@ -202,8 +206,7 @@ impl App {
     pub(crate) fn save(&mut self) {
         let Some(path) = &self.state_path else { return };
         if let Err(error) = persist::save(path, &self.ui_state()) {
-            tracing::warn!(%error, "ui state not saved");
-            self.notice = Some(error.to_string());
+            self.local_notice(LocalOperation::SaveUi, error, None);
         }
     }
 
@@ -216,26 +219,28 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
-            keyboard::listen().map(Message::Key),
+            iced::event::listen_raw(key_event),
+            window::open_events().map(Message::WindowOpened),
+            window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
             window::close_requests().map(Message::CloseRequested),
             notify::focus_events(),
             iced::time::every(CLOCK_TICK).map(|_| Message::ClockTick),
         ];
-        let modal = self.settings_ui.as_ref();
+        let modal = self.layers.settings_ui();
         if modal.is_some_and(Modal::animating) {
             subs.push(window::frames().map(|_| Message::Settings(SettingsMsg::Frame)));
         }
         if self.theme_start.is_some() || self.switch_start.is_some() {
             subs.push(window::frames().map(Message::Frame));
         }
-        if let Some(p) = &self.palette
+        if let Some(p) = self.layers.palette()
             && p.animating()
         {
             subs.push(window::frames().map(|i| Message::Palette(PaletteMsg::Frame(i))));
         }
         if self
-            .profiles
-            .as_ref()
+            .layers
+            .profiles()
             .is_some_and(|f| f.search.due.is_some())
         {
             subs.push(
@@ -243,13 +248,9 @@ impl App {
                     .map(|now| Message::Profiles(crate::profiles::ProfilesMsg::Tick(now))),
             );
         }
-        if self.wizard_keys_active() {
-            subs.push(iced::event::listen_raw(wizard_key));
-        }
         if self
-            .connection
-            .device
-            .as_ref()
+            .layers
+            .device()
             .is_some_and(crate::connection::DeviceWizard::waiting)
         {
             subs.push(
@@ -263,11 +264,13 @@ impl App {
     }
 }
 
-/// Maps a raw key event to wizard navigation; seen even when a field used it.
-fn wizard_key(
+fn key_event(
     event: iced::Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _window: window::Id,
 ) -> Option<Message> {
-    crate::wizard::nav_key(&event).map(Message::WizardKey)
+    if let iced::Event::Keyboard(event) = event {
+        return Some(Message::Key(event, status));
+    }
+    None
 }

@@ -7,7 +7,7 @@ use crate::prelude::*;
 pub(crate) use fields::{choice_card, choice_chip, field, review_section, stepper};
 pub(crate) use focus::{anchored, focus_card, focus_first};
 pub(crate) use keys::nav_key;
-pub(crate) use submit::{Phase, PhaseState, Submission};
+pub(crate) use submit::{Phase, PhaseFailure, PhaseState, Recovery, Submission};
 pub(crate) use view::{Chrome, done_screen, frame, modal, outline, solid};
 
 mod fields;
@@ -34,12 +34,10 @@ pub(crate) enum Nav {
     Back,
     /// The Cancel button.
     Cancel,
-    /// Escape: back, then cancel from the first step.
+    /// Escape closes the active layer, with confirmation for a dirty draft.
     Esc,
     /// Confirms discarding the draft.
     Discard,
-    /// Dismisses the discard question.
-    KeepEditing,
     /// Jumps to an earlier step from the review.
     Edit(usize),
     /// Tab.
@@ -57,6 +55,8 @@ pub(crate) enum Effect {
     Moved,
     /// Close the flow; the draft is dropped.
     Cancel,
+    /// Ask before dropping a dirty draft.
+    ConfirmDiscard,
     /// Start the submission.
     Submit,
     /// Run the failed phase again.
@@ -73,7 +73,6 @@ pub(crate) struct Flow {
     steps: Vec<&'static str>,
     current: usize,
     dirty: bool,
-    confirm: bool,
     attempted: bool,
     pub(crate) submission: Submission,
 }
@@ -85,7 +84,6 @@ impl Flow {
             steps: steps.to_vec(),
             current: 0,
             dirty: false,
-            confirm: false,
             attempted: false,
             submission: Submission::Idle,
         }
@@ -103,11 +101,6 @@ impl Flow {
         self.current + 1 >= self.steps.len()
     }
 
-    /// Whether the discard question is showing.
-    pub(crate) const fn confirming(&self) -> bool {
-        self.confirm
-    }
-
     /// Whether the user already pressed the primary button on a blocked step,
     /// so field errors may be shown.
     pub(crate) const fn attempted(&self) -> bool {
@@ -117,13 +110,11 @@ impl Flow {
     /// Records that the draft holds something worth confirming before discard.
     pub(crate) fn touch(&mut self) {
         self.dirty = true;
-        self.confirm = false;
     }
 
     /// Marks the draft as saved or empty again.
     pub(crate) fn clean(&mut self) {
         self.dirty = false;
-        self.confirm = false;
         self.attempted = false;
     }
 
@@ -146,10 +137,6 @@ impl Flow {
         match nav {
             Nav::Next => return Effect::Focus(true),
             Nav::Previous => return Effect::Focus(false),
-            Nav::KeepEditing => {
-                self.confirm = false;
-                return Effect::None;
-            }
             Nav::Discard => return Effect::Cancel,
             _ => {}
         }
@@ -164,12 +151,8 @@ impl Flow {
         }
         match nav {
             Nav::Primary => self.primary(blocked),
-            Nav::Back | Nav::Esc if self.confirm => {
-                self.confirm = false;
-                Effect::None
-            }
-            Nav::Back | Nav::Esc => self.back(),
-            Nav::Cancel => self.cancel(),
+            Nav::Back => self.back(),
+            Nav::Esc | Nav::Cancel => self.cancel(),
             Nav::Edit(index) if index < self.current => {
                 self.submission = Submission::Idle;
                 self.go(index)
@@ -187,7 +170,6 @@ impl Flow {
             self.attempted = true;
             return Effect::None;
         }
-        self.confirm = false;
         if self.is_last() {
             return Effect::Submit;
         }
@@ -205,12 +187,12 @@ impl Flow {
         }
     }
 
-    fn cancel(&mut self) -> Effect {
-        if self.dirty && !self.confirm {
-            self.confirm = true;
-            return Effect::None;
+    fn cancel(&self) -> Effect {
+        if self.dirty {
+            Effect::ConfirmDiscard
+        } else {
+            Effect::Cancel
         }
-        Effect::Cancel
     }
 
     fn go(&mut self, index: usize) -> Effect {

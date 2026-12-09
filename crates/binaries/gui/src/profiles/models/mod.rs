@@ -41,7 +41,7 @@ pub(crate) struct ModelSearch {
     /// Whether the master's last refresh failed.
     pub(crate) stale: bool,
     /// Why the last read failed.
-    pub(crate) failed: Option<String>,
+    pub(crate) failed: Option<client_state::view::IntentFailure>,
 }
 
 impl ModelSearch {

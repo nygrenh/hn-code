@@ -41,10 +41,7 @@ pub(super) fn input<'a>(
 
 /// The wizard, when open and not waiting behind the model page.
 pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
-    let w = app.catalog.wizard.as_ref()?;
-    if w.away && app.profiles.is_some() {
-        return None;
-    }
+    let w = app.layers.wizard()?;
     if matches!(w.flow.submission, Submission::Done) {
         return Some(modal(l, done(app, l, w)));
     }
@@ -72,10 +69,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
         back: true,
         wrap: nav,
     };
-    let mut col = column![frame(l, chrome)].spacing(10).height(Fill);
-    if w.leaving {
-        col = col.push(leaving(app, l, w));
-    }
+    let col = column![frame(l, chrome)].spacing(10).height(Fill);
     Some(modal(l, col.into()))
 }
 
@@ -113,7 +107,10 @@ fn done<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
 }
 
 /// The question shown when closing would leave something behind or unfinished.
-fn leaving<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+pub(crate) fn leave_question(app: &App, l: Look) -> Element<'_, Message> {
+    let Some(w) = app.layers.wizard() else {
+        return iced::widget::Space::new().into();
+    };
     let p = l.pal;
     let named = |id| {
         app.model

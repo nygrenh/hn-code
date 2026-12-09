@@ -2,6 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use client_state::re_exports::MasterId;
 use client_state::view::{Mode, SessionRow};
 
 use crate::model::Model;
@@ -22,4 +23,27 @@ pub(crate) fn session_label(model: &Model, session: &SessionRow, with_project: b
         .get(&session.id)
         .cloned()
         .unwrap_or_else(|| client_present::session_name(&session.title).to_owned())
+}
+
+/// A visible master name, with an identity fallback for missing or blank names.
+pub(crate) fn master_label(model: &Model, master: MasterId) -> String {
+    if let Some(name) = model
+        .master(master)
+        .map(|row| row.label.trim())
+        .filter(|name| !name.is_empty())
+    {
+        name.to_owned()
+    } else {
+        let fingerprint: String = master.to_string().chars().take(8).collect();
+        format!("Unnamed master · {fingerprint}")
+    }
+}
+
+/// Adds master attribution to a label used outside a master group.
+pub(crate) fn with_master(model: &Model, master: MasterId, label: String) -> String {
+    if model.masters.len() > 1 {
+        format!("{label} · {}", master_label(model, master))
+    } else {
+        label
+    }
 }

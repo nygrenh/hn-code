@@ -7,7 +7,7 @@ use super::*;
 fn selecting_a_ready_master_lists_devices_and_invites() {
     let (mut app, recorder) = app_with(Some(MasterPhase::Ready));
     send(&mut app, ConnMsg::Show(master()));
-    assert!(app.connection.open);
+    assert!(app.layers.masters());
     assert_eq!(
         recorder.take(),
         vec![
@@ -133,22 +133,22 @@ fn device_wizard_sends_ttl_and_hides_the_link_until_asked() {
             ttl_s: 600,
         })]
     );
-    let detail = app.connection.detail.as_mut().unwrap();
-    assert_eq!(detail.invite_label, "phone");
-    detail.created = Some(NewInvite {
-        id: invite_id(),
-        expires_at: at(),
-        link: secret(LINK),
-    });
-    app.device_created(invite_id());
-    assert_eq!(app.connection.detail.as_ref().unwrap().shown_link(), None);
+    let origin = app.layers.device_id().unwrap();
+    app.device_created(
+        origin,
+        NewInvite {
+            id: invite_id(),
+            expires_at: at(),
+            link: secret(LINK),
+        },
+    );
+    assert_eq!(app.layers.device().unwrap().shown_link(), None);
     drop(app.view());
     dev(&mut app, DeviceMsg::Reveal);
-    assert!(app.connection.device.as_ref().unwrap().revealed);
+    assert_eq!(app.layers.device().unwrap().shown_link(), Some(LINK));
     drop(app.view());
     dev(&mut app, DeviceMsg::Nav(Nav::Esc));
-    assert!(app.connection.device.is_none());
-    assert!(app.connection.detail.as_ref().unwrap().created.is_none());
+    assert!(app.layers.device().is_none());
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn consumed_invite_failure_is_explained_and_retry_resends() {
         IntentStatus::Failed(precondition(PreconditionView::InviteConsumed)),
     );
     assert!(status(&app).contains("used, revoked or has expired"));
-    let wizard = app.connection.device.as_ref().unwrap();
+    let wizard = app.layers.device().unwrap();
     assert_eq!(wizard.flow.submission.failed(), Some(0));
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     assert_eq!(recorder.take().len(), 1, "retry sends the request again");
@@ -358,9 +358,9 @@ fn device_review_keeps_values_and_submission_freezes_duplicates() {
     send(&mut app, ConnMsg::ConnectDevice);
     dev(&mut app, DeviceMsg::Label("tablet".into()));
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
-    assert!(app.connection.device.as_ref().unwrap().flow.is_last());
+    assert!(app.layers.device().unwrap().flow.is_last());
     dev(&mut app, DeviceMsg::Nav(Nav::Back));
-    let wizard = app.connection.device.as_ref().unwrap();
+    let wizard = app.layers.device().unwrap();
     assert_eq!(wizard.flow.current(), 0);
     assert_eq!(wizard.label, "tablet", "going back keeps the draft");
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
@@ -368,10 +368,7 @@ fn device_review_keeps_values_and_submission_freezes_duplicates() {
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     dev(&mut app, DeviceMsg::Label("changed".into()));
     assert_eq!(recorder.take().len(), 1);
-    assert_eq!(
-        app.connection.detail.as_ref().unwrap().invite_label,
-        "tablet"
-    );
+    assert_eq!(app.layers.device().unwrap().label, "tablet");
     drop(app.view());
 }
 
@@ -385,13 +382,16 @@ fn device_wizard_waits_for_the_link_to_be_used() {
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     recorder.take();
-    app.connection.detail.as_mut().unwrap().created = Some(NewInvite {
-        id: invite_id(),
-        expires_at: at(),
-        link: secret(LINK),
-    });
-    app.device_created(invite_id());
-    assert!(app.connection.device.as_ref().unwrap().waiting());
+    let origin = app.layers.device_id().unwrap();
+    app.device_created(
+        origin,
+        NewInvite {
+            id: invite_id(),
+            expires_at: at(),
+            link: secret(LINK),
+        },
+    );
+    assert!(app.layers.device().unwrap().waiting());
     dev(&mut app, DeviceMsg::Poll);
     assert_eq!(recorder.take().len(), 2, "devices and links are re-read");
     let mut used = InviteInfoView {
@@ -408,7 +408,7 @@ fn device_wizard_waits_for_the_link_to_be_used() {
         5,
         IntentStatus::Completed(IntentReply::Invites(vec![used.clone()])),
     );
-    assert!(app.connection.device.as_ref().unwrap().waiting());
+    assert!(app.layers.device().unwrap().waiting());
     dev(&mut app, DeviceMsg::Poll);
     recorder.take();
     used.used_at = Some(at());
@@ -418,7 +418,30 @@ fn device_wizard_waits_for_the_link_to_be_used() {
         7,
         IntentStatus::Completed(IntentReply::Invites(vec![used])),
     );
-    let wizard = app.connection.device.as_ref().unwrap();
+    let wizard = app.layers.device().unwrap();
     assert_eq!(wizard.paired.as_deref(), Some("phone"));
     drop(app.view());
+}
+
+#[test]
+fn an_invite_for_a_closed_device_flow_cannot_be_revealed_from_its_replacement() {
+    let (mut app, _) = selected(vec![]);
+    send(&mut app, ConnMsg::ConnectDevice);
+    let origin = app.layers.device_id().unwrap();
+    app.device_close();
+    send(&mut app, ConnMsg::ConnectDevice);
+    assert_ne!(app.layers.device_id(), Some(origin));
+
+    app.device_created(
+        origin,
+        NewInvite {
+            id: invite_id(),
+            expires_at: at(),
+            link: secret(LINK),
+        },
+    );
+    dev(&mut app, DeviceMsg::Reveal);
+    let replacement = app.layers.device().unwrap();
+    assert!(replacement.invite.is_none());
+    assert_eq!(replacement.shown_link(), None);
 }

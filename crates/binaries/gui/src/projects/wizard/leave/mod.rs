@@ -11,15 +11,11 @@ use super::Leave;
 impl App {
     /// Whether `nav` asks to close the wizard rather than to step back.
     pub(super) fn wizard_closes(&self, nav: Nav) -> bool {
-        let Some(w) = self.catalog.wizard.as_ref() else {
+        if self.layers.wizard().is_none() {
             return false;
-        };
-        let failed = w.flow.submission.failed().is_some();
-        match nav {
-            Nav::Cancel => true,
-            Nav::Esc => w.busy() || self.wizard_done(w) || (w.flow.current() == 0 && !failed),
-            _ => false,
         }
+
+        matches!(nav, Nav::Cancel | Nav::Esc)
     }
 
     pub(crate) fn wizard_done(&self, w: &super::Wizard) -> bool {
@@ -28,22 +24,29 @@ impl App {
 
     /// Handles a request to close: closes at once, or asks first.
     pub(super) fn wizard_close(&mut self, nav: Nav) {
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some(w) = self.layers.wizard_mut() else {
             return;
         };
         if matches!(w.flow.submission, Submission::Done) {
-            self.catalog.wizard = None;
+            self.layers.set_wizard(None);
         } else if w.busy() || w.partial() {
-            w.leaving = true;
-        } else if matches!(w.flow.update(nav, None), Effect::Cancel) {
-            self.wizard_drop_conflict();
-            self.catalog.wizard = None;
+            self.layers
+                .set_confirmation(Some(crate::app::Confirmation::LeaveWizard));
+        } else {
+            match w.flow.update(nav, None) {
+                Effect::Cancel => {
+                    self.wizard_drop_conflict();
+                    self.layers.set_wizard(None);
+                }
+                Effect::ConfirmDiscard => self.ask_discard(),
+                _ => {}
+            }
         }
     }
 
     /// Drops a change the master held back, when the user gives it up.
     pub(super) fn wizard_drop_conflict(&mut self) {
-        let Some(w) = self.catalog.wizard.as_mut().filter(|w| w.conflict) else {
+        let Some(w) = self.layers.wizard_mut().filter(|w| w.conflict) else {
             return;
         };
         let (master, pending) = (w.master, w.pending.take());
@@ -60,16 +63,22 @@ impl App {
 
     /// Applies the answer to the leave question.
     pub(super) fn wizard_leave(&mut self, choice: Leave) {
-        let Some(w) = self.catalog.wizard.as_mut() else {
+        let Some((busy, session, project)) = self
+            .layers
+            .wizard()
+            .map(|w| (w.busy(), w.created, w.registered))
+        else {
             return;
         };
-        w.leaving = false;
-        let (busy, session, project) = (w.busy(), w.created, w.registered);
+        self.layers.set_confirmation(None);
         match choice {
             Leave::Stay => return,
             Leave::Keep if busy => {
-                self.notice =
-                    Some("Closed. What was already sent may still appear in your lists.".into());
+                self.notice(
+                    crate::app::Severity::Info,
+                    crate::app::Cause::WizardClosedWhileSending,
+                    None,
+                );
             }
             Leave::Keep => {}
             Leave::Remove => {
@@ -84,6 +93,6 @@ impl App {
             }
         }
         self.wizard_drop_conflict();
-        self.catalog.wizard = None;
+        self.layers.set_wizard(None);
     }
 }

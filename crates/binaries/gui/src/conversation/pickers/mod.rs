@@ -2,10 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use iced::widget::{pick_list, row};
+use iced::widget::row;
 use iced::{Center, Element};
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, pick_button};
 use crate::projects::{CatalogMsg, ModeChoice};
 use crate::ui::Look;
 
@@ -23,23 +23,23 @@ pub(super) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
             line = line.push(l.mono(crate::labels::mode_name(current), 11.5, p.muted));
         }
     } else {
-        line = line.push(
-            pick_list(modes, Some(mode), move |choice| {
-                Message::Catalog(CatalogMsg::PickMode(session, choice))
-            })
-            .text_size(l.ui(11.5))
-            .padding([2, 8]),
-        );
+        line = line.push(pick_button(
+            l,
+            "Working mode",
+            modes,
+            Some(&mode),
+            move |choice| Message::Catalog(CatalogMsg::PickMode(session, choice)),
+        ));
     }
     let (profiles, profile) = app.profile_picker();
     if !profiles.is_empty() {
-        line = line.push(
-            pick_list(profiles, Some(profile), move |choice| {
-                Message::Catalog(CatalogMsg::PickProfile(session, choice))
-            })
-            .text_size(l.ui(11.5))
-            .padding([2, 8]),
-        );
+        line = line.push(pick_button(
+            l,
+            "Model profile",
+            profiles,
+            Some(&profile),
+            move |choice| Message::Catalog(CatalogMsg::PickProfile(session, choice)),
+        ));
     }
     line.into()
 }

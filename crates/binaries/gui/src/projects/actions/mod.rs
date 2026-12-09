@@ -48,9 +48,8 @@ impl App {
                 let open = self.wizard_open(super::wizard::Kind::Session, Some(project.master()));
                 self.wizard_update(super::wizard::WizardMsg::Project(project));
                 if let Some(w) = self
-                    .catalog
-                    .wizard
-                    .as_mut()
+                    .layers
+                    .wizard_mut()
                     .filter(|w| w.project == Some(project))
                 {
                     w.flow.show(1);
@@ -58,8 +57,8 @@ impl App {
                 return open;
             }
             CatalogMsg::Menu(session) => {
-                let open = self.catalog.menu == Some(session);
-                self.catalog.menu = (!open).then_some(session);
+                let open = self.layers.session_menu().copied() == Some(session);
+                self.layers.set_session_menu((!open).then_some(session));
             }
             CatalogMsg::StartRename(session) => {
                 let title = self
@@ -67,35 +66,35 @@ impl App {
                     .row(session)
                     .map(|row| row.title.clone())
                     .unwrap_or_default();
-                self.catalog.menu = None;
-                self.catalog.rename = Some((session, title));
+                self.layers.set_session_menu(None);
+                self.layers.set_session_rename(Some((session, title)));
                 return operation::focus(RENAME_ID);
             }
             CatalogMsg::RenameInput(text) => {
-                if let Some((_, title)) = &mut self.catalog.rename {
+                if let Some((_, title)) = self.layers.session_rename_mut() {
                     *title = text;
                 }
             }
             CatalogMsg::RenameSubmit => self.rename(),
-            CatalogMsg::RenameCancel => self.catalog.rename = None,
+            CatalogMsg::RenameCancel => self.layers.set_session_rename(None),
             CatalogMsg::Archive(session) => {
-                self.catalog.menu = None;
+                self.layers.set_session_menu(None);
                 self.mutate(Mutation::ArchiveSession { session });
             }
             CatalogMsg::Unarchive(session) => {
-                self.catalog.menu = None;
+                self.layers.set_session_menu(None);
                 self.mutate(Mutation::UnarchiveSession { session });
             }
             CatalogMsg::Delete(session) => {
-                self.catalog.menu = None;
-                self.catalog.confirm_delete = Some(session);
+                self.layers.set_session_menu(None);
+                self.layers.set_delete_session(Some(session));
             }
             CatalogMsg::ConfirmDelete => {
-                if let Some(session) = self.catalog.confirm_delete.take() {
+                if let Some(session) = self.layers.take_delete_session() {
                     self.mutate(Mutation::DeleteSession { session });
                 }
             }
-            CatalogMsg::CancelDelete => self.catalog.confirm_delete = None,
+            CatalogMsg::CancelDelete => self.layers.set_delete_session(None),
             CatalogMsg::ShowArchived(on) => self.catalog.show_archived = on,
             CatalogMsg::SearchSubmit => self.search_masters(),
             CatalogMsg::Dialog(m) => return self.dialog_update(m),
@@ -131,18 +130,18 @@ impl App {
             }
             CatalogMsg::EditStart(session, turn) => return self.edit_start(session, turn),
             CatalogMsg::EditAction(action) => {
-                if let Some(edit) = &mut self.catalog.edit {
+                if let Some(edit) = self.layers.resend_mut() {
                     edit.content.perform(action);
                 }
             }
             CatalogMsg::EditSubmit => self.edit_submit(),
-            CatalogMsg::EditCancel => self.catalog.edit = None,
+            CatalogMsg::EditCancel => self.layers.set_resend(None),
         }
         Task::none()
     }
 
     fn rename(&mut self) {
-        let Some((session, title)) = self.catalog.rename.take() else {
+        let Some((session, title)) = self.layers.take_session_rename() else {
             return;
         };
         let title = title.trim().to_owned();

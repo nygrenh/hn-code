@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 use client_present::Wording;
-use client_state::view::{IntentFailure, RpcCode, RpcFailure};
+use client_state::view::{IntentFailure, MutationKind, RpcCode, RpcFailure};
 
 pub(crate) use turn::{ending_lines, human_turn_failure};
 
@@ -59,4 +59,41 @@ pub(crate) fn with_reason(context: &str, reason: &str) -> String {
     } else {
         format!("{context}: {reason}.")
     }
+}
+
+pub(crate) fn failure_title(kind: MutationKind) -> Option<&'static str> {
+    Some(match kind {
+        MutationKind::RenameSession => "Session not renamed",
+        MutationKind::ArchiveSession => "Session not archived",
+        MutationKind::UnarchiveSession => "Session not unarchived",
+        MutationKind::DeleteSession => "Session not deleted",
+        MutationKind::UpdateProject => "Project not saved",
+        MutationKind::ArchiveProject => "Project not archived",
+        MutationKind::UnarchiveProject => "Project not restored",
+        MutationKind::SetActiveBranch => "Conversation path not changed",
+        MutationKind::Regenerate => "Response not regenerated",
+        MutationKind::EditAndResend => "Edited message not sent",
+        MutationKind::MoveQueueItem => "Item not moved",
+        MutationKind::ReplaceQueueItem => "Message not updated",
+        MutationKind::SetQueueItemOptions => "Delivery options not updated",
+        MutationKind::CancelQueueItem => "Item not cancelled",
+        MutationKind::Retry => "Item not retried",
+        MutationKind::Stop => "Work did not stop",
+        MutationKind::RespondApproval
+        | MutationKind::SendTurn
+        | MutationKind::RegisterProject
+        | MutationKind::CreateSession
+        | MutationKind::SetPolicy
+        | MutationKind::GenerateTitle
+        | MutationKind::AddProfile
+        | MutationKind::UpdateProfile
+        | MutationKind::SetProfileSecret
+        | MutationKind::Execute
+        | MutationKind::Commit
+        | MutationKind::Apply
+        | MutationKind::CreateInvite
+        | MutationKind::RevokeInvite
+        | MutationKind::RenameDevice
+        | MutationKind::RevokeDevice => return None,
+    })
 }

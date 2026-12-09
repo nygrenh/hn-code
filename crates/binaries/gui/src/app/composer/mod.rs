@@ -55,7 +55,7 @@ impl App {
         match &self.link {
             Link::Demo => "Demo content; nothing is sent".into(),
             Link::Starting => "Starting the client…".into(),
-            Link::Down(reason) => format!("Client not running ({reason})"),
+            Link::Down(reason) => reason.wording().headline.into_owned(),
             Link::Live(_) => self
                 .active
                 .and_then(|id| self.model.master(id.master()))

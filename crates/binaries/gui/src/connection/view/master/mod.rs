@@ -12,16 +12,21 @@ use crate::ui::{Look, SEMIBOLD};
 
 use super::super::update::msg;
 use super::super::{
-    Busy, ConnMsg, Connections, LocalAction, LocalState, Locality, MasterEntry, Opts,
+    AddForm, Busy, ConnMsg, Connections, LocalAction, LocalState, Locality, MasterEntry, Opts,
     connect_blocked, connect_form, connect_primary,
 };
 use super::{action, danger, detail, heading};
 use crate::wizard::{outline, solid};
 
 /// The connect form with its own Cancel and Connect buttons.
-pub(super) fn add_form(l: Look, c: &Connections, live: bool) -> Element<'_, Message> {
+pub(super) fn add_form<'a>(
+    l: Look,
+    c: &'a Connections,
+    add: &'a AddForm,
+    live: bool,
+) -> Element<'a, Message> {
     let p = l.pal;
-    let blocked = connect_blocked(c, live);
+    let blocked = connect_blocked(c, add, live);
     let opts = Opts {
         device: true,
         explain: false,
@@ -34,16 +39,18 @@ pub(super) fn add_form(l: Look, c: &Connections, live: bool) -> Element<'_, Mess
     }
     buttons = buttons
         .push(outline(l, "Cancel", msg(ConnMsg::AddCancel)))
-        .push(solid(l, connect_primary(c), go));
-    scrollable(
-        column![
-            heading(l, "ADD A MASTER"),
-            connect_form(l, c, opts),
-            buttons
-        ]
-        .spacing(14),
+        .push(solid(l, connect_primary(add), go));
+    crate::wizard::anchored(
+        scrollable(
+            column![
+                heading(l, "ADD A MASTER"),
+                connect_form(l, c, add, opts),
+                buttons
+            ]
+            .spacing(14),
+        )
+        .height(Fill),
     )
-    .height(Fill)
     .into()
 }
 
@@ -83,9 +90,6 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
     if c.local_data_dir.is_some() && c.local.locality(c, m) != Locality::Remote {
         col = col.push(local_section(l, c, m));
     }
-    if let Some(ask) = c.remove.filter(|ask| ask.master == m.id) {
-        col = col.push(remove_confirm(l, m, ask.revoke));
-    }
     if c.removing == Some(m.id) {
         col = col.push(l.label("Removing…", 12.0, p.muted));
     }
@@ -95,7 +99,7 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
     scrollable(col.spacing(12)).height(Fill).into()
 }
 
-fn remove_confirm(l: Look, m: &MasterEntry, revoke: bool) -> Element<'_, Message> {
+pub(super) fn remove_confirm(l: Look, m: &MasterEntry, revoke: bool) -> Element<'_, Message> {
     let p = l.pal;
     let can_revoke = m.ready() && m.device.is_some();
     let revoke_box = checkbox(revoke && can_revoke)

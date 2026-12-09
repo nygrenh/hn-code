@@ -37,24 +37,60 @@ pub(crate) fn shape(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CheckError {
+    Missing,
+    Access,
+    Read,
+    NotDirectory,
+    NotRepository,
+    TaskStopped,
+}
+
+impl CheckError {
+    pub(crate) const fn text(self) -> &'static str {
+        match self {
+            Self::Missing => "That folder does not exist on this computer",
+            Self::Access => "hn-code is not allowed to open that folder",
+            Self::Read => "That folder could not be read",
+            Self::NotDirectory => "That path is a file, not a folder",
+            Self::NotRepository => "That folder is not a Git repository. Run git init in it first",
+            Self::TaskStopped => "The folder could not be checked",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Issue {
+    Local(CheckError),
+    Request(crate::wizard::PhaseFailure),
+}
+
+impl Issue {
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Self::Local(error) => error.text().into(),
+            Self::Request(failure) => failure.text(),
+        }
+    }
+}
+
 /// Whether the folder exists and holds a Git repository on this computer.
 ///
 /// Blocks on the filesystem; run it off the UI thread.
-pub(crate) fn inspect(path: &str) -> Result<(), String> {
+pub(crate) fn inspect(path: &str) -> Result<(), CheckError> {
     let path = Path::new(path.trim());
     let meta = std::fs::metadata(path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => String::from("That folder does not exist on this computer"),
-        std::io::ErrorKind::PermissionDenied => {
-            String::from("hn-code is not allowed to open that folder")
-        }
-        _ => String::from("That folder could not be read"),
+        std::io::ErrorKind::NotFound => CheckError::Missing,
+        std::io::ErrorKind::PermissionDenied => CheckError::Access,
+        _ => CheckError::Read,
     })?;
     if !meta.is_dir() {
-        return Err("That path is a file, not a folder".into());
+        return Err(CheckError::NotDirectory);
     }
     // A worktree has a `.git` file, a clone a directory.
     if std::fs::symlink_metadata(path.join(".git")).is_err() {
-        return Err("That folder is not a Git repository. Run git init in it first".into());
+        return Err(CheckError::NotRepository);
     }
     Ok(())
 }
@@ -106,12 +142,8 @@ mod tests {
     fn inspect_refuses_missing_files_and_plain_folders() {
         let dir = tempfile::tempdir().unwrap();
         let plain = dir.path().to_str().unwrap();
-        assert!(inspect(plain).unwrap_err().contains("not a Git"));
-        assert!(
-            inspect(&format!("{plain}/nope"))
-                .unwrap_err()
-                .contains("does not exist")
-        );
+        assert!(inspect(plain).unwrap_err() == CheckError::NotRepository);
+        assert!(inspect(&format!("{plain}/nope")).unwrap_err() == CheckError::Missing);
         std::fs::create_dir(dir.path().join(".git")).unwrap();
         inspect(plain).unwrap();
     }

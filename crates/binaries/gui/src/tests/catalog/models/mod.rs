@@ -113,7 +113,7 @@ fn an_answer_is_listed_and_a_pick_prefills_limits() {
         CatalogFreshness::Stale,
     );
     reply(&mut app, id, IntentReply::Models(Box::new(answer)));
-    let search = &app.profiles.as_ref().unwrap().search;
+    let search = &&app.layers.profiles().unwrap().search;
     assert_eq!(search.models, models);
     assert_eq!(search.total, 99);
     assert!(search.stale && search.asked.is_none());
@@ -122,7 +122,7 @@ fn an_answer_is_listed_and_a_pick_prefills_limits() {
     pm(&mut app, ProfilesMsg::PickModel("b/two".into()));
     pm(&mut app, ProfilesMsg::AddFallback("a/one".into()));
     pm(&mut app, ProfilesMsg::AddFallback("a/one".into()));
-    let form = app.profiles.as_ref().unwrap();
+    let form = app.layers.profiles().unwrap();
     assert_eq!(form.model, "b/two");
     assert_eq!(form.params.context_window, "1000000");
     assert_eq!(form.params.max_output, "250000");
@@ -146,7 +146,7 @@ fn only_the_latest_read_is_applied() {
         CatalogFreshness::Fresh,
     );
     reply(&mut app, old, IntentReply::Models(Box::new(stale)));
-    assert!(app.profiles.as_ref().unwrap().search.models.is_empty());
+    assert!(app.layers.profiles().unwrap().search.models.is_empty());
     let fresh = page(
         vec![model("new/one", 1)],
         PageReset::Continued,
@@ -154,7 +154,7 @@ fn only_the_latest_read_is_applied() {
     );
     reply(&mut app, new, IntentReply::Models(Box::new(fresh)));
     assert_eq!(
-        app.profiles.as_ref().unwrap().search.models[0].id,
+        app.layers.profiles().unwrap().search.models[0].id,
         "new/one"
     );
 }
@@ -170,9 +170,9 @@ fn a_failed_read_shows_in_the_list_not_as_a_notice() {
         status,
         action: None,
     })));
-    let search = &app.profiles.as_ref().unwrap().search;
+    let search = &&app.layers.profiles().unwrap().search;
     assert!(search.failed.is_some() && search.asked.is_none());
-    assert!(app.notice.is_none());
+    assert!(app.notices.is_empty());
     drop(app.view());
 }
 
@@ -200,7 +200,7 @@ fn an_openai_form_never_reads_the_catalogue() {
     pm(&mut app, ProfilesMsg::Tick(later()));
     pm(&mut app, ProfilesMsg::RefreshModels);
     assert!(reads(&recorder).is_empty());
-    assert!(app.profiles.as_ref().unwrap().search.due.is_none());
+    assert!(app.layers.profiles().unwrap().search.due.is_none());
 }
 
 #[test]

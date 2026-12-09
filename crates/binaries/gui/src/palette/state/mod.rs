@@ -10,7 +10,7 @@ use iced::widget::operation::{self, AbsoluteOffset};
 
 use crate::anim::{Tween, standard};
 use crate::app::{App, Message};
-use crate::settings::{SettingsMsg, motion};
+use crate::settings::motion;
 
 use super::{Cmd, Entry, Hit, INPUT_ID, LIST_ID, LIST_PAD, MAX_LIST, rows, search, span_of, step};
 
@@ -55,49 +55,16 @@ impl PaletteState {
     }
 }
 
-impl Cmd {
-    pub(crate) fn message(self) -> Message {
-        match self {
-            Self::Session(id) => Message::SelectSession(id),
-            Self::TogglePane(k) => Message::TogglePane(k),
-            Self::FocusPane(k) => Message::FocusPane(k),
-            Self::MovePane(d) => Message::MovePane(d),
-            Self::ResetLayout => Message::ResetLayout,
-            Self::ApplyLayout(w) => Message::ApplyLayout(w),
-            Self::SaveLayout => Message::SaveLayout,
-            Self::DeleteLayout(i) => Message::DeleteLayout(i),
-            Self::ToggleTheme => Message::ToggleTheme,
-            Self::ToggleSidebar => Message::ToggleSidebar,
-            Self::Settings => Message::Settings(SettingsMsg::Toggle),
-            Self::Profiles => Message::Profiles(crate::profiles::ProfilesMsg::Open),
-            Self::ProjectWizard => Message::Catalog(crate::projects::CatalogMsg::Wizard(
-                crate::projects::wizard::WizardMsg::Open(crate::projects::wizard::Kind::Project),
-            )),
-            Self::SessionWizard => Message::Catalog(crate::projects::CatalogMsg::Wizard(
-                crate::projects::wizard::WizardMsg::Open(crate::projects::wizard::Kind::Session),
-            )),
-            Self::SessionSettings(session) => Message::Catalog(
-                crate::projects::CatalogMsg::Wizard(crate::projects::wizard::WizardMsg::Open(
-                    crate::projects::wizard::Kind::Settings(session),
-                )),
-            ),
-            Self::Setup => Message::Onboarding(crate::onboarding::OnbMsg::OpenChecklist),
-            Self::AddMaster => Message::Connection(crate::connection::ConnMsg::AddOpen),
-            Self::ConnectDevice => Message::Connection(crate::connection::ConnMsg::ConnectDevice),
-        }
-    }
-}
-
 impl App {
     /// Whether the palette is open and not closing.
     pub(crate) fn palette_open(&self) -> bool {
-        self.palette.as_ref().is_some_and(|p| !p.closing)
+        self.layers.palette().is_some_and(|p| !p.closing)
     }
 
     /// The entries and the hits for the current query.
     pub(crate) fn palette_hits(&self) -> (Vec<Entry>, Vec<Hit>) {
         let entries = self.palette_entries();
-        let query = self.palette.as_ref().map_or("", |p| p.query.as_str());
+        let query = self.layers.palette().map_or("", |p| p.query.as_str());
         let hits = search(&entries, query, &self.recent_cmds);
         (entries, hits)
     }
@@ -106,7 +73,7 @@ impl App {
     fn palette_follow(&mut self, scroll: bool) -> Task<Message> {
         let (_, hits) = self.palette_hits();
         let (rows, total) = rows(&hits);
-        let Some(p) = self.palette.as_mut() else {
+        let Some(p) = self.layers.palette_mut() else {
             return Task::none();
         };
         p.sel = p.sel.min(hits.len().saturating_sub(1));
@@ -139,12 +106,12 @@ impl App {
 
     fn palette_open_task(&mut self) -> Task<Message> {
         let reduce = self.settings.reduce_motion;
-        if let Some(p) = self.palette.as_mut().filter(|p| p.closing) {
+        if let Some(p) = self.layers.palette_mut().filter(|p| p.closing) {
             p.closing = false;
             p.fade.retarget(1.0, motion(OPEN, reduce), standard);
             return operation::focus(INPUT_ID);
         }
-        self.palette = Some(PaletteState {
+        self.layers.set_palette(Some(PaletteState {
             query: String::new(),
             sel: 0,
             hl_y: 0.0,
@@ -154,10 +121,10 @@ impl App {
             closing: false,
             prev_focus: None,
             last_frame: None,
-        });
+        }));
         // Positions the highlight; nothing to scroll yet.
         drop(self.palette_follow(false));
-        if let Some(p) = self.palette.as_mut() {
+        if let Some(p) = self.layers.palette_mut() {
             p.hl_y = p.hl_to;
         }
         advanced::operate(focusable::find_focused())
@@ -168,7 +135,7 @@ impl App {
     /// Starts the close animation and gives focus back to what had it.
     fn palette_close(&mut self, restore: bool) -> Task<Message> {
         let reduce = self.settings.reduce_motion;
-        let Some(p) = self.palette.as_mut().filter(|p| !p.closing) else {
+        let Some(p) = self.layers.palette_mut().filter(|p| !p.closing) else {
             return Task::none();
         };
         p.closing = true;
@@ -193,7 +160,7 @@ impl App {
         };
         self.remember(cmd);
         let close = self.palette_close(!matches!(cmd, Cmd::FocusPane(_)));
-        Task::batch([close, self.update(cmd.message())])
+        Task::batch([close, self.run_command(cmd)])
     }
 
     /// Handles a palette message.
@@ -203,14 +170,14 @@ impl App {
             PaletteMsg::Toggle => self.palette_open_task(),
             PaletteMsg::Close => self.palette_close(true),
             PaletteMsg::Saved(id) => {
-                if let Some(p) = self.palette.as_mut() {
+                if let Some(p) = self.layers.palette_mut() {
                     p.prev_focus = Some(id);
                 }
                 Task::none()
             }
             PaletteMsg::Refocus => operation::focus(INPUT_ID),
             PaletteMsg::Query(q) => {
-                let Some(p) = self.palette.as_mut().filter(|p| !p.closing) else {
+                let Some(p) = self.layers.palette_mut().filter(|p| !p.closing) else {
                     return Task::none();
                 };
                 p.query = q;
@@ -226,7 +193,11 @@ impl App {
                 )
             }
             PaletteMsg::Hover(i) => {
-                if let Some(p) = self.palette.as_mut().filter(|p| !p.closing && p.sel != i) {
+                if let Some(p) = self
+                    .layers
+                    .palette_mut()
+                    .filter(|p| !p.closing && p.sel != i)
+                {
                     p.sel = i;
                     return self.palette_follow(false);
                 }
@@ -235,8 +206,8 @@ impl App {
             PaletteMsg::Step(d) => {
                 let (_, hits) = self.palette_hits();
                 if let Some(p) = self
-                    .palette
-                    .as_mut()
+                    .layers
+                    .palette_mut()
                     .filter(|p| !p.closing && !hits.is_empty())
                 {
                     p.sel = step(p.sel, d, hits.len());
@@ -244,14 +215,14 @@ impl App {
                 }
                 Task::none()
             }
-            PaletteMsg::Submit => match self.palette.as_ref().filter(|p| !p.closing) {
+            PaletteMsg::Submit => match self.layers.palette().filter(|p| !p.closing) {
                 Some(p) => self.palette_run(p.sel),
                 None => Task::none(),
             },
             PaletteMsg::Run(i) if self.palette_open() => self.palette_run(i),
             PaletteMsg::Run(_) => Task::none(),
             PaletteMsg::Scroll(y) => {
-                if let Some(p) = self.palette.as_mut() {
+                if let Some(p) = self.layers.palette_mut() {
                     p.offset = y;
                 }
                 Task::none()
@@ -264,7 +235,7 @@ impl App {
     }
 
     fn palette_frame(&mut self, now: Instant) {
-        let Some(p) = self.palette.as_mut() else {
+        let Some(p) = self.layers.palette_mut() else {
             return;
         };
         let dt = p
@@ -279,7 +250,7 @@ impl App {
             p.hl_y + d * (1.0 - (-dt * 26.0).exp())
         };
         if p.closing && !p.fade.active() {
-            self.palette = None;
+            self.layers.set_palette(None);
         }
     }
 }

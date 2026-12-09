@@ -170,7 +170,7 @@ fn switching_to_openai_drops_choices_it_does_not_take() {
     params(&mut app, ParamsMsg::Effort(ReasoningLevel::Max));
     params(&mut app, ParamsMsg::Hidden(true));
     pm(&mut app, ProfilesMsg::Kind(openai()));
-    let draft = &app.profiles.as_ref().unwrap().params;
+    let draft = &&app.layers.profiles().unwrap().params;
     assert!(!draft.hidden);
     assert_eq!(draft.effort, ReasoningLevel::High);
 }
@@ -211,7 +211,7 @@ fn invalid_routing_and_reasoning_are_refused_locally() {
         break_it(&mut app);
         app.profile_submit();
         assert!(recorder.take().is_empty(), "{what}");
-        let form = app.profiles.as_ref().unwrap();
+        let form = app.layers.profiles().unwrap();
         assert!(form.note.is_some(), "{what}");
     }
 }
@@ -242,6 +242,6 @@ fn a_form_without_a_provider_is_refused() {
     pm(&mut app, ProfilesMsg::Model("m".into()));
     app.profile_submit();
     assert!(recorder.take().is_empty());
-    let note = app.profiles.as_ref().unwrap().note.clone().unwrap();
+    let note = app.layers.profiles().unwrap().note.clone().unwrap();
     assert!(note.starts_with("Choose a provider"), "{note}");
 }
