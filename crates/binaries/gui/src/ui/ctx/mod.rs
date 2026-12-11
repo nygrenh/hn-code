@@ -32,3 +32,18 @@ pub(crate) struct Ctx {
     pub(crate) size: SizeClass,
     pub(crate) now: Instant,
 }
+
+impl Ctx {
+    /// Replaces visual styling while retaining the current layout context.
+    pub(crate) const fn with_look(self, look: Look) -> Self {
+        Self { look, ..self }
+    }
+}
+
+impl std::ops::Deref for Ctx {
+    type Target = Look;
+
+    fn deref(&self) -> &Self::Target {
+        &self.look
+    }
+}

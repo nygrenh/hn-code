@@ -1,24 +1,25 @@
 //! The wizard frame: header, body, discard question, phases and footer.
 use crate::prelude::*;
 
-use iced::widget::{Space, button, column, container, row, scrollable};
+use crate::ui::Spacing;
+
+use iced::widget::{Space, column, container, row};
 use iced::{Center, Element, Fill};
 
+use crate::app::Message;
 use crate::icons::{Icon, icon};
-use crate::theme;
-use crate::ui::{Look, MEDIUM, PANEL_RADIUS, SEMIBOLD, modal_shadow, pad, shadowed};
+use crate::ui::{
+    Action, ActionBar, ActionKind, ActionState, Ctx, Line, Modal, ModalSize, SEMIBOLD, Scroll,
+};
 
 use super::{Flow, Nav, PhaseState, anchored, stepper};
 
-/// Space kept right of the content so the scrollbar never covers it.
-const SCROLL_GAP: f32 = 16.0;
-
 /// Everything the frame needs from a wizard.
-pub(crate) struct Chrome<'a, M> {
+pub(crate) struct Chrome<'a> {
     /// The wizard's name, e.g. "Set up hn-code".
     pub(crate) title: &'a str,
     pub(crate) flow: &'a Flow,
-    pub(crate) body: Element<'a, M>,
+    pub(crate) body: Element<'a, Message>,
     /// Label of the primary button on this step.
     pub(crate) primary: &'a str,
     /// Why the primary button is disabled, shown beside it.
@@ -27,69 +28,30 @@ pub(crate) struct Chrome<'a, M> {
     pub(crate) cancel: Option<&'a str>,
     /// Whether a Back button is offered.
     pub(crate) back: bool,
-    pub(crate) wrap: fn(Nav) -> M,
+    pub(crate) wrap: fn(Nav) -> Message,
 }
 
-/// A modal panel over a dimmed scrim; the scrim does nothing when clicked.
-pub(crate) fn modal<'a, M: Clone + 'a>(l: Look, body: Element<'a, M>) -> Element<'a, M> {
-    let p = l.pal;
-    let panel = container(body)
-        .padding(24)
-        .width(Fill)
-        .height(Fill)
-        .style(move |_| container::Style {
-            background: Some(p.surface.into()),
-            border: iced::Border {
-                color: p.border_strong,
-                width: 1.0,
-                radius: 14.0.into(),
-            },
-            ..Default::default()
-        });
-    let dim = iced::Color::from_rgba(0.0, 0.0, 0.0, if p.dark { 0.5 } else { 0.28 });
-    let panel = shadowed(panel, modal_shadow(p.dark, 1.0), PANEL_RADIUS);
-    container(container(panel).max_width(640).max_height(600).width(Fill))
-        .width(Fill)
-        .height(Fill)
-        .center(Fill)
-        .padding(24)
-        .style(theme::flat(dim))
-        .into()
+/// The primary action of a wizard or connection flow.
+pub(crate) fn solid<'a>(ctx: Ctx, label: &str, on: Option<Message>) -> Element<'a, Message> {
+    let state = on.map_or_else(
+        || {
+            ActionState::Disabled(client_present::Wording::label(
+                "Complete the required fields first",
+            ))
+        },
+        ActionState::Enabled,
+    );
+    Action::new(label, ActionKind::Primary, state).view(ctx)
 }
 
-/// The filled primary button; disabled without `on`.
-pub(crate) fn solid<'a, M: Clone + 'a>(l: Look, label: &'a str, on: Option<M>) -> Element<'a, M> {
-    let p = l.pal;
-    let (bg, fg) = if on.is_some() {
-        (p.accent, p.on_accent)
-    } else {
-        (p.active, p.faint)
-    };
-    button(l.label(label, 13.0, fg).font(MEDIUM))
-        .padding([6, 16])
-        .style(move |_, _| button::Style {
-            background: Some(bg.into()),
-            text_color: fg,
-            border: iced::border::rounded(theme::R_MD),
-            ..Default::default()
-        })
-        .on_press_maybe(on)
-        .into()
+/// A secondary action within the flow.
+pub(crate) fn outline<'a>(ctx: Ctx, label: &str, on: Message) -> Element<'a, Message> {
+    Action::new(label, ActionKind::Secondary, ActionState::Enabled(on)).view(ctx)
 }
 
-/// The outlined secondary button.
-pub(crate) fn outline<'a, M: Clone + 'a>(l: Look, label: &'a str, on: M) -> Element<'a, M> {
+fn phases<'a>(l: Ctx, flow: &'a Flow) -> Element<'a, Message> {
     let p = l.pal;
-    button(l.label(label, 13.0, p.text))
-        .padding([6, 14])
-        .style(theme::outline(p))
-        .on_press(on)
-        .into()
-}
-
-fn phases<'a, M: 'a>(l: Look, flow: &'a Flow) -> Element<'a, M> {
-    let p = l.pal;
-    let mut col = column![].spacing(10);
+    let mut col = column![].spacing(Spacing::Md.pixels());
     for phase in flow.submission.phases() {
         let (mark, color, note) = match &phase.state {
             PhaseState::Pending => ("○", p.faint, None),
@@ -102,9 +64,9 @@ fn phases<'a, M: 'a>(l: Look, flow: &'a Flow) -> Element<'a, M> {
                 l.label(mark, 14.0, color).width(18),
                 l.label(phase.label.as_str(), 13.5, p.text),
             ]
-            .spacing(6)
+            .spacing(Spacing::Sm.pixels())
         ]
-        .spacing(2);
+        .spacing(Spacing::Xs.pixels());
         if let Some(note) = note {
             line = line.push(row![Space::new().width(24), l.label(note, 12.0, color)]);
         }
@@ -113,70 +75,77 @@ fn phases<'a, M: 'a>(l: Look, flow: &'a Flow) -> Element<'a, M> {
     col.into()
 }
 
-/// The frame of a wizard step, or of its submission while one runs.
-pub(crate) fn frame<'a, M: Clone + 'a>(l: Look, c: Chrome<'a, M>) -> Element<'a, M> {
-    let p = l.pal;
+/// A wizard appears as a layer or takes over the initial setup window.
+pub(crate) enum Surface {
+    Overlay,
+    Window,
+}
+
+/// The wizard's step or submission progress, with its actions kept visible.
+pub(crate) fn frame<'a>(ctx: Ctx, c: Chrome<'a>, surface: Surface) -> Element<'a, Message> {
     let flow = c.flow;
     let wrap = c.wrap;
-    let header = column![
-        l.label(c.title, 18.0, p.text).font(SEMIBOLD),
-        stepper(l, flow.titles(), flow.current()),
-    ]
-    .spacing(10);
     let submitting = !flow.submission.phases().is_empty();
-    let body = if submitting { phases(l, flow) } else { c.body };
     let failed = flow.submission.failed().is_some();
     let busy = flow.submission.is_busy();
-    let primary = if failed {
-        solid(l, "Retry", Some(wrap(Nav::Primary)))
+    let (label, state) = if failed {
+        ("Retry", ActionState::Enabled(wrap(Nav::Primary)))
     } else if busy {
-        solid(l, "Working…", None)
+        ("Working", ActionState::Pending)
+    } else if let Some(reason) = c.blocked.clone() {
+        (
+            c.primary,
+            ActionState::Disabled(
+                client_present::Wording::label("Complete the required fields").with_detail(reason),
+            ),
+        )
     } else {
-        let on = c.blocked.is_none().then(|| wrap(Nav::Primary));
-        solid(l, c.primary, on)
+        (c.primary, ActionState::Enabled(wrap(Nav::Primary)))
     };
-    let mut footer = row![].spacing(8).align_y(Center);
-    if let Some(label) = c.cancel.filter(|_| !busy) {
-        footer = footer.push(outline(l, label, wrap(Nav::Cancel)));
-    }
-    footer = footer.push(Space::new().width(Fill));
-    if let Some(reason) = c.blocked.filter(|_| !submitting) {
-        footer = footer.push(l.label(reason, 12.0, p.muted));
-    }
+    let mut actions = vec![Action::new(label, ActionKind::Primary, state)];
     if (c.back && flow.current() > 0 || failed) && !busy {
-        footer = footer.push(outline(l, "Back", wrap(Nav::Back)));
+        actions.push(Action::new(
+            "Back",
+            ActionKind::Secondary,
+            ActionState::Enabled(wrap(Nav::Back)),
+        ));
     }
-    footer = footer.push(primary);
-    let col = column![
-        header,
-        anchored(
-            scrollable(
-                container(body)
-                    .padding(pad(2.0, SCROLL_GAP, 2.0, 2.0))
-                    .width(Fill)
-            )
-            .direction(scrollable::Direction::Vertical(
-                scrollable::Scrollbar::new()
-                    .width(6)
-                    .scroller_width(6)
-                    .margin(2),
-            ))
-            .height(Fill)
-        ),
-    ]
-    .spacing(18)
-    .height(Fill);
-    col.push(footer).into()
+    if let Some(label) = c.cancel.filter(|_| !busy) {
+        actions.push(Action::new(
+            label,
+            ActionKind::Ghost,
+            ActionState::Enabled(wrap(Nav::Cancel)),
+        ));
+    }
+    let body = if submitting {
+        phases(ctx, flow)
+    } else {
+        c.body
+    };
+    let status = (!submitting).then_some(c.blocked).flatten();
+    let step = stepper(ctx, flow.titles(), flow.current());
+    let body = anchored(column![step, body].spacing(Spacing::Md.pixels()));
+    match surface {
+        Surface::Overlay => Modal::new(ctx, c.title, ModalSize::Large, body, actions, None).into(),
+        Surface::Window => column![
+            ctx.label(c.title, 18.0, ctx.pal.text).font(SEMIBOLD),
+            Scroll::new(ctx, body).height(Fill),
+            ActionBar::new(ctx, Line::new(ctx, status.unwrap_or_default()), actions),
+        ]
+        .spacing(Spacing::Lg.pixels())
+        .height(Fill)
+        .into(),
+    }
 }
 
 /// The last screen: what happened and the next action.
-pub(crate) fn done_screen<'a, M: Clone + 'a>(
-    l: Look,
+pub(crate) fn done_screen<'a>(
+    l: Ctx,
     headline: String,
     detail: String,
     action: &'a str,
-    on_action: M,
-) -> Element<'a, M> {
+    on_action: Message,
+) -> Element<'a, Message> {
     let p = l.pal;
     container(
         column![
@@ -185,7 +154,7 @@ pub(crate) fn done_screen<'a, M: Clone + 'a>(
             l.label(detail, 13.0, p.muted),
             solid(l, action, Some(on_action)),
         ]
-        .spacing(12)
+        .spacing(Spacing::Md.pixels())
         .align_x(Center),
     )
     .center(Fill)

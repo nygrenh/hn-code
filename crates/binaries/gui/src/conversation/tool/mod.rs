@@ -2,18 +2,19 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{ContentView, LiveOutput, ToolCallState, ToolCallView, ToolStatus};
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, column, container, row, text};
 use iced::{Center, Color, Element, Fill};
 
-use crate::anim::{chevron, reveal};
 use crate::app::Message;
 use crate::approvals::{self, CardCx};
 use crate::icons::{Icon, icon};
 use crate::theme;
-use crate::ui::{Look, MONO};
+use crate::ui::{Ctx, MONO};
 
-use super::entries::Ctx;
+use super::entries::TranscriptCtx;
 use super::keys::{RowId, RowKey};
 
 /// Output lines shown while a tool runs.
@@ -29,7 +30,7 @@ pub(crate) fn tail_lines(data: &[u8], max: usize) -> String {
 }
 
 /// A monospace block of tool text.
-pub(crate) fn output_block<'a>(l: Look, body: String, color: Color) -> Element<'a, Message> {
+pub(crate) fn output_block<'a>(l: Ctx, body: String, color: Color) -> Element<'a, Message> {
     let p = l.pal;
     container(
         text(body)
@@ -39,16 +40,16 @@ pub(crate) fn output_block<'a>(l: Look, body: String, color: Color) -> Element<'
             .line_height(1.4),
     )
     .width(Fill)
-    .padding([8, 10])
+    .padding([Spacing::Md.pixels(), Spacing::Md.pixels()])
     .style(theme::bordered(p, p.code_bg, theme::R_MD))
     .into()
 }
 
-fn live_output<'a>(l: Look, output: &LiveOutput) -> Option<Element<'a, Message>> {
+fn live_output<'a>(l: Ctx, output: &LiveOutput) -> Option<Element<'a, Message>> {
     let p = l.pal;
     let out = tail_lines(&output.stdout.data, LIVE_LINES);
     let err = tail_lines(&output.stderr.data, LIVE_LINES);
-    let mut col = column![].spacing(4);
+    let mut col = column![].spacing(Spacing::Sm.pixels());
     if !out.is_empty() {
         col = col.push(output_block(l, out, p.muted));
     }
@@ -63,7 +64,7 @@ fn live_output<'a>(l: Look, output: &LiveOutput) -> Option<Element<'a, Message>>
 }
 
 /// One tool call: status line, then output, then a pending approval card.
-pub(super) fn view<'a>(cx: Ctx<'a>, t: &'a ToolCallView) -> Element<'a, Message> {
+pub(super) fn view<'a>(cx: TranscriptCtx<'a>, t: &'a ToolCallView) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
     let key = RowKey {
@@ -91,7 +92,6 @@ pub(super) fn view<'a>(cx: Ctx<'a>, t: &'a ToolCallView) -> Element<'a, Message>
         ContentView::Inline(s) => s.as_str(),
         ContentView::Blob { preview, .. } => preview.as_str(),
     };
-    let args: String = args.chars().take(120).collect();
     let preview = match &t.state {
         ToolCallState::Completed(r) if !r.output_preview.is_empty() => {
             Some(r.output_preview.as_str())
@@ -101,49 +101,38 @@ pub(super) fn view<'a>(cx: Ctx<'a>, t: &'a ToolCallView) -> Element<'a, Message>
         }
     };
     let open = cx.toggled.contains(&key);
-    let mut head = row![
-        container(l.status_dot(color, 6.0, pulse))
-            .width(12)
-            .center_x(12),
+    let head = row![
+        l.status_dot(color, 6.0, pulse),
         icon(Icon::Terminal, 13.0, p.muted),
-        l.mono(t.tool.as_str(), 12.5, p.text),
-        container(
-            text(args)
-                .font(MONO)
-                .size(l.code(12.0))
-                .color(p.faint)
-                .wrapping(text::Wrapping::None)
-        )
-        .width(Fill)
-        .clip(true),
-        l.label(detail, 12.0, p.muted),
+        crate::ui::Line::new(l, t.tool.as_str())
+            .font(MONO)
+            .size(12.5),
+        crate::ui::Line::new(l, args)
+            .font(MONO)
+            .width(Fill)
+            .size(12.0)
+            .color(p.faint),
+        crate::ui::Line::new(l, detail).size(12.0).color(p.muted),
     ]
-    .spacing(8)
+    .spacing(Spacing::Sm.pixels())
     .align_y(Center);
-    if preview.is_some() {
-        head = head.push(chevron(12.0, p.faint, open, l.reduce));
-    }
-    let head: Element<'a, Message> = if preview.is_some() {
-        button(head)
-            .padding(0)
-            .style(theme::ghost(p, false, theme::R_SM))
-            .on_press(Message::ToggleRow(key))
-            .into()
-    } else {
-        head.into()
-    };
-    let mut col = column![crate::app::layers::gate(head, cx.layers.inline().is_none())].spacing(6);
+    let ordinary_input = cx.layers.inline().is_none();
+    let mut col = column![head].spacing(Spacing::Sm.pixels());
     if let ToolCallState::Running { output, .. } = &t.state
         && let Some(out) = live_output(l, output)
     {
         col = col.push(out);
     }
     if let Some(preview) = preview {
-        col = col.push(reveal(
-            output_block(l, preview.to_owned(), p.muted),
+        let block = crate::ui::Block::new(
+            l,
+            preview.to_owned(),
             open,
-            l.reduce,
-        ));
+            Message::ToggleRow(key),
+            Message::CopyText(preview.to_owned()),
+        )
+        .monospace();
+        col = col.push(crate::app::layers::gate(block.into(), ordinary_input));
     }
     let card = CardCx {
         look: l,

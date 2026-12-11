@@ -1,14 +1,16 @@
 //! The add-master form and the selected master's settings and removal.
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::MasterPhase;
-use iced::widget::{Space, checkbox, column, container, row, scrollable, text_input};
+use iced::widget::{Space, column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::Message;
 use crate::model::phase_text;
 use crate::theme;
-use crate::ui::{Look, SEMIBOLD};
+use crate::ui::{Ctx, SEMIBOLD, SwitchState, switch};
 
 use super::super::update::msg;
 use super::super::{
@@ -20,7 +22,7 @@ use crate::wizard::{outline, solid};
 
 /// The connect form with its own Cancel and Connect buttons.
 pub(super) fn add_form<'a>(
-    l: Look,
+    l: Ctx,
     c: &'a Connections,
     add: &'a AddForm,
     live: bool,
@@ -33,7 +35,9 @@ pub(super) fn add_form<'a>(
         enter: true,
     };
     let go = blocked.is_none().then(|| msg(ConnMsg::ConnectGo));
-    let mut buttons = row![Space::new().width(Fill)].spacing(8).align_y(Center);
+    let mut buttons = row![Space::new().width(Fill)]
+        .spacing(Spacing::Md.pixels())
+        .align_y(Center);
     if let Some(reason) = blocked {
         buttons = buttons.push(l.label(reason, 12.0, p.muted));
     }
@@ -41,29 +45,26 @@ pub(super) fn add_form<'a>(
         .push(outline(l, "Cancel", msg(ConnMsg::AddCancel)))
         .push(solid(l, connect_primary(add), go));
     crate::wizard::anchored(
-        scrollable(
-            column![
-                heading(l, "ADD A MASTER"),
-                connect_form(l, c, add, opts),
-                buttons
-            ]
-            .spacing(14),
-        )
-        .height(Fill),
+        column![connect_form(l, c, add, opts), buttons].spacing(Spacing::Md.pixels()),
     )
     .into()
 }
 
 /// The selected master: connection, settings, removal, then devices and invites.
-pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element<'a, Message> {
+pub(super) fn detail<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Element<'a, Message> {
     let p = l.pal;
     let toggle = c.auto_connect_of(m);
-    let auto = checkbox(toggle.on)
-        .label("Connect when hn-code starts")
-        .text_size(l.ui(12.5))
-        .on_toggle_maybe((!toggle.saving).then_some(move |on| msg(ConnMsg::AutoConnect(m.id, on))));
+    let master = m.id;
+    let state = if toggle.saving {
+        SwitchState::Disabled(client_present::Wording::label(
+            "Saving the connection preference",
+        ))
+    } else {
+        SwitchState::Enabled(Box::new(move |on| msg(ConnMsg::AutoConnect(master, on))))
+    };
+    let auto = switch(l, "Connect when hn-code starts", toggle.on, state);
     let mut actions = row![auto, Space::new().width(Fill)]
-        .spacing(8)
+        .spacing(Spacing::Md.pixels())
         .align_y(Center);
     if m.can_connect() {
         actions = actions.push(action(l, "Connect now", Some(ConnMsg::Connect(m.id))));
@@ -82,7 +83,7 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
         .align_y(Center),
         l.mono(m.endpoints.join("  "), 11.0, p.faint),
     ]
-    .spacing(6);
+    .spacing(Spacing::Sm.pixels());
     if let Some(hint) = m.hint() {
         col = col.push(l.label(hint, 12.0, p.amber));
     }
@@ -96,16 +97,25 @@ pub(super) fn detail<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Ele
     if let Some(d) = c.detail.as_ref().filter(|d| d.master == m.id) {
         col = col.push(detail::view(l, m, d));
     }
-    scrollable(col.spacing(12)).height(Fill).into()
+    col.spacing(Spacing::Md.pixels()).into()
 }
 
-pub(super) fn remove_confirm(l: Look, m: &MasterEntry, revoke: bool) -> Element<'_, Message> {
+pub(super) fn remove_confirm(l: Ctx, m: &MasterEntry, revoke: bool) -> Element<'_, Message> {
     let p = l.pal;
     let can_revoke = m.ready() && m.device.is_some();
-    let revoke_box = checkbox(revoke && can_revoke)
-        .label("Revoke this device on the master first")
-        .text_size(l.ui(12.0))
-        .on_toggle_maybe(can_revoke.then_some(|on| msg(ConnMsg::RemoveRevoke(on))));
+    let state = if can_revoke {
+        SwitchState::Enabled(Box::new(|on| msg(ConnMsg::RemoveRevoke(on))))
+    } else {
+        SwitchState::Disabled(client_present::Wording::label(
+            "Connect the master to revoke this device",
+        ))
+    };
+    let revoke_box = switch(
+        l,
+        "Revoke this device on the master first",
+        revoke && can_revoke,
+        state,
+    );
     let mut col = column![
         l.label(
             "Forget this master on this computer: its device key, cached sessions and unsent changes.",
@@ -114,26 +124,15 @@ pub(super) fn remove_confirm(l: Look, m: &MasterEntry, revoke: bool) -> Element<
         ),
         revoke_box,
     ]
-    .spacing(8);
+    .spacing(Spacing::Md.pixels());
     if !can_revoke {
         col = col.push(l.label("Connect the master to revoke this device.", 11.5, p.faint));
     }
-    col = col.push(
-        row![
-            Space::new().width(Fill),
-            action(l, "Cancel", Some(ConnMsg::RemoveCancel)),
-            danger(l, "Remove", ConnMsg::RemoveConfirm),
-        ]
-        .spacing(8),
-    );
-    container(col)
-        .padding(10)
-        .style(theme::bordered(p, p.raised, theme::R_MD))
-        .into()
+    col.into()
 }
 
 /// Status and controls of the master running on this computer.
-fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element<'a, Message> {
+fn local_section<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Element<'a, Message> {
     let p = l.pal;
     let busy = c.local.busy;
     let idle = busy.is_none() && !c.starting_local;
@@ -165,7 +164,7 @@ fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element
                 action(l, "Open log folder", Some(ConnMsg::OpenLog))
             ],
         ]
-        .spacing(6)
+        .spacing(Spacing::Sm.pixels())
         .into();
     }
     let running = matches!(c.local.state, LocalState::Running { .. });
@@ -178,7 +177,7 @@ fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element
         Space::new().width(Fill),
         action(l, "Open log folder", Some(ConnMsg::OpenLog)),
     ]
-    .spacing(8)
+    .spacing(Spacing::Md.pixels())
     .align_y(Center);
     let mut col = column![
         heading(
@@ -193,10 +192,10 @@ fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element
             l.status_dot(tone, 7.0, busy.is_some()),
             l.label(status, 12.5, p.text)
         ]
-        .spacing(8)
+        .spacing(Spacing::Md.pixels())
         .align_y(Center),
     ]
-    .spacing(6);
+    .spacing(Spacing::Sm.pixels());
     if c.local.offers_start(c, m) {
         col = col.push(l.label(
             "This master is not running, so hn-code cannot reach it. Use Start below.",
@@ -207,6 +206,6 @@ fn local_section<'a>(l: Look, c: &'a Connections, m: &'a MasterEntry) -> Element
     col.push(buttons).into()
 }
 
-fn action_if<'a>(l: Look, label: &'a str, on: bool, msg_: ConnMsg) -> Element<'a, Message> {
+fn action_if<'a>(l: Ctx, label: &'a str, on: bool, msg_: ConnMsg) -> Element<'a, Message> {
     action(l, label, on.then_some(msg_))
 }

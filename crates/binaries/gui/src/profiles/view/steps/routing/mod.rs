@@ -2,13 +2,15 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::SortBy;
-use iced::widget::{Space, button, column, row};
+use iced::widget::{Space, column, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
 use crate::theme;
-use crate::ui::Look;
+use crate::ui::Ctx;
 use crate::wizard::{choice_card, field};
 
 use super::super::super::{
@@ -24,7 +26,7 @@ fn rm(m: RoutingMsg) -> Message {
 }
 
 fn text<'a>(
-    l: Look,
+    l: Ctx,
     label: &'a str,
     help: &'a str,
     value: &'a str,
@@ -40,7 +42,7 @@ fn text<'a>(
 }
 
 fn tri<'a>(
-    l: Look,
+    l: Ctx,
     label: &'a str,
     help: &'a str,
     value: Tri,
@@ -51,11 +53,19 @@ fn tri<'a>(
         label,
         Some(help),
         None,
-        crate::app::pick_button(l, label, Tri::ALL, Some(&value), move |t| rm(on(t))),
+        crate::ui::select(
+            l,
+            label,
+            Tri::ALL,
+            Some(&value),
+            ToString::to_string,
+            move |t| rm(on(t)),
+            client_present::Wording::label("No choices are available"),
+        ),
     )
 }
 
-pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let d = &form.routing;
     let mut items = vec![intro(
@@ -84,7 +94,7 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
             "Prefer the provider that begins answering soonest.",
         ),
     ];
-    let mut cards = column![].spacing(8);
+    let mut cards = column![].spacing(Spacing::Md.pixels());
     for (choice, title, detail) in sorts {
         cards = cards.push(choice_card(
             l,
@@ -129,22 +139,20 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     stack(items)
 }
 
-fn fallbacks<'a>(l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+fn fallbacks<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let listed = form.routing.fallback_models();
-    let mut chips = column![].spacing(4);
+    let mut chips = column![].spacing(Spacing::Sm.pixels());
     for id in &listed {
-        chips = chips.push(
-            row![
-                l.mono(id.clone(), 12.0, p.text),
-                Space::new().width(Fill),
-                button(l.label("Remove", 11.5, p.muted))
-                    .padding([2, 8])
-                    .style(theme::outline(p))
-                    .on_press(msg(ProfilesMsg::RemoveFallback(id.clone()))),
-            ]
-            .align_y(Center),
-        );
+        chips = chips.push(crate::ui::ActionBar::new(
+            l,
+            crate::ui::Line::new(l, id.clone()),
+            [crate::ui::Action::new(
+                "Remove",
+                crate::ui::ActionKind::Secondary,
+                crate::ui::ActionState::Enabled(msg(ProfilesMsg::RemoveFallback(id.clone()))),
+            )],
+        ));
     }
     let state = if listed.is_empty() {
         l.label("No fallback models yet.", 12.0, p.faint)
@@ -166,11 +174,11 @@ fn fallbacks<'a>(l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
         "Fallback models",
         Some("If your main model is unavailable, OpenRouter tries these in order."),
         None,
-        column![state, chips, picker].spacing(8),
+        column![state, chips, picker].spacing(Spacing::Md.pixels()),
     )
 }
 
-fn advanced<'a>(l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+fn advanced<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let d = &form.routing;
     let mut col = column![
         text(
@@ -225,19 +233,21 @@ fn advanced<'a>(l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
             RoutingMsg::Quantizations
         ),
     ]
-    .spacing(10);
+    .spacing(Spacing::Md.pixels());
     if d.sort.0.is_some() {
         col = col.push(field(
             l,
             "Ordering applies",
             Some("Sort within the model's providers, or across all of them."),
             None,
-            crate::app::pick_button(
+            crate::ui::select(
                 l,
                 "Ordering applies",
                 PartitionChoice::ALL,
                 Some(&d.partition),
+                ToString::to_string,
                 |c| rm(RoutingMsg::Partition(c)),
+                client_present::Wording::label("No ordering options are available"),
             ),
         ));
     }

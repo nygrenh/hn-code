@@ -5,7 +5,7 @@ use crate::prelude::*;
 use iced::Element;
 
 use crate::app::{App, Message};
-use crate::ui::Look;
+use crate::ui::Ctx;
 use crate::wizard::field;
 
 use super::super::super::{Field, ProfileForm, ProfilesMsg, Step};
@@ -13,7 +13,7 @@ use super::super::input;
 use super::super::page::shown;
 use super::{intro, stack};
 
-pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let error = shown(app, form, Step::Name, Field::Name);
     stack(vec![
         intro(

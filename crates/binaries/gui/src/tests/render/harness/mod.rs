@@ -1,0 +1,219 @@
+//! Operations and input events against the actual software-rendered widget tree.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Instant;
+
+use iced::advanced::clipboard;
+use iced::advanced::renderer;
+use iced::advanced::widget::{
+    Id, Operation,
+    operation::{Focusable, Scrollable},
+};
+use iced::{Color, Element, Event, Font, Pixels, Rectangle, Size, Vector, mouse};
+use iced_runtime::user_interface::{Cache, UserInterface};
+use iced_tiny_skia::graphics::Viewport;
+
+use crate::app::Message;
+use crate::settings::{CODE_FONT, Settings, UI_FONT};
+use crate::theme::Pal;
+use crate::ui::{BarMeasure, Ctx, Look, SizeClass};
+
+pub(super) fn context(size: Size, dark: bool, scale: f32) -> Ctx {
+    let settings = Settings {
+        ui_font: UI_FONT * scale,
+        code_font: CODE_FONT * scale,
+        reduce_motion: true,
+        ..Settings::default()
+    };
+    Ctx {
+        look: Look::new(Pal::new(dark), &settings),
+        size: SizeClass::of(size),
+        now: Instant::now(),
+    }
+}
+
+pub(super) struct Harness<'a> {
+    pub(super) ui: UserInterface<'a, Message, iced::Theme, iced::Renderer>,
+    pub(super) renderer: iced::Renderer,
+    physical: Size<u32>,
+}
+
+pub(super) fn software_renderer() -> iced::Renderer {
+    let font = Font::with_name("Fira Sans");
+    iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(font, Pixels(14.0)))
+}
+
+impl<'a> Harness<'a> {
+    pub(super) fn new(root: impl Into<Element<'a, Message>>, width: u16, height: u16) -> Self {
+        Self::with_renderer(root, width, height, software_renderer())
+    }
+
+    pub(super) fn with_renderer(
+        root: impl Into<Element<'a, Message>>,
+        width: u16,
+        height: u16,
+        mut renderer: iced::Renderer,
+    ) -> Self {
+        let size = Size::new(f32::from(width), f32::from(height));
+        let ui = UserInterface::build(root, size, Cache::default(), &mut renderer);
+        Self {
+            ui,
+            renderer,
+            physical: Size::new(u32::from(width), u32::from(height)),
+        }
+    }
+
+    pub(super) fn rebuild(self, root: impl Into<Element<'a, Message>>) -> Self {
+        let Self {
+            ui,
+            mut renderer,
+            physical,
+        } = self;
+        let size = Viewport::with_physical_size(physical, 1.0).logical_size();
+        let ui = UserInterface::build(root, size, ui.into_cache(), &mut renderer);
+        Self {
+            ui,
+            renderer,
+            physical,
+        }
+    }
+
+    pub(super) fn send(&mut self, events: &[Event], cursor: mouse::Cursor) -> Vec<Message> {
+        let mut messages = Vec::new();
+        let _updated = self.ui.update(
+            events,
+            cursor,
+            &mut self.renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        messages
+    }
+
+    pub(super) fn measure(&mut self) -> Measure {
+        let mut measure = Measure::default();
+        self.ui.operate(&self.renderer, &mut measure);
+        measure
+    }
+
+    pub(super) fn record_frame(&mut self, pal: Pal, cursor: mouse::Cursor) {
+        let style = renderer::Style {
+            text_color: pal.text,
+        };
+        let theme = if pal.dark {
+            iced::Theme::Dark
+        } else {
+            iced::Theme::Light
+        };
+        self.ui.draw(&mut self.renderer, &theme, &style, cursor);
+    }
+
+    pub(super) fn draw(&mut self, pal: Pal, cursor: mouse::Cursor) -> tiny_skia::Pixmap {
+        self.record_frame(pal, cursor);
+        let iced::Renderer::Secondary(sk) = &mut self.renderer else {
+            panic!("software renderer requested");
+        };
+        let mut pixmap = tiny_skia::Pixmap::new(self.physical.width, self.physical.height)
+            .expect("non-empty render");
+        let mut mask = tiny_skia::Mask::new(self.physical.width, self.physical.height)
+            .expect("non-empty render");
+        let viewport = Viewport::with_physical_size(self.physical, 1.0);
+        let bounds = Rectangle::with_size(viewport.logical_size());
+        sk.draw(
+            &mut pixmap.as_mut(),
+            &mut mask,
+            &viewport,
+            &[bounds],
+            pal.bg,
+        );
+        pixmap
+    }
+}
+
+pub(super) fn write_png(pixmap: &tiny_skia::Pixmap, directory: &Path, name: &str) {
+    std::fs::create_dir_all(directory).expect("render evidence directory");
+    pixmap
+        .save_png(directory.join(format!("{name}.png")))
+        .expect("save render evidence");
+}
+
+#[derive(Default)]
+pub(super) struct Measure {
+    pub(super) bars: Vec<(Rectangle, BarMeasure)>,
+    pub(super) docks: Vec<crate::dock::DockMeasure>,
+    pub(super) containers: HashMap<Id, Rectangle>,
+    pub(super) scrolling: HashMap<Id, (Rectangle, Vector)>,
+    pub(super) focused: Vec<Id>,
+    pub(super) text: Vec<String>,
+}
+
+impl Operation for Measure {
+    fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation)) {
+        children(self);
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if let Some(id) = id {
+            self.containers.insert(id.clone(), bounds);
+        }
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        _: Rectangle,
+        translation: Vector,
+        _: &mut dyn Scrollable,
+    ) {
+        if let Some(id) = id {
+            self.scrolling.insert(id.clone(), (bounds, translation));
+        }
+    }
+
+    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+        if state.is_focused()
+            && let Some(id) = id
+        {
+            self.focused.push(id.clone());
+        }
+    }
+
+    fn text(&mut self, _: Option<&Id>, _: Rectangle, text: &str) {
+        self.text.push(text.to_owned());
+    }
+
+    fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, data: &mut dyn Any) {
+        if let Some(bar) = data.downcast_ref::<BarMeasure>() {
+            self.bars.push((bounds, bar.clone()));
+        }
+        if let Some(dock) = data.downcast_ref::<crate::dock::DockMeasure>() {
+            self.docks.push(crate::dock::DockMeasure {
+                bounds: dock.bounds,
+                panes: dock.panes,
+                tabs: dock.tabs,
+                expected: dock.expected,
+            });
+        }
+    }
+}
+
+pub(super) fn within(inner: Rectangle, outer: Rectangle) -> bool {
+    const ROUNDING: f32 = 0.1;
+    inner.x >= outer.x - ROUNDING
+        && inner.y >= outer.y - ROUNDING
+        && inner.x + inner.width <= outer.x + outer.width + ROUNDING
+        && inner.y + inner.height <= outer.y + outer.height + ROUNDING
+}
+
+pub(super) fn positive(bounds: Rectangle) -> bool {
+    bounds.width > 0.1 && bounds.height > 0.1
+}
+
+pub(super) fn overlaps(a: Rectangle, b: Rectangle) -> bool {
+    a.intersection(&b).is_some_and(positive)
+}

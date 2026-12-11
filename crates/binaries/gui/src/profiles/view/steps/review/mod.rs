@@ -8,7 +8,7 @@ use iced::widget::column;
 
 use crate::app::{App, Message};
 use crate::profiles::kind;
-use crate::ui::Look;
+use crate::ui::Ctx;
 use crate::wizard::{Nav, review_section};
 
 use super::super::super::{ProfileForm, ProfilesMsg, ReasoningMode, Step};
@@ -16,7 +16,7 @@ use super::super::msg;
 use super::{intro, stack};
 
 fn section<'a>(
-    l: Look,
+    l: Ctx,
     form: &'a ProfileForm,
     step: Step,
     lines: &[(&'a str, String)],
@@ -46,8 +46,7 @@ fn or(text: &str, empty: &str) -> String {
     }
 }
 
-pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
-    let p = l.pal;
+pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let master = form.target(&app.model);
     let offers = master.and_then(|m| app.catalog.offers.get(&m));
     let provider = form
@@ -130,7 +129,12 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     ];
     items.extend(sections.into_iter().flatten());
     if let Some(note) = &form.note {
-        items.push(l.label(note.as_str(), 12.5, p.amber).into());
+        items.push(crate::ui::notice(
+            l,
+            crate::app::Severity::Warning,
+            &note.wording(),
+            [],
+        ));
     }
     stack(items)
 }

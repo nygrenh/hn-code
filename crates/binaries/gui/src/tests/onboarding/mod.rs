@@ -367,7 +367,11 @@ fn a_finished_setup_shows_done_once_then_stays_out_of_the_way() {
     );
     app.onboarding.active = true;
     assert_eq!(screen(&app), Screen::Done);
-    drop(crate::onboarding::view_of(&app, app.look(), Screen::Done));
+    drop(crate::onboarding::view_of(
+        &app,
+        app.view_ctx(),
+        Screen::Done,
+    ));
     onb(&mut app, OnbMsg::Nav(Nav::Primary));
     assert_eq!(screen(&app), Screen::Hidden);
     assert!(!app.onboarding.active);
@@ -400,7 +404,7 @@ fn every_screen_builds() {
             Screen::Done,
             Screen::Checklist,
         ] {
-            drop(crate::onboarding::view_of(app, app.look(), screen));
+            drop(crate::onboarding::view_of(app, app.view_ctx(), screen));
         }
     };
     build(&app);

@@ -189,7 +189,7 @@ impl App {
             .map(|created| created.link.expose().to_owned());
         match link {
             Some(link) => {
-                self.connection.ok("Connection link copied");
+                self.connection.feedback(super::Status::LinkCopied);
                 iced::clipboard::write(link)
             }
             None => Task::none(),

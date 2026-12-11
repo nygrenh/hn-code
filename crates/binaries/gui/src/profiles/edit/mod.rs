@@ -105,7 +105,7 @@ impl App {
             return Task::none();
         };
         let Some(listed) = listed else {
-            form.note = Some("That profile is no longer listed; refresh the list".into());
+            form.note = Some(super::ProfileFeedback::Unlisted);
             return Task::none();
         };
         *form = ProfileForm::editing(&listed, true);

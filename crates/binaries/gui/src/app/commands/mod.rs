@@ -151,7 +151,7 @@ impl CommandId {
         }
     }
 
-    pub(super) fn from_key(key: Key<&str>, modifiers: Modifiers) -> Option<Self> {
+    pub(crate) fn from_key(key: Key<&str>, modifiers: Modifiers) -> Option<Self> {
         Self::GLOBAL_SHORTCUTS.into_iter().find(|id| {
             id.shortcut()
                 .is_some_and(|s| s.matches(key.clone(), modifiers))
@@ -506,30 +506,37 @@ impl App {
     pub(crate) fn command_icon<'a>(
         &self,
         id: CommandId,
-        l: crate::ui::Look,
-        size: f32,
+        ctx: crate::ui::Ctx,
         selected: bool,
-        position: iced::widget::tooltip::Position,
+        position: crate::ui::TipPosition,
     ) -> iced::Element<'a, Message> {
-        use iced::widget::{button, container};
+        self.command_action(id, selected, position).view(ctx)
+    }
+
+    pub(crate) fn command_action(
+        &self,
+        id: CommandId,
+        selected: bool,
+        position: crate::ui::TipPosition,
+    ) -> crate::ui::Action {
+        use crate::ui::{Action, ActionKind, ActionState, Tip};
+
         let command = self.command(id);
         let glyph = match command.lead {
             Lead::Icon(icon) => icon,
             Lead::Dot(_) => Icon::Message,
         };
-        let widget = match command.availability {
-            Availability::Ready => l.icon_btn(glyph, size, selected, id.press()),
-            Availability::Disabled(_) => {
-                button(container(crate::icons::icon(glyph, size, l.pal.faint)).center(size + 14.0))
-                    .padding(0)
-                    .into()
+        let state = match command.availability {
+            Availability::Ready => ActionState::Enabled(id.press()),
+            Availability::Disabled(reason) => {
+                ActionState::Disabled(client_present::Wording::label(reason))
             }
         };
-        let text = match command.availability {
-            Availability::Ready => command.title,
-            Availability::Disabled(reason) => format!("{} · {reason}", command.title),
-        };
-        l.tip(widget, text, command.hint, position)
+        let mut tip = Tip::new(command.title).position(position);
+        if let Some(shortcut) = command.hint {
+            tip = tip.shortcut(shortcut);
+        }
+        Action::icon_only(glyph, tip, ActionKind::Ghost, state).selected(selected)
     }
 }
 

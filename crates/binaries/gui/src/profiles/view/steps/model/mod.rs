@@ -2,14 +2,16 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{ModelParam, ModelView};
-use iced::widget::{Space, button, checkbox, column, container, row, scrollable};
+use iced::widget::{Space, button, column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
 use crate::icons::Icon;
 use crate::theme;
-use crate::ui::{Look, MONO};
+use crate::ui::{Ctx, MONO};
 use crate::units::{per_mtok, tokens};
 use crate::wizard::field;
 
@@ -22,7 +24,7 @@ pub(super) use list::model_facts;
 
 pub(super) mod list;
 
-pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let mut items = Vec::new();
     let model_error = shown(app, form, Step::Model, Field::Model);
@@ -42,7 +44,7 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
         ));
         if let Some(picked) = form.picked_model() {
             let text = format!("Selected: {} · {}", picked.id, model_facts(picked));
-            items.push(l.label(text, 12.5, p.accent).into());
+            items.push(l.label(text, 12.5, p.muted).into());
         }
         items.push(disclosure(
             l,
@@ -75,7 +77,7 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     stack(items)
 }
 
-fn limits<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+fn limits<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let head = disclosure(
         l,
@@ -113,8 +115,9 @@ fn limits<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Messa
             }),
         ),
     ]
-    .spacing(10);
-    let mut col = column![head, l.label(source, 11.5, p.muted), fields].spacing(8);
+    .spacing(Spacing::Md.pixels());
+    let mut col =
+        column![head, l.label(source, 11.5, p.muted), fields].spacing(Spacing::Md.pixels());
     if let Some(why) = error {
         col = col.push(l.label(why, 12.0, p.red));
     }

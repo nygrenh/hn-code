@@ -74,7 +74,7 @@
           cargoVendor = pkgs.rustPlatform.fetchCargoVendor {
             name = "hn-code-cargo-vendor";
             src = ./.;
-            hash = "sha256-BkxEymOA430FpHtmZVh+p4rbO6a17qMPHJ+SgT+X64Y=";
+            hash = "sha256-vYW/KPWtTFmlmlhgvy4HAuOuLXlmNaQSvNqSlx7fPvQ=";
           };
 
           # libsqlite3-sys's build script copies bindings with std::fs::copy, which
@@ -238,11 +238,11 @@
           };
 
           hnCodeConventionFix = {
-            fix = "${conventionPython}/bin/python3 ${./scripts/check_conventions.py} --fix {{files}}";
+            fix = "${conventionPython}/bin/python3 ${./scripts}/check_conventions.py --fix {{files}}";
           };
 
           hnCodeConventionCheck = {
-            check = "${conventionPython}/bin/python3 ${./scripts/check_conventions.py} {{files}}";
+            check = "${conventionPython}/bin/python3 ${./scripts}/check_conventions.py {{files}}";
           };
 
           preCommitSteps =
@@ -462,7 +462,7 @@
                   };
 
                   "check-conventions-types" = {
-                    check = "cd {{root}} && MYPYPATH=${./scripts} ${conventionPython}/bin/mypy --strict ${./scripts/check_conventions.py} ${./scripts/test_check_conventions.py}";
+                    check = "cd {{root}} && MYPYPATH={{root}}/scripts ${conventionPython}/bin/mypy --strict scripts/check_conventions.py scripts/test_check_conventions.py && MYPYPATH={{root}}/scripts ${conventionPython}/bin/mypy --strict scripts/gui_conventions.py";
                   };
                 };
               };

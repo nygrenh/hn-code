@@ -72,7 +72,10 @@ fn an_unchanged_edit_sends_nothing_and_says_why() {
     app.profile_submit();
     assert!(recorder.take().is_empty());
     let form = app.layers.profiles().unwrap();
-    assert_eq!(form.note.as_deref(), Some("Nothing changed"));
+    assert!(matches!(
+        form.note,
+        Some(crate::profiles::ProfileFeedback::NoChanges)
+    ));
     assert!(matches!(form.flow.submission, Submission::Idle));
 }
 

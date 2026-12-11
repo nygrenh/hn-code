@@ -127,7 +127,7 @@ pub(crate) struct ProfileForm {
     /// The provider's model catalogue.
     pub(crate) search: ModelSearch,
     /// The last outcome shown on the list.
-    pub(crate) note: Option<String>,
+    pub(crate) note: Option<ProfileFeedback>,
 }
 
 impl Default for ProfileForm {
@@ -242,4 +242,12 @@ impl ProfileForm {
     pub(crate) fn is_openrouter(&self) -> bool {
         self.kind == Some(ProviderKind::OpenRouter)
     }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ProfileFeedback {
+    Invalid(&'static str),
+    NoChanges,
+    Unlisted,
+    KeyReplaced(String),
 }

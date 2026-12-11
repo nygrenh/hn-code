@@ -20,7 +20,7 @@ fn local_app(phase: MasterPhase) -> App {
     app
 }
 
-fn done(app: &mut App, action: Option<LocalAction>, result: Result<LocalState, String>) {
+fn done(app: &mut App, action: Option<LocalAction>, result: Result<LocalState, Arc<Error>>) {
     send(app, ConnMsg::LocalDone(action, result));
 }
 
@@ -65,7 +65,10 @@ fn start_shows_progress_then_the_running_state() {
     done(&mut app, Some(LocalAction::Start), Ok(running()));
     assert!(app.connection.local.busy.is_none());
     assert_eq!(app.connection.local.state, running());
-    assert!(!app.connection.status.as_ref().unwrap().error);
+    assert_eq!(
+        app.connection.status.as_ref().unwrap().severity(),
+        crate::app::Severity::Info
+    );
 }
 
 #[test]
@@ -100,9 +103,12 @@ fn failures_show_plain_text_and_allow_a_retry() {
         done(
             &mut app,
             Some(action),
-            Err("port 7000 is already in use".into()),
+            Err(failure("port 7000 is already in use")),
         );
-        assert!(app.connection.status.as_ref().unwrap().error);
+        assert_eq!(
+            app.connection.status.as_ref().unwrap().severity(),
+            crate::app::Severity::Error
+        );
         assert!(status(&app).contains("port 7000 is already in use"));
         assert_eq!(app.connection.local.state, LocalState::Unknown);
         // The state is re-read after a failure.
@@ -119,7 +125,7 @@ fn a_failed_status_check_leaves_the_state_unknown() {
     let mut app = local_app(MasterPhase::Ready);
     app.connection.local.state = running();
     send(&mut app, ConnMsg::LocalRefresh(master()));
-    done(&mut app, None, Err("timed out".into()));
+    done(&mut app, None, Err(failure("timed out")));
     assert_eq!(app.connection.local.state, LocalState::Unknown);
 }
 
@@ -161,7 +167,10 @@ fn without_a_data_dir_start_fails_with_a_message() {
     app.connection.local_data_dir = None;
     send(&mut app, ConnMsg::LocalDo(master(), LocalAction::Start));
     assert!(app.connection.local.busy.is_none());
-    assert!(app.connection.status.as_ref().unwrap().error);
+    assert_eq!(
+        app.connection.status.as_ref().unwrap().severity(),
+        crate::app::Severity::Error
+    );
 }
 
 #[test]

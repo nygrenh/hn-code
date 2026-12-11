@@ -29,7 +29,7 @@ impl MasterEntry {
                 "This device was revoked. Remove the master, then connect again with a new connection link.",
             ),
             (_, MasterPhase::WrongMaster) => Some(
-                "The peer is not the master this entry pinned. Check the endpoint, or remove it.",
+                "The server identity does not match this master. Check its address or remove the entry.",
             ),
             (_, MasterPhase::PairingRequired) => Some(
                 "The master does not know this device. Remove it and connect again with a new connection link.",

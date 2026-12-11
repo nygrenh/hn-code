@@ -14,9 +14,10 @@ use crate::settings::Modal;
 
 pub(super) use confirm::view as confirm_view;
 pub(crate) use confirm::{ConfirmMsg, Confirmation};
-pub(crate) use input::gate;
+pub(super) use input::mounted_gate;
+pub(crate) use input::{gate, item_gate};
 pub(super) use select::view as choices_view;
-pub(crate) use select::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices, pick_button};
+pub(crate) use select::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
 
 mod confirm;
 mod input;
@@ -182,6 +183,22 @@ impl LayerStack {
             }
             None => top.layer.is_inline() && top.parent.is_none(),
         }
+    }
+
+    pub(crate) fn inline_widget<'a>(
+        &self,
+        content: iced::Element<'a, crate::app::Message>,
+    ) -> iced::Element<'a, crate::app::Message> {
+        let owner = self
+            .stack
+            .iter()
+            .rev()
+            .find(|frame| frame.layer.is_inline());
+        mounted_gate(
+            content,
+            owner.is_some_and(|frame| self.focus_key() == Some(frame.id)),
+            owner.map(|frame| frame.id),
+        )
     }
 
     pub(crate) fn inline(&self) -> Option<&Layer> {

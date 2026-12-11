@@ -2,15 +2,16 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{AttentionEntry, AttentionState};
-use iced::widget::{Space, button, column, container, row, scrollable, text};
-use iced::{Center, Element, Fill};
+use iced::widget::{column, container};
+use iced::{Element, Fill};
 
 use crate::app::{App, Message};
 use crate::dock::Pane;
-use crate::icons::{Icon, icon};
-use crate::theme;
-use crate::ui::{Look, MEDIUM, MONO};
+use crate::icons::Icon;
+use crate::ui::{Action, ActionKind, ActionState, Ctx, ListRow, Tip};
 
 /// The badge text for `n` waiting approvals.
 pub(crate) fn badge_text(n: usize) -> String {
@@ -22,32 +23,25 @@ pub(crate) fn badge_text(n: usize) -> String {
 }
 
 /// The waiting-approvals badge; opens the list. `None` when nothing waits.
-pub(crate) fn badge(app: &App, l: Look) -> Option<Element<'_, Message>> {
-    let p = l.pal;
+pub(crate) fn badge(app: &App) -> Option<Action> {
     let n = super::count(&app.model);
     if n == 0 {
         return None;
     }
-    let b = button(
-        row![
-            icon(Icon::Alert, 13.0, p.amber),
-            l.label(badge_text(n), 12.0, p.amber)
-        ]
-        .spacing(6)
-        .align_y(Center),
+    let wording = badge_text(n);
+    let command = crate::app::CommandId::FocusPane(Pane::Activity);
+    Some(
+        Action::new(
+            wording,
+            ActionKind::Ghost,
+            ActionState::Enabled(command.press()),
+        )
+        .icon(Icon::Alert)
+        .tip(Tip::new("Open Activity")),
     )
-    .padding([3, 10])
-    .style(theme::ghost(p, false, 100.0))
-    .on_press(crate::app::CommandId::FocusPane(Pane::Activity).press());
-    Some(l.tip(
-        b,
-        "Show waiting approvals",
-        None,
-        iced::widget::tooltip::Position::Bottom,
-    ))
 }
 
-fn entry<'a>(app: &'a App, l: Look, e: &'a AttentionEntry) -> Option<Element<'a, Message>> {
+fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, Message>> {
     let p = l.pal;
     let (headline, detail) = match &e.state {
         AttentionState::AwaitingApproval {
@@ -74,43 +68,27 @@ fn entry<'a>(app: &'a App, l: Look, e: &'a AttentionEntry) -> Option<Element<'a,
         || "Untitled session".to_owned(),
         |r| crate::labels::session_label(&app.model, r, true),
     );
-    let mut head = row![
-        icon(Icon::Alert, 13.0, p.amber),
-        l.label(headline, 13.0, p.text).font(MEDIUM),
-        Space::new().width(Fill),
-        l.label(title, 12.0, p.muted),
-    ]
-    .spacing(8)
-    .align_y(Center);
-    if app.model.masters.len() > 1 {
-        head = head.push(l.label(
-            crate::labels::master_label(&app.model, e.session.master()),
-            11.5,
-            p.faint,
-        ));
-    }
-    let mut body = column![head].spacing(4);
-    if let Some(detail) = detail {
-        body = body.push(
-            text(detail)
-                .font(MONO)
-                .size(l.code(11.5))
-                .color(p.faint)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        );
-    }
+    let title = crate::labels::with_master(&app.model, e.session.master(), title);
+    let open = Action::new(
+        "Open session",
+        ActionKind::Secondary,
+        ActionState::Enabled(Message::SelectSession(e.session)),
+    )
+    .id(format!(
+        "attention-open:{}:{}",
+        e.session.master(),
+        e.session.id()
+    ));
     Some(
-        button(body)
-            .width(Fill)
-            .padding([8, 10])
-            .style(theme::ghost(p, false, theme::R_MD))
-            .on_press(Message::SelectSession(e.session))
+        ListRow::new(l, title, [open])
+            .status(headline, p.amber)
+            .meta(detail.unwrap_or_default())
             .into(),
     )
 }
 
 /// The Activity pane body.
-pub(crate) fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
+pub(crate) fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let p = l.pal;
     let rows: Vec<_> = app
         .model
@@ -124,10 +102,14 @@ pub(crate) fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
             .center(Fill)
             .into();
     }
-    scrollable(column(rows).spacing(4).padding(10))
-        .style(theme::scrollbar(p))
-        .height(Fill)
-        .into()
+    crate::ui::Scroll::new(
+        l,
+        column(rows)
+            .spacing(Spacing::Sm.pixels())
+            .padding(Spacing::Md.pixels()),
+    )
+    .height(Fill)
+    .into()
 }
 
 #[cfg(test)]
@@ -150,8 +132,8 @@ mod tests {
             state: AttentionState::None,
             resolved: None,
         };
-        assert!(entry(&app, app.look(), &item).is_none());
+        assert!(entry(&app, app.view_ctx(), &item).is_none());
         item.state = AttentionState::Unknown(27);
-        assert!(entry(&app, app.look(), &item).is_some());
+        assert!(entry(&app, app.view_ctx(), &item).is_some());
     }
 }

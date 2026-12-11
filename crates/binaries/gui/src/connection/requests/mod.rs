@@ -50,12 +50,15 @@ impl Request {
 }
 
 /// What the pane says when `request` fails with `failure`.
-pub(crate) fn failure_text(request: Request, failure: &IntentFailure) -> String {
+pub(super) fn failure_wording(
+    request: Request,
+    failure: &IntentFailure,
+) -> client_present::Wording {
     let action = request.action();
     let reason = if let (Request::Pair(_), IntentFailure::Rejected(rpc)) = (request, failure) {
         human_pairing(rpc)
     } else {
         human_failure(failure)
     };
-    format!("{action}. {reason}")
+    client_present::Wording::label(action).with_detail(reason)
 }

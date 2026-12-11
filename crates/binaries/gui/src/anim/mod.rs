@@ -7,13 +7,9 @@ use std::time::{Duration, Instant};
 
 use iced::{Color, Event, window};
 
-pub(crate) use backdrop::backdrop;
-pub(crate) use chevron::chevron;
 pub(crate) use pulse::dot;
 pub(crate) use reveal::reveal;
 
-mod backdrop;
-mod chevron;
 mod pulse;
 mod reveal;
 

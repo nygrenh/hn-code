@@ -1,18 +1,20 @@
 //! The folder, name and project pages.
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::MasterPhase;
 use iced::Element;
 use iced::widget::column;
 
 use crate::app::{App, Message};
-use crate::ui::{Look, SEMIBOLD};
+use crate::ui::{Ctx, SEMIBOLD};
 use crate::wizard::{choice_card, field};
 
 use super::super::{Page, Wizard, WizardMsg};
 use super::input;
 
-pub(super) fn page<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+pub(super) fn page<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     match w.page() {
         Page::Folder => folder(app, l, w),
         Page::Name => name(app, l, w),
@@ -21,7 +23,7 @@ pub(super) fn page<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mess
 }
 
 /// The master the project goes on, as cards when there is a choice.
-fn masters<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Option<Element<'a, Message>> {
+fn masters<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Option<Element<'a, Message>> {
     let ready: Vec<_> = app
         .model
         .masters
@@ -31,7 +33,7 @@ fn masters<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Option<Element<'a, Messa
     if ready.len() < 2 || w.project.is_some() {
         return None;
     }
-    let mut cards = column![].spacing(6);
+    let mut cards = column![].spacing(Spacing::Sm.pixels());
     for master in ready {
         cards = cards.push(choice_card(
             l,
@@ -53,7 +55,7 @@ fn masters<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Option<Element<'a, Messa
     ))
 }
 
-fn folder_field<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+fn folder_field<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let label = app.wizard_master_label(w.master);
     let check = if app.wizard_master_local(w.master) {
         "hn-code checks that it exists and is a Git repository."
@@ -72,8 +74,8 @@ fn folder_field<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message
     )
 }
 
-fn folder<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
-    let mut col = column![].spacing(14);
+fn folder<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
+    let mut col = column![].spacing(Spacing::Lg.pixels());
     if let Some(master) = masters(app, l, w) {
         col = col.push(master);
     }
@@ -83,7 +85,7 @@ fn folder<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
 /// The project being added: its folder, or what was already added.
 pub(super) fn adding<'a>(
     app: &'a App,
-    l: Look,
+    l: Ctx,
     w: &'a Wizard,
     with_name: bool,
 ) -> Element<'a, Message> {
@@ -101,17 +103,17 @@ pub(super) fn adding<'a>(
                 .font(SEMIBOLD),
             l.label("Go on to finish the session.", 12.5, p.muted),
         ]
-        .spacing(4)
+        .spacing(Spacing::Sm.pixels())
         .into();
     }
-    let mut col = column![folder_field(app, l, w)].spacing(14);
+    let mut col = column![folder_field(app, l, w)].spacing(Spacing::Lg.pixels());
     if with_name {
         col = col.push(name_field(app, l, w));
     }
     col.into()
 }
 
-fn name_field<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+fn name_field<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let shown = w.flow.attempted() || w.name.is_some();
     field(
         l,
@@ -126,12 +128,12 @@ fn name_text(w: &Wizard) -> &str {
     w.name.as_deref().unwrap_or_default()
 }
 
-fn name<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+fn name<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     if w.registered.is_some() {
         return adding(app, l, w, false);
     }
     let derived = w.name_shown();
-    let mut col = column![name_field(app, l, w)].spacing(14);
+    let mut col = column![name_field(app, l, w)].spacing(Spacing::Lg.pixels());
     if w.name.is_none() {
         col = col.push(l.label(
             format!("Using \"{derived}\", the folder's name. Type to change it."),
@@ -141,15 +143,15 @@ fn name<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
     }
     col.push(field(
         l,
-        "Default branch (optional)",
-        Some("Leave it empty to use the branch the repository is on."),
+        "Default Git branch (optional)",
+        Some("Leave it empty to use the repository’s current Git branch."),
         None,
         input(l, "main", &w.branch, WizardMsg::Branch),
     ))
     .into()
 }
 
-fn pick<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+fn pick<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
     let list = &app.model.list;
     if !list.loaded {
@@ -157,7 +159,7 @@ fn pick<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
     }
     let adds = app.wizard_adding(w);
     let projects: Vec<_> = list.projects.iter().filter(|p| !p.archived).collect();
-    let mut col = column![].spacing(14);
+    let mut col = column![].spacing(Spacing::Lg.pixels());
     if projects.is_empty() {
         col = col.push(l.label(
             "You have no projects yet. A project is a Git repository hn-code works in; add one to start.",
@@ -166,7 +168,7 @@ fn pick<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
         ));
     } else {
         let many = app.model.masters.len() > 1;
-        let mut cards = column![].spacing(6);
+        let mut cards = column![].spacing(Spacing::Sm.pixels());
         for project in projects {
             let detail = if many {
                 format!(

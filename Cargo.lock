@@ -1984,6 +1984,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "tracing",
+ "unicode-segmentation",
 ]
 
 [[package]]

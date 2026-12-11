@@ -160,7 +160,7 @@ pub(crate) async fn start(dir: PathBuf) -> Result<Live, Error> {
         let store = SqliteClientCache::open(&path).map_err(|error| {
             gui_err!(
                 LocalStore,
-                format!("client database {} cannot be opened", path.display()),
+                format!("local database {} cannot be opened", path.display()),
                 error
             )
         })?;

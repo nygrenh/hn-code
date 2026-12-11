@@ -26,7 +26,7 @@ pub(crate) struct Dialog {
     pub(crate) branch: String,
     pub(crate) registering: Option<IntentId>,
     /// The last outcome shown under the form.
-    pub(crate) note: Option<String>,
+    pub(crate) note: Option<DialogFeedback>,
 }
 
 /// Dialog events.
@@ -88,4 +88,15 @@ impl Dialog {
             default_branch: (!branch.is_empty()).then(|| branch.to_owned()),
         })
     }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum DialogFeedback {
+    MissingRegistrationFields,
+    Registered(String),
+    UnexpectedReply,
+    RegisterFailed(client_state::view::IntentFailure),
+    ActiveSessions(usize),
+    Unarchived(String),
+    UnarchiveFailed(client_state::view::IntentFailure),
 }

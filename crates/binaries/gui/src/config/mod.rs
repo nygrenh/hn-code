@@ -25,7 +25,7 @@ pub(crate) fn reset_db(explicit: Option<&Path>) -> Result<(), Error> {
     client_cache_sqlite::SqliteClientCache::reset(&path).map_err(|error| {
         gui_err!(
             LocalStore,
-            format!("client database {} cannot be reset", path.display()),
+            format!("local database {} cannot be reset", path.display()),
             error
         )
     })

@@ -10,7 +10,7 @@ use iced::Task;
 
 use crate::app::{App, Message};
 
-use super::super::{Request, requests};
+use super::super::{Request, Status};
 
 /// Whether the pane consumed a client event.
 pub(crate) enum Routed {
@@ -47,9 +47,10 @@ impl App {
                         }
                     }
                 }
-                let place = super::super::master_place(&label);
-                self.connection
-                    .ok(format!("Connected to {place} as {device_name}."));
+                self.connection.feedback(Status::Connected {
+                    label,
+                    device: device_name,
+                });
                 self.onboarding_paired(master);
                 if !self.onboarding_visible() {
                     self.layers.set_masters(true);
@@ -61,15 +62,12 @@ impl App {
                     self.connection.pairing = None;
                 }
                 let label = self.connection.label(master);
-                let mut text = format!(
-                    "{} did not accept the connection. {}",
-                    super::super::master_subject(&label),
-                    crate::errors::human_pairing(&failure)
-                );
-                if self.connection.pairing_mode == Some(super::super::ConnectMode::Local) {
-                    text.push_str(" Choose Start master and connect to try again.");
-                }
-                self.connection.fail(text);
+                let local = self.connection.pairing_mode == Some(super::super::ConnectMode::Local);
+                self.connection.feedback(Status::PairingRefused {
+                    label,
+                    failure,
+                    local,
+                });
                 Routed::Handled(Task::none())
             }
             ClientEvent::PairingRequired { master } => {
@@ -103,9 +101,8 @@ impl App {
         if phase.is_terminal() && self.connection.pairing == Some(master) {
             self.connection.pairing = None;
             let label = self.connection.label(master);
-            let why = crate::model::phase_text(phase);
             self.connection
-                .fail(format!("Connecting to {label} stopped: {why}."));
+                .feedback(Status::PairingStopped { label, phase });
         }
         let unloaded = self
             .connection
@@ -257,7 +254,7 @@ impl App {
             _ => {}
         }
         self.connection
-            .fail(requests::failure_text(request, &failure));
+            .feedback(Status::RequestFailed(request, failure));
     }
 
     fn request_done(&mut self, request: Request, reply: IntentReply) -> Task<Message> {
@@ -265,10 +262,10 @@ impl App {
         let c = &mut self.connection;
         match (request, reply) {
             (Request::Rename(_) | Request::RevokeDevice(_), IntentReply::Device(row, _)) => {
-                let text = if row.revoked_at.is_some() {
-                    format!("Revoked {}.", row.name)
+                let status = if row.revoked_at.is_some() {
+                    Status::DeviceRevoked(row.name.clone())
                 } else {
-                    format!("Renamed the device to {}.", row.name)
+                    Status::DeviceRenamed(row.name.clone())
                 };
                 if let Some(detail) = c.detail_of(master)
                     && let Some(rows) = &mut detail.devices
@@ -276,7 +273,7 @@ impl App {
                 {
                     *slot = *row;
                 }
-                c.ok(text);
+                c.feedback(status);
                 self.track(
                     Intent::Read(ReadRequest::ListDevices(master)),
                     Request::Devices(master),
@@ -289,13 +286,13 @@ impl App {
                 if let Some(origin) = c.invite_form.take()
                     && self.layers.device_id() == Some(origin)
                 {
-                    c.ok("Connection link created. It works once, until it expires.");
+                    c.feedback(Status::LinkCreated);
                     self.device_created(origin, (*created).into());
                 }
                 self.refresh_invites(master);
             }
             (Request::RevokeInvite(_), IntentReply::InviteRevoked(..)) => {
-                c.ok("Connection link revoked.");
+                c.feedback(Status::LinkRevoked);
                 self.refresh_invites(master);
             }
             (Request::Pair(_), reply) => drop(reply),
@@ -327,7 +324,7 @@ impl App {
                 | IntentReply::WorkItem(..),
             ) => {
                 tracing::warn!(?request, "unexpected reply kind");
-                c.fail("The master answered in a way this version of hn-code does not understand.");
+                c.feedback(Status::UnexpectedReply);
             }
         }
         Task::none()

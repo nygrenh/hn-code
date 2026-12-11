@@ -4,13 +4,13 @@ use crate::prelude::*;
 
 use client_state::re_exports::ProjectId;
 use client_state::view::{Mutation, ProjectView, Q};
-use iced::widget::{Space, button, column, container, operation, row, text, text_input};
-use iced::{Center, Color, Element, Fill, Task};
+use iced::widget::operation;
+use iced::{Element, Task};
 
 use crate::app::{App, Message};
-use crate::icons::{Icon, icon};
-use crate::theme;
-use crate::ui::{Look, MEDIUM};
+use crate::ui::{
+    Action, ActionKind, ActionState, Ctx, Field, FieldState, ListRow, Modal, ModalSize,
+};
 
 use super::dialog::DialogMsg;
 use super::state::CatalogMsg;
@@ -66,7 +66,7 @@ impl App {
         let live = self.live_sessions(project);
         if live > 0 {
             if let Some(dialog) = self.layers.dialog_mut() {
-                dialog.note = Some(archive_blocked(live));
+                dialog.note = Some(super::DialogFeedback::ActiveSessions(live));
             }
             return;
         }
@@ -88,124 +88,89 @@ impl App {
     }
 }
 
-/// Why Archive is disabled.
-const ARCHIVE_TIP: &str = "Archive or delete its sessions first";
-
 /// Why a project with `live` unarchived sessions cannot be archived.
 pub(crate) fn archive_blocked(live: usize) -> String {
     let noun = if live == 1 { "session" } else { "sessions" };
     format!("Archive or delete its {live} {noun} first")
 }
 
-/// A small text action; disabled without a message.
-fn action<'a>(l: Look, label: &'a str, m: Option<Message>) -> Element<'a, Message> {
-    let p = l.pal;
-    let color = if m.is_some() { p.muted } else { p.faint };
-    let b = button(l.label(label, 11.5, color))
-        .padding([2, 7])
-        .style(theme::ghost(p, false, theme::R_SM))
-        .on_press_maybe(m);
-    l.fx(b, Color::TRANSPARENT, p.hover, theme::R_SM)
-}
-
-fn rename_field<'a>(l: Look, value: &'a str) -> Element<'a, Message> {
-    let field = text_input("Project name", value)
-        .id(PROJECT_RENAME_ID)
-        .on_input(|s| msg(DialogMsg::RenameInput(s)))
-        .on_submit(msg(DialogMsg::RenameSubmit))
-        .size(l.ui(13.0))
-        .padding([4, 8])
-        .style(theme::field(l.pal));
-    row![
-        field,
-        l.icon_btn(Icon::Check, 13.0, false, msg(DialogMsg::RenameSubmit)),
-        l.icon_btn(Icon::X, 13.0, false, msg(DialogMsg::RenameCancel)),
-    ]
-    .spacing(4)
-    .align_y(Center)
-    .into()
-}
-
-/// One registered project with its rename, archive or unarchive actions.
+/// One registered project with its rename and archive controls.
 pub(super) fn project_line<'a>(
-    l: Look,
+    ctx: Ctx,
     app: &'a App,
     project: &'a ProjectView,
 ) -> Element<'a, Message> {
-    let p = l.pal;
-    let head: Element<'a, Message> = {
-        let sessions = app.model.sessions_in(project.id).count();
-        let mut head = row![
-            icon(Icon::Folder, 14.0, p.muted),
-            l.label(project.name.as_str(), 13.0, p.text).font(MEDIUM),
-        ]
-        .spacing(7)
-        .align_y(Center);
-        if project.archived {
-            head = head.push(l.label("archived", 11.0, p.faint));
-        }
-        head = head.push(Space::new().width(Fill));
-        if app.sink.is_some() && project.archived {
-            let unarchive = msg(DialogMsg::Unarchive(project.id));
-            head = head.push(action(l, "Unarchive", Some(unarchive)));
-        }
-        if app.sink.is_some() && !project.archived {
-            let live = app.live_sessions(project.id);
-            let archive = action(
-                l,
-                "Archive",
-                (live == 0).then(|| msg(DialogMsg::Archive(project.id))),
-            );
-            let archive = if live == 0 {
-                archive
-            } else {
-                l.tip(
-                    archive,
-                    ARCHIVE_TIP,
-                    None,
-                    iced::widget::tooltip::Position::Bottom,
-                )
-            };
-            head = head
-                .push(action(
-                    l,
-                    "Rename",
-                    Some(msg(DialogMsg::RenameStart(project.id))),
-                ))
-                .push(archive);
-        }
-        head.push(l.label(format!("{sessions} sessions"), 11.0, p.faint))
-            .into()
-    };
-    let path = l
-        .mono(project.repo_path.as_str(), 11.5, p.muted)
-        .wrapping(text::Wrapping::None);
-    let branch = l.mono(project.default_branch.as_str(), 11.0, p.faint);
-    column![
-        head,
-        row![path, Space::new().width(Fill), branch].spacing(8)
-    ]
-    .spacing(3)
-    .padding([6, 4])
-    .into()
+    let mut actions = Vec::new();
+    if app.sink.is_some() && project.archived {
+        actions.push(Action::new(
+            "Unarchive",
+            ActionKind::Secondary,
+            ActionState::Enabled(msg(DialogMsg::Unarchive(project.id))),
+        ));
+    } else if app.sink.is_some() {
+        let live = app.live_sessions(project.id);
+        let archive = if live == 0 {
+            ActionState::Enabled(msg(DialogMsg::Archive(project.id)))
+        } else {
+            ActionState::Disabled(
+                client_present::Wording::label("This project has active sessions")
+                    .with_detail(archive_blocked(live)),
+            )
+        };
+        actions.push(Action::new(
+            "Rename",
+            ActionKind::Secondary,
+            ActionState::Enabled(msg(DialogMsg::RenameStart(project.id))),
+        ));
+        actions.push(Action::new("Archive", ActionKind::Ghost, archive));
+    }
+    let count = app.model.sessions_in(project.id).count();
+    let mut row = ListRow::new(ctx, client_present::project_name(&project.name), actions)
+        .meta(format!(
+            "{} · {}",
+            project.repo_path, project.default_branch
+        ))
+        .badge(format!(
+            "{count} {}",
+            if count == 1 { "session" } else { "sessions" }
+        ));
+    if project.archived {
+        row = row.status("Archived", ctx.pal.muted);
+    }
+    crate::app::layers::item_gate(
+        row.into(),
+        format!("project:{}:{}", project.id.master(), project.id.id()),
+    )
 }
 
 pub(crate) fn rename_view<'a>(
-    l: Look,
+    ctx: Ctx,
     edit: &'a crate::app::NameEdit<ProjectId>,
 ) -> Element<'a, Message> {
-    let panel = container(
-        column![
-            l.label("Rename project", 15.0, l.pal.text),
-            rename_field(l, &edit.name),
-        ]
-        .spacing(10),
+    let save = msg(DialogMsg::RenameSubmit);
+    let name = Field::new(
+        ctx,
+        "Project name",
+        "",
+        &edit.name,
+        FieldState::Editable(Box::new(|text| msg(DialogMsg::RenameInput(text)))),
     )
-    .max_width(460)
-    .padding(18)
-    .style(theme::bordered(l.pal, l.pal.surface, theme::R_MD));
-    container(panel)
-        .center(Fill)
-        .style(theme::flat(theme::alpha(l.pal.bg, 0.6)))
-        .into()
+    .id(PROJECT_RENAME_ID)
+    .on_submit(save.clone());
+    Modal::new(
+        ctx,
+        "Rename project",
+        ModalSize::Small,
+        name,
+        [
+            Action::new("Save", ActionKind::Primary, ActionState::Enabled(save)),
+            Action::new(
+                "Cancel",
+                ActionKind::Secondary,
+                ActionState::Enabled(msg(DialogMsg::RenameCancel)),
+            ),
+        ],
+        None,
+    )
+    .into()
 }

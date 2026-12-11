@@ -2,6 +2,7 @@
 use crate::prelude::*;
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use client_runtime::re_exports::MasterId;
@@ -9,8 +10,8 @@ use client_state::view::Intent;
 use iced::Task;
 use process_base::{InviteRequest, LocalMaster, LocalMasterStatus};
 
+use super::status::{Operation, Status};
 use crate::app::{App, Message};
-use crate::errors::with_reason;
 
 use super::{ConnMsg, Connections, MasterEntry};
 
@@ -35,7 +36,7 @@ impl LocalAction {
         }
     }
 
-    const fn failure(self) -> &'static str {
+    pub(super) const fn failure(self) -> &'static str {
         match self {
             Self::Start => "The master did not start",
             Self::Stop => "The master did not stop",
@@ -43,7 +44,7 @@ impl LocalAction {
         }
     }
 
-    const fn done(self) -> &'static str {
+    pub(super) const fn done(self) -> &'static str {
         match self {
             Self::Start => "The master is running.",
             Self::Stop => "The master is stopped.",
@@ -150,18 +151,20 @@ pub(crate) fn is_loopback(entry: &MasterEntry) -> bool {
 }
 
 /// Blocking work. Every process-base call carries its own bound.
-fn run(dir: &Path, action: Option<LocalAction>) -> Result<LocalState, String> {
+fn run(dir: &Path, action: Option<LocalAction>) -> Result<LocalState, Arc<Error>> {
     let master = LocalMaster::locate();
-    let text = |error: process_base::Error| error.to_string();
+    let failed = |error: process_base::Error| {
+        Arc::new(gui_err!(LocalState, "local master operation failed", error))
+    };
     if matches!(action, Some(LocalAction::Stop | LocalAction::Restart)) {
-        master.stop(dir).map_err(text)?;
+        master.stop(dir).map_err(failed)?;
     }
     if matches!(action, Some(LocalAction::Start | LocalAction::Restart)) {
         master
             .start_background(dir, START_TIMEOUT, InviteRequest::None)
-            .map_err(text)?;
+            .map_err(failed)?;
     }
-    master.status(dir).map(state_of).map_err(text)
+    master.status(dir).map(state_of).map_err(failed)
 }
 
 impl Connections {
@@ -190,10 +193,10 @@ impl App {
             return Task::none();
         }
         if c.local_data_dir.is_none() {
-            c.fail("hn-code has no place to keep a master on this computer.");
+            c.feedback(Status::MissingDirectory);
             return Task::none();
         }
-        c.ok(action.progress());
+        c.feedback(Status::ProcessProgress(action));
         self.local_task(Some(action), Busy::Doing(action), master)
     }
 
@@ -212,7 +215,13 @@ impl App {
             async move {
                 tokio::task::spawn_blocking(move || run(&dir, action))
                     .await
-                    .unwrap_or_else(|error| Err(error.to_string()))
+                    .unwrap_or_else(|error| {
+                        Err(Arc::new(gui_err!(
+                            LocalState,
+                            "desktop task stopped",
+                            error
+                        )))
+                    })
             },
             move |result| Message::Connection(ConnMsg::LocalDone(action, result)),
         )
@@ -222,7 +231,7 @@ impl App {
     pub(super) fn local_done(
         &mut self,
         action: Option<LocalAction>,
-        result: Result<LocalState, String>,
+        result: Result<LocalState, Arc<Error>>,
     ) -> Task<Message> {
         let c = &mut self.connection;
         if c.local.busy.take().is_none() {
@@ -233,7 +242,7 @@ impl App {
             (Some(action), Ok(state)) => {
                 let running = matches!(state, LocalState::Running { .. });
                 c.local.state = state;
-                c.ok(action.done());
+                c.feedback(Status::ProcessDone(action));
                 let reconnect = target
                     .filter(|_| running && action != LocalAction::Stop)
                     .filter(|id| c.entry(*id).is_some_and(MasterEntry::can_connect));
@@ -242,7 +251,7 @@ impl App {
                 }
             }
             (Some(action), Err(reason)) => {
-                c.fail(with_reason(action.failure(), &reason));
+                c.feedback(Status::local(Operation::Process(action), reason));
                 c.local.state = LocalState::Unknown;
                 // The real state after a failure is unknown; read it again.
                 return target.map_or_else(Task::none, |master| self.local_refresh_for(master));
@@ -263,21 +272,27 @@ impl App {
             async move {
                 tokio::task::spawn_blocking(move || open_folder(&logs))
                     .await
-                    .unwrap_or_else(|error| Err(error.to_string()))
+                    .unwrap_or_else(|error| {
+                        Err(Arc::new(gui_err!(
+                            LocalState,
+                            "desktop task stopped",
+                            error
+                        )))
+                    })
             },
             |result| Message::Connection(ConnMsg::LogOpened(result)),
         )
     }
 
-    pub(super) fn log_opened(&mut self, result: Result<(), String>) {
+    pub(super) fn log_opened(&mut self, result: Result<(), Arc<Error>>) {
         if let Err(reason) = result {
             self.connection
-                .fail(with_reason("The log folder could not be opened", &reason));
+                .feedback(Status::local(Operation::OpenLog, reason));
         }
     }
 }
 
-fn open_folder(path: &Path) -> Result<(), String> {
+fn open_folder(path: &Path) -> Result<(), Arc<Error>> {
     let opener = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -288,7 +303,13 @@ fn open_folder(path: &Path) -> Result<(), String> {
     let mut child = std::process::Command::new(opener)
         .arg(path)
         .spawn()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            Arc::new(gui_err!(
+                LocalState,
+                "file manager could not be started",
+                error
+            ))
+        })?;
     // Reaped off the pool; some openers outlive the call.
     drop(std::thread::spawn(move || child.wait()));
     Ok(())

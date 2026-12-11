@@ -35,6 +35,8 @@ from typing import Iterable, Sequence
 from tree_sitter import Language, Node, Parser, Query, QueryCursor
 import tree_sitter_rust
 
+from gui_conventions import gui_policy_diagnostics
+
 
 CONSTRUCTOR_NAMES = frozenset(
     {
@@ -464,6 +466,10 @@ def scan_source(
     root = _parser().parse(source_bytes).root_node
     error_types = _local_error_types(root, source_bytes)
     diagnostics = _layout_diagnostics(root, source_bytes, path)
+    diagnostics.extend(
+        Diagnostic(path, line, column, message)
+        for line, column, message in gui_policy_diagnostics(root, source_bytes, path)
+    )
     if error_types and not _is_error_base(path, repository_root):
         captures = QueryCursor(CALL_QUERY).captures(root)
         for function in captures.get("function", []):

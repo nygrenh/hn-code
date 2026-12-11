@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{ConflictResolution, IntentFailure, QueueView};
 use iced::widget::{column, container, row};
 use iced::{Center, Element, Fill};
@@ -9,15 +11,15 @@ use iced::{Center, Element, Fill};
 use crate::app::{App, Message};
 use crate::icons::{Icon, icon};
 use crate::theme;
-use crate::ui::{Look, MEDIUM};
+use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Line, MEDIUM};
 
 use super::super::{QueueMsg, conflicts};
-use super::{msg, one_line, text_btn};
+use super::{msg, one_line};
 
 /// Held changes with Rebase and Discard.
 pub(super) fn banner<'a>(
     app: &'a App,
-    l: Look,
+    l: Ctx,
     view: &'a QueueView,
 ) -> Option<Element<'a, Message>> {
     let p = l.pal;
@@ -32,13 +34,13 @@ pub(super) fn banner<'a>(
             l.label("A newer edit changed these items", 12.5, p.amber)
                 .font(MEDIUM),
         ]
-        .spacing(6)
+        .spacing(Spacing::Sm.pixels())
         .align_y(Center)
     ]
-    .spacing(6);
+    .spacing(Spacing::Sm.pixels());
     for c in held {
         let resolve = |resolution| {
-            Some(msg(QueueMsg::Resolve {
+            ActionState::Enabled(msg(QueueMsg::Resolve {
                 master,
                 intent: c.intent,
                 resolution,
@@ -54,24 +56,34 @@ pub(super) fn banner<'a>(
                 || "The item changed before this update was applied".into(),
                 |failure| crate::errors::human_failure(&IntentFailure::Conflict(failure)),
             );
-        rows = rows.push(
-            row![
-                column![
-                    l.label(one_line(c.preview), 12.5, p.text),
-                    l.label(reason, 11.5, p.muted),
+        let row = column![
+            ActionBar::new(
+                l,
+                Line::new(l, one_line(c.preview)),
+                [
+                    Action::new(
+                        "Rebase",
+                        ActionKind::Primary,
+                        resolve(ConflictResolution::Rebase)
+                    ),
+                    Action::new(
+                        "Discard",
+                        ActionKind::Secondary,
+                        resolve(ConflictResolution::Discard)
+                    ),
                 ]
-                .spacing(2)
-                .width(Fill),
-                text_btn(l, "Rebase", p.text, resolve(ConflictResolution::Rebase)),
-                text_btn(l, "Discard", p.muted, resolve(ConflictResolution::Discard)),
-            ]
-            .spacing(6)
-            .align_y(Center),
-        );
+            ),
+            crate::ui::para(l, reason, 11.5, p.muted),
+        ]
+        .spacing(Spacing::Xs.pixels());
+        rows = rows.push(crate::app::layers::item_gate(
+            row.into(),
+            format!("queue-conflict:{master}:{:?}", c.intent),
+        ));
     }
     Some(
         container(rows)
-            .padding([8, 10])
+            .padding([Spacing::Md.pixels(), Spacing::Md.pixels()])
             .width(Fill)
             .style(theme::bordered(p, theme::alpha(p.amber, 0.12), theme::R_MD))
             .into(),

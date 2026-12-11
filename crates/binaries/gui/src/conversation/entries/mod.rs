@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use std::collections::HashSet;
 
 use client_state::re_exports::{SessionId, TurnId};
@@ -10,17 +12,17 @@ use client_state::view::{
     TurnView, UserMessageView,
 };
 use iced::widget::text::{LineHeight, Span};
-use iced::widget::{
-    Space, button, column, container, keyed_column, rich_text, row, span, text_editor,
-};
-use iced::{Center, Color, Element, Fill, Font, border};
+use iced::widget::{Space, column, container, keyed_column, rich_text, row, span};
+use iced::{Color, Element, Fill, Font, border};
 
-use crate::anim::{chevron, reveal};
 use crate::app::{Layer, Message, layers::gate};
 use crate::icons::{Icon, icon};
 use crate::projects::{CatalogMsg, EditDraft};
 use crate::theme;
-use crate::ui::{Look, MEDIUM, MONO, SEMIBOLD};
+use crate::ui::{
+    Action, ActionBar, ActionKind, ActionState, Ctx, Editor, EditorHeight, EditorState, Line,
+    MEDIUM, MONO, SEMIBOLD, Submit,
+};
 
 use super::branch;
 use super::inline::{Mark, runs};
@@ -29,8 +31,8 @@ use super::tool;
 
 /// What the rows need besides the turn.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Ctx<'a> {
-    pub(super) look: Look,
+pub(super) struct TranscriptCtx<'a> {
+    pub(super) look: Ctx,
     pub(super) session: Q<SessionId>,
     /// Expanded rows.
     pub(super) toggled: &'a HashSet<RowKey>,
@@ -48,7 +50,7 @@ pub(super) struct Ctx<'a> {
     pub(super) edit: Option<&'a EditDraft>,
 }
 
-fn rich<'a>(l: Look, s: &'a str, size: f32, color: Color) -> Element<'a, Message> {
+fn rich<'a>(l: Ctx, s: &'a str, size: f32, color: Color) -> Element<'a, Message> {
     let p = l.pal;
     let size = l.ui(size);
     let spans: Vec<Span<'a, (), Font>> = runs(s)
@@ -60,7 +62,7 @@ fn rich<'a>(l: Look, s: &'a str, size: f32, color: Color) -> Element<'a, Message
                 .color(p.text)
                 .background(p.raised)
                 .border(border::rounded(4).color(p.border).width(1))
-                .padding([1, 4]),
+                .padding([Spacing::Xs.pixels(), Spacing::Sm.pixels()]),
             Mark::Bold => span(t).size(size).font(SEMIBOLD).color(color),
             Mark::Plain => span(t).size(size).color(color),
         })
@@ -78,39 +80,43 @@ fn content_text(c: &ContentView) -> (&str, bool) {
     }
 }
 
-fn editor<'a>(l: Look, edit: &'a EditDraft) -> Element<'a, Message> {
+fn editor<'a>(l: Ctx, edit: &'a EditDraft) -> Element<'a, Message> {
     let p = l.pal;
-    let input = text_editor(&edit.content)
-        .id(super::EDIT_ID)
-        .on_action(|a| Message::Catalog(CatalogMsg::EditAction(a)))
-        .size(l.ui(14.0))
-        .line_height(1.5)
-        .padding([6, 4])
-        .min_height(48)
-        .max_height(220)
-        .style(theme::editor(p));
-    let action = |label: &'a str, m: CatalogMsg| {
-        button(l.label(label, 12.5, p.text))
-            .padding([4, 10])
-            .style(theme::outline(p))
-            .on_press(Message::Catalog(m))
-    };
-    let buttons = row![
-        l.label("Sends as a new branch", 11.5, p.faint),
-        Space::new().width(Fill),
-        action("Cancel", CatalogMsg::EditCancel),
-        action("Save & resend", CatalogMsg::EditSubmit),
-    ]
-    .spacing(8)
-    .align_y(Center);
-    container(column![input, buttons].spacing(8))
-        .padding([12, 16])
+    let save = Message::Catalog(CatalogMsg::EditSubmit);
+    let input = Editor::new(
+        l,
+        &edit.content,
+        EditorState::Editable(Box::new(|action| {
+            Message::Catalog(CatalogMsg::EditAction(action))
+        })),
+    )
+    .id(super::EDIT_ID)
+    .height(EditorHeight::Panel)
+    .submit(Submit::CtrlEnter, save.clone());
+    let buttons = ActionBar::new(
+        l,
+        Line::new(l, "Starts an alternate response"),
+        [
+            Action::new(
+                "Save & resend",
+                ActionKind::Primary,
+                ActionState::Enabled(save),
+            ),
+            Action::new(
+                "Cancel",
+                ActionKind::Secondary,
+                ActionState::Enabled(Message::Catalog(CatalogMsg::EditCancel)),
+            ),
+        ],
+    );
+    container(column![input, buttons].spacing(Spacing::Md.pixels()))
+        .padding([Spacing::Md.pixels(), Spacing::Lg.pixels()])
         .width(Fill)
         .style(theme::card(p, 12.0))
         .into()
 }
 
-fn user<'a>(cx: Ctx<'a>, turn: TurnId, m: &'a UserMessageView) -> Element<'a, Message> {
+fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
     let opening = m.origin == MessageOrigin::TurnStart;
@@ -119,12 +125,12 @@ fn user<'a>(cx: Ctx<'a>, turn: TurnId, m: &'a UserMessageView) -> Element<'a, Me
             .edit
             .filter(|e| e.session == cx.session && e.turn == turn)
     {
-        return editor(l, edit);
+        return cx.layers.inline_widget(editor(l, edit));
     }
     let (body, cut) = content_text(&m.content);
-    let mut col = column![rich(l, body, 14.0, p.text)].spacing(6);
+    let mut col = column![rich(l, body, 14.0, p.text)].spacing(Spacing::Sm.pixels());
     if cut {
-        col = col.push(l.label("(preview; full text is stored as a blob)", 11.5, p.faint));
+        col = col.push(l.label("Showing a preview of the message", 11.5, p.faint));
     }
     for a in &m.attachments {
         col = col.push(
@@ -132,7 +138,7 @@ fn user<'a>(cx: Ctx<'a>, turn: TurnId, m: &'a UserMessageView) -> Element<'a, Me
                 icon(Icon::Paperclip, 12.0, p.muted),
                 l.mono(a.name.as_str(), 11.5, p.muted)
             ]
-            .spacing(6),
+            .spacing(Spacing::Sm.pixels()),
         );
     }
     if opening {
@@ -142,13 +148,18 @@ fn user<'a>(cx: Ctx<'a>, turn: TurnId, m: &'a UserMessageView) -> Element<'a, Me
         ]);
     }
     container(col)
-        .padding([12, 16])
+        .padding([Spacing::Md.pixels(), Spacing::Lg.pixels()])
         .width(Fill)
         .style(theme::card(p, 12.0))
         .into()
 }
 
-fn thinking<'a>(cx: Ctx<'a>, b: &'a BlockView, body: &'a str, live: bool) -> Element<'a, Message> {
+fn thinking<'a>(
+    cx: TranscriptCtx<'a>,
+    b: &'a BlockView,
+    body: &'a str,
+    live: bool,
+) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
     let key = RowKey {
@@ -157,42 +168,21 @@ fn thinking<'a>(cx: Ctx<'a>, b: &'a BlockView, body: &'a str, live: bool) -> Ele
     };
     let open = cx.toggled.contains(&key);
     let title = if live { "Thinking…" } else { "Thought" };
-    let head = button(
-        row![
-            chevron(13.0, p.faint, open, l.reduce),
-            l.label(title, 13.0, p.muted)
-        ]
-        .spacing(6)
-        .align_y(Center),
-    )
-    .padding([3, 6])
-    .style(theme::ghost(p, false, theme::R_SM))
-    .on_press(Message::ToggleRow(key));
-    let quote = row![
-        container(Space::new())
-            .width(2)
-            .height(Fill)
-            .style(theme::flat(p.border_strong)),
-        l.label(body, 13.0, p.muted).line_height(1.55).width(Fill),
-    ]
-    .spacing(12)
-    .padding([0, 8])
-    .height(iced::Length::Shrink);
     column![
-        l.fx(head, Color::TRANSPARENT, p.hover, theme::R_SM),
-        reveal(
-            container(quote).padding(iced::Padding {
-                top: 4.0,
-                ..Default::default()
-            }),
+        l.label(title, 13.0, p.muted),
+        crate::ui::Block::new(
+            l,
+            body.to_owned(),
             open,
-            l.reduce
+            Message::ToggleRow(key),
+            Message::CopyText(body.to_owned())
         ),
     ]
+    .spacing(Spacing::Xs.pixels())
     .into()
 }
 
-fn block<'a>(cx: Ctx<'a>, b: &'a BlockView) -> Element<'a, Message> {
+fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
     let (body, live, note) = match &b.state {
@@ -200,7 +190,7 @@ fn block<'a>(cx: Ctx<'a>, b: &'a BlockView) -> Element<'a, Message> {
         BlockState::Completed { content, partial } => {
             let (s, cut) = content_text(content);
             let note = match (cut, *partial) {
-                (true, _) => Some("preview; full text is stored as a blob"),
+                (true, _) => Some("Showing a preview of the response"),
                 (false, true) => Some("cut short"),
                 (false, false) => None,
             };
@@ -218,7 +208,7 @@ fn block<'a>(cx: Ctx<'a>, b: &'a BlockView) -> Element<'a, Message> {
                 .into();
         }
     };
-    let mut col = column![].spacing(6);
+    let mut col = column![].spacing(Spacing::Sm.pixels());
     col = col.push(match b.kind {
         BlockKind::Thinking => thinking(cx, b, body, live),
         BlockKind::Text | BlockKind::Unknown(_) => rich(l, body, 14.0, p.text),
@@ -233,7 +223,7 @@ fn block<'a>(cx: Ctx<'a>, b: &'a BlockView) -> Element<'a, Message> {
 }
 
 /// One turn: its rows in commit order, keyed by their ids, then how it ended.
-pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> {
+pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a, Message> {
     let l = cx.look;
     let key = |row| RowKey {
         session: cx.session,
@@ -281,5 +271,8 @@ pub(super) fn turn<'a>(cx: Ctx<'a>, turn: &'a TurnView) -> Element<'a, Message> 
             gate(footer, cx.layers.inline().is_none()),
         ));
     }
-    keyed_column(rows).spacing(12).width(Fill).into()
+    keyed_column(rows)
+        .spacing(Spacing::Md.pixels())
+        .width(Fill)
+        .into()
 }

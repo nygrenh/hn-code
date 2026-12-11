@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::anim::{Tween, standard};
 
-use super::{Accent, ThemeMode, motion};
+use super::{Accent, ThemeMode};
 
 const OPEN: Duration = Duration::from_millis(200);
 const CLOSE: Duration = Duration::from_millis(120);
@@ -39,7 +39,11 @@ impl Modal {
     /// A modal fading in.
     pub(crate) fn opening(reduce: bool) -> Self {
         Self {
-            fade: Tween::run(0.0, 1.0, motion(OPEN, reduce)),
+            fade: if reduce {
+                Tween::at(1.0)
+            } else {
+                Tween::run(0.0, 1.0, OPEN)
+            },
             closing: false,
         }
     }
@@ -57,19 +61,46 @@ impl Modal {
     /// Fades back in after a close started.
     pub(crate) fn reopen(&mut self, reduce: bool) {
         self.closing = false;
-        self.fade.retarget(1.0, motion(OPEN, reduce), standard);
+        if reduce {
+            self.fade = Tween::at(1.0);
+        } else {
+            self.fade.retarget(1.0, OPEN, standard);
+        }
     }
 
     /// Starts fading out.
     pub(crate) fn close(&mut self, reduce: bool) {
         if !self.closing {
             self.closing = true;
-            self.fade.retarget(0.0, motion(CLOSE, reduce), standard);
+            if reduce {
+                self.fade = Tween::at(0.0);
+            } else {
+                self.fade.retarget(0.0, CLOSE, standard);
+            }
         }
     }
 
     /// Whether the close animation has finished.
     pub(crate) fn finished(&self) -> bool {
         self.closing && !self.fade.active()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn reduced_motion_settings_are_opaque_on_the_first_frame() {
+        let frame = Instant::now();
+        let mut modal = Modal::opening(true);
+        assert!((modal.fade.value_at(frame, standard) - 1.0).abs() < f32::EPSILON);
+        assert!(!modal.animating());
+
+        modal.close(false);
+        modal.reopen(true);
+        assert!((modal.fade.value_at(frame, standard) - 1.0).abs() < f32::EPSILON);
+        assert!(!modal.animating());
     }
 }

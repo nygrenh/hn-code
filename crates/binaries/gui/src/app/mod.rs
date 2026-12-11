@@ -28,13 +28,13 @@ use crate::session_ui::SessionUi;
 use crate::settings::{Modal, Settings, SettingsMsg};
 use crate::theme::Pal;
 
-pub(crate) use commands::{Availability, CommandId, pane_icon};
+pub(crate) use commands::{Availability, CommandId};
 #[cfg(test)]
 pub(crate) use intents::MAX_OPEN;
 pub(crate) use intents::{Link, LinkDown};
 pub(crate) use launch::run;
 pub(crate) use layers::{
-    ConfirmMsg, Confirmation, FlowResult, Layer, LayerId, LayerStack, NameEdit, pick_button,
+    ConfirmMsg, Confirmation, FlowResult, Layer, LayerId, LayerStack, NameEdit,
 };
 pub(crate) use message::Message;
 pub(crate) use notices::{Cause, LocalOperation, Retry, Severity};

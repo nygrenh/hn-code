@@ -365,7 +365,11 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     h.send(Message::Connection(ConnMsg::RemoveConfirm));
     h.until("the removal", |h| h.app.connection.removing.is_none())
         .await;
-    let status = h.app.connection.status.as_ref().map(|s| s.text.clone());
+    let status = h
+        .app
+        .connection
+        .feedback_wording()
+        .map(|(_, wording)| crate::errors::wording_text(wording));
     assert!(
         status.as_deref().unwrap_or_default().starts_with("Removed"),
         "{status:?}"

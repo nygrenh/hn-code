@@ -1,12 +1,14 @@
 //! The review page: every choice with an Edit link per section.
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use iced::Element;
 use iced::widget::column;
 
 use crate::app::{App, Message};
 use crate::projects::ProfileChoice;
-use crate::ui::Look;
+use crate::ui::Ctx;
 use crate::wizard::{Nav, review_section};
 
 use super::super::{Kind, Page, Preset, Wait, Wizard, WizardMsg, describe};
@@ -26,7 +28,7 @@ fn project_lines(app: &App, w: &Wizard) -> Vec<(&'static str, String)> {
             ("Name", w.name_shown().trim().to_owned()),
         ];
         if !w.branch.trim().is_empty() {
-            lines.push(("Branch", w.branch.trim().to_owned()));
+            lines.push(("Git branch", w.branch.trim().to_owned()));
         }
         return lines;
     }
@@ -65,8 +67,8 @@ fn model_text(app: &App, w: &Wizard) -> String {
     }
 }
 
-pub(super) fn review<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
-    let mut col = column![].spacing(10);
+pub(super) fn review<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
+    let mut col = column![].spacing(Spacing::Md.pixels());
     match w.kind {
         Kind::Project => {
             col = col.push(review_section(

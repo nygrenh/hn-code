@@ -14,7 +14,7 @@ use crate::layouts::Which;
 pub(crate) use crate::app::CommandId as Cmd;
 pub(crate) use fuzzy::fuzzy;
 pub(crate) use state::{PaletteMsg, PaletteState};
-pub(crate) use view::{hint, view};
+pub(crate) use view::view;
 
 mod entries;
 mod fuzzy;
@@ -29,7 +29,18 @@ pub(crate) const LIST_ID: &str = "palette-list";
 pub(crate) const ROW_H: f32 = 34.0;
 pub(crate) const HEADER_H: f32 = 30.0;
 pub(crate) const LIST_PAD: f32 = 6.0;
-pub(crate) const MAX_LIST: f32 = 372.0;
+const MAX_LIST: f32 = 372.0;
+const MAX_COMPACT_LIST: f32 = 180.0;
+
+pub(super) fn list_height(total: f32, size: crate::ui::SizeClass, viewport_height: f32) -> f32 {
+    let class_limit = match size {
+        crate::ui::SizeClass::Compact => MAX_COMPACT_LIST,
+        crate::ui::SizeClass::Medium | crate::ui::SizeClass::Wide => MAX_LIST,
+    };
+    // Leave space for the modal's header, search field and footer.
+    let available = (viewport_height - 156.0).max(0.0);
+    total.min(class_limit).min(available)
+}
 /// Recently used commands shown for an empty query.
 pub(crate) const MAX_RECENT: usize = 4;
 
@@ -81,8 +92,6 @@ pub(crate) struct Entry {
 pub(crate) struct Hit {
     pub(crate) entry: usize,
     pub(crate) section: Section,
-    /// Char indices of the title that matched the query.
-    pub(crate) indices: Vec<usize>,
 }
 
 /// Filters and groups entries into sections. Sections are ordered by their best match;
@@ -95,7 +104,6 @@ pub(crate) fn search(entries: &[Entry], query: &str, recent: &[Cmd]) -> Vec<Hit>
                 hits.push(Hit {
                     entry,
                     section: Section::Recent,
-                    indices: vec![],
                 });
             }
         }
@@ -106,7 +114,6 @@ pub(crate) fn search(entries: &[Entry], query: &str, recent: &[Cmd]) -> Vec<Hit>
             .map(|(entry, e)| Hit {
                 entry,
                 section: e.section,
-                indices: vec![],
             })
             .collect();
         rest.sort_by_key(|h| h.section);
@@ -117,13 +124,12 @@ pub(crate) fn search(entries: &[Entry], query: &str, recent: &[Cmd]) -> Vec<Hit>
         .iter()
         .enumerate()
         .filter_map(|(entry, e)| {
-            let (s, indices) = fuzzy(query, &e.title)?;
+            let (s, _) = fuzzy(query, &e.title)?;
             Some((
                 s,
                 Hit {
                     entry,
                     section: e.section,
-                    indices,
                 },
             ))
         })

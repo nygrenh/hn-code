@@ -48,16 +48,16 @@ impl App {
     /// Notes an unarchived project in the dialog.
     pub(super) fn project_unarchived(&mut self, project: &ProjectView) {
         if let Some(dialog) = self.layers.dialog_mut() {
-            dialog.note = Some(format!("Unarchived {}", project.name));
+            dialog.note = Some(super::DialogFeedback::Unarchived(project.name.clone()));
         }
     }
 
     /// Puts a lost race in the dialog; `false` when it is not one or no dialog shows it.
     pub(super) fn project_unarchive_failed(&mut self, failure: &IntentFailure) -> bool {
-        let (Some(note), Some(dialog)) = (conflict_note(failure), self.layers.dialog_mut()) else {
+        let (IntentFailure::Conflict(_), Some(dialog)) = (failure, self.layers.dialog_mut()) else {
             return false;
         };
-        dialog.note = Some(note);
+        dialog.note = Some(super::DialogFeedback::UnarchiveFailed(failure.clone()));
         true
     }
 }

@@ -2,25 +2,31 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{DeviceInfoView, InviteInfoView};
 use iced::widget::{Space, button, column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::Message;
 use crate::theme;
-use crate::ui::{Look, MEDIUM};
+use crate::ui::{Ctx, MEDIUM};
 
 use super::super::update::msg;
 use super::super::{ConnMsg, Detail, MasterEntry};
 use super::{action, danger, heading};
 
-fn device_row<'a>(l: Look, row_: &'a DeviceInfoView) -> Element<'a, Message> {
+fn device_row<'a>(
+    l: Ctx,
+    master: client_state::re_exports::MasterId,
+    row_: &'a DeviceInfoView,
+) -> Element<'a, Message> {
     let p = l.pal;
     let mut name = row![l.label(row_.name.as_str(), 12.5, p.text).font(MEDIUM)]
-        .spacing(6)
+        .spacing(Spacing::Sm.pixels())
         .align_y(Center);
     if row_.this_device {
-        name = name.push(l.label("this device", 11.0, p.accent));
+        name = name.push(l.label("this device", 11.0, p.muted));
     }
     let state = row_.revoked_at.map_or_else(
         || {
@@ -38,17 +44,19 @@ fn device_row<'a>(l: Look, row_: &'a DeviceInfoView) -> Element<'a, Message> {
             )
         },
     );
-    let info = column![name, l.label(state, 11.0, p.faint)].spacing(2);
-    let mut line = row![info.width(Fill)].spacing(6).align_y(Center);
+    let info = column![name, l.label(state, 11.0, p.faint)].spacing(Spacing::Xs.pixels());
+    let mut line = row![info.width(Fill)]
+        .spacing(Spacing::Sm.pixels())
+        .align_y(Center);
     if row_.revoked_at.is_none() {
         line = line
             .push(action(l, "Rename", Some(ConnMsg::RenameStart(row_.id))))
             .push(danger(l, "Revoke", ConnMsg::RevokeAsk(row_.id)));
     }
-    line.into()
+    crate::app::layers::item_gate(line.into(), format!("device:{master}:{}", row_.id))
 }
 
-fn invite_row<'a>(l: Look, d: &'a Detail, row_: &'a InviteInfoView) -> Element<'a, Message> {
+fn invite_row<'a>(l: Ctx, d: &'a Detail, row_: &'a InviteInfoView) -> Element<'a, Message> {
     let p = l.pal;
     let label = if row_.label.is_empty() {
         "(no name)"
@@ -73,25 +81,26 @@ fn invite_row<'a>(l: Look, d: &'a Detail, row_: &'a InviteInfoView) -> Element<'
             row_.attempts_left
         ),
     };
-    let info = column![l.label(label, 12.5, p.text), l.label(state, 11.0, p.faint)].spacing(2);
+    let info = column![l.label(label, 12.5, p.text), l.label(state, 11.0, p.faint)]
+        .spacing(Spacing::Xs.pixels());
     let mut line = row![info.width(Fill)].align_y(Center);
     if open {
         line = line.push(danger(l, "Revoke", ConnMsg::RevokeInvite(row_.id)));
     }
-    line.into()
+    crate::app::layers::item_gate(line.into(), format!("invite:{}:{}", d.master, row_.id))
 }
 
 /// Devices, then open connection links, of `m`; lists load once the master is connected.
-pub(super) fn view<'a>(l: Look, m: &'a MasterEntry, d: &'a Detail) -> Element<'a, Message> {
+pub(super) fn view<'a>(l: Ctx, m: &'a MasterEntry, d: &'a Detail) -> Element<'a, Message> {
     let p = l.pal;
     let refresh = action(l, "Refresh", m.ready().then_some(ConnMsg::Refresh));
     let mut col =
         column![row![heading(l, "DEVICES"), Space::new().width(Fill), refresh].align_y(Center)]
-            .spacing(8);
+            .spacing(Spacing::Md.pixels());
     match &d.devices {
         Some(rows) => {
             for row_ in rows {
-                col = col.push(device_row(l, row_));
+                col = col.push(device_row(l, m.id, row_));
             }
         }
         None if m.ready() => col = col.push(l.label("Loading…", 12.0, p.faint)),

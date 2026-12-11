@@ -67,6 +67,8 @@ impl App {
     fn update_inner(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Noop => {}
+            Message::CopyText(text) => return iced::clipboard::write(text),
+            Message::DismissLayer => return self.dismiss_layer(),
             Message::ClockTick => {
                 return Task::perform(
                     async {

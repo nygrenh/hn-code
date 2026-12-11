@@ -2,13 +2,15 @@
 //! link validated before anything is sent.
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::InviteParts;
-use iced::widget::{Space, button, column, container, row, text_input};
+use iced::widget::{Space, button, column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::Message;
 use crate::theme;
-use crate::ui::Look;
+use crate::ui::{Action, ActionKind, ActionState, Ctx, Field, FieldState};
 use crate::wizard::{choice_card, field};
 
 use super::update::msg;
@@ -67,18 +69,18 @@ pub(crate) const fn connect_primary(add: &AddForm) -> &'static str {
 }
 
 fn input<'a>(
-    l: Look,
+    l: Ctx,
     placeholder: &'a str,
     value: &'a str,
     on: Option<fn(String) -> ConnMsg>,
-) -> text_input::TextInput<'a, Message> {
-    let mut input = text_input(placeholder, value)
-        .padding([7, 10])
-        .style(theme::field(l.pal));
-    if let Some(on) = on {
-        input = input.on_input(move |s| msg(on(s)));
-    }
-    input
+) -> Field<'a> {
+    let state = match on {
+        Some(change) => FieldState::Editable(Box::new(move |text| msg(change(text)))),
+        None => FieldState::Disabled(client_present::Wording::label(
+            "Wait for the connection attempt to finish",
+        )),
+    };
+    Field::new(l, placeholder, placeholder, value, state).quiet()
 }
 
 /// What the form shows beyond the mode choice.
@@ -92,37 +94,50 @@ pub(crate) struct Opts {
     pub(crate) enter: bool,
 }
 
-fn link_field<'a>(l: Look, add: &'a AddForm, idle: bool, enter: bool) -> Element<'a, Message> {
+fn link_field<'a>(l: Ctx, add: &'a AddForm, idle: bool, enter: bool) -> Element<'a, Message> {
     let p = l.pal;
     let error = link_error(&add.uri)
         .or_else(|| (add.attempted && add.uri.is_blank()).then_some("Paste the link first."));
-    let link = text_input("hn-code://pair?…", add.uri.expose())
-        .secure(!add.reveal)
-        .padding([7, 10])
-        .style(theme::field(p))
-        .id("connect-link");
-    let link = if idle {
-        link.on_input(|s| msg(ConnMsg::InviteText(SecretText::new(s))))
+    let state = if idle {
+        FieldState::Editable(Box::new(|text| {
+            msg(ConnMsg::InviteText(SecretText::new(text)))
+        }))
     } else {
-        link
+        FieldState::Disabled(client_present::Wording::label(
+            "Wait for the connection attempt to finish",
+        ))
     };
-    let link = if enter {
+    let mut link = Field::new(
+        l,
+        "Connection link",
+        "hn-code://pair?…",
+        add.uri.expose(),
+        state,
+    )
+    .secure(!add.reveal)
+    .id("connect-link")
+    .hint("Create a link on another device that is already connected to the master.");
+    if let Some(reason) = error {
+        link = link.error(reason);
+    }
+    let link = if enter && idle {
         link.on_submit(msg(ConnMsg::ConnectGo))
     } else {
         link
     };
-    let toggle = button(l.label(if add.reveal { "Hide" } else { "Show" }, 12.0, p.accent))
-        .padding([5, 10])
-        .style(theme::ghost(p, false, theme::R_SM))
-        .on_press(msg(ConnMsg::ToggleReveal));
-    let mut col = column![field(
-        l,
-        "Connection link",
-        Some("Created on the other computer, or from Connect another device on a paired one."),
-        error.map(String::from),
-        row![link, toggle].spacing(6).align_y(Center),
-    )]
-    .spacing(4);
+    let label = if add.reveal { "Hide link" } else { "Show link" };
+    let toggle = Action::new(
+        label,
+        ActionKind::Ghost,
+        ActionState::Enabled(msg(ConnMsg::ToggleReveal)),
+    )
+    .view(l);
+    let mut col = column![
+        row![link, toggle]
+            .spacing(Spacing::Sm.pixels())
+            .align_y(Center)
+    ]
+    .spacing(Spacing::Sm.pixels());
     if error.is_none() && !add.uri.is_blank() {
         col = col.push(l.label("This link looks usable.", 12.0, p.green));
     }
@@ -131,7 +146,7 @@ fn link_field<'a>(l: Look, add: &'a AddForm, idle: bool, enter: bool) -> Element
 
 /// The form body. Setup asks for the device name on its own step.
 pub(crate) fn connect_form<'a>(
-    l: Look,
+    l: Ctx,
     c: &'a Connections,
     add: &'a AddForm,
     opts: Opts,
@@ -139,7 +154,7 @@ pub(crate) fn connect_form<'a>(
     let p = l.pal;
     let idle = c.pairing.is_none() && !c.starting_local;
     let mode = add.mode;
-    let mut col = column![].spacing(14);
+    let mut col = column![].spacing(Spacing::Lg.pixels());
     if opts.explain {
         col = col.push(l.label(
             "A master is the program that runs your sessions and keeps your model keys. \
@@ -162,7 +177,7 @@ pub(crate) fn connect_form<'a>(
         mode == ConnectMode::Remote,
         msg(ConnMsg::ConnectMode(ConnectMode::Remote)),
     );
-    col = col.push(column![local, remote].spacing(8));
+    col = col.push(column![local, remote].spacing(Spacing::Md.pixels()));
     if mode == ConnectMode::Remote {
         col = col.push(link_field(l, add, idle, opts.enter));
         let name = field(
@@ -203,7 +218,7 @@ pub(crate) fn connect_form<'a>(
         col = col.push(
             container(row![Space::new().width(4), l.label(what, 13.0, p.amber)])
                 .width(Fill)
-                .padding(8)
+                .padding(Spacing::Md.pixels())
                 .style(theme::bordered(p, theme::alpha(p.amber, 0.12), theme::R_MD)),
         );
     }

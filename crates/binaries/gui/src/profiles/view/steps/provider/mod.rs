@@ -2,13 +2,15 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{Fetch, ProviderKind};
 use iced::Element;
 use iced::widget::{Space, row};
 
 use crate::app::{App, Message};
 use crate::projects::MasterChoice;
-use crate::ui::Look;
+use crate::ui::Ctx;
 use crate::wizard::{choice_card, field};
 
 use super::super::super::{Field, KindChoice, ProfileForm, ProfilesMsg, Step, kind};
@@ -16,7 +18,7 @@ use super::super::page::shown;
 use super::super::{msg, small};
 use super::{intro, stack};
 
-pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let mut items = vec![intro(
         l,
@@ -58,7 +60,7 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     stack(items)
 }
 
-fn masters<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+fn masters<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let chosen = form.target(&app.model);
     let cards = app.model.masters.iter().map(|m| {
         choice_card(
@@ -74,17 +76,17 @@ fn masters<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Mess
         "Which master?",
         Some("A master keeps your models and keys and runs the sessions."),
         None,
-        iced::widget::column(cards).spacing(8),
+        iced::widget::column(cards).spacing(Spacing::Md.pixels()),
     )
 }
 
-fn cards<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+fn cards<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let offers = form
         .target(&app.model)
         .and_then(|master| app.catalog.offers.get(&master));
     let kinds = kind::choices(offers);
     let has = |k: ProviderKind| kinds.iter().find(|c| c.0 == k).cloned();
-    let mut col = iced::widget::column![].spacing(8);
+    let mut col = iced::widget::column![].spacing(Spacing::Md.pixels());
     if let Some(choice) = has(ProviderKind::OpenRouter) {
         col = col.push(choice_card(
             l,

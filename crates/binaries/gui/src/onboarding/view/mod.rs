@@ -1,7 +1,9 @@
 //! The full-window setup flow and the Setup checklist.
 use crate::prelude::*;
 
-use iced::widget::{Space, column, container, row, scrollable, text_input};
+use crate::ui::Spacing;
+
+use iced::widget::{Space, column, container, row};
 use iced::{Element, Fill};
 
 use crate::app::{App, Message};
@@ -9,8 +11,8 @@ use crate::connection::{
     ConnMsg, Opts, connect_form, connect_primary, master_place, master_subject,
 };
 use crate::theme;
-use crate::ui::{Look, SEMIBOLD};
-use crate::wizard::{Chrome, Nav, done_screen, field, frame, outline};
+use crate::ui::{Ctx, Field, FieldState, SEMIBOLD};
+use crate::wizard::{Chrome, Nav, Surface, done_screen, field, frame, outline};
 
 use super::facts::{Status, Step};
 use super::{Hold, OnbMsg, Screen};
@@ -28,12 +30,12 @@ fn onb(message: OnbMsg) -> Message {
 }
 
 /// The window content while setup shows; empty when it does not.
-pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
+pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     view_of(app, l, app.onboarding_screen())
 }
 
 /// The content of `screen`, whatever the runtime state.
-pub(crate) fn view_of<'a>(app: &'a App, l: Look, screen: Screen) -> Element<'a, Message> {
+pub(crate) fn view_of<'a>(app: &'a App, l: Ctx, screen: Screen) -> Element<'a, Message> {
     let p = l.pal;
     let page = match screen {
         Screen::Step(step, hold) => step_page(app, l, step, hold),
@@ -41,15 +43,20 @@ pub(crate) fn view_of<'a>(app: &'a App, l: Look, screen: Screen) -> Element<'a, 
         Screen::Checklist => list::checklist_page(app, l),
         Screen::Hidden => Space::new().into(),
     };
-    container(container(page).max_width(680).padding(32).height(Fill))
-        .center_x(Fill)
-        .width(Fill)
-        .height(Fill)
-        .style(theme::flat(p.bg))
-        .into()
+    container(
+        container(page)
+            .max_width(680)
+            .padding(Spacing::Xl.pixels())
+            .height(Fill),
+    )
+    .center_x(Fill)
+    .width(Fill)
+    .height(Fill)
+    .style(theme::flat(p.bg))
+    .into()
 }
 
-fn done_page<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
+fn done_page<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let master = app
         .onboarding_facts()
         .primary
@@ -67,7 +74,7 @@ fn done_page<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     )
 }
 
-fn step_page<'a>(app: &'a App, l: Look, step: Step, hold: Option<Hold>) -> Element<'a, Message> {
+fn step_page<'a>(app: &'a App, l: Ctx, step: Step, hold: Option<Hold>) -> Element<'a, Message> {
     let (body, primary) = match step {
         Step::Master => (
             master_body(app, l),
@@ -96,11 +103,11 @@ fn step_page<'a>(app: &'a App, l: Look, step: Step, hold: Option<Hold>) -> Eleme
             back: false,
             wrap: nav,
         },
+        Surface::Window,
     )
 }
 
-fn master_body<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
-    let p = l.pal;
+fn master_body<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let c = &app.connection;
     let opts = Opts {
         device: false,
@@ -110,15 +117,14 @@ fn master_body<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     let Some(add) = app.layers.add_draft() else {
         return Space::new().into();
     };
-    let mut col = column![connect_form(l, c, add, opts)].spacing(12);
-    if let Some(status) = &c.status {
-        let color = if status.error { p.red } else { p.muted };
-        col = col.push(l.label(status.text.as_str(), 12.5, color));
+    let mut col = column![connect_form(l, c, add, opts)].spacing(Spacing::Md.pixels());
+    if let Some((severity, wording)) = c.feedback_wording() {
+        col = col.push(crate::ui::notice(l, severity, &wording, []));
     }
     col.into()
 }
 
-fn device_body<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
+fn device_body<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let p = l.pal;
     let name = app.device_name_shown();
     let shown = (app.onboarding.device.as_ref())
@@ -130,10 +136,14 @@ fn device_body<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         .attempted()
         .then(|| app.onboarding_blocked(Step::Device, None))
         .flatten();
-    let input = text_input("e.g. Work laptop", &name)
-        .on_input(|s| onb(OnbMsg::DeviceName(s)))
-        .padding([7, 10])
-        .style(theme::field(p));
+    let input = Field::new(
+        l,
+        "Device name",
+        "e.g. Work laptop",
+        &name,
+        FieldState::Editable(Box::new(|s| onb(OnbMsg::DeviceName(s)))),
+    )
+    .quiet();
     let intro = match shown {
         Some(label) => format!("This device is now connected to {}.", master_place(&label)),
         None => String::from("This device is now connected."),
@@ -148,11 +158,11 @@ fn device_body<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
             input,
         ),
     ]
-    .spacing(14)
+    .spacing(Spacing::Lg.pixels())
     .into()
 }
 
-fn handoff_body<'a>(app: &'a App, l: Look, step: Step, hold: Option<Hold>) -> Element<'a, Message> {
+fn handoff_body<'a>(app: &'a App, l: Ctx, step: Step, hold: Option<Hold>) -> Element<'a, Message> {
     let p = l.pal;
     let facts = app.onboarding_facts();
     let master = facts.primary.as_ref();
@@ -175,7 +185,7 @@ fn handoff_body<'a>(app: &'a App, l: Look, step: Step, hold: Option<Hold>) -> El
         l.label(what, 16.0, p.text).font(SEMIBOLD),
         l.label(why, 13.0, p.muted),
     ]
-    .spacing(10);
+    .spacing(Spacing::Md.pixels());
     let status = match hold {
         Some(Hold::Offline) => Some(format!("Waiting for {} to connect…", master_place(label))),
         Some(Hold::Loading) => Some(format!("Reading from {}…", master_place(label))),
@@ -203,7 +213,7 @@ fn handoff_body<'a>(app: &'a App, l: Look, step: Step, hold: Option<Hold>) -> El
             col = col.push(l.label(hint, 12.0, p.amber));
         }
     }
-    scrollable(col).into()
+    crate::ui::scroll(l, col)
 }
 
 /// A checklist mark for `status`.

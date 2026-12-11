@@ -2,16 +2,20 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::re_exports::ItemId;
 use client_state::view::AttemptView;
-use iced::widget::{Space, column, row, text_editor};
-use iced::{Center, Element, Fill};
+use iced::Element;
+use iced::widget::column;
 
 use crate::app::Message;
-use crate::ui::Look;
+use crate::ui::{
+    Action, ActionBar, ActionKind, ActionState, Ctx, Editor, EditorHeight, EditorState, Line,
+    Submit,
+};
 
 use super::edit::EDITOR_ID;
-use super::view::text_btn;
 use super::{Editing, QueueMsg};
 
 fn msg(m: QueueMsg) -> Message {
@@ -44,41 +48,58 @@ pub(crate) fn linked_line(linked: &[ItemId]) -> Option<String> {
 }
 
 /// The editor with its hint, actions and the read's attempts and retries.
-pub(super) fn editor<'a>(l: Look, editing: &'a Editing) -> Element<'a, Message> {
+pub(super) fn editor<'a>(l: Ctx, editing: &'a Editing) -> Element<'a, Message> {
     let p = l.pal;
-    let mut input = text_editor(&editing.content).id(EDITOR_ID);
-    if editing.ready() {
-        input = input.on_action(|a| msg(QueueMsg::EditAction(a)));
-    }
-    let input = input
-        .size(l.ui(13.0))
-        .padding([6, 6])
-        .min_height(60)
-        .max_height(200)
-        .style(crate::theme::editor(p));
-    let (hint, color) = if let Some(why) = &editing.issue {
-        (why.text(), p.red)
+    let (hint, state, save) = if let Some(why) = &editing.issue {
+        let detail = why.text();
+        let reason = client_present::Wording::label("The message cannot be edited")
+            .with_detail(detail.clone());
+        (
+            detail,
+            EditorState::Disabled(reason.clone()),
+            ActionState::Disabled(reason),
+        )
     } else if editing.saving.is_some() {
-        ("Waiting for the update to finish…".into(), p.faint)
+        let reason = client_present::Wording::label("Waiting for the update to finish");
+        (
+            reason.headline.to_string(),
+            EditorState::Disabled(reason),
+            ActionState::Pending,
+        )
     } else if editing.ready() {
-        ("Saving replaces the whole queued message.".into(), p.faint)
+        (
+            "Saving replaces the whole queued message.".into(),
+            EditorState::Editable(Box::new(|action| msg(QueueMsg::EditAction(action)))),
+            ActionState::Enabled(msg(QueueMsg::SaveEdit)),
+        )
     } else {
-        ("Loading the whole message…".into(), p.faint)
+        let reason = client_present::Wording::label("Loading the whole message");
+        (
+            reason.headline.to_string(),
+            EditorState::Disabled(reason.clone()),
+            ActionState::Disabled(reason),
+        )
     };
-    let save = editing.ready().then(|| msg(QueueMsg::SaveEdit));
+    let input = Editor::new(l, &editing.content, state)
+        .id(EDITOR_ID)
+        .height(EditorHeight::Panel)
+        .submit(Submit::CtrlEnter, msg(QueueMsg::SaveEdit));
     let mut out = column![
         input,
-        row![
-            l.label(hint, 11.0, color),
-            Space::new().width(Fill),
-            text_btn(l, "Discard", p.muted, Some(msg(QueueMsg::DiscardEdit))),
-            text_btn(l, "Save", p.text, save),
-        ]
-        .spacing(6)
-        .align_y(Center),
+        ActionBar::new(
+            l,
+            Line::new(l, hint),
+            [
+                Action::new("Save", ActionKind::Primary, save),
+                Action::new(
+                    "Discard",
+                    ActionKind::Secondary,
+                    ActionState::Enabled(msg(QueueMsg::DiscardEdit))
+                ),
+            ]
+        ),
     ]
-    .spacing(6)
-    .padding([0, 8]);
+    .spacing(Spacing::Sm.pixels());
     for attempt in &editing.attempts {
         out = out.push(l.mono(attempt_line(attempt), 11.0, p.muted));
     }

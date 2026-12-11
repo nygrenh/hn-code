@@ -11,7 +11,7 @@ use crate::wizard::Flow;
 
 use super::{Job, Kind, Page};
 
-pub(crate) use rule::{EFFECTS, RuleDraft, RuleKind, describe, effect_label};
+pub(crate) use rule::{EFFECTS, RuleDraft, RuleIssue, RuleKind, describe, effect_label};
 
 mod rule;
 
@@ -85,7 +85,7 @@ pub(crate) struct Wizard {
     /// The folder last seen to be a repository on this computer.
     pub(crate) folder_ok: Option<String>,
     /// Why the typed rule cannot be added.
-    pub(crate) rule_error: Option<String>,
+    pub(crate) rule_error: Option<RuleIssue>,
     /// The read that looks for what an unsure request may have made.
     pub(crate) looking: Option<IntentId>,
     /// The session's live allow-rules, once read.

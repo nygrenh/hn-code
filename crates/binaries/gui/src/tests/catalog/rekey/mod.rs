@@ -70,7 +70,8 @@ fn note(app: &App) -> String {
         .profiles()
         .unwrap()
         .note
-        .clone()
+        .as_ref()
+        .map(|note| note.wording().headline.into_owned())
         .unwrap_or_default()
 }
 

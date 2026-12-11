@@ -23,6 +23,7 @@ pub(crate) enum Icon {
     Search,
     Folder,
     ChevronRight,
+    ChevronLeft,
     Message,
     Terminal,
     FileCode,
@@ -96,6 +97,7 @@ impl Icon {
             Self::Folder => ic!(
                 r#"<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>"#
             ),
+            Self::ChevronLeft => ic!(r#"<path d="m15 18-6-6 6-6"/>"#),
             Self::ChevronRight => ic!(r#"<path d="m9 18 6-6-6-6"/>"#),
             Self::Message => {
                 ic!(r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#)

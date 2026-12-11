@@ -206,8 +206,17 @@ fn status(app: &App) -> String {
     app.connection
         .status
         .as_ref()
-        .map(|s| s.text.clone())
-        .unwrap_or_default()
+        .map_or_else(String::new, |status| {
+            let wording = status.wording();
+            match wording.detail {
+                Some(detail) => crate::errors::with_reason(&wording.headline, &detail),
+                None => wording.headline.into_owned(),
+            }
+        })
+}
+
+fn failure(text: &str) -> Arc<Error> {
+    Arc::new(gui_err!(LocalState, text.to_owned()))
 }
 
 /// The selected, ready master with its list requests answered.

@@ -28,6 +28,7 @@ iced = { workspace = true, features = [
   "tokio",
   "advanced",
   "svg",
+  "fira-sans",
 ] }
 # Local UI state file only (layout, settings); never wire or domain data.
 serde = { workspace = true }
@@ -37,6 +38,7 @@ serde-base = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 tracing = { workspace = true }
 time = { workspace = true, features = ["local-offset"] }
+unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
 # Smoke test: a fake OpenRouter provider for the loopback master.

@@ -3,8 +3,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{MasterPhase, SessionStatus};
-use iced::widget::{Space, column, container, row, scrollable, text_input};
+use iced::widget::{Space, column, container, row};
 use iced::{Center, Color, Element, Fill, Length};
 
 use crate::anim::reveal;
@@ -12,13 +14,16 @@ use crate::app::{App, Availability, CommandId, Message};
 use crate::icons::{Icon, icon};
 use crate::projects::{CatalogMsg, Filter, groups};
 use crate::theme::{self, Pal};
-use crate::ui::{Look, SEMIBOLD, pad};
+use crate::ui::{Action, ActionKind, ActionState, Ctx, Field, FieldState, SEMIBOLD, pad};
 
 use heads::{master_head, project_head, projects_head, section};
 
 mod heads;
 mod masters;
 mod rows;
+
+/// Focus target for session search.
+pub(crate) const SEARCH_ID: &str = "sidebar-search";
 
 /// Sessions shown under RECENT.
 const RECENT: usize = 3;
@@ -33,7 +38,7 @@ pub(crate) fn status_color(p: Pal, s: SessionStatus) -> Color {
     }
 }
 
-fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
+fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let p = l.pal;
     let query = app.search.trim();
     let searching = !query.is_empty();
@@ -42,7 +47,7 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         archived: app.catalog.show_archived,
     };
     let groups = groups(&app.model, filter, app.catalog.results_for(query));
-    let mut list = column![].spacing(1);
+    let mut list = column![].spacing(Spacing::Xs.pixels());
     let ordinary_input = app.layers.inline().is_none();
     let gate = |element| crate::app::layers::gate(element, ordinary_input);
     let recent: Vec<_> = app
@@ -64,11 +69,14 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
     .chain(app.active.map(CommandId::SessionSettings));
     for id in commands {
         let command = app.command(id);
+        let state = match command.availability {
+            Availability::Ready => ActionState::Enabled(id.press()),
+            Availability::Disabled(reason) => {
+                ActionState::Disabled(client_present::Wording::label(reason))
+            }
+        };
         list = list.push(gate(
-            iced::widget::button(l.label(command.title, 12.0, p.muted))
-                .on_press_maybe((command.availability == Availability::Ready).then(|| id.press()))
-                .style(theme::ghost(p, false, theme::R_SM))
-                .into(),
+            Action::new(command.title, ActionKind::Ghost, state).view(l),
         ));
     }
     if !searching {
@@ -85,7 +93,7 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         && !matches!(only.phase, MasterPhase::Ready)
     {
         let note = l.label("Offline · cached sessions", 11.5, p.faint);
-        list = list.push(container(note).padding([2, 10]));
+        list = list.push(container(note).padding([Spacing::Xs.pixels(), Spacing::Md.pixels()]));
     }
     let mut shown = 0_usize;
     for group in &groups {
@@ -100,7 +108,11 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
                 .sessions
                 .iter()
                 .map(|s| rows::session(app, l, s, 12.0, searching || !recent.contains(&s.id)));
-            list = list.push(reveal(column(rows).spacing(1), open, l.reduce));
+            list = list.push(reveal(
+                column(rows).spacing(Spacing::Xs.pixels()),
+                open,
+                l.reduce,
+            ));
         }
     }
     if searching && shown == 0 {
@@ -108,9 +120,13 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
             icon(Icon::Search, 18.0, p.faint),
             l.label(format!("No sessions match “{query}”"), 12.5, p.muted),
         ]
-        .spacing(6)
+        .spacing(Spacing::Sm.pixels())
         .align_x(Center);
-        list = list.push(container(none).center_x(Fill).padding([28, 8]));
+        list = list.push(
+            container(none)
+                .center_x(Fill)
+                .padding([Spacing::Xl.pixels(), Spacing::Md.pixels()]),
+        );
     }
     if searching
         && app
@@ -120,48 +136,47 @@ fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
             .is_none_or(|r| r.query != query)
     {
         let hint = l.label("Enter searches every connected master", 11.5, p.faint);
-        list = list.push(container(hint).padding([6, 10]));
+        list = list.push(container(hint).padding([Spacing::Sm.pixels(), Spacing::Md.pixels()]));
     }
     if app.model.list.sessions.is_empty() && !searching {
-        list = list.push(container(l.label("No sessions yet", 12.0, p.faint)).padding([6, 10]));
+        list = list.push(
+            container(l.label("No sessions yet", 12.0, p.faint))
+                .padding([Spacing::Sm.pixels(), Spacing::Md.pixels()]),
+        );
     }
-    let bar = scrollable::Scrollbar::new()
-        .width(5)
-        .scroller_width(5)
-        .margin(1);
-    scrollable(list)
-        .style(theme::scrollbar(p))
-        .height(Fill)
-        .direction(scrollable::Direction::Vertical(bar))
-        .into()
+    crate::ui::Scroll::new(l, list).height(Fill).into()
 }
 
 /// The sidebar.
-pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
-    use iced::widget::tooltip::Position::{Bottom, Top};
+pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
+    use crate::ui::TipPosition::{Bottom, Top};
     let p = l.pal;
     let header = row![
         container(icon(Icon::Sparkles, 13.0, p.on_accent))
-            .padding(5)
+            .padding(Spacing::Sm.pixels())
             .style(theme::pill(p.accent, 7.0)),
         l.label("hn-code", 14.0, p.text).font(SEMIBOLD),
         Space::new().width(Fill),
-        app.command_icon(crate::app::CommandId::ToggleSidebar, l, 16.0, false, Bottom),
+        app.command_icon(crate::app::CommandId::ToggleSidebar, l, false, Bottom),
     ]
-    .spacing(8)
+    .spacing(Spacing::Md.pixels())
     .align_y(Center);
-    let search = text_input("Search sessions", &app.search)
-        .on_input(Message::SearchChanged)
-        .on_submit(Message::Catalog(CatalogMsg::SearchSubmit))
-        .size(l.ui(13.0))
-        .padding([6, 10])
-        .style(theme::field(p));
+    let search = Field::new(
+        l,
+        "Search sessions",
+        "Search sessions",
+        &app.search,
+        FieldState::Editable(Box::new(Message::SearchChanged)),
+    )
+    .id(SEARCH_ID)
+    .quiet()
+    .on_submit(Message::Catalog(CatalogMsg::SearchSubmit));
     let footer = row![
         Space::new().width(Fill),
-        app.command_icon(crate::app::CommandId::ToggleTheme, l, 15.0, false, Top),
-        app.command_icon(crate::app::CommandId::Settings, l, 15.0, false, Top),
+        app.command_icon(crate::app::CommandId::ToggleTheme, l, false, Top),
+        app.command_icon(crate::app::CommandId::Settings, l, false, Top),
     ]
-    .spacing(6)
+    .spacing(Spacing::Sm.pixels())
     .align_y(Center);
     let ordinary_input = app.layers.inline().is_none();
     let gate = |element| crate::app::layers::gate(element, ordinary_input);
@@ -174,7 +189,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         gate(masters::view(app, l)),
         gate(container(footer).padding(pad(10.0, 2.0, 0.0, 2.0)).into()),
     ])
-    .padding(12)
+    .padding(Spacing::Md.pixels())
     .width(Length::Fixed(app.settings.sidebar_width))
     .height(Fill)
     .style(theme::flat(p.sidebar))

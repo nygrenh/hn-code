@@ -2,39 +2,48 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use iced::widget::{Space, button, column, row, text_input};
-use iced::{Center, Element, Fill};
+use crate::ui::Spacing;
+
+use iced::Element;
+use iced::widget::column;
 
 use crate::app::{App, Message};
 use crate::model::MasterRow;
-use crate::theme;
-use crate::ui::{Look, SEMIBOLD};
+use crate::ui::{
+    Action, ActionBar, ActionKind, ActionState, Ctx, Field, FieldState, Line, SEMIBOLD,
+};
 
-use super::super::{Dialog, DialogMsg, MasterChoice};
-use super::msg;
+use super::super::{Dialog, DialogFeedback, DialogMsg, MasterChoice};
+use crate::projects::CatalogMsg;
+
+fn msg(message: DialogMsg) -> Message {
+    Message::Catalog(CatalogMsg::Dialog(message))
+}
 
 fn input<'a>(
-    l: Look,
+    l: Ctx,
     hint: &'a str,
     value: &'a str,
     on: fn(String) -> DialogMsg,
 ) -> Element<'a, Message> {
-    text_input(hint, value)
-        .on_input(move |s| msg(on(s)))
-        .on_submit(msg(DialogMsg::Register))
-        .size(l.ui(13.0))
-        .padding([6, 10])
-        .style(theme::field(l.pal))
-        .into()
+    Field::new(
+        l,
+        hint,
+        "",
+        value,
+        FieldState::Editable(Box::new(move |s| msg(on(s)))),
+    )
+    .on_submit(msg(DialogMsg::Register))
+    .into()
 }
 
-pub(super) fn form<'a>(app: &'a App, l: Look, dialog: &'a Dialog) -> Element<'a, Message> {
+pub(super) fn form<'a>(app: &'a App, l: Ctx, dialog: &'a Dialog) -> Element<'a, Message> {
     let p = l.pal;
     let mut col = column![
         l.label("REGISTER A REPOSITORY", 11.0, p.faint)
             .font(SEMIBOLD)
     ]
-    .spacing(8);
+    .spacing(Spacing::Md.pixels());
     if app.model.masters.len() > 1 {
         let masters: Vec<MasterChoice> = app
             .model
@@ -45,12 +54,14 @@ pub(super) fn form<'a>(app: &'a App, l: Look, dialog: &'a Dialog) -> Element<'a,
         let selected = dialog
             .master
             .and_then(|id| masters.iter().find(|m| m.0 == id).cloned());
-        col = col.push(crate::app::pick_button(
+        col = col.push(crate::ui::select(
             l,
             "Master",
             masters,
             selected.as_ref(),
+            ToString::to_string,
             |m| msg(DialogMsg::Master(m)),
+            client_present::Wording::label("No masters are registered"),
         ));
     }
     col = col
@@ -63,19 +74,64 @@ pub(super) fn form<'a>(app: &'a App, l: Look, dialog: &'a Dialog) -> Element<'a,
         ))
         .push(input(
             l,
-            "Default branch (detected when empty)",
+            "Default Git branch (optional)",
             &dialog.branch,
             DialogMsg::Branch,
         ));
-    let ready = app.sink.is_some() && dialog.mutation(&app.model).is_some();
-    let register = button(l.label("Register", 12.5, if ready { p.text } else { p.faint }))
-        .padding([5, 12])
-        .style(theme::outline(p))
-        .on_press_maybe(ready.then(|| msg(DialogMsg::Register)));
-    let mut foot = row![].spacing(8).align_y(Center);
+    let state = if dialog.registering.is_some() {
+        ActionState::Pending
+    } else if app.sink.is_none() {
+        ActionState::Disabled(client_present::Wording::label(
+            "Connect hn-code before registering a project",
+        ))
+    } else if dialog.mutation(&app.model).is_none() {
+        ActionState::Disabled(client_present::Wording::label(
+            "Enter a project name and the full repository path",
+        ))
+    } else {
+        ActionState::Enabled(msg(DialogMsg::Register))
+    };
     if let Some(note) = &dialog.note {
-        foot = foot.push(l.label(note.as_str(), 12.0, p.muted));
+        let severity = match note {
+            DialogFeedback::Registered(_) | DialogFeedback::Unarchived(_) => {
+                crate::app::Severity::Info
+            }
+            DialogFeedback::MissingRegistrationFields
+            | DialogFeedback::ActiveSessions(_)
+            | DialogFeedback::UnarchiveFailed(_) => crate::app::Severity::Warning,
+            DialogFeedback::UnexpectedReply | DialogFeedback::RegisterFailed(_) => {
+                crate::app::Severity::Error
+            }
+        };
+        col = col.push(crate::ui::notice(l, severity, &note.wording(), []));
     }
-    foot = foot.push(Space::new().width(Fill)).push(register);
-    col.push(foot).into()
+    col.push(ActionBar::new(
+        l,
+        Line::new(l, ""),
+        [Action::new("Register", ActionKind::Primary, state)],
+    ))
+    .into()
+}
+
+impl DialogFeedback {
+    pub(crate) fn wording(&self) -> client_present::Wording {
+        use client_present::Wording;
+        let headline = match self {
+            Self::MissingRegistrationFields => {
+                return Wording::label("Name, path and master are required");
+            }
+            Self::Registered(name) => format!("Registered {}", client_present::project_name(name)),
+            Self::Unarchived(name) => format!("Unarchived {}", client_present::project_name(name)),
+            Self::UnexpectedReply => return Wording::label("The master sent an unexpected reply"),
+            Self::RegisterFailed(failure) => return client_present::failure(failure, None),
+            Self::ActiveSessions(count) => crate::projects::archive_blocked(*count),
+            Self::UnarchiveFailed(failure) => crate::projects::unarchive::conflict_note(failure)
+                .unwrap_or_else(|| crate::errors::human_failure(failure)),
+        };
+        Wording {
+            headline: headline.into(),
+            detail: None,
+            next: None,
+        }
+    }
 }

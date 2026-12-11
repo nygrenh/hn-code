@@ -3,28 +3,71 @@ use crate::prelude::*;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
-use iced::advanced::widget::{self, Tree};
+use iced::advanced::widget::{self, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, overlay};
 use iced::{Element, Event, Length, Rectangle, Size, Vector, mouse};
 
-use super::super::Message;
+use super::super::{CommandId, Message};
+use super::LayerId;
 
 pub(crate) fn gate(content: Element<'_, Message>, active: bool) -> Element<'_, Message> {
-    Element::new(Gate { content, active })
+    mounted_gate(content, active, None)
+}
+
+pub(in crate::app) fn mounted_gate(
+    content: Element<'_, Message>,
+    active: bool,
+    id: Option<LayerId>,
+) -> Element<'_, Message> {
+    Element::new(Gate {
+        content,
+        active,
+        key: id.map(Key::Layer),
+    })
+}
+
+/// Preserves active input only while the widget represents the same item.
+pub(crate) fn item_gate(content: Element<'_, Message>, key: String) -> Element<'_, Message> {
+    Element::new(Gate {
+        content,
+        active: true,
+        key: Some(Key::Item(key)),
+    })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Key {
+    Layer(LayerId),
+    Item(String),
 }
 
 struct Gate<'a> {
     content: Element<'a, Message>,
     active: bool,
+    key: Option<Key>,
 }
 
 impl Widget<Message, iced::Theme, iced::Renderer> for Gate<'_> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Option<Key>>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(self.key.clone())
+    }
+
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
     }
 
     fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
+        let owner = tree.state.downcast_mut::<Option<Key>>();
+        if *owner == self.key {
+            tree.diff_children(std::slice::from_ref(&self.content));
+        } else {
+            *owner = self.key.clone();
+            tree.children = self.children();
+        }
     }
 
     fn size(&self) -> Size<Length> {
@@ -92,6 +135,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Gate<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if let Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) = event
+            && CommandId::from_key(key.as_ref(), *modifiers).is_some()
+        {
+            return;
+        }
         if (self.active
             || matches!(
                 event,
@@ -144,3 +192,6 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Gate<'_> {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -133,6 +133,7 @@ impl App {
                 }
             }
             Message::DropPane(src, target) => {
+                self.active_pane = src;
                 self.layout = apply(&self.layout, src, target, self.next_split);
                 self.next_split = self.next_split.next();
                 self.layout_version += 1;

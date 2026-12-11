@@ -3,12 +3,10 @@ use crate::prelude::*;
 
 use client_present::{NextStep, Wording};
 use client_state::re_exports::MasterId;
-use iced::widget::{button, column, container, row};
-use iced::{Element, Fill};
+use iced::Element;
 
 use crate::connection::ConnMsg;
-use crate::theme;
-use crate::ui::Look;
+use crate::ui::Ctx;
 
 use super::super::Message;
 use super::{Cause, Notice, Severity};
@@ -138,49 +136,50 @@ fn attribution(model: &crate::model::Model, notice: &Notice) -> Option<String> {
         .map(|master| crate::labels::master_label(model, master))
 }
 
-pub(in crate::app) fn view(app: &crate::app::App, l: Look) -> Element<'_, Message> {
-    let p = l.pal;
-    let rows = app.notices.shown.iter().map(|notice| {
-        let color = match notice.severity {
-            Severity::Info => p.accent,
-            Severity::Warning => p.amber,
-            Severity::Error => p.red,
-        };
-        let wording = notice.cause.wording(notice.master);
-        let mut text = column![l.label(wording.headline.into_owned(), 13.0, p.text)];
-        if let Some(detail) = wording.detail {
-            text = text.push(l.label(detail.into_owned(), 11.5, p.muted));
-        }
+pub(in crate::app) fn view(app: &crate::app::App, ctx: Ctx) -> Element<'_, Message> {
+    use crate::ui::{Action, ActionKind, ActionState, notice};
+
+    if app.notices.shown.is_empty() {
+        return iced::widget::Space::new().into();
+    }
+    let rows = app.notices.shown.iter().map(|record| {
+        let mut wording = record.cause.wording(record.master);
+        let mut details: Vec<String> = wording
+            .detail
+            .take()
+            .map(|text| text.into_owned())
+            .into_iter()
+            .collect();
         let context = [
-            attribution(&app.model, notice),
-            notice.at.map(|at| l.clock.when(at)),
+            attribution(&app.model, record),
+            record.at.map(|at| ctx.clock.when(at)),
         ]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
         if !context.is_empty() {
-            text = text.push(l.label(context, 10.5, p.faint));
+            details.push(context);
         }
-        let mut bar = row![text.width(Fill)].spacing(8);
-        if let Some((label, msg)) = action(notice, wording.next) {
-            bar = bar.push(
-                button(l.label(label, 12.0, p.text))
-                    .style(theme::outline(p))
-                    .on_press(msg),
-            );
+        if !details.is_empty() {
+            wording.detail = Some(details.join("\n").into());
         }
-        let bar = bar.push(
-            button(l.label("Dismiss", 12.0, color))
-                .style(theme::ghost(p, false, theme::R_SM))
-                .on_press(Message::DismissNotice(notice.id)),
-        );
-        container(bar)
-            .padding([6, 12])
-            .style(theme::flat(theme::alpha(color, 0.12)))
-            .into()
+        let follow_up = action(record, wording.next).map(|(label, message)| {
+            Action::new(label, ActionKind::Secondary, ActionState::Enabled(message))
+        });
+        let actions = follow_up.into_iter().chain([Action::new(
+            "Dismiss",
+            ActionKind::Ghost,
+            ActionState::Enabled(Message::DismissNotice(record.id)),
+        )]);
+        crate::app::layers::item_gate(
+            notice(ctx, record.severity, &wording, actions),
+            format!("notice:{:?}", record.id),
+        )
     });
-    column(rows).spacing(3).into()
+    crate::ui::Scroll::new(ctx, iced::widget::column(rows))
+        .max_height(104.0)
+        .into()
 }
 
 #[cfg(test)]

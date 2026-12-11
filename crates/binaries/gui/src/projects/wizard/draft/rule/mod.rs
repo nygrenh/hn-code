@@ -66,26 +66,50 @@ impl Default for RuleDraft {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RuleIssue {
+    MissingTool,
+    MissingCommand,
+    MissingPath,
+    Limit(usize),
+}
+
+impl RuleIssue {
+    pub(crate) fn wording(self) -> client_present::Wording {
+        use client_present::Wording;
+        match self {
+            Self::MissingTool => Wording::label("Name a tool, or use * for any tool"),
+            Self::MissingCommand => Wording::label("Enter the start of the command")
+                .with_detail("For example, cargo test."),
+            Self::MissingPath => {
+                Wording::label("Enter a path pattern").with_detail("For example, src/**.")
+            }
+            Self::Limit(maximum) => Wording::label("Too many permission rules")
+                .with_detail(format!("A session can have at most {maximum} rules.")),
+        }
+    }
+}
+
 impl RuleDraft {
     /// The rule, or why it cannot be added yet.
-    pub(crate) fn build(&self) -> Result<AllowRule, &'static str> {
+    pub(crate) fn build(&self) -> Result<AllowRule, RuleIssue> {
         let tool = self.tool.trim();
         if tool.is_empty() {
-            return Err("Name a tool, or use * for any tool");
+            return Err(RuleIssue::MissingTool);
         }
         let matcher = match self.kind {
             RuleKind::Any => RuleMatcher::Any,
             RuleKind::Command => {
                 let words: Vec<String> = self.text.split_whitespace().map(str::to_owned).collect();
                 if words.is_empty() {
-                    return Err("Enter the start of the command, for example cargo test");
+                    return Err(RuleIssue::MissingCommand);
                 }
                 RuleMatcher::ArgvPrefix(words)
             }
             RuleKind::Path => {
                 let glob = self.text.trim();
                 if glob.is_empty() {
-                    return Err("Enter a path pattern, for example src/**");
+                    return Err(RuleIssue::MissingPath);
                 }
                 RuleMatcher::PathGlob(glob.to_owned())
             }

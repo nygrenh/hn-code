@@ -2,12 +2,14 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use iced::widget::{Space, column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
-use crate::ui::Look;
-use crate::wizard::{Chrome, Nav, Submission, done_screen, frame, modal, outline};
+use crate::ui::Ctx;
+use crate::wizard::{Chrome, Nav, Submission, Surface, done_screen, frame, outline};
 
 use super::super::{Field, ProfileForm, ProfilesMsg, Step};
 use super::{msg, steps};
@@ -30,9 +32,17 @@ pub(super) fn shown(app: &App, form: &ProfileForm, step: Step, field: Field) -> 
     app.profile_issue(form, step, field)
 }
 
-pub(super) fn page<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(super) fn page<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     if matches!(form.flow.submission, Submission::Done) {
-        return modal(l, done(app, l, form));
+        return crate::ui::Modal::new(
+            l,
+            "Model profiles",
+            crate::ui::ModalSize::Medium,
+            done(app, l, form),
+            [],
+            None,
+        )
+        .into();
     }
     let step = form.current_step();
     let primary = if step != Step::Review {
@@ -57,10 +67,10 @@ pub(super) fn page<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
         back: true,
         wrap: nav,
     };
-    modal(l, frame(l, chrome))
+    frame(l, chrome, Surface::Overlay)
 }
 
-fn done<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+fn done<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let name = form
         .editing
         .as_ref()
@@ -100,7 +110,7 @@ fn done<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message
         container(main).height(Fill),
         row![Space::new().width(Fill), outline(l, "Close", nav(Nav::Esc)),].align_y(Center),
     ]
-    .spacing(12)
+    .spacing(Spacing::Md.pixels())
     .height(Fill)
     .into()
 }

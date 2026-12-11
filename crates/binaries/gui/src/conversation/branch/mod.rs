@@ -3,20 +3,21 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::re_exports::TurnId;
 use client_state::view::{
     ContentView, MessageOrigin, SessionView, TranscriptEntry, TurnState, TurnView,
 };
-use iced::widget::{Space, button, row};
-use iced::{Center, Color, Element};
+use iced::widget::{Space, row};
+use iced::{Center, Element};
 
 use crate::app::Message;
-use crate::icons::{Icon, icon};
+use crate::icons::Icon;
 use crate::projects::CatalogMsg;
-use crate::theme;
-use crate::ui::{Look, MONO};
+use crate::ui::{Action, ActionKind, ActionState, MONO, Tip};
 
-use super::entries::Ctx;
+use super::entries::TranscriptCtx;
 
 /// The leaf to make active when `turn` moves to its earlier or later
 /// (`later`) sibling: that sibling's newest leaf. `None` at either end.
@@ -55,18 +56,15 @@ pub(crate) fn opening_message(turn: &TurnView) -> Option<String> {
     })
 }
 
-fn small<'a>(l: Look, label: &'a str, on: Option<Message>) -> Element<'a, Message> {
-    let p = l.pal;
-    let color = if on.is_some() { p.muted } else { p.faint };
-    let b = button(l.label(label, 12.0, color))
-        .padding([1, 6])
-        .style(theme::ghost(p, false, theme::R_SM))
-        .on_press_maybe(on);
-    l.fx(b, Color::TRANSPARENT, p.hover, theme::R_SM)
+fn state(on: Option<Message>, reason: &'static str) -> ActionState {
+    on.map_or_else(
+        || ActionState::Disabled(client_present::Wording::label(reason)),
+        ActionState::Enabled,
+    )
 }
 
 /// `‹ n/m ›` for a turn with siblings; `None` without a fork.
-pub(super) fn nav<'a>(cx: Ctx<'a>, turn: &TurnView) -> Option<Element<'a, Message>> {
+pub(super) fn nav<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Element<'a, Message>> {
     let l = cx.look;
     let position = cx.view.branch_position(turn.id)?;
     if position.count < 2 {
@@ -83,25 +81,37 @@ pub(super) fn nav<'a>(cx: Ctx<'a>, turn: &TurnView) -> Option<Element<'a, Messag
     let at = format!("{}/{}", position.index.saturating_add(1), position.count);
     Some(
         row![
-            small(l, "‹", step(false)),
+            Action::icon_only(
+                Icon::ChevronLeft,
+                Tip::new("Previous response"),
+                ActionKind::Ghost,
+                state(step(false), "No previous response is available")
+            )
+            .view(l),
             l.label(at, 11.5, l.pal.muted).font(MONO),
-            small(l, "›", step(true)),
+            Action::icon_only(
+                Icon::ChevronRight,
+                Tip::new("Next response"),
+                ActionKind::Ghost,
+                state(step(true), "No later response is available")
+            )
+            .view(l),
         ]
-        .spacing(2)
+        .spacing(Spacing::Xs.pixels())
         .align_y(Center)
         .into(),
     )
 }
 
 /// The row under a turn: branch navigation and, on the last turn, Regenerate.
-pub(super) fn footer<'a>(cx: Ctx<'a>, turn: &TurnView) -> Option<Element<'a, Message>> {
+pub(super) fn footer<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Element<'a, Message>> {
     let l = cx.look;
     let nav = nav(cx, turn);
     let last = cx.regenerate == Some(turn.id);
     if nav.is_none() && !last {
         return None;
     }
-    let mut line = row![].spacing(8).align_y(Center);
+    let mut line = row![].spacing(Spacing::Md.pixels()).align_y(Center);
     if let Some(nav) = nav {
         line = line.push(nav);
     }
@@ -111,27 +121,28 @@ pub(super) fn footer<'a>(cx: Ctx<'a>, turn: &TurnView) -> Option<Element<'a, Mes
             .then_some(Message::Catalog(CatalogMsg::Regenerate(
                 cx.session, turn.id,
             )));
-        let p = l.pal;
-        let b = button(
-            row![
-                icon(Icon::Refresh, 12.0, p.muted),
-                l.label("Regenerate", 12.0, p.muted)
-            ]
-            .spacing(5)
-            .align_y(Center),
-        )
-        .padding([2, 8])
-        .style(theme::ghost(p, false, theme::R_SM))
-        .on_press_maybe(on);
-        line = line.push(l.fx(b, Color::TRANSPARENT, p.hover, theme::R_SM));
+        line = line.push(
+            Action::new(
+                "Regenerate",
+                ActionKind::Secondary,
+                state(on, "Connect hn-code to regenerate this response"),
+            )
+            .icon(Icon::Refresh)
+            .view(l),
+        );
     }
     Some(line.push(Space::new()).into())
 }
 
 /// The Edit button of a turn's opening message.
-pub(super) fn edit_button<'a>(cx: Ctx<'a>, turn: TurnId) -> Element<'a, Message> {
+pub(super) fn edit_button<'a>(cx: TranscriptCtx<'a>, turn: TurnId) -> Element<'a, Message> {
     let on = cx
         .connected
         .then_some(Message::Catalog(CatalogMsg::EditStart(cx.session, turn)));
-    small(cx.look, "Edit", on)
+    Action::new(
+        "Edit",
+        ActionKind::Ghost,
+        state(on, "Connect hn-code to edit and resend"),
+    )
+    .view(cx.look)
 }

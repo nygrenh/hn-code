@@ -2,14 +2,16 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement};
 use iced::Element;
-use iced::widget::{button, column, row};
+use iced::widget::{column, row};
 
 use crate::app::{App, Message};
 use crate::profiles::params::efforts;
 use crate::theme;
-use crate::ui::Look;
+use crate::ui::Ctx;
 use crate::wizard::{choice_card, field};
 
 use super::super::super::{Field, ParamsMsg, ProfileForm, ProfilesMsg, ReasoningMode, Step};
@@ -21,7 +23,7 @@ fn mode(mode: ReasoningMode) -> Message {
     msg(ProfilesMsg::Params(ParamsMsg::Mode(mode)))
 }
 
-pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let d = &form.params;
     let support = form.picked_model().and_then(|m| m.reasoning.as_ref());
@@ -106,42 +108,27 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
     stack(items)
 }
 
-fn effort_row<'a>(l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+fn effort_row<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let offered = form
         .picked_model()
         .and_then(|m| m.reasoning.as_ref())
         .map(|s| s.efforts.clone())
         .filter(|e| !e.is_empty());
-    let mut line = row![].spacing(6);
+    let mut line = row![].spacing(Spacing::Sm.pixels());
     for level in efforts(form.kind) {
         if offered.as_ref().is_some_and(|e| !e.contains(&level)) {
             continue;
         }
         let selected = form.params.effort == level;
-        let (fg, border) = if selected {
-            (p.accent, p.accent)
-        } else {
-            (p.muted, p.border)
-        };
         line = line.push(
-            button(l.label(
+            crate::ui::Action::new(
                 client_present::reasoning_level(level).headline.into_owned(),
-                12.5,
-                fg,
-            ))
-            .padding([4, 12])
-            .style(move |_, _| button::Style {
-                background: Some(p.raised.into()),
-                text_color: fg,
-                border: iced::Border {
-                    color: border,
-                    width: 1.0,
-                    radius: theme::R_MD.into(),
-                },
-                ..Default::default()
-            })
-            .on_press(msg(ProfilesMsg::Params(ParamsMsg::Effort(level)))),
+                crate::ui::ActionKind::Secondary,
+                crate::ui::ActionState::Enabled(msg(ProfilesMsg::Params(ParamsMsg::Effort(level)))),
+            )
+            .selected(selected)
+            .view(l),
         );
     }
     column![
@@ -152,6 +139,6 @@ fn effort_row<'a>(l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
             p.faint
         ),
     ]
-    .spacing(4)
+    .spacing(Spacing::Sm.pixels())
     .into()
 }

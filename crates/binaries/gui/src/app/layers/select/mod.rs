@@ -1,14 +1,11 @@
 //! A controlled choice list that participates in layer focus and dismissal.
 use crate::prelude::*;
 
-use std::fmt::Display;
-
-use iced::widget::{Space, button, column, container, row, scrollable};
+use iced::widget::column;
 use iced::{Element, Fill, Task};
 
-use crate::theme;
-use crate::ui::{Look, MEDIUM};
-use crate::wizard::{anchored, focus_card};
+use crate::ui::Ctx;
+use crate::wizard::anchored;
 
 use super::super::{App, Layer, LayerId, Message};
 
@@ -55,10 +52,6 @@ impl ChoiceEntry {
 pub(crate) enum ChoiceState {
     Enabled(Message),
     Disabled(client_present::Wording),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "pending action overflow uses this state")
-    )]
     Pending,
 }
 
@@ -71,36 +64,12 @@ pub(crate) enum ChoiceMsg {
     Close(LayerId),
 }
 
-pub(crate) fn pick_button<'a, T: Display + PartialEq>(
-    l: Look,
-    title: &str,
-    options: impl IntoIterator<Item = T>,
-    current: Option<&T>,
-    pick: impl Fn(T) -> Message,
-) -> Element<'a, Message> {
-    let p = l.pal;
-    let mut selected = 0;
-    let mut entries = Vec::new();
-    for option in options {
-        if current == Some(&option) {
-            selected = entries.len();
-        }
-        entries.push(ChoiceEntry {
-            label: option.to_string(),
-            state: ChoiceState::Enabled(pick(option)),
-        });
-    }
-    let label = current.map_or_else(|| title.to_owned(), ToString::to_string);
-    let menu = (!entries.is_empty()).then(|| {
-        Message::Choices(ChoiceMsg::Open(Box::new(Choices::new(
-            title, entries, selected,
-        ))))
-    });
-    button(l.label(format!("{label} ▾"), 12.0, p.text))
-        .padding([3, 8])
-        .style(theme::outline(p))
-        .on_press_maybe(menu)
-        .into()
+fn choice_control(id: LayerId, index: usize) -> String {
+    format!("choice:{id:?}:{index}")
+}
+
+fn close_control(id: LayerId) -> String {
+    format!("choice:{id:?}:close")
 }
 
 impl App {
@@ -128,6 +97,7 @@ impl App {
                     if let Some(index) = candidate {
                         menu.selected = index;
                     }
+                    return self.focus_choice();
                 }
             }
             ChoiceMsg::Pick(id, index) => {
@@ -143,6 +113,23 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    pub(crate) fn focus_choice(&self) -> Task<Message> {
+        let (Some(id), Some(Layer::Choices(menu))) = (self.layers.focus_key(), self.layers.top())
+        else {
+            return Task::none();
+        };
+        let widget = if menu
+            .entries
+            .get(menu.selected)
+            .is_some_and(ChoiceEntry::enabled)
+        {
+            choice_control(id, menu.selected)
+        } else {
+            close_control(id)
+        };
+        crate::ui::focus_control(widget)
     }
 
     fn pick_choice(&mut self, index: usize) -> Task<Message> {
@@ -162,59 +149,40 @@ impl App {
     }
 }
 
-pub(in crate::app) fn view<'a>(choices: &'a Choices, id: LayerId, l: Look) -> Element<'a, Message> {
-    let p = l.pal;
+pub(in crate::app) fn view<'a>(
+    choices: &'a Choices,
+    id: LayerId,
+    ctx: Ctx,
+) -> Element<'a, Message> {
+    use crate::ui::{Action, ActionKind, ActionState, Modal, ModalSize};
+
     let rows = choices.entries.iter().enumerate().map(|(index, entry)| {
-        let select = Message::Choices(ChoiceMsg::Pick(id, index));
-        let button = button(l.label(
-            entry.label.as_str(),
-            13.0,
-            if entry.enabled() { p.text } else { p.faint },
-        ))
-        .padding([4, 8])
-        .width(Fill)
-        .style(theme::nav(p, choices.selected == index))
-        .on_press_maybe(entry.enabled().then(|| select.clone()));
-        match &entry.state {
-            ChoiceState::Enabled(_) => focus_card(button, select, p.accent).into(),
-            ChoiceState::Disabled(reason) => l.tip(
-                button,
-                reason.headline.as_ref(),
-                None,
-                iced::widget::tooltip::Position::Bottom,
-            ),
-            ChoiceState::Pending => l.tip(
-                button,
-                "Waiting for confirmation",
-                None,
-                iced::widget::tooltip::Position::Bottom,
-            ),
-        }
+        let state = match &entry.state {
+            ChoiceState::Enabled(_) => {
+                ActionState::Enabled(Message::Choices(ChoiceMsg::Pick(id, index)))
+            }
+            ChoiceState::Disabled(reason) => ActionState::Disabled(reason.clone()),
+            ChoiceState::Pending => ActionState::Pending,
+        };
+        Action::new(entry.label.clone(), ActionKind::Ghost, state)
+            .id(choice_control(id, index))
+            .selected(choices.selected == index)
+            .width(Fill)
+            .view(ctx)
     });
-    let close_message = Message::Choices(ChoiceMsg::Close(id));
-    let close_button = button(l.label("Close", 12.0, p.muted))
-        .padding([3, 8])
-        .style(theme::outline(p))
-        .on_press(close_message.clone());
-    let content = column![
-        row![
-            l.label(choices.title.as_str(), 13.5, p.text).font(MEDIUM),
-            Space::new().width(Fill),
-            focus_card(close_button, close_message, p.accent),
-        ]
-        .align_y(iced::Center),
-        scrollable(column(rows).spacing(2)).height(Fill),
-    ]
-    .spacing(8);
-    let panel = container(anchored(content))
-        .max_width(360)
-        .max_height(300)
-        .padding(12)
-        .style(theme::bordered(p, p.surface, theme::R_MD));
-    container(panel)
-        .center(Fill)
-        .style(theme::flat(theme::alpha(p.bg, 0.55)))
-        .into()
+    let close = Message::Choices(ChoiceMsg::Close(id));
+    Modal::new(
+        ctx,
+        choices.title.clone(),
+        ModalSize::Small,
+        anchored(column(rows)),
+        [
+            Action::new("Close", ActionKind::Secondary, ActionState::Enabled(close))
+                .id(close_control(id)),
+        ],
+        None,
+    )
+    .into()
 }
 
 #[cfg(test)]
@@ -298,5 +266,94 @@ mod tests {
         drop(app.choices_update(ChoiceMsg::Pick(new, 0)));
         assert_ne!(app.sidebar, before);
         assert!(app.layers.choices().is_none());
+    }
+    #[test]
+    fn arrow_then_enter_activates_the_highlighted_choice() {
+        use iced::futures::{FutureExt, StreamExt};
+        use iced::keyboard::{self, Key, Location, Modifiers, key};
+        use iced::{Event, Font, Pixels, Size, mouse};
+        use iced_runtime::{
+            Action as Effect, task,
+            user_interface::{Cache, UserInterface},
+        };
+
+        let key_press = |named, code| keyboard::Event::KeyPressed {
+            key: Key::Named(named),
+            modified_key: Key::Named(named),
+            physical_key: key::Physical::Code(code),
+            location: Location::Standard,
+            modifiers: Modifiers::default(),
+            text: None,
+            repeat: false,
+        };
+        let run = |view: &mut UserInterface<'_, Message, iced::Theme, iced::Renderer>,
+                   renderer: &iced::Renderer,
+                   task| {
+            let Some(mut actions) = task::into_stream(task) else {
+                return;
+            };
+            while let Some(Some(effect)) = actions.next().now_or_never() {
+                if let Effect::Widget(mut operation) = effect {
+                    view.operate(renderer, operation.as_mut());
+                    while let iced::advanced::widget::operation::Outcome::Chain(mut next) =
+                        operation.finish()
+                    {
+                        view.operate(renderer, next.as_mut());
+                        operation = next;
+                    }
+                }
+            }
+        };
+        let model = crate::demo::model().unwrap();
+        let mut app = App::new(model, crate::persist::UiState::default(), true, None);
+        let width_before = app.sidebar;
+        let open = app.update(Message::Choices(ChoiceMsg::Open(Box::new(Choices::new(
+            "Commands",
+            vec![
+                ChoiceEntry {
+                    label: "Reset layout".into(),
+                    state: ChoiceState::Enabled(Message::ResetLayout),
+                },
+                ChoiceEntry {
+                    label: "Toggle sidebar".into(),
+                    state: ChoiceState::Enabled(Message::ToggleSidebar),
+                },
+            ],
+            0,
+        )))));
+        let mut renderer =
+            iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(14.0)));
+        let size = Size::new(480.0, 400.0);
+        let mut view = UserInterface::build(app.view(), size, Cache::default(), &mut renderer);
+        run(&mut view, &renderer, open);
+        let cache = view.into_cache();
+
+        let arrow = app.update(Message::Key(
+            key_press(key::Named::ArrowDown, key::Code::ArrowDown),
+            iced::event::Status::Ignored,
+        ));
+        let mut view = UserInterface::build(app.view(), size, cache, &mut renderer);
+        run(&mut view, &renderer, arrow);
+        let mut messages = Vec::new();
+        let mut clipboard = iced::advanced::clipboard::Null;
+        let _ = view.update(
+            &[Event::Keyboard(key_press(
+                key::Named::Enter,
+                key::Code::Enter,
+            ))],
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut clipboard,
+            &mut messages,
+        );
+        drop(view);
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Choices(ChoiceMsg::Pick(_, 1))]
+        ));
+        for message in messages {
+            drop(app.update(message));
+        }
+        assert_ne!(app.sidebar, width_before);
     }
 }

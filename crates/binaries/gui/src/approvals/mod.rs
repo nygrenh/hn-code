@@ -8,7 +8,6 @@ use client_state::view::{Actor, ApprovalState, IntentFailure, Q, Target};
 use crate::model::Model;
 
 pub(crate) use card::{CardCx, card};
-#[cfg(test)]
 pub(crate) use list::badge_text;
 pub(crate) use list::{badge, list};
 pub(crate) use resolved::resolution;
@@ -95,7 +94,7 @@ pub(crate) fn actor_text(by: Option<Actor>, here: bool) -> String {
         _ if here => "this device".into(),
         Some(Actor::Device(device)) => format!("device {device}"),
         Some(Actor::Master) => "the master".into(),
-        None => "another client".into(),
+        None => "another device".into(),
     }
 }
 

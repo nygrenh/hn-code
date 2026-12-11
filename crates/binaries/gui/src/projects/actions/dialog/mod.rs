@@ -39,7 +39,7 @@ impl App {
             DialogMsg::Unarchive(project) => self.project_unarchive(project),
             DialogMsg::Register => {
                 let Some(mutation) = dialog.mutation(&self.model) else {
-                    dialog.note = Some("Name, path and master are required".into());
+                    dialog.note = Some(crate::projects::DialogFeedback::MissingRegistrationFields);
                     return Task::none();
                 };
                 if dialog.registering.is_none()
@@ -47,7 +47,7 @@ impl App {
                     && let Some(dialog) = self.layers.dialog_mut()
                 {
                     dialog.registering = Some(id);
-                    dialog.note = Some("Registering…".into());
+                    dialog.note = None;
                 }
             }
         }

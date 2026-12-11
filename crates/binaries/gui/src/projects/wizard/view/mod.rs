@@ -1,14 +1,16 @@
 //! The wizard modal: pages, the done screen and the leave question.
 use crate::prelude::*;
 
-use iced::widget::{Space, column, container, row, text_input};
+use crate::ui::Spacing;
+
+use iced::widget::{Space, column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
 use crate::projects::CatalogMsg;
 use crate::theme;
-use crate::ui::Look;
-use crate::wizard::{Chrome, Nav, Submission, done_screen, frame, modal, outline};
+use crate::ui::{Ctx, Field, FieldState};
+use crate::wizard::{Chrome, Nav, Submission, Surface, done_screen, frame, outline};
 
 use super::{Kind, Leave, Page, Wizard, WizardMsg};
 
@@ -27,23 +29,37 @@ fn nav(nav: Nav) -> Message {
 
 /// A labelled-field text input in the wizard's style.
 pub(super) fn input<'a>(
-    l: Look,
+    l: Ctx,
     hint: &'a str,
     value: &'a str,
     on: fn(String) -> WizardMsg,
 ) -> Element<'a, Message> {
-    text_input(hint, value)
-        .on_input(move |s| m(on(s)))
-        .padding([7, 10])
-        .style(theme::field(l.pal))
-        .into()
+    Field::new(
+        l,
+        hint,
+        hint,
+        value,
+        FieldState::Editable(Box::new(move |s| m(on(s)))),
+    )
+    .quiet()
+    .into()
 }
 
 /// The wizard, when open and not waiting behind the model page.
-pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
+pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
     let w = app.layers.wizard()?;
     if matches!(w.flow.submission, Submission::Done) {
-        return Some(modal(l, done(app, l, w)));
+        return Some(
+            crate::ui::Modal::new(
+                l,
+                w.kind.title(),
+                crate::ui::ModalSize::Medium,
+                done(app, l, w),
+                [],
+                None,
+            )
+            .into(),
+        );
     }
     let body = match w.page() {
         Page::Folder | Page::Name | Page::Project => project::page(app, l, w),
@@ -69,11 +85,10 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
         back: true,
         wrap: nav,
     };
-    let col = column![frame(l, chrome)].spacing(10).height(Fill);
-    Some(modal(l, col.into()))
+    Some(frame(l, chrome, Surface::Overlay))
 }
 
-fn done<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+fn done<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let project = |w: &Wizard| {
         w.project
             .and_then(|id| app.model.list.projects.iter().find(|p| p.id == id))
@@ -98,7 +113,7 @@ fn done<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
     };
     let done = done_screen(l, headline, detail, action, nav(Nav::Primary));
     let mut col = column![container(done).height(Fill)]
-        .spacing(8)
+        .spacing(Spacing::Md.pixels())
         .align_x(Center);
     if w.kind == Kind::Project {
         col = col.push(outline(l, "Not now", nav(Nav::Cancel)));
@@ -107,7 +122,7 @@ fn done<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
 }
 
 /// The question shown when closing would leave something behind or unfinished.
-pub(crate) fn leave_question(app: &App, l: Look) -> Element<'_, Message> {
+pub(crate) fn leave_question(app: &App, l: Ctx) -> Element<'_, Message> {
     let Some(w) = app.layers.wizard() else {
         return iced::widget::Space::new().into();
     };
@@ -135,7 +150,7 @@ pub(crate) fn leave_question(app: &App, l: Look) -> Element<'_, Message> {
         }
         lines.push("Keep what exists, or remove it?".to_owned());
     }
-    let mut buttons = row![Space::new().width(Fill)].spacing(8);
+    let mut buttons = row![Space::new().width(Fill)].spacing(Spacing::Md.pixels());
     buttons = buttons.push(outline(
         l,
         if w.busy() { "Keep waiting" } else { "Go back" },
@@ -149,12 +164,12 @@ pub(crate) fn leave_question(app: &App, l: Look) -> Element<'_, Message> {
     if !w.busy() {
         buttons = buttons.push(outline(l, "Remove it", m(WizardMsg::Leave(Leave::Remove))));
     }
-    let mut col = column![].spacing(6);
+    let mut col = column![].spacing(Spacing::Sm.pixels());
     for line in lines {
         col = col.push(l.label(line, 13.0, p.text));
     }
     container(col.push(buttons).align_x(Center))
-        .padding(10)
+        .padding(Spacing::Md.pixels())
         .width(Fill)
         .style(theme::bordered(p, theme::alpha(p.amber, 0.14), theme::R_MD))
         .into()

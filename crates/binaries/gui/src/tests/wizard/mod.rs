@@ -156,15 +156,19 @@ fn keys_map_to_navigation() {
 #[test]
 fn the_frame_builds_for_every_state() {
     use crate::theme::Pal;
-    use crate::ui::Look;
-    use crate::wizard::{Chrome, frame};
+    use crate::ui::{Ctx, Look, SizeClass};
+    use crate::wizard::{Chrome, Surface, frame};
 
-    let l = Look::new(Pal::new(true), &crate::settings::Settings::default());
+    let l = Ctx {
+        look: Look::new(Pal::new(true), &crate::settings::Settings::default()),
+        size: SizeClass::Medium,
+        now: std::time::Instant::now(),
+    };
     let mut f = flow();
     f.touch();
     f.update(Nav::Cancel, None);
     let build = |f: &Flow, blocked: Option<String>| {
-        drop(frame::<crate::app::Message>(
+        drop(frame(
             l,
             Chrome {
                 title: "Test",
@@ -176,6 +180,7 @@ fn the_frame_builds_for_every_state() {
                 back: true,
                 wrap: |_| crate::app::Message::Noop,
             },
+            Surface::Overlay,
         ));
     };
     build(&f, Some("Fill in the name".into()));

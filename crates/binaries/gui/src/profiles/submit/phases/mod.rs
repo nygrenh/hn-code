@@ -49,7 +49,7 @@ impl App {
         let checked = match form.check(&self.model) {
             Ok(checked) => checked,
             Err(why) => {
-                form.note = Some(why.into());
+                form.note = Some(crate::profiles::ProfileFeedback::Invalid(why));
                 return;
             }
         };
@@ -72,7 +72,7 @@ impl App {
             }
         }
         if tasks.is_empty() {
-            form.note = Some("Nothing changed".into());
+            form.note = Some(crate::profiles::ProfileFeedback::NoChanges);
             return;
         }
         let labels: Vec<&str> = tasks.iter().map(|t| t.label()).collect();

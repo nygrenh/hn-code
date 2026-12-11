@@ -243,7 +243,14 @@ fn several_masters_need_one_chosen() {
     fill(&mut app, "gpt", "");
     app.profile_submit();
     assert!(recorder.take().is_empty());
-    let note = app.layers.profiles().unwrap().note.clone().unwrap();
+    let note = app
+        .layers
+        .profiles()
+        .unwrap()
+        .note
+        .as_ref()
+        .map(|note| crate::errors::wording_text(note.wording()))
+        .unwrap();
     assert!(note.starts_with("Choose which master"), "{note}");
     let form = app.layers.profiles().unwrap();
     let why = app.profile_blocked(form).unwrap();

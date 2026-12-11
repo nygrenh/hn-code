@@ -1,12 +1,10 @@
 //! Confirmation owned by the active editor's layer.
 use crate::prelude::*;
 
-use iced::widget::{column, container, row};
-use iced::{Element, Fill, Task};
+use iced::{Element, Task};
 
-use crate::theme;
-use crate::ui::{Look, MEDIUM};
-use crate::wizard::{Nav, outline};
+use crate::ui::Ctx;
+use crate::wizard::Nav;
 
 use super::super::{App, Layer, Message};
 
@@ -89,27 +87,38 @@ impl App {
     }
 }
 
-pub(in crate::app) fn view(app: &App, confirmation: Confirmation, l: Look) -> Element<'_, Message> {
-    let p = l.pal;
-    let body = match confirmation {
-        Confirmation::Discard => column![
-            l.label("Discard your changes?", 15.0, p.text).font(MEDIUM),
-            row![
-                outline(l, "Keep editing", Message::Confirm(ConfirmMsg::KeepEditing)),
-                outline(l, "Discard", Message::Confirm(ConfirmMsg::Discard))
-            ]
-            .spacing(8),
-        ]
-        .spacing(12)
+pub(in crate::app) fn view(app: &App, confirmation: Confirmation, l: Ctx) -> Element<'_, Message> {
+    use crate::ui::{Action, ActionKind, ActionState, Modal, ModalSize};
+
+    match confirmation {
+        Confirmation::Discard => Modal::new(
+            l,
+            "Discard your changes?",
+            ModalSize::Small,
+            crate::ui::para(l, "Your unsaved changes will be lost.", 12.5, l.pal.muted),
+            [
+                Action::new(
+                    "Discard",
+                    ActionKind::Danger,
+                    ActionState::Enabled(Message::Confirm(ConfirmMsg::Discard)),
+                ),
+                Action::new(
+                    "Keep editing",
+                    ActionKind::Secondary,
+                    ActionState::Enabled(Message::Confirm(ConfirmMsg::KeepEditing)),
+                ),
+            ],
+            None,
+        )
         .into(),
-        Confirmation::LeaveWizard => crate::projects::wizard::leave_question(app, l),
-    };
-    let panel = container(body)
-        .max_width(460)
-        .padding(18)
-        .style(theme::bordered(p, p.surface, theme::R_MD));
-    container(panel)
-        .center(Fill)
-        .style(theme::flat(theme::alpha(p.bg, 0.6)))
-        .into()
+        Confirmation::LeaveWizard => Modal::new(
+            l,
+            "Keep or remove your changes?",
+            ModalSize::Small,
+            crate::projects::wizard::leave_question(app, l),
+            [],
+            None,
+        )
+        .into(),
+    }
 }

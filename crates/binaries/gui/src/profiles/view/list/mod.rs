@@ -2,98 +2,96 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::re_exports::MasterId;
 use client_state::view::ProfileView;
-use iced::widget::{Space, button, column, row};
-use iced::{Center, Element, Fill};
+use iced::Element;
+use iced::widget::column;
 
 use crate::app::{App, Message};
 use crate::icons::Icon;
-use crate::theme;
-use crate::ui::{Look, MEDIUM, SEMIBOLD};
+use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, EmptyState, Line, ListRow, Tip};
 
 use super::super::ProfilesMsg;
 use super::msg;
 
 fn profile_line<'a>(
     app: &'a App,
-    l: Look,
+    l: Ctx,
     master: MasterId,
     profile: &'a ProfileView,
 ) -> Element<'a, Message> {
-    let p = l.pal;
     let key = if profile.has_secret {
         "API key stored"
     } else {
-        "no API key"
-    };
-    let small = |label: &'a str, m: ProfilesMsg| {
-        button(l.label(label, 11.5, p.muted))
-            .padding([2, 7])
-            .style(theme::ghost(p, false, theme::R_SM))
-            .on_press(msg(m))
+        "No API key"
     };
     let id = *profile.id.id();
-    let replace = app
-        .sink
-        .is_some()
-        .then(|| small("Replace key", ProfilesMsg::RekeyStart(master, id)));
     let editing = app
         .layers
         .profiles()
         .and_then(|form| form.editing.as_ref())
-        .is_some_and(|e| e.original.id == profile.id);
-    let edit =
-        (app.sink.is_some() && !editing).then(|| small("Edit", ProfilesMsg::EditStart(master, id)));
+        .is_some_and(|edit| edit.original.id == profile.id);
+    let mut actions = Vec::new();
+    if app.sink.is_some() {
+        if !editing {
+            actions.push(Action::new(
+                "Edit",
+                ActionKind::Primary,
+                ActionState::Enabled(msg(ProfilesMsg::EditStart(master, id))),
+            ));
+        }
+        actions.push(Action::new(
+            "Replace key",
+            ActionKind::Secondary,
+            ActionState::Enabled(msg(ProfilesMsg::RekeyStart(master, id))),
+        ));
+    }
     let kind = super::super::kind::label(app.catalog.offers.get(&master), profile.provider.kind());
-    let line = row![
-        l.label(profile.name.as_str(), 13.0, p.text).font(MEDIUM),
-        l.label(format!("{kind} · {}", profile.model), 12.0, p.muted),
-        Space::new().width(Fill),
-        l.label(key, 11.0, p.faint),
-    ]
-    .push(edit)
-    .push(replace)
-    .spacing(8)
-    .align_y(Center);
-    column![line].spacing(4).padding([4, 4]).into()
+    let body = ListRow::new(l, client_present::profile_name(&profile.name), actions)
+        .meta(format!("{kind} · {}", profile.model))
+        .badge(key);
+    crate::app::layers::item_gate(body.into(), format!("profile:{master}:{id}"))
 }
 
-pub(super) fn list<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
-    let p = l.pal;
-    let mut col = column![].spacing(2);
+pub(super) fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
+    let mut col = column![].spacing(Spacing::Sm.pixels());
     for master in &app.model.masters {
-        let refresh = l.icon_btn(
+        let reload = msg(ProfilesMsg::Refresh(master.id));
+        let refresh = Action::icon_only(
             Icon::Refresh,
-            12.0,
-            false,
-            msg(ProfilesMsg::Refresh(master.id)),
-        );
+            Tip::new("Refresh model profiles"),
+            ActionKind::Ghost,
+            ActionState::Enabled(reload.clone()),
+        )
+        .id(format!("refresh-profiles:{}", master.id));
+        let offer = app.catalog.offers.get(&master.id);
+        let profiles = offer
+            .map(|offer| offer.profiles.as_slice())
+            .unwrap_or_default();
+        let body = (!profiles.is_empty()).then(|| {
+            column(
+                profiles
+                    .iter()
+                    .map(|profile| profile_line(app, l, master.id, profile)),
+            )
+            .into()
+        });
+        let remote = app.profile_count_remote(master.id);
+        col = col.push(ActionBar::new(
+            l,
+            Line::new(l, crate::labels::master_label(&app.model, master.id)),
+            [refresh],
+        ));
         col = col.push(
-            row![
-                l.label(master.label.as_str(), 11.5, p.faint).font(SEMIBOLD),
-                Space::new().width(Fill),
-                refresh,
-            ]
-            .align_y(Center),
+            EmptyState::of(
+                &remote,
+                client_present::Wording::label("No model profiles yet"),
+                reload,
+            )
+            .view(l, body),
         );
-        let offers = app.catalog.offers.get(&master.id);
-        let profiles = offers.map(|o| o.profiles.as_slice()).unwrap_or_default();
-        if matches!(
-            app.profile_count_remote(master.id).fetch,
-            client_state::view::Fetch::Failed(_)
-        ) {
-            col = col.push(l.label(
-                "Could not read the profiles; refresh to try again",
-                12.0,
-                p.red,
-            ));
-        } else if profiles.is_empty() {
-            col = col.push(l.label("No model profiles yet", 12.0, p.faint));
-        }
-        for profile in profiles {
-            col = col.push(profile_line(app, l, master.id, profile));
-        }
     }
     col.into()
 }

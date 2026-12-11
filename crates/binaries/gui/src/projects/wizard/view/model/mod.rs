@@ -1,20 +1,22 @@
 //! The model and mode pages.
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{Fetch, Mode};
 use iced::widget::{Space, column, row};
 use iced::{Element, Fill};
 
 use crate::app::{App, Message};
 use crate::projects::ProfileChoice;
-use crate::ui::Look;
+use crate::ui::Ctx;
 use crate::wizard::{choice_card, field, outline, solid};
 
 use super::super::check::choice_of;
 use super::super::{Kind, Wizard, WizardMsg};
 use super::m;
 
-pub(super) fn model<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+pub(super) fn model<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
     let Some(master) = w.master else {
         return l.label("Connect a master first.", 13.0, p.amber).into();
@@ -42,7 +44,7 @@ pub(super) fn model<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mes
             ),
             row![solid(l, "Add a model", Some(m(WizardMsg::AddModel)))],
         ]
-        .spacing(10)
+        .spacing(Spacing::Md.pixels())
         .into(),
         (Some(_), _) => list(app, l, w, master),
     }
@@ -50,7 +52,7 @@ pub(super) fn model<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mes
 
 fn list<'a>(
     app: &'a App,
-    l: Look,
+    l: Ctx,
     w: &'a Wizard,
     master: client_state::re_exports::MasterId,
 ) -> Element<'a, Message> {
@@ -58,7 +60,7 @@ fn list<'a>(
         .wizard_profile(w)
         .as_ref()
         .and_then(ProfileChoice::profile);
-    let mut cards = column![].spacing(6);
+    let mut cards = column![].spacing(Spacing::Sm.pixels());
     for profile in app
         .catalog
         .offers
@@ -87,7 +89,7 @@ fn list<'a>(
         field(l, "Model", Some(help), None, cards),
         row![outline(l, "Add another model", m(WizardMsg::AddModel))],
     ]
-    .spacing(12)
+    .spacing(Spacing::Md.pixels())
     .into()
 }
 
@@ -106,7 +108,7 @@ const fn explain(mode: Mode) -> &'static str {
     }
 }
 
-pub(super) fn mode<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+pub(super) fn mode<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
     let label = app.wizard_master_label(w.master);
     let modes = w
@@ -119,7 +121,7 @@ pub(super) fn mode<'a>(app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Mess
             .label(format!("Reading what {label} offers…"), 13.0, p.amber)
             .into();
     }
-    let mut cards = column![].spacing(6);
+    let mut cards = column![].spacing(Spacing::Sm.pixels());
     for mode in modes {
         let title = crate::labels::mode_name(mode);
         let detail = explain(mode);

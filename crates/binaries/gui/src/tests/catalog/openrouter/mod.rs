@@ -242,6 +242,13 @@ fn a_form_without_a_provider_is_refused() {
     pm(&mut app, ProfilesMsg::Model("m".into()));
     app.profile_submit();
     assert!(recorder.take().is_empty());
-    let note = app.layers.profiles().unwrap().note.clone().unwrap();
+    let note = app
+        .layers
+        .profiles()
+        .unwrap()
+        .note
+        .as_ref()
+        .map(|note| crate::errors::wording_text(note.wording()))
+        .unwrap();
     assert!(note.starts_with("Choose a provider"), "{note}");
 }

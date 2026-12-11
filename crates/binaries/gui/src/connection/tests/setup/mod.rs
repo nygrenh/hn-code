@@ -98,7 +98,7 @@ fn local_start_failure_allows_retry_and_stale_results_are_ignored() {
     let (mut app, _) = app_with(None);
     send(&mut app, ConnMsg::AddOpen);
     app.connection.starting_local = true;
-    send(&mut app, ConnMsg::LocalStarted(Err("timed out".into())));
+    send(&mut app, ConnMsg::LocalStarted(Err(failure("timed out"))));
     assert!(!app.connection.starting_local);
     assert!(status(&app).contains("did not start"));
     assert!(status(&app).contains("timed out"));
@@ -138,10 +138,7 @@ fn closing_during_local_start_waits_for_the_startup_result() {
 fn failed_credential_save_unlocks_pairing_and_explains() {
     let (mut app, _) = app_with(None);
     app.connection.pairing = Some(master());
-    send(
-        &mut app,
-        ConnMsg::CredentialSaveFailed(master(), "disk full".into()),
-    );
+    send(&mut app, ConnMsg::CredentialSaveFailed(master()));
     assert!(app.connection.pairing.is_none());
     assert!(status(&app).contains("paste a new connection link"));
     assert!(

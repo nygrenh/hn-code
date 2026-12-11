@@ -8,7 +8,9 @@ use iced::Task;
 
 use crate::app::{App, Link, Message};
 
-use crate::errors::with_reason;
+use std::sync::Arc;
+
+use super::status::{Operation, Status};
 
 use super::{ConnMsg, Detail, RemoveAsk, Request, Toggle, entries};
 
@@ -34,17 +36,11 @@ impl App {
                     c.pairing = None;
                 }
             }
-            ConnMsg::CredentialSaveFailed(master, reason) => {
+            ConnMsg::CredentialSaveFailed(master) => {
                 if c.pairing == Some(master) {
                     c.pairing = None;
                 }
-                let text = with_reason(
-                    "The connection could not be saved on this computer",
-                    &reason,
-                );
-                c.fail(format!(
-                    "{text} Fix that, then paste a new connection link."
-                ));
+                c.feedback(Status::CredentialStore);
                 self.notice(
                     crate::app::Severity::Error,
                     crate::app::Cause::CredentialStore,
@@ -119,20 +115,21 @@ impl App {
             ConnMsg::Added(Ok(_)) => {}
             ConnMsg::Added(Err(reason)) => {
                 c.pairing = None;
-                c.fail(with_reason("The master was not added", &reason));
+                c.feedback(Status::local(Operation::Add, reason));
             }
             ConnMsg::Connect(master) => self.plain_intent(Intent::Connect(master)),
             ConnMsg::Disconnect(master) => self.plain_intent(Intent::Disconnect(master)),
             ConnMsg::AutoConnect(master, on) => return self.set_auto_connect(master, on),
             ConnMsg::AutoConnectSaved(master, Ok(on)) => {
                 c.auto_connect.insert(master, Toggle { on, saving: false });
-                let when = if on { "connects" } else { "stays offline" };
-                let label = c.label(master);
-                c.ok(format!("{label} {when} when hn-code starts"));
+                c.feedback(Status::PreferenceSaved {
+                    label: c.label(master),
+                    auto: on,
+                });
             }
             ConnMsg::AutoConnectSaved(master, Err(reason)) => {
                 c.auto_connect.remove(&master);
-                c.fail(with_reason("The setting was not saved", &reason));
+                c.feedback(Status::local(Operation::SavePreference, reason));
             }
             ConnMsg::RemoveAsk(master) => {
                 self.layers.set_remove_master(Some(RemoveAsk {
@@ -244,7 +241,7 @@ impl App {
         let name = edit.name.trim().to_owned();
         if name.is_empty() || name.len() > MAX_LABEL {
             self.connection
-                .fail(format!("A device name is 1 to {MAX_LABEL} characters."));
+                .feedback(Status::InvalidDeviceName(MAX_LABEL));
             return;
         }
         let target = edit.target;
@@ -275,7 +272,7 @@ impl App {
         }
         if label.len() > MAX_LABEL {
             self.connection
-                .fail(format!("A name is at most {MAX_LABEL} bytes"));
+                .feedback(Status::InvalidInviteLabel(MAX_LABEL));
             return false;
         }
         let ttl_s = ttl_minutes.clamp(1, 15) * 60;
@@ -290,21 +287,19 @@ impl App {
     /// Submits an intent nobody waits on; a refusal becomes the status.
     pub(super) fn plain_intent(&mut self, intent: Intent) {
         let Some(sink) = &self.sink else {
-            self.connection
-                .fail("hn-code is not connected to its background service. Restart hn-code.");
+            self.connection.feedback(Status::Offline);
             return;
         };
         if let Err(error) = sink.submit(intent) {
             self.connection
-                .fail(with_reason("The request was not sent", &error.to_string()));
+                .feedback(Status::local(Operation::Submit, Arc::new(error)));
         }
     }
 
     /// Submits a connection action and binds replies for the active flow.
     pub(crate) fn track(&mut self, intent: Intent, request: Request) -> bool {
         let Some(sink) = &self.sink else {
-            self.connection
-                .fail("hn-code is not connected to its background service. Restart hn-code.");
+            self.connection.feedback(Status::Offline);
             return false;
         };
         match sink.submit(intent) {
@@ -326,7 +321,7 @@ impl App {
             }
             Err(error) => {
                 self.connection
-                    .fail(with_reason("The request was not sent", &error.to_string()));
+                    .feedback(Status::local(Operation::Submit, Arc::new(error)));
                 false
             }
         }

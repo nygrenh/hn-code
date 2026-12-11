@@ -7,13 +7,11 @@ use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
     Intent, IntentFailure, IntentId, IntentReply, MasterPhase, Mutation, ProfileView, SecretBytes,
 };
-use iced::widget::{Space, button, column, container, row, text_input};
-use iced::{Center, Element, Fill};
+use iced::Element;
 
 use crate::app::{App, Message};
 use crate::connection::SecretText;
-use crate::theme;
-use crate::ui::Look;
+use crate::ui::{Action, ActionKind, ActionState, Ctx, Field, FieldState, Modal, ModalSize};
 
 use super::ProfilesMsg;
 
@@ -128,7 +126,7 @@ impl App {
             self.update_rekeyed_profile(profile.id.master(), profile);
             self.layers.set_rekey(None);
             if let Some(form) = self.layers.profiles_mut() {
-                form.note = Some(format!("Replaced the key of {}", profile.name));
+                form.note = Some(super::ProfileFeedback::KeyReplaced(profile.name.clone()));
             }
         } else if let Some(rekey) = self.layers.rekey_mut() {
             rekey.sending = None;
@@ -164,35 +162,7 @@ fn msg(m: ProfilesMsg) -> Message {
     Message::Profiles(m)
 }
 
-/// The new-key field under a profile, with Replace and Cancel.
-pub(super) fn field<'a>(l: Look, rekey: &'a Rekey) -> Element<'a, Message> {
-    let p = l.pal;
-    let input = text_input("New API key", rekey.secret.expose())
-        .id("profile-api-key")
-        .secure(true)
-        .on_input(|s| msg(ProfilesMsg::RekeySecret(SecretText::new(s))))
-        .on_submit(msg(ProfilesMsg::RekeySubmit))
-        .size(l.ui(13.0))
-        .padding([4, 8])
-        .style(theme::field(p));
-    let ready = rekey.sending.is_none() && !rekey.secret.is_blank();
-    let replace = button(l.label("Replace", 12.0, if ready { p.text } else { p.faint }))
-        .padding([3, 10])
-        .style(theme::outline(p))
-        .on_press_maybe(ready.then(|| msg(ProfilesMsg::RekeySubmit)));
-    let cancel = button(l.label("Cancel", 12.0, p.muted))
-        .padding([3, 10])
-        .style(theme::outline(p))
-        .on_press(msg(ProfilesMsg::RekeyCancel));
-    row![input, Space::new().width(4), replace, cancel]
-        .spacing(4)
-        .align_y(Center)
-        .width(Fill)
-        .into()
-}
-
-pub(crate) fn view<'a>(app: &'a App, l: Look, rekey: &'a Rekey) -> Element<'a, Message> {
-    let p = l.pal;
+pub(crate) fn view<'a>(app: &'a App, l: Ctx, rekey: &'a Rekey) -> Element<'a, Message> {
     let profile = app.catalog.offers.get(&rekey.master).and_then(|o| {
         o.profiles
             .iter()
@@ -203,22 +173,44 @@ pub(crate) fn view<'a>(app: &'a App, l: Look, rekey: &'a Rekey) -> Element<'a, M
         |profile| format!("Replace API key for {}", profile.name),
     );
     let status = rekey.issue_text();
-    let content = column![
-        l.label(title, 14.0, p.text),
-        field(l, rekey),
-        status.map(|detail| l.label(detail, 12.0, p.red)),
-        rekey
-            .sending
-            .is_some()
-            .then(|| l.label("Replacing the key…", 12.0, p.muted)),
-    ]
-    .spacing(8);
-    let panel = container(content)
-        .max_width(500)
-        .padding(16)
-        .style(theme::bordered(p, p.surface, theme::R_MD));
-    container(panel)
-        .center(Fill)
-        .style(theme::flat(theme::alpha(p.bg, 0.55)))
-        .into()
+    let save = msg(ProfilesMsg::RekeySubmit);
+    let field_state = if rekey.sending.is_some() {
+        FieldState::Disabled(client_present::Wording::label(
+            "Waiting for the master to save the key",
+        ))
+    } else {
+        FieldState::Editable(Box::new(|text| {
+            msg(ProfilesMsg::RekeySecret(SecretText::new(text)))
+        }))
+    };
+    let mut input = Field::new(l, "New API key", "", rekey.secret.expose(), field_state)
+        .id("profile-api-key")
+        .secure(true)
+        .on_submit(save.clone());
+    if let Some(detail) = status {
+        input = input.error(detail);
+    }
+    let state = if rekey.sending.is_some() {
+        ActionState::Pending
+    } else if rekey.secret.is_blank() {
+        ActionState::Disabled(client_present::Wording::label("Enter the new key"))
+    } else {
+        ActionState::Enabled(save)
+    };
+    Modal::new(
+        l,
+        title,
+        ModalSize::Small,
+        input,
+        [
+            Action::new("Replace", ActionKind::Primary, state),
+            Action::new(
+                "Cancel",
+                ActionKind::Secondary,
+                ActionState::Enabled(msg(ProfilesMsg::RekeyCancel)),
+            ),
+        ],
+        None,
+    )
+    .into()
 }

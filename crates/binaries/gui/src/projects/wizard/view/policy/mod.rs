@@ -1,13 +1,15 @@
 //! The permissions and title pages.
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::Mode;
-use iced::widget::{Space, button, column, row, text_input};
+use iced::widget::{Space, column, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
 use crate::theme;
-use crate::ui::Look;
+use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Field, FieldState, Line};
 use crate::wizard::{choice_card, field, outline};
 
 use super::super::{
@@ -15,7 +17,7 @@ use super::super::{
 };
 use super::{input, m};
 
-pub(super) fn title<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
+pub(super) fn title<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let error =
         (w.title.trim().chars().count() > 120).then(|| "A title is at most 120 characters".into());
     field(
@@ -27,9 +29,9 @@ pub(super) fn title<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
     )
 }
 
-pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<'a, Message> {
+pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
-    let mut col = column![].spacing(16);
+    let mut col = column![].spacing(Spacing::Lg.pixels());
     if w.mode != Mode::Agent {
         col = col.push(l.label(
             "In this mode hn-code cannot change anything, so these only matter if you switch to Agent later.",
@@ -37,7 +39,7 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<
             p.muted,
         ));
     }
-    let mut presets = column![].spacing(6);
+    let mut presets = column![].spacing(Spacing::Sm.pixels());
     for (preset, title, detail) in [
         (
             Preset::Ask,
@@ -85,14 +87,14 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Look, w: &'a Wizard) -> Element<
 }
 
 /// The session's existing rules, each with a Remove toggle.
-fn current<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
+fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
     let body: Element<'a, Message> = match (&w.existing, w.rules_failed) {
         (Some(rules), _) if rules.is_empty() => l
             .label("This session has no rules yet.", 12.5, p.muted)
             .into(),
         (Some(rules), _) => {
-            let mut col = column![].spacing(8);
+            let mut col = column![].spacing(Spacing::Md.pixels());
             for rule in rules {
                 let text = rule.matcher.clone().map_or_else(
                     || "A rule this version of hn-code cannot show".to_owned(),
@@ -106,17 +108,12 @@ fn current<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
                 );
                 let marked = w.remove.contains(&rule.id);
                 let label = if marked { "Keep it" } else { "Remove" };
-                col = col.push(
-                    row![
-                        l.label(text, 12.5, if marked { p.faint } else { p.text }),
-                        Space::new().width(Fill),
-                        button(l.label(label, 12.5, p.text))
-                            .padding([4, 10])
-                            .style(theme::outline(p))
-                            .on_press(m(WizardMsg::RuleToggle(rule.id))),
-                    ]
-                    .align_y(Center),
+                let edit = Action::new(
+                    label,
+                    ActionKind::Secondary,
+                    ActionState::Enabled(m(WizardMsg::RuleToggle(rule.id))),
                 );
+                col = col.push(ActionBar::new(l, Line::new(l, text), [edit]));
             }
             col.into()
         }
@@ -137,9 +134,9 @@ fn current<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
     )
 }
 
-fn rules<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
+fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
-    let mut col = column![].spacing(8);
+    let mut col = column![].spacing(Spacing::Md.pixels());
     for (index, rule) in w.rules.iter().enumerate() {
         col = col.push(
             row![
@@ -150,7 +147,7 @@ fn rules<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
             .align_y(Center),
         );
     }
-    let mut effects = row![].spacing(6);
+    let mut effects = row![].spacing(Spacing::Sm.pixels());
     for effect in EFFECTS {
         effects = effects.push(choice_button(
             l,
@@ -159,7 +156,7 @@ fn rules<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
             WizardMsg::RuleEffect(effect),
         ));
     }
-    let mut kinds = row![].spacing(6);
+    let mut kinds = row![].spacing(Spacing::Sm.pixels());
     for kind in RuleKind::ALL {
         kinds = kinds.push(choice_button(
             l,
@@ -192,28 +189,28 @@ fn rules<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
         col = col.push(input(l, hint, &w.rule.text, WizardMsg::RuleText));
     }
     if let Some(error) = &w.rule_error {
-        col = col.push(l.label(error.as_str(), 12.0, p.red));
+        col = col.push(crate::ui::para(
+            l,
+            crate::errors::wording_text(error.wording()),
+            12.0,
+            p.red,
+        ));
     }
     col = col.push(row![outline(l, "Add rule", m(WizardMsg::RuleAdd))]);
     col.into()
 }
 
-fn choice_button<'a>(
-    l: Look,
-    label: &'a str,
-    on: bool,
-    message: WizardMsg,
-) -> Element<'a, Message> {
-    let p = l.pal;
-    let color = if on { p.accent } else { p.muted };
-    button(l.label(label, 12.5, color))
-        .padding([5, 10])
-        .style(theme::outline(p))
-        .on_press(m(message))
-        .into()
+fn choice_button<'a>(l: Ctx, label: &'a str, on: bool, message: WizardMsg) -> Element<'a, Message> {
+    Action::new(
+        label,
+        ActionKind::Secondary,
+        ActionState::Enabled(m(message)),
+    )
+    .selected(on)
+    .view(l)
 }
 
-pub(super) fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
+pub(super) fn wait<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let keep = match w.kind {
         Kind::Settings(_) => "Keep the current wait",
         _ => "The usual wait",
@@ -241,7 +238,7 @@ pub(super) fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
             m(WizardMsg::Wait(Wait::Seconds))
         ),
     ]
-    .spacing(6);
+    .spacing(Spacing::Sm.pixels());
     if w.wait == Wait::Seconds {
         let error = w
             .wait_change()
@@ -252,10 +249,14 @@ pub(super) fn wait<'a>(l: Look, w: &'a Wizard) -> Element<'a, Message> {
             "Seconds",
             None::<&str>,
             error,
-            text_input("300", &w.wait_text)
-                .on_input(|s| m(WizardMsg::WaitSeconds(s)))
-                .padding([7, 10])
-                .style(theme::field(l.pal)),
+            Field::new(
+                l,
+                "Wait in seconds",
+                "300",
+                &w.wait_text,
+                FieldState::Editable(Box::new(|s| m(WizardMsg::WaitSeconds(s)))),
+            )
+            .quiet(),
         ));
     }
     field(

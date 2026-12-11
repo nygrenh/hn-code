@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use iced::widget::{button, container, pick_list, scrollable, text_editor, text_input};
+use iced::widget::{container, pick_list, scrollable, text_editor, text_input};
 use iced::{Background, Border, Color, Shadow, Theme, Vector, border, overlay::menu};
 
 use super::{Pal, R_MD, R_SM, alpha};
@@ -83,55 +83,6 @@ pub(crate) fn tooltip(p: Pal) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-// ---- buttons ----
-//
-// Hover and selected backgrounds are drawn by `anim::backdrop` so they can fade;
-// these styles only supply text color and the pressed state.
-
-fn base_btn(bg: Option<Color>, fg: Color, r: f32) -> button::Style {
-    button::Style {
-        background: bg.map(Background::Color),
-        text_color: fg,
-        border: border::rounded(r),
-        shadow: Shadow::default(),
-        snap: false,
-    }
-}
-
-fn pressed(p: Pal, st: button::Status) -> Option<Color> {
-    matches!(st, button::Status::Pressed).then_some(p.active)
-}
-
-pub(crate) fn ghost(p: Pal, on: bool, r: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, st| base_btn(pressed(p, st), if on { p.text } else { p.muted }, r)
-}
-
-pub(crate) fn nav(p: Pal, selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, st| {
-        base_btn(
-            pressed(p, st),
-            if selected { p.text } else { p.muted },
-            R_MD,
-        )
-    }
-}
-
-pub(crate) fn outline(p: Pal) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, st| {
-        let mut s = base_btn(pressed(p, st), p.muted, R_MD);
-        s.border = rounded(
-            if matches!(st, button::Status::Hovered) {
-                p.border_strong
-            } else {
-                p.border
-            },
-            1.0,
-            R_MD,
-        );
-        s
-    }
-}
-
 // ---- inputs ----
 
 pub(crate) fn field(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
@@ -145,17 +96,6 @@ pub(crate) fn field(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input
             1.0,
             R_MD,
         ),
-        icon: p.muted,
-        placeholder: p.faint,
-        value: p.text,
-        selection: alpha(p.accent, 0.3),
-    }
-}
-
-pub(crate) fn bare_input(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
-    move |_, _| text_input::Style {
-        background: Background::Color(Color::TRANSPARENT),
-        border: Border::default(),
         icon: p.muted,
         placeholder: p.faint,
         value: p.text,

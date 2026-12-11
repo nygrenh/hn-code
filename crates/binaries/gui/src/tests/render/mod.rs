@@ -9,6 +9,9 @@ use iced_runtime::user_interface::{Cache, UserInterface};
 use iced_tiny_skia::graphics::Viewport;
 
 use crate::ui::shadowed;
+mod harness;
+mod matrix;
+mod widgets;
 
 const W: u32 = 400;
 const H: u32 = 300;
@@ -139,29 +142,43 @@ fn a_transparent_or_unblurred_shadow_draws_little() {
 #[test]
 fn suspended_input_does_not_receive_focus_pointer_or_enter() {
     use crate::app::{Message, layers::gate};
+    use crate::ui::{Field, FieldState};
     use iced::advanced::widget::{
         Id, Operation,
         operation::{Outcome, focusable},
     };
     use iced::keyboard::{self, Key, Location, Modifiers, key};
-    use iced::widget::{column, text_input};
+    use iced::widget::column;
     use iced::{Event, Point};
 
+    let ctx = harness::context(Size::new(400.0, 300.0), true, 1.0);
     let root = column![
         gate(
-            text_input("Composer", "message")
-                .id("test-composer")
-                .on_input(Message::SearchChanged)
-                .on_submit(Message::JumpLatest)
-                .into(),
+            Field::new(
+                ctx,
+                "Composer",
+                "",
+                "message",
+                FieldState::Editable(Box::new(Message::SearchChanged))
+            )
+            .quiet()
+            .id("test-composer")
+            .on_submit(Message::JumpLatest)
+            .into(),
             false
         ),
         gate(
-            text_input("Rename", "new title")
-                .id("test-rename")
-                .on_input(Message::SearchChanged)
-                .on_submit(Message::ResetLayout)
-                .into(),
+            Field::new(
+                ctx,
+                "Rename",
+                "",
+                "new title",
+                FieldState::Editable(Box::new(Message::SearchChanged))
+            )
+            .quiet()
+            .id("test-rename")
+            .on_submit(Message::ResetLayout)
+            .into(),
             true
         ),
     ];

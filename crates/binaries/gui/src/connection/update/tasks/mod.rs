@@ -1,13 +1,15 @@
 //! Pane actions that call the runtime or write `client.db`, off the UI thread.
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use client_runtime::re_exports::MasterId;
 use client_state::view::{Intent, Mutation};
 use iced::Task;
 
 use crate::app::{App, Link, Message};
 
-use crate::errors::with_reason;
+use super::super::status::{Operation, Status};
 
 use super::super::connect::link_error;
 use super::super::{ConnMsg, Request, Toggle, invite, store};
@@ -29,15 +31,17 @@ impl App {
         c.pairing_mode = Some(add.mode);
         if add.uri.is_blank() {
             add.attempted = true;
-            c.fail("Paste a connection link first.");
+            c.feedback(Status::MissingLink);
             return Task::none();
         }
         let invite = match invite::parse(&add.uri, &add.label, &add.device_name) {
             Ok(invite) => invite,
             Err(error) => {
                 add.attempted = true;
-                let why = link_error(&add.uri).map_or_else(|| error.to_string(), String::from);
-                c.fail(format!("This connection link cannot be used. {why}"));
+                c.feedback(Status::InvalidLink {
+                    explanation: link_error(&add.uri),
+                    source: Arc::new(error),
+                });
                 return Task::none();
             }
         };
@@ -47,10 +51,7 @@ impl App {
         if c.entry(master).is_some() {
             c.pairing = Some(master);
             let label = c.label(master);
-            c.ok(format!(
-                "Connecting to {}…",
-                super::super::master_place(&label)
-            ));
+            c.feedback(Status::Connecting(label));
             let pair = Intent::Pair {
                 master,
                 ticket: invite.ticket,
@@ -61,21 +62,21 @@ impl App {
             return Task::none();
         }
         let Link::Live(live) = &self.link else {
-            c.fail("hn-code is not connected to its background service. Restart hn-code.");
+            c.feedback(Status::Offline);
             return Task::none();
         };
         c.pairing = Some(master);
-        c.ok(format!(
-            "Connecting to {}…",
-            super::super::master_place(&invite.label)
-        ));
+        c.feedback(Status::Connecting(invite.label.clone()));
         let handle = live.handle().clone();
         Task::perform(
             async move {
-                handle
-                    .add_master(invite)
-                    .await
-                    .map_err(|error| error.to_string())
+                handle.add_master(invite).await.map_err(|error| {
+                    Arc::new(gui_err!(
+                        LocalStore,
+                        "master registry operation failed",
+                        error
+                    ))
+                })
             },
             |result| msg(ConnMsg::Added(result)),
         )
@@ -84,8 +85,7 @@ impl App {
     /// Writes connect-on-start to `client.db` off the UI thread.
     pub(super) fn set_auto_connect(&mut self, master: MasterId, on: bool) -> Task<Message> {
         let Link::Live(live) = &self.link else {
-            self.connection
-                .fail("hn-code is not connected to its background service. Restart hn-code.");
+            self.connection.feedback(Status::Offline);
             return Task::none();
         };
         let registry = live.registry();
@@ -96,10 +96,18 @@ impl App {
             async move {
                 let write = move || store::set_auto_connect(&*registry, master, on);
                 match tokio::task::spawn_blocking(write).await {
-                    Ok(result) => result
-                        .map(|record| record.auto_connect)
-                        .map_err(|error| error.to_string()),
-                    Err(error) => Err(error.to_string()),
+                    Ok(result) => result.map(|record| record.auto_connect).map_err(|error| {
+                        Arc::new(gui_err!(
+                            LocalStore,
+                            "master registry operation failed",
+                            error
+                        ))
+                    }),
+                    Err(error) => Err(Arc::new(gui_err!(
+                        LocalStore,
+                        "master registry task stopped",
+                        error
+                    ))),
                 }
             },
             move |result| msg(ConnMsg::AutoConnectSaved(master, result)),
@@ -119,8 +127,7 @@ impl App {
             .and_then(|entry| entry.device.as_ref())
             .map(|device| device.id);
         let Some(device) = own else {
-            self.connection
-                .fail("Connect the master first to revoke this device. Nothing was removed.");
+            self.connection.feedback(Status::RevokeRequiresConnection);
             return Task::none();
         };
         let revoke = Mutation::RevokeDevice {
@@ -136,24 +143,26 @@ impl App {
     /// Forgets `master` locally: credential, registry entry and cache.
     pub(in crate::connection) fn remove_master(&mut self, master: MasterId) -> Task<Message> {
         let Link::Live(live) = &self.link else {
-            self.connection
-                .fail("hn-code is not connected to its background service. Restart hn-code.");
+            self.connection.feedback(Status::Offline);
             return Task::none();
         };
         self.connection.removing = Some(master);
         let handle = live.handle().clone();
         Task::perform(
             async move {
-                handle
-                    .remove_master(master)
-                    .await
-                    .map_err(|error| error.to_string())
+                handle.remove_master(master).await.map_err(|error| {
+                    Arc::new(gui_err!(
+                        LocalStore,
+                        "master registry operation failed",
+                        error
+                    ))
+                })
             },
             move |result| msg(ConnMsg::Removed(master, result)),
         )
     }
 
-    pub(super) fn removed(&mut self, master: MasterId, result: Result<(), String>) {
+    pub(super) fn removed(&mut self, master: MasterId, result: Result<(), Arc<Error>>) {
         let c = &mut self.connection;
         c.removing = None;
         let label = c.label(master);
@@ -163,13 +172,10 @@ impl App {
                     c.detail = None;
                 }
                 c.auto_connect.remove(&master);
-                c.ok(format!("Removed {label}"));
+                c.feedback(Status::MasterRemoved(label));
                 self.refresh_masters();
             }
-            Err(reason) => c.fail(with_reason(
-                &format!("{} was not removed", super::super::master_subject(&label)),
-                &reason,
-            )),
+            Err(reason) => c.feedback(Status::local(Operation::Remove, reason)),
         }
     }
 }

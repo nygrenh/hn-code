@@ -28,6 +28,8 @@ use crate::settings::SettingsMsg;
 #[derive(Clone, Debug)]
 pub(crate) enum Message {
     Noop,
+    CopyText(String),
+    DismissLayer,
     Frame(Instant),
     ClockTick,
     ClockChanged(crate::connection::Clock),

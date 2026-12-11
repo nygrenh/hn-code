@@ -2,14 +2,16 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::ProviderKind;
-use iced::widget::{row, text_input};
+use iced::widget::row;
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
 use crate::connection::SecretText;
 use crate::theme;
-use crate::ui::Look;
+use crate::ui::{Ctx, Field as InputField, FieldState};
 use crate::wizard::field;
 
 use super::super::super::{Field, ProfileForm, ProfilesMsg, Step};
@@ -21,27 +23,29 @@ const OPENAI_URL: &str = "https://api.openai.com";
 
 /// The masked key field with its Show button.
 fn key_input<'a>(
-    l: Look,
+    l: Ctx,
     form: &'a ProfileForm,
     hint: &'a str,
     on: fn(SecretText) -> ProfilesMsg,
 ) -> Element<'a, Message> {
     let shown = form.show_key;
-    let text = text_input(hint, form.secret.expose())
-        .secure(!shown)
-        .on_input(move |s| msg(on(SecretText::new(s))))
-        .size(l.ui(13.0))
-        .padding([7, 10])
-        .style(theme::field(l.pal))
-        .width(Fill);
+    let text = InputField::new(
+        l,
+        "API key",
+        hint,
+        form.secret.expose(),
+        FieldState::Editable(Box::new(move |s| msg(on(SecretText::new(s))))),
+    )
+    .secure(!shown)
+    .quiet();
     let label = if shown { "Hide" } else { "Show" };
     row![text, small(l, label, Some(ProfilesMsg::ShowKey(!shown)))]
-        .spacing(6)
+        .spacing(Spacing::Sm.pixels())
         .align_y(Center)
         .into()
 }
 
-pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let openrouter = form.kind == Some(ProviderKind::OpenRouter);
     let mut items = Vec::new();
@@ -103,7 +107,7 @@ pub(super) fn body<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<
 }
 
 /// While editing: the key is stored, and may be replaced.
-fn stored_key<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, Message> {
+fn stored_key<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let has = form.editing.as_ref().is_some_and(|e| e.original.has_secret);
     let state = if has {
@@ -121,7 +125,7 @@ fn stored_key<'a>(app: &'a App, l: Look, form: &'a ProfileForm) -> Element<'a, M
             ProfilesMsg::ReplaceKey
         ),
     ]
-    .spacing(6);
+    .spacing(Spacing::Sm.pixels());
     if form.replace_key {
         let error = shown(app, form, Step::Connection, Field::Key);
         col = col.push(field(

@@ -12,7 +12,7 @@ use crate::anim::{Tween, standard};
 use crate::app::{App, Message};
 use crate::settings::motion;
 
-use super::{Cmd, Entry, Hit, INPUT_ID, LIST_ID, LIST_PAD, MAX_LIST, rows, search, span_of, step};
+use super::{Cmd, Entry, Hit, INPUT_ID, LIST_ID, LIST_PAD, rows, search, span_of, step};
 
 const OPEN: Duration = Duration::from_millis(200);
 const CLOSE: Duration = Duration::from_millis(110);
@@ -30,7 +30,6 @@ pub(crate) enum PaletteMsg {
     Scroll(f32),
     Frame(Instant),
     Saved(advanced::Id),
-    Refocus,
 }
 
 /// An open (or closing) palette.
@@ -73,6 +72,11 @@ impl App {
     fn palette_follow(&mut self, scroll: bool) -> Task<Message> {
         let (_, hits) = self.palette_hits();
         let (rows, total) = rows(&hits);
+        let view = super::list_height(
+            total,
+            crate::ui::SizeClass::of(self.viewport),
+            self.viewport.height,
+        );
         let Some(p) = self.layers.palette_mut() else {
             return Task::none();
         };
@@ -84,7 +88,6 @@ impl App {
         if !scroll {
             return Task::none();
         }
-        let view = total.min(MAX_LIST);
         let pad = if p.sel + 1 == hits.len() {
             LIST_PAD
         } else {
@@ -108,7 +111,11 @@ impl App {
         let reduce = self.settings.reduce_motion;
         if let Some(p) = self.layers.palette_mut().filter(|p| p.closing) {
             p.closing = false;
-            p.fade.retarget(1.0, motion(OPEN, reduce), standard);
+            if reduce {
+                p.fade = Tween::at(1.0);
+            } else {
+                p.fade.retarget(1.0, OPEN, standard);
+            }
             return operation::focus(INPUT_ID);
         }
         self.layers.set_palette(Some(PaletteState {
@@ -117,7 +124,11 @@ impl App {
             hl_y: 0.0,
             hl_to: 0.0,
             offset: 0.0,
-            fade: Tween::run(0.0, 1.0, motion(OPEN, reduce)),
+            fade: if reduce {
+                Tween::at(1.0)
+            } else {
+                Tween::run(0.0, 1.0, OPEN)
+            },
             closing: false,
             prev_focus: None,
             last_frame: None,
@@ -175,7 +186,6 @@ impl App {
                 }
                 Task::none()
             }
-            PaletteMsg::Refocus => operation::focus(INPUT_ID),
             PaletteMsg::Query(q) => {
                 let Some(p) = self.layers.palette_mut().filter(|p| !p.closing) else {
                     return Task::none();
@@ -211,7 +221,7 @@ impl App {
                     .filter(|p| !p.closing && !hits.is_empty())
                 {
                     p.sel = step(p.sel, d, hits.len());
-                    return self.palette_follow(true);
+                    return self.palette_follow(true).chain(operation::focus(INPUT_ID));
                 }
                 Task::none()
             }
@@ -252,5 +262,50 @@ impl App {
         if p.closing && !p.fade.active() {
             self.layers.set_palette(None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn keyboard_scroll_follows_the_selection_in_a_compact_palette() {
+        let model = crate::demo::model().unwrap();
+        let mut app = App::new(model, crate::persist::UiState::default(), true, None);
+        app.viewport = iced::Size::new(480.0, 400.0);
+        drop(app.palette_update(PaletteMsg::Toggle));
+        for _ in 0..7 {
+            drop(app.palette_update(PaletteMsg::Step(1)));
+        }
+        let (_, hits) = app.palette_hits();
+        let (rows, total) = rows(&hits);
+        let palette = app.layers.palette().unwrap();
+        let (top, bottom, _) = span_of(&rows, palette.sel).unwrap();
+        let visible =
+            super::super::list_height(total, crate::ui::SizeClass::Compact, app.viewport.height);
+        assert!(palette.offset > 0.0);
+        assert!(palette.offset <= top);
+        assert!(bottom <= palette.offset + visible);
+    }
+
+    #[test]
+    fn reduced_motion_palette_is_opaque_on_open_and_reopen() {
+        let model = crate::demo::model().unwrap();
+        let mut app = App::new(model, crate::persist::UiState::default(), true, None);
+        app.settings.reduce_motion = true;
+
+        drop(app.palette_update(PaletteMsg::Toggle));
+        let palette = app.layers.palette().unwrap();
+        assert!((palette.fade.value(standard) - 1.0).abs() < f32::EPSILON);
+        assert!(!palette.fade.active());
+
+        drop(app.palette_update(PaletteMsg::Close));
+        drop(app.palette_update(PaletteMsg::Toggle));
+        let palette = app.layers.palette().unwrap();
+        assert!((palette.fade.value(standard) - 1.0).abs() < f32::EPSILON);
+        assert!(!palette.fade.active());
     }
 }

@@ -2,31 +2,30 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::re_exports::SessionId;
 use client_state::view::{Delivery, ItemState, OutboxState, Q, QueueMove};
-use iced::widget::tooltip::Position::Bottom;
-use iced::widget::{Space, button, column, container, keyed_column, row};
-use iced::{Center, Color, Element, Fill};
+use iced::widget::{column, keyed_column};
+use iced::{Color, Element};
 
 use crate::app::{App, Message};
 use crate::errors::human_turn_failure;
 use crate::icons::Icon;
-use crate::theme::{self, Pal};
-use crate::ui::{Look, MEDIUM};
+use crate::theme::Pal;
+use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Line, ListRow, MEDIUM};
 
 use super::super::detail::editor;
 use super::super::edit::EDIT_UNAVAILABLE;
 use super::super::{LaneRows, QueueMsg, Row, Shown, Target};
-use super::{msg, text_btn};
+use super::msg;
 
-/// Marks a row whose change is held in memory only.
-const UNSAVED: &str = "not saved";
 const UNSAVED_TIP: &str =
     "Held in memory only: lost if hn-code exits before the master confirms it";
 
 pub(super) fn lane_view<'a>(
     app: &'a App,
-    l: Look,
+    l: Ctx,
     session: Q<SessionId>,
     lane: LaneRows<'a>,
 ) -> Element<'a, Message> {
@@ -37,8 +36,8 @@ pub(super) fn lane_view<'a>(
             .into_iter()
             .map(|r| (r.key, row_view(app, l, session, r))),
     )
-    .spacing(2);
-    column![title, rows].spacing(4).into()
+    .spacing(Spacing::Xs.pixels());
+    column![title, rows].spacing(Spacing::Sm.pixels()).into()
 }
 
 fn state_text(shown: Shown) -> String {
@@ -69,43 +68,36 @@ fn state_color(p: Pal, shown: Shown) -> Color {
     }
 }
 
-fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Element<'a, Message> {
+fn row_view<'a>(app: &'a App, l: Ctx, session: Q<SessionId>, r: Row<'a>) -> Element<'a, Message> {
     let p = l.pal;
     let ui = &app.queue;
     let selected = r.item.is_some() && r.item == ui.selected;
-    let state = container(l.mono(state_text(r.shown), 11.0, state_color(p, r.shown))).width(78);
-    let state = match r.failure {
-        Some(class) => l.tip(state, human_turn_failure(class), None, Bottom),
-        None => state.into(),
-    };
-    let mut line = row![state].spacing(8).align_y(Center);
+    let mut meta = Vec::new();
+    if let Some(class) = r.failure {
+        meta.push(human_turn_failure(class));
+    }
     if r.delivery == Some(Delivery::Steer) {
-        line = line.push(
-            container(l.label(
-                client_present::delivery(Delivery::Steer).headline(client_present::Case::Lower),
-                10.5,
-                p.accent,
-            ))
-            .padding([1, 6])
-            .style(theme::pill(p.accent_soft(), 100.0)),
-        );
+        meta.push(client_present::delivery(Delivery::Steer).headline(client_present::Case::Lower));
     }
-    line = line.push(l.label(r.preview.clone(), 12.5, p.text).width(Fill));
     if r.unsaved(&app.model.unsaved) {
-        let mark = l.label(UNSAVED, 11.0, p.amber);
-        line = line.push(l.tip(mark, UNSAVED_TIP, None, Bottom));
+        meta.push(UNSAVED_TIP.into());
     } else if !r.settled && r.item.is_some() {
-        line = line.push(l.label("saving…", 11.0, p.faint));
+        meta.push("Saving…".into());
     }
-    let mut summary = button(line)
-        .width(Fill)
-        .padding([5, 8])
-        .style(theme::nav(p, selected));
-    if let Some(item) = r.item {
-        summary = summary.on_press(msg(QueueMsg::Select(item)));
-    }
+    let row_action = r.item.map(|item| {
+        Action::new(
+            if selected { "Selected" } else { "Open" },
+            ActionKind::Ghost,
+            ActionState::Enabled(msg(QueueMsg::Select(item))),
+        )
+        .selected(selected)
+    });
+    let summary = ListRow::new(l, r.preview.clone(), row_action)
+        .status(state_text(r.shown), state_color(p, r.shown))
+        .meta(meta.join(" · "));
     let ordinary_input = app.layers.inline().is_none();
-    let mut out = column![crate::app::layers::gate(summary.into(), ordinary_input)].spacing(4);
+    let mut out = column![crate::app::layers::gate(summary.into(), ordinary_input)]
+        .spacing(Spacing::Xs.pixels());
     if let (true, Some(item)) = (selected, r.item) {
         let t = Target {
             session,
@@ -119,7 +111,7 @@ fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Ele
             (Some(editing), _)
                 if editing.target.item == t.item && editing.target.session == session =>
             {
-                out = out.push(editor(l, editing));
+                out = out.push(app.layers.inline_widget(editor(l, editing)));
             }
             (_, Some(pending)) => {
                 let text = match &pending.state {
@@ -140,53 +132,81 @@ fn row_view<'a>(app: &'a App, l: Look, session: Q<SessionId>, r: Row<'a>) -> Ele
             }
         }
     }
-    out.into()
+    let owner = r
+        .item
+        .map_or_else(|| format!("{:?}", r.key), |item| item.id().to_string());
+    crate::app::layers::item_gate(
+        out.into(),
+        format!("queue:{}:{}:{owner}", session.master(), session.id()),
+    )
 }
 
-fn actions<'a>(l: Look, t: Target, r: &Row<'_>, can_read: bool) -> Element<'a, Message> {
-    let p = l.pal;
-    let mut bar = row![Space::new().width(78)].spacing(4).align_y(Center);
-    if let Some(anchor) = r.up {
-        let up = l.icon_btn(
-            Icon::ArrowUp,
-            12.0,
-            false,
-            msg(QueueMsg::Move(t, QueueMove::Before(anchor))),
-        );
-        bar = bar.push(l.tip(up, "Move up", None, Bottom));
+fn actions<'a>(ctx: Ctx, target: Target, record: &Row<'_>, can_read: bool) -> Element<'a, Message> {
+    let enabled =
+        |label, kind, message| Action::new(label, kind, ActionState::Enabled(msg(message)));
+    let mut actions = Vec::new();
+    if record.can_edit {
+        let state = if can_read {
+            ActionState::Enabled(msg(QueueMsg::Edit(target)))
+        } else {
+            ActionState::Disabled(client_present::Wording::label(EDIT_UNAVAILABLE))
+        };
+        actions.push(Action::new("Edit", ActionKind::Primary, state));
     }
-    if let Some(anchor) = r.down {
-        let down = l.icon_btn(
-            Icon::ArrowDown,
-            12.0,
-            false,
-            msg(QueueMsg::Move(t, QueueMove::After(anchor))),
-        );
-        bar = bar.push(l.tip(down, "Move down", None, Bottom));
+    if record.can_retry {
+        actions.push(enabled(
+            "Retry",
+            ActionKind::Primary,
+            QueueMsg::Retry(target),
+        ));
     }
-    if r.can_steer {
-        let (label, to) = match r.delivery {
+    if record.can_cancel {
+        actions.push(enabled(
+            "Cancel",
+            ActionKind::Danger,
+            QueueMsg::Cancel(target),
+        ));
+    }
+    if record.can_steer {
+        let (label, delivery) = match record.delivery {
             Some(Delivery::Steer) => ("Send after the response", Delivery::NextTurn),
             Some(Delivery::NextTurn) | None => ("Send during the response", Delivery::Steer),
         };
-        bar = bar.push(text_btn(
-            l,
+        actions.push(enabled(
             label,
-            p.text,
-            Some(msg(QueueMsg::Steer(t, to))),
+            ActionKind::Secondary,
+            QueueMsg::Steer(target, delivery),
         ));
     }
-    if r.can_edit && can_read {
-        bar = bar.push(text_btn(l, "Edit", p.text, Some(msg(QueueMsg::Edit(t)))));
-    } else if r.can_edit {
-        let edit = text_btn(l, "Edit", p.faint, None);
-        bar = bar.push(l.tip(edit, EDIT_UNAVAILABLE, None, Bottom));
+    if let Some(anchor) = record.up {
+        actions.push(
+            enabled(
+                "Move up",
+                ActionKind::Ghost,
+                QueueMsg::Move(target, QueueMove::Before(anchor)),
+            )
+            .icon(Icon::ArrowUp)
+            .id(format!(
+                "move-before:{}:{}:{anchor}",
+                target.session.master(),
+                target.item
+            )),
+        );
     }
-    if r.can_retry {
-        bar = bar.push(text_btn(l, "Retry", p.text, Some(msg(QueueMsg::Retry(t)))));
+    if let Some(anchor) = record.down {
+        actions.push(
+            enabled(
+                "Move down",
+                ActionKind::Ghost,
+                QueueMsg::Move(target, QueueMove::After(anchor)),
+            )
+            .icon(Icon::ArrowDown)
+            .id(format!(
+                "move-after:{}:{}:{anchor}",
+                target.session.master(),
+                target.item
+            )),
+        );
     }
-    if r.can_cancel {
-        bar = bar.push(text_btn(l, "Cancel", p.red, Some(msg(QueueMsg::Cancel(t)))));
-    }
-    bar.into()
+    ActionBar::new(ctx, Line::new(ctx, ""), actions).into()
 }

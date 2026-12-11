@@ -54,7 +54,7 @@ impl App {
         }
         match &self.link {
             Link::Demo => "Demo content; nothing is sent".into(),
-            Link::Starting => "Starting the client…".into(),
+            Link::Starting => "Starting hn-code…".into(),
             Link::Down(reason) => reason.wording().headline.into_owned(),
             Link::Live(_) => self
                 .active

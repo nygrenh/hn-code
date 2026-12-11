@@ -146,7 +146,14 @@ fn a_project_with_live_sessions_is_not_archived() {
     drop(app.view());
     dialog(&mut app, DialogMsg::Archive(project));
     assert!(recorder.intents().is_empty());
-    let note = app.layers.dialog().unwrap().note.clone().unwrap();
+    let note = app
+        .layers
+        .dialog()
+        .unwrap()
+        .note
+        .as_ref()
+        .map(|note| note.wording().headline.into_owned())
+        .unwrap();
     assert_eq!(note, archive_blocked(live));
 
     // Archived sessions do not block it.

@@ -1,12 +1,14 @@
 //! The Setup checklist: one line per setup step with its state.
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use iced::widget::{Space, column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
 use crate::theme;
-use crate::ui::{Look, SEMIBOLD};
+use crate::ui::{Ctx, SEMIBOLD};
 use crate::wizard::{outline, solid};
 
 use super::super::OnbMsg;
@@ -29,10 +31,11 @@ const fn describe(step: Step) -> (&'static str, &'static str) {
     }
 }
 
-pub(super) fn checklist_page<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
+pub(super) fn checklist_page<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let p = l.pal;
     let facts = app.onboarding_facts();
-    let mut col = column![l.label("Setup", 20.0, p.text).font(SEMIBOLD)].spacing(12);
+    let mut col =
+        column![l.label("Setup", 20.0, p.text).font(SEMIBOLD)].spacing(Spacing::Md.pixels());
     for (step, status) in checklist(&facts) {
         let (title, detail) = describe(step);
         let color = match status {
@@ -42,19 +45,20 @@ pub(super) fn checklist_page<'a>(app: &'a App, l: Look) -> Element<'a, Message> 
         };
         let line = row![
             l.label(mark(status), 16.0, color).width(22),
-            column![l.label(title, 14.0, p.text), l.label(detail, 12.0, p.muted)].spacing(2),
+            column![l.label(title, 14.0, p.text), l.label(detail, 12.0, p.muted)]
+                .spacing(Spacing::Xs.pixels()),
         ]
-        .spacing(8)
+        .spacing(Spacing::Md.pixels())
         .align_y(Center);
         col = col.push(
             container(line)
-                .padding(12)
+                .padding(Spacing::Md.pixels())
                 .width(Fill)
                 .style(theme::bordered(p, p.raised, theme::R_MD)),
         );
     }
     let incomplete = derive(&facts).0 != Step::Done;
-    let mut buttons = row![Space::new().width(Fill)].spacing(8);
+    let mut buttons = row![Space::new().width(Fill)].spacing(Spacing::Md.pixels());
     buttons = buttons.push(outline(l, "Close", onb(OnbMsg::CloseChecklist)));
     if incomplete {
         buttons = buttons.push(solid(l, "Continue setup", Some(onb(OnbMsg::Resume))));

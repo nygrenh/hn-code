@@ -2,249 +2,128 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use iced::widget::{
-    Space, column, container, mouse_area, rich_text, row, scrollable, span, stack, text_input,
-};
-use iced::{Center, Color, Element, Fill, Font, Length, Padding, mouse};
+use crate::ui::Spacing;
+
+use iced::widget::{Space, column, container, mouse_area};
+use iced::{Element, Fill, Length};
 
 use crate::anim::standard;
 use crate::app::{App, Message};
-use crate::icons::{Icon, icon};
-use crate::sidebar::status_color;
-use crate::theme;
-use crate::ui::{Look, MEDIUM, PANEL_RADIUS, SEMIBOLD, modal_shadow, pad, shadowed};
-
-use super::{
-    Entry, HEADER_H, Hit, INPUT_ID, LIST_ID, LIST_PAD, Lead, MAX_LIST, PaletteMsg, ROW_H, RowKind,
-    rows,
+use crate::icons::Icon;
+use crate::ui::{
+    Action, ActionKind, ActionState, Ctx, Field, FieldState, Line, Modal, ModalSize, Scroll, Tip,
 };
 
-const WIDTH: f32 = 620.0;
+use super::{Entry, HEADER_H, INPUT_ID, LIST_ID, LIST_PAD, Lead, PaletteMsg, ROW_H, RowKind, rows};
 
 fn msg(m: PaletteMsg) -> Message {
     Message::Palette(m)
 }
 
-fn title_spans<'a>(l: Look, title: &str, indices: &[usize]) -> Element<'a, Message> {
-    let p = l.pal;
-    let mut spans = vec![];
-    let mut run = String::new();
-    let mut hot = false;
-    let mut flush = |run: &mut String, hot: bool| {
-        if !run.is_empty() {
-            let s = span::<(), Font>(std::mem::take(run))
-                .size(l.ui(13.5))
-                .color(if hot { p.accent } else { p.text });
-            spans.push(if hot { s.font(MEDIUM) } else { s });
-        }
-    };
-    for (i, c) in title.chars().enumerate() {
-        let h = indices.contains(&i);
-        if h != hot {
-            flush(&mut run, hot);
-            hot = h;
-        }
-        run.push(c);
+fn item<'a>(ctx: Ctx, entry: &Entry, selected: bool, index: usize) -> Element<'a, Message> {
+    let mut title = entry.title.clone();
+    if let Lead::Dot(status) = entry.lead {
+        let wording = client_present::session_status(status);
+        title = format!("{title} · {}", wording.headline);
     }
-    flush(&mut run, hot);
-    rich_text(spans)
-        .wrapping(iced::widget::text::Wrapping::None)
-        .into()
-}
-
-fn item<'a>(l: Look, e: &Entry, h: &Hit, idx: usize) -> Element<'a, Message> {
-    let p = l.pal;
-    let lead: Element<'a, Message> = match e.lead {
-        Lead::Icon(i) => icon(i, 15.0, p.muted).into(),
-        Lead::Dot(s) => container(l.status_dot(status_color(p, s), 6.0, false))
-            .width(15)
-            .center_x(15)
-            .into(),
-    };
-    let title = container(title_spans(l, &e.title, &h.indices)).clip(true);
-    let mut r = row![lead, title].spacing(11).align_y(Center);
-    if !e.detail.is_empty() {
-        let detail = l
-            .label(e.detail.clone(), 12.0, p.faint)
-            .wrapping(iced::widget::text::Wrapping::None);
-        r = r.push(container(detail).clip(true));
+    if !entry.hint.is_empty() {
+        title = format!("{title} · {}", entry.hint);
     }
-    r = r.push(Space::new().width(Fill));
-    if !e.hint.is_empty() {
-        r = r.push(l.mono(e.hint, 11.0, p.faint));
+    let mut go = Action::new(
+        title,
+        ActionKind::Ghost,
+        ActionState::Enabled(msg(PaletteMsg::Run(index))),
+    )
+    .id(format!("palette:{:?}", entry.cmd))
+    .selected(selected)
+    .width(Fill);
+    if let Lead::Icon(icon) = entry.lead {
+        go = go.icon(icon);
     }
-    let body = container(r)
-        .height(ROW_H)
-        .center_y(ROW_H)
-        .padding([0, 18])
-        .width(Fill);
-    mouse_area(body)
-        .on_move(move |_| msg(PaletteMsg::Hover(idx)))
-        .on_press(msg(PaletteMsg::Run(idx)))
-        .interaction(mouse::Interaction::Pointer)
+    if !entry.detail.trim().is_empty() {
+        go = go.tip(Tip::new(entry.detail.clone()));
+    }
+    mouse_area(go.view(ctx))
+        .on_move(move |_| msg(PaletteMsg::Hover(index)))
         .into()
 }
 
 /// The open palette over a dimmed scrim.
-pub(crate) fn view<'a>(app: &'a App, ctx: crate::ui::Ctx) -> Element<'a, Message> {
-    let Some(st) = app.layers.palette() else {
+pub(crate) fn view<'a>(app: &'a App, ctx: Ctx) -> Element<'a, Message> {
+    let Some(state) = app.layers.palette() else {
         return Space::new().into();
     };
-    let t = st.fade.value_at(ctx.now, standard);
-    let l = ctx.look.faded(t);
-    let p = l.pal;
+    let ctx = ctx.with_look(ctx.look.faded(state.fade.value_at(ctx.now, standard)));
+    let input = Field::new(
+        ctx,
+        "Search sessions and commands",
+        "Search sessions and commands…",
+        &state.query,
+        FieldState::Editable(Box::new(|text| msg(PaletteMsg::Query(text)))),
+    )
+    .id(INPUT_ID)
+    .on_submit(msg(PaletteMsg::Submit))
+    .quiet();
     let (entries, hits) = app.palette_hits();
     let (rows, total) = rows(&hits);
-
-    let input = row![
-        icon(Icon::Search, 16.0, p.muted),
-        text_input("Search sessions and commands…", &st.query)
-            .id(INPUT_ID)
-            .on_input(|s| msg(PaletteMsg::Query(s)))
-            .on_submit(msg(PaletteMsg::Submit))
-            .size(l.ui(15.0))
-            .padding(0)
-            .style(theme::bare_input(p)),
-        container(l.mono("esc", 10.5, p.faint))
-            .padding([2, 6])
-            .style(theme::bordered(p, Color::TRANSPARENT, 5.0)),
-    ]
-    .spacing(12)
-    .align_y(Center);
-    let input = container(input).padding([14, 18]);
-    let line = || {
-        container(Space::new())
-            .width(Fill)
-            .height(1)
-            .style(theme::flat(p.border))
-    };
-
     let list: Element<'a, Message> = if hits.is_empty() {
-        let none = l.label(
-            format!("No results for “{}”", st.query.trim()),
+        crate::ui::para(
+            ctx,
+            format!("No results for “{}”", state.query.trim()),
             13.0,
-            p.faint,
-        );
-        container(none).center(Fill).height(84).width(Fill).into()
+            ctx.pal.muted,
+        )
+        .into()
     } else {
-        let mark = container(Space::new().width(2).height(16))
-            .style(theme::pill(p.accent, 1.0))
-            .center_y(ROW_H);
-        let hl = column![
-            Space::new().height(st.hl_y),
-            container(mark)
-                .padding(Padding {
-                    left: 6.0,
-                    ..Padding::ZERO
-                })
-                .width(Fill)
-                .height(ROW_H)
-                .style(theme::pill(p.active, theme::R_MD)),
-        ]
-        .padding([0, 6])
-        .width(Fill)
-        .height(total);
-        let items = rows.iter().filter_map(|r| match r.kind {
-            RowKind::Header(s) => Some(
-                container(l.label(s.name(), 10.5, p.faint).font(SEMIBOLD))
-                    .height(HEADER_H)
-                    .width(Fill)
-                    .align_y(iced::alignment::Vertical::Bottom)
-                    .padding(pad(0.0, 18.0, 6.0, 18.0))
-                    .into(),
+        let items = rows.iter().filter_map(|row| match row.kind {
+            RowKind::Header(section) => Some(
+                container(
+                    Line::new(ctx, section.name())
+                        .size(11.0)
+                        .color(ctx.pal.muted),
+                )
+                .height(HEADER_H)
+                .center_y(HEADER_H)
+                .into(),
             ),
-            RowKind::Item(i) => {
-                let h = hits.get(i)?;
-                Some(item(l, entries.get(h.entry)?, h, i))
-            }
+            RowKind::Item(i) => Some(
+                container(item(
+                    ctx,
+                    entries.get(hits.get(i)?.entry)?,
+                    state.sel == i,
+                    i,
+                ))
+                .height(ROW_H)
+                .center_y(ROW_H)
+                .into(),
+            ),
         });
-        let rows_col = column![
-            Space::new().height(LIST_PAD),
-            column(items),
-            Space::new().height(LIST_PAD)
-        ]
-        .width(Fill);
-        let bar = scrollable::Scrollbar::new()
-            .width(5)
-            .scroller_width(5)
-            .margin(2);
-        scrollable(stack![hl, rows_col])
-            .id(LIST_ID)
-            .on_scroll(|v| msg(PaletteMsg::Scroll(v.absolute_offset().y)))
-            .style(theme::scrollbar(p))
-            .direction(scrollable::Direction::Vertical(bar))
-            .height(Length::Fixed(total.min(MAX_LIST)))
-            .into()
+        let height = super::list_height(total, ctx.size, app.viewport.height);
+        Scroll::new(
+            ctx,
+            column![
+                Space::new().height(LIST_PAD),
+                column(items),
+                Space::new().height(LIST_PAD)
+            ],
+        )
+        .id(LIST_ID)
+        .on_scroll(|viewport| msg(PaletteMsg::Scroll(viewport.absolute_offset().y)))
+        .height(Length::Fixed(height))
+        .into()
     };
-
-    let foot = row![
-        l.mono("↑↓ navigate", 10.5, p.faint),
-        l.mono("↵ run", 10.5, p.faint),
-        Space::new().width(Fill),
-        l.label(format!("{} results", hits.len()), 11.0, p.faint),
-    ]
-    .spacing(14)
-    .align_y(Center);
-
-    let panel = container(column![
-        input,
-        line(),
-        list,
-        line(),
-        container(foot).padding([8, 18])
-    ])
-    .width(Fill)
-    .style(move |_| container::Style {
-        background: Some(p.surface.into()),
-        border: iced::Border {
-            color: p.border_strong,
-            width: 1.0,
-            radius: 14.0.into(),
-        },
-        ..Default::default()
-    })
-    .clip(true);
-    let panel = shadowed(panel, modal_shadow(p.dark, t), PANEL_RADIUS);
-    // Presses on the panel keep the input focused instead of closing.
-    let panel = mouse_area(panel).on_press(msg(PaletteMsg::Refocus));
-    let dim = Color::from_rgba(0.0, 0.0, 0.0, (if p.dark { 0.5 } else { 0.28 }) * t);
-    let layer = container(container(panel).max_width(WIDTH).width(Fill))
-        .width(Fill)
-        .height(Fill)
-        .align_x(Center)
-        .padding(Padding {
-            top: 78.0 + 18.0 * t,
-            right: 16.0,
-            bottom: 16.0,
-            left: 16.0,
-        })
-        .style(theme::flat(dim));
-    mouse_area(layer)
-        .on_press(msg(PaletteMsg::Close))
-        .interaction(mouse::Interaction::Idle)
-        .into()
-}
-
-/// Top-bar button that opens the palette.
-pub(crate) fn hint<'a>(l: Look) -> Element<'a, Message> {
-    let p = l.pal;
-    let command = crate::app::CommandId::Palette;
-    let r = row![
-        icon(Icon::Search, 13.0, p.faint),
-        l.label("Search or run a command", 12.5, p.muted),
-        Space::new().width(Fill),
-        l.mono(command.hint().unwrap_or_default(), 10.5, p.faint)
-            .wrapping(iced::widget::text::Wrapping::None),
-    ]
-    .spacing(8)
-    .align_y(Center);
-    let btn = iced::widget::button(r)
-        .width(Fill)
-        .padding([4, 10])
-        .style(theme::outline(p))
-        .on_press(command.press());
-    container(l.fx(btn, Color::TRANSPARENT, p.hover, theme::R_MD))
-        .max_width(320)
-        .width(Fill)
-        .into()
+    let close = msg(PaletteMsg::Close);
+    Modal::new(
+        ctx,
+        "Command palette",
+        ModalSize::Medium,
+        column![input, list].spacing(Spacing::Sm.pixels()),
+        [Action::new(
+            "Close",
+            ActionKind::Ghost,
+            ActionState::Enabled(close.clone()),
+        )],
+        Some(close),
+    )
+    .into()
 }

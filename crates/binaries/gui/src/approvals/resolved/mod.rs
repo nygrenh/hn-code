@@ -8,7 +8,7 @@ use iced::{Color, Element};
 
 use crate::app::Message;
 use crate::model::Model;
-use crate::ui::Look;
+use crate::ui::Ctx;
 
 use super::{Answer, actor_text};
 
@@ -35,7 +35,7 @@ pub(crate) fn resolved_text(a: &ApprovalView, answer: Option<Answer>) -> Option<
 
 /// The line under a resolved approval.
 pub(crate) fn resolution<'a>(
-    l: Look,
+    l: Ctx,
     model: &Model,
     session: Q<SessionId>,
     a: &'a ApprovalView,

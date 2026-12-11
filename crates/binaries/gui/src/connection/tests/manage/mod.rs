@@ -288,7 +288,7 @@ fn auto_connect_toggle_shows_the_saved_value_or_reverts() {
     assert!(status(&app).contains("stays offline"));
     send(
         &mut app,
-        ConnMsg::AutoConnectSaved(master(), Err(String::from("disk full"))),
+        ConnMsg::AutoConnectSaved(master(), Err(failure("disk full"))),
     );
     assert!(shown(&app).on, "falls back to the loaded value");
     assert!(status(&app).contains("disk full"));
@@ -322,7 +322,7 @@ fn an_added_master_keeps_pairing_until_it_is_paired() {
     send(&mut app, ConnMsg::Added(Ok(master())));
     assert_eq!(app.connection.pairing, Some(master()));
     assert!(!status(&app).contains("not added"));
-    send(&mut app, ConnMsg::Added(Err(String::from("store locked"))));
+    send(&mut app, ConnMsg::Added(Err(failure("store locked"))));
     assert_eq!(app.connection.pairing, None);
     assert!(status(&app).contains("store locked"));
 }
@@ -345,7 +345,7 @@ fn a_failed_removal_keeps_the_master() {
     app.connection.removing = Some(master());
     send(
         &mut app,
-        ConnMsg::Removed(master(), Err(String::from("disk full"))),
+        ConnMsg::Removed(master(), Err(failure("disk full"))),
     );
     assert_eq!(app.connection.removing, None);
     assert_eq!(app.connection.selected(), Some(master()));

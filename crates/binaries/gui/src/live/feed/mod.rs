@@ -38,9 +38,12 @@ fn event_message(event: RuntimeEvent, latest: Arc<ClientSnapshot>) -> Option<Mes
             master: Some(master),
             operation: LocalStoreOperation::SaveCredential | LocalStoreOperation::SaveEntry,
             message,
-        } => Some(Message::Connection(
-            crate::connection::ConnMsg::CredentialSaveFailed(master, message),
-        )),
+        } => {
+            tracing::warn!(%master, %message, "connection credential was not stored");
+            Some(Message::Connection(
+                crate::connection::ConnMsg::CredentialSaveFailed(master),
+            ))
+        }
         RuntimeEvent::LocalStoreFailed {
             master,
             operation,

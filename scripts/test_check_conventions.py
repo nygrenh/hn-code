@@ -1,6 +1,13 @@
 import unittest
+import sys
 from tempfile import TemporaryDirectory
 from pathlib import Path
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    # The checker imports its bundled helper as a top-level module.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __package__ in {None, ""}:  # Running this file directly from the repository root.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.check_conventions import fix_file, scan_source
 
@@ -237,6 +244,145 @@ class CheckConventionsTests(unittest.TestCase):
             Path("src/lib.rs"),
         )
         self.assertEqual(diagnostics, [])
+
+    def test_widget_expect_is_allowed_only_in_ui_with_reason(self) -> None:
+        source = 'use crate::prelude::*;\n#[expect(clippy::disallowed_methods, reason = "component constructor") ]\nfn render() {}\n'
+        self.assertEqual(
+            scan_source(source, Path("crates/binaries/gui/src/ui/action.rs")),
+            [],
+        )
+        diagnostics = scan_source(
+            source, Path("crates/binaries/gui/src/settings/view.rs")
+        )
+        self.assertEqual(len(diagnostics), 1)
+        self.assertIn("only under", diagnostics[0].message)
+
+    def test_widget_expect_without_reason_is_rejected(self) -> None:
+        diagnostics = scan_source(
+            "use crate::prelude::*;\n#[expect(clippy::disallowed_types)]\nstruct Raw;\n",
+            Path("crates/binaries/gui/src/ui/action.rs"),
+        )
+        self.assertEqual(len(diagnostics), 1)
+        self.assertIn("non-empty reason", diagnostics[0].message)
+
+    def test_widget_allow_cannot_bypass_scoped_expect_rule(self) -> None:
+        for lint in ("disallowed_methods", "disallowed_types", "all"):
+            with self.subTest(lint=lint):
+                diagnostics = scan_source(
+                    f"use crate::prelude::*;\n#[allow(clippy::{lint})]\nfn render() {{}}\n",
+                    Path("crates/binaries/gui/src/ui/action.rs"),
+                )
+                self.assertEqual(len(diagnostics), 1)
+                self.assertIn("may not be suppressed with #[allow]", diagnostics[0].message)
+
+    def test_warnings_allow_cannot_bypass_scoped_expect_rule(self) -> None:
+        diagnostics = scan_source(
+            "use crate::prelude::*;\n#[allow(warnings)]\nfn render() {}\n",
+            Path("crates/binaries/gui/src/ui/action.rs"),
+        )
+        self.assertEqual(len(diagnostics), 1)
+        self.assertIn("broad lint-group allow", diagnostics[0].message)
+
+    def test_broad_clippy_expect_is_rejected(self) -> None:
+        diagnostics = scan_source(
+            "use crate::prelude::*;\n#[expect(clippy::all, reason = \"everything\")]\nfn render() {}\n",
+            Path("crates/binaries/gui/src/ui/action.rs"),
+        )
+        self.assertEqual(len(diagnostics), 1)
+        self.assertIn("expect only disallowed_methods", diagnostics[0].message)
+
+    def test_style_group_allow_is_rejected_inside_and_outside_ui(self) -> None:
+        source = "use crate::prelude::*;\n#[allow(clippy::style)]\nfn render() {}\n"
+        for path in (
+            Path("crates/binaries/gui/src/ui/action.rs"),
+            Path("crates/binaries/gui/src/settings/view.rs"),
+        ):
+            with self.subTest(path=path):
+                diagnostics = scan_source(source, path)
+                self.assertEqual(len(diagnostics), 1)
+                self.assertIn("may not be suppressed with #[allow]", diagnostics[0].message)
+
+    def test_style_group_expect_is_rejected_inside_and_outside_ui(self) -> None:
+        source = (
+            "use crate::prelude::*;\n"
+            "#[expect(clippy::style, reason = \"broad style lint\")]\n"
+            "fn render() {}\n"
+        )
+        for path in (
+            Path("crates/binaries/gui/src/ui/action.rs"),
+            Path("crates/binaries/gui/src/settings/view.rs"),
+        ):
+            with self.subTest(path=path):
+                diagnostics = scan_source(source, path)
+                self.assertEqual(len(diagnostics), 1)
+                self.assertIn("broad Clippy #[expect] is forbidden", diagnostics[0].message)
+
+    def test_nested_ui_module_does_not_grant_expect_scope(self) -> None:
+        diagnostics = scan_source(
+            "use crate::prelude::*;\nmod ui { #[expect(clippy::disallowed_types, reason = \"raw widget\")] struct Raw; }\n",
+            Path("crates/binaries/gui/src/settings/view.rs"),
+        )
+        self.assertEqual(len(diagnostics), 1)
+        self.assertIn("only under", diagnostics[0].message)
+
+    def test_inner_widget_expect_outside_ui_is_rejected(self) -> None:
+        diagnostics = scan_source(
+            "#![expect(clippy::disallowed_methods, reason = \"raw widget\")]\nfn render() {}\n",
+            Path("crates/binaries/gui/src/lib.rs"),
+        )
+        self.assertEqual(len(diagnostics), 1)
+        self.assertIn("only under", diagnostics[0].message)
+
+    def test_numeric_padding_and_spacing_literals_are_banned_outside_ui(self) -> None:
+        diagnostics = scan_source(
+            "use crate::prelude::*;\nfn view() { row.padding(8); column.spacing([4, 6]); panel.padding(-1.5); }\n",
+            Path("crates/binaries/gui/src/settings/view.rs"),
+        )
+        self.assertEqual(len(diagnostics), 3)
+        self.assertTrue(all("numeric" in item.message for item in diagnostics))
+
+    def test_numeric_literals_in_value_wrappers_are_banned(self) -> None:
+        diagnostics = scan_source(
+            "use crate::prelude::*;\nfn view() { "
+            "row.padding(4 + theme::GAP); "
+            "row.spacing(4u16.into()); "
+            "row.padding(Padding { left: 4, ..Padding::ZERO }); "
+            "row.spacing(helper(4)); "
+            "row.spacing(if count > 0 { 4 } else { theme::GAP }); }\n",
+            Path("crates/binaries/gui/src/settings/view.rs"),
+        )
+        self.assertEqual(len(diagnostics), 5)
+        self.assertTrue(all("numeric" in item.message for item in diagnostics))
+
+    def test_numeric_conditions_do_not_flag_token_valued_branches(self) -> None:
+        source = (
+            "use crate::prelude::*;\nfn view() { "
+            "row.spacing(if count > 0 { Gap::Md } else { Gap::Sm }); "
+            "row.padding(match count { 4 => Gap::Md, _ => Gap::Sm }); }\n"
+        )
+        self.assertEqual(
+            scan_source(source, Path("crates/binaries/gui/src/settings/view.rs")),
+            [],
+        )
+
+    def test_spacing_tokens_and_padding_structs_are_allowed(self) -> None:
+        source = (
+            "use crate::prelude::*;\nfn view() { row.padding(Space::Md); column.spacing(Gap::Small); "
+            "panel.padding(iced::Padding { top: Gap::Sm, ..Default::default() }); }\n"
+        )
+        self.assertEqual(
+            scan_source(source, Path("crates/binaries/gui/src/settings/view.rs")),
+            [],
+        )
+
+    def test_numeric_spacing_is_allowed_inside_ui(self) -> None:
+        self.assertEqual(
+            scan_source(
+                "use crate::prelude::*;\nfn component() { row.padding([4, 8]).spacing(2); }\n",
+                Path("crates/binaries/gui/src/ui/components.rs"),
+            ),
+            [],
+        )
 
 
     def global_state(self, source: str, path: str = "src/lib.rs") -> list[str]:

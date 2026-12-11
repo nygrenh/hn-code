@@ -23,6 +23,9 @@ impl App {
         if key.as_ref() == Key::Named(Named::Escape) {
             return self.dismiss_layer();
         }
+        if key.as_ref() == Key::Named(Named::Tab) && !modifiers.command() && !modifiers.alt() {
+            return crate::wizard::focus_step(!modifiers.shift());
+        }
         if let Some(layer) = self.layers.top() {
             if matches!(layer, Layer::Palette(_)) {
                 return match key.as_ref() {
@@ -71,7 +74,7 @@ impl App {
             .map_or_else(Task::none, |id| self.run_command(id))
     }
 
-    fn dismiss_layer(&mut self) -> Task<Message> {
+    pub(super) fn dismiss_layer(&mut self) -> Task<Message> {
         let dirty = match self.layers.top() {
             Some(Layer::SessionRename(rename)) => self
                 .model
@@ -159,6 +162,7 @@ impl App {
     pub(crate) fn restore_layer_focus(&self) -> Task<Message> {
         match self.layers.top() {
             Some(Layer::Palette(_)) => Task::none(),
+            Some(Layer::Choices(_)) => self.focus_choice(),
             Some(Layer::Rekey(_)) => operation::focus("profile-api-key"),
             Some(Layer::DeviceRename(_)) => operation::focus("rename-device"),
             Some(Layer::ProjectRename(_)) => operation::focus("rename-project"),

@@ -2,21 +2,44 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-pub(crate) use ctx::{Ctx, SizeClass};
+use iced::widget::text;
+use iced::{Color, Element, Font, Padding};
 
-use iced::widget::{button, container, row, text, tooltip};
-use iced::{Center, Color, Element, Font, Length, Padding};
-
-use crate::anim::{backdrop, dot};
+use crate::anim::dot;
 use crate::app::Message;
-use crate::icons::{Icon, icon};
 use crate::settings::{CODE_FONT, Settings, UI_FONT};
-use crate::theme::{self, Pal};
+use crate::theme::Pal;
 
+pub(crate) use action::{
+    Action, ActionKind, ActionState, Tip, TipPosition, focus_control, focus_step, icon_button,
+};
+#[cfg(test)]
+pub(crate) use action::{focus_control_operation, focus_operation};
+pub(crate) use bar::ActionBar;
+#[cfg(test)]
+pub(crate) use bar::BarMeasure;
+pub(crate) use ctx::{Ctx, SizeClass};
+pub(crate) use feedback::{Block, EmptyState, notice, toast};
+pub(crate) use inputs::{
+    Choice, Editor, EditorHeight, EditorState, Field, FieldState, Submit, SwitchState, choice,
+    select, switch,
+};
+pub(crate) use line::Line;
+#[cfg(test)]
+pub(crate) use panel::{BODY_ID, FOOTER_ID, HEADER_ID, PANEL_ID};
+pub(crate) use panel::{ListRow, Modal, ModalSize};
 pub(crate) use shadow::{PANEL_RADIUS, modal_shadow, paint as paint_shadow, shadowed};
+pub(crate) use structure::{Scroll, scroll, section};
 
+mod action;
+mod bar;
 mod ctx;
+mod feedback;
+mod inputs;
+mod line;
+mod panel;
 pub(crate) mod shadow;
+mod structure;
 
 /// Monospace face.
 pub(crate) const MONO: Font = Font::MONOSPACE;
@@ -80,7 +103,10 @@ impl Look {
         size: f32,
         color: Color,
     ) -> text::Text<'a> {
-        text(s).size(self.ui(size)).color(color)
+        text(s)
+            .size(self.ui(size))
+            .color(color)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
     }
 
     /// Monospace interface text.
@@ -90,67 +116,11 @@ impl Look {
         size: f32,
         color: Color,
     ) -> text::Text<'a> {
-        text(s).size(self.ui(size)).font(MONO).color(color)
-    }
-
-    /// Fades a hover (and optional selected) background in behind `content`.
-    pub(crate) fn fx<'a>(
-        &self,
-        content: impl Into<Element<'a, Message>>,
-        base: Color,
-        hover: Color,
-        radius: f32,
-    ) -> Element<'a, Message> {
-        backdrop(content, base, hover, radius, self.reduce).into()
-    }
-
-    /// Square icon-only button.
-    pub(crate) fn icon_btn<'a>(
-        &self,
-        i: Icon,
-        size: f32,
-        on: bool,
-        msg: Message,
-    ) -> Element<'a, Message> {
-        let p = self.pal;
-        let color = if on { p.text } else { p.muted };
-        let btn = button(container(icon(i, size, color)).center(Length::Fill))
-            .width(size + 14.0)
-            .height(size + 14.0)
-            .padding(0)
-            .style(theme::ghost(p, on, theme::R_SM))
-            .on_press(msg);
-        let base = if on { p.active } else { Color::TRANSPARENT };
-        self.fx(btn, base, if on { p.active } else { p.hover }, theme::R_SM)
-    }
-
-    /// Wraps `content` in a tooltip with an optional shortcut hint.
-    pub(crate) fn tip<'a>(
-        &self,
-        content: impl Into<Element<'a, Message>>,
-        name: impl text::IntoFragment<'a>,
-        shortcut: Option<&'a str>,
-        pos: tooltip::Position,
-    ) -> Element<'a, Message> {
-        let p = self.pal;
-        let mut r = row![self.label(name, 12.0, p.text)]
-            .spacing(8)
-            .align_y(Center);
-        if let Some(s) = shortcut {
-            r = r.push(self.mono(s, 11.0, p.faint));
-        }
-        tooltip(
-            content,
-            shadowed(
-                container(r).padding([4, 8]).style(theme::tooltip(p)),
-                theme::tooltip_shadow(),
-                theme::R_SM,
-            ),
-            pos,
-        )
-        .gap(6)
-        .snap_within_viewport(true)
-        .into()
+        text(s)
+            .size(self.ui(size))
+            .font(MONO)
+            .color(color)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
     }
 
     /// A status dot that breathes when `pulse` is set.
@@ -172,4 +142,44 @@ pub(crate) const fn pad(top: f32, right: f32, bottom: f32, left: f32) -> Padding
         bottom,
         left,
     }
+}
+
+/// Spacing tokens shared by the GUI's surface layouts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Spacing {
+    Xs,
+    Sm,
+    Md,
+    Lg,
+    Xl,
+}
+
+impl Spacing {
+    pub(crate) const fn pixels(self) -> f32 {
+        match self {
+            Self::Xs => 2.0,
+            Self::Sm => 6.0,
+            Self::Md => 10.0,
+            Self::Lg => 16.0,
+            Self::Xl => 24.0,
+        }
+    }
+}
+
+pub(crate) fn para<'a>(
+    ctx: Ctx,
+    text: impl text::IntoFragment<'a>,
+    size: f32,
+    color: Color,
+) -> text::Text<'a> {
+    ctx.label(text, size, color)
+}
+
+pub(crate) fn mono_para<'a>(
+    ctx: Ctx,
+    text: impl text::IntoFragment<'a>,
+    size: f32,
+    color: Color,
+) -> text::Text<'a> {
+    ctx.mono(text, size, color)
 }

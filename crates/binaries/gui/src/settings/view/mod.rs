@@ -1,167 +1,160 @@
-//! The settings modal view.
-#![expect(unused_imports, reason = "convention prelude import")]
+//! Settings sections inside the shared modal.
 use crate::prelude::*;
-use iced::widget::{Space, button, column, container, mouse_area, row, slider};
-use iced::{Center, Color, Element, Fill, Padding, mouse};
+
+use crate::ui::Spacing;
+
+use iced::Element;
+use iced::widget::column;
 
 use crate::anim::standard;
 use crate::app::Message;
-use crate::icons::Icon;
-use crate::theme;
-use crate::ui::{Look, PANEL_RADIUS, SEMIBOLD, modal_shadow, shadowed};
+use crate::ui::{
+    Action, ActionKind, ActionState, Choice, Ctx, Modal as Panel, ModalSize, SwitchState, choice,
+    section, switch,
+};
 
-use super::{Accent, CODE_RANGE, Modal, SIDEBAR_RANGE, Settings, SettingsMsg, UI_RANGE};
+use super::{Accent, CODE_RANGE, Modal, SIDEBAR_RANGE, Settings, SettingsMsg, ThemeMode, UI_RANGE};
 
-use controls::{field, segmented, stepper, swatch, switch};
+use controls::{field, stepper};
 
 mod controls;
-
-const PANEL_W: f32 = 460.0;
 
 fn msg(m: SettingsMsg) -> Message {
     Message::Settings(m)
 }
 
-fn body<'a>(l: Look, s: Settings) -> Element<'a, Message> {
-    let p = l.pal;
-    let section = |name: &'a str| -> Element<'a, Message> {
-        l.label(name, 10.5, p.faint).font(SEMIBOLD).into()
+fn body<'a>(ctx: Ctx, s: Settings) -> Element<'a, Message> {
+    let theme = choice(
+        ctx,
+        ThemeMode::ALL.map(|value| {
+            Choice::new(
+                value.name(),
+                ActionState::Enabled(msg(SettingsMsg::Theme(value))),
+            )
+        }),
+        ThemeMode::ALL.iter().position(|value| *value == s.theme),
+    );
+    let accents = choice(
+        ctx,
+        Accent::ALL.map(|value| {
+            Choice::new(
+                value.name(),
+                ActionState::Enabled(msg(SettingsMsg::Accent(value))),
+            )
+        }),
+        Accent::ALL.iter().position(|value| *value == s.accent),
+    );
+    let toggle = |label, on, change: fn(bool) -> SettingsMsg| {
+        switch(
+            ctx,
+            label,
+            on,
+            SwitchState::Enabled(Box::new(move |value| msg(change(value)))),
+        )
     };
-    let line = || {
-        container(Space::new())
-            .width(Fill)
-            .height(1)
-            .style(theme::flat(p.border))
-    };
-    let swatches = row(Accent::ALL.into_iter().map(|a| swatch(l, a, a == s.accent))).spacing(4);
-    let width = row![
-        slider(SIDEBAR_RANGE.0..=SIDEBAR_RANGE.1, s.sidebar_width, |v| msg(
-            SettingsMsg::Sidebar(v.round())
-        ))
-        .width(120)
-        .step(4.0_f32),
-        container(l.mono(format!("{:.0}", s.sidebar_width), 12.0, p.muted))
-            .width(30)
-            .center_x(30),
-    ]
-    .spacing(8)
-    .align_y(Center);
     column![
-        section("APPEARANCE"),
-        field(
-            l,
-            "Theme",
-            "Follow the desktop or pick one",
-            segmented(l, s.theme)
+        section(
+            ctx,
+            "Appearance",
+            column![
+                field(ctx, "Theme", "Follow the desktop or pick one", theme),
+                field(
+                    ctx,
+                    "Accent colour",
+                    "Buttons, focus and highlights",
+                    accents
+                ),
+            ]
+            .spacing(Spacing::Sm.pixels())
         ),
-        field(
-            l,
-            "Accent colour",
-            "Buttons, focus and highlights",
-            swatches.into()
+        section(
+            ctx,
+            "Text",
+            column![
+                field(
+                    ctx,
+                    "Interface font size",
+                    "Transcript, sidebar and menus",
+                    stepper(
+                        ctx,
+                        "interface font size",
+                        s.ui_font,
+                        1.0,
+                        UI_RANGE,
+                        SettingsMsg::UiFont
+                    )
+                ),
+                field(
+                    ctx,
+                    "Code font size",
+                    "Code, diffs and tool output",
+                    stepper(
+                        ctx,
+                        "code font size",
+                        s.code_font,
+                        0.5,
+                        CODE_RANGE,
+                        SettingsMsg::CodeFont
+                    )
+                ),
+            ]
+            .spacing(Spacing::Sm.pixels())
         ),
-        line(),
-        section("TEXT"),
-        field(
-            l,
-            "Interface font size",
-            "Transcript, sidebar and menus",
-            stepper(l, s.ui_font, 1.0, UI_RANGE, SettingsMsg::UiFont)
+        section(
+            ctx,
+            "Layout",
+            field(
+                ctx,
+                "Sidebar width",
+                "Width of the session list",
+                stepper(
+                    ctx,
+                    "sidebar width",
+                    s.sidebar_width,
+                    4.0,
+                    SIDEBAR_RANGE,
+                    SettingsMsg::Sidebar
+                )
+            )
         ),
-        field(
-            l,
-            "Code font size",
-            "Code, diffs and tool output",
-            stepper(l, s.code_font, 0.5, CODE_RANGE, SettingsMsg::CodeFont)
+        section(
+            ctx,
+            "Motion",
+            toggle("Reduce motion", s.reduce_motion, SettingsMsg::Reduce)
         ),
-        line(),
-        section("LAYOUT"),
-        field(l, "Sidebar width", "Drag to resize", width.into()),
-        line(),
-        section("MOTION"),
-        field(
-            l,
-            "Reduce motion",
-            "Make animations instant",
-            switch(l, s.reduce_motion, SettingsMsg::Reduce)
-        ),
-        line(),
-        section("NOTIFICATIONS"),
-        field(
-            l,
-            "Toasts",
-            "Approvals, finished and failed turns",
-            switch(l, s.toasts, SettingsMsg::Toasts)
-        ),
-        field(
-            l,
-            "Desktop notifications",
-            "While the window is in the background",
-            switch(l, s.desktop_notify, SettingsMsg::DesktopNotify)
+        section(
+            ctx,
+            "Notifications",
+            column![
+                toggle("Show in-app notifications", s.toasts, SettingsMsg::Toasts),
+                toggle(
+                    "Show desktop notifications in the background",
+                    s.desktop_notify,
+                    SettingsMsg::DesktopNotify
+                ),
+            ]
+            .spacing(Spacing::Sm.pixels())
         ),
     ]
-    .spacing(14)
+    .spacing(Spacing::Lg.pixels())
     .into()
 }
 
-/// The modal over a dimmed scrim; clicking the scrim closes it.
-pub(crate) fn view<'a>(modal: &Modal, settings: Settings, look: Look) -> Element<'a, Message> {
-    let t = modal.fade.value(standard);
-    let l = look.faded(t);
-    let p = l.pal;
-    let header = row![
-        l.label("Settings", 15.0, p.text).font(SEMIBOLD),
-        Space::new().width(Fill),
-        l.icon_btn(Icon::X, 14.0, false, msg(SettingsMsg::Close)),
-    ]
-    .align_y(Center);
-    let reset = l.fx(
-        button(l.label("Reset to defaults", 12.0, p.muted))
-            .padding([5, 10])
-            .style(theme::outline(p))
-            .on_press(msg(SettingsMsg::Reset)),
-        Color::TRANSPARENT,
-        p.hover,
-        theme::R_MD,
-    );
-    let content = column![
-        header,
-        Space::new().height(4),
-        body(l, settings),
-        Space::new().height(6),
-        row![Space::new().width(Fill), reset]
-    ]
-    .spacing(14);
-    let panel = container(content)
-        .padding(20)
-        .width(Fill)
-        .style(move |_| container::Style {
-            background: Some(p.surface.into()),
-            border: iced::Border {
-                color: p.border_strong,
-                width: 1.0,
-                radius: 14.0.into(),
-            },
-            ..Default::default()
-        });
-    let panel = shadowed(panel, modal_shadow(p.dark, t), PANEL_RADIUS);
-    // Presses on the panel must not reach the scrim.
-    let panel = mouse_area(panel).on_press(Message::Noop);
-    let dim = Color::from_rgba(0.0, 0.0, 0.0, (if p.dark { 0.5 } else { 0.28 }) * t);
-    let layer = container(container(panel).max_width(PANEL_W).width(Fill))
-        .width(Fill)
-        .height(Fill)
-        .align_x(Center)
-        .align_y(Center)
-        .padding(Padding {
-            top: 16.0 + 18.0 * t,
-            right: 16.0,
-            bottom: 16.0,
-            left: 16.0,
-        })
-        .style(theme::flat(dim));
-    mouse_area(layer)
-        .on_press(msg(SettingsMsg::Close))
-        .interaction(mouse::Interaction::Idle)
-        .into()
+/// Displays the settings layer using the current fade and keyboard scope.
+pub(crate) fn view<'a>(modal: &Modal, settings: Settings, ctx: Ctx) -> Element<'a, Message> {
+    let ctx = ctx.with_look(ctx.look.faded(modal.fade.value_at(ctx.now, standard)));
+    let close = msg(SettingsMsg::Close);
+    Panel::new(
+        ctx,
+        "Settings",
+        ModalSize::Medium,
+        body(ctx, settings),
+        [Action::new(
+            "Reset to defaults",
+            ActionKind::Secondary,
+            ActionState::Enabled(msg(SettingsMsg::Reset)),
+        )],
+        Some(close),
+    )
+    .into()
 }

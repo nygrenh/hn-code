@@ -1,12 +1,13 @@
 //! Starting a master on this computer, followed by the normal pairing flow.
 use crate::prelude::*;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use iced::Task;
 
+use super::status::{Operation, Status};
 use crate::app::{App, Link, Message};
-use crate::errors::with_reason;
 
 use super::{ConnMsg, ConnectMode, LOCAL_LABEL, SecretText, connect_blocked};
 
@@ -36,16 +37,16 @@ impl App {
             return Task::none();
         }
         if !matches!(self.link, Link::Live(_)) {
-            c.fail("hn-code is still starting. Try again in a moment.");
+            c.feedback(Status::Starting);
             return Task::none();
         }
         let Some(dir) = c.local_data_dir.clone() else {
-            c.fail("hn-code has no place to store a master on this computer.");
+            c.feedback(Status::MissingDirectory);
             return Task::none();
         };
         c.starting_local = true;
         c.local_form = self.layers.add_draft_id();
-        c.ok("Starting the master on this computer…");
+        c.feedback(Status::ProcessProgress(super::LocalAction::Start));
         Task::perform(
             async move {
                 // The helper owns its startup deadline and reaps a failed child.
@@ -53,10 +54,18 @@ impl App {
                 tokio::task::spawn_blocking(move || {
                     process_base::start_background_master(&dir, START_TIMEOUT)
                         .map(SecretText::new)
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| {
+                            Arc::new(gui_err!(LocalState, "local master startup failed", error))
+                        })
                 })
                 .await
-                .unwrap_or_else(|error| Err(error.to_string()))
+                .unwrap_or_else(|error| {
+                    Err(Arc::new(gui_err!(
+                        LocalState,
+                        "local master startup task stopped",
+                        error
+                    )))
+                })
             },
             |result| Message::Connection(ConnMsg::LocalStarted(result)),
         )
@@ -64,7 +73,7 @@ impl App {
 
     pub(super) fn local_master_started(
         &mut self,
-        result: Result<SecretText, String>,
+        result: Result<SecretText, Arc<Error>>,
     ) -> Task<Message> {
         if !self.connection.starting_local {
             return Task::none();
@@ -80,11 +89,11 @@ impl App {
         match result {
             Ok(uri) => {
                 if form.is_none() || form != self.layers.add_draft_id() {
-                    self.connection.ok("The master started on this computer.");
+                    self.connection.feedback(Status::MasterStarted);
                     return Task::none();
                 }
                 let Some(add) = self.layers.add_draft_mut() else {
-                    self.connection.ok("The master started on this computer.");
+                    self.connection.feedback(Status::MasterStarted);
                     return Task::none();
                 };
                 add.uri = uri;
@@ -94,11 +103,16 @@ impl App {
                 self.submit_invite()
             }
             Err(reason) => {
-                let mut text = with_reason("The master did not start", &reason);
-                if let Some(dir) = &self.connection.local_data_dir {
-                    text.push_str(&format!(" Its log is in {}.", dir.join("logs").display()));
-                }
-                self.connection.fail(text);
+                tracing::warn!(%reason, "local startup failed");
+                self.connection.feedback(Status::LocalFailure {
+                    operation: Operation::Start,
+                    source: reason,
+                    logs: self
+                        .connection
+                        .local_data_dir
+                        .as_ref()
+                        .map(|directory| directory.join("logs")),
+                });
                 Task::none()
             }
         }

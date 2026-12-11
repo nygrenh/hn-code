@@ -4,6 +4,7 @@
 use crate::prelude::*;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::Timestamp;
@@ -21,6 +22,8 @@ pub(crate) use update::Routed;
 pub(crate) use view::{add_view, device_rename_view, remove_view, revoke_view, view};
 pub(crate) use when::Clock;
 
+use status::Status;
+
 mod connect;
 mod control;
 mod device;
@@ -29,6 +32,7 @@ pub(crate) mod invite;
 mod local;
 mod place;
 mod requests;
+mod status;
 mod store;
 mod update;
 mod view;
@@ -48,20 +52,20 @@ pub(crate) enum ConnMsg {
     ConnectDevice,
     Device(DeviceMsg),
     CredentialSaved(MasterId),
-    CredentialSaveFailed(MasterId, String),
+    CredentialSaveFailed(MasterId),
     /// The connect form's primary action.
     ConnectGo,
     ConnectMode(ConnectMode),
     ToggleReveal,
-    LocalStarted(Result<SecretText, String>),
+    LocalStarted(Result<SecretText, Arc<Error>>),
     /// Start, stop or restart the local master shown for this entry.
     LocalDo(MasterId, LocalAction),
     /// Re-reads the local master's status.
     LocalRefresh(MasterId),
     /// A local status check (no action) or action finished.
-    LocalDone(Option<LocalAction>, Result<LocalState, String>),
+    LocalDone(Option<LocalAction>, Result<LocalState, Arc<Error>>),
     OpenLog,
-    LogOpened(Result<(), String>),
+    LogOpened(Result<(), Arc<Error>>),
     Close,
     /// Opens the pane on one master.
     Show(MasterId),
@@ -72,16 +76,16 @@ pub(crate) enum ConnMsg {
     LabelText(String),
     DeviceNameText(String),
     /// `add_master` returned.
-    Added(Result<MasterId, String>),
+    Added(Result<MasterId, Arc<Error>>),
     Connect(MasterId),
     Disconnect(MasterId),
     AutoConnect(MasterId, bool),
-    AutoConnectSaved(MasterId, Result<bool, String>),
+    AutoConnectSaved(MasterId, Result<bool, Arc<Error>>),
     RemoveAsk(MasterId),
     RemoveRevoke(bool),
     RemoveConfirm,
     RemoveCancel,
-    Removed(MasterId, Result<(), String>),
+    Removed(MasterId, Result<(), Arc<Error>>),
     Refresh,
     RenameStart(DeviceId),
     RenameText(String),
@@ -92,13 +96,6 @@ pub(crate) enum ConnMsg {
     RevokeCancel,
     RevokeInvite(InviteId),
     DismissStatus,
-}
-
-/// A line the pane shows about the last action.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Status {
-    pub(crate) text: String,
-    pub(crate) error: bool,
 }
 
 /// The connect form. The pasted link is cleared once it is sent.
@@ -199,7 +196,7 @@ pub(crate) struct Connections {
     pub(crate) pair_request: Option<(IntentId, MasterId)>,
     pub(crate) revoke_self: Option<(IntentId, MasterId)>,
     pub(crate) invite_request: Option<(IntentId, MasterId)>,
-    pub(crate) status: Option<Status>,
+    status: Option<Status>,
 }
 
 impl Connections {
@@ -225,18 +222,16 @@ impl Connections {
         self.detail.as_ref().map(|detail| detail.master)
     }
 
-    fn ok(&mut self, text: impl Into<String>) {
-        self.status = Some(Status {
-            text: text.into(),
-            error: false,
-        });
+    pub(crate) fn feedback_wording(
+        &self,
+    ) -> Option<(crate::app::Severity, client_present::Wording)> {
+        self.status
+            .as_ref()
+            .map(|status| (status.severity(), status.wording()))
     }
 
-    fn fail(&mut self, text: impl Into<String>) {
-        self.status = Some(Status {
-            text: text.into(),
-            error: true,
-        });
+    fn feedback(&mut self, status: Status) {
+        self.status = Some(status);
     }
 
     /// The detail of `master`, if it is the selected one.

@@ -1,14 +1,16 @@
 //! The connect-a-device wizard as a modal over the window.
 use crate::prelude::*;
 
-use iced::widget::{Space, button, column, container, row, text_input};
+use crate::ui::Spacing;
+
+use iced::widget::{Space, button, column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
 use crate::theme;
-use crate::ui::{Look, SEMIBOLD};
+use crate::ui::{Ctx, Field, FieldState, SEMIBOLD};
 use crate::wizard::{
-    Chrome, choice_card, choice_chip, done_screen, field, frame, modal, outline, review_section,
+    Chrome, Surface, choice_card, choice_chip, done_screen, field, frame, outline, review_section,
     solid,
 };
 
@@ -20,14 +22,14 @@ fn nav(nav: crate::wizard::Nav) -> Message {
     DeviceMsg::Nav(nav).into()
 }
 
-fn name_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Message> {
+fn name_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Message> {
     let p = l.pal;
     let mut col = column![l.label(
         "Create a one-time connection link, then use it on the new device.",
         13.0,
         p.muted
     )]
-    .spacing(14);
+    .spacing(Spacing::Lg.pixels());
     let ready: Vec<_> = app
         .connection
         .masters
@@ -35,7 +37,7 @@ fn name_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Mess
         .filter(|m| m.ready())
         .collect();
     if ready.len() > 1 {
-        let mut cards = column![].spacing(6);
+        let mut cards = column![].spacing(Spacing::Sm.pixels());
         for m in ready {
             let on = w.master == Some(m.id);
             cards = cards.push(choice_card(
@@ -48,10 +50,14 @@ fn name_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Mess
         }
         col = col.push(field(l, "Master", None::<&str>, None, cards));
     }
-    let label = text_input("e.g. Phone", &w.label)
-        .on_input(|s| DeviceMsg::Label(s).into())
-        .padding([7, 10])
-        .style(theme::field(p));
+    let label = Field::new(
+        l,
+        "Device name",
+        "e.g. Phone",
+        &w.label,
+        FieldState::Editable(Box::new(|s| DeviceMsg::Label(s).into())),
+    )
+    .quiet();
     let error = w.blocked().filter(|_| w.flow.attempted()).map(String::from);
     col = col.push(field(
         l,
@@ -60,7 +66,7 @@ fn name_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Mess
         error,
         label,
     ));
-    let mut ttl = row![].spacing(6);
+    let mut ttl = row![].spacing(Spacing::Sm.pixels());
     for minutes in TTL_CHOICES {
         let on = w.ttl_minutes == minutes;
         ttl = ttl.push(choice_chip(
@@ -80,7 +86,7 @@ fn name_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Mess
     .into()
 }
 
-fn review_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Message> {
+fn review_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Message> {
     let master = w
         .master
         .map_or_else(String::new, |m| app.connection.label(m));
@@ -101,7 +107,7 @@ fn review_step<'a>(l: Look, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Me
     )
 }
 
-fn link_screen<'a>(l: Look, w: &'a DeviceWizard) -> Element<'a, Message> {
+fn link_screen<'a>(l: Ctx, w: &'a DeviceWizard) -> Element<'a, Message> {
     let p = l.pal;
     if let Some(name) = &w.paired {
         let detail = format!("{name} can now use this master.");
@@ -118,7 +124,7 @@ fn link_screen<'a>(l: Look, w: &'a DeviceWizard) -> Element<'a, Message> {
     let expires = w.invite.as_ref().map_or_else(String::new, |c| {
         format!("It works once. {}.", l.clock.expiry(c.expires_at))
     });
-    let mut buttons = row![].spacing(8);
+    let mut buttons = row![].spacing(Spacing::Md.pixels());
     if !w.revealed {
         buttons = buttons.push(outline(l, "Show link", DeviceMsg::Reveal.into()));
     }
@@ -130,25 +136,33 @@ fn link_screen<'a>(l: Look, w: &'a DeviceWizard) -> Element<'a, Message> {
             13.0,
             p.muted
         ),
-        container(link).padding(10).width(Fill).style(theme::bordered(p, p.raised, theme::R_MD)),
+        container(link).padding(Spacing::Md.pixels()).width(Fill).style(theme::bordered(p, p.raised, theme::R_MD)),
         buttons,
         row![l.status_dot(p.amber, 8.0, true), l.label("Waiting for the new device to connect…", 13.0, p.text)]
-            .spacing(8)
+            .spacing(Spacing::Md.pixels())
             .align_y(Center),
         l.label(expires, 12.0, p.faint),
         Space::new().height(Fill),
         row![Space::new().width(Fill), solid(l, "Close", Some(DeviceMsg::Nav(crate::wizard::Nav::Primary).into()))],
     ]
-    .spacing(14)
+    .spacing(Spacing::Lg.pixels())
     .height(Fill)
     .into()
 }
 
 /// The wizard modal, when open.
-pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
+pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
     let w = app.layers.device()?;
     let body = if w.invite.is_some() {
-        link_screen(l, w)
+        crate::ui::Modal::new(
+            l,
+            TITLE,
+            crate::ui::ModalSize::Medium,
+            link_screen(l, w),
+            [],
+            None,
+        )
+        .into()
     } else {
         let step = if w.flow.is_last() {
             review_step(l, app, w)
@@ -173,7 +187,8 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
                 back: true,
                 wrap: nav,
             },
+            Surface::Overlay,
         )
     };
-    Some(modal(l, body))
+    Some(body)
 }

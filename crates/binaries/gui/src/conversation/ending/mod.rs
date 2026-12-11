@@ -3,15 +3,17 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{Q, TurnOutcome, TurnState, TurnView, UsageView, WorkStatus, format_usd};
-use iced::widget::{button, column, container, row};
+use iced::widget::{column, container, row};
 use iced::{Center, Element};
 
 use crate::app::Message;
 use crate::errors::ending_lines;
 use crate::icons::{Icon, icon};
 use crate::theme;
-use crate::ui::{Look, MEDIUM};
+use crate::ui::{Ctx, Line, MEDIUM};
 use crate::units::tokens;
 
 /// `in 12.3k · out 1.1k · reason 800 · cache 4k · $0.0042`; `None` without usage.
@@ -39,11 +41,7 @@ pub(crate) fn served_instead(turn: &TurnView) -> Option<&str> {
     turn.served_model().filter(|served| *served != turn.model)
 }
 
-fn usage_row<'a>(
-    l: Look,
-    turn: &'a TurnView,
-    lead: Option<String>,
-) -> Option<Element<'a, Message>> {
+fn usage_row<'a>(l: Ctx, turn: &'a TurnView, lead: Option<String>) -> Option<Element<'a, Message>> {
     let p = l.pal;
     let text = [lead, usage_line(&turn.usage)]
         .into_iter()
@@ -51,23 +49,27 @@ fn usage_row<'a>(
         .collect::<Vec<_>>()
         .join(" · ");
     let chip = served_instead(turn).map(|served| {
-        container(l.label(format!("served by {served}"), 11.0, p.muted))
-            .padding([1, 7])
-            .style(theme::pill(p.raised, 100.0))
+        container(
+            Line::new(l, format!("served by {served}"))
+                .size(11.0)
+                .color(p.muted),
+        )
+        .padding([Spacing::Xs.pixels(), Spacing::Sm.pixels()])
+        .style(theme::pill(p.raised, 100.0))
     });
     if text.is_empty() && chip.is_none() {
         return None;
     }
     Some(
-        row![l.label(text, 11.5, p.faint)]
+        column![]
+            .push((!text.is_empty()).then(|| Line::new(l, text).size(11.5).color(p.faint)))
             .push(chip)
-            .spacing(8)
-            .align_y(Center)
+            .spacing(Spacing::Xs.pixels())
             .into(),
     )
 }
 
-pub(super) fn working(l: Look, status: WorkStatus) -> Element<'static, Message> {
+pub(super) fn working(l: Ctx, status: WorkStatus) -> Element<'static, Message> {
     let name = if status.waiting_on.is_some() {
         "Waiting for approval".into()
     } else {
@@ -82,13 +84,13 @@ pub(super) fn working(l: Look, status: WorkStatus) -> Element<'static, Message> 
         l.label(name, 12.5, l.pal.muted),
         l.label(format!("Started {time}"), 11.5, l.pal.faint),
     ]
-    .spacing(6)
+    .spacing(Spacing::Sm.pixels())
     .align_y(Center)
     .into()
 }
 
 pub(super) fn ending<'a>(
-    l: Look,
+    l: Ctx,
     master: client_state::re_exports::MasterId,
     turn: &'a TurnView,
 ) -> Option<Element<'a, Message>> {
@@ -105,7 +107,7 @@ pub(super) fn ending<'a>(
         icon(Icon::Square, 12.0, p.muted),
         l.label(text, 12.5, p.muted).font(MEDIUM)
     ]
-    .spacing(6)
+    .spacing(Spacing::Sm.pixels())
     .align_y(Center);
     let details = details
         .into_iter()
@@ -119,16 +121,22 @@ pub(super) fn ending<'a>(
             _ => None,
         })
         .map(|profile| {
-            button(l.label("Replace key", 12.0, p.text))
-                .style(theme::outline(p))
-                .on_press(Message::ReplaceProfileKey(Q::new(master, profile)))
+            crate::ui::Action::new(
+                "Replace key",
+                crate::ui::ActionKind::Secondary,
+                crate::ui::ActionState::Enabled(Message::ReplaceProfileKey(Q::new(
+                    master, profile,
+                ))),
+            )
+            .id(format!("replace-profile-key:{master}:{profile}"))
+            .view(l)
         });
     Some(
         column![head]
             .extend(details)
             .push(replacement)
             .push(usage_row(l, turn, None))
-            .spacing(4)
+            .spacing(Spacing::Sm.pixels())
             .into(),
     )
 }

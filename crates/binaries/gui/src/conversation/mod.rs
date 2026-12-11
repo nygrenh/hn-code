@@ -2,19 +2,21 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::ui::Spacing;
+
 use client_state::view::{SessionView, SyncState};
-use iced::keyboard::{Key, key::Named};
-use iced::widget::text_editor::{Binding, KeyPress, Status};
-use iced::widget::{
-    Space, button, column, container, keyed_column, row, scrollable, stack, text_editor,
-};
+use iced::widget::{Space, column, container, keyed_column, row, stack};
 use iced::{Center, Element, Fill};
 
 use crate::anim::{ease_out, reveal};
 use crate::app::{App, Message, layers::gate};
 use crate::icons::{Icon, icon};
 use crate::theme::{self, alpha};
-use crate::ui::{Look, SEMIBOLD, pad};
+use crate::ui::Submit;
+use crate::ui::{
+    Action, ActionBar, ActionKind, ActionState, Ctx, Editor, EditorHeight, EditorState, Line,
+    SEMIBOLD, TipPosition,
+};
 
 pub(crate) mod branch;
 pub(crate) mod ending;
@@ -32,7 +34,7 @@ pub(crate) const INPUT_ID: &str = "composer";
 pub(crate) const EDIT_ID: &str = "edit-resend";
 const COLUMN_W: f32 = 760.0;
 
-fn empty<'a>(l: Look, title: &'a str, hint: &'a str) -> Element<'a, Message> {
+fn empty<'a>(l: Ctx, title: &'a str, hint: &'a str) -> Element<'a, Message> {
     let p = l.pal;
     container(
         column![
@@ -42,16 +44,16 @@ fn empty<'a>(l: Look, title: &'a str, hint: &'a str) -> Element<'a, Message> {
             l.label(title, 20.0, p.text).font(SEMIBOLD),
             l.label(hint, 13.5, p.muted),
         ]
-        .spacing(8)
+        .spacing(Spacing::Md.pixels())
         .align_x(Center),
     )
     .center(Fill)
     .into()
 }
 
-fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, Message> {
+fn transcript<'a>(app: &'a App, l: Ctx, view: &'a SessionView) -> Element<'a, Message> {
     let p = l.pal;
-    let cx = entries::Ctx {
+    let cx = entries::TranscriptCtx {
         look: l,
         session: view.session,
         toggled: &app.toggled,
@@ -70,17 +72,17 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
         };
         (key, entries::turn(cx, t))
     }))
-    .spacing(22);
-    let bar = scrollable::Scrollbar::new()
-        .width(6)
-        .scroller_width(6)
-        .margin(2);
-    let list = scrollable(
-        container(container(turns).max_width(COLUMN_W).padding([24, 24])).center_x(Fill),
+    .spacing(Spacing::Xl.pixels());
+    let list = crate::ui::Scroll::new(
+        l,
+        container(
+            container(turns)
+                .max_width(COLUMN_W)
+                .padding([Spacing::Xl.pixels(), Spacing::Xl.pixels()]),
+        )
+        .center_x(Fill),
     )
     .id(LIST_ID)
-    .style(theme::scrollbar(p))
-    .direction(scrollable::Direction::Vertical(bar))
     .on_scroll(|v| {
         let max = (v.content_bounds().height - v.bounds().height).max(0.0);
         Message::ChatScrolled(v.absolute_offset().y, max)
@@ -98,20 +100,13 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
                 .into(),
         );
     }
-    let pill = container(
-        button(
-            row![
-                icon(Icon::ArrowDown, 13.0, p.text),
-                l.label("Jump to latest", 12.5, p.text)
-            ]
-            .spacing(6)
-            .align_y(Center),
-        )
-        .padding([5, 12])
-        .style(theme::ghost(p, false, 100.0))
-        .on_press(Message::JumpLatest),
+    let pill = Action::new(
+        "Jump to latest",
+        ActionKind::Secondary,
+        ActionState::Enabled(Message::JumpLatest),
     )
-    .style(theme::bordered(p, p.raised, 100.0));
+    .icon(Icon::ArrowDown)
+    .view(l);
     let live = view.sync == SyncState::Live;
     layers.push(gate(
         container(reveal(pill, live && !app.follow, l.reduce))
@@ -119,106 +114,56 @@ fn transcript<'a>(app: &'a App, l: Look, view: &'a SessionView) -> Element<'a, M
             .height(Fill)
             .align_x(Center)
             .align_y(iced::alignment::Vertical::Bottom)
-            .padding(pad(0.0, 0.0, 10.0, 0.0))
+            .padding(iced::padding::bottom(Spacing::Md.pixels()))
             .into(),
         app.layers.inline().is_none(),
     ));
     stack(layers).into()
 }
 
-/// Enter sends; Shift+Enter breaks the line.
-fn composer_keys(press: KeyPress) -> Option<Binding<Message>> {
-    let plain_enter = crate::app::CommandId::Send.matches_key(press.key.as_ref(), press.modifiers)
-        && matches!(press.status, Status::Focused { .. });
-    if plain_enter {
-        return Some(Binding::Custom(crate::app::CommandId::Send.press()));
-    }
-    Binding::from_key_press(press)
-}
-
-fn round_btn<'a>(
-    l: Look,
-    glyph: Icon,
-    fill: iced::Color,
-    on: Option<Message>,
-) -> Element<'a, Message> {
+fn composer<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let p = l.pal;
-    let color = if on.is_some() { p.on_accent } else { p.faint };
-    let bg = if on.is_some() { fill } else { p.active };
-    button(container(icon(glyph, 15.0, color)).center(30))
-        .padding(0)
-        .style(move |_, _| button::Style {
-            background: Some(bg.into()),
-            border: iced::border::rounded(100),
-            ..Default::default()
-        })
-        .on_press_maybe(on)
-        .into()
-}
-
-fn composer<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
-    use iced::widget::tooltip::Position::Top;
-    let p = l.pal;
-    let input = text_editor(&app.input)
-        .id(INPUT_ID)
-        .placeholder("Ask anything, or describe a change…")
-        .on_action(Message::Edit)
-        .key_binding(composer_keys)
-        .size(l.ui(14.0))
-        .line_height(1.5)
-        .padding([6, 4])
-        .min_height(48)
-        .max_height(220)
-        .style(theme::editor(p));
-    let send = round_btn(
+    let input = Editor::new(
         l,
-        Icon::ArrowUp,
-        p.accent,
-        app.can_send()
-            .then_some(crate::app::CommandId::Send.press()),
-    );
+        &app.input,
+        EditorState::Editable(Box::new(Message::Edit)),
+    )
+    .id(INPUT_ID)
+    .placeholder("Ask anything, or describe a change…")
+    .height(EditorHeight::Composer)
+    .submit(Submit::Enter, crate::app::CommandId::Send.press());
     let mut toolbar = row![
         pickers::view(app, l),
         Space::new().width(Fill),
-        l.label(app.composer_status(), 11.5, p.faint),
-        Space::new().width(4),
+        Line::new(l, app.composer_status())
+            .size(11.5)
+            .color(p.muted),
     ]
-    .spacing(6)
+    .spacing(Spacing::Sm.pixels())
     .align_y(Center);
     if app.can_stop() {
-        let stop = round_btn(
-            l,
-            Icon::Square,
-            p.red,
-            Some(crate::app::CommandId::Stop.press()),
-        );
-        toolbar = toolbar.push(l.tip(stop, "Stop work", crate::app::CommandId::Stop.hint(), Top));
+        toolbar =
+            toolbar.push(app.command_icon(crate::app::CommandId::Stop, l, false, TipPosition::Top));
     }
-    let hint = if app.sink.is_some() {
-        "Send (Enter); Shift Enter for a new line"
-    } else {
-        "Sending needs a running client"
-    };
-    toolbar = toolbar.push(l.tip(send, hint, crate::app::CommandId::Send.hint(), Top));
-    let body = container(column![drafts(app, l), input, toolbar].spacing(4))
-        .padding(iced::Padding {
-            top: 10.0,
-            right: 10.0,
-            bottom: 8.0,
-            left: 12.0,
-        })
+    toolbar =
+        toolbar.push(app.command_icon(crate::app::CommandId::Send, l, false, TipPosition::Top));
+    let body = container(column![drafts(app, l), input, toolbar].spacing(Spacing::Sm.pixels()))
+        .padding(Spacing::Md.pixels())
         .style(theme::composer(p, true));
     let body = crate::ui::shadowed(body, theme::composer_shadow(p), 16.0);
-    container(body).max_width(COLUMN_W).padding([0, 24]).into()
+    container(body)
+        .max_width(COLUMN_W)
+        .padding(iced::padding::horizontal(Spacing::Xl.pixels()))
+        .into()
 }
 
-fn drafts<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
+fn drafts<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
     use client_state::view::{DraftFailure, IntentFailure};
     let session = app.active?;
     let mut drafts = app.model.failed_drafts(session).peekable();
     drafts.peek()?;
     let muted = l.pal.muted;
-    let mut rows = column![].spacing(4);
+    let mut rows = column![].spacing(Spacing::Sm.pixels());
     for draft in drafts {
         let reason = match &draft.failure {
             DraftFailure::Failed(failure) => crate::errors::human_failure(failure),
@@ -229,42 +174,65 @@ fn drafts<'a>(app: &'a App, l: Look) -> Option<Element<'a, Message>> {
                 crate::errors::human_failure(&IntentFailure::Conflict(problem.clone()))
             }
         };
-        let preview: String = draft.text.chars().take(100).collect();
         let id = draft.intent;
-        let copy = button(l.label("Copy to composer", 11.5, muted)).on_press_maybe(
-            app.input
-                .text()
-                .trim()
-                .is_empty()
-                .then_some(Message::RestoreDraft { session, draft: id }),
-        );
-        let discard = button(l.label("Discard copy", 11.5, muted)).on_press_maybe(
-            app.sink
-                .is_some()
-                .then_some(Message::DiscardDraft { session, draft: id }),
-        );
-        rows = rows.push(column![
-            l.label(reason, 11.5, muted),
-            l.label(preview, 11.5, muted),
-            row![copy, discard].spacing(4),
-        ]);
+        let copy = if app.input.text().trim().is_empty() {
+            ActionState::Enabled(Message::RestoreDraft { session, draft: id })
+        } else {
+            ActionState::Disabled(client_present::Wording::label(
+                "Clear the composer before restoring this message",
+            ))
+        };
+        let discard = if app.sink.is_some() {
+            ActionState::Enabled(Message::DiscardDraft { session, draft: id })
+        } else {
+            ActionState::Disabled(client_present::Wording::label(
+                "Connect hn-code before discarding this message",
+            ))
+        };
+        let row = column![
+            crate::ui::para(l, reason, 11.5, muted),
+            ActionBar::new(
+                l,
+                Line::new(l, draft.text.as_ref()).size(11.5),
+                [
+                    Action::new("Copy to composer", ActionKind::Secondary, copy),
+                    Action::new("Discard copy", ActionKind::Ghost, discard),
+                ]
+            ),
+        ];
+        rows = rows.push(crate::app::layers::item_gate(
+            row.into(),
+            format!("failed-draft:{}:{}:{id:?}", session.master(), session.id()),
+        ));
     }
-    Some(container(scrollable(rows)).max_height(160).into())
+    Some(crate::ui::Scroll::new(l, rows).max_height(160.0).into())
 }
 
 /// The pane body for the active session.
-pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
+pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let main = match app.active {
-        None if app.no_master() => empty(
-            l,
-            "No master paired",
-            "Pair one with `hn-code masters add <invite>` in a terminal, then reopen hn-code.",
-        ),
-        None if app.model.list.sessions.is_empty() => empty(
-            l,
-            "No sessions yet",
-            "Sessions of connected masters appear here (try --demo).",
-        ),
+        None if app.no_master() => container(
+            column![
+                empty(
+                    l,
+                    "Connect to a master",
+                    "A master stores your projects and runs sessions."
+                ),
+                Action::new(
+                    "Connect",
+                    ActionKind::Primary,
+                    ActionState::Enabled(crate::app::CommandId::AddMaster.press())
+                )
+                .view(l),
+            ]
+            .spacing(Spacing::Sm.pixels())
+            .align_x(Center),
+        )
+        .center(Fill)
+        .into(),
+        None if app.model.list.sessions.is_empty() => {
+            empty(l, "No sessions yet", "Start a session from the sidebar.")
+        }
         None => empty(
             l,
             "No session selected",
@@ -280,7 +248,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
             None => empty(
                 l,
                 "Transcript not loaded",
-                "It opens once the session is subscribed.",
+                "The conversation appears after the session connects.",
             ),
         },
     };
@@ -288,7 +256,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Look) -> Element<'a, Message> {
         main,
         container(gate(composer(app, l), app.layers.inline().is_none()))
             .center_x(Fill)
-            .padding(pad(0.0, 0.0, 16.0, 0.0))
+            .padding(iced::padding::bottom(Spacing::Lg.pixels()))
     ]
     .into()
 }

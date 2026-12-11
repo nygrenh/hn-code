@@ -38,3 +38,113 @@ module-item-order-groupings = [
 ]
 source-item-ordering = ["module"]
 trait-assoc-item-kinds-order = ["const", "type", "fn"]
+
+# hn-code-gui owns its interactive iced widgets through src/ui.
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::button"
+reason = "use ui::Action or ui::icon_button"
+
+[[disallowed-methods]]
+path = "iced_widget::button::Button::new"
+reason = "use ui::Action or ui::icon_button"
+
+[[disallowed-types]]
+path = "iced_widget::button::Button"
+reason = "use ui::Action or ui::icon_button"
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::pick_list"
+reason = "use ui::select"
+
+[[disallowed-methods]]
+path = "iced_widget::pick_list::PickList::new"
+reason = "use ui::select"
+
+[[disallowed-types]]
+path = "iced_widget::pick_list::PickList"
+reason = "use ui::select"
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::checkbox"
+reason = "use ui::switch or ui::choice"
+
+[[disallowed-methods]]
+path = "iced_widget::checkbox::Checkbox::new"
+reason = "use ui::switch or ui::choice"
+
+[[disallowed-types]]
+path = "iced_widget::checkbox::Checkbox"
+reason = "use ui::switch or ui::choice"
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::slider"
+reason = "use a shared numeric control"
+
+[[disallowed-methods]]
+path = "iced_widget::slider::Slider::new"
+reason = "use a shared numeric control"
+
+[[disallowed-types]]
+path = "iced_widget::slider::Slider"
+reason = "use a shared numeric control"
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::scrollable"
+reason = "use ui::Scroll"
+
+[[disallowed-methods]]
+path = "iced_widget::scrollable::Scrollable::new"
+reason = "use ui::Scroll"
+
+[[disallowed-types]]
+path = "iced_widget::scrollable::Scrollable"
+reason = "use ui::Scroll"
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::tooltip"
+reason = "use ui::Tip"
+
+[[disallowed-methods]]
+path = "iced_widget::tooltip::Tooltip::new"
+reason = "use ui::Tip"
+
+[[disallowed-types]]
+path = "iced_widget::tooltip::Tooltip"
+reason = "use ui::Tip"
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::text_input"
+reason = "use ui::Field"
+
+[[disallowed-methods]]
+path = "iced_widget::text_input::TextInput::new"
+reason = "use ui::Field"
+
+[[disallowed-types]]
+path = "iced_widget::text_input::TextInput"
+reason = "use ui::Field"
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::text_editor"
+reason = "use ui::Editor"
+
+[[disallowed-methods]]
+path = "iced_widget::text_editor::TextEditor::new"
+reason = "use ui::Editor"
+
+[[disallowed-types]]
+path = "iced_widget::text_editor::TextEditor"
+reason = "use ui::Editor"
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::toggler"
+reason = "use ui::switch"
+
+[[disallowed-methods]]
+path = "iced_widget::toggler::Toggler::new"
+reason = "use ui::switch"
+
+[[disallowed-types]]
+path = "iced_widget::toggler::Toggler"
+reason = "use ui::switch"

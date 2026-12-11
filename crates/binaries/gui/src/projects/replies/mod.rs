@@ -120,12 +120,14 @@ impl App {
                 Ok(IntentReply::Project(project, _)) => {
                     *dialog = super::Dialog {
                         master: dialog.master,
-                        note: Some(format!("Registered {}", project.name)),
+                        note: Some(super::DialogFeedback::Registered(project.name.clone())),
                         ..super::Dialog::default()
                     }
                 }
-                Ok(_) => dialog.note = Some("The master sent an unexpected reply".into()),
-                Err(failure) => dialog.note = Some(crate::errors::human_failure(failure)),
+                Ok(_) => dialog.note = Some(super::DialogFeedback::UnexpectedReply),
+                Err(failure) => {
+                    dialog.note = Some(super::DialogFeedback::RegisterFailed(failure.clone()))
+                }
             }
             return true;
         }

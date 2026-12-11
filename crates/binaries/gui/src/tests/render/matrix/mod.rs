@@ -1,0 +1,451 @@
+//! The production UI across supported widths, text scales and themes.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use std::path::PathBuf;
+
+use client_present::Wording;
+use client_state::re_exports::{DeviceId, MasterId, ProfileId};
+use client_state::view::{IntentFailure, Q};
+use iced::advanced::widget::Id;
+use iced::{Rectangle, Size, mouse};
+
+use crate::app::layers::{ChoiceEntry, ChoiceState, Choices};
+use crate::app::{App, Confirmation, Message, NameEdit, Severity};
+use crate::connection::{AddForm, ConnMsg, DeviceWizard, RemoveAsk};
+use crate::palette::PaletteMsg;
+use crate::persist::UiState;
+use crate::profiles::{ProfilesMsg, Rekey};
+use crate::projects::wizard::{Kind, WizardMsg};
+use crate::projects::{CatalogMsg, DialogMsg};
+use crate::settings::{CODE_FONT, SettingsMsg, ThemeMode, UI_FONT};
+use crate::theme::Pal;
+use crate::ui::{BODY_ID, FOOTER_ID, HEADER_ID, PANEL_ID};
+
+use super::harness::{Harness, Measure, overlaps, positive, software_renderer, within, write_png};
+
+mod inline;
+
+const SIZES: [(u16, u16); 3] = [(360, 640), (800, 600), (1280, 820)];
+const SCALES: [f32; 2] = [1.0, 1.5];
+
+#[derive(Clone, Copy)]
+enum Surface {
+    Main,
+    Offline,
+    Palette,
+    Settings,
+    Masters,
+    Connection,
+    Device,
+    RenameDevice,
+    RevokeDevice,
+    RemoveMaster,
+    ProjectList,
+    RenameProject,
+    NewProject,
+    NewSession,
+    Profiles,
+    NewProfile,
+    Rekey,
+    FirstRun,
+    Setup,
+    Choices,
+    Confirmation,
+    Sidebar,
+    SessionMenu,
+    SessionRename,
+    DeleteSession,
+    Resend,
+    QueueEdit,
+    ApprovalEditor,
+}
+
+const SURFACES: [(&str, Surface); 28] = [
+    ("main", Surface::Main),
+    ("offline", Surface::Offline),
+    ("palette", Surface::Palette),
+    ("settings", Surface::Settings),
+    ("masters", Surface::Masters),
+    ("connection", Surface::Connection),
+    ("device", Surface::Device),
+    ("rename-device", Surface::RenameDevice),
+    ("revoke-device", Surface::RevokeDevice),
+    ("remove-master", Surface::RemoveMaster),
+    ("projects", Surface::ProjectList),
+    ("rename-project", Surface::RenameProject),
+    ("new-project", Surface::NewProject),
+    ("new-session", Surface::NewSession),
+    ("profiles", Surface::Profiles),
+    ("new-profile", Surface::NewProfile),
+    ("replace-key", Surface::Rekey),
+    ("first-run", Surface::FirstRun),
+    ("setup", Surface::Setup),
+    ("choices", Surface::Choices),
+    ("confirmation", Surface::Confirmation),
+    ("sidebar", Surface::Sidebar),
+    ("session-menu", Surface::SessionMenu),
+    ("session-rename", Surface::SessionRename),
+    ("delete-session", Surface::DeleteSession),
+    ("resend", Surface::Resend),
+    ("queue-edit", Surface::QueueEdit),
+    ("approval-editor", Surface::ApprovalEditor),
+];
+
+fn fixture(surface: Surface, size: Size, scale: f32, dark: bool) -> App {
+    let mut model = crate::demo::model().expect("demo snapshots");
+    let master = MasterId::from_bytes([7; 32]);
+    let project = model.list.projects.first_mut().expect("demo project");
+    project.name = "Long horizontal title 👩‍🔬 e\u{301} 路徑 שלום ".repeat(5);
+    project.repo_path = format!("/workspace/{}", "nested_path_".repeat(14));
+    let project = project.id;
+    model.list.sessions.first_mut().expect("demo session").title =
+        "A session with its full title still available 👩‍🔬 e\u{301} 漢字 שלום ".repeat(5);
+    if let Some(blank) = model.list.sessions.get_mut(1) {
+        blank.title = "  \t  ".into();
+    }
+
+    let mut state = UiState::default();
+    state.settings.reduce_motion = true;
+    state.settings.theme = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    state.settings.ui_font = UI_FONT * scale;
+    state.settings.code_font = CODE_FONT * scale;
+    let mut app = App::new(model, state, dark, None);
+    app.viewport = size;
+    let device = Q::new(master, DeviceId::from_bytes([8; 32]));
+    let phase = if matches!(surface, Surface::Offline) {
+        client_state::view::MasterPhase::Disconnected
+    } else {
+        client_state::view::MasterPhase::Ready
+    };
+    app.connection.masters.push(crate::connection::MasterEntry {
+        id: master,
+        label: "Design workstation · 聊天".into(),
+        endpoints: vec!["127.0.0.1:12345".into()],
+        auto_connect: true,
+        state: client_runtime::re_exports::MasterState::Active,
+        last_ready: None,
+        phase,
+        device: Some(client_state::view::DeviceView {
+            id: *device.id(),
+            name: "Work laptop".into(),
+        }),
+    });
+    match surface {
+        Surface::Main => {}
+        Surface::Offline => {
+            app.link = crate::app::Link::Down(crate::app::LinkDown::Stopped);
+            app.notice(
+                Severity::Warning,
+                crate::app::Cause::Failed {
+                    failure: IntentFailure::NotConnected,
+                    context: None,
+                    target: None,
+                },
+                Some(master),
+            );
+        }
+        Surface::Palette => drop(app.update(Message::Palette(PaletteMsg::Toggle))),
+        Surface::Settings => drop(app.update(Message::Settings(SettingsMsg::Toggle))),
+        Surface::Masters => drop(app.update(Message::Connection(ConnMsg::Open))),
+        Surface::Connection => app.layers.set_connect_form(Some(AddForm::default())),
+        Surface::Device => app.layers.set_device(Some(DeviceWizard::new(Some(master)))),
+        Surface::RenameDevice => app
+            .layers
+            .set_device_rename(Some(NameEdit::new(device, "Work laptop".into()))),
+        Surface::RevokeDevice => app.layers.set_revoke_device(Some(device)),
+        Surface::RemoveMaster => app.layers.set_remove_master(Some(RemoveAsk {
+            master,
+            revoke: false,
+        })),
+        Surface::ProjectList => {
+            drop(app.update(Message::Catalog(CatalogMsg::Dialog(DialogMsg::Open))))
+        }
+        Surface::RenameProject => app
+            .layers
+            .set_project_rename(Some(NameEdit::new(project, "Work".into()))),
+        Surface::NewProject => app.wizard_update(WizardMsg::Open(Kind::Project)),
+        Surface::NewSession => app.wizard_update(WizardMsg::Open(Kind::Session)),
+        Surface::Profiles => drop(app.update(Message::Profiles(ProfilesMsg::Open))),
+        Surface::NewProfile => drop(app.update(Message::Profiles(ProfilesMsg::Add))),
+        Surface::Rekey => app
+            .layers
+            .set_rekey(Some(Rekey::new(master, ProfileId::from_bytes([9; 16])))),
+        Surface::FirstRun => {
+            app.onboarding.enabled = true;
+            app.connection.masters.clear();
+            app.onboarding_sync();
+        }
+        Surface::Setup => {
+            app.onboarding.enabled = true;
+            drop(app.update(Message::Onboarding(
+                crate::onboarding::OnbMsg::OpenChecklist,
+            )));
+        }
+        Surface::Choices => app.layers.set_choices(Some(Choices::new(
+            "More actions",
+            vec![
+                ChoiceEntry {
+                    label: "Unavailable while disconnected".into(),
+                    state: ChoiceState::Disabled(Wording::label("Connect first")),
+                },
+                ChoiceEntry {
+                    label: "Waiting for the server".into(),
+                    state: ChoiceState::Pending,
+                },
+                ChoiceEntry {
+                    label: "Keep sidebar visible".into(),
+                    state: ChoiceState::Enabled(Message::Noop),
+                },
+            ],
+            2,
+        ))),
+        Surface::Confirmation => {
+            app.layers.set_connect_form(Some(AddForm::default()));
+            app.layers.set_confirmation(Some(Confirmation::Discard));
+        }
+        Surface::Sidebar => app.layers.set_sidebar(true),
+        Surface::SessionMenu | Surface::SessionRename | Surface::DeleteSession => {
+            let session = app.active.expect("demo session");
+            app.layers.set_sidebar(true);
+            match surface {
+                Surface::SessionMenu => app.layers.set_session_menu(Some(session)),
+                Surface::SessionRename => app
+                    .layers
+                    .set_session_rename(Some((session, "A new title".into()))),
+                Surface::DeleteSession => app.layers.set_delete_session(Some(session)),
+                _ => {}
+            }
+        }
+        Surface::Resend => {
+            let session = app.active.expect("demo session");
+            let turn = app
+                .model
+                .transcript(session)
+                .expect("demo transcript")
+                .active_turns()
+                .next()
+                .expect("demo turn")
+                .id;
+            drop(app.update(Message::Catalog(CatalogMsg::EditStart(session, turn))));
+            app.maximized = Some(crate::dock::Pane::Conversation);
+        }
+        Surface::QueueEdit => inline::queue_edit(&mut app),
+        Surface::ApprovalEditor => inline::approval_editor(&mut app),
+    }
+    app
+}
+
+fn verify(measure: &Measure, view: Rectangle, name: &str) {
+    for (bounds, bar) in &measure.bars {
+        let actions = bar
+            .actions
+            .iter()
+            .chain(bar.trigger.iter())
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(bar.actions.len() + bar.hidden, bar.total, "{name}");
+        assert_eq!(bar.natural_actions.len(), bar.total, "{name}");
+        assert_eq!(bar.trigger.is_some(), bar.hidden > 0, "{name}");
+        for (observed, natural) in bar.actions.iter().zip(&bar.natural_actions) {
+            assert!(
+                observed.width + 0.1 >= *natural,
+                "{name}: action changed intrinsic width"
+            );
+        }
+        if let Some(trigger) = bar.trigger {
+            assert!(
+                trigger.width + 0.1 >= bar.natural_trigger,
+                "{name}: overflow trigger clipped"
+            );
+        }
+        for (index, action) in actions.iter().copied().enumerate() {
+            assert!(positive(action), "{name}: zero-sized action {action:?}");
+            assert!(within(action, *bounds), "{name}: action outside bar");
+            assert!(
+                action.x >= view.x && action.x + action.width <= view.width + 0.1,
+                "{name}: action outside horizontal viewport"
+            );
+            assert!(
+                !overlaps(action, bar.lead),
+                "{name}: action and label overlap"
+            );
+            assert!(
+                actions
+                    .iter()
+                    .skip(index + 1)
+                    .all(|other| !overlaps(action, *other)),
+                "{name}: overlapping actions"
+            );
+        }
+    }
+    if let Some(panel) = measure.containers.get(&Id::new(PANEL_ID)) {
+        let header = measure.containers[&Id::new(HEADER_ID)];
+        let (body, _) = measure.scrolling[&Id::new(BODY_ID)];
+        assert!(
+            within(*panel, view) && within(header, *panel) && within(body, *panel),
+            "{name}: modal outside viewport"
+        );
+        assert!(
+            !overlaps(header, body),
+            "{name}: header overlaps modal body"
+        );
+        if let Some(footer) = measure.containers.get(&Id::new(FOOTER_ID)) {
+            assert!(within(*footer, *panel), "{name}: footer outside modal");
+            assert!(
+                !overlaps(*footer, body),
+                "{name}: footer overlaps modal body"
+            );
+        }
+    }
+    for dock in &measure.docks {
+        assert!(within(dock.bounds, view), "{name}: dock outside viewport");
+        let rectangles: Vec<_> = dock
+            .panes
+            .iter()
+            .chain(dock.tabs.iter())
+            .filter_map(|(_, bounds)| positive(*bounds).then_some(*bounds))
+            .collect();
+        let represented = dock
+            .panes
+            .iter()
+            .filter(|(pane, bounds)| positive(**bounds) || positive(dock.tabs[*pane]))
+            .count();
+        assert_eq!(represented, dock.expected, "{name}: a pane was lost");
+        for (index, bounds) in rectangles.iter().copied().enumerate() {
+            assert!(
+                within(bounds, dock.bounds),
+                "{name}: pane or tab outside dock"
+            );
+            assert!(
+                rectangles
+                    .iter()
+                    .skip(index + 1)
+                    .all(|other| !overlaps(bounds, *other)),
+                "{name}: dock overlap"
+            );
+        }
+    }
+}
+
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "the header was verified inside the raster viewport"
+)]
+fn verify_modal_paint(pixmap: &tiny_skia::Pixmap, header: Rectangle, pal: Pal, case: &str) {
+    // The title occupies the left side of the header, away from the close icon.
+    let x_range = header.x.ceil() as u32..(header.x + header.width / 2.0).floor() as u32;
+    let y_range = header.y.ceil() as u32..(header.y + header.height).floor() as u32;
+    let surface = pal.surface.into_rgba8();
+    let text = pal.text.into_rgba8();
+    let mut surface_pixels = 0;
+    let mut title_pixels = 0;
+    for y in y_range {
+        for x in x_range.clone() {
+            if let Some(pixel) = pixmap.pixel(x, y) {
+                let rgb = [pixel.red(), pixel.green(), pixel.blue()];
+                // Software raster output can differ by a few channel levels.
+                surface_pixels += usize::from(
+                    rgb.iter()
+                        .zip(surface)
+                        .all(|(&color, target)| color.abs_diff(target) <= 4),
+                );
+                title_pixels += usize::from(
+                    rgb.iter()
+                        .zip(text)
+                        .all(|(&color, target)| color.abs_diff(target) <= 16),
+                );
+            }
+        }
+    }
+    assert!(surface_pixels >= 64, "{case}: modal panel did not paint");
+    assert!(title_pixels >= 20, "{case}: modal title did not paint");
+}
+
+#[test]
+fn production_render_matrix() {
+    let output = std::env::var_os("HN_CODE_RENDER_PNG_DIR").map(PathBuf::from);
+    let mut renderer = software_renderer();
+    for (width, height) in SIZES {
+        let size = Size::new(f32::from(width), f32::from(height));
+        let viewport = Rectangle::with_size(size);
+        for scale in SCALES {
+            for dark in [false, true] {
+                for (name, surface) in SURFACES {
+                    let app = fixture(surface, size, scale, dark);
+                    let mut harness = Harness::with_renderer(app.view(), width, height, renderer);
+                    let probe = harness.measure();
+                    let case = format!(
+                        "{name}-{width}x{height}-{scale}-{}",
+                        if dark { "dark" } else { "light" }
+                    );
+                    if matches!(surface, Surface::Main | Surface::Offline) {
+                        assert!(
+                            !probe.docks.is_empty(),
+                            "{case}: missing production dock probe"
+                        );
+                    } else {
+                        assert!(
+                            app.layers.top().is_some(),
+                            "{case}: missing production layer"
+                        );
+                        if matches!(surface, Surface::Setup) {
+                            assert!(
+                                probe.text.iter().any(|text| text == "Setup"),
+                                "{case}: missing setup checklist"
+                            );
+                        } else if matches!(surface, Surface::FirstRun) {
+                            assert!(
+                                !probe.bars.is_empty(),
+                                "{case}: missing first-run ActionBar"
+                            );
+                        } else if matches!(
+                            surface,
+                            Surface::Sidebar
+                                | Surface::SessionMenu
+                                | Surface::SessionRename
+                                | Surface::DeleteSession
+                                | Surface::Resend
+                                | Surface::QueueEdit
+                                | Surface::ApprovalEditor
+                        ) {
+                            assert!(
+                                !probe.bars.is_empty() || !probe.text.is_empty(),
+                                "{case}: missing inline content"
+                            );
+                        } else {
+                            assert!(
+                                probe.containers.contains_key(&Id::new(PANEL_ID)),
+                                "{case}: missing production modal probe"
+                            );
+                        }
+                    }
+                    verify(&probe, viewport, &case);
+                    let pal = Pal::new(dark);
+                    let animated_modal = matches!(surface, Surface::Settings | Surface::Palette);
+                    if animated_modal || output.is_some() {
+                        let pixmap = harness.draw(pal, mouse::Cursor::Unavailable);
+                        if let Some(directory) = &output {
+                            write_png(&pixmap, directory, &case);
+                        }
+                        if animated_modal {
+                            verify_modal_paint(
+                                &pixmap,
+                                probe.containers[&Id::new(HEADER_ID)],
+                                pal,
+                                &case,
+                            );
+                        }
+                    } else {
+                        harness.record_frame(pal, mouse::Cursor::Unavailable);
+                    }
+                    renderer = harness.renderer;
+                }
+            }
+        }
+    }
+}

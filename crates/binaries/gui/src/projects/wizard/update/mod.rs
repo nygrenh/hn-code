@@ -153,14 +153,14 @@ impl App {
             WizardMsg::RuleText(text) => w.rule.text = text,
             WizardMsg::RuleAdd => match w.rule.build() {
                 _ if w.rules.len() >= MAX_RULES => {
-                    w.rule_error = Some(format!("At most {MAX_RULES} rules"));
+                    w.rule_error = Some(super::draft::RuleIssue::Limit(MAX_RULES));
                 }
                 Ok(rule) => {
                     w.rules.push(rule);
                     w.rule_error = None;
                     w.rule.text.clear();
                 }
-                Err(why) => w.rule_error = Some(why.into()),
+                Err(why) => w.rule_error = Some(why),
             },
             WizardMsg::RuleRemove(index) if index < w.rules.len() => {
                 w.rules.remove(index);
