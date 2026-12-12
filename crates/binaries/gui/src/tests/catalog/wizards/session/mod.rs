@@ -1,33 +1,30 @@
-//! Session wizard: phases, partial commit, retry and leaving.
-#![expect(unused_imports, reason = "convention prelude import")]
+//! Session creation always acts on exact owners, replies and replay keys.
 use crate::prelude::*;
 
-use super::{fail, go, ready, send, to_review};
-use crate::app::App;
-use crate::projects::wizard::{Kind, Leave, Preset, WizardMsg};
-use crate::tests::catalog::{Recorder, demo, renamed, reply};
-use crate::wizard::{Nav, Submission};
-use client_state::view::{Intent, IntentFailure, IntentId, IntentReply, Mode, Mutation, Replayed};
 use std::sync::Arc;
 
-/// A session wizard for the demo's first project, on the review page.
-fn at_review(app: &mut App) {
+use client_state::re_exports::{ItemId, Timestamp};
+use client_state::view::{
+    Actor, ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, ItemKind,
+    ItemState, LaneKind, Mutation, PreconditionView, Q, Replayed, RpcCode, RpcFailure,
+    RpcFailureDetail, WorkItemView,
+};
+
+use crate::app::{App, Message};
+use crate::form::PhaseState;
+use crate::projects::wizard::{Kind, Leave, Preset, WizardMsg};
+use crate::tests::catalog::{Recorder, demo, renamed, reply};
+use crate::wizard::Nav;
+
+use super::{fail, go, ready, send, to_review};
+
+fn at_review(app: &mut App, preset: Preset) {
     let profile = ready(app);
     let project = app.model.list.projects[0].id;
     send(app, WizardMsg::Open(Kind::Session));
     send(app, WizardMsg::Project(project));
     send(app, WizardMsg::Profile(profile));
-    to_review(app);
-    assert!(app.layers.wizard().unwrap().flow.is_last());
-}
-
-/// A session wizard adding a new project, on the review page.
-fn adding_review(app: &mut App) {
-    let profile = ready(app);
-    send(app, WizardMsg::Open(Kind::Session));
-    send(app, WizardMsg::AddProject);
-    send(app, WizardMsg::Folder("/master/fresh".into()));
-    send(app, WizardMsg::Profile(profile));
+    send(app, WizardMsg::Preset(preset));
     to_review(app);
     assert!(app.layers.wizard().unwrap().flow.is_last());
 }
@@ -38,296 +35,272 @@ fn only(recorder: &Arc<Recorder>) -> (IntentId, Intent) {
     sent.remove(0)
 }
 
+fn status(app: &mut App, id: IntentId, status: IntentStatus) {
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status,
+        action: None,
+    })));
+}
+
+fn policy_queued(master: client_state::re_exports::MasterId) -> IntentReply {
+    let at = Timestamp::from_unix_millis(0).unwrap();
+    IntentReply::Enqueued(
+        Box::new(WorkItemView {
+            id: Q::new(master, ItemId::from_bytes([7; 16])),
+            lane: LaneKind::Turn,
+            lane_key: None,
+            kind: ItemKind::SetPolicy,
+            position: 0,
+            state: ItemState::Queued,
+            failure_class: None,
+            effects: None,
+            outcome_message: None,
+            ended_by: None,
+            revision: 1,
+            delivery: None,
+            overrides: None,
+            preview: String::new(),
+            turn: None,
+            retry_of: None,
+            submitted_by: Actor::Master,
+            submitted_at: at,
+            last_edited_by: None,
+            updated_at: at,
+        }),
+        Replayed::No,
+    )
+}
+
 #[test]
-fn partial_commit_retry_resumes_at_the_failed_phase_only() {
+fn retry_of_abandoned_create_uses_the_same_key_and_frozen_request() {
     let (mut app, recorder) = demo();
-    adding_review(&mut app);
+    at_review(&mut app, Preset::Ask);
+    send(&mut app, WizardMsg::Title("original".into()));
     go(&mut app, Nav::Primary);
     let (id, intent) = only(&recorder);
-    assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::RegisterProject { .. })
-    ));
-    let project = app.model.list.projects[0].clone();
+    assert!(
+        matches!(&intent, Intent::MutateKeyed { mutation: Mutation::CreateSession { title, .. }, .. }
+        if title.as_deref() == Some("original"))
+    );
+    status(&mut app, id, IntentStatus::Uncertain);
+    go(&mut app, Nav::Primary);
+    assert!(recorder.take().is_empty());
+
+    fail(&mut app, id, IntentFailure::Abandoned);
+    send(
+        &mut app,
+        WizardMsg::Title("do not replay as a different change".into()),
+    );
+    go(&mut app, Nav::Primary);
+    let (retry, request) = only(&recorder);
+    assert_ne!(retry, id);
+    assert_eq!(request, intent);
+
+    // A reply from the previous runtime intent cannot resolve the retry.
+    let row = renamed(&app.model.list.sessions[0], 91, "created");
     reply(
         &mut app,
         id,
-        IntentReply::Project(project.clone(), Replayed::No),
+        IntentReply::Session(row.clone(), Replayed::Yes),
     );
-    let (id, intent) = only(&recorder);
-    assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::CreateSession { project: p, .. }) if p == project.id
-    ));
-    fail(&mut app, id, IntentFailure::NotConnected);
-    let w = app.layers.wizard().unwrap();
-    assert_eq!(w.flow.submission.failed(), Some(1));
-    assert!(w.registered.is_some());
-    drop(app.view());
-    go(&mut app, Nav::Primary);
-    let (id, intent) = only(&recorder);
-    assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::CreateSession { .. })
-    ));
-    let row = app.model.list.sessions[0].clone();
+    assert_ne!(app.active, Some(row.id));
     reply(
         &mut app,
-        id,
-        IntentReply::Session(row.clone(), Replayed::No),
+        retry,
+        IntentReply::Session(row.clone(), Replayed::Yes),
     );
-    let w = app.layers.wizard().unwrap();
-    assert!(matches!(w.flow.submission, Submission::Done));
-    drop(app.view());
-    go(&mut app, Nav::Primary);
     assert!(app.layers.wizard().is_none());
     assert_eq!(app.active, Some(row.id));
 }
 
 #[test]
-fn permissions_are_applied_in_a_third_phase() {
+fn a_newly_listed_session_never_stands_in_for_the_create_reply() {
     let (mut app, recorder) = demo();
-    let profile = ready(&mut app);
-    let project = app.model.list.projects[0].id;
-    send(&mut app, WizardMsg::Open(Kind::Session));
-    send(&mut app, WizardMsg::Project(project));
-    send(&mut app, WizardMsg::Profile(profile));
-    send(&mut app, WizardMsg::Mode(Mode::Agent));
-    send(&mut app, WizardMsg::Preset(Preset::Edits));
-    to_review(&mut app);
+    at_review(&mut app, Preset::Edits);
     go(&mut app, Nav::Primary);
-    let (id, _) = only(&recorder);
-    let row = app.model.list.sessions[0].clone();
+    let (id, intent) = only(&recorder);
+    let unrelated = renamed(&app.model.list.sessions[0], 88, "someone else's session");
     reply(
         &mut app,
         id,
-        IntentReply::Session(row.clone(), Replayed::No),
+        IntentReply::Sessions {
+            rows: vec![unrelated.clone()],
+            next: None,
+        },
     );
-    let (_, intent) = only(&recorder);
-    assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::SetPolicy { session, add_rules, .. })
-            if session == row.id && add_rules.len() == 2
-    ));
+    assert!(app.layers.wizard().unwrap().created.is_none());
+    assert_ne!(app.active, Some(unrelated.id));
+    assert!(recorder.take().is_empty());
+    go(&mut app, Nav::Primary);
+    assert_eq!(only(&recorder).1, intent);
 }
 
 #[test]
-fn cancel_after_partial_commit_asks_and_can_remove_what_exists() {
+fn partial_commit_retries_only_the_policy_without_adopting_other_replies() {
     let (mut app, recorder) = demo();
-    adding_review(&mut app);
+    at_review(&mut app, Preset::Edits);
+    go(&mut app, Nav::Primary);
+    let (create, _) = only(&recorder);
+    let row = renamed(&app.model.list.sessions[0], 93, "created for this wizard");
+    let mut wrong_master = row.clone();
+    wrong_master.id = Q::new(
+        client_state::re_exports::MasterId::from_bytes([55; 32]),
+        *row.id.id(),
+    );
+    reply(
+        &mut app,
+        create,
+        IntentReply::Session(wrong_master, Replayed::No),
+    );
+    assert!(recorder.take().is_empty());
+    assert!(app.layers.wizard().unwrap().created.is_none());
+    reply(
+        &mut app,
+        create,
+        IntentReply::Session(row.clone(), Replayed::No),
+    );
+    let (policy, frozen) = only(&recorder);
+    assert!(matches!(&frozen, Intent::MutateKeyed {
+        mutation: Mutation::SetPolicy { session, add_rules, .. }, ..
+    } if *session == row.id && add_rules.len() == 2));
+
+    reply(&mut app, create, policy_queued(row.id.master()));
+    assert_eq!(app.layers.wizard().unwrap().created, Some(row.id));
+    assert!(recorder.take().is_empty());
+    fail(&mut app, policy, IntentFailure::Abandoned);
+    let submission = app.layers.wizard().unwrap().submission.as_ref().unwrap();
+    assert_eq!(submission.phases()[0].1, PhaseState::Committed);
+    go(&mut app, Nav::Primary);
+    let (retry, intent) = only(&recorder);
+    assert_eq!(intent, frozen);
+    reply(&mut app, retry, policy_queued(row.id.master()));
+    assert!(app.layers.wizard().is_none());
+    assert_eq!(app.active, Some(row.id));
+}
+
+#[test]
+fn retry_after_terminal_conflict_uses_a_fresh_key_for_the_edited_draft() {
+    let (mut app, recorder) = demo();
+    at_review(&mut app, Preset::Ask);
+    go(&mut app, Nav::Primary);
+    let (id, request) = only(&recorder);
+    fail(
+        &mut app,
+        id,
+        IntentFailure::Conflict(RpcFailure {
+            code: RpcCode::PreconditionFailed,
+            message: "project archived".into(),
+            retry_after_ms: None,
+            detail: RpcFailureDetail::Precondition(PreconditionView::ProjectArchived),
+        }),
+    );
+    send(&mut app, WizardMsg::Title("corrected draft".into()));
+    go(&mut app, Nav::Primary);
+    let (_, retry) = only(&recorder);
+    let Intent::MutateKeyed { key: original, .. } = request else {
+        panic!("session creation must be keyed");
+    };
+    assert!(matches!(retry, Intent::MutateKeyed {
+        key, mutation: Mutation::CreateSession { title, .. },
+    } if key != original && title.as_deref() == Some("corrected draft")));
+}
+
+#[test]
+fn project_child_returns_to_the_exact_session_and_enables_partial_cleanup() {
+    let (mut app, recorder) = demo();
+    let profile = ready(&mut app);
+    send(&mut app, WizardMsg::Open(Kind::Session));
+    let parent = app.layers.wizard_id().unwrap();
+    send(&mut app, WizardMsg::AddProject);
+    let child = app.layers.wizard_id().unwrap();
+    assert_ne!(parent, child);
+    send(&mut app, WizardMsg::Folder("/master/new-project".into()));
     go(&mut app, Nav::Primary);
     let (id, _) = only(&recorder);
-    let project = app.model.list.projects[0].clone();
+    let mut project = app.model.list.projects[0].clone();
+    project.id = Q::new(
+        project.id.master(),
+        client_state::re_exports::ProjectId::from_bytes([77; 16]),
+    );
     reply(
         &mut app,
         id,
         IntentReply::Project(project.clone(), Replayed::No),
     );
-    let (id, _) = only(&recorder);
-    fail(&mut app, id, IntentFailure::NotConnected);
-    go(&mut app, Nav::Cancel);
-    assert!(app.layers.confirmation().is_some());
-    drop(app.view());
-    go(&mut app, Nav::Esc);
-    assert!(!app.layers.confirmation().is_some());
-    go(&mut app, Nav::Cancel);
-    send(&mut app, WizardMsg::Leave(Leave::Remove));
-    assert!(app.layers.wizard().is_none());
-    let (_, intent) = only(&recorder);
-    assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::ArchiveProject { project: p }) if p == project.id
-    ));
-}
-
-#[test]
-fn keeping_after_partial_commit_removes_nothing() {
-    let (mut app, recorder) = demo();
-    adding_review(&mut app);
-    go(&mut app, Nav::Primary);
-    let (id, _) = only(&recorder);
-    let project = app.model.list.projects[0].clone();
-    reply(&mut app, id, IntentReply::Project(project, Replayed::No));
-    recorder.take();
-    send(&mut app, WizardMsg::Close);
-    send(&mut app, WizardMsg::Leave(Leave::Keep));
-    assert!(app.layers.wizard().is_none());
-    assert!(recorder.take().is_empty());
-}
-
-#[test]
-fn closing_while_pending_ignores_the_late_reply_and_never_double_submits() {
-    let (mut app, recorder) = demo();
-    at_review(&mut app);
-    go(&mut app, Nav::Primary);
-    go(&mut app, Nav::Primary);
-    let (id, _) = only(&recorder);
-    go(&mut app, Nav::Esc);
-    assert!(app.layers.confirmation().is_some());
-    go(&mut app, Nav::Esc);
-    assert!(!app.layers.confirmation().is_some());
-    send(&mut app, WizardMsg::Close);
-    send(&mut app, WizardMsg::Leave(Leave::Keep));
-    assert!(app.layers.wizard().is_none() && !app.notices.is_empty());
-    let before = app.active;
-    let row = app.model.list.sessions[0].clone();
-    reply(&mut app, id, IntentReply::Session(row, Replayed::No));
-    assert!(app.layers.wizard().is_none());
-    assert_eq!(app.active, before);
-    assert!(recorder.take().is_empty());
-}
-
-/// The read an unsure retry sends instead of a second request.
-fn only_read(recorder: &Arc<Recorder>) -> IntentId {
-    let (id, intent) = only(recorder);
-    assert!(matches!(intent, Intent::Read(_)), "{intent:?}");
-    id
-}
-
-fn sessions(rows: Vec<client_state::view::SessionRow>) -> IntentReply {
-    IntentReply::Sessions { rows, next: None }
-}
-
-#[test]
-fn an_unsure_create_waits_for_the_read_and_adopts_what_it_finds() {
-    let (mut app, recorder) = demo();
-    at_review(&mut app);
-    go(&mut app, Nav::Primary);
-    let (id, _) = only(&recorder);
-    fail(&mut app, id, IntentFailure::Timeout);
-    assert!(app.layers.wizard().unwrap().uncertain);
-    go(&mut app, Nav::Primary);
-    let read = only_read(&recorder);
-    drop(app.view());
-    // Nothing else goes out while the answer is outstanding.
-    go(&mut app, Nav::Primary);
-    assert!(recorder.take().is_empty());
-    let known = app.model.list.sessions[0].clone();
-    let found = renamed(&known, 0x77, "Made while waiting");
-    reply(&mut app, read, sessions(vec![known, found.clone()]));
-    assert!(recorder.take().is_empty());
-    let w = app.layers.wizard().unwrap();
-    assert!(matches!(w.flow.submission, Submission::Done));
-    assert_eq!(w.created, Some(found.id));
-}
-
-#[test]
-fn an_unsure_create_sends_again_only_when_the_read_finds_nothing() {
-    let (mut app, recorder) = demo();
-    at_review(&mut app);
-    go(&mut app, Nav::Primary);
-    let (id, _) = only(&recorder);
-    fail(&mut app, id, IntentFailure::Timeout);
-    go(&mut app, Nav::Primary);
-    let read = only_read(&recorder);
-    let known = app.model.list.sessions[0].clone();
-    reply(&mut app, read, sessions(vec![known]));
-    let (_, intent) = only(&recorder);
-    assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::CreateSession { .. })
-    ));
-}
-
-#[test]
-fn a_failed_check_keeps_the_phase_failed_without_sending() {
-    let (mut app, recorder) = demo();
-    at_review(&mut app);
-    go(&mut app, Nav::Primary);
-    let (id, _) = only(&recorder);
-    fail(&mut app, id, IntentFailure::Timeout);
-    go(&mut app, Nav::Primary);
-    let read = only_read(&recorder);
-    fail(&mut app, read, IntentFailure::Timeout);
-    let w = app.layers.wizard().unwrap();
-    assert!(w.uncertain && w.flow.submission.failed().is_some());
-    assert!(recorder.take().is_empty());
-}
-
-#[test]
-fn an_unsure_register_adopts_the_project_from_the_read() {
-    let (mut app, recorder) = demo();
-    adding_review(&mut app);
-    go(&mut app, Nav::Primary);
-    let (id, _) = only(&recorder);
-    fail(&mut app, id, IntentFailure::ConnectionLost);
-    go(&mut app, Nav::Primary);
-    let read = only_read(&recorder);
-    let mut project = app.model.list.projects[0].clone();
-    project.repo_path = "/master/fresh".into();
-    reply(&mut app, read, IntentReply::Projects(vec![project.clone()]));
-    let (_, intent) = only(&recorder);
-    assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::CreateSession { project: p, .. }) if p == project.id
-    ));
-}
-
-#[test]
-fn an_unsure_policy_phase_sends_only_the_rules_the_session_lacks() {
-    use client_state::re_exports::RuleId;
-    use client_state::view::{RuleMatcher, SessionDetailView, SessionRuleView, ToolEffect};
-    let (mut app, recorder) = demo();
-    let profile = ready(&mut app);
-    let project = app.model.list.projects[0].id;
-    send(&mut app, WizardMsg::Open(Kind::Session));
-    send(&mut app, WizardMsg::Project(project));
+    assert_eq!(app.layers.wizard_id(), Some(parent));
+    assert_eq!(
+        app.layers.wizard().unwrap().inputs().project,
+        Some(project.id)
+    );
     send(&mut app, WizardMsg::Profile(profile));
-    send(&mut app, WizardMsg::Mode(Mode::Agent));
-    send(&mut app, WizardMsg::Preset(Preset::Edits));
+    send(&mut app, WizardMsg::Preset(Preset::Reads));
     to_review(&mut app);
     go(&mut app, Nav::Primary);
-    let (id, _) = only(&recorder);
-    let row = app.model.list.sessions[0].clone();
+    let (create, intent) = only(&recorder);
+    assert!(matches!(intent, Intent::MutateKeyed {
+        mutation: Mutation::CreateSession { project: target, .. }, ..
+    } if target == project.id));
+    let mut row = renamed(&app.model.list.sessions[0], 92, "partial session");
+    row.project = *project.id.id();
     reply(
         &mut app,
-        id,
+        create,
         IntentReply::Session(row.clone(), Replayed::No),
     );
-    let (id, _) = only(&recorder);
-    fail(&mut app, id, IntentFailure::Timeout);
-    go(&mut app, Nav::Primary);
-    let read = only_read(&recorder);
-    let has_read = SessionRuleView {
-        id: RuleId::from_bytes([1; 16]),
-        tool: "*".into(),
-        effect: ToolEffect::ReadWorkspace,
-        matcher: Some(RuleMatcher::Any),
-    };
-    let detail = SessionDetailView {
-        row,
-        mode: Mode::Agent,
-        default_profile: None,
-        active_leaf: None,
-        allow_rules: vec![has_read],
-    };
-    reply(&mut app, read, IntentReply::SessionDetail(Box::new(detail)));
-    let (_, intent) = only(&recorder);
-    assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::SetPolicy { add_rules, .. })
-            if add_rules.len() == 1 && add_rules[0].effect == client_state::view::ToolEffect::WriteWorkspace
-    ));
+    let (policy, _) = only(&recorder);
+    fail(
+        &mut app,
+        policy,
+        IntentFailure::Rejected(RpcFailure {
+            code: RpcCode::InvalidRequest,
+            message: "invalid policy".into(),
+            retry_after_ms: None,
+            detail: RpcFailureDetail::None,
+        }),
+    );
+    go(&mut app, Nav::Cancel);
+    assert!(app.layers.confirmation().is_some());
+    send(&mut app, WizardMsg::Leave(Leave::Remove));
+    let (remove, request) = only(&recorder);
+    assert_eq!(
+        request,
+        Intent::Mutate(Mutation::DeleteSession { session: row.id })
+    );
+    reply(
+        &mut app,
+        remove,
+        IntentReply::SessionDeleted(row.id, Replayed::No),
+    );
+    let (archive, request) = only(&recorder);
+    assert_eq!(
+        request,
+        Intent::Mutate(Mutation::ArchiveProject {
+            project: project.id
+        })
+    );
+    project.archived = true;
+    reply(
+        &mut app,
+        archive,
+        IntentReply::Project(project, Replayed::No),
+    );
+    assert!(app.layers.wizard().is_none());
 }
 
 #[test]
-fn runtime_stop_marks_the_phase_unsure_without_a_blind_retry() {
+fn closing_while_pending_ignores_the_late_acknowledgement() {
     let (mut app, recorder) = demo();
-    at_review(&mut app);
+    at_review(&mut app, Preset::Ask);
     go(&mut app, Nav::Primary);
-    assert_eq!(recorder.take().len(), 1);
-    drop(app.update(crate::app::Message::RuntimeStopped));
-    let w = app.layers.wizard().unwrap();
-    assert!(w.uncertain && w.flow.submission.failed().is_some());
-    go(&mut app, Nav::Primary);
+    let (id, _) = only(&recorder);
+    go(&mut app, Nav::Esc);
+    assert!(app.layers.confirmation().is_some());
+    send(&mut app, WizardMsg::Leave(Leave::Keep));
+    assert!(app.layers.wizard().is_none());
+    let before = app.active;
+    let row = renamed(&app.model.list.sessions[0], 99, "no longer mounted");
+    reply(&mut app, id, IntentReply::Session(row, Replayed::No));
+    assert_eq!(app.active, before);
     assert!(recorder.take().is_empty());
-    assert!(
-        app.layers
-            .wizard()
-            .unwrap()
-            .flow
-            .submission
-            .failed()
-            .is_some()
-    );
 }

@@ -67,7 +67,7 @@ pub(super) fn ready(app: &mut App) -> ProfileChoice {
 }
 
 #[test]
-fn project_wizard_checks_the_folder_names_it_and_registers_once() {
+fn project_form_checks_the_folder_names_it_and_registers_once() {
     let (mut app, recorder) = demo();
     send(&mut app, WizardMsg::Open(Kind::Project));
     drop(app.view());
@@ -78,19 +78,15 @@ fn project_wizard_checks_the_folder_names_it_and_registers_once() {
     assert!(app.wizard_folder_issue(w).is_some());
     drop(app.view());
     send(&mut app, WizardMsg::Folder("/master/my-repo".into()));
-    go(&mut app, Nav::Primary);
     let w = app.layers.wizard().unwrap();
     assert_eq!(w.name_shown(), "my-repo");
-    go(&mut app, Nav::Primary);
-    drop(app.view());
-    assert!(recorder.take().is_empty());
     go(&mut app, Nav::Primary);
     go(&mut app, Nav::Primary);
     let sent = recorder.take();
     assert_eq!(sent.len(), 1);
     assert!(matches!(
         &sent[0].1,
-        Intent::Mutate(Mutation::RegisterProject { name, repo_path, .. })
+        Intent::MutateKeyed { mutation: Mutation::RegisterProject { name, repo_path, .. }, .. }
             if name == "my-repo" && repo_path == "/master/my-repo"
     ));
     let project = app.model.list.projects[0].clone();
@@ -99,11 +95,7 @@ fn project_wizard_checks_the_folder_names_it_and_registers_once() {
         sent[0].0,
         IntentReply::Project(project.clone(), Replayed::No),
     );
-    drop(app.view());
-    go(&mut app, Nav::Primary);
-    let next = app.layers.wizard().unwrap();
-    assert_eq!(next.kind, Kind::Session);
-    assert_eq!(next.project, Some(project.id));
+    assert!(app.layers.wizard().is_none());
 }
 
 #[test]
@@ -138,8 +130,9 @@ fn settings_wizard_blocks_a_no_op_and_sends_only_the_changed_fields() {
     ready(&mut app);
     let session = app.active.unwrap();
     send(&mut app, WizardMsg::Open(Kind::Settings(session)));
-    recorder.take();
-    to_review(&mut app);
+    let id = read_id(&recorder);
+    let detail = detail_with(&app, session, Vec::new());
+    reply(&mut app, id, detail);
     let w = app.layers.wizard().unwrap();
     assert_eq!(
         app.wizard_blocked(w).as_deref(),
@@ -156,17 +149,16 @@ fn settings_wizard_blocks_a_no_op_and_sends_only_the_changed_fields() {
     go(&mut app, Nav::Primary);
     let sent = recorder.take();
     assert_eq!(sent.len(), 1);
-    assert_eq!(
-        sent[0].1,
-        Intent::Mutate(Mutation::SetPolicy {
-            session,
+    assert!(matches!(&sent[0].1,
+        Intent::MutateKeyed { mutation: Mutation::SetPolicy {
+            session: target,
             mode: None,
             default_profile: ProfileChange::Keep,
-            add_rules: vec![],
-            remove_rules: vec![],
+            add_rules,
+            remove_rules,
             approval_timeout: ApprovalTimeoutChange::Seconds(60),
-        })
-    );
+        }, .. } if *target == session && add_rules.is_empty() && remove_rules.is_empty()
+    ));
 }
 
 fn detail_with(
@@ -179,6 +171,7 @@ fn detail_with(
         mode: Mode::Ask,
         default_profile: None,
         active_leaf: None,
+        approval_timeout: None,
         allow_rules: rules,
     }))
 }
@@ -207,9 +200,6 @@ fn settings_wizard_lists_existing_rules_and_removes_the_marked_ones() {
     };
     let detail = detail_with(&app, session, vec![rule(keep), rule(drop_it)]);
     reply(&mut app, id, detail);
-    for _ in 0..2 {
-        go(&mut app, Nav::Primary);
-    }
     drop(app.view());
     send(&mut app, WizardMsg::RuleToggle(drop_it));
     drop(app.view());
@@ -220,7 +210,7 @@ fn settings_wizard_lists_existing_rules_and_removes_the_marked_ones() {
     assert_eq!(sent.len(), 1);
     assert!(matches!(
         &sent[0].1,
-        Intent::Mutate(Mutation::SetPolicy { remove_rules, .. }) if *remove_rules == vec![drop_it]
+        Intent::MutateKeyed { mutation: Mutation::SetPolicy { remove_rules, approval_timeout: ApprovalTimeoutChange::Keep, .. }, .. } if *remove_rules == vec![drop_it]
     ));
 }
 

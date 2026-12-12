@@ -5,12 +5,12 @@ use client_state::re_exports::MasterId;
 use client_state::view::MasterPhase;
 use iced::Task;
 
-use crate::app::{App, Message};
+use crate::app::{App, Layer, Message};
+use crate::form::Validate;
 use crate::projects::CatalogMsg;
 use crate::wizard::{Effect, Nav, focus_first, focus_step};
 
-use super::check::choice_of;
-use super::{Kind, Page, Wizard, WizardMsg, folder};
+use super::{Kind, Wizard, WizardMsg, folder};
 
 /// Most rules one change may add.
 const MAX_RULES: usize = 16;
@@ -29,6 +29,11 @@ impl App {
             WizardMsg::Nav(nav) => return self.wizard_nav(nav),
             WizardMsg::Leave(choice) => self.wizard_leave(choice),
             WizardMsg::AddModel => return self.wizard_add_model(),
+            WizardMsg::AddProject => {
+                if let Some(w) = self.layers.wizard().filter(|w| w.can_add_project()) {
+                    return self.add_project_open(w.master());
+                }
+            }
             WizardMsg::Reload(master) => {
                 let _ = self.refresh_offers(master);
             }
@@ -43,6 +48,9 @@ impl App {
 
     /// Opens a wizard; `master` overrides the first connected one.
     pub(crate) fn wizard_open(&mut self, kind: Kind, master: Option<MasterId>) -> Task<Message> {
+        if kind == Kind::Project {
+            return self.add_project_open(master);
+        }
         if self.layers.wizard().is_some() {
             return Task::none();
         }
@@ -58,29 +66,6 @@ impl App {
             _ => master.or_else(|| ready(self)),
         };
         let mut wizard = Wizard::new(kind, master);
-        if let Kind::Settings(session) = kind {
-            let Some(view) = self.model.transcript(session) else {
-                self.notice(
-                    crate::app::Severity::Info,
-                    crate::app::Cause::SessionNotOpen,
-                    Some(session.master()),
-                );
-                return Task::none();
-            };
-            wizard.mode = view.mode;
-            wizard.original_mode = view.mode;
-            wizard.profile = self
-                .catalog
-                .offers
-                .get(&session.master())
-                .and_then(|o| {
-                    o.profiles
-                        .iter()
-                        .find(|p| Some(*p.id.id()) == view.default_profile)
-                })
-                .map(choice_of);
-            wizard.original_profile = wizard.profile.clone();
-        }
         if kind == Kind::Session {
             let mut open = self
                 .model
@@ -89,24 +74,53 @@ impl App {
                 .iter()
                 .filter(|p| !p.archived && (master.is_none() || Some(p.id.master()) == master));
             if let (Some(only), None) = (open.next(), open.next()) {
-                wizard.project = Some(only.id);
-                wizard.master = Some(only.id.master());
+                wizard.inputs_mut().project = Some(only.id);
+                wizard.inputs_mut().master = Some(only.id.master());
                 wizard.flow.show(1);
             }
         }
-        self.layers.set_wizard(Some(wizard));
+        wizard.acknowledge();
+        if let Some(parent) = self.layers.focus_key() {
+            self.layers
+                .push_child(parent, Layer::Wizard(Box::new(wizard)));
+        } else {
+            self.layers.set_wizard(Some(wizard));
+        }
         self.wizard_read_rules();
         focus_first()
     }
 
+    pub(crate) fn add_project_open(&mut self, master: Option<MasterId>) -> Task<Message> {
+        if self.layers.wizard().is_some_and(|w| !w.can_add_project()) {
+            return Task::none();
+        }
+        let master = master.or_else(|| {
+            self.model
+                .masters
+                .iter()
+                .find(|row| row.phase == MasterPhase::Ready)
+                .map(|row| row.id)
+        });
+        let form = Wizard::new(Kind::Project, master);
+        if let Some(parent) = self.layers.focus_key() {
+            self.layers
+                .push_child(parent, Layer::Wizard(Box::new(form)));
+        } else {
+            self.layers.set_wizard(Some(form));
+        }
+        focus_first()
+    }
+
     fn wizard_add_model(&mut self) -> Task<Message> {
-        let Some(master) = self.layers.wizard().and_then(|w| w.master) else {
+        let Some(master) = self
+            .layers
+            .wizard()
+            .filter(|w| !w.edits_locked() && w.created.is_none())
+            .and_then(Wizard::master)
+        else {
             return Task::none();
         };
-        self.layers
-            .push_profile(crate::profiles::ProfileForm::adding(Some(master), false));
-        self.profile_defaults();
-        focus_first()
+        self.profile_wizard_open(Some(master))
     }
 
     /// Edits of the draft; ignored once the choices were committed.
@@ -114,62 +128,56 @@ impl App {
         let Some(w) = self.layers.wizard_mut() else {
             return;
         };
-        if w.busy() || !w.flow.submission.phases().is_empty() {
+        if w.edits_locked() || (matches!(w.kind, Kind::Settings(_)) && w.existing.is_none()) {
             return;
         }
-        w.flow.touch();
         match message {
-            WizardMsg::Master(master) if w.project.is_none() => {
-                w.master = Some(master);
-                w.profile = None;
-            }
-            WizardMsg::Project(project) if w.kind == Kind::Session => {
-                w.project = Some(project);
-                w.adding = false;
-                if w.master != Some(project.master()) {
-                    w.profile = None;
-                }
-                w.master = Some(project.master());
-            }
-            WizardMsg::AddProject if w.kind == Kind::Session && w.registered.is_none() => {
-                w.adding = true;
-                w.project = None;
-            }
-            WizardMsg::Folder(text) if w.registered.is_none() => {
-                w.folder = text;
+            WizardMsg::Master(master) if w.inputs().project.is_none() => {
+                w.inputs_mut().master = Some(master);
+                w.inputs_mut().profile = None;
+                w.folder_ok = None;
                 w.folder_error = None;
             }
-            WizardMsg::Name(text) if w.registered.is_none() => w.name = Some(text),
-            WizardMsg::Branch(text) => w.branch = text,
-            WizardMsg::Profile(choice) => w.profile = Some(choice),
-            WizardMsg::Mode(mode) => w.mode = mode,
-            WizardMsg::Preset(preset) => w.preset = preset,
-            WizardMsg::Wait(wait) => w.wait = wait,
-            WizardMsg::WaitSeconds(text) => w.wait_text = text,
-            WizardMsg::Title(text) => w.title = text,
-            WizardMsg::RuleTool(text) => w.rule.tool = text,
-            WizardMsg::RuleEffect(effect) => w.rule.effect = effect,
-            WizardMsg::RuleKind(kind) => w.rule.kind = kind,
-            WizardMsg::RuleText(text) => w.rule.text = text,
-            WizardMsg::RuleAdd => match w.rule.build() {
-                _ if w.rules.len() >= MAX_RULES => {
+            WizardMsg::Project(project) if w.kind == Kind::Session && w.created.is_none() => {
+                w.select_project(project);
+            }
+            WizardMsg::Folder(text) if w.kind == Kind::Project => {
+                w.inputs_mut().folder = text;
+                w.folder_error = None;
+            }
+            WizardMsg::Name(text) if w.kind == Kind::Project => w.inputs_mut().name = Some(text),
+            WizardMsg::Branch(text) => w.inputs_mut().branch = text,
+            WizardMsg::Profile(choice) if w.created.is_none() => {
+                w.inputs_mut().profile = Some(choice)
+            }
+            WizardMsg::Mode(mode) if w.created.is_none() => w.inputs_mut().mode = mode,
+            WizardMsg::Preset(preset) => w.inputs_mut().preset = preset,
+            WizardMsg::Wait(wait) => w.inputs_mut().wait = wait,
+            WizardMsg::WaitSeconds(text) => w.inputs_mut().wait_text = text,
+            WizardMsg::Title(text) if w.created.is_none() => w.inputs_mut().title = text,
+            WizardMsg::RuleTool(text) => w.inputs_mut().rule.tool = text,
+            WizardMsg::RuleEffect(effect) => w.inputs_mut().rule.effect = effect,
+            WizardMsg::RuleKind(kind) => w.inputs_mut().rule.kind = kind,
+            WizardMsg::RuleText(text) => w.inputs_mut().rule.text = text,
+            WizardMsg::RuleAdd => match w.inputs().rule.build() {
+                _ if w.inputs().rules.len() >= MAX_RULES => {
                     w.rule_error = Some(super::draft::RuleIssue::Limit(MAX_RULES));
                 }
                 Ok(rule) => {
-                    w.rules.push(rule);
+                    w.inputs_mut().rules.push(rule);
                     w.rule_error = None;
-                    w.rule.text.clear();
+                    w.inputs_mut().rule.text.clear();
                 }
                 Err(why) => w.rule_error = Some(why),
             },
-            WizardMsg::RuleRemove(index) if index < w.rules.len() => {
-                w.rules.remove(index);
+            WizardMsg::RuleRemove(index) if index < w.inputs().rules.len() => {
+                w.inputs_mut().rules.remove(index);
             }
-            WizardMsg::RuleToggle(id) => match w.remove.iter().position(|r| *r == id) {
+            WizardMsg::RuleToggle(id) => match w.inputs().remove.iter().position(|r| *r == id) {
                 Some(at) => {
-                    w.remove.remove(at);
+                    w.inputs_mut().remove.remove(at);
                 }
-                None => w.remove.push(id),
+                None => w.inputs_mut().remove.push(id),
             },
             _ => {}
         }
@@ -192,14 +200,25 @@ impl App {
             self.wizard_close(nav);
             return Task::none();
         }
-        if matches!(nav, Nav::Back | Nav::Esc) {
-            self.wizard_drop_conflict();
-        }
         let Some(w) = self.layers.wizard() else {
             return Task::none();
         };
-        if nav == Nav::Primary && self.wizard_done(w) {
-            return self.wizard_finish();
+        if nav == Nav::Discard {
+            self.wizard_discard();
+            return Task::none();
+        }
+        if w.busy() || w.checking.is_some() {
+            return Task::none();
+        }
+        if nav == Nav::Primary && w.edits_locked() && self.wizard_blocked(w).is_none() {
+            self.wizard_run();
+            return Task::none();
+        }
+        if w.edits_locked() {
+            return Task::none();
+        }
+        if w.created.is_some() && matches!(nav, Nav::Edit(0..=2) | Nav::Edit(5)) {
+            return Task::none();
         }
         let blocked = self.wizard_blocked(w);
         if nav == Nav::Primary && blocked.is_none() && self.wizard_needs_check() {
@@ -208,40 +227,41 @@ impl App {
         self.wizard_effect(nav, blocked)
     }
 
-    /// Runs the flow on `nav` and carries out what it asks.
     fn wizard_effect(&mut self, nav: Nav, blocked: Option<String>) -> Task<Message> {
         let Some(w) = self.layers.wizard_mut() else {
             return Task::none();
         };
-        match w.flow.update(nav, blocked.as_deref()) {
-            Effect::ConfirmDiscard => self.ask_discard(),
-            Effect::Cancel => {
-                self.wizard_drop_conflict();
-                self.layers.set_wizard(None);
+        if w.kind != Kind::Session {
+            if nav == Nav::Primary {
+                if blocked.is_none() {
+                    self.wizard_submit();
+                } else {
+                    w.flow.attempt();
+                    if let Some(issue) = w.validate().first() {
+                        return iced::widget::operation::focus(issue.field.input_id());
+                    }
+                    return focus_first();
+                }
             }
+            return Task::none();
+        }
+        match w.flow.update(nav, blocked.is_some()) {
+            Effect::Cancel => self.wizard_close(nav),
             Effect::Submit => self.wizard_submit(),
-            Effect::Retry(index) => self.wizard_run(index),
-            Effect::Finish => return self.wizard_finish(),
             Effect::Focus(forward) => return focus_step(forward),
             Effect::Moved => return focus_first(),
+            Effect::None if nav == Nav::Primary => return focus_first(),
             Effect::None => {}
         }
         Task::none()
     }
 
-    /// Whether leaving this page must first look at the folder on this computer.
     fn wizard_needs_check(&self) -> bool {
-        let Some(w) = self.layers.wizard() else {
-            return false;
-        };
-        let on_folder = match w.page() {
-            Page::Folder => true,
-            Page::Project => self.wizard_adding(w) && w.registered.is_none(),
-            _ => false,
-        };
-        on_folder
-            && self.wizard_master_local(w.master)
-            && w.folder_ok.as_deref() != Some(w.folder.trim())
+        self.layers.wizard().is_some_and(|w| {
+            w.kind == Kind::Project
+                && self.wizard_master_local(w.master())
+                && w.folder_ok.as_deref() != Some(w.inputs().folder.trim())
+        })
     }
 
     fn wizard_check(&mut self) -> Task<Message> {
@@ -251,10 +271,14 @@ impl App {
         let Some(w) = self.layers.wizard_mut() else {
             return Task::none();
         };
-        w.checks += 1;
+        let Some(next) = w.checks.checked_add(1) else {
+            w.folder_error = Some(folder::CheckError::TaskStopped);
+            return Task::none();
+        };
+        w.checks = next;
         let number = w.checks;
         w.checking = Some(number);
-        let path = w.folder.clone();
+        let path = w.inputs().folder.clone();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || folder::inspect(&path))
@@ -276,6 +300,9 @@ impl App {
         number: u64,
         result: Result<(), folder::CheckError>,
     ) -> Task<Message> {
+        if self.layers.wizard_id() != Some(layer) {
+            return Task::none();
+        }
         let Some(w) = self
             .layers
             .wizard_at(layer)
@@ -286,41 +313,20 @@ impl App {
         w.checking = None;
         match result {
             Ok(()) => {
-                w.folder_ok = Some(w.folder.trim().to_owned());
+                w.folder_ok = Some(w.inputs().folder.trim().to_owned());
                 self.wizard_effect(Nav::Primary, None)
             }
             Err(why) => {
-                w.folder_error = Some(folder::Issue::Local(why));
+                w.folder_error = Some(why);
                 w.flow.attempt();
                 Task::none()
             }
         }
     }
+}
 
-    /// The done screen's action.
-    fn wizard_finish(&mut self) -> Task<Message> {
-        let Some(w) = self.layers.take_wizard() else {
-            return Task::none();
-        };
-        match w.kind {
-            Kind::Project => {
-                let mut next = Wizard::new(Kind::Session, w.master);
-                next.project = w.registered;
-                next.profile = w.profile;
-                next.flow.show(1);
-                self.layers.set_wizard(Some(next));
-                return focus_first();
-            }
-            Kind::Session => {
-                if let Some(session) = w.created {
-                    self.onboarding.dismissed = true;
-                    self.onboarding.active = false;
-                    self.switch_to(session);
-                    self.open_active();
-                }
-            }
-            Kind::Settings(_) => {}
-        }
-        Task::none()
+impl Wizard {
+    fn can_add_project(&self) -> bool {
+        self.kind == Kind::Session && !self.edits_locked() && self.created.is_none()
     }
 }

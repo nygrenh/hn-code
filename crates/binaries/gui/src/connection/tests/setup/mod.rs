@@ -25,7 +25,10 @@ fn the_local_choice_is_the_default_and_needs_no_link() {
     let (mut app, _) = app_with(None);
     send(&mut app, ConnMsg::AddOpen);
     app.connection.local_data_dir = Some("/data".into());
-    assert_eq!(app.layers.add_draft().unwrap().mode, ConnectMode::Local);
+    assert_eq!(
+        app.layers.add_draft().unwrap().values().mode,
+        ConnectMode::Local
+    );
     assert_eq!(
         connect_blocked(&app.connection, app.layers.add_draft().unwrap(), true),
         None
@@ -88,9 +91,9 @@ fn a_failed_pair_keeps_the_typed_names_for_another_try() {
     send(&mut app, ConnMsg::DeviceNameText("desk".into()));
     send(&mut app, ConnMsg::InviteText(secret(&uri())));
     submit(&mut app);
-    assert!(app.layers.add_draft().unwrap().uri.is_blank());
-    assert_eq!(app.layers.add_draft().unwrap().label, "Office");
-    assert_eq!(app.layers.add_draft().unwrap().device_name, "desk");
+    assert!(app.layers.add_draft().unwrap().values().uri.is_blank());
+    assert_eq!(app.layers.add_draft().unwrap().values().label, "Office");
+    assert_eq!(app.layers.add_draft().unwrap().values().device_name, "desk");
 }
 
 #[test]
@@ -103,7 +106,7 @@ fn local_start_failure_allows_retry_and_stale_results_are_ignored() {
     assert!(status(&app).contains("did not start"));
     assert!(status(&app).contains("timed out"));
     send(&mut app, ConnMsg::LocalStarted(Ok(secret(&uri()))));
-    assert!(app.layers.add_draft().unwrap().uri.is_blank());
+    assert!(app.layers.add_draft().unwrap().values().uri.is_blank());
     assert!(app.connection.pairing.is_none());
 }
 
@@ -114,7 +117,10 @@ fn a_started_local_master_is_paired_under_a_friendly_name() {
     app.connection.starting_local = true;
     app.connection.local_form = app.layers.add_draft_id();
     send(&mut app, ConnMsg::LocalStarted(Ok(secret(&uri()))));
-    assert_eq!(app.layers.add_draft().unwrap().label, "This computer");
+    assert_eq!(
+        app.layers.add_draft().unwrap().values().label,
+        "This computer"
+    );
     assert!(!app.connection.starting_local);
 }
 
@@ -130,7 +136,7 @@ fn closing_during_local_start_waits_for_the_startup_result() {
     send(&mut app, ConnMsg::LocalStarted(Ok(secret(&uri()))));
     assert!(!app.connection.starting_local);
     assert!(app.connection.close_after_start.is_none());
-    assert!(app.layers.add_draft().unwrap().uri.is_blank());
+    assert!(app.layers.add_draft().unwrap().values().uri.is_blank());
     assert!(app.connection.pairing.is_none());
 }
 

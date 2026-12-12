@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use client_state::view::{ModelParam, ModelView};
 
-use crate::wizard::{Flow, Submission};
+use crate::wizard::Flow;
 
 use super::{MAX_PROFILE_NAME, ParamsDraft, ProfileForm, ReasoningMode};
 
@@ -45,8 +45,6 @@ pub(crate) enum Field {
     Reasoning,
     Routing,
     Name,
-    /// Nothing differs from the stored profile.
-    Unchanged,
 }
 
 impl ProfileForm {
@@ -86,8 +84,7 @@ impl ProfileForm {
 
     /// Whether a submission is running, failed or done.
     pub(crate) fn submitting(&self) -> bool {
-        !self.flow.submission.phases().is_empty()
-            || matches!(self.flow.submission, Submission::Done)
+        self.submission.is_some()
     }
 
     /// Rebuilds the flow when the applicable steps changed, keeping the
@@ -107,7 +104,6 @@ impl ProfileForm {
             .and_then(|step| plan.iter().position(|s| *s == step))
             .unwrap_or_else(|| self.flow.current());
         flow.show(index);
-        flow.touch();
         self.flow = flow;
         self.steps = plan;
     }
@@ -127,15 +123,6 @@ impl ProfileForm {
                 (*len <= MAX_PROFILE_NAME).then_some(c)
             })
             .collect()
-    }
-
-    /// The text the catalogue is searched for on this step.
-    pub(crate) fn search_text(&self) -> &str {
-        if self.current_step() == Step::Routing {
-            &self.fallback_query
-        } else {
-            &self.query
-        }
     }
 
     /// The parameters to send: reasoning stays at the default when the

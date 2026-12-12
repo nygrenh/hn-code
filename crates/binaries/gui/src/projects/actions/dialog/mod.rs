@@ -7,7 +7,6 @@ use iced::Task;
 use crate::app::{App, Message};
 
 use super::super::dialog::{Dialog, DialogMsg};
-use client_state::view::Intent;
 
 impl App {
     pub(super) fn dialog_update(&mut self, message: DialogMsg) -> Task<Message> {
@@ -17,16 +16,13 @@ impl App {
             }
             return Task::none();
         }
-        let Some(dialog) = self.layers.dialog_mut() else {
+        if self.layers.dialog().is_none() {
             return Task::none();
-        };
+        }
         match message {
             DialogMsg::Open => {}
             DialogMsg::Close => self.layers.set_dialog(None),
-            DialogMsg::Master(choice) => dialog.master = Some(choice.0),
-            DialogMsg::Name(name) => dialog.name = name,
-            DialogMsg::Path(path) => dialog.path = path,
-            DialogMsg::Branch(branch) => dialog.branch = branch,
+            DialogMsg::AddProject => return self.add_project_open(None),
             DialogMsg::RenameStart(project) => return self.project_rename_start(project),
             DialogMsg::RenameInput(text) => {
                 if let Some(edit) = self.layers.project_rename_mut() {
@@ -37,19 +33,6 @@ impl App {
             DialogMsg::RenameCancel => self.layers.set_project_rename(None),
             DialogMsg::Archive(project) => self.project_archive(project),
             DialogMsg::Unarchive(project) => self.project_unarchive(project),
-            DialogMsg::Register => {
-                let Some(mutation) = dialog.mutation(&self.model) else {
-                    dialog.note = Some(crate::projects::DialogFeedback::MissingRegistrationFields);
-                    return Task::none();
-                };
-                if dialog.registering.is_none()
-                    && let Some(id) = self.submit_id(Intent::Mutate(mutation))
-                    && let Some(dialog) = self.layers.dialog_mut()
-                {
-                    dialog.registering = Some(id);
-                    dialog.note = None;
-                }
-            }
         }
         Task::none()
     }

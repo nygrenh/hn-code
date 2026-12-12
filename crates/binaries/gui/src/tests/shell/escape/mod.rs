@@ -78,15 +78,26 @@ fn escape_confirms_pasted_invite_discard_and_keeps_masters_open() {
     let pasted = crate::connection::SecretText::new("hn-code://pair?code=x".into());
     drop(app.update(Message::Connection(ConnMsg::InviteText(pasted))));
     escape(&mut app);
-    assert!(app.layers.confirmation().is_some());
-    assert!(!app.layers.add_draft().unwrap().uri.is_blank());
+    let stale = app.layers.focus_key().unwrap();
+    assert_eq!(
+        app.layers.confirmation(),
+        Some(&crate::app::Confirmation::Discard)
+    );
+    assert!(app.layers.add_draft().unwrap().dirty());
     escape(&mut app);
     assert!(app.layers.confirmation().is_none());
     assert!(app.layers.add_draft().is_some());
     escape(&mut app);
-    let confirm = app.layers.confirmation().unwrap();
-    assert_eq!(*confirm, crate::app::Confirmation::Discard);
-    drop(app.confirm_update(crate::app::ConfirmMsg::Discard));
+    let current = app.layers.focus_key().unwrap();
+    assert_ne!(stale, current);
+    for message in [
+        crate::app::ConfirmMsg::KeepEditing(stale),
+        crate::app::ConfirmMsg::Discard(stale),
+    ] {
+        drop(app.update(Message::Confirm(message)));
+        assert_eq!(app.layers.focus_key(), Some(current));
+    }
+    drop(app.update(Message::Confirm(crate::app::ConfirmMsg::Discard(current))));
     assert!(app.layers.add_draft().is_none());
     assert!(app.layers.masters());
 }
@@ -103,4 +114,81 @@ fn escape_respects_wizard_overlay_and_keeps_inflight_confirmation_visible() {
     assert!(app.layers.wizard().is_none() && app.layers.profiles().is_some());
     escape(&mut app);
     assert!(app.layers.profiles().is_none());
+}
+
+#[test]
+fn cancel_and_escape_share_dirty_checks_and_allow_reverted_input_to_close() {
+    let mut app = App::new(Model::default(), UiState::default(), true, None);
+    drop(app.update(Message::Connection(ConnMsg::Open)));
+    drop(app.update(Message::Connection(ConnMsg::AddOpen)));
+    let owner = app.layers.focus_key().unwrap();
+    let edit = |app: &mut App, value: &str| {
+        let text = crate::connection::SecretText::new(value.into());
+        drop(app.update(Message::Connection(ConnMsg::InviteText(text))));
+    };
+    edit(&mut app, "changed");
+    drop(app.update(Message::FormCancel(owner)));
+    assert_eq!(
+        app.layers.confirmation(),
+        Some(&crate::app::Confirmation::Discard)
+    );
+    escape(&mut app);
+    assert_eq!(app.layers.focus_key(), Some(owner));
+    escape(&mut app);
+    assert_eq!(
+        app.layers.confirmation(),
+        Some(&crate::app::Confirmation::Discard)
+    );
+    escape(&mut app);
+    edit(&mut app, "");
+    drop(app.update(Message::FormCancel(owner)));
+    assert!(app.layers.add_draft().is_none());
+    assert!(app.layers.confirmation().is_none());
+    assert!(app.layers.masters());
+}
+
+#[test]
+fn stale_form_actions_cannot_save_or_close_a_replacement_owner() {
+    let mut app = App::new(Model::default(), UiState::default(), true, None);
+    drop(app.update(Message::Connection(ConnMsg::Open)));
+    let parent = app.layers.focus_key().unwrap();
+    drop(app.update(Message::Connection(ConnMsg::AddOpen)));
+    let stale = app.layers.focus_key().unwrap();
+    drop(app.update(Message::FormCancel(stale)));
+    drop(app.update(Message::Connection(ConnMsg::AddOpen)));
+    let replacement = app.layers.focus_key().unwrap();
+    assert_ne!(replacement, stale);
+    assert_ne!(replacement, parent);
+
+    drop(app.update(Message::FormCancel(stale)));
+    drop(app.update(Message::FormAction {
+        owner: stale,
+        action: Box::new(Message::Connection(ConnMsg::AddCancel)),
+    }));
+    assert!(!app.complete_form(stale, None));
+    assert_eq!(app.layers.focus_key(), Some(replacement));
+    assert!(app.layers.add_draft().is_some());
+
+    assert!(app.complete_form(replacement, None));
+    assert_eq!(app.layers.focus_key(), Some(parent));
+    assert!(app.layers.add_draft().is_none());
+}
+
+#[test]
+fn a_completed_child_cannot_attach_to_a_replacement_parent() {
+    use crate::app::Layer;
+    let mut app = App::new(Model::default(), UiState::default(), true, None);
+    app.layers.set_masters(true);
+    let first = app.layers.focus_key().unwrap();
+    let child = app.layers.push_child(first, Layer::Sidebar).unwrap();
+    assert!(app.layers.push_child(first, Layer::Sidebar).is_none());
+    assert!(app.layers.close(first).is_some());
+    app.layers.set_masters(true);
+    let replacement = app.layers.focus_key().unwrap();
+    assert_ne!(first, replacement);
+    assert!(!app.complete_form(child, None));
+    assert_eq!(app.layers.focus_key(), Some(replacement));
+    let child = app.layers.push_child(replacement, Layer::Sidebar).unwrap();
+    assert!(app.complete_form(child, None));
+    assert_eq!(app.layers.focus_key(), Some(replacement));
 }

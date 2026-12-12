@@ -24,15 +24,13 @@ fn absolute(path: &str) -> bool {
 }
 
 /// Why `path` cannot be a repository folder by its shape alone.
-pub(crate) fn shape(path: &str) -> Result<(), String> {
+pub(crate) fn shape(path: &str) -> Result<(), ShapeIssue> {
     let path = path.trim();
     if path.is_empty() {
-        return Err("Enter the folder of your repository".into());
+        return Err(ShapeIssue::Missing);
     }
     if !absolute(path) {
-        return Err(
-            "Use the full path, starting at the root, for example /home/you/project".into(),
-        );
+        return Err(ShapeIssue::Relative);
     }
     Ok(())
 }
@@ -60,17 +58,19 @@ impl CheckError {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) enum Issue {
-    Local(CheckError),
-    Request(crate::wizard::PhaseFailure),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ShapeIssue {
+    Missing,
+    Relative,
 }
 
-impl Issue {
-    pub(crate) fn text(&self) -> String {
+impl ShapeIssue {
+    pub(crate) const fn text(self) -> &'static str {
         match self {
-            Self::Local(error) => error.text().into(),
-            Self::Request(failure) => failure.text(),
+            Self::Missing => "Enter the folder of your repository",
+            Self::Relative => {
+                "Use the full path, starting at the root, for example /home/you/project"
+            }
         }
     }
 }

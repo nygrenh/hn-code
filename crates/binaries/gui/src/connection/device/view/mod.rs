@@ -3,19 +3,22 @@ use crate::prelude::*;
 
 use crate::ui::Spacing;
 
-use iced::widget::{Space, button, column, container, row};
+use iced::widget::{column, container, row};
 use iced::{Center, Element, Fill};
 
-use crate::app::{App, Message};
+use crate::app::{App, LayerId, Message};
+use crate::form::{self, PhaseFailure, PhaseState, Validate};
 use crate::theme;
-use crate::ui::{Ctx, Field, FieldState, SEMIBOLD};
+use crate::ui::{
+    Action, ActionKind, ActionState, Ctx, Field, FieldState, Modal, ModalSize, SEMIBOLD,
+};
 use crate::wizard::{
-    Chrome, Surface, choice_card, choice_chip, done_screen, field, frame, outline, review_section,
-    solid,
+    Chrome, StepContent, choice_card, choice_chip, field, frame, outline, review_section,
 };
 
 use super::{DeviceMsg, DeviceWizard, TTL_CHOICES};
 
+pub(super) const LABEL_ID: &str = "invite-device-name";
 const TITLE: &str = "Connect another device";
 
 fn nav(nav: crate::wizard::Nav) -> Message {
@@ -39,7 +42,7 @@ fn name_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Messa
     if ready.len() > 1 {
         let mut cards = column![].spacing(Spacing::Sm.pixels());
         for m in ready {
-            let on = w.master == Some(m.id);
+            let on = w.values().master == Some(m.id);
             cards = cards.push(choice_card(
                 l,
                 m.label.as_str(),
@@ -54,11 +57,19 @@ fn name_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Messa
         l,
         "Device name",
         "e.g. Phone",
-        &w.label,
+        &w.values().label,
         FieldState::Editable(Box::new(|s| DeviceMsg::Label(s).into())),
     )
-    .quiet();
-    let error = w.blocked().filter(|_| w.flow.attempted()).map(String::from);
+    .quiet()
+    .id(LABEL_ID);
+    let error = if w.flow.attempted() && !w.values().validate().is_empty() {
+        Some(format!(
+            "Enter a name of at most {} bytes",
+            super::MAX_LABEL
+        ))
+    } else {
+        None
+    };
     col = col.push(field(
         l,
         "Name for the new device (optional)",
@@ -68,7 +79,7 @@ fn name_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Messa
     ));
     let mut ttl = row![].spacing(Spacing::Sm.pixels());
     for minutes in TTL_CHOICES {
-        let on = w.ttl_minutes == minutes;
+        let on = w.values().ttl_minutes == minutes;
         ttl = ttl.push(choice_chip(
             l,
             format!("{minutes} minutes"),
@@ -88,12 +99,13 @@ fn name_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Messa
 
 fn review_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Message> {
     let master = w
+        .values()
         .master
         .map_or_else(String::new, |m| app.connection.label(m));
-    let name = if w.label.trim().is_empty() {
+    let name = if w.values().label.trim().is_empty() {
         String::from("(none)")
     } else {
-        w.label.trim().to_owned()
+        w.values().label.trim().to_owned()
     };
     review_section(
         l,
@@ -101,7 +113,10 @@ fn review_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Mes
         &[
             ("Master", master),
             ("New device", name),
-            ("Valid for", format!("{} minutes, one use", w.ttl_minutes)),
+            (
+                "Valid for",
+                format!("{} minutes, one use", w.values().ttl_minutes),
+            ),
         ],
         DeviceMsg::Nav(crate::wizard::Nav::Edit(0)).into(),
     )
@@ -109,11 +124,6 @@ fn review_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Mes
 
 fn link_screen<'a>(l: Ctx, w: &'a DeviceWizard) -> Element<'a, Message> {
     let p = l.pal;
-    if let Some(name) = &w.paired {
-        let detail = format!("{name} can now use this master.");
-        let done = DeviceMsg::Nav(crate::wizard::Nav::Primary).into();
-        return done_screen(l, format!("{name} is connected"), detail, "Done", done);
-    }
     let shown = w.shown_link();
     let link: Element<'_, Message> = match shown {
         Some(link) => l.mono(link, 11.5, p.text).into(),
@@ -142,53 +152,118 @@ fn link_screen<'a>(l: Ctx, w: &'a DeviceWizard) -> Element<'a, Message> {
             .spacing(Spacing::Md.pixels())
             .align_y(Center),
         l.label(expires, 12.0, p.faint),
-        Space::new().height(Fill),
-        row![Space::new().width(Fill), solid(l, "Close", Some(DeviceMsg::Nav(crate::wizard::Nav::Primary).into()))],
     ]
     .spacing(Spacing::Lg.pixels())
-    .height(Fill)
     .into()
 }
 
-/// The wizard modal, when open.
-pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
-    let w = app.layers.device()?;
-    let body = if w.invite.is_some() {
-        crate::ui::Modal::new(
+/// The mounted invite flow and its one-time link.
+pub(crate) fn view<'a>(
+    app: &'a App,
+    l: Ctx,
+    owner: LayerId,
+    w: &'a DeviceWizard,
+) -> Element<'a, Message> {
+    let close = nav(crate::wizard::Nav::Cancel);
+    let view: Element<'a, Message> = if w.invite.is_some() {
+        Modal::new(
             l,
             TITLE,
-            crate::ui::ModalSize::Medium,
+            ModalSize::Medium,
             link_screen(l, w),
-            [],
-            None,
+            [
+                Action::new(
+                    "Close",
+                    ActionKind::Secondary,
+                    ActionState::Enabled(close.clone()),
+                ),
+                Action::new(
+                    "Check connection",
+                    ActionKind::Ghost,
+                    ActionState::Enabled(DeviceMsg::Poll.into()),
+                ),
+            ],
+            Some(close),
+        )
+        .into()
+    } else if w.needs_resolution() {
+        let details = w.submission.as_ref().map(|submission| {
+            form::progress(
+                l,
+                submission,
+                |_| "Create connection link".into(),
+                PhaseFailure::wording,
+            )
+        });
+        let mut body = column![l.label(
+            "Check the open connection links before creating another one.",
+            13.0,
+            l.pal.text
+        )]
+        .spacing(Spacing::Md.pixels());
+        if let Some(details) = details {
+            body = body.push(details);
+        }
+        Modal::new(
+            l,
+            TITLE,
+            ModalSize::Medium,
+            body,
+            [Action::new(
+                "Close",
+                ActionKind::Secondary,
+                ActionState::Enabled(close.clone()),
+            )],
+            Some(close),
         )
         .into()
     } else {
-        let step = if w.flow.is_last() {
-            review_step(l, app, w)
+        let body = if let Some(submission) = &w.submission
+            && matches!(
+                w.state(),
+                Some(
+                    PhaseState::Preparing(_)
+                        | PhaseState::Waiting { .. }
+                        | PhaseState::Uncertain { .. }
+                        | PhaseState::Failed(_)
+                )
+            ) {
+            let progress = form::progress(
+                l,
+                submission,
+                |_| "Create connection link".into(),
+                PhaseFailure::wording,
+            );
+            if matches!(w.state(), Some(PhaseState::Failed(_))) {
+                StepContent::Retry(progress)
+            } else {
+                StepContent::Submitting(progress)
+            }
+        } else if w.flow.is_last() {
+            StepContent::Fields(review_step(l, app, w))
         } else {
-            name_step(l, app, w)
-        };
-        let blocked = w.blocked().map(String::from);
-        let primary = if w.flow.is_last() {
-            "Create link"
-        } else {
-            "Next"
+            StepContent::Fields(name_step(l, app, w))
         };
         frame(
             l,
             Chrome {
                 title: TITLE,
                 flow: &w.flow,
-                body: step,
-                primary,
-                blocked,
+                body,
+                primary: if w.flow.is_last() {
+                    "Create link"
+                } else {
+                    "Next"
+                },
+                blocked: w.blocked(app).map(String::from),
                 cancel: Some("Cancel"),
                 back: true,
                 wrap: nav,
             },
-            Surface::Overlay,
         )
     };
-    Some(body)
+    view.map(move |action| Message::FormAction {
+        owner,
+        action: Box::new(action),
+    })
 }

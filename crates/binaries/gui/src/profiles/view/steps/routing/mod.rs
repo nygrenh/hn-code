@@ -14,7 +14,7 @@ use crate::ui::Ctx;
 use crate::wizard::{choice_card, field};
 
 use super::super::super::{
-    Field, PartitionChoice, ProfileForm, ProfilesMsg, RoutingMsg, SortChoice, Step, Tri,
+    Field, PartitionChoice, Picker, ProfileForm, ProfilesMsg, RoutingMsg, SortChoice, Step, Tri,
 };
 use super::super::page::shown;
 use super::super::{input, msg};
@@ -163,8 +163,7 @@ fn fallbacks<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let picker = catalogue(
         l,
         form,
-        &form.fallback_query,
-        ProfilesMsg::FallbackQuery,
+        Picker::Fallback,
         ProfilesMsg::AddFallback,
         "Add",
         &marked,

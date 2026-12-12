@@ -30,6 +30,11 @@ pub(crate) enum Message {
     Noop,
     CopyText(String),
     DismissLayer,
+    FormAction {
+        owner: super::LayerId,
+        action: Box<Message>,
+    },
+    FormCancel(super::LayerId),
     Frame(Instant),
     ClockTick,
     ClockChanged(crate::connection::Clock),

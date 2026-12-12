@@ -70,6 +70,7 @@ pub(super) enum Status {
     },
     LinkCreated,
     LinkCopied,
+    LinkUsed,
     LinkRevoked,
     MissingDirectory,
     Starting,
@@ -80,8 +81,6 @@ pub(super) enum Status {
         source: Arc<Error>,
     },
     RevokeRequiresConnection,
-    InvalidDeviceName(usize),
-    InvalidInviteLabel(usize),
     CredentialStore,
     UnexpectedReply,
 }
@@ -100,11 +99,10 @@ impl Status {
             | Self::PreferenceSaved { .. }
             | Self::LinkCreated
             | Self::LinkCopied
+            | Self::LinkUsed
             | Self::LinkRevoked => Severity::Info,
             Self::MissingLink
             | Self::InvalidLink { .. }
-            | Self::InvalidDeviceName(_)
-            | Self::InvalidInviteLabel(_)
             | Self::RevokeRequiresConnection
             | Self::Starting => Severity::Warning,
             Self::PairingRefused { .. }
@@ -188,6 +186,7 @@ impl Status {
                 return Wording::label("Connection link created. It works once, until it expires.");
             }
             Self::LinkCopied => return Wording::label("Connection link copied"),
+            Self::LinkUsed => return Wording::label("The new device is connected"),
             Self::LinkRevoked => return Wording::label("Connection link revoked."),
             Self::MissingDirectory => {
                 return Wording::label("hn-code has no place to store a master on this computer.");
@@ -213,8 +212,6 @@ impl Status {
                     "Connect the master first to revoke this device. Nothing was removed.",
                 );
             }
-            Self::InvalidDeviceName(max) => format!("A device name is 1 to {max} characters."),
-            Self::InvalidInviteLabel(max) => format!("A name is at most {max} bytes"),
             Self::CredentialStore => {
                 return Wording::label("The connection could not be saved on this computer")
                     .with_detail("Fix that, then paste a new connection link.");

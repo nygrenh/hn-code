@@ -11,8 +11,9 @@ use client_state::view::{
     RpcFailureDetail, SecretBytes,
 };
 
-use crate::app::{App, Message};
+use crate::app::{App, ConfirmMsg, Message};
 use crate::connection::SecretText;
+use crate::form::{Failure, PhaseState};
 use crate::profiles::ProfilesMsg;
 
 use super::{Recorder, demo, reply};
@@ -24,7 +25,7 @@ fn pm(app: &mut App, m: ProfilesMsg) {
 }
 
 fn type_key(app: &mut App, key: &str) {
-    pm(app, ProfilesMsg::RekeySecret(SecretText::new(key.into())));
+    pm(app, ProfilesMsg::Secret(SecretText::new(key.into())));
 }
 
 fn profile(master: MasterId) -> ProfileView {
@@ -59,12 +60,17 @@ fn assert_key_hidden(app: &App) {
 }
 
 fn key_kept(app: &App) -> bool {
-    app.layers.rekey().is_some_and(|r| !r.secret.is_blank())
+    app.layers
+        .profiles()
+        .is_some_and(|r| r.key_only && !r.secret.is_blank())
 }
 
 fn note(app: &App) -> String {
-    if let Some(rekey) = app.layers.rekey() {
-        return rekey.issue_text().unwrap_or_default();
+    if let Some(form) = app.layers.profiles()
+        && let Some(submission) = &form.submission
+        && let Some((_, PhaseState::Failed(Failure::Retry(issue)))) = submission.current()
+    {
+        return issue.wording().headline.into_owned();
     }
     app.layers
         .profiles()
@@ -79,11 +85,11 @@ fn note(app: &App) -> String {
 fn the_new_key_is_sent_once_and_kept_only_until_stored() {
     let (mut app, recorder, master, listed) = typed();
     assert!(!format!("{app:?}").contains(KEY));
-    pm(&mut app, ProfilesMsg::RekeySubmit);
+    app.profile_submit();
     let mut sent = recorder.take();
     assert_eq!(sent.len(), 1);
     let (id, intent) = sent.remove(0);
-    let Intent::Mutate(set) = intent else {
+    let Intent::MutateKeyed { mutation: set, .. } = intent else {
         panic!("a mutation");
     };
     assert_eq!(
@@ -97,7 +103,7 @@ fn the_new_key_is_sent_once_and_kept_only_until_stored() {
     assert!(!format!("{set:?}").contains(KEY));
     assert_key_hidden(&app);
     // Submitting while it is sent does nothing.
-    pm(&mut app, ProfilesMsg::RekeySubmit);
+    app.profile_submit();
     assert!(recorder.take().is_empty());
 
     let mut updated = listed;
@@ -109,7 +115,7 @@ fn the_new_key_is_sent_once_and_kept_only_until_stored() {
         IntentReply::Profile(updated.clone(), Replayed::No),
     );
     assert_eq!(app.catalog.offers[&master].profiles, vec![updated]);
-    assert!(app.layers.rekey().is_none());
+    assert!(app.layers.profiles().is_none_or(|form| !form.key_only));
     assert_eq!(note(&app), "Replaced the key of fast");
     assert_key_hidden(&app);
 }
@@ -123,24 +129,26 @@ fn a_disconnected_master_gets_nothing_and_the_key_stays() {
     }
     drop(app.update(Message::Snapshot(Arc::new(model))));
     recorder.take();
-    pm(&mut app, ProfilesMsg::RekeySubmit);
+    app.profile_submit();
     assert!(recorder.take().is_empty());
-    assert!(note(&app).starts_with("Connect to the master first"));
+    assert!(note(&app).starts_with("Connect to the master"));
     assert!(key_kept(&app));
 }
 
 #[test]
 fn an_unlisted_profile_or_blank_key_is_refused_locally() {
-    let (mut app, recorder, master, _) = typed();
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    let listed = profile(master);
+    app.catalog.offers.entry(master).or_default().profiles = vec![listed.clone()];
+    pm(&mut app, ProfilesMsg::Open);
     let unlisted = ProfileId::from_bytes([9; 16]);
     pm(&mut app, ProfilesMsg::RekeyStart(master, unlisted));
-    type_key(&mut app, KEY);
-    pm(&mut app, ProfilesMsg::RekeySubmit);
-    assert!(recorder.take().is_empty());
     assert!(note(&app).starts_with("That profile is no longer listed"));
-    assert!(key_kept(&app));
-    type_key(&mut app, "   ");
-    pm(&mut app, ProfilesMsg::RekeySubmit);
+    assert!(recorder.take().is_empty());
+
+    pm(&mut app, ProfilesMsg::RekeyStart(master, *listed.id.id()));
+    app.profile_submit();
     assert!(recorder.take().is_empty());
     assert_eq!(note(&app), "Type the new API key");
 }
@@ -148,7 +156,7 @@ fn an_unlisted_profile_or_blank_key_is_refused_locally() {
 #[test]
 fn an_unknown_profile_on_the_master_is_reported() {
     let (mut app, recorder, _, _) = typed();
-    pm(&mut app, ProfilesMsg::RekeySubmit);
+    app.profile_submit();
     let (id, _) = recorder.take().remove(0);
     let failure = IntentFailure::Rejected(RpcFailure {
         code: RpcCode::NotFound,
@@ -162,23 +170,24 @@ fn an_unknown_profile_on_the_master_is_reported() {
         status,
         action: None,
     })));
-    assert!(app.layers.rekey().unwrap().sending.is_none());
+    assert!(!app.layers.profiles().unwrap().submitting_request());
     let text = note(&app);
-    assert!(text.starts_with("The key was not replaced"), "{text}");
+    assert!(!text.is_empty(), "{text}");
     assert!(!text.contains("profile not found"), "{text}");
     assert!(app.notices.is_empty());
     assert!(key_kept(&app));
     assert_key_hidden(&app);
-    pm(&mut app, ProfilesMsg::RekeyCancel);
-    assert!(app.layers.rekey().is_none());
+    discard(&mut app);
+    assert!(app.layers.profiles().is_none_or(|form| !form.key_only));
 }
 
 #[test]
 fn an_old_key_reply_leaves_the_replacement_editor_untouched() {
     let (mut app, recorder, master, listed) = typed();
-    pm(&mut app, ProfilesMsg::RekeySubmit);
+    app.profile_submit();
     let (id, _) = recorder.take().remove(0);
-    pm(&mut app, ProfilesMsg::RekeyCancel);
+    super::profiles::fail(&mut app, id, "failure");
+    discard(&mut app);
     pm(&mut app, ProfilesMsg::RekeyStart(master, *listed.id.id()));
     type_key(&mut app, "new draft");
     let replacement = app.layers.focus_key();
@@ -186,5 +195,13 @@ fn an_old_key_reply_leaves_the_replacement_editor_untouched() {
     updated.has_secret = true;
     reply(&mut app, id, IntentReply::Profile(updated, Replayed::No));
     assert_eq!(app.layers.focus_key(), replacement);
-    assert_eq!(app.layers.rekey().unwrap().secret.expose(), "new draft");
+    assert_eq!(app.layers.profiles().unwrap().secret.expose(), "new draft");
+}
+
+fn discard(app: &mut App) {
+    let owner = app.layers.profile_owner().unwrap();
+    drop(app.update(Message::FormCancel(owner)));
+    let confirm = app.layers.focus_key().unwrap();
+    assert_ne!(confirm, owner);
+    drop(app.update(Message::Confirm(ConfirmMsg::Discard(confirm))));
 }

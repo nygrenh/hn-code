@@ -1,181 +1,103 @@
-//! Setup state: facts from the app, the screen to show, and which keys apply.
+//! Setup startup policy and selected-master snapshot facts.
+#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use client_state::re_exports::MasterId;
 
-use crate::app::{App, Link};
-use crate::connection::{MasterEntry, connect_blocked, master_place};
+use crate::app::App;
+use crate::connection::MasterEntry;
 
-use super::facts::{Facts, MasterFact, Step, derive};
-use super::{DeviceDraft, OnbMsg, Screen};
-
-/// Longest device name, in bytes.
-const MAX_NAME: usize = 64;
+use super::Step;
+use super::facts::{Facts, SetupState, setup_state};
 
 impl App {
     pub(super) fn setup_master(&self) -> Option<&MasterEntry> {
-        let masters = &self.connection.masters;
-        masters
-            .iter()
-            .find(|m| m.ready())
-            .or_else(|| masters.first())
+        self.onboarding
+            .selected
+            .and_then(|id| self.connection.entry(id))
     }
 
-    /// What setup progress is derived from.
-    pub(crate) fn onboarding_facts(&self) -> Facts {
-        let primary = self.setup_master().map(|m| {
-            let profiles = self.profile_count_remote(m.id);
-            let session_list = self
-                .model
-                .snapshot
-                .master(m.id)
-                .map(|master| master.session_list_remote());
-            let list = &self.model.list;
-            MasterFact {
-                id: m.id,
-                label: m.label.clone(),
-                ready: m.ready(),
-                profiles,
-                list_fetch: session_list
-                    .as_ref()
-                    .map_or_else(Default::default, |list| list.fetch.clone()),
-                lists_loaded: session_list.as_ref().map_or(list.loaded, |list| {
-                    list.source == client_state::view::RemoteSource::Live
-                        && list.value.as_ref().is_some_and(|value| value.loaded)
-                }),
-                projects: list
-                    .projects
-                    .iter()
-                    .filter(|p| p.id.master() == m.id && !p.archived)
-                    .count(),
-                sessions: list
-                    .sessions
-                    .iter()
-                    .filter(|s| s.id.master() == m.id && !s.archived)
-                    .count(),
-            }
-        });
-        Facts {
-            masters: self.connection.masters.len(),
-            device_pending: self
-                .onboarding
-                .device
-                .as_ref()
-                .is_some_and(|d| self.connection.entry(d.master).is_some()),
-            primary,
-        }
+    pub(super) fn onboarding_facts(&self) -> Facts {
+        let Some(master) = self.setup_master() else {
+            return Facts {
+                selected: self.onboarding.selected.is_some(),
+                ..Facts::default()
+            };
+        };
+        let list = self
+            .model
+            .snapshot
+            .master(master.id)
+            .map(|view| view.session_list_remote())
+            .unwrap_or_default();
+        Facts::from_resources(
+            master.ready(),
+            self.onboarding.pending_names.contains(&master.id),
+            master.device.is_some(),
+            self.profile_count_remote(master.id),
+            list,
+        )
     }
 
-    /// What the window shows for setup.
-    pub(crate) fn onboarding_screen(&self) -> Screen {
-        let o = &self.onboarding;
-        if !o.enabled {
-            Screen::Hidden
-        } else if o.checklist {
-            Screen::Checklist
-        } else if o.dismissed {
-            Screen::Hidden
-        } else {
-            match derive(&self.onboarding_facts()) {
-                (Step::Done, _) if o.active => Screen::Done,
-                (Step::Done, _) => Screen::Hidden,
-                (step, hold) => Screen::Step(step, hold),
-            }
-        }
-    }
-
-    /// Whether setup still has a step to do; false while it cannot be told.
     pub(crate) fn onboarding_incomplete(&self) -> bool {
-        self.onboarding.enabled && derive(&self.onboarding_facts()).0 != Step::Done
+        self.onboarding.enabled
+            && matches!(
+                setup_state(&self.onboarding_facts()),
+                Some(SetupState::NoMaster | SetupState::Incomplete)
+            )
     }
 
     pub(crate) fn onboarding_visible(&self) -> bool {
-        self.onboarding_screen() != Screen::Hidden
+        self.layers.setup_id().is_some()
     }
 
-    /// Keeps the stepper on the derived step; call after every update.
     pub(crate) fn onboarding_sync(&mut self) {
-        self.layers.set_setup(self.onboarding_visible());
-        if !self.onboarding.enabled {
-            return;
+        let waiting_for_paired_master = self
+            .onboarding
+            .selected
+            .is_some_and(|id| self.onboarding.pending_names.contains(&id));
+        if self.setup_master().is_none() && !waiting_for_paired_master {
+            self.onboarding.selected = self
+                .active
+                .map(|session| session.master())
+                .filter(|id| self.connection.entry(*id).is_some())
+                .or_else(|| self.connection.masters.first().map(|entry| entry.id));
         }
-        let facts = self.onboarding_facts();
-        let (step, _) = derive(&facts);
-        if step == Step::Master
-            || (step != Step::Done && facts.primary.is_some_and(|master| master.hold().is_none()))
+        if !self.onboarding.dismissed && self.onboarding_incomplete() && self.layers.top().is_none()
         {
-            self.onboarding.active = true;
-        }
-        self.onboarding.flow.show(step.index());
-    }
-
-    /// A master was just paired: confirm this device's name next.
-    pub(crate) fn onboarding_paired(&mut self, master: MasterId) {
-        if self.onboarding.active {
-            self.onboarding.device = Some(DeviceDraft { master, name: None });
-            self.onboarding.flow.clean();
+            self.layers.set_setup(true);
         }
     }
 
-    /// Why the current step's primary action cannot run.
-    pub(crate) fn onboarding_blocked(
-        &self,
-        step: Step,
-        hold: Option<super::Hold>,
-    ) -> Option<String> {
-        let label = self
-            .setup_master()
-            .map_or_else(String::new, |m| m.label.clone());
-        match (step, hold) {
-            (Step::Master, _) => connect_blocked(
-                &self.connection,
-                self.layers.add_draft()?,
-                matches!(self.link, Link::Live(_)),
-            )
-            .map(String::from),
-            (Step::Device, _) => self.device_blocked(),
-            (_, Some(super::Hold::Offline)) => {
-                Some(format!("Waiting for {} to connect", master_place(&label)))
+    pub(crate) fn onboarding_paired(&mut self, master: MasterId, origin: crate::app::LayerId) {
+        if self
+            .layers
+            .setup_id()
+            .is_some_and(|id| self.layers.parent_of(origin) == Some(id))
+        {
+            self.onboarding.selected = Some(master);
+            if !self.onboarding.pending_names.contains(&master) {
+                self.onboarding.pending_names.push(master);
             }
-            (_, Some(super::Hold::Loading)) => {
-                Some(format!("Reading from {}…", master_place(&label)))
-            }
-            (_, Some(super::Hold::Failed)) => {
-                Some(format!("Could not read from {}", master_place(&label)))
-            }
-            _ => None,
+            self.onboarding
+                .skipped
+                .retain(|(id, _)| *id != Some(master));
         }
     }
 
-    fn device_blocked(&self) -> Option<String> {
-        let draft = self.onboarding.device.as_ref()?;
-        let entry = self.connection.entry(draft.master)?;
-        let name = self.device_name_shown();
-        if name.trim().is_empty() {
-            Some("Enter a name for this device".into())
-        } else if name.trim().len() > MAX_NAME {
-            Some("A name is at most 64 characters".into())
-        } else if !entry.ready() {
-            Some(format!(
-                "Waiting for {} to connect",
-                master_place(&entry.label)
-            ))
-        } else {
-            None
-        }
+    pub(crate) fn onboarding_device_named(&mut self, master: MasterId) {
+        self.onboarding.pending_names.retain(|id| *id != master);
+        self.onboarding
+            .skipped
+            .retain(|item| *item != (Some(master), Step::Device));
     }
-
-    /// The device name field's text.
-    pub(crate) fn device_name_shown(&self) -> String {
-        let Some(draft) = &self.onboarding.device else {
-            return String::new();
-        };
-        draft.name.clone().unwrap_or_else(|| {
-            self.connection
-                .entry(draft.master)
-                .and_then(|m| m.device.as_ref())
-                .map(|d| d.name.clone())
-                .unwrap_or_default()
-        })
+    pub(crate) fn onboarding_master_removed(&mut self, master: MasterId) {
+        if self.onboarding.selected == Some(master) {
+            self.onboarding.selected = None;
+        }
+        self.onboarding.pending_names.retain(|id| *id != master);
+        self.onboarding
+            .skipped
+            .retain(|(id, _)| *id != Some(master));
     }
 }

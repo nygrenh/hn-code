@@ -113,6 +113,8 @@ pub struct SessionDetailView {
     pub default_profile: Option<ProfileId>,
     /// Active branch leaf.
     pub active_leaf: Option<TurnId>,
+    /// Time allowed for approval answers. `None` means the session waits indefinitely.
+    pub approval_timeout: Option<std::time::Duration>,
     /// Live allow-rules of the session policy.
     pub allow_rules: Vec<SessionRuleView>,
 }

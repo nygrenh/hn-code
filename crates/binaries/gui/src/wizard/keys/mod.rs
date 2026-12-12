@@ -1,4 +1,4 @@
-//! Wizard keys: Tab and Shift-Tab traverse, Enter is primary, Esc goes back.
+//! Wizard keys: Tab and Shift-Tab traverse, Enter is primary, Esc requests closing.
 use crate::prelude::*;
 
 use iced::keyboard::{self, Key, key::Named};

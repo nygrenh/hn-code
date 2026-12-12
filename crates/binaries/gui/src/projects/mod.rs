@@ -6,7 +6,6 @@ use crate::prelude::*;
 pub(crate) use actions::RENAME_ID;
 pub(crate) use dialog::{Dialog, DialogFeedback, DialogMsg, MasterChoice, view as dialog_view};
 pub(crate) use group::{Filter, ProjectGroup, groups};
-pub(crate) use manage::archive_blocked;
 pub(crate) use manage::rename_view;
 pub(crate) use offers::{ModeChoice, Offers, ProfileChoice};
 pub(crate) use state::{Catalog, CatalogMsg, EditDraft};

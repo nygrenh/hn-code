@@ -5,7 +5,7 @@ use crate::prelude::*;
 use client_state::view::{Intent, IntentFailure, IntentReply, IntentStatus, Mutation, Replayed};
 
 use crate::app::{App, Message};
-use crate::projects::{CatalogMsg, DialogMsg, archive_blocked};
+use crate::projects::{CatalogMsg, DialogFeedback, DialogMsg};
 
 use super::{action_status, cat, demo, reply};
 
@@ -146,15 +146,10 @@ fn a_project_with_live_sessions_is_not_archived() {
     drop(app.view());
     dialog(&mut app, DialogMsg::Archive(project));
     assert!(recorder.intents().is_empty());
-    let note = app
-        .layers
-        .dialog()
-        .unwrap()
-        .note
-        .as_ref()
-        .map(|note| note.wording().headline.into_owned())
-        .unwrap();
-    assert_eq!(note, archive_blocked(live));
+    assert_eq!(
+        app.layers.dialog().unwrap().note,
+        Some(DialogFeedback::ActiveSessions(live))
+    );
 
     // Archived sessions do not block it.
     archive_all_sessions(&mut app);

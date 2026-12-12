@@ -103,15 +103,38 @@ impl From<&ProfileParams> for ParamsDraft {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ParamsIssue {
+    ContextWindow,
+    MaxOutput,
+    UnsupportedEffort,
+    Budget,
+    UnsupportedBudget,
+    UnsupportedVisibility,
+}
+
+impl ParamsIssue {
+    pub(crate) const fn text(self) -> &'static str {
+        match self {
+            Self::ContextWindow => "The context window must be a whole number of tokens",
+            Self::MaxOutput => "The longest answer must be a whole number of tokens",
+            Self::UnsupportedEffort => "This provider does not offer that effort",
+            Self::Budget => "The thinking budget must be a whole number of tokens",
+            Self::UnsupportedBudget => "Only OpenRouter takes a thinking budget",
+            Self::UnsupportedVisibility => "Only OpenRouter can hide reasoning text",
+        }
+    }
+}
+
 /// A blank field or a positive count.
-fn count(text: &str, why: &'static str) -> Result<Option<u32>, &'static str> {
+fn count(text: &str, issue: ParamsIssue) -> Result<Option<u32>, ParamsIssue> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
     }
     match text.parse::<u32>() {
         Ok(n) if n > 0 => Ok(Some(n)),
-        _ => Err(why),
+        _ => Err(issue),
     }
 }
 
@@ -129,54 +152,54 @@ impl ParamsDraft {
     }
 
     /// The context window and max output, or why they cannot be sent.
-    pub(crate) fn limits(&self) -> Result<(Option<u32>, Option<u32>), &'static str> {
+    pub(crate) fn limits(&self) -> Result<(Option<u32>, Option<u32>), ParamsIssue> {
         Ok((
-            count(
-                &self.context_window,
-                "The context window must be a whole number of tokens",
-            )?,
-            count(
-                &self.max_output,
-                "The longest answer must be a whole number of tokens",
-            )?,
+            count(&self.context_window, ParamsIssue::ContextWindow)?,
+            count(&self.max_output, ParamsIssue::MaxOutput)?,
         ))
     }
 
     /// The reasoning choice for `kind`, or why it cannot be sent.
-    pub(crate) fn reasoning(&self, kind: ProviderKind) -> Result<ReasoningChoice, &'static str> {
+    pub(super) fn reasoning_choice(
+        &self,
+        kind: ProviderKind,
+    ) -> Result<ReasoningChoice, ParamsIssue> {
         let openrouter = kind == ProviderKind::OpenRouter;
-        let choice = match self.mode {
+        Ok(match self.mode {
             ReasoningMode::Default => ReasoningChoice::Default,
             ReasoningMode::Off => ReasoningChoice::Off,
             ReasoningMode::Effort if efforts(Some(kind)).contains(&self.effort) => {
                 ReasoningChoice::Effort(self.effort)
             }
-            ReasoningMode::Effort => return Err("This provider does not offer that effort"),
+            ReasoningMode::Effort => return Err(ParamsIssue::UnsupportedEffort),
             ReasoningMode::Budget if openrouter => {
-                let why = "The thinking budget must be a whole number of tokens";
+                let why = ParamsIssue::Budget;
                 ReasoningChoice::Budget(count(&self.budget, why)?.ok_or(why)?)
             }
-            ReasoningMode::Budget => return Err("Only OpenRouter takes a thinking budget"),
-        };
-        if self.hidden && !openrouter {
-            return Err("Only OpenRouter can hide reasoning text");
+            ReasoningMode::Budget => return Err(ParamsIssue::UnsupportedBudget),
+        })
+    }
+
+    pub(super) fn visibility(
+        &self,
+        kind: ProviderKind,
+    ) -> Result<ReasoningVisibility, ParamsIssue> {
+        match (self.hidden, kind) {
+            (false, _) => Ok(ReasoningVisibility::Shown),
+            (true, ProviderKind::OpenRouter) => Ok(ReasoningVisibility::Hidden),
+            (true, _) => Err(ParamsIssue::UnsupportedVisibility),
         }
-        Ok(choice)
     }
 
     /// The parameters to send for `kind`, or why they cannot be sent.
-    pub(crate) fn to_params(&self, kind: ProviderKind) -> Result<ProfileParams, &'static str> {
+    pub(crate) fn to_params(&self, kind: ProviderKind) -> Result<ProfileParams, ParamsIssue> {
         let (context_window_tokens, max_output_tokens) = self.limits()?;
         Ok(ProfileParams {
             context_window_tokens,
             max_output_tokens,
             temperature_milli: self.temperature_milli,
-            reasoning: self.reasoning(kind)?,
-            reasoning_visibility: if self.hidden {
-                ReasoningVisibility::Hidden
-            } else {
-                ReasoningVisibility::Shown
-            },
+            reasoning: self.reasoning_choice(kind)?,
+            reasoning_visibility: self.visibility(kind)?,
         })
     }
 

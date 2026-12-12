@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use client_state::view::{CostView, Quantization};
 
-use super::parse_per_mtok;
+use super::{RoutingIssue, parse_per_mtok};
 
 /// Comma-separated entries, trimmed, blanks dropped.
 pub(super) fn list(text: &str) -> Vec<String> {
@@ -22,7 +22,7 @@ pub(super) fn joined(items: &[String]) -> String {
 }
 
 /// A provider slug list: unique `[a-z0-9._/-]` entries.
-pub(super) fn slugs(text: &str, why: &'static str) -> Result<Vec<String>, &'static str> {
+pub(super) fn slugs(text: &str, issue: RoutingIssue) -> Result<Vec<String>, RoutingIssue> {
     let items = list(text);
     let valid = |s: &String| {
         s.bytes()
@@ -31,7 +31,7 @@ pub(super) fn slugs(text: &str, why: &'static str) -> Result<Vec<String>, &'stat
     let unique = items.iter().collect::<HashSet<_>>().len() == items.len();
     (unique && items.iter().all(valid))
         .then_some(items)
-        .ok_or(why)
+        .ok_or(issue)
 }
 
 pub(super) fn quantization(name: &str) -> Option<Quantization> {
@@ -42,7 +42,7 @@ pub(super) fn quantization(name: &str) -> Option<Quantization> {
     })
 }
 
-pub(super) fn positive(text: &str, why: &'static str) -> Result<Option<u32>, &'static str> {
+pub(super) fn positive(text: &str, issue: RoutingIssue) -> Result<Option<u32>, RoutingIssue> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
@@ -51,12 +51,12 @@ pub(super) fn positive(text: &str, why: &'static str) -> Result<Option<u32>, &'s
         .ok()
         .filter(|n| *n > 0)
         .map(Some)
-        .ok_or(why)
+        .ok_or(issue)
 }
 
-pub(super) fn price(text: &str, why: &'static str) -> Result<Option<CostView>, &'static str> {
+pub(super) fn price(text: &str, issue: RoutingIssue) -> Result<Option<CostView>, RoutingIssue> {
     if text.trim().is_empty() {
         return Ok(None);
     }
-    parse_per_mtok(text).map(Some).ok_or(why)
+    parse_per_mtok(text).map(Some).ok_or(issue)
 }

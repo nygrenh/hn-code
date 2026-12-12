@@ -151,7 +151,7 @@ fn submit(app: &mut App) {
         app.layers.add_draft().is_some(),
         "open a connection form before submitting"
     );
-    app.layers.add_draft_mut().unwrap().mode = ConnectMode::Remote;
+    app.layers.add_draft_mut().unwrap().values_mut().mode = ConnectMode::Remote;
     send(app, ConnMsg::ConnectGo);
 }
 

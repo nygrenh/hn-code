@@ -14,7 +14,7 @@ use crate::wizard::Nav;
 use super::demo;
 use super::models::model;
 use super::openrouter::openrouter;
-use super::profiles::{fill, key_kept, nav, openai, pm, profile};
+use super::profiles::{add, fill, key_kept, nav, openai, pm, profile};
 
 fn offered(app: &mut App) {
     let master = app.model.masters[0].id;
@@ -42,7 +42,7 @@ fn blocked(app: &App) -> Option<String> {
 fn provider_kinds_show_loading_failed_then_a_recommended_default() {
     let (mut app, _) = demo();
     let master = app.model.masters[0].id;
-    pm(&mut app, ProfilesMsg::Add);
+    add(&mut app);
     assert!(blocked(&app).unwrap().contains("Loading providers"));
     drop(app.view());
     super::read_reply(
@@ -69,7 +69,7 @@ fn provider_kinds_show_loading_failed_then_a_recommended_default() {
 fn steps_follow_the_provider_and_the_picked_model() {
     let (mut app, _) = demo();
     offered(&mut app);
-    pm(&mut app, ProfilesMsg::Add);
+    add(&mut app);
     pm(&mut app, ProfilesMsg::Kind(openrouter()));
     assert_eq!(
         steps(&app),
@@ -117,7 +117,7 @@ fn steps_follow_the_provider_and_the_picked_model() {
 fn a_blocked_primary_stays_and_shows_the_reason_and_the_field_error() {
     let (mut app, recorder) = demo();
     offered(&mut app);
-    pm(&mut app, ProfilesMsg::Add);
+    add(&mut app);
     pm(&mut app, ProfilesMsg::Kind(openrouter()));
     nav(&mut app, Nav::Primary);
     assert_eq!(current(&app), Step::Connection);
@@ -179,7 +179,10 @@ fn enter_on_the_review_creates_the_profile() {
     let (_, intent) = super::profiles::only_intent(&recorder);
     assert!(matches!(
         intent,
-        Intent::Mutate(client_state::view::Mutation::AddProfile { .. })
+        Intent::MutateKeyed {
+            mutation: client_state::view::Mutation::AddProfile { .. },
+            ..
+        }
     ));
 }
 
@@ -202,29 +205,33 @@ fn review_edit_jumps_back_and_the_review_shows_what_blocks() {
 #[test]
 fn escape_asks_before_discarding_a_draft() {
     let (mut app, _) = demo();
-    pm(&mut app, ProfilesMsg::Add);
+    add(&mut app);
+    let list = app.layers.profile_parent().unwrap();
     nav(&mut app, Nav::Esc);
-    assert!(
-        app.layers.profiles().is_none(),
-        "an empty draft closes at once"
-    );
-    pm(&mut app, ProfilesMsg::Add);
+    assert_eq!(app.layers.focus_key(), Some(list));
+    assert!(!app.layers.profiles().unwrap().wizard);
+    add(&mut app);
     pm(&mut app, ProfilesMsg::Model("gpt".into()));
     nav(&mut app, Nav::Esc);
     assert!(app.layers.confirmation().is_some());
+    let keep_editing = app.layers.focus_key().unwrap();
     drop(app.update(crate::app::Message::Confirm(
-        crate::app::ConfirmMsg::KeepEditing,
+        crate::app::ConfirmMsg::KeepEditing(keep_editing),
     )));
     assert!(app.layers.profiles().is_some());
     nav(&mut app, Nav::Cancel);
-    nav(&mut app, Nav::Discard);
-    assert!(app.layers.profiles().is_none());
+    let discard = app.layers.focus_key().unwrap();
+    drop(app.update(crate::app::Message::Confirm(
+        crate::app::ConfirmMsg::Discard(discard),
+    )));
+    assert_eq!(app.layers.focus_key(), Some(list));
+    assert!(!app.layers.profiles().unwrap().wizard);
 }
 
 #[test]
 fn the_name_follows_the_model_until_typed() {
     let (mut app, _) = demo();
-    pm(&mut app, ProfilesMsg::Add);
+    add(&mut app);
     pm(&mut app, ProfilesMsg::Model("openai/gpt-4o".into()));
     assert_eq!(app.layers.profiles().unwrap().name, "gpt-4o");
     pm(&mut app, ProfilesMsg::Name("mine".into()));
@@ -287,7 +294,7 @@ fn fields_have_their_own_messages() {
 fn every_step_draws() {
     let (mut app, _) = demo();
     offered(&mut app);
-    pm(&mut app, ProfilesMsg::Add);
+    add(&mut app);
     pm(&mut app, ProfilesMsg::Kind(openrouter()));
     pm(&mut app, ProfilesMsg::Model("a/b".into()));
     pm(

@@ -10,23 +10,39 @@ use iced::Task;
 use crate::app::{App, Message};
 use crate::connection::SecretText;
 
-use super::{ProfileForm, ProfilesMsg, Step};
+use super::edit::EditMode;
+use super::{ModelSearch, Picker, ProfileForm, ProfilesMsg, Step};
 
 impl App {
+    fn active_profile_owner(&self, owner: crate::app::LayerId) -> bool {
+        self.layers.focus_key() == Some(owner) && self.layers.profile_owner() == Some(owner)
+    }
+
     /// Applies a profile screen event.
     pub(crate) fn profiles_update(&mut self, message: ProfilesMsg) -> Task<Message> {
+        let message = if let ProfilesMsg::InForm(owner, action) = message {
+            if self.layers.focus_key() != Some(owner) || self.layers.profile_owner() != Some(owner)
+            {
+                return Task::none();
+            }
+            *action
+        } else {
+            message
+        };
         match message {
             ProfilesMsg::Open => {
                 self.profiles_open();
                 return Task::none();
             }
-            ProfilesMsg::Add => {
+            ProfilesMsg::Add(owner) if self.active_profile_owner(owner) => {
                 let master = self.layers.profiles().and_then(|f| f.master);
                 return self.profile_wizard_open(master);
             }
-            ProfilesMsg::Close => {
-                self.layers.set_profiles(None);
-                return Task::none();
+            ProfilesMsg::Close(owner) if self.active_profile_owner(owner) => {
+                return self.cancel_form(owner);
+            }
+            ProfilesMsg::Save(owner) if self.active_profile_owner(owner) => {
+                return self.save_profile(owner);
             }
             ProfilesMsg::Nav(nav) => return self.profiles_nav(nav),
             ProfilesMsg::Refresh(master) => {
@@ -37,66 +53,50 @@ impl App {
                 self.models_tick(now);
                 return Task::none();
             }
-            ProfilesMsg::RefreshModels => {
-                self.models_request(CatalogRefresh::Refresh, false);
+            ProfilesMsg::RefreshModels(picker) => {
+                self.models_request(picker, CatalogRefresh::Refresh, false);
                 return Task::none();
             }
-            ProfilesMsg::MoreModels => {
-                self.models_request(CatalogRefresh::Cached, true);
+            ProfilesMsg::MoreModels(picker) => {
+                self.models_request(picker, CatalogRefresh::Cached, true);
                 return Task::none();
             }
             ProfilesMsg::RekeyStart(master, profile) => {
-                self.layers
-                    .set_rekey(Some(super::Rekey::new(master, profile)));
-                return Task::none();
+                return self.profile_edit_start(None, master, profile, EditMode::Key);
             }
-            ProfilesMsg::RekeySecret(text) => {
-                if let Some(rekey) = self
-                    .layers
-                    .rekey_mut()
-                    .filter(|rekey| rekey.sending.is_none())
-                {
-                    rekey.secret = text;
-                }
-                return Task::none();
+            ProfilesMsg::RekeyFrom(owner, master, profile) => {
+                return self.profile_edit_start(Some(owner), master, profile, EditMode::Key);
             }
-            ProfilesMsg::RekeyCancel => {
-                self.layers.set_rekey(None);
-                return Task::none();
-            }
-            ProfilesMsg::RekeySubmit => {
-                self.rekey_submit();
-                return Task::none();
-            }
-            ProfilesMsg::EditStart(master, profile) => {
-                return self.profile_edit_start(master, profile);
+            ProfilesMsg::EditStart(owner, master, profile) => {
+                return self.profile_edit_start(Some(owner), master, profile, EditMode::Fields);
             }
             _ => {}
         }
-        let search = self.layers.profiles_mut().is_some_and(|f| f.apply(message));
-        self.profile_defaults();
-        if search
-            && let Some(form) = self.layers.profiles_mut()
-            && form.is_openrouter()
-        {
-            form.search.schedule(Instant::now());
+        if let Some(form) = self.layers.profiles_mut() {
+            form.apply(message);
         }
+        self.profile_defaults();
         Task::none()
     }
 }
 
 impl ProfileForm {
-    /// Applies an edit to the draft; true when the catalogue must be searched again.
-    fn apply(&mut self, message: ProfilesMsg) -> bool {
+    /// Applies an edit to the draft and schedules any affected catalogue search.
+    fn apply(&mut self, message: ProfilesMsg) {
         let editing = self.editing.is_some();
-        // The draft changed, so closing it asks first.
-        let draft = !matches!(message, ProfilesMsg::Close);
-        if self.wizard && draft {
-            self.flow.touch();
+        if self.submitting() || !self.wizard && !editing {
+            return;
         }
-        let mut search = false;
+        if self.key_only && !matches!(message, ProfilesMsg::Secret(_) | ProfilesMsg::ShowKey(_)) {
+            return;
+        }
+        self.note = None;
         match message {
-            ProfilesMsg::Master(choice) => self.master = Some(choice.0),
+            ProfilesMsg::Master(choice) if !editing => {
+                self.master = Some(choice.0);
+                self.search = ModelSearch::default();
+                self.fallback_search = ModelSearch::default();
+            }
             ProfilesMsg::Name(text) => {
                 self.name_typed = !text.trim().is_empty();
                 self.name = text;
@@ -104,7 +104,8 @@ impl ProfileForm {
             ProfilesMsg::Kind(choice) if !editing => {
                 self.kind = Some(choice.0);
                 self.params.fit(choice.0);
-                search = true;
+                self.search = ModelSearch::default();
+                self.fallback_search = ModelSearch::default();
             }
             ProfilesMsg::Model(text) => {
                 self.model = text;
@@ -112,11 +113,11 @@ impl ProfileForm {
             }
             ProfilesMsg::Query(text) => {
                 self.query = text;
-                search = true;
+                self.schedule_search(Picker::Primary);
             }
             ProfilesMsg::FallbackQuery(text) => {
                 self.fallback_query = text;
-                search = true;
+                self.schedule_search(Picker::Fallback);
             }
             ProfilesMsg::Manual(open) => self.manual = open,
             ProfilesMsg::BaseUrl(text) => self.base_url = text,
@@ -132,9 +133,9 @@ impl ProfileForm {
             ProfilesMsg::Routing(m) => self.routing.apply(m),
             ProfilesMsg::Limits(open) => self.limits_open = open,
             ProfilesMsg::Advanced(open) => self.advanced = open,
-            ProfilesMsg::AllModels(on) => {
-                self.search.all_models = on;
-                search = true;
+            ProfilesMsg::AllModels(picker, on) => {
+                self.search_mut(picker).all_models = on;
+                self.schedule_search(picker);
             }
             ProfilesMsg::PickModel(id) => self.pick(&id),
             ProfilesMsg::AddFallback(id) => self.routing.add_fallback(&id),
@@ -142,7 +143,15 @@ impl ProfileForm {
             _ => {}
         }
         self.sync();
-        search
+    }
+
+    fn schedule_search(&mut self, picker: Picker) {
+        if self.is_openrouter() {
+            let search = self.search_mut(picker);
+            search.asked = None;
+            search.next = None;
+            search.schedule(Instant::now());
+        }
     }
 
     /// Uses a catalogue model: fills its limits and reasoning choices.

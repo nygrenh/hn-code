@@ -11,15 +11,20 @@ use client_state::re_exports::Timestamp;
 use client_state::re_exports::{DeviceId, InviteId};
 use client_state::view::{CreatedInvite, DeviceInfoView, IntentId, InviteInfoView};
 
-pub(crate) use connect::{ConnectMode, Opts, connect_blocked, connect_form, connect_primary};
+#[cfg(test)]
+pub(crate) use connect::connect_blocked;
+#[cfg(test)]
+use connect::connect_primary;
+pub(crate) use connect::{AddForm, ConnectMode};
 pub(crate) use control::{Busy, LocalAction, LocalControl, LocalState, Locality};
 pub(crate) use device::{DeviceMsg, DeviceWizard, view as device_view};
 pub(crate) use entries::MasterEntry;
 pub(crate) use invite::SecretText;
+pub(crate) use name::{DeviceName, NameMsg, view as device_rename_view};
 pub(crate) use place::{LOCAL_LABEL, master_place, master_subject};
 pub(crate) use requests::Request;
 pub(crate) use update::Routed;
-pub(crate) use view::{add_view, device_rename_view, remove_view, revoke_view, view};
+pub(crate) use view::{add_view, remove_view, revoke_view, view};
 pub(crate) use when::Clock;
 
 use status::Status;
@@ -30,6 +35,7 @@ mod device;
 mod entries;
 pub(crate) mod invite;
 mod local;
+mod name;
 mod place;
 mod requests;
 mod status;
@@ -88,9 +94,7 @@ pub(crate) enum ConnMsg {
     Removed(MasterId, Result<(), Arc<Error>>),
     Refresh,
     RenameStart(DeviceId),
-    RenameText(String),
-    RenameSubmit,
-    RenameCancel,
+    DeviceName(NameMsg),
     RevokeAsk(DeviceId),
     RevokeConfirm,
     RevokeCancel,
@@ -98,33 +102,6 @@ pub(crate) enum ConnMsg {
     DismissStatus,
 }
 
-/// The connect form. The pasted link is cleared once it is sent.
-#[derive(Clone, Debug)]
-pub(crate) struct AddForm {
-    pub(crate) mode: ConnectMode,
-    /// Whether the link is shown in clear text.
-    pub(crate) reveal: bool,
-    /// Whether the primary action was pressed on an invalid form.
-    pub(crate) attempted: bool,
-    pub(crate) uri: SecretText,
-    pub(crate) label: String,
-    pub(crate) device_name: String,
-}
-
-impl Default for AddForm {
-    fn default() -> Self {
-        Self {
-            mode: ConnectMode::Local,
-            reveal: false,
-            attempted: false,
-            uri: SecretText::default(),
-            label: String::new(),
-            device_name: invite::default_device_name(),
-        }
-    }
-}
-
-/// A removal waiting for confirmation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RemoveAsk {
     pub(crate) master: MasterId,
@@ -181,7 +158,7 @@ pub(crate) struct Connections {
     pub(crate) starting_local: bool,
     pub(crate) local_form: Option<crate::app::LayerId>,
     pub(crate) pair_form: Option<crate::app::LayerId>,
-    pub(crate) invite_form: Option<crate::app::LayerId>,
+    pub(super) connect_feedback_owner: Option<crate::app::LayerId>,
     pub(crate) close_after_start: Option<iced::window::Id>,
     pub(crate) local_data_dir: Option<std::path::PathBuf>,
     pub(crate) local: LocalControl,
@@ -195,7 +172,6 @@ pub(crate) struct Connections {
     pub(crate) removing: Option<MasterId>,
     pub(crate) pair_request: Option<(IntentId, MasterId)>,
     pub(crate) revoke_self: Option<(IntentId, MasterId)>,
-    pub(crate) invite_request: Option<(IntentId, MasterId)>,
     status: Option<Status>,
 }
 
@@ -222,6 +198,7 @@ impl Connections {
         self.detail.as_ref().map(|detail| detail.master)
     }
 
+    #[cfg(test)]
     pub(crate) fn feedback_wording(
         &self,
     ) -> Option<(crate::app::Severity, client_present::Wording)> {

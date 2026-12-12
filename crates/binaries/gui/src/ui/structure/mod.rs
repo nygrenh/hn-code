@@ -78,10 +78,6 @@ impl<'a> From<Scroll<'a>> for Element<'a, Message> {
     }
 }
 
-pub(crate) fn scroll<'a>(ctx: Ctx, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    Scroll::new(ctx, body).into()
-}
-
 pub(crate) fn section<'a>(
     ctx: Ctx,
     heading: &str,

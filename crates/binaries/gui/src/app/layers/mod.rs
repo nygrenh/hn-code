@@ -5,9 +5,9 @@ use client_state::re_exports::{DeviceId, ProfileId, ProjectId, SessionId};
 use client_state::view::Q;
 
 use crate::approvals::{Draft, Key};
-use crate::connection::{AddForm, DeviceWizard, RemoveAsk};
+use crate::connection::{AddForm, DeviceName, DeviceWizard, RemoveAsk};
 use crate::palette::PaletteState;
-use crate::profiles::{ProfileForm, Rekey};
+use crate::profiles::ProfileForm;
 use crate::projects::{Dialog, EditDraft, wizard::Wizard};
 use crate::queue::Editing;
 use crate::settings::Modal;
@@ -28,14 +28,13 @@ pub(crate) enum Layer {
     Palette(Box<PaletteState>),
     Settings(Box<Modal>),
     Profiles(Box<ProfileForm>),
-    Rekey(Box<Rekey>),
     Projects(Box<Dialog>),
     Wizard(Box<Wizard>),
     Device(Box<DeviceWizard>),
     Masters,
-    Setup(Box<AddForm>),
+    Setup,
     ConnectForm(Box<AddForm>),
-    DeviceRename(Box<NameEdit<DeviceId>>),
+    DeviceRename(Box<DeviceName>),
     ProjectRename(Box<NameEdit<ProjectId>>),
     RevokeDevice(Box<Q<DeviceId>>),
     RemoveMaster(Box<RemoveAsk>),
@@ -88,6 +87,7 @@ impl<I> NameEdit<I> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FlowResult {
     ProfileCreated(Q<ProfileId>),
+    ProjectCreated(Q<ProjectId>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -130,6 +130,47 @@ impl LayerStack {
 
     pub(crate) fn focus_key(&self) -> Option<LayerId> {
         self.stack.last().map(|mounted| mounted.id)
+    }
+
+    pub(crate) fn layer(&self, id: LayerId) -> Option<&Layer> {
+        self.stack
+            .iter()
+            .find(|mounted| mounted.id == id)
+            .map(|mounted| &mounted.layer)
+    }
+
+    pub(crate) fn parent_of(&self, id: LayerId) -> Option<LayerId> {
+        self.stack.iter().find(|mounted| mounted.id == id)?.parent
+    }
+
+    pub(crate) fn layer_mut(&mut self, id: LayerId) -> Option<&mut Layer> {
+        self.stack
+            .iter_mut()
+            .find(|mounted| mounted.id == id)
+            .map(|mounted| &mut mounted.layer)
+    }
+
+    /// Mounts a new owner above the exact active parent.
+    pub(crate) fn push_child(&mut self, parent: LayerId, layer: Layer) -> Option<LayerId> {
+        if self.focus_key() != Some(parent) {
+            return None;
+        }
+        let child = self.mount(layer, Some(parent));
+        let id = child.id;
+        self.stack.push(child);
+        Some(id)
+    }
+
+    pub(crate) fn close(&mut self, id: LayerId) -> Option<Layer> {
+        let index = self.stack.iter().position(|mounted| mounted.id == id)?;
+        Some(self.remove(index))
+    }
+
+    /// Closes the exact owner and reports its recorded parent, if still mounted.
+    pub(crate) fn complete(&mut self, id: LayerId) -> Option<Option<LayerId>> {
+        let parent = self.parent_of(id);
+        self.close(id)?;
+        Some(parent.filter(|parent| self.layer(*parent).is_some()))
     }
 
     fn mount(&mut self, layer: Layer, parent: Option<LayerId>) -> Mounted {
@@ -225,7 +266,7 @@ impl LayerStack {
     }
 
     pub(crate) fn add_draft_id(&self) -> Option<LayerId> {
-        self.index(|layer| matches!(layer, Layer::ConnectForm(_) | Layer::Setup(_)))
+        self.index(|layer| matches!(layer, Layer::ConnectForm(_)))
             .and_then(|index| self.stack.get(index))
             .map(|mounted| mounted.id)
     }
@@ -248,19 +289,12 @@ impl LayerStack {
             .map(|(_, draft)| draft)
     }
 
-    pub(crate) fn confirmation_parent(&self) -> Option<LayerId> {
-        let index = self.index(|layer| matches!(layer, Layer::Confirmation(_)))?;
-        self.stack.get(index)?.parent
+    pub(crate) fn profile_owner(&self) -> Option<LayerId> {
+        let index = self.index(|layer| matches!(layer, Layer::Profiles(_)))?;
+        self.stack.get(index).map(|mounted| mounted.id)
     }
 
-    pub(crate) fn push_profile(&mut self, form: ProfileForm) {
-        let parent = self
-            .index(|layer| matches!(layer, Layer::Wizard(_)))
-            .and_then(|index| self.stack.get(index))
-            .map(|mounted| mounted.id);
-        self.push(Layer::Profiles(Box::new(form)), parent);
-    }
-
+    #[cfg(test)]
     pub(crate) fn profile_parent(&self) -> Option<LayerId> {
         let index = self.index(|layer| matches!(layer, Layer::Profiles(_)))?;
         self.stack.get(index)?.parent
@@ -286,13 +320,10 @@ impl LayerStack {
         })
     }
 
-    pub(crate) fn profile_returns_to_wizard(&self) -> bool {
-        self.profile_parent().is_some()
-    }
-
+    #[cfg(test)]
     pub(crate) fn add_draft(&self) -> Option<&AddForm> {
         self.iter().rev().find_map(|layer| match layer {
-            Layer::ConnectForm(form) | Layer::Setup(form) => Some(form.as_ref()),
+            Layer::ConnectForm(form) => Some(form.as_ref()),
             _ => None,
         })
     }
@@ -302,7 +333,7 @@ impl LayerStack {
             .iter_mut()
             .rev()
             .find_map(|mounted| match &mut mounted.layer {
-                Layer::ConnectForm(form) | Layer::Setup(form) => Some(form.as_mut()),
+                Layer::ConnectForm(form) => Some(form.as_mut()),
                 _ => None,
             })
     }
@@ -316,17 +347,13 @@ impl LayerStack {
         self.set_unit(Layer::Sidebar, open);
     }
 
+    pub(crate) fn setup_id(&self) -> Option<LayerId> {
+        let index = self.index(|layer| matches!(layer, Layer::Setup))?;
+        self.stack.get(index).map(|mounted| mounted.id)
+    }
+
     pub(crate) fn set_setup(&mut self, open: bool) {
-        if open
-            && self
-                .index(|layer| matches!(layer, Layer::Setup(_)))
-                .is_none()
-        {
-            let mounted = self.mount(Layer::Setup(Box::default()), None);
-            self.stack.insert(0, mounted);
-        } else if !open && let Some(index) = self.index(|layer| matches!(layer, Layer::Setup(_))) {
-            self.remove(index);
-        }
+        self.set_unit(Layer::Setup, open);
     }
 
     #[cfg(test)]
@@ -348,6 +375,43 @@ impl LayerStack {
             }
             (None, true) => self.push(layer, None),
             (Some(_), true) | (None, false) => {}
+        }
+    }
+}
+
+impl super::App {
+    /// A reply closes only its originating form. Any result goes to the
+    /// recorded parent. The update boundary restores focus when needed.
+    pub(crate) fn complete_form(&mut self, owner: LayerId, result: Option<FlowResult>) -> bool {
+        let Some(parent) = self.layers.complete(owner) else {
+            return false;
+        };
+        if let (Some(parent), Some(result)) = (parent, result) {
+            self.apply_form_result(parent, result);
+        }
+        true
+    }
+
+    fn apply_form_result(&mut self, parent: LayerId, result: FlowResult) {
+        match result {
+            FlowResult::ProfileCreated(profile) => {
+                let choice = self
+                    .catalog
+                    .offers
+                    .get(&profile.master())
+                    .and_then(|offers| offers.profiles.iter().find(|row| row.id == profile))
+                    .map(crate::projects::wizard::choice_of);
+                if let (Some(choice), Some(wizard)) = (choice, self.layers.wizard_at(parent))
+                    && wizard.master() == Some(profile.master())
+                {
+                    wizard.accept_profile(choice);
+                }
+            }
+            FlowResult::ProjectCreated(project) => {
+                if let Some(wizard) = self.layers.wizard_at(parent) {
+                    wizard.accept_project(project);
+                }
+            }
         }
     }
 }
@@ -408,15 +472,6 @@ surface!(
     take_settings_ui
 );
 surface!(
-    Rekey,
-    Rekey,
-    [rekey],
-    [rekey_mut],
-    set_rekey,
-    take_rekey,
-    child
-);
-surface!(
     Profiles,
     ProfileForm,
     [profiles],
@@ -446,7 +501,8 @@ surface!(
     [device],
     [device_mut],
     set_device,
-    take_device
+    take_device,
+    child
 );
 surface!(
     SessionMenu,
@@ -524,7 +580,7 @@ surface!(
 
 surface!(
     DeviceRename,
-    NameEdit<DeviceId>,
+    DeviceName,
     [device_rename],
     [device_rename_mut],
     set_device_rename,

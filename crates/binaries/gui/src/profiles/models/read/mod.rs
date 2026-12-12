@@ -9,7 +9,9 @@ use client_state::view::{
     CatalogRefresh, Intent, IntentFailure, IntentId, ModelPageView, ReadRequest,
 };
 
-use crate::app::App;
+use crate::app::{App, Layer, LayerId};
+
+use super::Picker;
 
 /// A catalogue read in flight.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,43 +25,65 @@ pub(crate) struct Asked {
 impl App {
     /// Sends a catalogue read for the form's model text. Only OpenRouter
     /// offers a catalogue; other kinds clear the list.
-    pub(crate) fn models_request(&mut self, refresh: CatalogRefresh, more: bool) {
+    pub(in crate::profiles) fn models_request(
+        &mut self,
+        picker: Picker,
+        refresh: CatalogRefresh,
+        more: bool,
+    ) {
         let Some(form) = self.layers.profiles_mut() else {
             return;
         };
-        form.search.due = None;
+        let pending = form.search(picker);
+        if more && (pending.next.is_none() || pending.loading()) {
+            return;
+        }
+        form.search_mut(picker).due = None;
+        if !form.is_openrouter() || form.submitting() {
+            return;
+        }
         let (Some(kind), Some(master)) = (form.kind, form.target(&self.model)) else {
             return;
         };
-        if !form.is_openrouter() || (more && form.search.next.is_none()) {
-            form.search.models.clear();
-            form.search.next = None;
-            return;
-        }
-        let query = form.search.query(kind, form.search_text(), refresh, more);
+        let query = form
+            .search(picker)
+            .query(kind, form.query_text(picker), refresh, more);
         let read = Intent::Read(ReadRequest::ListModels(master, query));
         let sent = self.submit_id(read);
         if let Some(form) = self.layers.profiles_mut() {
-            form.search.asked = sent.map(|id| Asked { id, more });
+            let search = form.search_mut(picker);
+            search.asked = sent.map(|id| Asked { id, more });
             if sent.is_none() {
-                form.search.failed = Some(IntentFailure::NotConnected);
+                search.failed = Some(IntentFailure::NotConnected);
             }
         }
     }
 
     /// Sends the waiting first-page read once its time came.
     pub(crate) fn models_tick(&mut self, now: Instant) {
-        let due = self.layers.profiles().and_then(|f| f.search.due);
-        if due.is_some_and(|due| due <= now) {
-            self.models_request(CatalogRefresh::Cached, false);
+        for picker in Picker::ALL {
+            let due = self
+                .layers
+                .profiles()
+                .and_then(|form| form.search(picker).due);
+            if due.is_some_and(|due| due <= now) {
+                self.models_request(picker, CatalogRefresh::Cached, false);
+            }
         }
     }
 
     /// Lists an answered page of the latest read.
-    pub(crate) fn models_reply(&mut self, id: IntentId, page: &ModelPageView) {
-        let Some(search) = self.layers.profiles_mut().map(|f| &mut f.search) else {
+    pub(in crate::profiles) fn models_reply(
+        &mut self,
+        owner: LayerId,
+        picker: Picker,
+        id: IntentId,
+        page: &ModelPageView,
+    ) {
+        let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
             return;
         };
+        let search = form.search_mut(picker);
         if let Some(asked) = search.asked.filter(|a| a.id == id) {
             search.asked = None;
             search.apply(asked.more, page);
@@ -67,10 +91,17 @@ impl App {
     }
 
     /// Shows why the latest read failed; the list stays.
-    pub(crate) fn models_failed(&mut self, id: IntentId, failure: &IntentFailure) {
-        let Some(search) = self.layers.profiles_mut().map(|f| &mut f.search) else {
+    pub(in crate::profiles) fn models_failed(
+        &mut self,
+        owner: LayerId,
+        picker: Picker,
+        id: IntentId,
+        failure: &IntentFailure,
+    ) {
+        let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
             return;
         };
+        let search = form.search_mut(picker);
         if search.asked.is_some_and(|a| a.id == id) {
             search.asked = None;
             search.failed = Some(failure.clone());

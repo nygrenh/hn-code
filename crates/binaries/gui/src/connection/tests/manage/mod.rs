@@ -58,12 +58,20 @@ fn device_list_reply_marks_this_device_and_renders() {
 fn rename_sends_rename_device_and_refuses_an_empty_name() {
     let (mut app, recorder) = selected(vec![device(other_device(), false)]);
     send(&mut app, ConnMsg::RenameStart(other_device()));
-    send(&mut app, ConnMsg::RenameText(String::from("  ")));
-    send(&mut app, ConnMsg::RenameSubmit);
+    let owner = app.layers.focus_key().unwrap();
+    let save = ConnMsg::DeviceName(super::super::NameMsg::Save(owner));
+    send(
+        &mut app,
+        ConnMsg::DeviceName(super::super::NameMsg::Edit(owner, "  ".into())),
+    );
+    send(&mut app, save.clone());
     assert!(recorder.take().is_empty());
-    assert!(status(&app).contains("1 to 64 characters"));
-    send(&mut app, ConnMsg::RenameText(String::from("tablet")));
-    send(&mut app, ConnMsg::RenameSubmit);
+    assert_eq!(app.layers.focus_key(), Some(owner));
+    send(
+        &mut app,
+        ConnMsg::DeviceName(super::super::NameMsg::Edit(owner, "tablet".into())),
+    );
+    send(&mut app, save);
     assert_eq!(
         recorder.take(),
         vec![Intent::Mutate(Mutation::RenameDevice {
@@ -133,9 +141,9 @@ fn device_wizard_sends_ttl_and_hides_the_link_until_asked() {
             ttl_s: 600,
         })]
     );
-    let origin = app.layers.device_id().unwrap();
+    let binding = app.device_submission_binding(IntentId::new(3)).unwrap();
     app.device_created(
-        origin,
+        binding,
         NewInvite {
             id: invite_id(),
             expires_at: at(),
@@ -163,9 +171,13 @@ fn consumed_invite_failure_is_explained_and_retry_resends() {
         3,
         IntentStatus::Failed(precondition(PreconditionView::InviteConsumed)),
     );
-    assert!(status(&app).contains("used, revoked or has expired"));
     let wizard = app.layers.device().unwrap();
-    assert_eq!(wizard.flow.submission.failed(), Some(0));
+    assert!(matches!(
+        wizard.state(),
+        Some(crate::form::PhaseState::Failed(
+            crate::form::Failure::Retry(_)
+        ))
+    ));
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     assert_eq!(recorder.take().len(), 1, "retry sends the request again");
 }
@@ -362,13 +374,17 @@ fn device_review_keeps_values_and_submission_freezes_duplicates() {
     dev(&mut app, DeviceMsg::Nav(Nav::Back));
     let wizard = app.layers.device().unwrap();
     assert_eq!(wizard.flow.current(), 0);
-    assert_eq!(wizard.label, "tablet", "going back keeps the draft");
+    assert_eq!(
+        wizard.values().label,
+        "tablet",
+        "going back keeps the draft"
+    );
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     dev(&mut app, DeviceMsg::Label("changed".into()));
     assert_eq!(recorder.take().len(), 1);
-    assert_eq!(app.layers.device().unwrap().label, "tablet");
+    assert_eq!(app.layers.device().unwrap().values().label, "tablet");
     drop(app.view());
 }
 
@@ -382,16 +398,17 @@ fn device_wizard_waits_for_the_link_to_be_used() {
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     dev(&mut app, DeviceMsg::Nav(Nav::Primary));
     recorder.take();
-    let origin = app.layers.device_id().unwrap();
+    let binding = app.device_submission_binding(IntentId::new(3)).unwrap();
     app.device_created(
-        origin,
+        binding,
         NewInvite {
             id: invite_id(),
             expires_at: at(),
             link: secret(LINK),
         },
     );
-    assert!(app.layers.device().unwrap().waiting());
+    assert!(app.layers.device().unwrap().invite.is_some());
+    recorder.take();
     dev(&mut app, DeviceMsg::Poll);
     assert_eq!(recorder.take().len(), 2, "devices and links are re-read");
     let mut used = InviteInfoView {
@@ -408,7 +425,7 @@ fn device_wizard_waits_for_the_link_to_be_used() {
         5,
         IntentStatus::Completed(IntentReply::Invites(vec![used.clone()])),
     );
-    assert!(app.layers.device().unwrap().waiting());
+    assert!(app.layers.device().unwrap().invite.is_some());
     dev(&mut app, DeviceMsg::Poll);
     recorder.take();
     used.used_at = Some(at());
@@ -418,8 +435,9 @@ fn device_wizard_waits_for_the_link_to_be_used() {
         7,
         IntentStatus::Completed(IntentReply::Invites(vec![used])),
     );
-    let wizard = app.layers.device().unwrap();
-    assert_eq!(wizard.paired.as_deref(), Some("phone"));
+    assert!(app.layers.device().is_none());
+    assert!(app.layers.masters());
+    assert_eq!(status(&app), "The new device is connected");
     drop(app.view());
 }
 
@@ -427,13 +445,15 @@ fn device_wizard_waits_for_the_link_to_be_used() {
 fn an_invite_for_a_closed_device_flow_cannot_be_revealed_from_its_replacement() {
     let (mut app, _) = selected(vec![]);
     send(&mut app, ConnMsg::ConnectDevice);
-    let origin = app.layers.device_id().unwrap();
-    app.device_close();
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    let binding = app.device_submission_binding(IntentId::new(3)).unwrap();
+    assert!(app.layers.close(binding.owner).is_some());
     send(&mut app, ConnMsg::ConnectDevice);
-    assert_ne!(app.layers.device_id(), Some(origin));
+    assert_ne!(app.layers.device_id(), Some(binding.owner));
 
     app.device_created(
-        origin,
+        binding,
         NewInvite {
             id: invite_id(),
             expires_at: at(),

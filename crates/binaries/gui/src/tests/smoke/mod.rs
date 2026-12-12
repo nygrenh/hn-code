@@ -24,8 +24,8 @@ use crate::live::{self, Live};
 use crate::model::Model;
 use crate::persist::UiState;
 use crate::profiles::{KindChoice, ProfilesMsg};
-use crate::projects::wizard::{Kind, WizardMsg};
-use crate::projects::{CatalogMsg, DialogMsg, MasterChoice, ModeChoice, ProfileChoice};
+use crate::projects::wizard::{Kind, Page, WizardMsg};
+use crate::projects::{CatalogMsg, ModeChoice, ProfileChoice};
 use crate::wizard::Nav;
 
 use master::Master;
@@ -161,10 +161,12 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
 
     // Pair through the masters pane with the pasted link.
     h.send(Message::Connection(ConnMsg::AddOpen));
+    h.send(Message::Connection(ConnMsg::ConnectMode(
+        crate::connection::ConnectMode::Remote,
+    )));
     h.send(Message::Connection(ConnMsg::InviteText(SecretText::new(
         link,
     ))));
-    h.app.layers.add_draft_mut().unwrap().mode = crate::connection::ConnectMode::Remote;
     h.send(Message::Connection(ConnMsg::ConnectGo));
     h.until("the master to be ready", |h| {
         h.app
@@ -176,32 +178,48 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     .await;
     let row = h.app.model.masters[0].clone();
 
-    // Register the project through the dialog, then create a session in it.
+    // Register the project through the single-page form.
     let repo = master::repo(root.path());
-    for m in [
-        DialogMsg::Open,
-        DialogMsg::Master(MasterChoice(row.id, row.label.clone())),
-        DialogMsg::Name("smoke".into()),
-        DialogMsg::Path(repo.to_str().unwrap().into()),
-        DialogMsg::Register,
+    for message in [
+        WizardMsg::Open(Kind::Project),
+        WizardMsg::Master(row.id),
+        WizardMsg::Folder(repo.to_str().unwrap().into()),
+        WizardMsg::Name("smoke".into()),
+        WizardMsg::Nav(Nav::Primary),
     ] {
-        h.send(Message::Catalog(CatalogMsg::Dialog(m)));
+        h.send(Message::Catalog(CatalogMsg::Wizard(message)));
     }
     h.until("the project", |h| !h.app.model.list.projects.is_empty())
         .await;
     let project = h.app.model.list.projects[0].id;
     // A model profile pointing at the fake provider, from the profile screen.
-    for m in [
-        ProfilesMsg::Add,
+    h.send(Message::Profiles(ProfilesMsg::Open));
+    let list_owner = h.app.layers.profile_owner().unwrap();
+    h.send(Message::Profiles(ProfilesMsg::Add(list_owner)));
+    let form_owner = h.app.layers.profile_owner().unwrap();
+    for message in [
         ProfilesMsg::Name("mock".into()),
         ProfilesMsg::Kind(KindChoice(ProviderKind::OpenRouter, "OpenRouter".into())),
         ProfilesMsg::Model("mock-model".into()),
         ProfilesMsg::BaseUrl(provider.base_url()),
         ProfilesMsg::Secret(SecretText::new(API_KEY.into())),
     ] {
-        h.send(Message::Profiles(m));
+        h.send(Message::Profiles(ProfilesMsg::InForm(
+            form_owner,
+            Box::new(message),
+        )));
     }
-    h.app.profile_submit();
+    h.until("the provider choices", |h| {
+        h.app.provider_kinds_remote(Some(row.id)).value.is_some()
+    })
+    .await;
+    let steps = h.app.layers.profiles().unwrap().steps.len();
+    for _ in 0..steps {
+        h.send(Message::Profiles(ProfilesMsg::InForm(
+            form_owner,
+            Box::new(ProfilesMsg::Nav(Nav::Primary)),
+        )));
+    }
     h.until("the profile and its key", |h| {
         h.app
             .catalog
@@ -211,7 +229,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     })
     .await;
     let form = h.app.layers.take_profiles().unwrap();
-    assert!(form.secret.is_blank() && !format!("{form:?}").contains(API_KEY));
+    assert!(!form.wizard && form.secret.is_blank() && !format!("{form:?}").contains(API_KEY));
     let profile: ProfileId = *h.app.catalog.offers[&row.id]
         .profiles
         .iter()
@@ -228,9 +246,12 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     .await;
     h.send(Message::Catalog(CatalogMsg::NewSession(project)));
     let next = || WizardMsg::Nav(Nav::Primary);
+    if h.app.layers.wizard().unwrap().page() == Page::Project {
+        h.send(Message::Catalog(CatalogMsg::Wizard(next())));
+    }
     for message in [
-        next(),
         WizardMsg::Profile(ProfileChoice::Profile(profile, "mock".into())),
+        next(),
         next(),
         next(),
         next(),
@@ -239,11 +260,6 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     ] {
         h.send(Message::Catalog(CatalogMsg::Wizard(message)));
     }
-    h.until("the session to be created", |h| {
-        h.app.layers.wizard().is_some_and(|w| w.created.is_some())
-    })
-    .await;
-    h.send(Message::Catalog(CatalogMsg::Wizard(next())));
     h.until("the new session to be active", |h| {
         h.app.active.is_some_and(|s| h.app.model.row(s).is_some())
     })
@@ -267,34 +283,31 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     })
     .await;
 
-    // Session policy goes through review and a queued acceptance, then arrives
-    // on the session feed. Composer overrides below remain independent.
+    // Edit the live session policy on its single page.
     h.until("the opened policy", |h| {
         h.app.model.transcript(session).is_some()
     })
     .await;
+    h.send(Message::Catalog(CatalogMsg::Wizard(WizardMsg::Open(
+        Kind::Settings(session),
+    ))));
+    h.until("editable session settings", |h| {
+        h.app
+            .layers
+            .wizard()
+            .is_some_and(|form| form.existing.is_some())
+    })
+    .await;
     for message in [
-        WizardMsg::Open(Kind::Settings(session)),
         WizardMsg::Mode(Mode::Plan),
         WizardMsg::Wait(crate::projects::wizard::Wait::Seconds),
         WizardMsg::WaitSeconds("60".into()),
         next(),
-        next(),
-        next(),
-        next(),
-        next(),
     ] {
         h.send(Message::Catalog(CatalogMsg::Wizard(message)));
     }
-    h.until("settings queued", |h| {
-        h.app
-            .layers
-            .wizard()
-            .is_some_and(|w| w.flow.submission == crate::wizard::Submission::Done)
-    })
-    .await;
-    h.send(Message::Catalog(CatalogMsg::Wizard(next())));
-    assert!(h.app.layers.wizard().is_none());
+    h.until("settings saved", |h| h.app.layers.wizard().is_none())
+        .await;
     h.until("the updated session policy", |h| {
         h.app
             .model

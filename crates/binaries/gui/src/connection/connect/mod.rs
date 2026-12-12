@@ -2,19 +2,14 @@
 //! link validated before anything is sent.
 use crate::prelude::*;
 
-use crate::ui::Spacing;
-
+use crate::form::{Draft, FieldIssue, Validate};
 use client_state::view::InviteParts;
-use iced::widget::{Space, button, column, container, row};
-use iced::{Center, Element, Fill};
 
-use crate::app::Message;
-use crate::theme;
-use crate::ui::{Action, ActionKind, ActionState, Ctx, Field, FieldState};
-use crate::wizard::{choice_card, field};
+use super::{Connections, SecretText, invite};
 
-use super::update::msg;
-use super::{AddForm, ConnMsg, Connections, SecretText};
+pub(in crate::connection) use view::view;
+
+mod view;
 
 /// Where the master to connect runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,202 +20,186 @@ pub(crate) enum ConnectMode {
     Remote,
 }
 
-/// Why a pasted link cannot be used, in words; `None` for a blank or good link.
-pub(crate) fn link_error(link: &SecretText) -> Option<&'static str> {
+const LINK_ID: &str = "connect-link";
+const MASTER_LABEL_ID: &str = "connect-master-label";
+const DEVICE_NAME_ID: &str = "connect-device-name";
+
+pub(super) struct ConnectValues {
+    pub(super) mode: ConnectMode,
+    pub(super) uri: SecretText,
+    pub(super) label: String,
+    pub(super) device_name: String,
+}
+
+#[derive(Debug)]
+pub(crate) struct AddForm {
+    draft: Draft<ConnectValues, (ConnectMode, String, String)>,
+    pub(super) reveal: bool,
+    pub(super) attempted: bool,
+}
+
+impl Default for AddForm {
+    fn default() -> Self {
+        Self::new(ConnectMode::Local)
+    }
+}
+
+impl AddForm {
+    pub(crate) fn new(mode: ConnectMode) -> Self {
+        let device_name = invite::default_device_name();
+        let values = ConnectValues {
+            mode,
+            uri: SecretText::default(),
+            label: String::new(),
+            device_name: device_name.clone(),
+        };
+        Self {
+            draft: Draft::new(values, (mode, String::new(), device_name)),
+            reveal: false,
+            attempted: false,
+        }
+    }
+
+    pub(super) const fn values(&self) -> &ConnectValues {
+        self.draft.values()
+    }
+
+    pub(super) const fn values_mut(&mut self) -> &mut ConnectValues {
+        self.draft.values_mut()
+    }
+
+    pub(crate) fn dirty(&self) -> bool {
+        !self.values().uri.is_blank()
+            || self.draft.is_dirty_by(|input| {
+                (
+                    input.mode,
+                    input.label.trim().to_owned(),
+                    input.device_name.trim().to_owned(),
+                )
+            })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ConnectField {
+    Link,
+    MasterLabel,
+    DeviceName,
+}
+
+impl ConnectField {
+    pub(super) const fn id(self) -> &'static str {
+        match self {
+            Self::Link => LINK_ID,
+            Self::MasterLabel => MASTER_LABEL_ID,
+            Self::DeviceName => DEVICE_NAME_ID,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ConnectIssue {
+    MissingLink,
+    WrongScheme,
+    InvalidLink,
+    MissingDeviceName,
+    NameTooLong,
+}
+
+impl ConnectIssue {
+    pub(super) const fn text(self) -> &'static str {
+        match self {
+            Self::MissingLink => "Paste a connection link to continue",
+            Self::WrongScheme => "This is not a connection link. It starts with hn-code://pair?",
+            Self::InvalidLink => {
+                "This connection link is incomplete or damaged. Ask for a new one."
+            }
+            Self::MissingDeviceName => "Enter a device name",
+            Self::NameTooLong => "Enter a name of at most 64 bytes",
+        }
+    }
+}
+
+fn link_issue(link: &SecretText) -> Option<ConnectIssue> {
     let text = link.expose().trim();
     if text.is_empty() {
-        return None;
+        Some(ConnectIssue::MissingLink)
+    } else if !text.starts_with("hn-code://pair?") {
+        Some(ConnectIssue::WrongScheme)
+    } else {
+        InviteParts::parse(text)
+            .err()
+            .map(|_| ConnectIssue::InvalidLink)
     }
-    if !text.starts_with("hn-code://pair?") {
-        return Some("This is not a connection link. It starts with hn-code://pair?");
-    }
-    InviteParts::parse(text)
-        .err()
-        .map(|_| "This connection link is incomplete or damaged. Ask for a new one.")
 }
 
-/// Why the primary action cannot run yet.
-pub(crate) fn connect_blocked(c: &Connections, add: &AddForm, live: bool) -> Option<&'static str> {
-    if !live {
-        return Some("Waiting for hn-code to finish starting");
-    }
-    if c.starting_local {
-        return Some("Starting the master…");
-    }
-    if c.pairing.is_some() {
-        return Some("Connecting…");
-    }
-    match add.mode {
-        ConnectMode::Local if c.local_data_dir.is_none() => {
-            Some("No place to store the master is available on this computer")
+pub(super) fn link_error(link: &SecretText) -> Option<&'static str> {
+    link_issue(link)
+        .filter(|issue| *issue != ConnectIssue::MissingLink)
+        .map(ConnectIssue::text)
+}
+
+impl Validate for AddForm {
+    type Field = ConnectField;
+    type Issue = ConnectIssue;
+
+    fn validate(&self) -> Vec<FieldIssue<ConnectField, ConnectIssue>> {
+        let values = self.values();
+        let mut issues = Vec::new();
+        if values.mode == ConnectMode::Remote {
+            if let Some(issue) = link_issue(&values.uri) {
+                issues.push(FieldIssue {
+                    field: ConnectField::Link,
+                    issue,
+                });
+            }
+            if values.label.trim().len() > client_state::view::MAX_INVITE_LABEL {
+                issues.push(FieldIssue {
+                    field: ConnectField::MasterLabel,
+                    issue: ConnectIssue::NameTooLong,
+                });
+            }
         }
-        ConnectMode::Local => None,
-        ConnectMode::Remote if add.uri.is_blank() => Some("Paste a connection link to continue"),
-        ConnectMode::Remote => link_error(&add.uri),
+        let name = values.device_name.trim();
+        let issue = if name.is_empty() {
+            Some(ConnectIssue::MissingDeviceName)
+        } else if name.len() > client_state::view::MAX_INVITE_LABEL {
+            Some(ConnectIssue::NameTooLong)
+        } else {
+            None
+        };
+        if let Some(issue) = issue {
+            issues.push(FieldIssue {
+                field: ConnectField::DeviceName,
+                issue,
+            });
+        }
+        issues
     }
 }
 
-/// The primary button's label for the chosen mode.
-pub(crate) const fn connect_primary(add: &AddForm) -> &'static str {
-    match add.mode {
+pub(super) fn unavailable(c: &Connections, add: &AddForm, live: bool) -> Option<&'static str> {
+    if !live {
+        Some("Waiting for hn-code to finish starting")
+    } else if c.starting_local {
+        Some("Starting the master…")
+    } else if c.pairing.is_some() {
+        Some("Connecting…")
+    } else if add.values().mode == ConnectMode::Local && c.local_data_dir.is_none() {
+        Some("No place to store the master is available on this computer")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn connect_blocked(c: &Connections, add: &AddForm, live: bool) -> Option<&'static str> {
+    unavailable(c, add, live).or_else(|| add.validate().first().map(|issue| issue.issue.text()))
+}
+
+pub(in crate::connection) const fn connect_primary(add: &AddForm) -> &'static str {
+    match add.values().mode {
         ConnectMode::Local => "Start master and connect",
         ConnectMode::Remote => "Connect",
     }
-}
-
-fn input<'a>(
-    l: Ctx,
-    placeholder: &'a str,
-    value: &'a str,
-    on: Option<fn(String) -> ConnMsg>,
-) -> Field<'a> {
-    let state = match on {
-        Some(change) => FieldState::Editable(Box::new(move |text| msg(change(text)))),
-        None => FieldState::Disabled(client_present::Wording::label(
-            "Wait for the connection attempt to finish",
-        )),
-    };
-    Field::new(l, placeholder, placeholder, value, state).quiet()
-}
-
-/// What the form shows beyond the mode choice.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Opts {
-    /// Ask for this device's name.
-    pub(crate) device: bool,
-    /// Explain what a master is.
-    pub(crate) explain: bool,
-    /// Whether Enter in the link field connects; off where a wizard handles Enter.
-    pub(crate) enter: bool,
-}
-
-fn link_field<'a>(l: Ctx, add: &'a AddForm, idle: bool, enter: bool) -> Element<'a, Message> {
-    let p = l.pal;
-    let error = link_error(&add.uri)
-        .or_else(|| (add.attempted && add.uri.is_blank()).then_some("Paste the link first."));
-    let state = if idle {
-        FieldState::Editable(Box::new(|text| {
-            msg(ConnMsg::InviteText(SecretText::new(text)))
-        }))
-    } else {
-        FieldState::Disabled(client_present::Wording::label(
-            "Wait for the connection attempt to finish",
-        ))
-    };
-    let mut link = Field::new(
-        l,
-        "Connection link",
-        "hn-code://pair?…",
-        add.uri.expose(),
-        state,
-    )
-    .secure(!add.reveal)
-    .id("connect-link")
-    .hint("Create a link on another device that is already connected to the master.");
-    if let Some(reason) = error {
-        link = link.error(reason);
-    }
-    let link = if enter && idle {
-        link.on_submit(msg(ConnMsg::ConnectGo))
-    } else {
-        link
-    };
-    let label = if add.reveal { "Hide link" } else { "Show link" };
-    let toggle = Action::new(
-        label,
-        ActionKind::Ghost,
-        ActionState::Enabled(msg(ConnMsg::ToggleReveal)),
-    )
-    .view(l);
-    let mut col = column![
-        row![link, toggle]
-            .spacing(Spacing::Sm.pixels())
-            .align_y(Center)
-    ]
-    .spacing(Spacing::Sm.pixels());
-    if error.is_none() && !add.uri.is_blank() {
-        col = col.push(l.label("This link looks usable.", 12.0, p.green));
-    }
-    col.into()
-}
-
-/// The form body. Setup asks for the device name on its own step.
-pub(crate) fn connect_form<'a>(
-    l: Ctx,
-    c: &'a Connections,
-    add: &'a AddForm,
-    opts: Opts,
-) -> Element<'a, Message> {
-    let p = l.pal;
-    let idle = c.pairing.is_none() && !c.starting_local;
-    let mode = add.mode;
-    let mut col = column![].spacing(Spacing::Lg.pixels());
-    if opts.explain {
-        col = col.push(l.label(
-            "A master is the program that runs your sessions and keeps your model keys. \
-             hn-code needs one to work.",
-            13.0,
-            p.muted,
-        ));
-    }
-    let local = choice_card(
-        l,
-        "On this computer (recommended)",
-        "hn-code starts a master here. It keeps running after you close hn-code.",
-        mode == ConnectMode::Local,
-        msg(ConnMsg::ConnectMode(ConnectMode::Local)),
-    );
-    let remote = choice_card(
-        l,
-        "On another computer",
-        "Connect to a master that already runs, using a connection link.",
-        mode == ConnectMode::Remote,
-        msg(ConnMsg::ConnectMode(ConnectMode::Remote)),
-    );
-    col = col.push(column![local, remote].spacing(Spacing::Md.pixels()));
-    if mode == ConnectMode::Remote {
-        col = col.push(link_field(l, add, idle, opts.enter));
-        let name = field(
-            l,
-            "Name for this master (optional)",
-            None::<&str>,
-            None,
-            input(
-                l,
-                "e.g. Home server",
-                &add.label,
-                idle.then_some(ConnMsg::LabelText),
-            ),
-        );
-        col = col.push(name);
-    }
-    if opts.device {
-        let name = field(
-            l,
-            "This device's name",
-            Some("Shown in the master's device list."),
-            None,
-            input(
-                l,
-                "e.g. Work laptop",
-                &add.device_name,
-                idle.then_some(ConnMsg::DeviceNameText),
-            ),
-        );
-        col = col.push(name);
-    }
-    if !idle {
-        let what = if c.starting_local {
-            "Starting the master on this computer…"
-        } else {
-            "Connecting…"
-        };
-        col = col.push(
-            container(row![Space::new().width(4), l.label(what, 13.0, p.amber)])
-                .width(Fill)
-                .padding(Spacing::Md.pixels())
-                .style(theme::bordered(p, theme::alpha(p.amber, 0.12), theme::R_MD)),
-        );
-    }
-    col.into()
 }

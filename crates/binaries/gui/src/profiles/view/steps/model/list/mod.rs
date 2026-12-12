@@ -14,7 +14,7 @@ use crate::ui::Ctx;
 use crate::units::{per_mtok, tokens};
 use crate::wizard::field;
 
-use super::super::super::super::{ProfileForm, ProfilesMsg};
+use super::super::super::super::{ModelSearch, Picker, ProfileForm, ProfilesMsg};
 use super::super::super::{input, msg, small};
 
 /// `200k ctx · $3.00 / $15.00 per Mtok · tools · reasoning`.
@@ -51,6 +51,7 @@ fn entry<'a>(
     marked: bool,
     pick: fn(String) -> ProfilesMsg,
     verb: &'a str,
+    picker: Picker,
 ) -> Element<'a, Message> {
     let title = if model.name.is_empty() || model.name == model.id {
         model.id.clone()
@@ -62,16 +63,23 @@ fn entry<'a>(
         crate::ui::ActionKind::Secondary,
         crate::ui::ActionState::Enabled(msg(pick(model.id.clone()))),
     )
-    .id(format!("pick-model:{}", model.id))
+    .id(match picker {
+        Picker::Primary => format!("pick-model:{}", model.id),
+        Picker::Fallback => format!("add-fallback:{}", model.id),
+    })
     .selected(marked);
     crate::ui::ListRow::new(l, title, [choose])
         .meta(model_facts(model))
         .into()
 }
 
-fn status<'a>(l: Ctx, form: &'a ProfileForm, query: &str) -> Element<'a, Message> {
+fn status<'a>(
+    l: Ctx,
+    search: &'a ModelSearch,
+    picker: Picker,
+    query: &str,
+) -> Element<'a, Message> {
     let p = l.pal;
-    let search = &form.search;
     if let Some(why) = &search.failed {
         return row![
             l.label(
@@ -83,7 +91,7 @@ fn status<'a>(l: Ctx, form: &'a ProfileForm, query: &str) -> Element<'a, Message
                 p.red
             )
             .width(Fill),
-            small(l, "Try again", Some(ProfilesMsg::RefreshModels)),
+            small(l, "Try again", Some(ProfilesMsg::RefreshModels(picker))),
         ]
         .spacing(Spacing::Md.pixels())
         .align_y(Center)
@@ -118,13 +126,17 @@ fn status<'a>(l: Ctx, form: &'a ProfileForm, query: &str) -> Element<'a, Message
 pub(in super::super) fn catalogue<'a>(
     l: Ctx,
     form: &'a ProfileForm,
-    query: &'a str,
-    on_query: fn(String) -> ProfilesMsg,
+    picker: Picker,
     pick: fn(String) -> ProfilesMsg,
     verb: &'a str,
     marked: &[&str],
 ) -> Element<'a, Message> {
-    let search = &form.search;
+    let query = form.query_text(picker);
+    let search = form.search(picker);
+    let on_query = match picker {
+        Picker::Primary => ProfilesMsg::Query,
+        Picker::Fallback => ProfilesMsg::FallbackQuery,
+    };
     let mut rows = column![].spacing(Spacing::Xs.pixels());
     for model in &search.models {
         rows = rows.push(entry(
@@ -133,20 +145,26 @@ pub(in super::super) fn catalogue<'a>(
             marked.contains(&model.id.as_str()),
             pick,
             verb,
+            picker,
         ));
     }
     if search.next.is_some() {
         rows = rows.push(small(
             l,
             "Show more",
-            search.asked.is_none().then_some(ProfilesMsg::MoreModels),
+            search
+                .asked
+                .is_none()
+                .then_some(ProfilesMsg::MoreModels(picker)),
         ));
     }
     let tools = crate::ui::switch(
         l,
         "Also show models that cannot use tools",
         search.all_models,
-        crate::ui::SwitchState::Enabled(Box::new(|on| msg(ProfilesMsg::AllModels(on)))),
+        crate::ui::SwitchState::Enabled(Box::new(move |on| {
+            msg(ProfilesMsg::AllModels(picker, on))
+        })),
     );
     let results = container(rows);
     column![
@@ -157,7 +175,7 @@ pub(in super::super) fn catalogue<'a>(
             None,
             input(l, "for example claude, gpt or llama", query, on_query),
         ),
-        status(l, form, query),
+        status(l, search, picker, query),
         results,
         row![tools, Space::new().width(Fill)].align_y(Center),
     ]

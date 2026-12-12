@@ -18,7 +18,7 @@ use super::m;
 
 pub(super) fn model<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
-    let Some(master) = w.master else {
+    let Some(master) = w.inputs().master else {
         return l.label("Connect a master first.", 13.0, p.amber).into();
     };
     let label = app.wizard_master_label(Some(master));
@@ -110,9 +110,9 @@ const fn explain(mode: Mode) -> &'static str {
 
 pub(super) fn mode<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
-    let label = app.wizard_master_label(w.master);
+    let label = app.wizard_master_label(w.inputs().master);
     let modes = w
-        .master
+        .master()
         .and_then(|master| app.catalog.offers.get(&master))
         .map(|o| o.modes.clone())
         .unwrap_or_default();
@@ -129,7 +129,7 @@ pub(super) fn mode<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Messa
             l,
             title,
             detail,
-            w.mode == mode,
+            w.inputs().mode == mode,
             m(WizardMsg::Mode(mode)),
         ));
     }

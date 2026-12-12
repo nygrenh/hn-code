@@ -36,6 +36,7 @@ mod demo;
 mod diff;
 mod dock;
 mod errors;
+mod form;
 mod icons;
 mod labels;
 mod layouts;

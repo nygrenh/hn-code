@@ -9,7 +9,8 @@ use iced::Task;
 use super::status::{Operation, Status};
 use crate::app::{App, Link, Message};
 
-use super::{ConnMsg, ConnectMode, LOCAL_LABEL, SecretText, connect_blocked};
+use super::{ConnMsg, ConnectMode, LOCAL_LABEL, SecretText, connect::unavailable};
+use crate::form::Validate;
 
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -17,15 +18,20 @@ impl App {
     /// The connect form's primary action: start here or pair with a link.
     pub(super) fn connect_go(&mut self) -> Task<Message> {
         let c = &mut self.connection;
-        // Not-running is reported by the action itself.
+        let owner = self.layers.add_draft_id();
         let Some(add) = self.layers.add_draft_mut() else {
             return Task::none();
         };
-        if connect_blocked(c, add, true).is_some() {
-            add.attempted = true;
+        if unavailable(c, add, true).is_some() {
             return Task::none();
         }
-        match add.mode {
+        c.connect_feedback_owner = owner;
+        c.status = None;
+        if let Some(issue) = add.validate().first() {
+            add.attempted = true;
+            return iced::widget::operation::focus(issue.field.id());
+        }
+        match add.values().mode {
             ConnectMode::Local => self.start_local_master(),
             ConnectMode::Remote => self.submit_invite(),
         }
@@ -96,9 +102,10 @@ impl App {
                     self.connection.feedback(Status::MasterStarted);
                     return Task::none();
                 };
-                add.uri = uri;
-                if add.label.trim().is_empty() {
-                    add.label = LOCAL_LABEL.into();
+                let values = add.values_mut();
+                values.uri = uri;
+                if values.label.trim().is_empty() {
+                    values.label = LOCAL_LABEL.into();
                 }
                 self.submit_invite()
             }

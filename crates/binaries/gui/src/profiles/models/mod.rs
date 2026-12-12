@@ -23,6 +23,40 @@ pub(crate) const PAGE: u16 = 20;
 /// Longest search text the master takes, in bytes.
 const MAX_QUERY: usize = 64;
 
+/// The two independent model pickers in an edit form.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Picker {
+    Primary,
+    Fallback,
+}
+
+impl Picker {
+    pub(super) const ALL: [Self; 2] = [Self::Primary, Self::Fallback];
+}
+
+impl super::ProfileForm {
+    pub(super) fn query_text(&self, picker: Picker) -> &str {
+        match picker {
+            Picker::Primary => &self.query,
+            Picker::Fallback => &self.fallback_query,
+        }
+    }
+
+    pub(super) fn search(&self, picker: Picker) -> &ModelSearch {
+        match picker {
+            Picker::Primary => &self.search,
+            Picker::Fallback => &self.fallback_search,
+        }
+    }
+
+    pub(super) fn search_mut(&mut self, picker: Picker) -> &mut ModelSearch {
+        match picker {
+            Picker::Primary => &mut self.search,
+            Picker::Fallback => &mut self.fallback_search,
+        }
+    }
+}
+
 /// Catalogue search state of the form.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ModelSearch {

@@ -13,42 +13,8 @@ use crate::theme;
 use crate::ui::{Ctx, SEMIBOLD, SwitchState, switch};
 
 use super::super::update::msg;
-use super::super::{
-    AddForm, Busy, ConnMsg, Connections, LocalAction, LocalState, Locality, MasterEntry, Opts,
-    connect_blocked, connect_form, connect_primary,
-};
+use super::super::{Busy, ConnMsg, Connections, LocalAction, LocalState, Locality, MasterEntry};
 use super::{action, danger, detail, heading};
-use crate::wizard::{outline, solid};
-
-/// The connect form with its own Cancel and Connect buttons.
-pub(super) fn add_form<'a>(
-    l: Ctx,
-    c: &'a Connections,
-    add: &'a AddForm,
-    live: bool,
-) -> Element<'a, Message> {
-    let p = l.pal;
-    let blocked = connect_blocked(c, add, live);
-    let opts = Opts {
-        device: true,
-        explain: false,
-        enter: true,
-    };
-    let go = blocked.is_none().then(|| msg(ConnMsg::ConnectGo));
-    let mut buttons = row![Space::new().width(Fill)]
-        .spacing(Spacing::Md.pixels())
-        .align_y(Center);
-    if let Some(reason) = blocked {
-        buttons = buttons.push(l.label(reason, 12.0, p.muted));
-    }
-    buttons = buttons
-        .push(outline(l, "Cancel", msg(ConnMsg::AddCancel)))
-        .push(solid(l, connect_primary(add), go));
-    crate::wizard::anchored(
-        column![connect_form(l, c, add, opts), buttons].spacing(Spacing::Md.pixels()),
-    )
-    .into()
-}
 
 /// The selected master: connection, settings, removal, then devices and invites.
 pub(super) fn detail<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Element<'a, Message> {

@@ -36,6 +36,7 @@ fn key_input<'a>(
         form.secret.expose(),
         FieldState::Editable(Box::new(move |s| msg(on(SecretText::new(s))))),
     )
+    .id("profile-api-key")
     .secure(!shown)
     .quiet();
     let label = if shown { "Hide" } else { "Show" };
@@ -72,7 +73,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             key_input(l, form, hint, ProfilesMsg::Secret),
         ));
     }
-    if !openrouter || !form.base_url.trim().is_empty() {
+    if !openrouter || form.editing_form() || !form.base_url.trim().is_empty() {
         let (label, help) = if openrouter {
             (
                 "Custom address (optional)",
@@ -90,24 +91,25 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             label,
             Some(help),
             error,
-            input(l, OPENAI_URL, &form.base_url, ProfilesMsg::BaseUrl),
+            input(l, OPENAI_URL, &form.base_url, ProfilesMsg::BaseUrl).id("profile-address"),
         ));
     }
-    let mut all = vec![intro(l, "How should the master reach the provider?")];
-    all.extend(items);
-    all.push(
-        l.label(
-            "Your key stays on the master. hn-code shows it nowhere.",
-            11.5,
-            p.faint,
-        )
-        .into(),
-    );
-    stack(all)
+    if !form.editing_form() {
+        items.insert(0, intro(l, "How should the master reach the provider?"));
+        items.push(
+            l.label("Your key stays on the master.", 11.5, p.faint)
+                .into(),
+        );
+    }
+    stack(items)
 }
 
 /// While editing: the key is stored, and may be replaced.
-fn stored_key<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
+pub(in crate::profiles::view) fn stored_key<'a>(
+    app: &'a App,
+    l: Ctx,
+    form: &'a ProfileForm,
+) -> Element<'a, Message> {
     let p = l.pal;
     let has = form.editing.as_ref().is_some_and(|e| e.original.has_secret);
     let state = if has {
@@ -118,14 +120,16 @@ fn stored_key<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Me
     let mut col = iced::widget::column![
         l.label("API key", 12.5, p.text).font(crate::ui::MEDIUM),
         l.label(state, 12.0, p.muted),
-        toggle(
+    ]
+    .spacing(Spacing::Sm.pixels());
+    if !form.key_only {
+        col = col.push(toggle(
             l,
             "Replace the key",
             form.replace_key,
-            ProfilesMsg::ReplaceKey
-        ),
-    ]
-    .spacing(Spacing::Sm.pixels());
+            ProfilesMsg::ReplaceKey,
+        ));
+    }
     if form.replace_key {
         let error = shown(app, form, Step::Connection, Field::Key);
         col = col.push(field(

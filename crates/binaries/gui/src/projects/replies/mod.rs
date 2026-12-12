@@ -31,7 +31,9 @@ fn target_master(target: Target) -> MasterId {
 impl App {
     /// Routes terminal flow replies and notices by their affected target.
     pub(crate) fn catalog_event(&mut self, event: &ClientEvent) {
-        self.wizard_event(event);
+        if self.wizard_event(event) {
+            return;
+        }
         let ClientEvent::Intent { id, status, action } = event else {
             return;
         };
@@ -80,9 +82,6 @@ impl App {
         id: IntentId,
         result: &Result<&IntentReply, IntentFailure>,
     ) -> bool {
-        if self.profile_flow_reply(id, result) {
-            return true;
-        }
         if self
             .layers
             .resend()
@@ -106,27 +105,6 @@ impl App {
                         },
                         None,
                     );
-                }
-            }
-            return true;
-        }
-        if let Some(dialog) = self
-            .layers
-            .dialog_mut()
-            .filter(|dialog| dialog.registering == Some(id))
-        {
-            dialog.registering = None;
-            match result {
-                Ok(IntentReply::Project(project, _)) => {
-                    *dialog = super::Dialog {
-                        master: dialog.master,
-                        note: Some(super::DialogFeedback::Registered(project.name.clone())),
-                        ..super::Dialog::default()
-                    }
-                }
-                Ok(_) => dialog.note = Some(super::DialogFeedback::UnexpectedReply),
-                Err(failure) => {
-                    dialog.note = Some(super::DialogFeedback::RegisterFailed(failure.clone()))
                 }
             }
             return true;
@@ -188,7 +166,7 @@ impl App {
     }
 
     /// Drops what the shell keeps for a deleted session.
-    fn forget_session(&mut self, session: Q<SessionId>) {
+    pub(super) fn forget_session(&mut self, session: Q<SessionId>) {
         self.catalog.overrides.remove(&session);
         self.session_ui.remove(&session);
         if self.layers.resend().is_some_and(|e| e.session == session) {

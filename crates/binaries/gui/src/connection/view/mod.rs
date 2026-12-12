@@ -57,7 +57,7 @@ pub(super) fn heading<'a>(l: Ctx, name: &'a str) -> Element<'a, Message> {
     l.label(name, 10.5, l.pal.faint).font(SEMIBOLD).into()
 }
 
-fn status_line(l: Ctx, status: &Status) -> Element<'_, Message> {
+pub(super) fn status_line(l: Ctx, status: &Status) -> Element<'_, Message> {
     let severity = status.severity();
     let wording = status.wording();
     crate::ui::notice(
@@ -147,56 +147,19 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     .into()
 }
 
-pub(crate) fn add_view<'a>(app: &'a App, l: Ctx, add: &'a super::AddForm) -> Element<'a, Message> {
-    crate::ui::Modal::new(
-        l,
-        "Connect to a master",
-        crate::ui::ModalSize::Medium,
-        master::add_form(
-            l,
-            &app.connection,
-            add,
-            matches!(app.link, crate::app::Link::Live(_)),
-        ),
-        [],
-        None,
-    )
-    .into()
-}
-
-pub(crate) fn device_rename_view<'a>(
+pub(crate) fn add_view<'a>(
+    app: &'a App,
     l: Ctx,
-    edit: &'a crate::app::NameEdit<client_state::re_exports::DeviceId>,
+    owner: crate::app::LayerId,
+    add: &'a super::AddForm,
 ) -> Element<'a, Message> {
-    let field = Field::new(
+    super::connect::view(
         l,
-        "Device name",
-        "",
-        &edit.name,
-        FieldState::Editable(Box::new(|text| msg(ConnMsg::RenameText(text)))),
+        &app.connection,
+        owner,
+        add,
+        matches!(app.link, crate::app::Link::Live(_)),
     )
-    .on_submit(msg(ConnMsg::RenameSubmit))
-    .id("rename-device");
-    Modal::new(
-        l,
-        "Rename device",
-        ModalSize::Small,
-        field,
-        [
-            Action::new(
-                "Save",
-                ActionKind::Primary,
-                ActionState::Enabled(msg(ConnMsg::RenameSubmit)),
-            ),
-            Action::new(
-                "Cancel",
-                ActionKind::Secondary,
-                ActionState::Enabled(msg(ConnMsg::RenameCancel)),
-            ),
-        ],
-        None,
-    )
-    .into()
 }
 
 pub(crate) fn revoke_view(

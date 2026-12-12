@@ -19,9 +19,6 @@ pub(crate) use events::Routed;
 mod events;
 mod tasks;
 
-/// Longest device or invite label, in bytes.
-const MAX_LABEL: usize = 64;
-
 pub(super) fn msg(m: ConnMsg) -> Message {
     Message::Connection(m)
 }
@@ -47,10 +44,11 @@ impl App {
                     Some(master),
                 );
             }
+            ConnMsg::DeviceName(message) => return self.device_name_update(message),
             ConnMsg::ConnectGo => return self.connect_go(),
             ConnMsg::ConnectMode(mode) => {
                 if let Some(add) = self.layers.add_draft_mut() {
-                    add.mode = mode;
+                    add.values_mut().mode = mode;
                     add.attempted = false;
                 }
                 if mode == super::ConnectMode::Remote {
@@ -87,29 +85,29 @@ impl App {
             ConnMsg::AddOpen => {
                 self.layers.set_masters(true);
                 if self.layers.connect_form().is_none() {
-                    let mut add = super::AddForm::default();
-                    if !c.masters.is_empty() {
-                        add.mode = super::ConnectMode::Remote;
-                    }
-                    self.layers.set_connect_form(Some(add));
+                    let mode = if c.masters.is_empty() {
+                        super::ConnectMode::Local
+                    } else {
+                        super::ConnectMode::Remote
+                    };
+                    self.layers
+                        .set_connect_form(Some(super::AddForm::new(mode)));
                 }
             }
             ConnMsg::AddCancel => self.layers.set_connect_form(None),
             ConnMsg::InviteText(text) => {
                 if let Some(add) = self.layers.add_draft_mut() {
-                    add.uri = text;
+                    add.values_mut().uri = text;
                 }
-                self.onboarding.flow.touch();
             }
             ConnMsg::LabelText(text) => {
                 if let Some(add) = self.layers.add_draft_mut() {
-                    add.label = text;
+                    add.values_mut().label = text;
                 }
-                self.onboarding.flow.touch();
             }
             ConnMsg::DeviceNameText(text) => {
                 if let Some(add) = self.layers.add_draft_mut() {
-                    add.device_name = text;
+                    add.values_mut().device_name = text;
                 }
             }
             ConnMsg::Added(Ok(_)) => {}
@@ -161,26 +159,14 @@ impl App {
         match message {
             ConnMsg::Refresh => self.request_lists(master),
             ConnMsg::RenameStart(device) => {
-                let name = detail
-                    .devices
-                    .iter()
-                    .flatten()
-                    .find(|row| row.id == device)
-                    .map(|row| row.name.clone())
-                    .unwrap_or_default();
-                self.layers
-                    .set_device_rename(Some(crate::app::NameEdit::new(
+                if let Some(row) = detail.devices.iter().flatten().find(|row| row.id == device) {
+                    self.layers.set_device_rename(Some(super::DeviceName::new(
                         client_state::view::Q::new(master, device),
-                        name,
+                        row.name.clone(),
+                        false,
                     )));
-            }
-            ConnMsg::RenameText(text) => {
-                if let Some(edit) = self.layers.device_rename_mut() {
-                    edit.name = text;
                 }
             }
-            ConnMsg::RenameCancel => self.layers.set_device_rename(None),
-            ConnMsg::RenameSubmit => self.rename_device(),
             ConnMsg::RevokeAsk(device) => self
                 .layers
                 .set_revoke_device(Some(client_state::view::Q::new(master, device))),
@@ -223,7 +209,7 @@ impl App {
     }
 
     /// Asks for the selected master's devices and invites.
-    pub(super) fn request_lists(&mut self, master: MasterId) {
+    pub(crate) fn request_lists(&mut self, master: MasterId) {
         self.track(
             Intent::Read(ReadRequest::ListDevices(master)),
             Request::Devices(master),
@@ -232,56 +218,6 @@ impl App {
             Intent::Read(ReadRequest::ListInvites(master)),
             Request::Invites(master),
         );
-    }
-
-    fn rename_device(&mut self) {
-        let Some(edit) = self.layers.device_rename() else {
-            return;
-        };
-        let name = edit.name.trim().to_owned();
-        if name.is_empty() || name.len() > MAX_LABEL {
-            self.connection
-                .feedback(Status::InvalidDeviceName(MAX_LABEL));
-            return;
-        }
-        let target = edit.target;
-        let rename = Mutation::RenameDevice {
-            master: target.master(),
-            device: *target.id(),
-            name,
-        };
-        if self.track(Intent::Mutate(rename), Request::Rename(target.master())) {
-            self.layers.set_device_rename(None);
-        }
-    }
-
-    /// Asks the master for a connection link; false when nothing was sent.
-    pub(in crate::connection) fn create_invite(
-        &mut self,
-        master: MasterId,
-        label: String,
-        ttl_minutes: u32,
-    ) -> bool {
-        if self.connection.invite_request.is_some()
-            || self
-                .model
-                .pending_for(client_state::view::Target::Invites(master))
-                .is_some()
-        {
-            return false;
-        }
-        if label.len() > MAX_LABEL {
-            self.connection
-                .feedback(Status::InvalidInviteLabel(MAX_LABEL));
-            return false;
-        }
-        let ttl_s = ttl_minutes.clamp(1, 15) * 60;
-        let create = Mutation::CreateInvite {
-            master,
-            label,
-            ttl_s,
-        };
-        self.track(Intent::Mutate(create), Request::CreateInvite(master))
     }
 
     /// Submits an intent nobody waits on; a refusal becomes the status.
@@ -307,13 +243,8 @@ impl App {
                 match request {
                     Request::Pair(master) => self.connection.pair_request = Some((id, master)),
                     Request::RevokeSelf(master) => self.connection.revoke_self = Some((id, master)),
-                    Request::CreateInvite(master) => {
-                        self.connection.invite_form = self.layers.device_id();
-                        self.connection.invite_request = Some((id, master))
-                    }
                     Request::Devices(_)
                     | Request::Invites(_)
-                    | Request::Rename(_)
                     | Request::RevokeDevice(_)
                     | Request::RevokeInvite(_) => {}
                 }

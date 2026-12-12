@@ -13,7 +13,7 @@ use client_state::view::{
 };
 
 use crate::app::{App, Message};
-use crate::profiles::{ModelSearch, ProfilesMsg};
+use crate::profiles::{ModelSearch, Picker, ProfilesMsg};
 
 use super::openrouter::openrouter;
 use super::profiles::openai;
@@ -75,7 +75,7 @@ fn reads(recorder: &Recorder) -> Vec<(IntentId, ModelsQuery)> {
 /// The demo with the form open on OpenRouter and the model field typed.
 fn typed(text: &str) -> (App, std::sync::Arc<Recorder>) {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Add);
+    super::profiles::add(&mut app);
     pm(&mut app, ProfilesMsg::Kind(openrouter()));
     pm(&mut app, ProfilesMsg::Query(text.into()));
     (app, recorder)
@@ -179,26 +179,26 @@ fn a_failed_read_shows_in_the_list_not_as_a_notice() {
 #[test]
 fn refresh_and_all_models_change_the_query() {
     let (mut app, recorder) = typed("");
-    pm(&mut app, ProfilesMsg::AllModels(true));
+    pm(&mut app, ProfilesMsg::AllModels(Picker::Primary, true));
     pm(&mut app, ProfilesMsg::Tick(later()));
     let (_, query) = reads(&recorder).remove(0);
     assert!(query.require.is_empty() && query.text.is_none());
-    pm(&mut app, ProfilesMsg::RefreshModels);
+    pm(&mut app, ProfilesMsg::RefreshModels(Picker::Primary));
     let (_, query) = reads(&recorder).remove(0);
     assert_eq!(query.refresh, CatalogRefresh::Refresh);
     // Without a continuation there is nothing more to ask for.
-    pm(&mut app, ProfilesMsg::MoreModels);
+    pm(&mut app, ProfilesMsg::MoreModels(Picker::Primary));
     assert!(reads(&recorder).is_empty());
 }
 
 #[test]
 fn an_openai_form_never_reads_the_catalogue() {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Add);
+    super::profiles::add(&mut app);
     pm(&mut app, ProfilesMsg::Kind(openai()));
     pm(&mut app, ProfilesMsg::Query("gpt".into()));
     pm(&mut app, ProfilesMsg::Tick(later()));
-    pm(&mut app, ProfilesMsg::RefreshModels);
+    pm(&mut app, ProfilesMsg::RefreshModels(Picker::Primary));
     assert!(reads(&recorder).is_empty());
     assert!(app.layers.profiles().unwrap().search.due.is_none());
 }
@@ -245,4 +245,35 @@ fn an_overlong_search_text_lists_unfiltered() {
         false,
     );
     assert_eq!(query.text.map(|t| t.len()), Some(64));
+}
+
+#[test]
+fn the_primary_and_fallback_pickers_keep_separate_answers() {
+    let (mut app, recorder) = typed("primary");
+    pm(&mut app, ProfilesMsg::FallbackQuery("fallback".into()));
+    pm(&mut app, ProfilesMsg::Tick(later()));
+    let sent = reads(&recorder);
+    assert_eq!(sent.len(), 2);
+    let primary = sent
+        .iter()
+        .find(|(_, query)| query.text.as_deref() == Some("primary"))
+        .unwrap()
+        .0;
+    let fallback = sent
+        .iter()
+        .find(|(_, query)| query.text.as_deref() == Some("fallback"))
+        .unwrap()
+        .0;
+    let answer = |id| {
+        IntentReply::Models(Box::new(page(
+            vec![model(id, 128_000)],
+            PageReset::Reset,
+            CatalogFreshness::Fresh,
+        )))
+    };
+    reply(&mut app, fallback, answer("b/fallback"));
+    reply(&mut app, primary, answer("a/primary"));
+    let form = app.layers.profiles().unwrap();
+    assert_eq!(form.search.models[0].id, "a/primary");
+    assert_eq!(form.fallback_search.models[0].id, "b/fallback");
 }

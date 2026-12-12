@@ -69,6 +69,12 @@ impl App {
             Message::Noop => {}
             Message::CopyText(text) => return iced::clipboard::write(text),
             Message::DismissLayer => return self.dismiss_layer(),
+            Message::FormCancel(owner) => return self.cancel_form(owner),
+            Message::FormAction { owner, action } => {
+                if self.layers.focus_key() == Some(owner) {
+                    return self.update_inner(*action);
+                }
+            }
             Message::ClockTick => {
                 return Task::perform(
                     async {
@@ -133,12 +139,23 @@ impl App {
             Message::Profiles(m) => return self.profiles_update(m),
             Message::Onboarding(m) => return self.onboarding_update(m),
             Message::RuntimeStopped => {
+                self.profile_runtime_stopped();
+                self.device_name_runtime_stopped();
+                self.device_runtime_stopped();
                 self.wizard_runtime_stopped();
                 self.live_update(Message::RuntimeStopped);
             }
             Message::Connection(m) => return self.connection_update(m),
             Message::Client(ClientEvent::Notify(n)) => return self.notification(&n),
+            Message::Client(ClientEvent::Intent { .. })
+                if matches!(self.link, super::Link::Down(super::LinkDown::Stopped)) => {}
             Message::Client(event) => {
+                if self.profile_event(&event) {
+                    return Task::none();
+                }
+                if let Some(task) = self.device_name_event(&event) {
+                    return task;
+                }
                 self.catalog_event(&event);
                 match self.connection_event(event) {
                     Routed::Handled(task) => return task,

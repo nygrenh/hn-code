@@ -13,7 +13,7 @@ use crate::settings::SettingsMsg;
 use crate::wizard::Nav;
 
 use super::layers::{ChoiceMsg, Confirmation};
-use super::{App, CommandId, Layer, Message};
+use super::{App, CommandId, Layer, LayerId, Message};
 
 impl App {
     pub(crate) fn key(&mut self, event: keyboard::Event, status: Status) -> Task<Message> {
@@ -55,10 +55,11 @@ impl App {
             }
             if let Some(nav) = crate::wizard::nav_key(&iced::Event::Keyboard(event)) {
                 return match layer {
-                    Layer::Profiles(form) if form.wizard => self.profiles_nav(nav),
+                    Layer::Profiles(form) if form.wizard || form.editing_form() => {
+                        self.profiles_nav(nav)
+                    }
                     Layer::Wizard(_) => self.wizard_msg(WizardMsg::Nav(nav)),
                     Layer::Device(_) => self.device_update(DeviceMsg::Nav(nav)),
-                    Layer::Setup(_) => self.onboarding_update(OnbMsg::Nav(nav)),
                     _ if matches!(nav, Nav::Next | Nav::Previous) => {
                         crate::wizard::focus_step(nav == Nav::Next)
                     }
@@ -74,6 +75,14 @@ impl App {
             .map_or_else(Task::none, |id| self.run_command(id))
     }
 
+    pub(crate) fn cancel_form(&mut self, owner: LayerId) -> Task<Message> {
+        if self.layers.focus_key() == Some(owner) {
+            self.dismiss_layer()
+        } else {
+            Task::none()
+        }
+    }
+
     pub(super) fn dismiss_layer(&mut self) -> Task<Message> {
         let dirty = match self.layers.top() {
             Some(Layer::SessionRename(rename)) => self
@@ -82,19 +91,21 @@ impl App {
                 .is_some_and(|row| row.title != rename.1),
             Some(Layer::Resend(edit)) => edit.content.text().trim() != edit.original.trim(),
             Some(Layer::QueueEdit(edit)) => edit.content.text().trim() != edit.original.trim(),
-            Some(Layer::Projects(dialog)) => {
-                !dialog.name.trim().is_empty()
-                    || !dialog.path.trim().is_empty()
-                    || !dialog.branch.trim().is_empty()
-            }
-            Some(Layer::Rekey(rekey)) => !rekey.secret.is_blank(),
+            Some(Layer::Profiles(form)) if form.submitting_request() => return Task::none(),
+            Some(Layer::Profiles(form)) => form.dirty(),
+            Some(Layer::DeviceRename(edit)) if edit.busy() => return Task::none(),
             Some(Layer::DeviceRename(edit)) => edit.dirty(),
             Some(Layer::ProjectRename(edit)) => edit.dirty(),
             Some(Layer::ApprovalEditor(edit)) => match &edit.1 {
                 crate::approvals::Draft::Deny(reason) => !reason.trim().is_empty(),
                 crate::approvals::Draft::Remember(_) => true,
             },
-            Some(Layer::ConnectForm(form)) => !form.uri.is_blank() || !form.label.trim().is_empty(),
+            Some(Layer::ConnectForm(_))
+                if self.connection.starting_local || self.connection.pairing.is_some() =>
+            {
+                return Task::none();
+            }
+            Some(Layer::ConnectForm(form)) => form.dirty(),
             Some(_) | None => false,
         };
         if dirty {
@@ -104,10 +115,6 @@ impl App {
         match self.layers.top() {
             Some(Layer::Palette(_)) => self.palette_update(PaletteMsg::Close),
             Some(Layer::Settings(_)) => self.update(Message::Settings(SettingsMsg::Close)),
-            Some(Layer::Profiles(form)) if form.wizard => self.profiles_nav(Nav::Esc),
-            Some(Layer::Rekey(_)) => {
-                self.profiles_update(crate::profiles::ProfilesMsg::RekeyCancel)
-            }
             Some(Layer::Profiles(_)) => {
                 self.layers.set_profiles(None);
                 Task::none()
@@ -119,13 +126,18 @@ impl App {
             }
             Some(Layer::Masters) => self.update(Message::Connection(ConnMsg::Close)),
             Some(Layer::ConnectForm(_)) => self.update(Message::Connection(ConnMsg::AddCancel)),
-            Some(Layer::DeviceRename(_)) => self.update(Message::Connection(ConnMsg::RenameCancel)),
+            Some(Layer::DeviceRename(_)) => {
+                self.layers.set_device_rename(None);
+                Task::none()
+            }
             Some(Layer::ProjectRename(_)) => self.update(Message::Catalog(CatalogMsg::Dialog(
                 DialogMsg::RenameCancel,
             ))),
             Some(Layer::RevokeDevice(_)) => self.update(Message::Connection(ConnMsg::RevokeCancel)),
             Some(Layer::RemoveMaster(_)) => self.update(Message::Connection(ConnMsg::RemoveCancel)),
-            Some(Layer::Setup(_)) => self.onboarding_update(OnbMsg::Nav(Nav::Esc)),
+            Some(Layer::Setup) => self.layers.setup_id().map_or_else(Task::none, |owner| {
+                self.onboarding_update(OnbMsg::CloseChecklist(owner))
+            }),
             Some(Layer::SessionMenu(_)) => {
                 self.layers.set_session_menu(None);
                 Task::none()
@@ -163,7 +175,6 @@ impl App {
         match self.layers.top() {
             Some(Layer::Palette(_)) => Task::none(),
             Some(Layer::Choices(_)) => self.focus_choice(),
-            Some(Layer::Rekey(_)) => operation::focus("profile-api-key"),
             Some(Layer::DeviceRename(_)) => operation::focus("rename-device"),
             Some(Layer::ProjectRename(_)) => operation::focus("rename-project"),
             Some(Layer::SessionRename(_)) => operation::focus(crate::projects::RENAME_ID),

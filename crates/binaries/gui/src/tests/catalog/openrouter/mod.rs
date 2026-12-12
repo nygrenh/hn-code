@@ -40,11 +40,11 @@ pub(super) fn only_mutation(recorder: &Recorder) -> (IntentId, Mutation) {
     let mut sent: Vec<_> = recorder
         .take()
         .into_iter()
-        .filter(|(_, intent)| matches!(intent, Intent::Mutate(_)))
+        .filter(|(_, intent)| matches!(intent, Intent::MutateKeyed { .. }))
         .collect();
     assert_eq!(sent.len(), 1, "{sent:?}");
     match sent.remove(0) {
-        (id, Intent::Mutate(m)) => (id, m),
+        (id, Intent::MutateKeyed { mutation: m, .. }) => (id, m),
         other => panic!("a mutation, got {other:?}"),
     }
 }
@@ -52,9 +52,13 @@ pub(super) fn only_mutation(recorder: &Recorder) -> (IntentId, Mutation) {
 /// The demo with the form filled for an OpenRouter profile with full routing.
 fn filled() -> (App, std::sync::Arc<Recorder>) {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Add);
+    super::profiles::add(&mut app);
     pm(&mut app, ProfilesMsg::Name("routed".into()));
     pm(&mut app, ProfilesMsg::Kind(openrouter()));
+    pm(
+        &mut app,
+        ProfilesMsg::Secret(crate::connection::SecretText::new("fixture-key".into())),
+    );
     pm(&mut app, ProfilesMsg::Model("anthropic/claude-x".into()));
     params(&mut app, ParamsMsg::ContextWindow("200000".into()));
     params(&mut app, ParamsMsg::Mode(ReasoningMode::Budget));
@@ -138,7 +142,7 @@ fn an_openrouter_profile_sends_its_routing_and_reasoning() {
 #[test]
 fn an_openai_profile_sends_no_routing_and_effort_reasoning() {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Add);
+    super::profiles::add(&mut app);
     pm(&mut app, ProfilesMsg::Name("plain".into()));
     pm(&mut app, ProfilesMsg::Kind(openai()));
     pm(&mut app, ProfilesMsg::Model("gpt-x".into()));
@@ -223,7 +227,7 @@ fn an_openai_profile_refuses_budget_and_hidden_reasoning() {
         ParamsMsg::Hidden(true),
     ] {
         let (mut app, recorder) = demo();
-        pm(&mut app, ProfilesMsg::Add);
+        super::profiles::add(&mut app);
         pm(&mut app, ProfilesMsg::Name("plain".into()));
         pm(&mut app, ProfilesMsg::Kind(openai()));
         pm(&mut app, ProfilesMsg::Model("gpt-x".into()));
@@ -237,7 +241,7 @@ fn an_openai_profile_refuses_budget_and_hidden_reasoning() {
 #[test]
 fn a_form_without_a_provider_is_refused() {
     let (mut app, recorder) = demo();
-    pm(&mut app, ProfilesMsg::Add);
+    super::profiles::add(&mut app);
     pm(&mut app, ProfilesMsg::Name("x".into()));
     pm(&mut app, ProfilesMsg::Model("m".into()));
     app.profile_submit();

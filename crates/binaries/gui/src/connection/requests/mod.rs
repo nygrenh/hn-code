@@ -13,11 +13,9 @@ pub(crate) enum Request {
     Pair(MasterId),
     Devices(MasterId),
     Invites(MasterId),
-    Rename(MasterId),
     RevokeDevice(MasterId),
     /// Revokes this device before the master is removed.
     RevokeSelf(MasterId),
-    CreateInvite(MasterId),
     RevokeInvite(MasterId),
 }
 
@@ -27,10 +25,8 @@ impl Request {
             Self::Pair(master)
             | Self::Devices(master)
             | Self::Invites(master)
-            | Self::Rename(master)
             | Self::RevokeDevice(master)
             | Self::RevokeSelf(master)
-            | Self::CreateInvite(master)
             | Self::RevokeInvite(master) => master,
         }
     }
@@ -40,10 +36,8 @@ impl Request {
             Self::Pair(_) => "Connecting failed",
             Self::Devices(_) => "Devices could not be listed",
             Self::Invites(_) => "Connection links could not be listed",
-            Self::Rename(_) => "The device was not renamed",
             Self::RevokeDevice(_) => "The device was not revoked",
             Self::RevokeSelf(_) => "This device was not revoked, so the master was kept",
-            Self::CreateInvite(_) => "No connection link was created",
             Self::RevokeInvite(_) => "The connection link was not revoked",
         }
     }

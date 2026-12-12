@@ -14,7 +14,7 @@ use crate::ui::Ctx;
 use super::super::{ProfileForm, ProfilesMsg, Step};
 use super::msg;
 
-mod connection;
+pub(super) mod connection;
 mod model;
 mod name;
 mod provider;

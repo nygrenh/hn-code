@@ -1,80 +1,164 @@
-//! Outcomes of the wizard's requests, matched by intent id; others are ignored.
+//! Exact request bindings and acknowledged form state.
 use crate::prelude::*;
 
 use client_state::view::{
-    ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, ReadRequest,
+    ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, ItemKind, ReadRequest,
+    Target,
 };
 
-use crate::app::App;
-use crate::wizard::{PhaseFailure, PhaseState, Recovery};
+use crate::app::{App, FlowResult};
+use crate::form::{Failure, Submission};
+use crate::form::{PhaseFailure, Recovery};
+use crate::projects::ProfileChoice;
 
 use super::{Job, Kind};
 
 impl App {
-    pub(crate) fn wizard_event(&mut self, event: &ClientEvent) {
-        let ClientEvent::Intent { id, status, .. } = event else {
-            return;
+    pub(crate) fn wizard_event(&mut self, event: &ClientEvent) -> bool {
+        let ClientEvent::Intent { id, status, action } = event else {
+            return false;
         };
-        if self.wizard_read_event(*id, status) {
-            return;
+        if self.wizard_read_event(*id, status) || self.wizard_cleanup_event(*id, status) {
+            return true;
         }
-        let Some(w) = self.layers.wizard_mut().filter(|w| w.pending == Some(*id)) else {
-            return;
-        };
-        let Some(index) = w.running() else {
-            return;
-        };
-        let Some(job) = w.jobs.get(index).copied() else {
-            return;
-        };
-        match (status, job) {
-            (IntentStatus::Completed(IntentReply::Project(project, _)), Job::Register) => {
-                w.project = Some(project.id);
-                w.registered = Some(project.id);
-                w.folder_error = None;
-                self.wizard_phase_done(index);
-            }
-            (IntentStatus::Completed(IntentReply::Session(row, _)), Job::Create) => {
-                w.created = Some(row.id);
-                self.wizard_phase_done(index);
-            }
-            (IntentStatus::Completed(IntentReply::Enqueued(..)), Job::Policy) => {
-                self.wizard_phase_done(index);
-            }
-            (IntentStatus::Completed(_), _) => {
-                w.uncertain = true;
-                self.wizard_phase_failed(index, PhaseFailure::UnexpectedReply);
-            }
-            (IntentStatus::Conflict(problem), _) => {
-                w.conflict = true;
-                let cause = PhaseFailure::Request(
-                    IntentFailure::Conflict(problem.clone()),
-                    Recovery::Rebase,
-                );
-                w.flow.submission.set(index, PhaseState::Failed(cause));
-            }
-            (IntentStatus::Failed(failure), job) => self.wizard_failed(index, job, failure),
-            (IntentStatus::Queued | IntentStatus::Uncertain, _) => {}
-        }
-    }
-
-    /// Answers of the wizard's own reads; true when `id` was one of them.
-    fn wizard_read_event(&mut self, id: IntentId, status: &IntentStatus) -> bool {
         let Some(w) = self.layers.wizard_mut() else {
             return false;
         };
-        if w.looking == Some(id) {
-            self.wizard_looked(status);
-            return true;
-        }
-        if w.rules_read != Some(id) {
+        let Some(binding) = w.binding().filter(|binding| binding.intent.id() == id) else {
+            return false;
+        };
+        let Some(target) = w.frozen.as_ref().map(super::run::FrozenRequest::target) else {
+            return false;
+        };
+        if action
+            .as_ref()
+            .is_some_and(|action| action.target != target)
+        {
             return false;
         }
+        let Some(submission) = w.submission.as_mut() else {
+            return false;
+        };
+        let Some((&job, _)) = submission.current() else {
+            return false;
+        };
         match status {
-            IntentStatus::Completed(IntentReply::SessionDetail(detail)) => {
+            IntentStatus::Queued | IntentStatus::Conflict(_) => {}
+            IntentStatus::Uncertain => {
+                submission.mark_uncertain(&job, binding);
+            }
+            IntentStatus::Failed(failure) => {
+                let replay = matches!(
+                    failure,
+                    IntentFailure::Timeout
+                        | IntentFailure::ConnectionLost
+                        | IntentFailure::Abandoned
+                        | IntentFailure::UnexpectedResponse { .. }
+                        | IntentFailure::MalformedResponse
+                );
+                let recovery = if replay {
+                    Recovery::ReplayRequest
+                } else {
+                    w.frozen = None;
+                    Recovery::Normal
+                };
+                let cause = PhaseFailure::Request(failure.clone(), recovery);
+                submission.failed(&job, binding, Failure::Retry(cause));
+            }
+            IntentStatus::Completed(reply) => {
+                let result = match (target, reply) {
+                    (Target::Projects(master), IntentReply::Project(project, _))
+                        if master == project.id.master() =>
+                    {
+                        Some(FlowResult::ProjectCreated(project.id))
+                    }
+                    (Target::Project(project), IntentReply::Session(row, _))
+                        if project.master() == row.id.master() && project.id() == &row.project =>
+                    {
+                        w.created = Some(row.id);
+                        None
+                    }
+                    (Target::Session(session), IntentReply::Enqueued(item, _))
+                        if session.master() == item.id.master()
+                            && item.kind == ItemKind::SetPolicy =>
+                    {
+                        None
+                    }
+                    (Target::Projects(_), IntentReply::Project(..))
+                    | (Target::Project(_), IntentReply::Session(..))
+                    | (Target::Session(_), IntentReply::Enqueued(..)) => return true,
+                    _ => {
+                        submission.failed(
+                            &job,
+                            binding,
+                            Failure::Retry(PhaseFailure::UnexpectedReply),
+                        );
+                        return true;
+                    }
+                };
+                if !submission.committed(&job, binding) {
+                    return true;
+                }
+                let complete = submission.current().is_none();
+                w.frozen = None;
+                w.acknowledge();
+                let created = w.created;
+                if complete {
+                    if self.complete_form(binding.owner, result)
+                        && let Some(session) = created
+                    {
+                        self.switch_to(session);
+                        self.open_active();
+                    }
+                } else {
+                    self.wizard_run();
+                }
+            }
+        }
+        true
+    }
+
+    fn wizard_read_event(&mut self, id: IntentId, status: &IntentStatus) -> bool {
+        let Some(w) = self
+            .layers
+            .wizard_mut()
+            .filter(|w| w.rules_read == Some(id))
+        else {
+            return false;
+        };
+        let Kind::Settings(session) = w.kind else {
+            return false;
+        };
+        match status {
+            IntentStatus::Completed(IntentReply::SessionDetail(detail))
+                if detail.row.id == session =>
+            {
+                let profile = detail.default_profile.map(|id| {
+                    self.catalog
+                        .offers
+                        .get(&session.master())
+                        .and_then(|offers| offers.profiles.iter().find(|row| *row.id.id() == id))
+                        .map_or_else(
+                            || ProfileChoice::Profile(id, "Current model".into()),
+                            super::choice_of,
+                        )
+                });
                 w.rules_read = None;
                 w.rules_failed = false;
                 w.existing = Some(detail.allow_rules.clone());
+                w.inputs_mut().mode = detail.mode;
+                w.inputs_mut().profile = profile;
+                match detail.approval_timeout {
+                    Some(timeout) => {
+                        w.inputs_mut().wait = super::Wait::Seconds;
+                        w.inputs_mut().wait_text = timeout.as_secs().to_string();
+                    }
+                    None => {
+                        w.inputs_mut().wait = super::Wait::Never;
+                        w.inputs_mut().wait_text.clear();
+                    }
+                }
+                w.acknowledge();
             }
             IntentStatus::Completed(_) | IntentStatus::Failed(_) => {
                 w.rules_read = None;
@@ -85,52 +169,39 @@ impl App {
         true
     }
 
-    /// Reads the live allow-rules of the session being changed.
     pub(crate) fn wizard_read_rules(&mut self) {
-        let Some(Kind::Settings(session)) = self.layers.wizard().map(|w| w.kind) else {
+        let Some(w) = self.layers.wizard_mut() else {
             return;
         };
+        let Kind::Settings(session) = w.kind else {
+            return;
+        };
+        if w.rules_read.is_some() || w.existing.is_some() {
+            return;
+        }
         let read = Intent::Read(ReadRequest::GetSession(session));
         let sent = self.sink.as_ref().map(|sink| sink.submit(read));
-        if let Some(w) = self.layers.wizard_mut() {
-            w.rules_failed = !matches!(sent, Some(Ok(_)));
-            w.rules_read = sent.and_then(Result::ok);
-        }
+        w.rules_failed = !matches!(sent, Some(Ok(_)));
+        w.rules_read = sent.and_then(Result::ok);
     }
 
-    fn wizard_failed(&mut self, index: usize, job: Job, failure: &IntentFailure) {
-        let unsure = matches!(
-            failure,
-            IntentFailure::Timeout | IntentFailure::ConnectionLost | IntentFailure::Abandoned
-        );
-        let recovery = if unsure {
-            Recovery::VerifyProjectOrSession
-        } else {
-            Recovery::Normal
-        };
-        let cause = PhaseFailure::Request(failure.clone(), recovery);
-        if let Some(w) = self.layers.wizard_mut() {
-            w.uncertain = unsure;
-            let refused = matches!(
-                failure,
-                IntentFailure::Rejected(_) | IntentFailure::InvalidRequest { .. }
-            );
-            if job == Job::Register && refused {
-                w.folder_error = Some(super::folder::Issue::Request(cause.clone()));
-            }
-        }
-        self.wizard_phase_failed(index, cause);
-    }
-
-    /// The runtime stopped: what was in flight has no known outcome.
     pub(crate) fn wizard_runtime_stopped(&mut self) {
         let Some(w) = self.layers.wizard_mut() else {
             return;
         };
-        let (Some(index), Some(_)) = (w.running(), w.pending) else {
+        if w.cleanup.take().is_some() {
+            w.cleanup_failed = true;
+        }
+        if w.rules_read.take().is_some() {
+            w.rules_failed = true;
+        }
+        let Some(binding) = w.binding() else {
             return;
         };
-        w.uncertain = true;
-        self.wizard_phase_failed(index, PhaseFailure::AppStopped);
+        if let Some(submission) = w.submission.as_mut()
+            && let Some((&job, _)) = submission.current()
+        {
+            submission.failed(&job, binding, Failure::Retry(PhaseFailure::AppStopped));
+        }
     }
 }

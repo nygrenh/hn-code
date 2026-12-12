@@ -12,27 +12,33 @@ use crate::theme;
 use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Field, FieldState, Line};
 use crate::wizard::{choice_card, field, outline};
 
+use super::super::check::Field as DraftField;
 use super::super::{
     EFFECTS, Kind, Preset, RuleKind, Wait, Wizard, WizardMsg, describe, effect_label,
 };
 use super::{input, m};
 
 pub(super) fn title<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
-    let error =
-        (w.title.trim().chars().count() > 120).then(|| "A title is at most 120 characters".into());
+    let error = w.field_issue(DraftField::Title);
     field(
         l,
         "Session title (optional)",
         Some("Leave it empty and hn-code names the session after your first message."),
         error,
-        input(l, "e.g. Fix the login bug", &w.title, WizardMsg::Title),
+        input(
+            l,
+            Some(DraftField::Title),
+            "e.g. Fix the login bug",
+            &w.inputs().title,
+            WizardMsg::Title,
+        ),
     )
 }
 
 pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
     let mut col = column![].spacing(Spacing::Lg.pixels());
-    if w.mode != Mode::Agent {
+    if w.inputs().mode != Mode::Agent {
         col = col.push(l.label(
             "In this mode hn-code cannot change anything, so these only matter if you switch to Agent later.",
             12.5,
@@ -66,7 +72,7 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'
             l,
             title,
             detail,
-            w.preset == preset,
+            w.inputs().preset == preset,
             m(WizardMsg::Preset(preset)),
         ));
     }
@@ -77,7 +83,7 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'
         None,
         presets,
     ));
-    if w.preset == Preset::Custom {
+    if w.inputs().preset == Preset::Custom {
         col = col.push(rules(l, w));
     }
     if matches!(w.kind, Kind::Settings(_)) {
@@ -106,7 +112,7 @@ fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
                         })
                     },
                 );
-                let marked = w.remove.contains(&rule.id);
+                let marked = w.inputs().remove.contains(&rule.id);
                 let label = if marked { "Keep it" } else { "Remove" };
                 let edit = Action::new(
                     label,
@@ -137,7 +143,7 @@ fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
 fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
     let mut col = column![].spacing(Spacing::Md.pixels());
-    for (index, rule) in w.rules.iter().enumerate() {
+    for (index, rule) in w.inputs().rules.iter().enumerate() {
         col = col.push(
             row![
                 l.label(describe(rule), 12.5, p.text),
@@ -152,7 +158,7 @@ fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
         effects = effects.push(choice_button(
             l,
             effect_label(effect),
-            w.rule.effect == effect,
+            w.inputs().rule.effect == effect,
             WizardMsg::RuleEffect(effect),
         ));
     }
@@ -161,7 +167,7 @@ fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
         kinds = kinds.push(choice_button(
             l,
             kind.label(),
-            w.rule.kind == kind,
+            w.inputs().rule.kind == kind,
             WizardMsg::RuleKind(kind),
         ));
     }
@@ -170,7 +176,7 @@ fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
         "Tool",
         Some("A tool name, or * for any tool."),
         None,
-        input(l, "*", &w.rule.tool, WizardMsg::RuleTool),
+        input(l, None, "*", &w.inputs().rule.tool, WizardMsg::RuleTool),
     ));
     col = col.push(field(
         l,
@@ -180,13 +186,19 @@ fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
         effects.wrap(),
     ));
     col = col.push(field(l, "When", None::<&str>, None, kinds.wrap()));
-    if w.rule.kind != RuleKind::Any {
-        let hint = if w.rule.kind == RuleKind::Command {
+    if w.inputs().rule.kind != RuleKind::Any {
+        let hint = if w.inputs().rule.kind == RuleKind::Command {
             "cargo test"
         } else {
             "src/**"
         };
-        col = col.push(input(l, hint, &w.rule.text, WizardMsg::RuleText));
+        col = col.push(input(
+            l,
+            None,
+            hint,
+            &w.inputs().rule.text,
+            WizardMsg::RuleText,
+        ));
     }
     if let Some(error) = &w.rule_error {
         col = col.push(crate::ui::para(
@@ -211,39 +223,33 @@ fn choice_button<'a>(l: Ctx, label: &'a str, on: bool, message: WizardMsg) -> El
 }
 
 pub(super) fn wait<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
-    let keep = match w.kind {
-        Kind::Settings(_) => "Keep the current wait",
-        _ => "The usual wait",
-    };
-    let mut col = column![
-        choice_card(
+    let mut col = column![].spacing(Spacing::Sm.pixels());
+    if w.kind == Kind::Session {
+        col = col.push(choice_card(
             l,
-            keep,
+            "The usual wait",
             "hn-code uses the master's setting.",
-            w.wait == Wait::Keep,
-            m(WizardMsg::Wait(Wait::Keep))
-        ),
-        choice_card(
+            w.inputs().wait == Wait::Keep,
+            m(WizardMsg::Wait(Wait::Keep)),
+        ));
+    }
+    col = col
+        .push(choice_card(
             l,
             "Wait as long as it takes",
             "A question stays open until you answer.",
-            w.wait == Wait::Never,
-            m(WizardMsg::Wait(Wait::Never))
-        ),
-        choice_card(
+            w.inputs().wait == Wait::Never,
+            m(WizardMsg::Wait(Wait::Never)),
+        ))
+        .push(choice_card(
             l,
             "Wait a set time",
             "After that hn-code stops waiting and carries on without the permission.",
-            w.wait == Wait::Seconds,
-            m(WizardMsg::Wait(Wait::Seconds))
-        ),
-    ]
-    .spacing(Spacing::Sm.pixels());
-    if w.wait == Wait::Seconds {
-        let error = w
-            .wait_change()
-            .is_none()
-            .then(|| "Enter a number from 30 to 86400".to_owned());
+            w.inputs().wait == Wait::Seconds,
+            m(WizardMsg::Wait(Wait::Seconds)),
+        ));
+    if w.inputs().wait == Wait::Seconds {
+        let error = w.field_issue(DraftField::Wait);
         col = col.push(field(
             l,
             "Seconds",
@@ -253,10 +259,11 @@ pub(super) fn wait<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
                 l,
                 "Wait in seconds",
                 "300",
-                &w.wait_text,
+                &w.inputs().wait_text,
                 FieldState::Editable(Box::new(|s| m(WizardMsg::WaitSeconds(s)))),
             )
-            .quiet(),
+            .quiet()
+            .id(DraftField::Wait.input_id()),
         ));
     }
     field(

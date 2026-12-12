@@ -25,6 +25,15 @@ impl App {
     pub(crate) fn connection_event(&mut self, event: ClientEvent) -> Routed {
         match event {
             ClientEvent::Intent { id, status, action } => {
+                if let Some(binding) = self.device_submission_binding(id)
+                    && action.as_ref().is_none_or(|action| {
+                        action.kind == MutationKind::CreateInvite
+                            && action.target == Target::Invites(binding.intent.master())
+                    })
+                {
+                    self.device_submission_status(binding, status);
+                    return Routed::Handled(Task::none());
+                }
                 match self.connection_request(id, action.as_deref()) {
                     Some(request) => Routed::Handled(self.request_status(id, request, status)),
                     None => Routed::Pass(Box::new(ClientEvent::Intent { id, status, action })),
@@ -38,20 +47,15 @@ impl App {
                 let label = self.connection.label(master);
                 if self.connection.pairing == Some(master) {
                     self.connection.pairing = None;
-                    let origin = self.connection.pair_form.take();
-                    if origin.is_some() && origin == self.layers.add_draft_id() {
-                        if self.layers.connect_form().is_some() {
-                            self.layers.set_connect_form(None);
-                        } else if let Some(add) = self.layers.add_draft_mut() {
-                            *add = super::super::AddForm::default();
-                        }
+                    if let Some(origin) = self.connection.pair_form.take() {
+                        self.onboarding_paired(master, origin);
+                        self.complete_form(origin, None);
                     }
                 }
                 self.connection.feedback(Status::Connected {
                     label,
                     device: device_name,
                 });
-                self.onboarding_paired(master);
                 if !self.onboarding_visible() {
                     self.layers.set_masters(true);
                 }
@@ -119,7 +123,6 @@ impl App {
         for (binding, request) in [
             (c.pair_request, Request::Pair as fn(MasterId) -> Request),
             (c.revoke_self, Request::RevokeSelf),
-            (c.invite_request, Request::CreateInvite),
         ] {
             if let Some((sent, master)) = binding
                 && sent == id
@@ -129,9 +132,6 @@ impl App {
         }
         let action = action?;
         match (action.kind, action.target) {
-            (MutationKind::RenameDevice, Target::Device(device)) => {
-                Some(Request::Rename(device.master()))
-            }
             (MutationKind::RevokeDevice, Target::Device(device)) => {
                 Some(Request::RevokeDevice(device.master()))
             }
@@ -186,11 +186,7 @@ impl App {
             return Task::none();
         }
         let c = &mut self.connection;
-        for binding in [
-            &mut c.pair_request,
-            &mut c.revoke_self,
-            &mut c.invite_request,
-        ] {
+        for binding in [&mut c.pair_request, &mut c.revoke_self] {
             binding.take_if(|(sent, _)| *sent == id);
         }
         match status {
@@ -234,15 +230,6 @@ impl App {
 
     fn request_failed(&mut self, request: Request, failure: client_state::view::IntentFailure) {
         match request {
-            Request::CreateInvite(_) => {
-                let origin = self.connection.invite_form.take();
-                if origin.is_some() && origin == self.layers.device_id() {
-                    self.device_failed(crate::wizard::PhaseFailure::Request(
-                        failure.clone(),
-                        crate::wizard::Recovery::Normal,
-                    ));
-                }
-            }
             Request::Pair(master) | Request::RevokeSelf(master) => {
                 if self.connection.pairing == Some(master) {
                     self.connection.pairing = None;
@@ -261,12 +248,8 @@ impl App {
         let master = request.master();
         let c = &mut self.connection;
         match (request, reply) {
-            (Request::Rename(_) | Request::RevokeDevice(_), IntentReply::Device(row, _)) => {
-                let status = if row.revoked_at.is_some() {
-                    Status::DeviceRevoked(row.name.clone())
-                } else {
-                    Status::DeviceRenamed(row.name.clone())
-                };
+            (Request::RevokeDevice(_), IntentReply::Device(row, _)) => {
+                let status = Status::DeviceRevoked(row.name.clone());
                 if let Some(detail) = c.detail_of(master)
                     && let Some(rows) = &mut detail.devices
                     && let Some(slot) = rows.iter_mut().find(|slot| slot.id == row.id)
@@ -281,15 +264,6 @@ impl App {
             }
             (Request::RevokeSelf(_), IntentReply::Device(..)) => {
                 return self.remove_master(master);
-            }
-            (Request::CreateInvite(_), IntentReply::InviteCreated(created)) => {
-                if let Some(origin) = c.invite_form.take()
-                    && self.layers.device_id() == Some(origin)
-                {
-                    c.feedback(Status::LinkCreated);
-                    self.device_created(origin, (*created).into());
-                }
-                self.refresh_invites(master);
             }
             (Request::RevokeInvite(_), IntentReply::InviteRevoked(..)) => {
                 c.feedback(Status::LinkRevoked);
@@ -330,7 +304,7 @@ impl App {
         Task::none()
     }
 
-    fn refresh_invites(&mut self, master: MasterId) {
+    pub(in crate::connection) fn refresh_invites(&mut self, master: MasterId) {
         if self.connection.selected() == Some(master) {
             self.track(
                 client_state::view::Intent::Read(client_state::view::ReadRequest::ListInvites(

@@ -47,7 +47,6 @@ pub(crate) enum Cause {
     NeedQueueConnection,
     QueueRequiresApp,
     EmptyQueueMessage,
-    SessionNotOpen,
     WizardClosedWhileSending,
 }
 

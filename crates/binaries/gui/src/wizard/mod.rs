@@ -1,19 +1,16 @@
-//! The shared wizard component: step navigation, discard confirmation and a
-//! phased submission, plus the views that draw them. Flow owners keep their
-//! own data and validation; they pass the blocking reason of the current step.
+//! Navigation and chrome for a creation wizard. The owner retains its draft,
+//! validation and submission state.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 pub(crate) use fields::{choice_card, choice_chip, field, review_section, stepper};
 pub(crate) use focus::{anchored, focus_first};
 pub(crate) use keys::nav_key;
-pub(crate) use submit::{Phase, PhaseFailure, PhaseState, Recovery, Submission};
-pub(crate) use view::{Chrome, Surface, done_screen, frame, outline, solid};
+pub(crate) use view::{Chrome, StepContent, frame, outline, solid};
 
 mod fields;
 mod focus;
 mod keys;
-mod submit;
 mod view;
 
 /// Tab (`true`) or Shift-Tab between fields.
@@ -51,14 +48,8 @@ pub(crate) enum Effect {
     Moved,
     /// Close the flow; the draft is dropped.
     Cancel,
-    /// Ask before dropping a dirty draft.
-    ConfirmDiscard,
     /// Start the submission.
     Submit,
-    /// Run the failed phase again.
-    Retry(usize),
-    /// The done screen's action.
-    Finish,
     /// Move focus: `true` forward.
     Focus(bool),
 }
@@ -68,9 +59,7 @@ pub(crate) enum Effect {
 pub(crate) struct Flow {
     steps: Vec<&'static str>,
     current: usize,
-    dirty: bool,
     attempted: bool,
-    pub(crate) submission: Submission,
 }
 
 impl Flow {
@@ -79,9 +68,7 @@ impl Flow {
         Self {
             steps: steps.to_vec(),
             current: 0,
-            dirty: false,
             attempted: false,
-            submission: Submission::Idle,
         }
     }
 
@@ -103,17 +90,6 @@ impl Flow {
         self.attempted
     }
 
-    /// Records that the draft holds something worth confirming before discard.
-    pub(crate) fn touch(&mut self) {
-        self.dirty = true;
-    }
-
-    /// Marks the draft as saved or empty again.
-    pub(crate) fn clean(&mut self) {
-        self.dirty = false;
-        self.attempted = false;
-    }
-
     /// Reveals field errors, as after pressing a blocked primary button.
     pub(crate) fn attempt(&mut self) {
         self.attempted = true;
@@ -128,66 +104,25 @@ impl Flow {
         }
     }
 
-    /// Applies `nav`. `blocked` is why the current step cannot advance, if so.
-    pub(crate) fn update(&mut self, nav: Nav, blocked: Option<&str>) -> Effect {
+    /// Applies a navigation action. The owner decides whether to perform
+    /// submission and whether closing needs discard confirmation.
+    pub(crate) fn update(&mut self, nav: Nav, blocked: bool) -> Effect {
         match nav {
-            Nav::Next => return Effect::Focus(true),
-            Nav::Previous => return Effect::Focus(false),
-            Nav::Discard => return Effect::Cancel,
-            _ => {}
-        }
-        if self.submission.is_busy() {
-            return Effect::None;
-        }
-        if matches!(self.submission, Submission::Done) {
-            return match nav {
-                Nav::Primary => Effect::Finish,
-                _ => Effect::None,
-            };
-        }
-        match nav {
-            Nav::Primary => self.primary(blocked),
-            Nav::Back => self.back(),
-            Nav::Esc | Nav::Cancel => self.cancel(),
-            Nav::Edit(index) if index < self.current => {
-                self.submission = Submission::Idle;
-                self.go(index)
+            Nav::Next => Effect::Focus(true),
+            Nav::Previous => Effect::Focus(false),
+            Nav::Esc | Nav::Cancel | Nav::Discard => Effect::Cancel,
+            Nav::Primary if blocked => {
+                self.attempt();
+                Effect::None
             }
-            _ => Effect::None,
-        }
-    }
-
-    fn primary(&mut self, blocked: Option<&str>) -> Effect {
-        if let Some(index) = self.submission.failed() {
-            self.submission.reset_phase(index);
-            return Effect::Retry(index);
-        }
-        if blocked.is_some() {
-            self.attempted = true;
-            return Effect::None;
-        }
-        if self.is_last() {
-            return Effect::Submit;
-        }
-        self.go(self.current + 1)
-    }
-
-    fn back(&mut self) -> Effect {
-        if matches!(self.submission, Submission::Running(_)) {
-            self.submission = Submission::Idle;
-            return Effect::Moved;
-        }
-        match self.current.checked_sub(1) {
-            Some(previous) => self.go(previous),
-            None => self.cancel(),
-        }
-    }
-
-    fn cancel(&self) -> Effect {
-        if self.dirty {
-            Effect::ConfirmDiscard
-        } else {
-            Effect::Cancel
+            Nav::Primary if self.is_last() => Effect::Submit,
+            Nav::Primary => self.go(self.current + 1),
+            Nav::Back => match self.current.checked_sub(1) {
+                Some(previous) => self.go(previous),
+                None => Effect::Cancel,
+            },
+            Nav::Edit(index) if index < self.current => self.go(index),
+            Nav::Edit(_) => Effect::None,
         }
     }
 

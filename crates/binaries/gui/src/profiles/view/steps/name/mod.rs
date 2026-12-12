@@ -15,17 +15,20 @@ use super::{intro, stack};
 
 pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let error = shown(app, form, Step::Name, Field::Name);
-    stack(vec![
-        intro(
+    let mut items = Vec::new();
+    if form.wizard {
+        items.push(intro(
             l,
-            "Give this model a short name. You will pick it by this name when you start a session.",
-        ),
-        field(
-            l,
-            "Profile name",
-            Some("Based on the model; change it if you like."),
-            error,
-            input(l, "name", &form.name, ProfilesMsg::Name),
-        ),
-    ])
+            "You will pick the profile by this name when you start a session.",
+        ));
+    }
+    items.push(field(
+        l,
+        "Profile name",
+        form.wizard
+            .then_some("Based on the model; change it if you like."),
+        error,
+        input(l, "name", &form.name, ProfilesMsg::Name).id("profile-name"),
+    ));
+    stack(items)
 }

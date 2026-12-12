@@ -5,8 +5,9 @@ use event_records::re_exports::BlobDigest;
 use id_base::MasterId;
 use protocol::{
     AllowRuleW, ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, DeviceInfo, End,
-    ErrorDetail, InviteCreated, InviteInfoW, IsSelf, MasterInfo, PreconditionCurrent, ProjectInfo,
-    ServerBody, SessionDetail, SessionSummary, StopAccepted, WireActor, WireError, WorkItemDetail,
+    ErrorDetail, InviteCreated, InviteInfoW, IsSelf, MAX_APPROVAL_TIMEOUT_S,
+    MIN_APPROVAL_TIMEOUT_S, MasterInfo, PreconditionCurrent, ProjectInfo, ServerBody,
+    SessionDetail, SessionSummary, StopAccepted, WireActor, WireError, WorkItemDetail,
     WorkItemPayload, WorkItemSummary,
 };
 
@@ -202,11 +203,27 @@ fn master_info(info: MasterInfo) -> MasterInfoView {
 }
 
 fn session_detail(master: MasterId, detail: SessionDetail) -> Result<SessionDetailView, Error> {
+    let approval_timeout = detail
+        .policy
+        .approval_timeout_s
+        .map(|seconds| {
+            if !(MIN_APPROVAL_TIMEOUT_S..=MAX_APPROVAL_TIMEOUT_S).contains(&seconds) {
+                return Err(client_state_err!(
+                    Invalid {
+                        field: "approval_timeout_s"
+                    },
+                    "session approval timeout is out of range"
+                ));
+            }
+            Ok(std::time::Duration::from_secs(u64::from(seconds)))
+        })
+        .transpose()?;
     Ok(SessionDetailView {
         row: session_row(master, detail.session)?,
         mode: Mode::from_code(detail.policy.mode.get()),
         default_profile: detail.policy.default_profile,
         active_leaf: detail.active_leaf,
+        approval_timeout,
         allow_rules: detail.policy.allow_rules.iter().map(session_rule).collect(),
     })
 }

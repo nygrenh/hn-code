@@ -1,116 +1,84 @@
-//! The wizard page: its frame, the submission and the done screen.
-#![expect(unused_imports, reason = "convention prelude import")]
+//! Profile creation wizard and its submission progress.
 use crate::prelude::*;
 
-use crate::ui::Spacing;
-
-use iced::widget::{Space, column, container, row};
-use iced::{Center, Element, Fill};
+use iced::Element;
 
 use crate::app::{App, Message};
 use crate::ui::Ctx;
-use crate::wizard::{Chrome, Nav, Submission, Surface, done_screen, frame, outline};
+use crate::wizard::{Chrome, Nav, StepContent, frame};
 
-use super::super::{Field, ProfileForm, ProfilesMsg, Step};
+use super::super::{Field, ProfileForm, ProfilesMsg, Step, ValidationIssue};
 use super::{msg, steps};
 
 fn nav(nav: Nav) -> Message {
     msg(ProfilesMsg::Nav(nav))
 }
 
-/// The message about `field`, once it is worth showing: the user pressed the
-/// primary button, or typed something that cannot be right.
+/// Displays local validation inline on edits and after an invalid wizard step.
 pub(super) fn shown(app: &App, form: &ProfileForm, step: Step, field: Field) -> Option<String> {
     let live = match field {
         Field::BaseUrl | Field::Limits | Field::Reasoning | Field::Routing => true,
         Field::Name => !form.name.trim().is_empty(),
         _ => false,
     };
-    if !live && !form.flow.attempted() {
+    if !form.editing_form() && !live && !form.flow.attempted() {
         return None;
     }
     app.profile_issue(form, step, field)
 }
 
-pub(super) fn page<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
-    if matches!(form.flow.submission, Submission::Done) {
-        return crate::ui::Modal::new(
-            l,
-            "Model profiles",
-            crate::ui::ModalSize::Medium,
-            done(app, l, form),
-            [],
-            None,
-        )
-        .into();
-    }
-    let step = form.current_step();
-    let primary = if step != Step::Review {
-        "Next"
-    } else if form.fresh {
-        "Create profile"
-    } else {
-        "Save changes"
-    };
-    let title = if form.fresh {
-        "Add a model profile"
-    } else {
-        "Edit model profile"
-    };
-    let chrome = Chrome {
-        title,
-        flow: &form.flow,
-        body: steps::body(app, l, form, step),
-        primary,
-        blocked: app.profile_blocked(form),
-        cancel: Some("Cancel"),
-        back: true,
-        wrap: nav,
-    };
-    frame(l, chrome, Surface::Overlay)
+pub(super) fn progress<'a>(
+    l: Ctx,
+    submission: &crate::form::Submission<super::super::Task, super::super::SubmitIssue>,
+) -> Element<'a, Message> {
+    crate::form::progress(
+        l,
+        submission,
+        |phase| phase.label().into(),
+        super::super::SubmitIssue::wording,
+    )
 }
 
-fn done<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
-    let name = form
-        .editing
-        .as_ref()
-        .map_or_else(|| form.name.clone(), |e| e.original.name.clone());
-    let master = app.profile_master_label(form.target(&app.model));
-    if !form.fresh {
-        let done = done_screen(
-            l,
-            format!("Saved {name}"),
-            format!("The changes are stored on {master}."),
-            "Close",
-            nav(Nav::Primary),
-        );
-        return done;
-    }
-    if app.profile_returns() {
-        let detail = format!("{name} is stored on {master}. It is selected in your wizard.");
-        return done_screen(
-            l,
-            format!("{name} is ready"),
-            detail,
-            "Back to the wizard",
-            nav(Nav::Primary),
-        );
-    }
-    let detail = format!(
-        "{name} is stored on {master}. Next, point hn-code at a project so you can start a conversation."
-    );
-    let main = done_screen(
+pub(super) fn page<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
+    let step = form.current_step();
+    let body = match &form.submission {
+        Some(submission) if form.submitting_request() => {
+            StepContent::Submitting(progress(l, submission))
+        }
+        Some(submission) => StepContent::Retry(progress(l, submission)),
+        None => StepContent::Fields(steps::body(app, l, form, step)),
+    };
+    frame(
         l,
-        format!("{name} is ready"),
-        detail,
-        "Use it in a project",
-        nav(Nav::Primary),
-    );
-    column![
-        container(main).height(Fill),
-        row![Space::new().width(Fill), outline(l, "Close", nav(Nav::Esc)),].align_y(Center),
-    ]
-    .spacing(Spacing::Md.pixels())
-    .height(Fill)
-    .into()
+        Chrome {
+            title: "Add a model profile",
+            flow: &form.flow,
+            body,
+            primary: if step == Step::Review {
+                "Create profile"
+            } else {
+                "Next"
+            },
+            blocked: app.profile_blocked(form),
+            cancel: Some("Cancel"),
+            back: true,
+            wrap: nav,
+        },
+    )
+}
+
+pub(in crate::profiles) fn focus_invalid(issue: ValidationIssue) -> iced::Task<Message> {
+    use iced::widget::operation::focus;
+
+    match issue {
+        ValidationIssue::Name | ValidationIssue::NameTooLong | ValidationIssue::NameTaken => {
+            focus("profile-name")
+        }
+        ValidationIssue::Model => focus("profile-model"),
+        ValidationIssue::BaseUrl => focus("profile-address"),
+        ValidationIssue::KeyRequired | ValidationIssue::ReplacementKeyRequired => {
+            focus("profile-api-key")
+        }
+        _ => crate::wizard::focus_first(),
+    }
 }

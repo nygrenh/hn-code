@@ -320,6 +320,7 @@ fn session_detail_reply_keeps_policy_rule_ids_and_unknown_matchers() {
     let [IntentStatus::Completed(IntentReply::SessionDetail(detail))] = found.as_slice() else {
         panic!("detail, got {found:?}");
     };
+    assert_eq!(detail.approval_timeout, None);
     let rules = &detail.allow_rules;
     assert_eq!(rules.len(), 2);
     assert_eq!(rules[0].id, known);
@@ -332,4 +333,50 @@ fn session_detail_reply_keeps_policy_rule_ids_and_unknown_matchers() {
         rules[1].matcher, None,
         "an unknown matcher is kept, not dropped"
     );
+}
+
+#[test]
+fn session_detail_validates_and_converts_approval_timeout() {
+    use hn_code_client_state::view::IntentFailure;
+    use protocol::{MAX_APPROVAL_TIMEOUT_S, MIN_APPROVAL_TIMEOUT_S, SessionDetail, SessionPolicyW};
+
+    for (seconds, valid) in [
+        (MIN_APPROVAL_TIMEOUT_S, true),
+        (MAX_APPROVAL_TIMEOUT_S, true),
+        (MIN_APPROVAL_TIMEOUT_S - 1, false),
+        (MAX_APPROVAL_TIMEOUT_S + 1, false),
+    ] {
+        let mut harness = Harness::ready();
+        let (id, effects) = harness.intent(Intent::Read(ReadRequest::GetSession(
+            crate::common::qsession(),
+        )));
+        let corr = sends(&effects)[0].parts.corr;
+        let effects = harness.reply(
+            corr,
+            ServerBody::SessionDetail(SessionDetail {
+                session: summary(SESSION, "a", 5),
+                head_hash: None,
+                active_leaf: None,
+                policy: SessionPolicyW {
+                    mode: protocol::Mode::new(0),
+                    default_profile: None,
+                    allow_rules: vec![],
+                    approval_timeout_s: Some(seconds),
+                    as_of_seq: 3,
+                },
+                worktree: None,
+            }),
+        );
+        let found = statuses(&effects, id);
+        match found.as_slice() {
+            [IntentStatus::Completed(IntentReply::SessionDetail(detail))] if valid => {
+                assert_eq!(
+                    detail.approval_timeout,
+                    Some(std::time::Duration::from_secs(u64::from(seconds))),
+                );
+            }
+            [IntentStatus::Failed(IntentFailure::MalformedResponse)] if !valid => {}
+            _ => panic!("unexpected approval timeout status {found:?}"),
+        }
+    }
 }

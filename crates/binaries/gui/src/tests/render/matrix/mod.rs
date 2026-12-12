@@ -6,18 +6,18 @@ use std::path::PathBuf;
 
 use client_present::Wording;
 use client_state::re_exports::{DeviceId, MasterId, ProfileId, SessionId};
-use client_state::view::{IntentFailure, Q};
+use client_state::view::{IntentFailure, ProfileParams, ProfileView, ProviderView, Q};
 use iced::advanced::widget::Id;
 use iced::{Event, Rectangle, Size, mouse};
 
 use crate::app::layers::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
 use crate::app::{App, Confirmation, Message, NameEdit, Severity};
-use crate::connection::{AddForm, ConnMsg, DeviceWizard, RemoveAsk};
+use crate::connection::{AddForm, ConnMsg, DeviceName, DeviceWizard, RemoveAsk};
 use crate::model::Model;
 use crate::palette::PaletteMsg;
 use crate::persist::UiState;
-use crate::profiles::{ProfilesMsg, Rekey};
-use crate::projects::wizard::{Kind, WizardMsg};
+use crate::profiles::ProfilesMsg;
+use crate::projects::wizard::{Kind, Wait, WizardMsg};
 use crate::projects::{CatalogMsg, DialogMsg};
 use crate::settings::{CODE_FONT, SettingsMsg, ThemeMode, UI_FONT};
 use crate::theme::Pal;
@@ -47,9 +47,11 @@ enum Surface {
     RenameProject,
     NewProject,
     NewSession,
+    SessionSettings,
     Profiles,
     NewProfile,
-    Rekey,
+    EditProfile,
+    ReplaceKey,
     FirstRun,
     Setup,
     Choices,
@@ -66,7 +68,7 @@ enum Surface {
     Work,
 }
 
-const SURFACES: [(&str, Surface); 31] = [
+const SURFACES: [(&str, Surface); 33] = [
     ("main", Surface::Main),
     ("offline", Surface::Offline),
     ("palette", Surface::Palette),
@@ -81,9 +83,11 @@ const SURFACES: [(&str, Surface); 31] = [
     ("rename-project", Surface::RenameProject),
     ("new-project", Surface::NewProject),
     ("new-session", Surface::NewSession),
+    ("session-settings", Surface::SessionSettings),
     ("profiles", Surface::Profiles),
     ("new-profile", Surface::NewProfile),
-    ("replace-key", Surface::Rekey),
+    ("edit-profile", Surface::EditProfile),
+    ("replace-key", Surface::ReplaceKey),
     ("first-run", Surface::FirstRun),
     ("setup", Surface::Setup),
     ("choices", Surface::Choices),
@@ -181,9 +185,10 @@ fn fixture(
         Surface::Masters => drop(app.update(Message::Connection(ConnMsg::Open))),
         Surface::Connection => app.layers.set_connect_form(Some(AddForm::default())),
         Surface::Device => app.layers.set_device(Some(DeviceWizard::new(Some(master)))),
-        Surface::RenameDevice => app
-            .layers
-            .set_device_rename(Some(NameEdit::new(device, "Work laptop".into()))),
+        Surface::RenameDevice => {
+            app.layers
+                .set_device_rename(Some(DeviceName::new(device, "Work laptop".into(), false)))
+        }
         Surface::RevokeDevice => app.layers.set_revoke_device(Some(device)),
         Surface::RemoveMaster => app.layers.set_remove_master(Some(RemoveAsk {
             master,
@@ -195,13 +200,46 @@ fn fixture(
         Surface::RenameProject => app
             .layers
             .set_project_rename(Some(NameEdit::new(project, "Work".into()))),
-        Surface::NewProject => app.wizard_update(WizardMsg::Open(Kind::Project)),
+        Surface::NewProject => {
+            drop(app.update(Message::Catalog(CatalogMsg::Dialog(DialogMsg::Open))));
+            drop(app.update(Message::Catalog(CatalogMsg::Dialog(DialogMsg::AddProject))));
+            app.wizard_update(WizardMsg::Folder("relative/path".into()));
+        }
+        Surface::SessionSettings => {
+            let session = app.active.expect("demo session");
+            app.wizard_update(WizardMsg::Open(Kind::Settings(session)));
+            app.layers.wizard_mut().expect("settings form").existing = Some(Vec::new());
+            app.wizard_update(WizardMsg::Wait(Wait::Seconds));
+            app.wizard_update(WizardMsg::WaitSeconds("invalid".into()));
+        }
         Surface::NewSession => app.wizard_update(WizardMsg::Open(Kind::Session)),
         Surface::Profiles => drop(app.update(Message::Profiles(ProfilesMsg::Open))),
-        Surface::NewProfile => drop(app.update(Message::Profiles(ProfilesMsg::Add))),
-        Surface::Rekey => app
-            .layers
-            .set_rekey(Some(Rekey::new(master, ProfileId::from_bytes([9; 16])))),
+        Surface::NewProfile | Surface::EditProfile | Surface::ReplaceKey => {
+            let profile = ProfileId::from_bytes([9; 16]);
+            app.catalog
+                .offers
+                .entry(master)
+                .or_default()
+                .profiles
+                .push(ProfileView {
+                    id: Q::new(master, profile),
+                    name: "Local model".into(),
+                    model: "mock-model".into(),
+                    provider: ProviderView::OpenAi,
+                    base_url: None,
+                    params: ProfileParams::default(),
+                    has_secret: true,
+                    revision: 1,
+                });
+            drop(app.update(Message::Profiles(ProfilesMsg::Open)));
+            let owner = app.layers.profile_owner().expect("profiles layer");
+            let action = match surface {
+                Surface::EditProfile => ProfilesMsg::EditStart(owner, master, profile),
+                Surface::ReplaceKey => ProfilesMsg::RekeyFrom(owner, master, profile),
+                _ => ProfilesMsg::Add(owner),
+            };
+            drop(app.update(Message::Profiles(action)));
+        }
         Surface::FirstRun => {
             app.onboarding.enabled = true;
             app.connection.masters.clear();
@@ -625,16 +663,12 @@ async fn production_render_matrix() {
                             app.layers.top().is_some(),
                             "{case}: missing production layer"
                         );
-                        if matches!(surface, Surface::Setup) {
+                        if matches!(surface, Surface::Setup | Surface::FirstRun) {
                             assert!(
                                 probe.text().any(|text| text == "Setup"),
                                 "{case}: missing setup checklist"
                             );
-                        } else if matches!(surface, Surface::FirstRun) {
-                            assert!(
-                                !probe.bars.is_empty(),
-                                "{case}: missing first-run ActionBar"
-                            );
+                            assert!(probe.containers.contains_key(&Id::new(FOOTER_ID)));
                         } else if matches!(
                             surface,
                             Surface::Sidebar
@@ -657,6 +691,24 @@ async fn production_render_matrix() {
                         }
                     }
                     verify(&probe, viewport, &case);
+                    if matches!(
+                        surface,
+                        Surface::NewProject
+                            | Surface::SessionSettings
+                            | Surface::EditProfile
+                            | Surface::ReplaceKey
+                            | Surface::RenameDevice
+                    ) {
+                        let footer = probe.containers[&Id::new(FOOTER_ID)];
+                        for label in ["Cancel", "Save"] {
+                            assert!(
+                                probe.text_regions(viewport, None).any(|(bounds, text)| {
+                                    text == label && within(bounds, footer)
+                                }),
+                                "{case}: missing {label} in form footer"
+                            );
+                        }
+                    }
                     verify_live(surface, &probe, viewport, &case);
                     let pal = Pal::new(dark);
                     let animated_modal = matches!(surface, Surface::Settings | Surface::Palette);

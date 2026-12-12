@@ -15,7 +15,7 @@ use crate::ui::{Ctx, MONO};
 use crate::units::{per_mtok, tokens};
 use crate::wizard::field;
 
-use super::super::super::{Field, ProfileForm, ProfilesMsg, Step};
+use super::super::super::{Field, Picker, ProfileForm, ProfilesMsg, Step};
 use super::super::page::shown;
 use super::super::{input, msg, small};
 use super::{disclosure, intro, stack};
@@ -36,8 +36,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
         items.push(list::catalogue(
             l,
             form,
-            &form.query,
-            ProfilesMsg::Query,
+            Picker::Primary,
             ProfilesMsg::PickModel,
             "Use",
             &[form.model.trim()],
@@ -58,7 +57,8 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                 "Model id",
                 Some("The exact id from the provider, for example anthropic/claude-sonnet-4."),
                 model_error,
-                input(l, "provider/model-name", &form.model, ProfilesMsg::Model),
+                input(l, "provider/model-name", &form.model, ProfilesMsg::Model)
+                    .id("profile-model"),
             ));
         } else if let Some(why) = model_error {
             items.push(l.label(why, 12.0, p.red).into());
@@ -70,7 +70,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             "Model id",
             Some("The model name your server expects. Examples: gpt-4o, llama3."),
             model_error,
-            input(l, "gpt-4o", &form.model, ProfilesMsg::Model),
+            input(l, "gpt-4o", &form.model, ProfilesMsg::Model).id("profile-model"),
         ));
     }
     items.push(limits(app, l, form));

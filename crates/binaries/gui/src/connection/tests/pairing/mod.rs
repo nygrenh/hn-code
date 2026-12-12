@@ -68,7 +68,7 @@ fn submitting_for_a_registered_master_sends_pair_and_clears_the_field() {
     assert_eq!(*to, master());
     assert_eq!(ticket.invite_id, invite_id());
     assert_eq!(ticket.device_kind, DeviceKind::Gui);
-    assert!(app.layers.add_draft().unwrap().uri.is_blank());
+    assert!(app.layers.add_draft().unwrap().values().uri.is_blank());
     assert_eq!(app.connection.pairing, Some(master()));
 }
 
@@ -80,7 +80,7 @@ fn malformed_submit_sends_nothing_and_keeps_the_link_for_correction() {
     send(&mut app, ConnMsg::InviteText(secret(LINK)));
     submit(&mut app);
     assert!(recorder.take().is_empty());
-    assert!(!app.layers.add_draft().unwrap().uri.is_blank());
+    assert!(!app.layers.add_draft().unwrap().values().uri.is_blank());
     assert!(
         app.layers.add_draft().is_some(),
         "the form stays for another paste"
@@ -101,7 +101,7 @@ fn a_new_master_without_a_running_client_is_refused() {
     send(&mut app, ConnMsg::InviteText(secret(&uri())));
     submit(&mut app);
     assert!(recorder.take().is_empty());
-    assert!(app.layers.add_draft().unwrap().uri.is_blank());
+    assert!(app.layers.add_draft().unwrap().values().uri.is_blank());
     assert!(status(&app).contains("Restart hn-code"));
     assert_eq!(app.connection.pairing, None);
 }
@@ -117,6 +117,7 @@ fn secrets_never_appear_in_debug_output() {
     let invite = invite::parse(&secret(&uri()), "", "laptop").unwrap();
     assert!(!format!("{invite:?}").contains(CODE_HEX));
     send(&mut app, ConnMsg::Show(master()));
+    send(&mut app, ConnMsg::AddCancel);
     let new = NewInvite {
         id: invite_id(),
         expires_at: at(),
@@ -124,8 +125,10 @@ fn secrets_never_appear_in_debug_output() {
     };
     assert!(!format!("{new:?}").contains(CODE_HEX));
     send(&mut app, ConnMsg::ConnectDevice);
-    let origin = app.layers.device_id().unwrap();
-    app.device_created(origin, new);
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    dev(&mut app, DeviceMsg::Nav(Nav::Primary));
+    let binding = app.device_submission_binding(IntentId::new(3)).unwrap();
+    app.device_created(binding, new);
     assert!(!format!("{app:?}").contains(CODE_HEX));
 }
 
@@ -223,7 +226,7 @@ fn pairing_completion_preserves_a_replacement_connection_form() {
     );
     assert_eq!(app.layers.add_draft_id(), Some(replacement));
     assert_eq!(
-        app.layers.add_draft().unwrap().uri.expose(),
+        app.layers.add_draft().unwrap().values().uri.expose(),
         "new link draft"
     );
 }

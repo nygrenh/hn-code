@@ -1,73 +1,41 @@
-//! Leaving a wizard: the question after a partial commit, and what to remove.
+//! Closing a form and cleaning up an acknowledged partial session.
 use crate::prelude::*;
 
-use client_state::view::{ConflictResolution, Intent, Mutation};
+use client_state::view::{Intent, IntentId, IntentReply, IntentStatus, Mutation, Q};
 
 use crate::app::App;
-use crate::wizard::{Effect, Nav, Submission};
+use crate::wizard::Nav;
 
 use super::Leave;
 
 impl App {
-    /// Whether `nav` asks to close the wizard rather than to step back.
     pub(super) fn wizard_closes(&self, nav: Nav) -> bool {
-        if self.layers.wizard().is_none() {
-            return false;
-        }
-
         matches!(nav, Nav::Cancel | Nav::Esc)
     }
 
-    pub(crate) fn wizard_done(&self, w: &super::Wizard) -> bool {
-        matches!(w.flow.submission, Submission::Done)
-    }
-
-    /// Handles a request to close: closes at once, or asks first.
-    pub(super) fn wizard_close(&mut self, nav: Nav) {
-        let Some(w) = self.layers.wizard_mut() else {
+    pub(super) fn wizard_close(&mut self, _nav: Nav) {
+        let Some(w) = self.layers.wizard() else {
             return;
         };
-        if matches!(w.flow.submission, Submission::Done) {
-            self.layers.set_wizard(None);
-        } else if w.busy() || w.partial() {
+        if w.busy() || w.partial() {
             self.layers
                 .set_confirmation(Some(crate::app::Confirmation::LeaveWizard));
+        } else if w.dirty() {
+            self.ask_discard();
         } else {
-            match w.flow.update(nav, None) {
-                Effect::Cancel => {
-                    self.wizard_drop_conflict();
-                    self.layers.set_wizard(None);
-                }
-                Effect::ConfirmDiscard => self.ask_discard(),
-                _ => {}
-            }
+            self.wizard_discard();
         }
     }
 
-    /// Drops a change the master held back, when the user gives it up.
-    pub(super) fn wizard_drop_conflict(&mut self) {
-        let Some(w) = self.layers.wizard_mut().filter(|w| w.conflict) else {
+    pub(super) fn wizard_discard(&mut self) {
+        let Some(owner) = self.layers.wizard_id() else {
             return;
         };
-        let (master, pending) = (w.master, w.pending.take());
-        w.conflict = false;
-        if let (Some(master), Some(intent), Some(sink)) = (master, pending, &self.sink) {
-            let resolution = ConflictResolution::Discard;
-            drop(sink.submit(Intent::ResolveConflict {
-                master,
-                intent,
-                resolution,
-            }));
-        }
+        self.complete_form(owner, None);
     }
 
-    /// Applies the answer to the leave question.
     pub(super) fn wizard_leave(&mut self, choice: Leave) {
-        let Some((busy, session, project)) = self
-            .layers
-            .wizard()
-            .map(|w| (w.busy(), w.created, w.registered))
-        else {
+        let Some((busy, session)) = self.layers.wizard().map(|w| (w.busy(), w.created)) else {
             return;
         };
         self.layers.set_confirmation(None);
@@ -81,18 +49,85 @@ impl App {
                 );
             }
             Leave::Keep => {}
-            Leave::Remove => {
-                if let Some(session) = session {
-                    let delete = Intent::Mutate(Mutation::DeleteSession { session });
-                    self.submit(delete);
-                }
-                if let Some(project) = project {
-                    let archive = Intent::Mutate(Mutation::ArchiveProject { project });
-                    self.submit(archive);
+            Leave::Remove if !busy => {
+                if session.is_some()
+                    || self
+                        .layers
+                        .wizard()
+                        .is_some_and(|w| w.confirmed_project.is_some())
+                {
+                    self.wizard_remove_partial();
+                    return;
                 }
             }
+            Leave::Remove => return,
         }
-        self.wizard_drop_conflict();
-        self.layers.set_wizard(None);
+        self.wizard_discard();
+    }
+
+    fn wizard_remove_partial(&mut self) {
+        let Some(w) = self.layers.wizard_mut() else {
+            return;
+        };
+        let request = match (w.created, w.confirmed_project) {
+            (Some(session), _) => Mutation::DeleteSession { session },
+            (None, Some(project)) => Mutation::ArchiveProject { project },
+            (None, None) => {
+                self.wizard_discard();
+                return;
+            }
+        };
+        let master = request.master();
+        let sent = self
+            .sink
+            .as_ref()
+            .and_then(|sink| match sink.submit(Intent::Mutate(request)) {
+                Ok(id) => Some(Q::new(master, id)),
+                Err(error) => {
+                    tracing::warn!(%error, "could not submit partial session cleanup");
+                    None
+                }
+            });
+        w.cleanup = sent;
+        w.cleanup_failed = sent.is_none();
+        if w.cleanup_failed {
+            self.layers
+                .set_confirmation(Some(crate::app::Confirmation::LeaveWizard));
+        }
+    }
+
+    pub(super) fn wizard_cleanup_event(&mut self, id: IntentId, status: &IntentStatus) -> bool {
+        let Some(w) = self
+            .layers
+            .wizard_mut()
+            .filter(|w| w.cleanup.is_some_and(|pending| *pending.id() == id))
+        else {
+            return false;
+        };
+        match status {
+            IntentStatus::Completed(IntentReply::SessionDeleted(session, _))
+                if w.created == Some(*session) =>
+            {
+                w.cleanup = None;
+                w.created = None;
+                self.forget_session(*session);
+                self.wizard_remove_partial();
+            }
+            IntentStatus::Completed(IntentReply::Project(project, _))
+                if w.confirmed_project == Some(project.id) && project.archived =>
+            {
+                w.cleanup = None;
+                w.confirmed_project = None;
+                self.wizard_discard();
+            }
+            IntentStatus::Failed(_) | IntentStatus::Completed(_) => {
+                w.cleanup = None;
+                w.cleanup_failed = true;
+                self.layers
+                    .set_confirmation(Some(crate::app::Confirmation::LeaveWizard));
+            }
+            _ => {}
+        }
+        true
     }
 }

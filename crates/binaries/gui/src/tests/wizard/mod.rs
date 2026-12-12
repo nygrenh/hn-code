@@ -1,10 +1,10 @@
-//! The shared wizard component: navigation, discard, blocked primary, phases, keys.
+//! Creation wizard navigation, blocked steps, keys and chrome.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use iced::keyboard::{self, Key, Location, Modifiers, key};
 
-use crate::wizard::{Effect, Flow, Nav, PhaseState, Submission, nav_key};
+use crate::wizard::{Effect, Flow, Nav, nav_key};
 
 fn flow() -> Flow {
     Flow::new(&["Provider", "Model", "Review"])
@@ -26,109 +26,71 @@ fn press(named: key::Named, modifiers: Modifiers) -> iced::Event {
 #[test]
 fn primary_advances_and_back_returns_without_cancelling() {
     let mut f = flow();
-    f.touch();
-    assert_eq!(f.update(Nav::Primary, None), Effect::Moved);
+    assert_eq!(f.update(Nav::Primary, false), Effect::Moved);
     assert_eq!(f.current(), 1);
-    assert_eq!(f.update(Nav::Back, None), Effect::Moved);
+    assert_eq!(f.update(Nav::Back, false), Effect::Moved);
     assert_eq!(f.current(), 0);
-    assert_eq!(f.update(Nav::Primary, None), Effect::Moved);
-    assert_eq!(f.update(Nav::Primary, None), Effect::Moved);
+    assert_eq!(f.update(Nav::Primary, false), Effect::Moved);
+    assert_eq!(f.update(Nav::Primary, false), Effect::Moved);
     assert!(f.is_last());
 }
 
 #[test]
-fn escape_asks_to_discard_without_stepping_back() {
+fn escape_requests_close_without_stepping_back() {
     let mut f = flow();
-    f.touch();
-    f.update(Nav::Primary, None);
-    assert_eq!(f.update(Nav::Esc, None), Effect::ConfirmDiscard);
+    f.update(Nav::Primary, false);
+    assert_eq!(f.update(Nav::Esc, false), Effect::Cancel);
     assert_eq!(f.current(), 1);
-    assert_eq!(f.update(Nav::Discard, None), Effect::Cancel);
+    assert_eq!(f.update(Nav::Discard, false), Effect::Cancel);
 }
 
 #[test]
-fn a_clean_first_step_cancels_without_asking() {
+fn first_step_allows_cancel_via_escape_or_cancel_pressed() {
     let mut f = flow();
-    assert_eq!(f.update(Nav::Esc, None), Effect::Cancel);
+    assert_eq!(f.update(Nav::Esc, false), Effect::Cancel);
     let mut f = flow();
-    assert_eq!(f.update(Nav::Cancel, None), Effect::Cancel);
+    assert_eq!(f.update(Nav::Cancel, false), Effect::Cancel);
 }
 
 #[test]
 fn a_blocked_primary_stays_put_and_reveals_errors() {
     let mut f = flow();
     assert!(!f.attempted());
-    let blocked = Some("Choose a provider");
-    assert_eq!(f.update(Nav::Primary, blocked), Effect::None);
+    assert_eq!(f.update(Nav::Primary, true), Effect::None);
     assert_eq!(f.current(), 0);
     assert!(f.attempted());
-    assert_eq!(f.update(Nav::Primary, None), Effect::Moved);
+    assert_eq!(f.update(Nav::Primary, false), Effect::Moved);
     assert!(!f.attempted(), "a new step starts without errors");
 }
 
 #[test]
 fn the_review_edit_link_jumps_back_and_keeps_going_forward_possible() {
     let mut f = flow();
-    f.update(Nav::Primary, None);
-    f.update(Nav::Primary, None);
-    assert_eq!(f.update(Nav::Edit(0), None), Effect::Moved);
+    f.update(Nav::Primary, false);
+    f.update(Nav::Primary, false);
+    assert_eq!(f.update(Nav::Edit(0), false), Effect::Moved);
     assert_eq!(f.current(), 0);
     assert_eq!(
-        f.update(Nav::Edit(2), None),
+        f.update(Nav::Edit(2), false),
         Effect::None,
         "only earlier steps"
     );
 }
 
 #[test]
-fn submitting_runs_phases_and_a_failed_phase_can_be_retried() {
+fn primary_on_review_requests_submission_and_leaves_navigation_in_place() {
     let mut f = flow();
-    f.update(Nav::Primary, None);
-    f.update(Nav::Primary, None);
-    assert_eq!(f.update(Nav::Primary, None), Effect::Submit);
-    f.submission.start(&["Register project", "Create session"]);
-    assert!(f.submission.is_busy());
-    assert_eq!(f.update(Nav::Esc, None), Effect::None, "no exit while busy");
-    assert_eq!(f.update(Nav::Cancel, None), Effect::None);
-    f.submission.set(0, PhaseState::Done);
-    assert_eq!(f.submission.phases()[1].state, PhaseState::Running);
-    f.submission.set(
-        1,
-        PhaseState::Failed(crate::wizard::PhaseFailure::InvalidDraft(
-            "The master is not connected.",
-        )),
-    );
-    assert!(!f.submission.is_busy());
-    assert_eq!(f.submission.failed(), Some(1));
-    assert_eq!(f.update(Nav::Primary, None), Effect::Retry(1));
-    assert!(f.submission.is_busy());
-    f.submission.set(1, PhaseState::Done);
-    assert_eq!(f.submission, Submission::Done);
-    assert_eq!(f.update(Nav::Primary, None), Effect::Finish);
-}
-
-#[test]
-fn back_after_a_failed_submission_returns_to_the_review_with_values_intact() {
-    let mut f = flow();
-    f.touch();
-    f.update(Nav::Primary, None);
-    f.update(Nav::Primary, None);
-    f.update(Nav::Primary, None);
-    f.submission.start(&["Create"]);
-    f.submission.set(
-        0,
-        PhaseState::Failed(crate::wizard::PhaseFailure::InvalidDraft("nope")),
-    );
-    assert_eq!(f.update(Nav::Back, None), Effect::Moved);
-    assert_eq!(f.submission, Submission::Idle);
+    f.update(Nav::Primary, false);
+    f.update(Nav::Primary, false);
+    assert_eq!(f.update(Nav::Primary, false), Effect::Submit);
     assert_eq!(f.current(), 2);
 }
 
 #[test]
 fn tab_keys_request_focus_moves() {
     let mut f = flow();
-    assert_eq!(f.update(Nav::Next, None), Effect::Focus(true));
-    assert_eq!(f.update(Nav::Previous, None), Effect::Focus(false));
+    assert_eq!(f.update(Nav::Next, false), Effect::Focus(true));
+    assert_eq!(f.update(Nav::Previous, false), Effect::Focus(false));
 }
 
 #[test]
@@ -157,38 +119,32 @@ fn keys_map_to_navigation() {
 fn the_frame_builds_for_every_state() {
     use crate::theme::Pal;
     use crate::ui::{Ctx, Look, SizeClass};
-    use crate::wizard::{Chrome, Surface, frame};
+    use crate::wizard::{Chrome, StepContent, frame};
 
     let l = Ctx {
         look: Look::new(Pal::new(true), &crate::settings::Settings::default()),
         size: SizeClass::Medium,
         now: std::time::Instant::now(),
     };
-    let mut f = flow();
-    f.touch();
-    f.update(Nav::Cancel, None);
-    let build = |f: &Flow, blocked: Option<String>| {
+    let f = flow();
+    let body = || iced::widget::text("body").into();
+    for (body, blocked) in [
+        (StepContent::Fields(body()), Some("Fill in the name".into())),
+        (StepContent::Submitting(body()), None),
+        (StepContent::Retry(body()), None),
+    ] {
         drop(frame(
             l,
             Chrome {
                 title: "Test",
-                flow: f,
-                body: iced::widget::text("body").into(),
+                flow: &f,
+                body,
                 primary: "Next",
                 blocked,
                 cancel: Some("Cancel"),
                 back: true,
                 wrap: |_| crate::app::Message::Noop,
             },
-            Surface::Overlay,
         ));
-    };
-    build(&f, Some("Fill in the name".into()));
-    f.submission.start(&["One", "Two"]);
-    build(&f, None);
-    f.submission.set(
-        0,
-        PhaseState::Failed(crate::wizard::PhaseFailure::InvalidDraft("Could not")),
-    );
-    build(&f, None);
+    }
 }

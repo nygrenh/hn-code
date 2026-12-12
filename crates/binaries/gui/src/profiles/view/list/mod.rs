@@ -9,7 +9,7 @@ use client_state::view::ProfileView;
 use iced::Element;
 use iced::widget::column;
 
-use crate::app::{App, Message};
+use crate::app::{App, LayerId, Message};
 use crate::icons::Icon;
 use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, EmptyState, Line, ListRow, Tip};
 
@@ -19,6 +19,7 @@ use super::msg;
 fn profile_line<'a>(
     app: &'a App,
     l: Ctx,
+    owner: LayerId,
     master: MasterId,
     profile: &'a ProfileView,
 ) -> Element<'a, Message> {
@@ -39,13 +40,13 @@ fn profile_line<'a>(
             actions.push(Action::new(
                 "Edit",
                 ActionKind::Primary,
-                ActionState::Enabled(msg(ProfilesMsg::EditStart(master, id))),
+                ActionState::Enabled(msg(ProfilesMsg::EditStart(owner, master, id))),
             ));
         }
         actions.push(Action::new(
             "Replace key",
             ActionKind::Secondary,
-            ActionState::Enabled(msg(ProfilesMsg::RekeyStart(master, id))),
+            ActionState::Enabled(msg(ProfilesMsg::RekeyFrom(owner, master, id))),
         ));
     }
     let kind = super::super::kind::label(app.catalog.offers.get(&master), profile.provider.kind());
@@ -55,7 +56,7 @@ fn profile_line<'a>(
     crate::app::layers::item_gate(body.into(), format!("profile:{master}:{id}"))
 }
 
-pub(super) fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
+pub(super) fn list<'a>(app: &'a App, l: Ctx, owner: LayerId) -> Element<'a, Message> {
     let mut col = column![].spacing(Spacing::Sm.pixels());
     for master in &app.model.masters {
         let reload = msg(ProfilesMsg::Refresh(master.id));
@@ -74,7 +75,7 @@ pub(super) fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
             column(
                 profiles
                     .iter()
-                    .map(|profile| profile_line(app, l, master.id, profile)),
+                    .map(|profile| profile_line(app, l, owner, master.id, profile)),
             )
             .into()
         });

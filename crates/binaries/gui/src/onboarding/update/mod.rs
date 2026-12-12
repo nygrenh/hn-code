@@ -1,152 +1,103 @@
-//! Setup events.
+//! Setup checklist events and qualified handoffs.
+#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{Intent, Mutation};
+use client_state::view::{Intent, Q};
 use iced::Task;
 
-use crate::app::{App, Message};
-use crate::connection::{ConnMsg, Request};
-use crate::wizard::{Effect, Nav};
+use crate::app::{App, Layer, Message};
+use crate::connection::{AddForm, ConnectMode, DeviceName};
 
-use super::facts::{Step, derive};
-use super::{OnbMsg, Screen};
+use super::facts::Status;
+use super::{OnbMsg, Step};
 
 impl App {
-    /// Applies a setup event.
     pub(crate) fn onboarding_update(&mut self, message: OnbMsg) -> Task<Message> {
-        match message {
-            OnbMsg::Nav(Nav::Primary) => return self.onboarding_primary(),
-            OnbMsg::Nav(Nav::Esc) if self.layers.confirmation().is_some() => {
-                self.layers.set_confirmation(None);
+        let owner = match message {
+            OnbMsg::OpenChecklist => {
+                self.layers.set_setup(true);
+                return Task::none();
             }
-            OnbMsg::Nav(nav) => return self.onboarding_cancel(nav),
-            OnbMsg::DeviceName(name) => {
-                if let Some(draft) = &mut self.onboarding.device {
-                    draft.name = Some(name);
-                    self.onboarding.flow.touch();
-                }
-            }
-            OnbMsg::OpenChecklist => self.onboarding.checklist = true,
-            OnbMsg::CloseChecklist => self.onboarding.checklist = false,
-            OnbMsg::Resume => {
-                self.onboarding.checklist = false;
-                self.onboarding.dismissed = false;
-                self.onboarding.active = true;
-            }
-            OnbMsg::OpenChat => self.onboarding_open_chat(),
-            OnbMsg::Retry(master) => {
-                let _ = self.refresh_offers(master);
-            }
-        }
-        Task::none()
-    }
-
-    fn onboarding_cancel(&mut self, nav: Nav) -> Task<Message> {
-        if self.onboarding.checklist {
-            self.onboarding.checklist = false;
+            OnbMsg::CloseChecklist(owner)
+            | OnbMsg::Select(owner, _)
+            | OnbMsg::Open(owner, _)
+            | OnbMsg::Skip(owner, _)
+            | OnbMsg::Retry(owner, _) => owner,
+        };
+        if self.layers.focus_key() != Some(owner) || self.layers.setup_id() != Some(owner) {
             return Task::none();
         }
-        let can_skip = !self.connection.masters.is_empty();
-        match self.onboarding.flow.update(nav, None) {
-            Effect::Cancel if can_skip => self.onboarding_skip(),
-            Effect::Cancel => {
-                self.onboarding.flow.clean();
-                if let Some(form) = self.layers.add_draft_mut() {
-                    drop(form.uri.take());
+        let selected = self.setup_master().map(|master| master.id);
+        match message {
+            OnbMsg::OpenChecklist => {}
+            OnbMsg::CloseChecklist(_) => {
+                self.onboarding.dismissed = true;
+                self.layers.set_setup(false);
+            }
+            OnbMsg::Select(_, master) => {
+                if self.connection.entry(master).is_some() {
+                    self.onboarding.selected = Some(master);
                 }
             }
-            Effect::ConfirmDiscard => self.ask_discard(),
-            Effect::Focus(forward) => return crate::wizard::focus_step(forward),
+            OnbMsg::Open(_, step) if self.onboarding_facts().can_open(step) => {
+                self.onboarding
+                    .skipped
+                    .retain(|entry| *entry != (selected, step));
+                return self.open_setup_step(step);
+            }
+            OnbMsg::Skip(_, step)
+                if step != Step::Master && self.onboarding_facts().status(step) == Status::Todo =>
+            {
+                if !self.onboarding.skipped.contains(&(selected, step)) {
+                    self.onboarding.skipped.push((selected, step));
+                }
+            }
+            OnbMsg::Retry(_, step) => {
+                if let Some(master) = selected {
+                    match self.onboarding_facts().status(step) {
+                        Status::Offline => {
+                            self.submit(Intent::Connect(master));
+                        }
+                        Status::Failed if step == Step::Model => {
+                            self.refresh_offers(master);
+                        }
+                        Status::Failed
+                            if matches!(step, Step::Project | Step::Session)
+                                && self.submit(Intent::Disconnect(master)) =>
+                        {
+                            self.submit(Intent::Connect(master));
+                        }
+                        _ => {}
+                    }
+                }
+            }
             _ => {}
         }
         Task::none()
     }
 
-    fn onboarding_skip(&mut self) {
-        if self.connection.masters.is_empty() {
-            return;
-        }
-        self.onboarding.dismissed = true;
-        self.onboarding.checklist = false;
-        self.onboarding.device = None;
-        self.onboarding.flow.clean();
-        if let Some(form) = self.layers.add_draft_mut() {
-            drop(form.uri.take());
-        }
-    }
-
-    fn onboarding_open_chat(&mut self) {
-        let master = self.setup_master().map(|m| m.id);
-        let session = self
-            .model
-            .list
-            .sessions
-            .iter()
-            .find(|s| Some(s.id.master()) == master && !s.archived)
-            .map(|s| s.id);
-        self.onboarding.dismissed = true;
-        self.onboarding.active = false;
-        self.onboarding.checklist = false;
-        if let Some(session) = session {
-            self.switch_to(session);
-            self.open_active();
-        }
-    }
-
-    fn onboarding_primary(&mut self) -> Task<Message> {
-        if self.onboarding.checklist {
-            let step = derive(&self.onboarding_facts()).0;
-            self.onboarding.checklist = false;
-            self.onboarding.dismissed = step == Step::Done;
-            return Task::none();
-        }
-        let (step, hold) = match self.onboarding_screen() {
-            Screen::Step(step, hold) => (step, hold),
-            Screen::Done => {
-                self.onboarding_open_chat();
-                return Task::none();
-            }
-            _ => return Task::none(),
-        };
-        if self.onboarding_blocked(step, hold).is_some() {
-            self.onboarding.flow.attempt();
-            if step != Step::Master {
-                return Task::none();
-            }
-        }
-        match step {
-            Step::Master => return self.connection_update(ConnMsg::ConnectGo),
-            Step::Device => self.device_confirm(),
-            Step::Done => {}
-            step => {
-                let master = self.setup_master().map(|m| m.id);
-                if let Some(route) = master.and_then(|m| super::Route::of(step, m)) {
-                    return self.open_route(route);
+    fn open_setup_step(&mut self, step: Step) -> Task<Message> {
+        if step == Step::Master {
+            let mode = if self.connection.masters.is_empty() {
+                ConnectMode::Local
+            } else {
+                ConnectMode::Remote
+            };
+            self.layers.set_connect_form(Some(AddForm::new(mode)));
+        } else if let Some(master) = self.setup_master() {
+            let id = master.id;
+            if step == Step::Device {
+                if let Some(device) = &master.device {
+                    let form = DeviceName::new(Q::new(id, device.id), device.name.clone(), true);
+                    if let Some(owner) = self.layers.setup_id() {
+                        self.layers
+                            .push_child(owner, Layer::DeviceRename(Box::new(form)));
+                    }
                 }
+            } else {
+                return self.open_setup_route(step, id);
             }
         }
         Task::none()
-    }
-
-    /// Saves the confirmed device name, if it changed, and moves on.
-    fn device_confirm(&mut self) {
-        let Some(draft) = self.onboarding.device.take() else {
-            return;
-        };
-        self.onboarding.flow.clean();
-        let name = draft.name.as_deref().map(str::trim).unwrap_or_default();
-        let entry = self.connection.entry(draft.master);
-        let device = entry.and_then(|m| m.device.as_ref());
-        if let Some(device) = device
-            && !name.is_empty()
-            && name != device.name
-        {
-            let rename = Mutation::RenameDevice {
-                master: draft.master,
-                device: device.id,
-                name: name.to_owned(),
-            };
-            self.track(Intent::Mutate(rename), Request::Rename(draft.master));
-        }
     }
 }

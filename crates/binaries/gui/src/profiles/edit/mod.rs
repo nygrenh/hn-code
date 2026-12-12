@@ -1,4 +1,4 @@
-//! Starting the wizard: for a new profile, or prefilled from a listed one.
+//! Mount ordinary profile lists, creation wizards and edit forms.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
@@ -6,113 +6,146 @@ use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{ProfileView, ProviderKind};
 use iced::Task;
 
-use crate::app::{App, Message};
+use crate::app::{App, Layer, LayerId, Message};
+use crate::form::Draft;
 
-use super::{Editing, ParamsDraft, ProfileForm, RoutingDraft};
+use super::{Editing, ProfileFeedback, ProfileForm, ProfileValues};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum EditMode {
+    Fields,
+    Key,
+}
 
 impl ProfileForm {
-    /// A wizard for a new profile.
-    pub(crate) fn adding(master: Option<MasterId>, from_list: bool) -> Self {
+    pub(crate) fn adding(master: Option<MasterId>) -> Self {
+        let values = ProfileValues {
+            master,
+            ..ProfileValues::default()
+        };
         let mut form = Self {
             wizard: true,
-            from_list,
-            fresh: true,
-            master,
+            draft: Draft::new(values.clone(), values),
             ..Self::default()
         };
         form.sync();
-        form.flow.clean();
         form
     }
 
-    /// A wizard editing `profile`, prefilled.
-    fn editing(profile: &ProfileView, from_list: bool) -> Self {
-        let routing = profile
-            .provider
-            .openrouter()
-            .map(RoutingDraft::from)
-            .unwrap_or_default();
-        let mut form = Self {
-            wizard: true,
-            from_list,
-            master: Some(profile.id.master()),
+    fn editing(profile: &ProfileView) -> Self {
+        let values = ProfileValues::from(profile);
+        Self {
             editing: Some(Editing {
                 original: profile.clone(),
             }),
-            name: profile.name.clone(),
+            draft: Draft::new(values.clone(), values),
             name_typed: true,
-            kind: Some(profile.provider.kind()),
-            model: profile.model.clone(),
-            base_url: profile.base_url.clone().unwrap_or_default(),
-            params: ParamsDraft::from(&profile.params),
-            routing,
+            manual: true,
             ..Self::default()
-        };
-        form.sync();
-        form.flow.clean();
-        form
+        }
     }
 
-    /// Picks OpenRouter, the recommended provider, once the master offers it.
     pub(crate) fn default_kind(&mut self, offered: &[(ProviderKind, String)]) {
-        if self.editing.is_none()
+        if self.wizard
             && self.kind.is_none()
-            && offered.iter().any(|(k, _)| *k == ProviderKind::OpenRouter)
+            && offered
+                .iter()
+                .any(|(kind, _)| *kind == ProviderKind::OpenRouter)
         {
-            self.kind = Some(ProviderKind::OpenRouter);
+            let kind = Some(ProviderKind::OpenRouter);
+            self.kind = kind;
             self.params.fit(ProviderKind::OpenRouter);
+            let mut baseline = self.draft.baseline().clone();
+            baseline.kind = kind;
+            self.draft.acknowledge(baseline);
         }
     }
 }
 
 impl App {
-    /// Shows the list of profiles, keeping a draft that is open.
     pub(crate) fn profiles_open(&mut self) {
         if self.layers.profiles().is_none() {
             self.layers.set_profiles(Some(ProfileForm::default()));
         }
     }
 
-    /// Opens the wizard for a new profile, keeping a draft that is open.
     pub(crate) fn profile_wizard_open(&mut self, master: Option<MasterId>) -> Task<Message> {
-        match self.layers.profiles_mut() {
-            Some(form) if form.wizard => return Task::none(),
-            Some(form) => {
-                let master = master.or(form.master);
-                *form = ProfileForm::adding(master, true);
+        let parent = self.layers.focus_key();
+        let master = match parent.and_then(|owner| self.layers.layer(owner)) {
+            Some(Layer::Profiles(form)) if form.wizard || form.editing_form() => {
+                return Task::none();
             }
-            None => self
+            Some(Layer::Profiles(form)) => master.or(form.master),
+            _ => master,
+        };
+        let form = ProfileForm::adding(master);
+        if let Some(parent) = parent {
+            if self
                 .layers
-                .set_profiles(Some(ProfileForm::adding(master, false))),
+                .push_child(parent, Layer::Profiles(Box::new(form)))
+                .is_none()
+            {
+                return Task::none();
+            }
+        } else {
+            self.layers.set_profiles(Some(form));
         }
         self.profile_defaults();
         crate::wizard::focus_first()
     }
 
-    /// Loads a listed profile into the wizard.
     pub(super) fn profile_edit_start(
         &mut self,
+        owner: Option<LayerId>,
         master: MasterId,
         profile: ProfileId,
+        mode: EditMode,
     ) -> Task<Message> {
-        let listed = self
-            .catalog
-            .offers
-            .get(&master)
-            .and_then(|o| o.profiles.iter().find(|p| *p.id.id() == profile))
-            .cloned();
-        let Some(form) = self.layers.profiles_mut() else {
+        let parent = self.layers.focus_key();
+        let active = parent.and_then(|id| self.layers.layer(id));
+        if owner.is_some_and(|id| parent != Some(id))
+            || matches!(active, Some(Layer::Profiles(form)) if form.wizard || form.editing_form())
+            || owner.is_some() && !matches!(active, Some(Layer::Profiles(_)))
+        {
             return Task::none();
-        };
+        }
+        let listed = self.catalog.offers.get(&master).and_then(|offers| {
+            offers
+                .profiles
+                .iter()
+                .find(|row| row.id == client_state::view::Q::new(master, profile))
+        });
         let Some(listed) = listed else {
-            form.note = Some(super::ProfileFeedback::Unlisted);
+            if let Some(parent) = parent
+                && let Some(Layer::Profiles(form)) = self.layers.layer_mut(parent)
+            {
+                form.note = Some(ProfileFeedback::Unlisted);
+            }
             return Task::none();
         };
-        *form = ProfileForm::editing(&listed, true);
+        let mut form = ProfileForm::editing(listed);
+        let key_only = mode == EditMode::Key;
+        form.key_only = key_only;
+        form.replace_key = key_only;
+        if !key_only && form.is_openrouter() {
+            let now = std::time::Instant::now();
+            form.search.schedule(now);
+            form.fallback_search.schedule(now);
+        }
+        if let Some(parent) = parent {
+            if self
+                .layers
+                .push_child(parent, Layer::Profiles(Box::new(form)))
+                .is_none()
+            {
+                return Task::none();
+            }
+        } else {
+            self.layers.set_profiles(Some(form));
+        }
         crate::wizard::focus_first()
     }
 
-    /// Applies the recommended provider and the steps it brings.
     pub(crate) fn profile_defaults(&mut self) {
         let Some(form) = self.layers.profiles() else {
             return;
@@ -120,21 +153,11 @@ impl App {
         let kinds = form
             .target(&self.model)
             .and_then(|master| self.catalog.offers.get(&master))
-            .map(|o| o.provider_kinds.clone())
+            .map(|offers| offers.provider_kinds.clone())
             .unwrap_or_default();
         if let Some(form) = self.layers.profiles_mut() {
             form.default_kind(&kinds);
             form.sync();
-        }
-    }
-
-    /// Leaves the wizard: back to the list it came from, or closes the screen.
-    pub(crate) fn profile_leave(&mut self) {
-        match self.layers.profiles_mut() {
-            Some(form) if form.from_list => {
-                *form = ProfileForm::default();
-            }
-            _ => self.layers.set_profiles(None),
         }
     }
 }

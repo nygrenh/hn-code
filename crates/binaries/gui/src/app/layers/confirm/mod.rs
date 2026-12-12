@@ -6,7 +6,7 @@ use iced::{Element, Task};
 use crate::ui::Ctx;
 use crate::wizard::Nav;
 
-use super::super::{App, Layer, Message};
+use super::super::{App, Layer, LayerId, Message};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Confirmation {
@@ -16,45 +16,43 @@ pub(crate) enum Confirmation {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ConfirmMsg {
-    KeepEditing,
-    Discard,
+    KeepEditing(LayerId),
+    Discard(LayerId),
 }
 
 impl App {
     pub(crate) fn confirm_update(&mut self, message: ConfirmMsg) -> Task<Message> {
-        if self.layers.confirmation() != Some(&Confirmation::Discard) {
+        let (owner, discard) = match message {
+            ConfirmMsg::KeepEditing(owner) => (owner, false),
+            ConfirmMsg::Discard(owner) => (owner, true),
+        };
+        if self.layers.focus_key() != Some(owner)
+            || self.layers.confirmation() != Some(&Confirmation::Discard)
+        {
             return Task::none();
         }
-        let parent = self.layers.confirmation_parent();
+        let parent = self.layers.parent_of(owner);
         self.layers.set_confirmation(None);
-        if matches!(message, ConfirmMsg::KeepEditing) || self.layers.focus_key() != parent {
+        let Some(parent) =
+            parent.filter(|parent| discard && self.layers.focus_key() == Some(*parent))
+        else {
             return Task::none();
-        }
+        };
         match self.layers.top() {
-            Some(Layer::Rekey(_)) => {
-                self.layers.set_rekey(None);
+            Some(Layer::Profiles(_) | Layer::ConnectForm(_) | Layer::DeviceRename(_)) => {
+                self.complete_form(parent, None);
                 Task::none()
             }
-            Some(Layer::Profiles(_)) => self.profiles_nav(Nav::Discard),
             Some(Layer::Wizard(_)) => {
                 self.wizard_msg(crate::projects::wizard::WizardMsg::Nav(Nav::Discard))
             }
             Some(Layer::Device(_)) => {
                 self.device_update(crate::connection::DeviceMsg::Nav(Nav::Discard))
             }
-            Some(Layer::Setup(_)) => {
-                self.onboarding_update(crate::onboarding::OnbMsg::Nav(Nav::Discard))
-            }
             Some(Layer::Projects(_)) => self.catalog_update(crate::projects::CatalogMsg::Dialog(
                 crate::projects::DialogMsg::Close,
             )),
             Some(Layer::Masters) => self.connection_update(crate::connection::ConnMsg::Close),
-            Some(Layer::ConnectForm(_)) => {
-                self.connection_update(crate::connection::ConnMsg::AddCancel)
-            }
-            Some(Layer::DeviceRename(_)) => {
-                self.connection_update(crate::connection::ConnMsg::RenameCancel)
-            }
             Some(Layer::ProjectRename(_)) => self.catalog_update(
                 crate::projects::CatalogMsg::Dialog(crate::projects::DialogMsg::RenameCancel),
             ),
@@ -68,7 +66,8 @@ impl App {
                 Task::none()
             }
             Some(
-                Layer::Palette(_)
+                Layer::Setup
+                | Layer::Palette(_)
                 | Layer::Settings(_)
                 | Layer::Sidebar
                 | Layer::Choices(_)
@@ -87,7 +86,12 @@ impl App {
     }
 }
 
-pub(in crate::app) fn view(app: &App, confirmation: Confirmation, l: Ctx) -> Element<'_, Message> {
+pub(in crate::app) fn view(
+    app: &App,
+    owner: LayerId,
+    confirmation: Confirmation,
+    l: Ctx,
+) -> Element<'_, Message> {
     use crate::ui::{Action, ActionKind, ActionState, Modal, ModalSize};
 
     match confirmation {
@@ -100,12 +104,12 @@ pub(in crate::app) fn view(app: &App, confirmation: Confirmation, l: Ctx) -> Ele
                 Action::new(
                     "Discard",
                     ActionKind::Danger,
-                    ActionState::Enabled(Message::Confirm(ConfirmMsg::Discard)),
+                    ActionState::Enabled(Message::Confirm(ConfirmMsg::Discard(owner))),
                 ),
                 Action::new(
                     "Keep editing",
                     ActionKind::Secondary,
-                    ActionState::Enabled(Message::Confirm(ConfirmMsg::KeepEditing)),
+                    ActionState::Enabled(Message::Confirm(ConfirmMsg::KeepEditing(owner))),
                 ),
             ],
             None,

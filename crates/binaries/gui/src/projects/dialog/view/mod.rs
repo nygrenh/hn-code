@@ -1,4 +1,4 @@
-//! The dialog overlay: registered projects per master over the register form.
+//! Project management list and entry point for the Add Project form.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
@@ -8,10 +8,10 @@ use client_state::view::ProjectView;
 use iced::Element;
 use iced::widget::column;
 
+use super::DialogMsg;
 use crate::app::{App, Message};
-use crate::ui::{Ctx, Modal, ModalSize, SEMIBOLD};
-
-mod form;
+use crate::projects::CatalogMsg;
+use crate::ui::{Action, ActionKind, ActionState, Ctx, Modal, ModalSize, SEMIBOLD};
 
 /// The dialog over a dimmed scrim; clicking the scrim closes it.
 pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
@@ -37,14 +37,26 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
             list = list.push(super::super::manage::project_line(l, app, project));
         }
     }
-    let body = column![list, form::form(app, l, dialog)].spacing(Spacing::Md.pixels());
+    if let Some(note) = &dialog.note {
+        list = list.push(crate::ui::para(
+            l,
+            crate::errors::wording_text(note.wording()),
+            12.0,
+            p.text,
+        ));
+    }
+    let add = Action::new(
+        "Add project",
+        ActionKind::Primary,
+        ActionState::Enabled(Message::Catalog(CatalogMsg::Dialog(DialogMsg::AddProject))),
+    );
     Some(
         Modal::new(
             l,
             "Projects",
             ModalSize::Large,
-            body,
-            [],
+            list,
+            [add],
             Some(Message::DismissLayer),
         )
         .into(),

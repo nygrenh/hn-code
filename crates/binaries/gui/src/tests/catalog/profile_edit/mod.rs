@@ -12,8 +12,9 @@ use client_state::view::{
 
 use crate::app::{App, Message};
 use crate::connection::SecretText;
-use crate::profiles::{ParamsMsg, ProfilesMsg, ReasoningMode, RoutingMsg, Step};
-use crate::wizard::{Nav, PhaseState, Submission};
+use crate::form::{Failure, PhaseState};
+use crate::profiles::{ParamsMsg, ProfilesMsg, ReasoningMode, RoutingMsg};
+use crate::wizard::Nav;
 
 use super::openrouter::{expected_params, expected_routing, only_mutation, params, pm, routing};
 use super::profiles::{fail, key_kept, nav, only_intent, openai};
@@ -39,7 +40,11 @@ fn editing() -> (App, std::sync::Arc<Recorder>, ProfileView) {
     let profile = listed(master);
     app.catalog.offers.entry(master).or_default().profiles = vec![profile.clone()];
     pm(&mut app, ProfilesMsg::Open);
-    pm(&mut app, ProfilesMsg::EditStart(master, *profile.id.id()));
+    let owner = app.layers.profile_owner().unwrap();
+    pm(
+        &mut app,
+        ProfilesMsg::EditStart(owner, master, *profile.id.id()),
+    );
     drop(app.view());
     recorder.take();
     (app, recorder, profile)
@@ -49,9 +54,9 @@ fn editing() -> (App, std::sync::Arc<Recorder>, ProfileView) {
 fn an_edit_starts_prefilled_without_the_provider_step() {
     let (app, _, profile) = editing();
     let form = app.layers.profiles().unwrap();
-    assert!(form.wizard && form.from_list && !form.fresh);
-    assert_eq!(form.steps.first(), Some(&Step::Connection));
-    assert!(form.steps.contains(&Step::Reasoning) && form.steps.contains(&Step::Routing));
+    assert!(form.editing_form() && !form.wizard);
+    assert!(form.steps.is_empty());
+    assert!(!form.dirty());
     assert_eq!(form.name, profile.name);
     assert_eq!(form.model, profile.model);
     assert_eq!(form.base_url, "https://proxy.example/api");
@@ -62,13 +67,6 @@ fn an_edit_starts_prefilled_without_the_provider_step() {
 #[test]
 fn an_unchanged_edit_sends_nothing_and_says_why() {
     let (mut app, recorder, _) = editing();
-    let form = app.layers.profiles().unwrap();
-    let mut probe = form.clone();
-    probe.flow.show(probe.steps.len() - 1);
-    assert_eq!(
-        app.profile_blocked(&probe).as_deref(),
-        Some("Change something first")
-    );
     app.profile_submit();
     assert!(recorder.take().is_empty());
     let form = app.layers.profiles().unwrap();
@@ -76,7 +74,7 @@ fn an_unchanged_edit_sends_nothing_and_says_why() {
         form.note,
         Some(crate::profiles::ProfileFeedback::NoChanges)
     ));
-    assert!(matches!(form.flow.submission, Submission::Idle));
+    assert!(form.submission.is_none());
 }
 
 #[test]
@@ -107,7 +105,7 @@ fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
             openrouter: Some(Box::new(routing.clone())),
         }
     );
-    assert!(app.layers.profiles().unwrap().flow.submission.is_busy());
+    assert!(app.layers.profiles().unwrap().submitting_request());
 
     let saved = ProfileView {
         model: "anthropic/claude-y".into(),
@@ -123,8 +121,7 @@ fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
     );
     assert_eq!(app.catalog.offers[&master].profiles, vec![saved.clone()]);
     let form = app.layers.profiles().unwrap();
-    assert_eq!(form.editing.as_ref().unwrap().original, saved);
-    assert!(matches!(form.flow.submission, Submission::Done));
+    assert!(!form.editing_form());
     drop(app.view());
 }
 
@@ -132,8 +129,14 @@ fn an_edit_sends_only_changed_fields_against_the_listed_revision() {
 fn replacing_the_key_keeps_it_until_the_master_stored_it() {
     let (mut app, recorder, profile) = editing();
     pm(&mut app, ProfilesMsg::ReplaceKey(true));
-    let blocked = app.profile_blocked(app.layers.profiles().unwrap());
-    assert!(blocked.unwrap().contains("new key"));
+    app.profile_submit();
+    assert!(recorder.take().is_empty());
+    assert!(matches!(
+        app.layers.profiles().unwrap().note,
+        Some(crate::profiles::ProfileFeedback::Invalid(
+            crate::profiles::ValidationIssue::ReplacementKeyRequired
+        ))
+    ));
     pm(
         &mut app,
         ProfilesMsg::Secret(SecretText::new(" sk-new ".into())),
@@ -141,13 +144,16 @@ fn replacing_the_key_keeps_it_until_the_master_stored_it() {
     // Only the key changed: one phase, no field update.
     app.profile_submit();
     let (id, intent) = only_intent(&recorder);
+    let Intent::MutateKeyed { mutation, .. } = intent else {
+        panic!("a keyed mutation")
+    };
     assert_eq!(
-        intent,
-        Intent::Mutate(Mutation::SetProfileSecret {
+        mutation,
+        Mutation::SetProfileSecret {
             master: profile.id.master(),
             profile: *profile.id.id(),
             secret: client_state::view::SecretBytes::new(b"sk-new".to_vec()),
-        })
+        }
     );
     fail(&mut app, id, "storage offline");
     assert!(key_kept(&app));
@@ -159,7 +165,7 @@ fn replacing_the_key_keeps_it_until_the_master_stored_it() {
     };
     reply(&mut app, id, IntentReply::Profile(stored, Replayed::No));
     let form = app.layers.profiles().unwrap();
-    assert!(matches!(form.flow.submission, Submission::Done));
+    assert!(!form.editing_form());
     assert!(form.secret.is_blank() && !form.replace_key);
 }
 
@@ -180,20 +186,32 @@ fn a_saved_edit_then_a_failed_key_retries_only_the_key() {
         revision: 5,
         ..profile
     };
-    reply(&mut app, id, IntentReply::Profile(saved, Replayed::No));
-    let (id, intent) = only_intent(&recorder);
+    reply(
+        &mut app,
+        id,
+        IntentReply::Profile(saved.clone(), Replayed::No),
+    );
+    let form = app.layers.profiles().unwrap();
+    assert_eq!(form.editing.as_ref().unwrap().original, saved);
+    assert_eq!(form.name, "renamed");
+    assert_eq!(
+        form.submission.as_ref().unwrap().phases()[0].1,
+        PhaseState::Committed
+    );
+    let (key_id, pending) = only_intent(&recorder);
     assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::SetProfileSecret { .. })
+        pending,
+        Intent::MutateKeyed {
+            mutation: Mutation::SetProfileSecret { .. },
+            ..
+        }
     ));
-    fail(&mut app, id, "storage offline");
+    fail(&mut app, key_id, "storage offline");
     assert!(key_kept(&app));
     nav(&mut app, Nav::Primary);
-    let (_, intent) = only_intent(&recorder);
-    assert!(matches!(
-        intent,
-        Intent::Mutate(Mutation::SetProfileSecret { .. })
-    ));
+    let (retry, intent) = only_intent(&recorder);
+    assert_ne!(key_id, retry);
+    assert_eq!(pending, intent);
 }
 
 #[test]
@@ -226,10 +244,12 @@ fn a_stale_edit_is_reported_keeps_the_changes_and_can_retry() {
         action: None,
     })));
     let form = app.layers.profiles().unwrap();
-    let PhaseState::Failed(cause) = &form.flow.submission.phases()[0].state else {
+    let PhaseState::Failed(Failure::Retry(cause)) =
+        &form.submission.as_ref().unwrap().phases()[0].1
+    else {
         panic!("a failed phase");
     };
-    let text = cause.text();
+    let text = crate::errors::wording_text(cause.wording());
     assert!(text.contains("conflicts with current state"), "{text}");
     assert!(!text.contains("revision mismatch"));
     assert_eq!(form.params.mode, ReasoningMode::Off);
@@ -247,4 +267,161 @@ fn cancelling_an_edit_returns_to_the_list() {
     nav(&mut app, Nav::Cancel);
     let form = app.layers.profiles().unwrap();
     assert!(!form.wizard && form.editing.is_none());
+}
+
+#[test]
+fn a_failed_field_update_keeps_the_key_and_cannot_start_the_key_phase() {
+    let (mut app, recorder, profile) = editing();
+    pm(&mut app, ProfilesMsg::Name("renamed".into()));
+    pm(&mut app, ProfilesMsg::ReplaceKey(true));
+    pm(
+        &mut app,
+        ProfilesMsg::Secret(SecretText::new("sk-pending".into())),
+    );
+    app.profile_submit();
+    let (id, original) = only_intent(&recorder);
+    fail(&mut app, id, "fields rejected");
+    assert!(recorder.take().is_empty());
+    assert!(key_kept(&app));
+    assert_eq!(
+        app.layers
+            .profiles()
+            .unwrap()
+            .editing
+            .as_ref()
+            .unwrap()
+            .original,
+        profile
+    );
+    nav(&mut app, Nav::Primary);
+    let (retry, intent) = only_intent(&recorder);
+    assert_ne!(id, retry);
+    assert_eq!(original, intent);
+}
+
+#[test]
+fn a_wrong_profile_or_duplicate_field_reply_cannot_advance_key_replacement() {
+    let (mut app, recorder, profile) = editing();
+    pm(&mut app, ProfilesMsg::Name("renamed".into()));
+    pm(&mut app, ProfilesMsg::ReplaceKey(true));
+    pm(
+        &mut app,
+        ProfilesMsg::Secret(SecretText::new("sk-pending".into())),
+    );
+    app.profile_submit();
+    let (id, _) = only_intent(&recorder);
+    let saved = ProfileView {
+        name: "renamed".into(),
+        revision: 5,
+        ..profile
+    };
+    let wrong = ProfileView {
+        id: Q::new(saved.id.master(), ProfileId::from_bytes([9; 16])),
+        ..saved.clone()
+    };
+    reply(&mut app, id, IntentReply::Profile(wrong, Replayed::No));
+    assert!(recorder.take().is_empty());
+    let wrong_master = ProfileView {
+        id: Q::new(MasterId::from_bytes([11; 32]), *saved.id.id()),
+        ..saved.clone()
+    };
+    reply(
+        &mut app,
+        id,
+        IntentReply::Profile(wrong_master, Replayed::No),
+    );
+    assert!(recorder.take().is_empty());
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id,
+        status: IntentStatus::Completed(IntentReply::Profile(saved.clone(), Replayed::No)),
+        action: Some(std::sync::Arc::new(client_state::view::IntentAction {
+            target: client_state::view::Target::Profile(saved.id),
+            kind: client_state::view::MutationKind::SetProfileSecret,
+        })),
+    })));
+    assert!(recorder.take().is_empty());
+    reply(
+        &mut app,
+        id,
+        IntentReply::Profile(saved.clone(), Replayed::No),
+    );
+    let (key_id, _) = only_intent(&recorder);
+    reply(&mut app, id, IntentReply::Profile(saved, Replayed::No));
+    assert!(recorder.take().is_empty());
+    fail(&mut app, key_id, "key rejected");
+    assert!(key_kept(&app));
+}
+
+#[test]
+fn edits_preserve_unrecognized_params_and_routing_when_other_fields_change() {
+    use client_state::view::{DataCollection, Quantization, ReasoningVisibility};
+
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    let mut profile = listed(master);
+    profile.params.reasoning = ReasoningChoice::Unknown(250);
+    profile.params.reasoning_visibility = ReasoningVisibility::Unknown(251);
+    let mut original_routing = expected_routing();
+    original_routing
+        .quantizations
+        .push(Quantization::Unknown(252));
+    original_routing.data_collection = Some(DataCollection::Unknown(253));
+    profile.provider = ProviderView::OpenRouter(Box::new(original_routing.clone()));
+    app.catalog.offers.entry(master).or_default().profiles = vec![profile.clone()];
+
+    pm(&mut app, ProfilesMsg::Open);
+    let owner = app.layers.profile_owner().unwrap();
+    pm(
+        &mut app,
+        ProfilesMsg::EditStart(owner, master, *profile.id.id()),
+    );
+    params(&mut app, ParamsMsg::ContextWindow("300000".into()));
+    routing(&mut app, RoutingMsg::MaxLatency("3000".into()));
+    app.profile_submit();
+
+    let (_, edit) = only_mutation(&recorder);
+    let Mutation::UpdateProfile {
+        params: Some(changed),
+        openrouter: Some(routing),
+        ..
+    } = edit
+    else {
+        panic!("an update of parameters and routing");
+    };
+    assert_eq!(
+        changed,
+        ProfileParams {
+            context_window_tokens: Some(300_000),
+            ..profile.params
+        }
+    );
+    assert_eq!(
+        *routing,
+        OpenRouterView {
+            max_latency_ms: Some(3000),
+            ..original_routing
+        }
+    );
+}
+
+#[test]
+fn a_control_from_a_replaced_layer_cannot_edit_or_save_the_current_form() {
+    let (mut app, recorder, profile) = editing();
+    let old = app.layers.profile_owner().unwrap();
+    nav(&mut app, Nav::Cancel);
+    let list = app.layers.profile_owner().unwrap();
+    pm(
+        &mut app,
+        ProfilesMsg::EditStart(list, profile.id.master(), *profile.id.id()),
+    );
+    let current = app.layers.profile_owner().unwrap();
+    assert_ne!(old, current);
+    pm(
+        &mut app,
+        ProfilesMsg::InForm(old, Box::new(ProfilesMsg::Name("wrong".to_owned()))),
+    );
+    pm(&mut app, ProfilesMsg::Save(old));
+    assert_eq!(app.layers.profiles().unwrap().name, profile.name);
+    assert!(app.layers.profiles().unwrap().submission.is_none());
+    assert!(recorder.take().is_empty());
 }

@@ -29,7 +29,7 @@ pub(crate) use line::Line;
 pub(crate) use panel::{BODY_ID, FOOTER_ID, HEADER_ID, PANEL_ID};
 pub(crate) use panel::{ListRow, Modal, ModalSize};
 pub(crate) use shadow::{PANEL_RADIUS, modal_shadow, paint as paint_shadow, shadowed};
-pub(crate) use structure::{Scroll, scroll, section};
+pub(crate) use structure::{Scroll, section};
 
 mod action;
 mod bar;

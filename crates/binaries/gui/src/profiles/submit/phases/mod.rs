@@ -1,109 +1,107 @@
-//! The submission of the wizard: its phases, their replies and failures.
+//! Starts a mounted profile's ordered submission and dispatches its current phase.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::re_exports::MasterId;
-use client_state::view::{Intent, IntentFailure, Mutation, ProfileView, SecretBytes};
+use client_state::re_exports::IdempotencyKey;
+use client_state::view::{Intent, IntentFailure, Mutation, Q, ReadRequest, SecretBytes};
 
-use crate::app::App;
-use crate::wizard::{Effect, PhaseFailure, PhaseState, Recovery, Submission};
+use iced::Task as UiTask;
 
-use super::super::{Editing, ProfileForm, Task};
+use crate::app::{App, Layer, LayerId, Message};
+use crate::form::{Binding, PhaseFailure, PhaseState, Purpose, Recovery, Submission};
+
+use super::super::{ProfileFeedback, ProfileForm, Task, ValidationIssue};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum SubmitIssue {
+    Invalid(ValidationIssue),
+    MissingConnection,
+    Request(IntentFailure),
+    CheckCreate(IntentFailure),
+    Unlisted,
+    UnexpectedReply,
+}
+
+impl SubmitIssue {
+    pub(crate) fn wording(&self) -> client_present::Wording {
+        use client_present::Wording;
+
+        match self {
+            Self::Invalid(issue) => Wording::label(issue.text()),
+            Self::MissingConnection => Wording::label("Connect to the master before saving"),
+            Self::Request(failure) => client_present::failure(failure, None),
+            Self::CheckCreate(failure) => {
+                PhaseFailure::Request(failure.clone(), Recovery::VerifyProfile).wording()
+            }
+            Self::Unlisted => Wording::label("That profile is no longer listed")
+                .with_detail("Refresh the profile list"),
+            Self::UnexpectedReply => {
+                Wording::label("The master returned an unexpected profile reply")
+            }
+        }
+    }
+}
 
 impl Task {
-    const fn label(self) -> &'static str {
+    pub(in crate::profiles) const fn label(self) -> &'static str {
         match self {
-            Self::Create => "Create the profile",
-            Self::StoreKey => "Store the API key on the master",
-            Self::Save => "Save the changes",
-            Self::ReplaceKey => "Replace the API key",
+            Self::Create => "Create profile",
+            Self::StoreKey => "Store API key",
+            Self::UpdateFields => "Save profile fields",
+            Self::ReplaceKey => "Replace API key",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::profiles) struct Attempt {
+    pub(in crate::profiles) phase: Task,
+    pub(in crate::profiles) purpose: Purpose,
+    pub(in crate::profiles) binding: Binding,
+}
+
+impl Attempt {
+    pub(in crate::profiles) fn current(submission: &Submission<Task, SubmitIssue>) -> Option<Self> {
+        let (&phase, state) = submission.current()?;
+        match *state {
+            PhaseState::Waiting { purpose, binding }
+            | PhaseState::Uncertain { purpose, binding } => Some(Self {
+                phase,
+                purpose,
+                binding,
+            }),
+            PhaseState::Pending
+            | PhaseState::Preparing(_)
+            | PhaseState::Failed(_)
+            | PhaseState::Committed => None,
         }
     }
 }
 
 impl ProfileForm {
-    /// The index of the phase waiting on the master.
-    fn running(&self) -> Option<usize> {
-        self.flow
-            .submission
-            .phases()
-            .iter()
-            .position(|p| p.state == PhaseState::Running)
+    pub(crate) fn submitting_request(&self) -> bool {
+        self.submission
+            .as_ref()
+            .and_then(Attempt::current)
+            .is_some()
     }
 
-    /// The task of the phase waiting on the master.
-    fn running_task(&self) -> Option<Task> {
-        self.running().and_then(|i| self.tasks.get(i).copied())
-    }
-}
-
-impl App {
-    /// Starts the submission of the draft.
-    pub(crate) fn profile_submit(&mut self) {
-        let Some(form) = self.layers.profiles_mut() else {
-            return;
-        };
-        if form.submitting() {
-            return;
+    fn intent(
+        &mut self,
+        phase: Task,
+        purpose: Purpose,
+        model: &crate::model::Model,
+    ) -> Result<Intent, SubmitIssue> {
+        let master = self
+            .target(model)
+            .ok_or(SubmitIssue::Invalid(ValidationIssue::Master))?;
+        if purpose == Purpose::Verify {
+            return Ok(Intent::Read(ReadRequest::ListProfiles(master)));
         }
-        let checked = match form.check(&self.model) {
-            Ok(checked) => checked,
-            Err(why) => {
-                form.note = Some(crate::profiles::ProfileFeedback::Invalid(why));
-                return;
-            }
-        };
-        let key = !form.secret.is_blank();
-        let mut tasks = Vec::new();
-        match &form.editing {
-            Some(editing) => {
-                if form.update(editing, checked).is_some() {
-                    tasks.push(Task::Save);
-                }
-                if form.replace_key && key {
-                    tasks.push(Task::ReplaceKey);
-                }
-            }
-            None => {
-                tasks.push(Task::Create);
-                if key {
-                    tasks.push(Task::StoreKey);
-                }
-            }
-        }
-        if tasks.is_empty() {
-            form.note = Some(crate::profiles::ProfileFeedback::NoChanges);
-            return;
-        }
-        let labels: Vec<&str> = tasks.iter().map(|t| t.label()).collect();
-        form.flow.submission.start(&labels);
-        form.tasks = tasks;
-        self.profile_send(0);
-    }
-
-    /// Runs phase `index` again after a failure.
-    pub(crate) fn profile_retry(&mut self, index: usize) {
-        self.profile_send(index);
-    }
-
-    /// Sends the work of phase `index`; the phase fails when it cannot be sent.
-    fn profile_send(&mut self, index: usize) {
-        let Some(form) = self.layers.profiles() else {
-            return;
-        };
-        let Some(task) = form.tasks.get(index).copied() else {
-            return;
-        };
-        if task == Task::Create && form.unsure {
-            return self.profile_check(index);
-        }
-        let Some(form) = self.layers.profiles() else {
-            return;
-        };
-        let built = match task {
-            Task::Create => form.check(&self.model).map(|checked| {
-                let master = checked.master;
-                let add = Mutation::AddProfile {
+        let mutation = match phase {
+            Task::Create => {
+                let checked = self.check(model).map_err(SubmitIssue::Invalid)?;
+                Mutation::AddProfile {
                     master,
                     name: checked.name,
                     provider: checked.provider,
@@ -111,226 +109,181 @@ impl App {
                     base_url: checked.base_url,
                     params: checked.params,
                     secret: None,
-                };
-                Some(add)
-            }),
-            Task::Save => form.check(&self.model).map(|checked| {
-                form.editing
+                }
+            }
+            Task::UpdateFields => {
+                let checked = self.check(model).map_err(SubmitIssue::Invalid)?;
+                self.editing
                     .as_ref()
-                    .and_then(|editing| form.update(editing, checked))
-            }),
-            Task::StoreKey | Task::ReplaceKey => Ok(form.editing.as_ref().map(|editing| {
-                let key = form.secret.expose().trim().as_bytes().to_vec();
+                    .and_then(|editing| self.update(editing, checked))
+                    .ok_or(SubmitIssue::UnexpectedReply)?
+            }
+            Task::StoreKey | Task::ReplaceKey => {
+                let editing = self.editing.as_ref().ok_or(SubmitIssue::UnexpectedReply)?;
+                let key = self.secret.expose().trim().as_bytes();
+                if key.is_empty() {
+                    return Err(SubmitIssue::Invalid(
+                        ValidationIssue::ReplacementKeyRequired,
+                    ));
+                }
                 Mutation::SetProfileSecret {
-                    master: editing.original.id.master(),
+                    master,
                     profile: *editing.original.id.id(),
-                    secret: SecretBytes::new(key),
-                }
-            })),
-        };
-        match built {
-            Ok(Some(mutation)) => {
-                let action = match task {
-                    Task::Create => crate::profiles::ProfileAction::Create,
-                    Task::Save => crate::profiles::ProfileAction::Save,
-                    Task::StoreKey | Task::ReplaceKey => crate::profiles::ProfileAction::Key,
-                };
-                if !self.profile_mutate(mutation, action) {
-                    self.profile_phase_failed(PhaseFailure::MissingConnection);
+                    secret: SecretBytes::new(key.to_vec()),
                 }
             }
-            Ok(None) => self.profile_phase_done(),
-            Err(why) => self.profile_phase_failed(PhaseFailure::InvalidDraft(why)),
-        }
-    }
-
-    /// Asks the master for its profiles and waits for them before a retry decides.
-    fn profile_check(&mut self, index: usize) {
-        let master = self.layers.profiles().and_then(|f| f.target(&self.model));
-        let read = master.and_then(|master| self.refresh_offers(master));
-        let Some(form) = self.layers.profiles_mut() else {
-            return;
         };
-        if read.is_none() {
-            return self.profile_phase_failed(PhaseFailure::MissingConnection);
-        }
-        form.checking = read;
-        if let Submission::Running(phases) = &mut form.flow.submission
-            && let Some(phase) = phases.get_mut(index)
-        {
-            phase.label = "Checking whether it was created…".into();
-        }
-    }
-
-    /// The profile list answered (or failed) while a retry waited for it.
-    pub(crate) fn profile_checked(&mut self, ok: bool) {
-        let Some(form) = self.layers.profiles_mut().filter(|f| f.checking.is_some()) else {
-            return;
+        // The submission freezes edits. The same phase therefore reconstructs
+        // the same payload from the draft and acknowledged revision.
+        let key = match self.phase_key {
+            Some(key) => key,
+            None => {
+                let key = IdempotencyKey::random().map_err(|error| {
+                    tracing::warn!(%error, "could not generate a submission key");
+                    SubmitIssue::Request(IntentFailure::EntropyUnavailable)
+                })?;
+                self.phase_key = Some(key);
+                key
+            }
         };
-        form.checking = None;
-        let Some(index) = form.running() else { return };
-        let task = form.tasks.get(index).copied();
-        if let (Submission::Running(phases), Some(task)) = (&mut form.flow.submission, task)
-            && let Some(phase) = phases.get_mut(index)
-        {
-            phase.label = task.label().into();
-        }
-        if !ok {
-            return self.profile_phase_failed(PhaseFailure::CheckUnavailable);
-        }
-        if self.profile_adopt() {
-            return;
-        }
-        if let Some(form) = self.layers.profiles_mut() {
-            form.unsure = false;
-        }
-        self.profile_send(index);
+        Ok(Intent::MutateKeyed { mutation, key })
     }
+}
 
-    fn profile_refresh_offers(&mut self) {
-        let master = self.layers.profiles().and_then(|f| f.target(&self.model));
-        if let Some(master) = master {
-            let _ = self.refresh_offers(master);
+impl App {
+    #[cfg(test)]
+    pub(crate) fn profile_submit(&mut self) {
+        if let Some(owner) = self.layers.profile_owner() {
+            drop(self.save_profile(owner));
         }
     }
 
-    /// Takes over a profile an unanswered create already made, found by name.
-    fn profile_adopt(&mut self) -> bool {
-        let Some(form) = self.layers.profiles() else {
-            return false;
+    pub(in crate::profiles) fn save_profile(&mut self, owner: LayerId) -> UiTask<Message> {
+        let Some(Layer::Profiles(form)) = self.layers.layer(owner) else {
+            return UiTask::none();
         };
-        let name = form.name.trim();
-        let found = form
-            .target(&self.model)
-            .and_then(|master| self.catalog.offers.get(&master))
-            .and_then(|offers| offers.profiles.iter().find(|p| p.name == name))
-            .cloned();
-        let Some(found) = found else { return false };
-        if let Some(form) = self.layers.profiles_mut() {
-            form.unsure = false;
-            form.editing = Some(Editing { original: found });
-            form.replace_key = !form.secret.is_blank();
+        if !form.wizard && !form.editing_form() {
+            return UiTask::none();
         }
-        self.profile_phase_done();
-        true
-    }
-
-    /// Marks the running phase done and starts the next, if any.
-    fn profile_phase_done(&mut self) {
-        let Some(form) = self.layers.profiles_mut() else {
-            return;
-        };
-        let Some(index) = form.running() else { return };
-        form.flow.submission.set(index, PhaseState::Done);
-        if let Some(next) = form.running() {
-            self.profile_send(next);
+        if form.submission.is_some() {
+            self.profile_send(owner);
+            return UiTask::none();
+        }
+        let result = if let Some(issue) = self.validation_issue(form) {
+            Err(issue)
+        } else if form.key_only {
+            Ok(vec![Task::ReplaceKey])
         } else {
-            drop(form.secret.take());
-            form.replace_key = false;
-            self.profile_refresh_offers();
-        }
-    }
-
-    fn profile_phase_failed(&mut self, cause: PhaseFailure) {
-        if let Some(form) = self.layers.profiles_mut()
-            && let Some(index) = form.running()
-        {
-            form.flow.submission.set(index, PhaseState::Failed(cause));
-        }
-    }
-
-    /// The wizard waits on a reply of `task`.
-    fn waiting_for(&self, task: impl Fn(Task) -> bool) -> bool {
-        self.layers
-            .profiles()
-            .is_some_and(|f| f.running_task().is_some_and(task))
-    }
-
-    /// Lists a profile the master added and goes on to its key.
-    pub(crate) fn profile_added(&mut self, master: MasterId, profile: &ProfileView) {
-        let profiles = &mut self.catalog.offers.entry(master).or_default().profiles;
-        profiles.retain(|known| known.id != profile.id);
-        profiles.push(profile.clone());
-        if !self.waiting_for(|t| t == Task::Create) {
-            return;
-        }
-        if let Some(form) = self.layers.profiles_mut() {
-            // From here on the draft edits the created profile, so a retry never adds twice.
-            form.editing = Some(Editing {
-                original: profile.clone(),
-            });
-            form.replace_key = !form.secret.is_blank();
-            form.unsure = false;
-        }
-        self.profile_phase_done();
-    }
-
-    /// Lists the edited profile and goes on to its key.
-    pub(crate) fn profile_updated(&mut self, master: MasterId, profile: &ProfileView) {
-        let profiles = &mut self.catalog.offers.entry(master).or_default().profiles;
-        match profiles.iter_mut().find(|known| known.id == profile.id) {
-            Some(known) => *known = profile.clone(),
-            None => profiles.push(profile.clone()),
-        }
-        if !self.waiting_for(|t| t == Task::Save) {
-            return;
-        }
-        if let Some(form) = self.layers.profiles_mut() {
-            form.editing = Some(Editing {
-                original: profile.clone(),
-            });
-        }
-        self.profile_phase_done();
-    }
-
-    /// The master stored the typed key.
-    pub(crate) fn profile_key_stored(&mut self, profile: &ProfileView) {
-        if !self.waiting_for(|t| matches!(t, Task::StoreKey | Task::ReplaceKey)) {
-            return;
-        }
-        if let Some(form) = self.layers.profiles_mut() {
-            form.editing = Some(Editing {
-                original: profile.clone(),
-            });
-        }
-        self.profile_phase_done();
-    }
-
-    /// The failed add or save is shown on its phase; the draft and key stay.
-    pub(crate) fn add_failed(&mut self, failure: &IntentFailure) -> bool {
-        self.phase_failure(failure)
-    }
-
-    /// The failed edit is shown on its phase; the draft and key stay.
-    pub(crate) fn update_failed(&mut self, failure: &IntentFailure) -> bool {
-        self.phase_failure(failure)
-    }
-
-    pub(crate) fn phase_failure(&mut self, failure: &IntentFailure) -> bool {
-        let waiting = self
-            .layers
-            .profiles()
-            .is_some_and(|f| f.running().is_some());
-        if waiting {
-            let unsure = matches!(
-                failure,
-                IntentFailure::Timeout | IntentFailure::ConnectionLost | IntentFailure::Abandoned
-            );
-            let creating = self
-                .layers
-                .profiles()
-                .is_some_and(|f| f.running_task() == Some(Task::Create));
-            let recovery = if unsure && creating {
-                self.profile_refresh_offers();
-                Recovery::VerifyProfile
-            } else {
-                Recovery::Normal
-            };
-            if let Some(form) = self.layers.profiles_mut() {
-                form.unsure = unsure && creating;
+            form.check(&self.model).map(|checked| {
+                let key = !form.secret.is_blank();
+                match &form.editing {
+                    Some(editing) => Self::update_phases(form, editing, checked, key),
+                    None => {
+                        let mut phases = vec![Task::Create];
+                        if key {
+                            phases.push(Task::StoreKey);
+                        }
+                        phases
+                    }
+                }
+            })
+        };
+        let master = form.target(&self.model);
+        let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
+            return UiTask::none();
+        };
+        match result {
+            Err(issue) => {
+                form.flow.attempt();
+                form.note = Some(ProfileFeedback::Invalid(issue));
+                if form.editing_form() {
+                    return super::super::view::focus_invalid(issue);
+                }
             }
-            self.profile_phase_failed(PhaseFailure::Request(failure.clone(), recovery));
+            Ok(phases) if phases.is_empty() => {
+                form.note = Some(ProfileFeedback::NoChanges);
+            }
+            Ok(phases) => {
+                if form.master.is_none() {
+                    form.master = master;
+                    let mut baseline = form.draft.baseline().clone();
+                    baseline.master = master;
+                    form.draft.acknowledge(baseline);
+                }
+                form.note = None;
+                form.show_key = false;
+                form.submission = Some(Submission::new(owner, phases));
+                self.profile_send(owner);
+            }
         }
-        waiting
+        UiTask::none()
+    }
+
+    fn update_phases(
+        form: &ProfileForm,
+        editing: &super::super::Editing,
+        checked: super::Checked,
+        key: bool,
+    ) -> Vec<Task> {
+        let mut phases = Vec::new();
+        if form.update(editing, checked).is_some() {
+            phases.push(Task::UpdateFields);
+        }
+        if form.replace_key && key {
+            phases.push(Task::ReplaceKey);
+        }
+        phases
+    }
+
+    pub(in crate::profiles) fn profile_send(&mut self, owner: LayerId) {
+        let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
+            return;
+        };
+        let Some(submission) = form.submission.as_mut() else {
+            return;
+        };
+        let Some((&phase, _)) = submission.current() else {
+            return;
+        };
+        let Some(purpose) = submission.begin(&phase) else {
+            return;
+        };
+        let master = form.target(&self.model);
+        let built = form.intent(phase, purpose, &self.model);
+        let known = form.editing.as_ref().is_none_or(|editing| {
+            self.catalog
+                .offers
+                .get(&editing.original.id.master())
+                .is_some_and(|offers| {
+                    offers
+                        .profiles
+                        .iter()
+                        .any(|row| row.id == editing.original.id)
+                })
+        });
+        let sent = match (master, built) {
+            (_, Ok(_)) if !known => Err(SubmitIssue::Unlisted),
+            (Some(master), Ok(intent)) if self.profile_master_ready(Some(master)) => self
+                .submit_id(intent)
+                .map(|id| Binding {
+                    owner,
+                    intent: Q::new(master, id),
+                })
+                .ok_or(SubmitIssue::MissingConnection),
+            (_, Ok(_)) => Err(SubmitIssue::MissingConnection),
+            (_, Err(issue)) => Err(issue),
+        };
+        if let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner)
+            && let Some(submission) = form.submission.as_mut()
+        {
+            match sent {
+                Ok(binding) => {
+                    submission.bind(&phase, binding);
+                }
+                Err(issue) => {
+                    submission.dispatch_failed(&phase, issue);
+                }
+            }
+        }
     }
 }

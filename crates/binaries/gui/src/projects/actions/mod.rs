@@ -50,7 +50,7 @@ impl App {
                 if let Some(w) = self
                     .layers
                     .wizard_mut()
-                    .filter(|w| w.project == Some(project))
+                    .filter(|w| w.inputs().project == Some(project))
                 {
                     w.flow.show(1);
                 }

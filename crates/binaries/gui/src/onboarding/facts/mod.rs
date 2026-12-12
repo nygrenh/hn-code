@@ -1,10 +1,11 @@
-//! What the setup flow derives its progress from, and the derivation.
+//! Facts and readiness for one selected master.
+#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::re_exports::MasterId;
-use client_state::view::{Fetch, Remote, RemoteSource};
+use std::sync::Arc;
 
-/// A setup step, in order. `Done` means the user can chat.
+use client_state::view::{Fetch, Remote, RemoteSource, SessionListView};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Step {
     Master,
@@ -12,153 +13,138 @@ pub(crate) enum Step {
     Model,
     Project,
     Session,
-    Done,
 }
 
 impl Step {
-    /// Titles of the five steps, for the stepper.
-    pub(crate) const TITLES: [&'static str; 5] = [
-        "Connect a master",
-        "Name this device",
-        "Add a model",
-        "Add a project",
-        "Start a session",
+    pub(super) const ALL: [Self; 5] = [
+        Self::Master,
+        Self::Device,
+        Self::Model,
+        Self::Project,
+        Self::Session,
     ];
-
-    /// Position in the stepper; `Done` is past the last step.
-    pub(crate) const fn index(self) -> usize {
-        match self {
-            Self::Master => 0,
-            Self::Device => 1,
-            Self::Model => 2,
-            Self::Project => 3,
-            Self::Session => 4,
-            Self::Done => 5,
-        }
-    }
 }
 
-/// Why a step cannot be judged yet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Hold {
-    /// The master is not connected.
+pub(super) enum Status {
+    Done,
+    Todo,
     Offline,
-    /// The master's lists are being read.
     Loading,
-    /// Reading the master's lists failed.
     Failed,
 }
 
-/// What setup needs to know about the master it works with.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct MasterFact {
-    pub(crate) id: MasterId,
-    pub(crate) label: String,
-    pub(crate) ready: bool,
-    pub(crate) profiles: Remote<usize>,
-    pub(crate) list_fetch: Fetch,
-    /// Whether projects and sessions are loaded.
-    pub(crate) lists_loaded: bool,
-    pub(crate) projects: usize,
-    pub(crate) sessions: usize,
+#[derive(Clone, Debug, Default)]
+pub(super) struct Facts {
+    pub(super) selected: bool,
+    pub(super) connected: bool,
+    pub(super) device_pending: bool,
+    pub(super) device_known: bool,
+    pub(super) profiles: Remote<usize>,
+    pub(super) projects: Remote<usize>,
+    pub(super) sessions: Remote<usize>,
 }
 
-/// Everything the derivation reads.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Facts {
-    /// Masters in the registry.
-    pub(crate) masters: usize,
-    /// A device name is still to be confirmed after pairing.
-    pub(crate) device_pending: bool,
-    /// The master setup works with.
-    pub(crate) primary: Option<MasterFact>,
-}
-
-impl MasterFact {
-    /// Why nothing can be judged yet.
-    pub(crate) fn hold(&self) -> Option<Hold> {
-        if !self.ready {
-            return Some(Hold::Offline);
-        }
-        match (&self.profiles.fetch, &self.list_fetch) {
-            (Fetch::Failed(_), _) | (_, Fetch::Failed(_)) => Some(Hold::Failed),
-            (Fetch::InFlight, _) | (_, Fetch::InFlight) => Some(Hold::Loading),
-            (Fetch::Idle, Fetch::Idle) => (!self.lists_loaded
-                || self.profiles.value.is_none()
-                || self.profiles.source == RemoteSource::Cache)
-                .then_some(Hold::Loading),
-        }
-    }
-
-    pub(crate) fn profile_count(&self) -> usize {
-        self.profiles.value.unwrap_or_default()
+fn status(remote: &Remote<usize>) -> Status {
+    match (&remote.fetch, remote.source, remote.value) {
+        (Fetch::Failed(_), _, _) => Status::Failed,
+        (Fetch::Idle, RemoteSource::Live, Some(0)) => Status::Todo,
+        (Fetch::Idle, RemoteSource::Live, Some(_)) => Status::Done,
+        _ => Status::Loading,
     }
 }
 
-/// The first incomplete step, and why it cannot be judged if it cannot.
-///
-/// A master that already has a session counts as set up while its lists are
-/// unknown, so a returning user never sees setup flash by.
-pub(crate) fn derive(facts: &Facts) -> (Step, Option<Hold>) {
-    let Some(master) = facts.primary.as_ref().filter(|_| facts.masters > 0) else {
-        return (Step::Master, None);
-    };
-    if facts.device_pending {
-        return (Step::Device, None);
-    }
-    if let Some(hold) = master.hold() {
-        return if master.sessions > 0 {
-            (Step::Done, None)
+impl Facts {
+    pub(super) fn from_resources(
+        connected: bool,
+        device_pending: bool,
+        device_known: bool,
+        profiles: Remote<usize>,
+        list: Remote<Arc<SessionListView>>,
+    ) -> Self {
+        let projects = list
+            .value
+            .as_ref()
+            .map(|value| value.projects.iter().filter(|row| !row.archived).count());
+        let sessions = list
+            .value
+            .as_ref()
+            .map(|value| value.sessions.iter().filter(|row| !row.archived).count());
+        let source = if list.value.as_ref().is_some_and(|value| value.loaded) {
+            list.source
         } else {
-            (Step::Model, Some(hold))
+            RemoteSource::Cache
         };
+        Self {
+            selected: true,
+            connected,
+            device_pending,
+            device_known,
+            profiles,
+            projects: Remote {
+                value: projects,
+                source,
+                fetch: list.fetch.clone(),
+            },
+            sessions: Remote {
+                value: sessions,
+                source,
+                fetch: list.fetch,
+            },
+        }
     }
-    if master.profile_count() == 0 {
-        (Step::Model, None)
-    } else if master.projects == 0 {
-        (Step::Project, None)
-    } else if master.sessions == 0 {
-        (Step::Session, None)
-    } else {
-        (Step::Done, None)
+
+    pub(super) fn status(&self, step: Step) -> Status {
+        match step {
+            Step::Master if self.connected => Status::Done,
+            Step::Master if !self.selected => Status::Todo,
+            _ if !self.connected => Status::Offline,
+            Step::Device if !self.device_known => Status::Loading,
+            Step::Device if self.device_pending => Status::Todo,
+            Step::Device => Status::Done,
+            Step::Model => status(&self.profiles),
+            Step::Project => status(&self.projects),
+            Step::Session => status(&self.sessions),
+            Step::Master => Status::Offline,
+        }
+    }
+
+    pub(super) fn can_open(&self, step: Step) -> bool {
+        match step {
+            Step::Master => true,
+            Step::Device => self.connected && self.device_known,
+            Step::Model | Step::Project => self.connected,
+            Step::Session => {
+                self.status(Step::Model) == Status::Done
+                    && self.status(Step::Project) == Status::Done
+            }
+        }
     }
 }
 
-/// A checklist line's state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Status {
-    Done,
-    Todo,
-    /// Cannot be told yet.
-    Unknown,
+pub(super) enum SetupState {
+    NoMaster,
+    Incomplete,
+    Complete,
 }
 
-/// The checklist lines, one per setup step before chat.
-pub(crate) fn checklist(facts: &Facts) -> [(Step, Status); 5] {
-    let master = facts.primary.as_ref().filter(|_| facts.masters > 0);
-    let known = |done: bool, hold: bool| match (done, hold) {
-        (true, _) => Status::Done,
-        (false, true) => Status::Unknown,
-        (false, false) => Status::Todo,
-    };
-    let held = master.is_some_and(|m| m.hold().is_some());
-    [
-        (Step::Master, known(master.is_some(), false)),
-        (
-            Step::Device,
-            known(master.is_some() && !facts.device_pending, false),
-        ),
-        (
-            Step::Model,
-            master.map_or(Status::Todo, |m| known(m.profile_count() > 0, held)),
-        ),
-        (
-            Step::Project,
-            master.map_or(Status::Todo, |m| known(m.projects > 0, held)),
-        ),
-        (
-            Step::Session,
-            master.map_or(Status::Todo, |m| known(m.sessions > 0, held)),
-        ),
-    ]
+pub(super) fn setup_state(facts: &Facts) -> Option<SetupState> {
+    if !facts.selected {
+        return Some(SetupState::NoMaster);
+    }
+    let statuses = Step::ALL.map(|step| facts.status(step));
+    if statuses.iter().all(|status| *status == Status::Done) {
+        Some(SetupState::Complete)
+    } else if statuses
+        .iter()
+        .all(|status| matches!(status, Status::Todo | Status::Done))
+    {
+        Some(SetupState::Incomplete)
+    } else {
+        None
+    }
 }
+
+#[cfg(test)]
+mod tests;

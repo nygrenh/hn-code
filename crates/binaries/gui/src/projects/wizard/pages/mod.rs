@@ -18,8 +18,6 @@ pub(crate) enum Kind {
 /// One step of a wizard.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Page {
-    Folder,
-    Name,
     Project,
     Model,
     Mode,
@@ -32,8 +30,6 @@ pub(crate) enum Page {
 impl Page {
     pub(crate) const fn title(self) -> &'static str {
         match self {
-            Self::Folder => "Folder",
-            Self::Name => "Name",
             Self::Project => "Project",
             Self::Model => "Model",
             Self::Mode => "How it works",
@@ -48,7 +44,7 @@ impl Page {
 impl Kind {
     pub(crate) const fn pages(self) -> &'static [Page] {
         match self {
-            Self::Project => &[Page::Folder, Page::Name, Page::Review],
+            Self::Project | Self::Settings(_) => &[],
             Self::Session => &[
                 Page::Project,
                 Page::Model,
@@ -56,13 +52,6 @@ impl Kind {
                 Page::Permissions,
                 Page::Wait,
                 Page::Title,
-                Page::Review,
-            ],
-            Self::Settings(_) => &[
-                Page::Model,
-                Page::Mode,
-                Page::Permissions,
-                Page::Wait,
                 Page::Review,
             ],
         }
@@ -73,15 +62,6 @@ impl Kind {
             Self::Project => "Add a project",
             Self::Session => "Start a session",
             Self::Settings(_) => "Session settings",
-        }
-    }
-
-    /// The primary button on the review.
-    pub(crate) const fn action(self) -> &'static str {
-        match self {
-            Self::Project => "Add project",
-            Self::Session => "Start session",
-            Self::Settings(_) => "Save settings",
         }
     }
 

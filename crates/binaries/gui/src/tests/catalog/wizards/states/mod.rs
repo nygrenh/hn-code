@@ -2,18 +2,17 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use super::{go, ready, send};
+use super::{ready, send};
 use crate::app::App;
 use crate::projects::wizard::{Kind, Preset, WizardMsg};
 use crate::tests::catalog::demo;
-use crate::wizard::Nav;
 use client_state::view::Mode;
 
 fn model_page(app: &mut App) {
     let project = app.model.list.projects[0].id;
     send(app, WizardMsg::Open(Kind::Session));
     send(app, WizardMsg::Project(project));
-    go(app, Nav::Primary);
+    app.layers.wizard_mut().unwrap().flow.show(1);
 }
 
 fn blocked(app: &App) -> String {
@@ -57,15 +56,16 @@ fn adding_a_model_keeps_the_draft_and_selects_the_new_model() {
     app.catalog.offers.entry(master).or_default().modes = vec![Mode::Ask];
     super::super::seed_offers(&mut app, master);
     send(&mut app, WizardMsg::Open(Kind::Session));
-    send(&mut app, WizardMsg::AddProject);
-    send(&mut app, WizardMsg::Folder("/master/draft".into()));
-    go(&mut app, Nav::Primary);
+    let project = app.model.list.projects[0].id;
+    send(&mut app, WizardMsg::Project(project));
+    app.layers.wizard_mut().unwrap().flow.show(1);
+    send(&mut app, WizardMsg::Title("draft".into()));
     send(&mut app, WizardMsg::AddModel);
-    assert!(app.layers.profile_returns_to_wizard());
+    assert_eq!(app.layers.profile_parent(), app.layers.wizard_id());
     let added = ready(&mut app);
     app.layers.set_profiles(None);
     let w = app.layers.wizard().unwrap();
-    assert_eq!(w.folder, "/master/draft");
+    assert_eq!(w.inputs().title, "draft");
     assert_eq!(w.flow.current(), 1);
     assert_eq!(app.wizard_profile(w), Some(added));
     drop(app.view());
@@ -79,9 +79,9 @@ fn every_page_of_every_wizard_draws() {
     for kind in [Kind::Project, Kind::Session, Kind::Settings(session)] {
         send(&mut app, WizardMsg::Open(kind));
         send(&mut app, WizardMsg::Preset(Preset::Custom));
-        for _ in 0..kind.pages().len() {
+        for index in 0..kind.pages().len().max(1) {
+            app.layers.wizard_mut().unwrap().flow.show(index);
             drop(app.view());
-            go(&mut app, Nav::Primary);
         }
         app.layers.set_wizard(None);
     }
@@ -93,7 +93,7 @@ fn a_preselected_project_skips_the_project_step_and_pages_split_the_questions() 
     let (mut app, _) = demo();
     send(&mut app, WizardMsg::Open(Kind::Session));
     let w = app.layers.wizard().unwrap();
-    if w.project.is_some() {
+    if w.inputs().project.is_some() {
         assert_eq!(w.page(), Page::Model);
     }
     assert!(Kind::Session.pages().contains(&Page::Wait));
@@ -108,9 +108,9 @@ fn custom_rules_are_validated_before_they_are_added() {
     assert!(app.layers.wizard().unwrap().rule_error.is_some());
     send(&mut app, WizardMsg::RuleText("cargo test".into()));
     send(&mut app, WizardMsg::RuleAdd);
-    assert_eq!(app.layers.wizard().unwrap().rules.len(), 1);
+    assert_eq!(app.layers.wizard().unwrap().inputs().rules.len(), 1);
     send(&mut app, WizardMsg::RuleRemove(0));
-    assert!(app.layers.wizard().unwrap().rules.is_empty());
+    assert!(app.layers.wizard().unwrap().inputs().rules.is_empty());
 }
 
 #[test]

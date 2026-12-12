@@ -80,8 +80,6 @@ impl Cause {
             Self::NeedQueueConnection => Wording::label(crate::queue::EDIT_UNAVAILABLE),
             Self::QueueRequiresApp => Wording::label("Queue changes need a running app"),
             Self::EmptyQueueMessage => Wording::label("A queued message cannot be empty"),
-            Self::SessionNotOpen => Wording::label("Open the session before changing its settings")
-                .with_detail("Wait for the session to finish loading."),
             Self::WizardClosedWhileSending => Wording::label(
                 "Changes may still appear in the list",
             )

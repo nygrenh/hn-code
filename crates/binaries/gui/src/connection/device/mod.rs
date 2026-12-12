@@ -3,15 +3,18 @@
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
+use client_state::view::IntentReply;
 use iced::Task;
 
-use crate::app::{App, Message};
-use crate::wizard::{Effect, Flow, Nav, PhaseFailure, PhaseState};
+use crate::app::{App, LayerId, Message};
+use crate::form::{Draft, Failure, FieldIssue, PhaseFailure, PhaseState, Submission, Validate};
+use crate::wizard::{Effect, Flow, Nav};
 
 use super::{ConnMsg, NewInvite, TTL_CHOICES};
 
 pub(crate) use view::view;
 
+mod submit;
 mod view;
 
 /// Longest device label, in bytes.
@@ -31,42 +34,123 @@ pub(crate) enum DeviceMsg {
     Poll,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Phase {
+    CreateLink,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum InviteField {
+    Label,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum InviteIssue {
+    TooLong,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct LinkDraft {
+    pub(super) master: Option<MasterId>,
+    pub(super) label: String,
+    pub(super) ttl_minutes: u32,
+}
+
+impl Validate for LinkDraft {
+    type Field = InviteField;
+    type Issue = InviteIssue;
+
+    fn validate(&self) -> Vec<FieldIssue<Self::Field, Self::Issue>> {
+        (self.label.trim().len() > MAX_LABEL)
+            .then_some(FieldIssue {
+                field: InviteField::Label,
+                issue: InviteIssue::TooLong,
+            })
+            .into_iter()
+            .collect()
+    }
+}
+
 /// The wizard's draft and progress.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct DeviceWizard {
     pub(crate) flow: Flow,
-    pub(crate) master: Option<MasterId>,
-    pub(crate) label: String,
-    pub(crate) ttl_minutes: u32,
-    /// The link created by the submission.
+    draft: Draft<LinkDraft, (Option<MasterId>, String, u32)>,
+    pub(super) submission: Option<Submission<Phase, PhaseFailure>>,
     pub(crate) invite: Option<NewInvite>,
     pub(crate) revealed: bool,
-    /// The device that used the link.
-    pub(crate) paired: Option<String>,
 }
 
 impl DeviceWizard {
     pub(crate) fn new(master: Option<MasterId>) -> Self {
+        let ttl_minutes = TTL_CHOICES.last().copied().unwrap_or(15);
         Self {
             flow: Flow::new(&STEPS),
-            master,
-            label: String::new(),
-            ttl_minutes: TTL_CHOICES.last().copied().unwrap_or(15),
+            draft: Draft::new(
+                LinkDraft {
+                    master,
+                    label: String::new(),
+                    ttl_minutes,
+                },
+                (master, String::new(), ttl_minutes),
+            ),
+            submission: None,
             invite: None,
             revealed: false,
-            paired: None,
         }
     }
 
-    /// Why the current step cannot advance.
-    pub(crate) fn blocked(&self) -> Option<&'static str> {
-        if self.master.is_none() {
+    pub(super) fn values(&self) -> &LinkDraft {
+        self.draft.values()
+    }
+
+    pub(crate) fn dirty(&self) -> bool {
+        self.invite.is_none()
+            && self.draft.is_dirty_by(|draft| {
+                (
+                    draft.master,
+                    draft.label.trim().to_owned(),
+                    draft.ttl_minutes,
+                )
+            })
+    }
+
+    pub(super) fn state(&self) -> Option<&PhaseState<PhaseFailure>> {
+        self.submission
+            .as_ref()
+            .and_then(Submission::current)
+            .map(|(_, state)| state)
+    }
+
+    fn busy(&self) -> bool {
+        matches!(
+            self.state(),
+            Some(
+                PhaseState::Preparing(_)
+                    | PhaseState::Waiting { .. }
+                    | PhaseState::Uncertain { .. }
+            )
+        )
+    }
+
+    pub(super) fn needs_resolution(&self) -> bool {
+        matches!(self.state(), Some(PhaseState::Failed(Failure::Verify(_))))
+    }
+
+    pub(super) fn blocked(&self, app: &App) -> Option<&'static str> {
+        if self
+            .values()
+            .master
+            .and_then(|id| app.connection.entry(id))
+            .is_none_or(|entry| !entry.ready())
+        {
             return Some("Connect a master first");
         }
-        if self.label.trim().len() > MAX_LABEL {
-            return Some("A name is at most 64 bytes");
-        }
         None
+    }
+
+    pub(crate) const fn waiting(&self) -> bool {
+        self.invite.is_some()
     }
 
     /// The link is visible only after an explicit request.
@@ -76,109 +160,115 @@ impl DeviceWizard {
             .filter(|_| self.revealed)
             .map(|invite| invite.link.expose())
     }
-
-    /// Whether the link exists and nobody used it yet.
-    pub(crate) const fn waiting(&self) -> bool {
-        self.invite.is_some() && self.paired.is_none()
-    }
 }
 
 impl App {
-    /// Opens the wizard on the first connected master.
     pub(super) fn device_open(&mut self) {
         let master = self
             .connection
-            .masters
-            .iter()
-            .find(|m| m.ready())
-            .map(|m| m.id);
+            .selected()
+            .filter(|id| {
+                self.connection
+                    .entry(*id)
+                    .is_some_and(|entry| entry.ready())
+            })
+            .or_else(|| {
+                self.connection
+                    .masters
+                    .iter()
+                    .find(|entry| entry.ready())
+                    .map(|entry| entry.id)
+            });
         self.layers.set_device(Some(DeviceWizard::new(master)));
     }
 
-    /// Applies a wizard event.
+    /// Applies a wizard event to the active device layer.
     pub(crate) fn device_update(&mut self, message: DeviceMsg) -> Task<Message> {
-        let Some(wizard) = self.layers.device_mut() else {
+        let Some(owner) = self
+            .layers
+            .device_id()
+            .filter(|id| self.layers.focus_key() == Some(*id))
+        else {
             return Task::none();
         };
-        let editable = wizard.invite.is_none() && !wizard.flow.submission.is_busy();
-        match message {
-            DeviceMsg::Label(text) if editable => {
-                wizard.label = text;
-                wizard.flow.touch();
+        let Some(wizard) = self.layers.device() else {
+            return Task::none();
+        };
+        if let DeviceMsg::Nav(nav) = message {
+            return self.device_nav(owner, nav);
+        }
+        if wizard.invite.is_some() {
+            return match message {
+                DeviceMsg::Reveal => {
+                    if let Some(wizard) = self.layers.device_mut() {
+                        wizard.revealed = true;
+                    }
+                    Task::none()
+                }
+                DeviceMsg::Copy => self.device_copy(),
+                DeviceMsg::Poll => self.device_poll(),
+                _ => Task::none(),
+            };
+        }
+        if wizard.busy() || wizard.needs_resolution() {
+            return Task::none();
+        }
+        if let Some(wizard) = self.layers.device_mut() {
+            let draft = wizard.draft.values_mut();
+            match message {
+                DeviceMsg::Label(text) => draft.label = text,
+                DeviceMsg::Ttl(minutes) if TTL_CHOICES.contains(&minutes) => {
+                    draft.ttl_minutes = minutes
+                }
+                DeviceMsg::Master(master) => draft.master = Some(master),
+                _ => {}
             }
-            DeviceMsg::Ttl(minutes) if editable => {
-                wizard.ttl_minutes = minutes;
-                wizard.flow.touch();
-            }
-            DeviceMsg::Master(master) if editable => wizard.master = Some(master),
-            DeviceMsg::Reveal => wizard.revealed = true,
-            DeviceMsg::Copy => return self.device_copy(),
-            DeviceMsg::Poll => return self.device_poll(),
-            DeviceMsg::Nav(nav) => return self.device_nav(nav),
-            _ => {}
         }
         Task::none()
     }
 
-    fn device_nav(&mut self, nav: Nav) -> Task<Message> {
-        let Some(wizard) = self.layers.device_mut() else {
+    fn device_nav(&mut self, owner: LayerId, nav: Nav) -> Task<Message> {
+        let Some(wizard) = self.layers.device() else {
             return Task::none();
         };
+        if matches!(nav, Nav::Next | Nav::Previous) {
+            return crate::wizard::focus_step(nav == Nav::Next);
+        }
         if wizard.invite.is_some() {
-            if !matches!(nav, Nav::Next | Nav::Previous) {
-                self.device_close();
+            self.complete_form(owner, None);
+            return Task::none();
+        }
+        if wizard.busy() {
+            return Task::none();
+        }
+        let closing = matches!(nav, Nav::Esc | Nav::Cancel | Nav::Discard)
+            || nav == Nav::Back && wizard.flow.current() == 0;
+        if closing {
+            if nav == Nav::Discard || !wizard.dirty() {
+                self.complete_form(owner, None);
+            } else {
+                self.ask_discard();
             }
             return Task::none();
         }
-        let blocked = wizard.blocked();
-        match wizard.flow.update(nav, blocked) {
-            Effect::Cancel => self.device_close(),
-            Effect::ConfirmDiscard => self.ask_discard(),
-            Effect::Submit | Effect::Retry(_) => self.device_submit(),
+        if wizard.needs_resolution() {
+            return Task::none();
+        }
+        let field_invalid = !wizard.values().validate().is_empty();
+        let unavailable = wizard.blocked(self).is_some();
+        let Some(wizard) = self.layers.device_mut() else {
+            return Task::none();
+        };
+        match wizard.flow.update(nav, field_invalid || unavailable) {
+            Effect::Submit => self.device_submit(owner),
             Effect::Focus(forward) => return crate::wizard::focus_step(forward),
             Effect::Moved => return crate::wizard::focus_first(),
-            Effect::None | Effect::Finish => {}
+            Effect::None if nav == Nav::Primary && field_invalid => {
+                return iced::widget::operation::focus(view::LABEL_ID);
+            }
+            Effect::None | Effect::Cancel => {}
         }
         Task::none()
-    }
-
-    /// Closes the wizard; the link's code is dropped with it.
-    pub(crate) fn device_close(&mut self) {
-        self.layers.set_device(None);
-    }
-
-    fn device_submit(&mut self) {
-        let Some(wizard) = self.layers.device_mut() else {
-            return;
-        };
-        let Some(master) = wizard.master else { return };
-        wizard
-            .flow
-            .submission
-            .start(&["Create the connection link"]);
-        let (label, ttl) = (wizard.label.trim().to_owned(), wizard.ttl_minutes);
-        self.select(master);
-        if !self.create_invite(master, label, ttl) {
-            self.device_failed(PhaseFailure::MissingConnection);
-        }
-    }
-
-    /// The master created the link.
-    pub(super) fn device_created(&mut self, origin: crate::app::LayerId, invite: NewInvite) {
-        if self.layers.device_id() == Some(origin)
-            && let Some(wizard) = self.layers.device_mut()
-        {
-            wizard.invite = Some(invite);
-            wizard.revealed = false;
-            wizard.flow.submission.set(0, PhaseState::Done);
-        }
-    }
-
-    /// Creating the link failed.
-    pub(super) fn device_failed(&mut self, cause: PhaseFailure) {
-        if let Some(wizard) = self.layers.device_mut() {
-            wizard.flow.submission.set(0, PhaseState::Failed(cause));
-        }
     }
 
     fn device_copy(&mut self) -> Task<Message> {
@@ -197,49 +287,38 @@ impl App {
     }
 
     fn device_poll(&mut self) -> Task<Message> {
-        if let Some(wizard) = self.layers.device().filter(|w| w.waiting())
-            && let Some(master) = wizard.master
+        if let Some(master) = self
+            .layers
+            .device()
+            .and_then(|wizard| wizard.values().master)
         {
             self.request_lists(master);
         }
         Task::none()
     }
 
-    /// Looks for the new device after the lists were refreshed.
+    /// Ends the flow after the new device uses the link.
     pub(super) fn device_check(&mut self) {
-        let Some(wizard) = self.layers.device().filter(|w| w.waiting()) else {
+        let Some(wizard) = self.layers.device() else {
             return;
         };
-        let (Some(invite), Some(master)) = (wizard.invite.as_ref(), wizard.master) else {
+        let (Some(invite), Some(master), Some(owner)) = (
+            wizard.invite.as_ref(),
+            wizard.values().master,
+            self.layers.device_id(),
+        ) else {
             return;
         };
-        let Some(detail) = self
-            .connection
-            .detail
-            .as_ref()
-            .filter(|d| d.master == master)
-        else {
-            return;
-        };
-        let Some(row) = detail
-            .invites
-            .iter()
-            .flatten()
-            .find(|row| row.id == invite.id && row.used_at.is_some())
-        else {
-            return;
-        };
-        let name = match row.used_by {
-            Some(id) => detail
-                .devices
+        let used = self
+            .model
+            .remote(&client_state::view::ReadRequest::ListInvites(master));
+        if let Some(IntentReply::Invites(rows)) = used.value.as_deref()
+            && rows
                 .iter()
-                .flatten()
-                .find(|device| device.id == id)
-                .map(|device| device.name.clone()),
-            None => Some(String::from("The new device")),
-        };
-        if let (Some(name), Some(wizard)) = (name, self.layers.device_mut()) {
-            wizard.paired = Some(name);
+                .any(|row| row.id == invite.id && row.used_at.is_some())
+        {
+            self.complete_form(owner, None);
+            self.connection.feedback(super::Status::LinkUsed);
         }
     }
 }

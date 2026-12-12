@@ -28,24 +28,26 @@ impl App {
         let Some(add) = self.layers.add_draft_mut() else {
             return Task::none();
         };
-        c.pairing_mode = Some(add.mode);
-        if add.uri.is_blank() {
+        c.pairing_mode = Some(add.values().mode);
+        let values = add.values();
+        if values.uri.is_blank() {
             add.attempted = true;
             c.feedback(Status::MissingLink);
             return Task::none();
         }
-        let invite = match invite::parse(&add.uri, &add.label, &add.device_name) {
+        let invite = match invite::parse(&values.uri, &values.label, &values.device_name) {
             Ok(invite) => invite,
             Err(error) => {
+                let explanation = link_error(&values.uri);
                 add.attempted = true;
                 c.feedback(Status::InvalidLink {
-                    explanation: link_error(&add.uri),
+                    explanation,
                     source: Arc::new(error),
                 });
                 return Task::none();
             }
         };
-        drop(add.uri.take());
+        drop(add.values_mut().uri.take());
         let master = invite.master_key.master_id();
         c.pair_form = form_id;
         if c.entry(master).is_some() {
@@ -173,6 +175,7 @@ impl App {
                 }
                 c.auto_connect.remove(&master);
                 c.feedback(Status::MasterRemoved(label));
+                self.onboarding_master_removed(master);
                 self.refresh_masters();
             }
             Err(reason) => c.feedback(Status::local(Operation::Remove, reason)),

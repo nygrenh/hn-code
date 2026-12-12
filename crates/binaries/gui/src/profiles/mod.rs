@@ -1,29 +1,32 @@
-//! Model profiles: each master's list, a step-by-step wizard that adds or
-//! edits one, the provider's model catalogue, and replacing a stored key.
+//! Model profiles, their creation wizard, edit forms, and provider catalogue.
 //!
 //! A typed key stays in the draft until the master stored it, so a failed
 //! step never makes the user type it again; it is never shown or logged.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use std::ops::{Deref, DerefMut};
 use std::time::Instant;
 
-use client_state::re_exports::{MasterId, ProfileId};
+use client_state::re_exports::{IdempotencyKey, MasterId, ProfileId};
 use client_state::view::{ModelView, ProfileView, ProviderKind};
 
+use crate::app::LayerId;
 use crate::connection::SecretText;
+use crate::form::{Draft, Submission};
 use crate::model::Model;
 use crate::projects::MasterChoice;
 use crate::wizard::{Flow, Nav};
 
+pub(crate) use check::ValidationIssue;
 pub(crate) use kind::KindChoice;
-pub(crate) use models::{ModelSearch, TICK};
+pub(crate) use models::{ModelSearch, Picker, TICK};
 pub(crate) use params::{ParamsDraft, ParamsMsg, ReasoningMode};
-pub(crate) use rekey::{Rekey, view as rekey_view};
 pub(crate) use routing::{PartitionChoice, RoutingDraft, RoutingMsg, SortChoice, Tri};
 #[cfg(test)]
 pub(crate) use routing::{parse_per_mtok, per_mtok_text};
 pub(crate) use step::{Field, Step};
+pub(crate) use submit::SubmitIssue;
 pub(crate) use view::view;
 
 mod check;
@@ -31,7 +34,6 @@ mod edit;
 mod kind;
 mod models;
 mod params;
-mod rekey;
 mod replies;
 mod routing;
 mod step;
@@ -58,49 +60,26 @@ pub(crate) enum Task {
     /// Stores the typed key on the profile just created.
     StoreKey,
     /// Sends the edited fields.
-    Save,
+    UpdateFields,
     /// Replaces the stored key of the edited profile.
     ReplaceKey,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ProfileAction {
-    Create,
-    Save,
-    Key,
-}
-
-/// The profile screen: the list, or the wizard once one is started.
+/// The profile list, creation wizard, or edit form on its mounted layer.
 /// `Debug` redacts the key.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct ProfileForm {
     /// The wizard shows instead of the list.
     pub(crate) wizard: bool,
-    /// Leaving the wizard returns to the list.
-    pub(crate) from_list: bool,
     pub(crate) flow: Flow,
-    /// The steps that apply to the draft, parallel to the flow's titles.
     pub(crate) steps: Vec<Step>,
-    /// The work of a running submission, parallel to its phases.
-    pub(crate) tasks: Vec<Task>,
-    /// The profile was created by this wizard.
-    pub(crate) fresh: bool,
-    /// The last create may have reached the master without an answer.
-    pub(crate) unsure: bool,
-    /// A retry waits for the master's profile list before it decides.
-    pub(crate) checking: Option<client_state::view::IntentId>,
-    pub(crate) changing: Option<(client_state::view::IntentId, ProfileAction)>,
-    /// The master to add to; `None` picks the only one.
-    pub(crate) master: Option<MasterId>,
+    pub(crate) submission: Option<Submission<Task, submit::SubmitIssue>>,
+    draft: Draft<ProfileValues>,
+    phase_key: Option<IdempotencyKey>,
     /// The profile being edited; `None` adds one.
     pub(crate) editing: Option<Editing>,
-    pub(crate) name: String,
     /// The name was typed, so a new model no longer renames the profile.
     pub(crate) name_typed: bool,
-    /// Provider kind; fixed while editing.
-    pub(crate) kind: Option<ProviderKind>,
-    /// The model id.
-    pub(crate) model: String,
     /// The catalogue model picked, for its limits and reasoning support.
     pub(crate) picked: Option<ModelView>,
     /// Catalogue search text of the model step.
@@ -109,59 +88,94 @@ pub(crate) struct ProfileForm {
     pub(crate) fallback_query: String,
     /// The typed model id field is open.
     pub(crate) manual: bool,
-    /// Custom base URL; blank means the provider default.
-    pub(crate) base_url: String,
     /// API key; blank stores none. Kept until the master stored it.
     pub(crate) secret: SecretText,
     pub(crate) show_key: bool,
     /// While editing: a new key replaces the stored one.
     pub(crate) replace_key: bool,
+    pub(crate) key_only: bool,
     /// The limits fields are open.
     pub(crate) limits_open: bool,
     /// The advanced routing fields are open.
     pub(crate) advanced: bool,
     /// The limits came from the catalogue pick.
     pub(crate) limits_from_catalogue: bool,
-    pub(crate) params: ParamsDraft,
-    pub(crate) routing: RoutingDraft,
     /// The provider's model catalogue.
     pub(crate) search: ModelSearch,
+    pub(crate) fallback_search: ModelSearch,
     /// The last outcome shown on the list.
     pub(crate) note: Option<ProfileFeedback>,
+}
+
+/// Ordinary editable values shared by creation and editing.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ProfileValues {
+    /// The master to add to. A single master can be resolved implicitly.
+    pub(crate) master: Option<MasterId>,
+    pub(crate) name: String,
+    pub(crate) kind: Option<ProviderKind>,
+    pub(crate) model: String,
+    pub(crate) base_url: String,
+    pub(crate) params: ParamsDraft,
+    pub(crate) routing: RoutingDraft,
+}
+
+impl From<&ProfileView> for ProfileValues {
+    fn from(profile: &ProfileView) -> Self {
+        Self {
+            master: Some(profile.id.master()),
+            name: profile.name.clone(),
+            kind: Some(profile.provider.kind()),
+            model: profile.model.clone(),
+            base_url: profile.base_url.clone().unwrap_or_default(),
+            params: ParamsDraft::from(&profile.params),
+            routing: profile
+                .provider
+                .openrouter()
+                .map(RoutingDraft::from)
+                .unwrap_or_default(),
+        }
+    }
+}
+
+impl Deref for ProfileForm {
+    type Target = ProfileValues;
+
+    fn deref(&self) -> &Self::Target {
+        self.draft.values()
+    }
+}
+
+impl DerefMut for ProfileForm {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.draft.values_mut()
+    }
 }
 
 impl Default for ProfileForm {
     fn default() -> Self {
         Self {
             wizard: false,
-            from_list: false,
             flow: Flow::new(&[]),
             steps: Vec::new(),
-            tasks: Vec::new(),
-            fresh: false,
-            unsure: false,
-            checking: None,
-            changing: None,
-            master: None,
+            submission: None,
+            draft: Draft::new(ProfileValues::default(), ProfileValues::default()),
+            phase_key: None,
             editing: None,
-            name: String::new(),
             name_typed: false,
-            kind: None,
-            model: String::new(),
             picked: None,
             query: String::new(),
             fallback_query: String::new(),
             manual: false,
-            base_url: String::new(),
             secret: SecretText::default(),
             show_key: false,
             replace_key: false,
+            key_only: false,
             limits_open: false,
             advanced: false,
             limits_from_catalogue: false,
-            params: ParamsDraft::default(),
-            routing: RoutingDraft::default(),
             search: ModelSearch::default(),
+            fallback_search: ModelSearch::default(),
             note: None,
         }
     }
@@ -173,10 +187,11 @@ pub(crate) enum ProfilesMsg {
     /// Opens the list.
     Open,
     /// Starts the wizard for a new profile.
-    Add,
-    Close,
+    Add(LayerId),
+    Close(LayerId),
     /// Wizard navigation: Enter, Esc, Tab and the buttons.
     Nav(Nav),
+    Save(LayerId),
     Master(MasterChoice),
     Name(String),
     Kind(KindChoice),
@@ -199,11 +214,11 @@ pub(crate) enum ProfilesMsg {
     /// Opens or closes the advanced routing fields.
     Advanced(bool),
     /// Lists catalogue models without tool support too.
-    AllModels(bool),
+    AllModels(Picker, bool),
     /// Asks for the catalogue again, refreshed by the master.
-    RefreshModels,
+    RefreshModels(Picker),
     /// Asks for the next catalogue page.
-    MoreModels,
+    MoreModels(Picker),
     /// Uses a catalogue model and fills its limits.
     PickModel(String),
     /// Adds a model to the fallbacks.
@@ -215,18 +230,33 @@ pub(crate) enum ProfilesMsg {
     /// Reads a master's profiles and modes again.
     Refresh(MasterId),
     /// Starts editing a listed profile.
-    EditStart(MasterId, ProfileId),
+    EditStart(LayerId, MasterId, ProfileId),
     /// Starts replacing a profile's key from the list.
     RekeyStart(MasterId, ProfileId),
-    /// The new key changed.
-    RekeySecret(SecretText),
-    /// Sends the new key.
-    RekeySubmit,
-    /// Drops the replacement and its key.
-    RekeyCancel,
+    /// Starts replacing a key from the exact list that issued the action.
+    RekeyFrom(LayerId, MasterId, ProfileId),
+    /// Edits an input on the exact mounted form.
+    InForm(LayerId, Box<ProfilesMsg>),
 }
 
 impl ProfileForm {
+    pub(crate) const fn editing_form(&self) -> bool {
+        !self.wizard && self.editing.is_some()
+    }
+
+    pub(crate) fn dirty(&self) -> bool {
+        self.draft.is_dirty_by(Clone::clone) || !self.secret.is_blank()
+    }
+
+    fn acknowledge(&mut self, profile: &ProfileView) {
+        let values = ProfileValues::from(profile);
+        *self.draft.values_mut() = values.clone();
+        self.draft.acknowledge(values);
+        self.editing = Some(Editing {
+            original: profile.clone(),
+        });
+    }
+
     /// The master a profile goes to.
     pub(crate) fn target(&self, model: &Model) -> Option<MasterId> {
         if let Some(editing) = &self.editing {
@@ -246,7 +276,7 @@ impl ProfileForm {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ProfileFeedback {
-    Invalid(&'static str),
+    Invalid(ValidationIssue),
     NoChanges,
     Unlisted,
     KeyReplaced(String),

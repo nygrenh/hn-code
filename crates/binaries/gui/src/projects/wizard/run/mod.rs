@@ -1,31 +1,29 @@
-//! The submission: phases sent one at a time, resumed at the failed one.
+//! Serial project and session mutations with exact replay of terminally ambiguous requests.
 use crate::prelude::*;
 
+use std::fmt;
+
+use client_state::re_exports::{IdempotencyKey, MasterId, ProfileId, ProjectId, RuleId, SessionId};
 use client_state::view::{
-    ConflictResolution, IncludeArchived, Intent, IntentReply, IntentStatus, Mutation,
-    ProfileChange, ReadRequest, SessionPolicyChoice,
+    AllowRule, ApprovalTimeoutChange, Intent, Mode, Mutation, ProfileChange, Q,
+    SessionPolicyChoice, Target,
 };
 
 use crate::app::App;
+use crate::form::{Binding, PhaseFailure, Purpose, Recovery, Submission};
 use crate::projects::ProfileChoice;
-use crate::wizard::{PhaseFailure, Recovery};
-use crate::wizard::{PhaseState, Submission};
 
-use super::{Kind, Wait, Wizard};
+use super::{Kind, Wizard};
 
-/// One request of a submission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Job {
-    /// Add the project.
     Register,
-    /// Create the session.
     Create,
-    /// Apply permissions, or the changed settings.
     Policy,
 }
 
 impl Job {
-    const fn label(self, kind: Kind) -> &'static str {
+    pub(super) const fn label(self, kind: Kind) -> &'static str {
         match (self, kind) {
             (Self::Register, _) => "Add the project",
             (Self::Create, _) => "Create the session",
@@ -35,321 +33,251 @@ impl Job {
     }
 }
 
-impl Wizard {
-    /// The phase waiting on the master, if any.
-    pub(crate) fn running(&self) -> Option<usize> {
-        use crate::wizard::PhaseState::Running;
-        self.flow
-            .submission
-            .phases()
-            .iter()
-            .position(|p| p.state == Running)
+pub(super) struct FrozenRequest {
+    mutation: Change,
+    key: IdempotencyKey,
+}
+
+impl fmt::Debug for FrozenRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FrozenRequest")
+            .field("target", &self.target())
+            .finish_non_exhaustive()
+    }
+}
+
+enum Change {
+    Register {
+        master: MasterId,
+        name: String,
+        repo_path: String,
+        default_branch: Option<String>,
+    },
+    Create {
+        project: Q<ProjectId>,
+        title: Option<String>,
+        policy: SessionPolicyChoice,
+    },
+    Policy {
+        session: Q<SessionId>,
+        mode: Option<Mode>,
+        default_profile: ProfileChange,
+        add_rules: Vec<AllowRule>,
+        remove_rules: Vec<RuleId>,
+        approval_timeout: ApprovalTimeoutChange,
+    },
+}
+
+impl FrozenRequest {
+    fn intent(&self) -> Intent {
+        let mutation = match &self.mutation {
+            Change::Register {
+                master,
+                name,
+                repo_path,
+                default_branch,
+            } => Mutation::RegisterProject {
+                master: *master,
+                name: name.clone(),
+                repo_path: repo_path.clone(),
+                default_branch: default_branch.clone(),
+            },
+            Change::Create {
+                project,
+                title,
+                policy,
+            } => Mutation::CreateSession {
+                project: *project,
+                title: title.clone(),
+                policy: Some(*policy),
+            },
+            Change::Policy {
+                session,
+                mode,
+                default_profile,
+                add_rules,
+                remove_rules,
+                approval_timeout,
+            } => Mutation::SetPolicy {
+                session: *session,
+                mode: *mode,
+                default_profile: *default_profile,
+                add_rules: add_rules.clone(),
+                remove_rules: remove_rules.clone(),
+                approval_timeout: *approval_timeout,
+            },
+        };
+        Intent::MutateKeyed {
+            mutation,
+            key: self.key,
+        }
+    }
+
+    pub(super) fn target(&self) -> Target {
+        match self.mutation {
+            Change::Register { master, .. } => Target::Projects(master),
+            Change::Create { project, .. } => Target::Project(project),
+            Change::Policy { session, .. } => Target::Session(session),
+        }
     }
 }
 
 impl App {
-    /// Starts the submission of the review's choices.
     pub(super) fn wizard_submit(&mut self) {
+        let Some(owner) = self.layers.wizard_id() else {
+            return;
+        };
+        let Some(w) = self.layers.wizard_mut() else {
+            return;
+        };
+        if w.submission.is_none() {
+            let jobs = match w.kind {
+                Kind::Project => vec![Job::Register],
+                Kind::Session if w.policy_changes() => vec![Job::Create, Job::Policy],
+                Kind::Session => vec![Job::Create],
+                Kind::Settings(_) => vec![Job::Policy],
+            };
+            w.submission = Some(Submission::new(owner, jobs));
+        }
+        self.wizard_run();
+    }
+
+    pub(super) fn wizard_run(&mut self) {
+        let Some(owner) = self.layers.wizard_id() else {
+            return;
+        };
         let Some(w) = self.layers.wizard() else {
             return;
         };
-        if w.busy() || self.wizard_blocked(w).is_some() {
+        if w.busy() {
             return;
         }
-        let adds = self.wizard_adding(w) && w.registered.is_none();
-        let mut jobs = Vec::new();
-        match w.kind {
-            Kind::Project => jobs.push(Job::Register),
-            Kind::Session => {
-                if adds {
-                    jobs.push(Job::Register);
-                }
-                jobs.push(Job::Create);
-                if w.policy_changes() {
-                    jobs.push(Job::Policy);
-                }
-            }
-            Kind::Settings(_) => jobs.push(Job::Policy),
-        }
-        let known = w.project.map_or_else(Vec::new, |project| {
-            self.model
-                .list
-                .sessions
-                .iter()
-                .filter(|s| s.id.master() == project.master() && s.project == *project.id())
-                .map(|s| s.id)
-                .collect()
-        });
-        let Some(w) = self.layers.wizard_mut() else {
-            return;
-        };
-        let labels: Vec<&str> = jobs.iter().map(|job| job.label(w.kind)).collect();
-        w.flow.submission.start(&labels);
-        w.jobs = jobs;
-        w.known_sessions = known;
-        w.uncertain = false;
-        self.wizard_run(0);
-    }
-
-    /// Sends phase `index`, or adopts what an unsure earlier attempt made.
-    pub(crate) fn wizard_run(&mut self, index: usize) {
-        let Some(job) = self
-            .layers
-            .wizard()
-            .and_then(|w| w.jobs.get(index).copied())
-        else {
-            return;
-        };
-        if self
-            .layers
-            .wizard()
-            .is_some_and(|w| w.uncertain && !w.conflict)
-        {
-            return self.wizard_look(index, job);
-        }
-        self.wizard_send(index, job);
-    }
-
-    /// Sends the request of phase `index`.
-    fn wizard_send(&mut self, index: usize, job: Job) {
-        let intent = match self.wizard_intent(job) {
-            Ok(intent) => intent,
-            Err(cause) => return self.wizard_phase_failed(index, cause),
-        };
-        let held = self.layers.wizard().is_some_and(|w| w.conflict);
-        let result = self.sink.as_ref().map(|sink| sink.submit(intent));
-        let Some(w) = self.layers.wizard_mut() else {
-            return;
-        };
-        match result {
-            // The rebased change keeps its id.
-            Some(Ok(_)) if held => w.conflict = false,
-            Some(Ok(id)) => w.pending = Some(id),
-            Some(Err(error)) => {
-                tracing::warn!(%error, "wizard request could not be submitted");
-                self.wizard_phase_failed(index, PhaseFailure::SubmissionUnavailable);
-            }
-            None => {
-                self.wizard_phase_failed(index, PhaseFailure::MissingConnection);
-            }
-        }
-    }
-
-    /// The request of `job`. A held conflict is rebased instead.
-    fn wizard_intent(&mut self, job: Job) -> Result<Intent, PhaseFailure> {
         let profile = self
-            .layers
-            .wizard()
-            .and_then(|w| self.wizard_profile(w))
+            .wizard_profile(w)
             .as_ref()
             .and_then(ProfileChoice::profile);
-        let w = self
-            .layers
-            .wizard_mut()
-            .ok_or(PhaseFailure::InvalidDraft("The wizard is closed"))?;
-        if w.conflict
-            && let (Some(master), Some(intent)) = (w.master, w.pending)
-        {
-            return Ok(Intent::ResolveConflict {
-                master,
-                intent,
-                resolution: ConflictResolution::Rebase,
-            });
-        }
-        let Some(master) = w.master else {
-            return Err(PhaseFailure::MissingConnection);
+        let Some(w) = self.layers.wizard_at(owner) else {
+            return;
         };
-        let title = w.title.trim();
-        Ok(Intent::Mutate(match job {
-            Job::Register => Mutation::RegisterProject {
+        let Some((job, _)) = w.submission.as_ref().and_then(Submission::current) else {
+            return;
+        };
+        let job = *job;
+        let Some(submission) = w.submission.as_mut() else {
+            return;
+        };
+        if submission.begin(&job) != Some(Purpose::Mutate) {
+            return;
+        }
+
+        let sent = (|| {
+            let master = w.master().ok_or(PhaseFailure::MissingConnection)?;
+            if w.frozen.is_none() {
+                let mutation = w.mutation(job, master, profile)?;
+                let key = IdempotencyKey::random().map_err(|error| {
+                    tracing::warn!(%error, "could not generate a submission key");
+                    PhaseFailure::Request(
+                        client_state::view::IntentFailure::EntropyUnavailable,
+                        Recovery::Normal,
+                    )
+                })?;
+                w.frozen = Some(FrozenRequest { mutation, key });
+            }
+            let request = w
+                .frozen
+                .as_ref()
+                .ok_or(PhaseFailure::SubmissionUnavailable)?;
+            let sink = self.sink.as_ref().ok_or(PhaseFailure::MissingConnection)?;
+            let id = sink.submit(request.intent()).map_err(|error| {
+                tracing::warn!(%error, "form request could not be submitted");
+                PhaseFailure::SubmissionUnavailable
+            })?;
+            Ok(Binding {
+                owner,
+                intent: Q::new(master, id),
+            })
+        })();
+        if let Some(submission) = w.submission.as_mut() {
+            match sent {
+                Ok(binding) => {
+                    submission.bind(&job, binding);
+                }
+                Err(failure) => {
+                    submission.dispatch_failed(&job, failure);
+                }
+            }
+        }
+    }
+}
+
+impl Wizard {
+    fn mutation(
+        &self,
+        job: Job,
+        master: MasterId,
+        profile: Option<ProfileId>,
+    ) -> Result<Change, PhaseFailure> {
+        let inputs = self.inputs();
+        let title = inputs.title.trim();
+        Ok(match job {
+            Job::Register => Change::Register {
                 master,
-                name: w.name_shown().trim().into(),
-                repo_path: w.folder.trim().into(),
-                default_branch: (!w.branch.trim().is_empty()).then(|| w.branch.trim().into()),
+                name: self.name_shown().trim().into(),
+                repo_path: inputs.folder.trim().into(),
+                default_branch: (!inputs.branch.trim().is_empty())
+                    .then(|| inputs.branch.trim().into()),
             },
-            Job::Create => Mutation::CreateSession {
-                project: w
-                    .project
-                    .ok_or(PhaseFailure::InvalidDraft("Choose a project first"))?,
+            Job::Create => Change::Create {
+                project: inputs.project.ok_or(PhaseFailure::SubmissionUnavailable)?,
                 title: (!title.is_empty()).then(|| title.to_owned()),
-                policy: Some(SessionPolicyChoice {
-                    mode: w.mode,
+                policy: SessionPolicyChoice {
+                    mode: inputs.mode,
                     default_profile: profile,
-                }),
+                },
             },
             Job::Policy => {
-                let wait = w.wait_change().ok_or(PhaseFailure::InvalidDraft(
-                    "Enter a wait between 30 and 86400 seconds",
-                ))?;
-                let (session, mode, default_profile) = match w.kind {
-                    Kind::Settings(session) => {
-                        let before = w.original_profile.as_ref().and_then(ProfileChoice::profile);
-                        let change = match profile {
-                            Some(id) if Some(id) != before => ProfileChange::Set(id),
-                            _ => ProfileChange::Keep,
-                        };
-                        (
-                            session,
-                            (w.mode != w.original_mode).then_some(w.mode),
-                            change,
-                        )
-                    }
-                    _ => (
-                        w.created
-                            .ok_or(PhaseFailure::InvalidDraft("The session does not exist yet"))?,
+                let approval_timeout = self
+                    .wait_change()
+                    .ok_or(PhaseFailure::SubmissionUnavailable)?;
+                let approval_timeout =
+                    if matches!(self.kind, Kind::Settings(_)) && !self.wait_changed() {
+                        ApprovalTimeoutChange::Keep
+                    } else {
+                        approval_timeout
+                    };
+                let (session, mode, default_profile) = if let Kind::Settings(session) = self.kind {
+                    let before = self
+                        .draft
+                        .baseline()
+                        .profile
+                        .as_ref()
+                        .and_then(ProfileChoice::profile);
+                    let change = match profile {
+                        Some(id) if Some(id) != before => ProfileChange::Set(id),
+                        _ => ProfileChange::Keep,
+                    };
+                    (
+                        session,
+                        (inputs.mode != self.draft.baseline().mode).then_some(inputs.mode),
+                        change,
+                    )
+                } else {
+                    (
+                        self.created.ok_or(PhaseFailure::SubmissionUnavailable)?,
                         None,
                         ProfileChange::Keep,
-                    ),
+                    )
                 };
-                Mutation::SetPolicy {
+                Change::Policy {
                     session,
                     mode,
                     default_profile,
-                    add_rules: w.rules_missing(),
-                    remove_rules: w.removals(),
-                    approval_timeout: wait,
+                    add_rules: self.rules_missing(),
+                    remove_rules: self.removals(),
+                    approval_timeout,
                 }
             }
-        }))
-    }
-
-    /// Reads what an attempt with an unknown outcome may have made, and waits
-    /// for the answer before anything is sent again.
-    fn wizard_look(&mut self, index: usize, job: Job) {
-        let Some(w) = self.layers.wizard() else {
-            return;
-        };
-        let (master, kind) = (w.master, w.kind);
-        let session = match kind {
-            Kind::Settings(session) => Some(session),
-            _ => w.created,
-        };
-        let read = match (job, master) {
-            (Job::Register, Some(master)) => Some(ReadRequest::ListProjects {
-                master,
-                include_archived: IncludeArchived::No,
-            }),
-            (Job::Create, Some(_)) => w.project.map(|project| ReadRequest::ListSessions {
-                master: project.master(),
-                project: Some(*project.id()),
-                include_archived: IncludeArchived::No,
-                after: None,
-                limit: 200,
-            }),
-            (Job::Policy, _) => session.map(ReadRequest::GetSession),
-            _ => None,
-        };
-        let sent = read.and_then(|read| self.sink.as_ref().map(|s| s.submit(Intent::Read(read))));
-        let Some(Ok(id)) = sent else {
-            return self.wizard_phase_failed(index, PhaseFailure::CheckUnavailable);
-        };
-        if let Some(w) = self.layers.wizard_mut() {
-            w.looking = Some(id);
-        }
-        self.wizard_label(index, Some("Checking whether it was made…"));
-    }
-
-    /// Shows `text` on phase `index`, or its usual name.
-    fn wizard_label(&mut self, index: usize, text: Option<&str>) {
-        let Some(w) = self.layers.wizard_mut() else {
-            return;
-        };
-        let name = w.jobs.get(index).map(|job| job.label(w.kind));
-        if let Submission::Running(phases) = &mut w.flow.submission
-            && let Some(phase) = phases.get_mut(index)
-            && let Some(label) = text.or(name)
-        {
-            phase.label = label.to_owned();
-        }
-    }
-
-    /// The read of [`Self::wizard_look`] answered: adopt what exists, or send.
-    pub(super) fn wizard_looked(&mut self, status: &IntentStatus) {
-        let Some(w) = self.layers.wizard_mut() else {
-            return;
-        };
-        let (Some(index), Some(job)) = (
-            w.running(),
-            w.running().and_then(|i| w.jobs.get(i).copied()),
-        ) else {
-            return;
-        };
-        match status {
-            IntentStatus::Completed(reply) => {
-                w.looking = None;
-                w.uncertain = false;
-                if self.wizard_adopt(index, job, reply) {
-                    self.wizard_label(index, None);
-                    self.wizard_phase_done(index);
-                } else {
-                    self.wizard_label(index, None);
-                    self.wizard_send(index, job);
-                }
-            }
-            IntentStatus::Failed(failure) => {
-                w.looking = None;
-                self.wizard_label(index, None);
-                self.wizard_phase_failed(
-                    index,
-                    PhaseFailure::Request(failure.clone(), Recovery::RetryVerification),
-                );
-            }
-            IntentStatus::Queued | IntentStatus::Uncertain | IntentStatus::Conflict(_) => {}
-        }
-    }
-
-    /// Takes over what the read found; true when the phase needs no request.
-    fn wizard_adopt(&mut self, _index: usize, job: Job, reply: &IntentReply) -> bool {
-        let Some(w) = self.layers.wizard_mut() else {
-            return false;
-        };
-        match (job, reply) {
-            (Job::Register, IntentReply::Projects(list)) => {
-                let found = list.iter().find(|p| {
-                    Some(p.id.master()) == w.master && !p.archived && p.repo_path == w.folder.trim()
-                });
-                found.is_some_and(|p| {
-                    w.project = Some(p.id);
-                    w.registered = Some(p.id);
-                    true
-                })
-            }
-            (Job::Create, IntentReply::Sessions { rows, .. }) => {
-                let found = rows.iter().find(|s| !w.known_sessions.contains(&s.id));
-                found.is_some_and(|s| {
-                    w.created = Some(s.id);
-                    true
-                })
-            }
-            (Job::Policy, IntentReply::SessionDetail(detail)) => {
-                w.existing = Some(detail.allow_rules.clone());
-                !matches!(w.kind, Kind::Settings(_))
-                    && w.rules_missing().is_empty()
-                    && w.wait == Wait::Keep
-            }
-            _ => false,
-        }
-    }
-
-    /// Marks phase `index` done and starts the next one.
-    pub(crate) fn wizard_phase_done(&mut self, index: usize) {
-        let Some(w) = self.layers.wizard_mut() else {
-            return;
-        };
-        w.pending = None;
-        w.conflict = false;
-        w.uncertain = false;
-        w.flow.submission.set(index, PhaseState::Done);
-        if let Some(next) = w.running() {
-            self.wizard_run(next);
-        }
-    }
-
-    /// Marks phase `index` failed with text a person can read.
-    pub(crate) fn wizard_phase_failed(&mut self, index: usize, cause: PhaseFailure) {
-        if let Some(w) = self.layers.wizard_mut() {
-            w.pending = None;
-            w.flow.submission.set(index, PhaseState::Failed(cause));
-        }
+        })
     }
 }

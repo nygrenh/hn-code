@@ -214,25 +214,43 @@ impl App {
             let view = match layer {
                 Layer::Palette(_) => Some(palette::view(self, ctx)),
                 Layer::Settings(modal) => Some(settings::view(modal, self.settings, l)),
-                Layer::Rekey(rekey) => Some(crate::profiles::rekey_view(self, l, rekey)),
-                Layer::Profiles(form) => crate::profiles::view(self, l, form),
+                Layer::Profiles(form) => self
+                    .layers
+                    .id_of(layer)
+                    .and_then(|id| crate::profiles::view(self, l, id, form)),
                 Layer::Projects(_) => crate::projects::dialog_view(self, l),
-                Layer::Wizard(_) => crate::projects::wizard::view(self, l),
-                Layer::Device(_) => crate::connection::device_view(self, l),
+                Layer::Wizard(wizard) => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| crate::projects::wizard::view(self, l, id, wizard)),
+                Layer::Device(wizard) => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| crate::connection::device_view(self, l, id, wizard)),
                 Layer::Masters => Some(connection::view(self, l)),
-                Layer::ConnectForm(form) => Some(connection::add_view(self, l, form)),
-                Layer::DeviceRename(edit) => Some(connection::device_rename_view(l, edit)),
+                Layer::ConnectForm(form) => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| connection::add_view(self, l, id, form)),
+                Layer::DeviceRename(edit) => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| connection::device_rename_view(self, l, id, edit)),
                 Layer::ProjectRename(edit) => Some(crate::projects::rename_view(l, edit)),
                 Layer::RevokeDevice(device) => Some(connection::revoke_view(self, l, **device)),
                 Layer::RemoveMaster(ask) => Some(connection::remove_view(self, l, **ask)),
-                Layer::Setup(_) => Some(crate::onboarding::view(self, l)),
+                Layer::Setup => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| crate::onboarding::view(self, l, id)),
                 Layer::Choices(menu) => self
                     .layers
                     .id_of(layer)
                     .map(|id| super::layers::choices_view(menu, id, l)),
-                Layer::Confirmation(confirm) => {
-                    Some(super::layers::confirm_view(self, **confirm, l))
-                }
+                Layer::Confirmation(confirm) => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| super::layers::confirm_view(self, id, **confirm, l)),
                 Layer::Sidebar => Some(
                     container(sidebar::view(self, l))
                         .width(Fill)

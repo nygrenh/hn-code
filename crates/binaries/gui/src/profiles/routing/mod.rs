@@ -116,38 +116,39 @@ impl RoutingDraft {
     }
 
     /// The settings to send with primary model `model`, or why they cannot be sent.
-    pub(crate) fn to_view(&self, model: &str) -> Result<OpenRouterView, &'static str> {
+    pub(super) fn to_view(
+        &self,
+        model: &str,
+        baseline: Option<(&Self, &OpenRouterView)>,
+    ) -> Result<OpenRouterView, RoutingIssue> {
         let fallback_models = list(&self.fallbacks);
         let unique = fallback_models.iter().collect::<HashSet<_>>().len() == fallback_models.len();
         if !unique || fallback_models.iter().any(|m| m == model) {
-            return Err("Fallback models must differ from each other and from the main model");
+            return Err(RoutingIssue::FallbackModels);
         }
-        let only = slugs(
-            &self.only,
-            "List each allowed provider once, by its short name",
-        )?;
-        let ignore = slugs(
-            &self.ignore,
-            "List each blocked provider once, by its short name",
-        )?;
+        let only = slugs(&self.only, RoutingIssue::AllowedProviders)?;
+        let ignore = slugs(&self.ignore, RoutingIssue::BlockedProviders)?;
         if only.iter().any(|slug| ignore.contains(slug)) {
-            return Err("A provider cannot be both allowed and ignored");
+            return Err(RoutingIssue::ConflictingProviders);
         }
-        let mut quantizations = Vec::new();
-        for name in list(&self.quantizations) {
-            let q = quantization(&name)
-                .ok_or("That precision is not known; use names like fp8 or bf16")?;
-            if quantizations.contains(&q) {
-                return Err("List each precision once");
+        let quantizations = if let Some((before, original)) = baseline
+            && self.quantizations == before.quantizations
+        {
+            original.quantizations.clone()
+        } else {
+            let mut values = Vec::new();
+            for name in list(&self.quantizations) {
+                let value = quantization(&name).ok_or(RoutingIssue::UnknownPrecision)?;
+                if values.contains(&value) {
+                    return Err(RoutingIssue::RepeatedPrecision);
+                }
+                values.push(value);
             }
-            quantizations.push(q);
-        }
-        Ok(OpenRouterView {
+            values
+        };
+        let mut routing = OpenRouterView {
             fallback_models,
-            order: slugs(
-                &self.order,
-                "List each preferred provider once, by its short name",
-            )?,
+            order: slugs(&self.order, RoutingIssue::PreferredProviders)?,
             only,
             ignore,
             allow_fallbacks: match self.allow_fallbacks {
@@ -165,23 +166,61 @@ impl RoutingDraft {
             quantizations,
             sort: self.sort.0,
             sort_partition: self.sort.0.and(self.partition.0),
-            max_prompt_price: price(
-                &self.max_prompt,
-                "Enter the prompt price limit in dollars per million tokens",
-            )?,
-            max_completion_price: price(
-                &self.max_completion,
-                "Enter the answer price limit in dollars per million tokens",
-            )?,
-            min_throughput_tps: positive(
-                &self.min_throughput,
-                "Minimum speed must be a whole number of tokens per second",
-            )?,
-            max_latency_ms: positive(
-                &self.max_latency,
-                "Maximum delay must be a whole number of milliseconds",
-            )?,
-        })
+            max_prompt_price: price(&self.max_prompt, RoutingIssue::PromptPrice)?,
+            max_completion_price: price(&self.max_completion, RoutingIssue::AnswerPrice)?,
+            min_throughput_tps: positive(&self.min_throughput, RoutingIssue::MinThroughput)?,
+            max_latency_ms: positive(&self.max_latency, RoutingIssue::MaxLatency)?,
+        };
+        if let Some((before, original)) = baseline {
+            if self.allow_fallbacks == before.allow_fallbacks {
+                routing.allow_fallbacks = original.allow_fallbacks;
+            }
+            if self.require_parameters == before.require_parameters {
+                routing.require_parameters = original.require_parameters;
+            }
+            if self.data_collection == before.data_collection {
+                routing.data_collection = original.data_collection;
+            }
+            if self.zdr == before.zdr {
+                routing.zdr = original.zdr;
+            }
+        }
+        Ok(routing)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RoutingIssue {
+    FallbackModels,
+    AllowedProviders,
+    BlockedProviders,
+    ConflictingProviders,
+    UnknownPrecision,
+    RepeatedPrecision,
+    PreferredProviders,
+    PromptPrice,
+    AnswerPrice,
+    MinThroughput,
+    MaxLatency,
+}
+
+impl RoutingIssue {
+    pub(crate) const fn text(self) -> &'static str {
+        match self {
+            Self::FallbackModels => {
+                "Fallback models must differ from each other and from the main model"
+            }
+            Self::AllowedProviders => "List each allowed provider once, by its short name",
+            Self::BlockedProviders => "List each blocked provider once, by its short name",
+            Self::ConflictingProviders => "A provider cannot be both allowed and ignored",
+            Self::UnknownPrecision => "That precision is not known; use names like fp8 or bf16",
+            Self::RepeatedPrecision => "List each precision once",
+            Self::PreferredProviders => "List each preferred provider once, by its short name",
+            Self::PromptPrice => "Enter the prompt price limit in dollars per million tokens",
+            Self::AnswerPrice => "Enter the answer price limit in dollars per million tokens",
+            Self::MinThroughput => "Minimum speed must be a whole number of tokens per second",
+            Self::MaxLatency => "Maximum delay must be a whole number of milliseconds",
+        }
     }
 }
 
