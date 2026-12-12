@@ -3,7 +3,9 @@
 use crate::prelude::*;
 
 use client_state::re_exports::{ApprovalId, SessionId};
-use client_state::view::{Actor, ApprovalState, IntentFailure, Q, Target};
+use client_state::view::{
+    Actor, ApprovalState, AttentionState, IntentFailure, PendingState, Q, Target,
+};
 
 use crate::model::Model;
 
@@ -27,11 +29,20 @@ pub(crate) type Key = (Q<SessionId>, ApprovalId);
 /// Deny reasons are cut to this many bytes, the master's bound.
 pub(crate) const MAX_REASON: usize = 1024;
 
+/// A direct Activity answer has no transcript editor or remembered rule.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ActivityAnswer {
+    Approve,
+    Deny,
+}
+
 /// Approval card events.
 #[derive(Clone, Debug)]
 pub(crate) enum ApprovalMsg {
     /// Approves once.
     Approve(Key),
+    /// Answers an approval still present in Activity.
+    Activity(Key, ActivityAnswer),
     /// Opens the remember editor with the suggested rule.
     Remember(Key),
     /// Picks the remember rule's matcher.
@@ -85,6 +96,54 @@ pub(crate) fn answer(model: &Model, key: Key) -> Option<Answer> {
             by: *by,
         }),
         Err(_) => None,
+    }
+}
+
+/// The latest Activity transition takes precedence over an older transcript card
+/// when it identifies the same resolved approval.
+fn waiting(model: &Model, (session, approval): Key) -> bool {
+    if let Some(entry) = model
+        .attention
+        .entries
+        .iter()
+        .find(|entry| entry.session == session)
+    {
+        if entry
+            .resolved
+            .is_some_and(|resolved| resolved.approval == approval)
+        {
+            return false;
+        }
+        if let AttentionState::AwaitingApproval {
+            approval: current, ..
+        } = &entry.state
+        {
+            return *current == approval;
+        }
+    }
+    model.transcript(session).is_some_and(|view| {
+        view.pending_approvals()
+            .any(|(_, _, pending)| pending.id == approval)
+    })
+}
+
+fn pending_text(state: &PendingState) -> &'static str {
+    match state {
+        PendingState::InFlight => "Answering…",
+        PendingState::Queued => "Answer waiting to send",
+        PendingState::Uncertain => "Waiting for confirmation",
+        PendingState::Conflict(_) => "The answer conflicts with a newer change",
+    }
+}
+
+fn answer_text(answer: Answer) -> String {
+    match answer {
+        Answer::Won => "Answered by this device".into(),
+        Answer::Late { state, by } => format!(
+            "{} by {} · answered elsewhere first",
+            client_present::approval_state(state).headline,
+            actor_text(by, false)
+        ),
     }
 }
 

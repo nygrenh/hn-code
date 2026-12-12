@@ -121,16 +121,16 @@ fn tooltip_is_only_present_when_the_line_truncates() {
         ));
         let _pixmap = harness.draw(ctx.pal, cursor);
         let probe = harness.measure();
-        let visible = probe.text.first().expect("line text");
+        let visible = probe.text().next().expect("line text");
         if width == 65 {
             assert!(visible.ends_with('…'), "{visible}");
             assert!(
-                probe.text.iter().any(|text| text == source),
+                probe.text().any(|text| text == source),
                 "hover must expose the full source"
             );
         } else {
             assert_eq!(
-                probe.text,
+                probe.text().collect::<Vec<_>>(),
                 [source],
                 "a fitting title must not create an overlay"
             );
@@ -499,11 +499,10 @@ fn failed_refresh_keeps_the_cached_content_and_dispatches_retry() {
     );
     let mut harness = Harness::new(state.view(ctx, content), 360, 260);
     let measure = harness.measure();
-    assert!(measure.text.iter().any(|text| text == "Cached results"));
+    assert!(measure.text().any(|text| text == "Cached results"));
     assert!(
         measure
-            .text
-            .iter()
+            .text()
             .any(|text| text.contains("Could not refresh data"))
     );
     let (_, bar) = measure.bars.first().expect("retry action bar");

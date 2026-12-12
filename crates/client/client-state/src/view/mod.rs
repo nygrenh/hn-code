@@ -43,7 +43,7 @@ pub use intent::{
     Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MAX_AUTO_REBASES, Mutation,
     MutationKind, OutboxPersistence, OutboxRow, OutboxState, PageCursor, PreconditionView,
     ProfileChange, QueueMove, ReadRequest, Replayed, RpcFailure, RpcFailureDetail, RuleMatcher,
-    SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides, UploadProgress,
+    SecretBytes, SendPreview, SessionPolicyChoice, StopRequest, TurnOverrides, UploadProgress,
 };
 pub use invite::{InviteParts, MAX_INVITE_ENDPOINTS, MAX_INVITE_LABEL};
 pub use merged::{MasterListPart, MasterRow, MergedMasters};

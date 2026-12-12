@@ -135,7 +135,7 @@ pub(super) fn footer<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Eleme
 }
 
 /// The Edit button of a turn's opening message.
-pub(super) fn edit_button<'a>(cx: TranscriptCtx<'a>, turn: TurnId) -> Element<'a, Message> {
+pub(super) fn edit_action(cx: TranscriptCtx<'_>, turn: TurnId) -> Action {
     let on = cx
         .connected
         .then_some(Message::Catalog(CatalogMsg::EditStart(cx.session, turn)));
@@ -144,5 +144,4 @@ pub(super) fn edit_button<'a>(cx: TranscriptCtx<'a>, turn: TurnId) -> Element<'a
         ActionKind::Ghost,
         state(on, "Connect hn-code to edit and resend"),
     )
-    .view(cx.look)
 }

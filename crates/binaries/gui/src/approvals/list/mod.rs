@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use crate::ui::Spacing;
 
-use client_state::view::{AttentionEntry, AttentionState};
+use client_state::view::{AttentionEntry, AttentionState, TurnState, TurnView};
 use iced::widget::{column, container};
 use iced::{Element, Fill};
 
@@ -12,6 +12,8 @@ use crate::app::{App, Message};
 use crate::dock::Pane;
 use crate::icons::Icon;
 use crate::ui::{Action, ActionKind, ActionState, Ctx, ListRow, Tip};
+
+use super::{ActivityAnswer, ApprovalMsg, Key};
 
 /// The badge text for `n` waiting approvals.
 pub(crate) fn badge_text(n: usize) -> String {
@@ -43,21 +45,41 @@ pub(crate) fn badge(app: &App) -> Option<Action> {
 
 fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, Message>> {
     let p = l.pal;
+    let transcript = app.model.transcript(e.session);
     let (headline, detail) = match &e.state {
         AttentionState::AwaitingApproval {
             tool, args_preview, ..
         } => (tool.as_str(), Some(args_preview.clone())),
-        AttentionState::TurnFailed { class, .. } => (
+        AttentionState::TurnFailed { turn, class } => (
             "Work failed",
-            Some(crate::errors::human_turn_failure(*class)),
+            Some(turn_detail(
+                transcript.and_then(|view| view.turn(*turn)),
+                Some(crate::errors::human_turn_failure(*class)),
+            )),
         ),
-        AttentionState::Interrupted { effects, .. } => {
-            let detail = Some(crate::errors::wording_text(client_present::effects(
-                *effects,
-            )));
-            ("Work was interrupted", detail)
+        AttentionState::Interrupted { item, effects } => {
+            let finished = transcript
+                .and_then(|view| view.turns.iter().find(|turn| turn.item_id == *item))
+                .map(AsRef::as_ref);
+            let details = turn_detail(finished, None);
+            let detail = if details.is_empty() {
+                crate::errors::wording_text(client_present::effects(*effects))
+            } else {
+                details
+            };
+            ("Work was interrupted", Some(detail))
         }
-        AttentionState::TurnFinished { .. } => ("Work finished", None),
+        AttentionState::TurnFinished { turn } => {
+            let details = turn_detail(transcript.and_then(|view| view.turn(*turn)), None);
+            ("Work finished", (!details.is_empty()).then_some(details))
+        }
+        AttentionState::None
+            if e.resolved.is_some_and(|resolved| {
+                super::answer(&app.model, (e.session, resolved.approval)).is_some()
+            }) =>
+        {
+            ("Approval resolved", None)
+        }
         AttentionState::None => return None,
         AttentionState::Unknown(_) => (
             "Session update needs attention",
@@ -79,12 +101,102 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
         e.session.master(),
         e.session.id()
     ));
-    Some(
-        ListRow::new(l, title, [open])
-            .status(headline, p.amber)
-            .meta(detail.unwrap_or_default())
-            .into(),
-    )
+    let mut actions = vec![open];
+    let (approval, feedback) = match &e.state {
+        AttentionState::AwaitingApproval { approval, .. } => {
+            let key = (e.session, *approval);
+            (Some(*approval), approval_actions(app, key, &mut actions))
+        }
+        AttentionState::None
+        | AttentionState::TurnFailed { .. }
+        | AttentionState::Interrupted { .. }
+        | AttentionState::TurnFinished { .. }
+        | AttentionState::Unknown(_) => {
+            let feedback = e.resolved.and_then(|resolved| {
+                super::answer(&app.model, (e.session, resolved.approval)).map(super::answer_text)
+            });
+            (None, feedback)
+        }
+    };
+    let identity = approval.map_or_else(|| e.seq.to_string(), |id| format!("approval-{id}"));
+    let detail = detail.unwrap_or_default();
+    if !detail.is_empty() {
+        actions.push(
+            Action::new(
+                "Copy details",
+                ActionKind::Ghost,
+                ActionState::Enabled(Message::CopyText(detail.clone())),
+            )
+            .id(format!(
+                "attention-copy-details:{}:{}:{identity}",
+                e.session.master(),
+                e.session.id()
+            )),
+        );
+    }
+    let row = ListRow::new(l, title, actions)
+        .status(headline, p.amber)
+        .meta(detail);
+    let row = column![
+        row,
+        feedback.map(|text| crate::ui::para(l, text, 12.0, p.muted))
+    ]
+    .spacing(Spacing::Xs.pixels());
+    Some(crate::app::layers::item_gate(
+        row.into(),
+        format!(
+            "attention:{}:{}:{identity}",
+            e.session.master(),
+            e.session.id()
+        ),
+    ))
+}
+
+fn turn_detail(turn: Option<&TurnView>, lead: Option<String>) -> String {
+    let details = turn
+        .and_then(|turn| match &turn.state {
+            TurnState::Finished(finish) => Some(crate::errors::ending_lines(finish).1),
+            TurnState::Running { .. } => None,
+        })
+        .unwrap_or_default();
+    lead.into_iter()
+        .chain(details)
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn approval_actions(app: &App, key: Key, actions: &mut Vec<Action>) -> Option<String> {
+    let target = super::target(key);
+    if let Some(answer) = super::answer(&app.model, key) {
+        return Some(super::answer_text(answer));
+    }
+    if let Some(pending) = app.model.pending_for(target) {
+        return Some(super::pending_text(&pending.state).into());
+    }
+    for (label, kind, answer) in [
+        ("Approve", ActionKind::Primary, ActivityAnswer::Approve),
+        ("Deny", ActionKind::Danger, ActivityAnswer::Deny),
+    ] {
+        let state = if app.sink.is_some() {
+            ActionState::Enabled(Message::Approval(ApprovalMsg::Activity(key, answer)))
+        } else {
+            ActionState::Disabled(client_present::Wording::label("Connect hn-code to answer"))
+        };
+        let (session, approval) = key;
+        let id = format!(
+            "attention-{label}:{}:{}:{approval}",
+            session.master(),
+            session.id()
+        );
+        actions.push(Action::new(label, kind, state).id(id));
+    }
+    app.model.outcome_for(target).and_then(|outcome| {
+        outcome
+            .result
+            .as_ref()
+            .err()
+            .map(crate::errors::human_failure)
+    })
 }
 
 /// The Activity pane body.

@@ -16,7 +16,7 @@ use crate::live::IntentSink;
 use crate::queue::{QueueMsg, Target};
 
 #[derive(Debug)]
-struct FixtureSink;
+pub(super) struct FixtureSink;
 
 impl IntentSink for FixtureSink {
     fn submit(&self, _: Intent) -> Result<IntentId, Error> {
@@ -89,6 +89,22 @@ pub(super) fn approval_editor(app: &mut App) {
         .next()
         .expect("demo pending approval");
     let key = (session, approval.id);
+    let model = Arc::make_mut(&mut app.model);
+    let view = Arc::make_mut(
+        model
+            .transcripts
+            .get_mut(&session)
+            .expect("demo transcript"),
+    );
+    let active = view.active_leaf.expect("running approval response");
+    view.turns.retain(|turn| turn.id == active);
+    view.active_path.retain(|turn| *turn == active);
+    let turn = Arc::make_mut(view.turns.first_mut().expect("approval response"));
+    turn.entries.retain(|entry| {
+        matches!(entry, client_state::view::TranscriptEntry::Tool(call)
+            if call.approval.as_ref().is_some_and(|approval| approval.id == key.1))
+    });
+    super::live::show(app, Pane::Conversation);
     app.sink = Some(Arc::new(FixtureSink));
     drop(app.update(Message::Approval(ApprovalMsg::DenyOpen(key))));
     if let Some((_, Draft::Deny(reason))) = app.layers.approval_editor_mut() {

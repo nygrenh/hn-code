@@ -67,6 +67,10 @@ impl<'a> Harness<'a> {
         }
     }
 
+    pub(super) fn into_renderer(self) -> iced::Renderer {
+        self.renderer
+    }
+
     pub(super) fn rebuild(self, root: impl Into<Element<'a, Message>>) -> Self {
         let Self {
             ui,
@@ -141,6 +145,19 @@ pub(super) fn write_png(pixmap: &tiny_skia::Pixmap, directory: &Path, name: &str
         .expect("save render evidence");
 }
 
+struct TextRegion {
+    bounds: Rectangle,
+    label: String,
+    scroll: Option<Id>,
+    visible: bool,
+}
+
+struct TextScroll {
+    id: Option<Id>,
+    clip: Option<Rectangle>,
+    translation: Vector,
+}
+
 #[derive(Default)]
 pub(super) struct Measure {
     pub(super) bars: Vec<(Rectangle, BarMeasure)>,
@@ -148,12 +165,40 @@ pub(super) struct Measure {
     pub(super) containers: HashMap<Id, Rectangle>,
     pub(super) scrolling: HashMap<Id, (Rectangle, Vector)>,
     pub(super) focused: Vec<Id>,
-    pub(super) text: Vec<String>,
+    text: Vec<TextRegion>,
+    pending_scroll: Option<TextScroll>,
+    active_scroll: Option<TextScroll>,
+}
+
+impl Measure {
+    pub(super) fn text(&self) -> impl Iterator<Item = &str> {
+        self.text.iter().map(|region| region.label.as_str())
+    }
+
+    pub(super) fn text_regions<'a>(
+        &'a self,
+        bounds: Rectangle,
+        scroll: Option<&'a Id>,
+    ) -> impl Iterator<Item = (Rectangle, &'a str)> {
+        self.text.iter().filter_map(move |region| {
+            (region.visible
+                && scroll.is_none_or(|id| region.scroll.as_ref() == Some(id))
+                && positive(region.bounds)
+                && within(region.bounds, bounds))
+            .then_some((region.bounds, region.label.as_str()))
+        })
+    }
 }
 
 impl Operation for Measure {
     fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation)) {
-        children(self);
+        if let Some(scroll) = self.pending_scroll.take() {
+            let parent = self.active_scroll.replace(scroll);
+            children(self);
+            self.active_scroll = parent;
+        } else {
+            children(self);
+        }
     }
 
     fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
@@ -173,6 +218,19 @@ impl Operation for Measure {
         if let Some(id) = id {
             self.scrolling.insert(id.clone(), (bounds, translation));
         }
+        let parent_translation = self
+            .active_scroll
+            .as_ref()
+            .map_or(Vector::ZERO, |parent| parent.translation);
+        let clip = bounds - parent_translation;
+        let clip = self.active_scroll.as_ref().map_or(Some(clip), |parent| {
+            parent.clip.and_then(|bounds| bounds.intersection(&clip))
+        });
+        self.pending_scroll = Some(TextScroll {
+            id: id.cloned(),
+            clip,
+            translation: parent_translation + translation,
+        });
     }
 
     fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
@@ -183,8 +241,24 @@ impl Operation for Measure {
         }
     }
 
-    fn text(&mut self, _: Option<&Id>, _: Rectangle, text: &str) {
-        self.text.push(text.to_owned());
+    fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
+        let (bounds, scroll, visible) =
+            self.active_scroll
+                .as_ref()
+                .map_or((bounds, None, true), |scroll| {
+                    let bounds = bounds - scroll.translation;
+                    (
+                        bounds,
+                        scroll.id.clone(),
+                        scroll.clip.is_some_and(|clip| within(bounds, clip)),
+                    )
+                });
+        self.text.push(TextRegion {
+            bounds,
+            label: text.to_owned(),
+            scroll,
+            visible,
+        });
     }
 
     fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, data: &mut dyn Any) {

@@ -174,15 +174,10 @@ pub(crate) fn card<'a>(
         col = col.push(l.label(crate::errors::human_failure(failure), 12.0, p.red));
     }
     let answer: Element<'a, Message> = if let Some(pending) = cx.model.pending_for(target) {
-        let text = match pending.state {
-            client_state::view::PendingState::InFlight => "Answering…",
-            client_state::view::PendingState::Queued => "Answer waiting to send",
-            client_state::view::PendingState::Uncertain => "Waiting for confirmation",
-            client_state::view::PendingState::Conflict(_) => {
-                "The answer conflicts with a newer change"
-            }
-        };
-        l.label(text, 12.0, p.muted).into()
+        l.label(super::pending_text(&pending.state), 12.0, p.muted)
+            .into()
+    } else if let Some(answer) = super::answer(cx.model, key) {
+        l.label(super::answer_text(answer), 12.0, p.muted).into()
     } else if !cx.connected {
         l.label("Connect hn-code to answer", 12.0, p.faint).into()
     } else {

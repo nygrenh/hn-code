@@ -14,11 +14,14 @@ use crate::model::Model;
 use crate::persist::UiState;
 
 mod approvals;
+mod attention;
+pub(super) mod delivery;
 mod intents;
 mod keys;
 mod model;
 mod notify;
 mod queue;
+mod status;
 
 /// Records intents with ids that never repeat; fails every submit when `fail` is set.
 #[derive(Debug, Default)]

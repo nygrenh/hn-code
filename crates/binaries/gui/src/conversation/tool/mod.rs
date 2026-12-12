@@ -50,11 +50,21 @@ fn live_output<'a>(l: Ctx, output: &LiveOutput) -> Option<Element<'a, Message>> 
     let out = tail_lines(&output.stdout.data, LIVE_LINES);
     let err = tail_lines(&output.stderr.data, LIVE_LINES);
     let mut col = column![].spacing(Spacing::Sm.pixels());
-    if !out.is_empty() {
-        col = col.push(output_block(l, out, p.muted));
-    }
-    if !err.is_empty() {
-        col = col.push(output_block(l, err, p.red));
+    for (tail, data, color, label) in [
+        (out, &output.stdout.data, p.muted, "Copy buffered output"),
+        (
+            err,
+            &output.stderr.data,
+            p.red,
+            "Copy buffered error output",
+        ),
+    ] {
+        if !tail.is_empty() {
+            col = col.push(output_block(l, tail, color));
+            if let Some(copy) = super::copy_action(label, &String::from_utf8_lossy(data)) {
+                col = col.push(copy.view(l));
+            }
+        }
     }
     if output.lossy {
         col = col.push(l.label("Some output was skipped", 11.0, p.faint));

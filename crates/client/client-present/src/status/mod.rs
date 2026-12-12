@@ -4,7 +4,7 @@ use crate::prelude::*;
 use client_state::re_exports::MasterId;
 use client_state::view::{
     ApprovalOutcome, ApprovalState, DeviceKind, ItemState, MasterPhase, Mode, SessionStatus,
-    ToolEffect, ToolStatus, TurnPhase, WorkspaceAction, WorkspaceOutcome,
+    ToolEffect, ToolStatus, TurnPhase, WorkStatus, WorkspaceAction, WorkspaceOutcome,
 };
 
 /// Conversation status in session lists.
@@ -47,6 +47,28 @@ pub const fn turn_phase(phase: TurnPhase) -> Wording {
         TurnPhase::Stopping => "Stopping",
         TurnPhase::Unknown(_) => "Working",
     })
+}
+
+/// Live response wording. The shell supplies the formatted observation time
+/// so it can apply its own clock and timezone policy.
+pub fn work_status(work: WorkStatus, observed: &str) -> Wording {
+    let label = if work.waiting_on.is_some() {
+        turn_phase(TurnPhase::AwaitingApproval)
+    } else {
+        work.phase
+            .map_or_else(|| Wording::label("Working"), turn_phase)
+    };
+    let time = if work.phase.is_some() {
+        format!("Phase observed {observed}")
+    } else {
+        format!("Response recorded {observed}")
+    };
+    let detail = if work.round == 0 {
+        time
+    } else {
+        format!("Round {} · {time}", work.round)
+    };
+    label.with_detail(detail)
 }
 
 /// What kind of app a paired device uses.

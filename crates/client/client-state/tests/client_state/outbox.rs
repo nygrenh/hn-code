@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use hn_code_client_state::view::{
     Delivery, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation, OutboxState,
-    PreconditionView, Replayed, RpcCode, RpcFailureDetail, StopRequest, TurnOverrides,
+    PreconditionView, Replayed, RpcCode, RpcFailureDetail, SendPreview, StopRequest, Target,
+    TurnOverrides,
 };
 use hn_code_client_state::{
     ClientConfig, ClientState, Effect, Entropy, Error, Input, TransportEvent,
@@ -105,7 +106,9 @@ fn reply_confirms_and_empties_the_outbox() {
     let (id, effects) = harness.intent(turn("hi"));
     assert_eq!(statuses(&effects, id), [&IntentStatus::Queued]);
     let (corr, ..) = turns_sent(&effects).pop().unwrap();
-    assert_eq!(harness.state.outbox(master())[0].state, OutboxState::Sent);
+    let rows = harness.state.outbox(master());
+    assert_eq!(rows[0].state, OutboxState::Sent);
+    assert_eq!(rows[0].send_preview, Some(SendPreview::StatusOnly));
     let effects = harness.reply(corr, enqueued(protocol::Replayed::No));
     let found = statuses(&effects, id);
     let [IntentStatus::Completed(IntentReply::Enqueued(item, Replayed::No))] = found.as_slice()
@@ -144,11 +147,19 @@ fn retry_after_connection_loss_keeps_the_idempotency_key() {
         OutboxState::Uncertain
     );
 
+    assert_eq!(
+        harness.state.outbox(master())[0].send_preview,
+        Some(SendPreview::StatusOnly)
+    );
     let effects = reconnect(&mut harness);
     let (corr, resent_key, _) = turns_sent(&effects).pop().expect("resent");
     assert_eq!(resent_key, key);
     assert_eq!(harness.state.outbox(master())[0].attempts, 2);
 
+    assert_eq!(
+        harness.state.outbox(master())[0].send_preview,
+        Some(SendPreview::StatusOnly)
+    );
     // The master recognises the key: the stored answer, and nothing happens twice.
     let effects = harness.reply(corr, enqueued(protocol::Replayed::Yes));
     assert!(matches!(
@@ -158,6 +169,7 @@ fn retry_after_connection_loss_keeps_the_idempotency_key() {
             Replayed::Yes
         ))]
     ));
+    assert!(harness.state.outbox(master()).is_empty());
 }
 
 #[test]
@@ -209,6 +221,10 @@ fn busy_is_retried_as_told_with_the_same_key() {
     assert_eq!(
         harness.state.outbox(master())[0].state,
         OutboxState::Pending
+    );
+    assert_eq!(
+        harness.state.outbox(master())[0].send_preview,
+        Some(SendPreview::StatusOnly)
     );
     assert!(turns_sent(&harness.advance(Duration::from_secs(4))).is_empty());
     let effects = harness.advance(Duration::from_secs(2));
@@ -464,4 +480,68 @@ fn stop_and_create_session_lower_to_their_dtos() {
         sends(&effects)[0].body,
         ClientBody::CreateSession(_)
     ));
+}
+
+#[test]
+fn identical_fresh_sends_get_distinct_bounded_utf8_previews() {
+    let mut harness = Harness::new();
+    harness.add_master(None);
+    let text = "é".repeat(protocol::MAX_PREVIEW / 2 - 1) + "🦀remainder";
+    let (a, _) = harness.intent(turn(&text));
+    let (b, _) = harness.intent(turn(&text));
+    let rows = harness.state.outbox(master());
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].intent, rows[1].intent], [a, b]);
+    assert_ne!(a, b);
+    let debug = format!("{rows:?}");
+    assert!(debug.contains("text_bytes"));
+    assert!(!debug.contains("éé"));
+    for row in rows {
+        assert_eq!(row.target, Target::Session(qsession()));
+        let Some(SendPreview::Unsent(preview)) = row.send_preview else {
+            panic!("expected preview for a fresh local send");
+        };
+        assert_eq!(preview.len(), protocol::MAX_PREVIEW - 2);
+        assert!(text.starts_with(&preview));
+    }
+}
+
+#[test]
+fn distinct_session_and_item_stop_targets_survive_other_pending_actions() {
+    use hn_code_client_state::view::{MutationKind, PendingState};
+
+    let mut harness = Harness::new();
+    harness.add_master(None);
+    let session = qsession();
+    let item = crate::fixtures::item_id(55);
+    let (stop, _) = harness.mutate(Mutation::Stop {
+        session,
+        request: StopRequest::RunningTurn,
+    });
+    let (item_stop, _) = harness.mutate(Mutation::Stop {
+        session,
+        request: StopRequest::Item(item),
+    });
+    let (send, _) = harness.intent(turn("later"));
+    let (rename, _) = harness.mutate(Mutation::RenameSession {
+        session,
+        title: "other".into(),
+    });
+    let pending = harness
+        .state
+        .requests()
+        .pending_for(Target::Session(session))
+        .unwrap();
+    assert_eq!(pending.intent, rename);
+    assert_eq!(pending.state, PendingState::Queued);
+    let rows = harness.state.outbox(master());
+    let by_id = |id| rows.iter().find(|row| row.intent == id).unwrap();
+    assert_eq!(by_id(stop).kind, MutationKind::Stop);
+    assert_eq!(by_id(stop).target, Target::Session(session));
+    assert_eq!(
+        by_id(item_stop).target,
+        Target::Queue(Q::new(master(), item))
+    );
+    assert_eq!(by_id(send).kind, MutationKind::SendTurn);
+    assert_eq!(by_id(rename).send_preview, None);
 }

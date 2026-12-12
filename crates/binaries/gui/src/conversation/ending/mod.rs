@@ -69,20 +69,25 @@ fn usage_row<'a>(l: Ctx, turn: &'a TurnView, lead: Option<String>) -> Option<Ele
     )
 }
 
+fn model_and_duration(turn: &TurnView, active_ms: u64) -> String {
+    format!("{} · {}", turn.model, client_present::duration(active_ms))
+}
+
 pub(super) fn working(l: Ctx, status: WorkStatus) -> Element<'static, Message> {
-    let name = if status.waiting_on.is_some() {
-        "Waiting for approval".into()
-    } else {
-        status.phase.map_or_else(
-            || "Working".into(),
-            |phase| client_present::turn_phase(phase).headline.into_owned(),
-        )
-    };
-    let time = l.clock.when(status.since);
+    let observed = l.clock.when(status.since);
+    let wording = client_present::work_status(status, &observed);
     row![
         l.status_dot(l.pal.accent, 6.0, true),
-        l.label(name, 12.5, l.pal.muted),
-        l.label(format!("Started {time}"), 11.5, l.pal.faint),
+        column![
+            Line::new(l, wording.headline.into_owned())
+                .size(12.5)
+                .color(l.pal.muted),
+            wording
+                .detail
+                .map(|detail| Line::new(l, detail.into_owned())
+                    .size(11.5)
+                    .color(l.pal.faint)),
+        ],
     ]
     .spacing(Spacing::Sm.pixels())
     .align_y(Center)
@@ -99,8 +104,7 @@ pub(super) fn ending<'a>(
         return None;
     };
     if f.outcome == TurnOutcome::Completed && f.effects.is_none() && !f.cleanup_incomplete {
-        let secs = f.active_ms / 1000;
-        return usage_row(l, turn, Some(format!("{} · {secs}s", turn.model)));
+        return usage_row(l, turn, Some(model_and_duration(turn, f.active_ms)));
     }
     let (text, details) = ending_lines(f);
     let head = row![
@@ -135,7 +139,11 @@ pub(super) fn ending<'a>(
         column![head]
             .extend(details)
             .push(replacement)
-            .push(usage_row(l, turn, None))
+            .push(usage_row(
+                l,
+                turn,
+                Some(model_and_duration(turn, f.active_ms)),
+            ))
             .spacing(Spacing::Sm.pixels())
             .into(),
     )

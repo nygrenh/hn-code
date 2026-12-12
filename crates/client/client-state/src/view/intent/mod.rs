@@ -14,7 +14,7 @@ pub use mutation::{
 };
 pub use outcome::{
     IntentFailure, IntentReply, IntentStatus, OutboxPersistence, OutboxRow, OutboxState,
-    PreconditionView, Replayed, RpcFailure, RpcFailureDetail, UploadProgress,
+    PreconditionView, Replayed, RpcFailure, RpcFailureDetail, SendPreview, UploadProgress,
 };
 
 mod mutation;

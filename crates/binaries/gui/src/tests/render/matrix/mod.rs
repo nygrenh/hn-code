@@ -5,14 +5,15 @@ use crate::prelude::*;
 use std::path::PathBuf;
 
 use client_present::Wording;
-use client_state::re_exports::{DeviceId, MasterId, ProfileId};
+use client_state::re_exports::{DeviceId, MasterId, ProfileId, SessionId};
 use client_state::view::{IntentFailure, Q};
 use iced::advanced::widget::Id;
-use iced::{Rectangle, Size, mouse};
+use iced::{Event, Rectangle, Size, mouse};
 
-use crate::app::layers::{ChoiceEntry, ChoiceState, Choices};
+use crate::app::layers::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
 use crate::app::{App, Confirmation, Message, NameEdit, Severity};
 use crate::connection::{AddForm, ConnMsg, DeviceWizard, RemoveAsk};
+use crate::model::Model;
 use crate::palette::PaletteMsg;
 use crate::persist::UiState;
 use crate::profiles::{ProfilesMsg, Rekey};
@@ -25,6 +26,7 @@ use crate::ui::{BODY_ID, FOOTER_ID, HEADER_ID, PANEL_ID};
 use super::harness::{Harness, Measure, overlaps, positive, software_renderer, within, write_png};
 
 mod inline;
+mod live;
 
 const SIZES: [(u16, u16); 3] = [(360, 640), (800, 600), (1280, 820)];
 const SCALES: [f32; 2] = [1.0, 1.5];
@@ -59,9 +61,12 @@ enum Surface {
     Resend,
     QueueEdit,
     ApprovalEditor,
+    Activity,
+    Delivery,
+    Work,
 }
 
-const SURFACES: [(&str, Surface); 28] = [
+const SURFACES: [(&str, Surface); 31] = [
     ("main", Surface::Main),
     ("offline", Surface::Offline),
     ("palette", Surface::Palette),
@@ -90,9 +95,39 @@ const SURFACES: [(&str, Surface); 28] = [
     ("resend", Surface::Resend),
     ("queue-edit", Surface::QueueEdit),
     ("approval-editor", Surface::ApprovalEditor),
+    ("activity", Surface::Activity),
+    ("delivery", Surface::Delivery),
+    ("live-work", Surface::Work),
 ];
 
-fn fixture(surface: Surface, size: Size, scale: f32, dark: bool) -> App {
+fn settings(scale: f32, dark: bool) -> UiState {
+    let mut state = UiState::default();
+    state.settings.reduce_motion = true;
+    state.settings.theme = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    state.settings.ui_font = UI_FONT * scale;
+    state.settings.code_font = CODE_FONT * scale;
+    state
+}
+
+fn fixture(
+    surface: Surface,
+    size: Size,
+    scale: f32,
+    dark: bool,
+    offline: (&Model, Q<SessionId>),
+) -> App {
+    if matches!(surface, Surface::Delivery) {
+        let (model, session) = offline;
+        let mut app = App::new(model.clone(), settings(scale, dark), dark, None);
+        app.viewport = size;
+        app.active = Some(session);
+        live::delivery(&mut app);
+        return app;
+    }
     let mut model = crate::demo::model().expect("demo snapshots");
     let master = MasterId::from_bytes([7; 32]);
     let project = model.list.projects.first_mut().expect("demo project");
@@ -105,15 +140,7 @@ fn fixture(surface: Surface, size: Size, scale: f32, dark: bool) -> App {
         blank.title = "  \t  ".into();
     }
 
-    let mut state = UiState::default();
-    state.settings.reduce_motion = true;
-    state.settings.theme = if dark {
-        ThemeMode::Dark
-    } else {
-        ThemeMode::Light
-    };
-    state.settings.ui_font = UI_FONT * scale;
-    state.settings.code_font = CODE_FONT * scale;
+    let state = settings(scale, dark);
     let mut app = App::new(model, state, dark, None);
     app.viewport = size;
     let device = Q::new(master, DeviceId::from_bytes([8; 32]));
@@ -136,7 +163,7 @@ fn fixture(surface: Surface, size: Size, scale: f32, dark: bool) -> App {
         }),
     });
     match surface {
-        Surface::Main => {}
+        Surface::Main | Surface::Delivery => {}
         Surface::Offline => {
             app.link = crate::app::Link::Down(crate::app::LinkDown::Stopped);
             app.notice(
@@ -236,6 +263,8 @@ fn fixture(surface: Surface, size: Size, scale: f32, dark: bool) -> App {
         }
         Surface::QueueEdit => inline::queue_edit(&mut app),
         Surface::ApprovalEditor => inline::approval_editor(&mut app),
+        Surface::Activity => live::activity(&mut app),
+        Surface::Work => live::work(&mut app),
     }
     app
 }
@@ -332,6 +361,197 @@ fn verify(measure: &Measure, view: Rectangle, name: &str) {
     }
 }
 
+fn transcript_scope(surface: Surface) -> Option<Id> {
+    matches!(surface, Surface::Delivery | Surface::Work)
+        .then(|| Id::new(crate::conversation::LIST_ID))
+}
+
+fn verify_live(surface: Surface, probe: &Measure, view: Rectangle, case: &str) {
+    let scope = transcript_scope(surface);
+    let labels = || {
+        probe
+            .text_regions(view, scope.as_ref())
+            .map(|(_, text)| text)
+    };
+    let visible = |prefix: &str| labels().any(|text| text.starts_with(prefix));
+    let prefixes: &[&str] = match surface {
+        Surface::Activity => &[
+            "Review files",
+            "Approve",
+            "Work was interrupted",
+            "Some actions may already have taken effect",
+        ],
+        Surface::Delivery => &[
+            "Message preview",
+            "Message waiting to retry",
+            "Delivery is unconfirmed",
+            "Copy message",
+        ],
+        Surface::Work => &[
+            "Waiting for a shared resource",
+            "Round 3",
+            "served by claude-fallback",
+            "Some actions may already have taken effect",
+            "Cleanup was incomplete",
+        ],
+        Surface::ApprovalEditor => &["Reason for the model", "Deny", "Cancel"],
+        _ => return,
+    };
+    for prefix in prefixes {
+        assert!(
+            visible(prefix),
+            "{case}: missing visible text {prefix:?} in {:?}",
+            labels().collect::<Vec<_>>()
+        );
+    }
+    if matches!(surface, Surface::Delivery) {
+        assert!(
+            probe
+                .scrolling
+                .contains_key(&Id::new(crate::conversation::LIST_ID)),
+            "{case}: delivery needs to be inside the transcript"
+        );
+        assert_eq!(
+            labels()
+                .filter(|text| text.starts_with("First offline message"))
+                .count(),
+            1,
+            "{case}: one draft suppresses its matching provisional preview only",
+        );
+        assert_eq!(
+            labels()
+                .filter(|text| text.starts_with("Delivery is unconfirmed"))
+                .count(),
+            1,
+            "{case}: same-intent recovery appears once",
+        );
+    }
+}
+
+fn activity_bar(probe: &Measure, view: Rectangle) -> &crate::ui::BarMeasure {
+    let (approve, _) = probe
+        .text_regions(view, None)
+        .find(|(_, text)| *text == "Approve")
+        .expect("visible approval action");
+    probe
+        .bars
+        .iter()
+        .find_map(|(bounds, bar)| within(approve, *bounds).then_some(bar))
+        .expect("approval ActionBar")
+}
+
+fn activity_controls(
+    harness: &mut Harness<'_>,
+    probe: &Measure,
+    view: Rectangle,
+    pal: Pal,
+    case: &str,
+) -> Option<Message> {
+    let bar = activity_bar(probe, view);
+    let attribution = "Remote check · Remote";
+    if !probe
+        .text_regions(view, None)
+        .any(|(_, text)| text == attribution)
+    {
+        assert!(
+            positive(bar.lead),
+            "{case}: no title target for the attribution tooltip"
+        );
+        let position = bar.lead.center();
+        let cursor = mouse::Cursor::Available(position);
+        drop(harness.send(
+            &[Event::Mouse(mouse::Event::CursorMoved { position })],
+            cursor,
+        ));
+        harness.record_frame(pal, cursor);
+        assert!(
+            harness
+                .measure()
+                .text_regions(view, None)
+                .any(|(_, text)| text == attribution),
+            "{case}: hover must reveal the full qualified session title"
+        );
+    }
+    if probe
+        .text_regions(view, None)
+        .any(|(_, text)| text == "Deny")
+    {
+        return None;
+    }
+    let Some(trigger) = bar.trigger else {
+        panic!("{case}: approval actions must remain reachable through overflow");
+    };
+    let mut messages = harness.send(
+        &[
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ],
+        mouse::Cursor::Available(trigger.center()),
+    );
+    assert!(
+        matches!(messages.as_slice(), [Message::Choices(ChoiceMsg::Open(_))]),
+        "{case}: approval overflow must open its choices layer"
+    );
+    messages.pop()
+}
+
+fn live_paint_sample(surface: Surface) -> Option<&'static str> {
+    match surface {
+        Surface::Activity => Some("Review files"),
+        Surface::Delivery => Some("Delivery is unconfirmed"),
+        Surface::Work => Some("Waiting for a shared resource"),
+        _ => None,
+    }
+}
+
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "the text bounds were verified inside the raster viewport"
+)]
+fn verify_live_paint(
+    pixmap: &tiny_skia::Pixmap,
+    probe: &Measure,
+    view: Rectangle,
+    prefix: &str,
+    surface: Surface,
+    dark: bool,
+    case: &str,
+) {
+    let scope = transcript_scope(surface);
+    let (bounds, _) = probe
+        .text_regions(view, scope.as_ref())
+        .find(|(_, text)| text.starts_with(prefix))
+        .unwrap_or_else(|| panic!("{case}: no raster bounds for {prefix:?}"));
+    let x_range = bounds.x.ceil() as u32..(bounds.x + bounds.width).floor() as u32;
+    let y_range = bounds.y.ceil() as u32..(bounds.y + bounds.height).floor() as u32;
+    let brightness = |pixel: tiny_skia::PremultipliedColorU8| {
+        u16::from(pixel.red()) + u16::from(pixel.green()) + u16::from(pixel.blue())
+    };
+    // The upper-left edge of the text bounds samples the card behind the glyphs.
+    let background = brightness(
+        pixmap
+            .pixel(x_range.start, y_range.start)
+            .expect("text in viewport"),
+    );
+    let pixels = y_range
+        .flat_map(|y| x_range.clone().filter_map(move |x| pixmap.pixel(x, y)))
+        .map(brightness)
+        .filter(|&value| {
+            let contrast = if dark {
+                value.saturating_sub(background)
+            } else {
+                background.saturating_sub(value)
+            };
+            contrast >= 135
+        })
+        .take(12)
+        .count();
+    assert_eq!(
+        pixels, 12,
+        "{case}: {prefix:?} did not paint within {bounds:?}"
+    );
+}
+
 #[expect(
     clippy::cast_sign_loss,
     reason = "the header was verified inside the raster viewport"
@@ -366,8 +586,13 @@ fn verify_modal_paint(pixmap: &tiny_skia::Pixmap, header: Rectangle, pal: Pal, c
     assert!(title_pixels >= 20, "{case}: modal title did not paint");
 }
 
-#[test]
-fn production_render_matrix() {
+#[tokio::test]
+async fn production_render_matrix() {
+    let offline = live::offline().await;
+    let offline = (
+        offline.model.as_ref(),
+        offline.active.expect("offline session"),
+    );
     let output = std::env::var_os("HN_CODE_RENDER_PNG_DIR").map(PathBuf::from);
     let mut renderer = software_renderer();
     for (width, height) in SIZES {
@@ -376,14 +601,21 @@ fn production_render_matrix() {
         for scale in SCALES {
             for dark in [false, true] {
                 for (name, surface) in SURFACES {
-                    let app = fixture(surface, size, scale, dark);
+                    let mut app = fixture(surface, size, scale, dark, offline);
                     let mut harness = Harness::with_renderer(app.view(), width, height, renderer);
                     let probe = harness.measure();
                     let case = format!(
                         "{name}-{width}x{height}-{scale}-{}",
                         if dark { "dark" } else { "light" }
                     );
-                    if matches!(surface, Surface::Main | Surface::Offline) {
+                    if matches!(
+                        surface,
+                        Surface::Main
+                            | Surface::Offline
+                            | Surface::Activity
+                            | Surface::Delivery
+                            | Surface::Work
+                    ) {
                         assert!(
                             !probe.docks.is_empty(),
                             "{case}: missing production dock probe"
@@ -395,7 +627,7 @@ fn production_render_matrix() {
                         );
                         if matches!(surface, Surface::Setup) {
                             assert!(
-                                probe.text.iter().any(|text| text == "Setup"),
+                                probe.text().any(|text| text == "Setup"),
                                 "{case}: missing setup checklist"
                             );
                         } else if matches!(surface, Surface::FirstRun) {
@@ -414,7 +646,7 @@ fn production_render_matrix() {
                                 | Surface::ApprovalEditor
                         ) {
                             assert!(
-                                !probe.bars.is_empty() || !probe.text.is_empty(),
+                                !probe.bars.is_empty() || probe.text().next().is_some(),
                                 "{case}: missing inline content"
                             );
                         } else {
@@ -425,12 +657,19 @@ fn production_render_matrix() {
                         }
                     }
                     verify(&probe, viewport, &case);
+                    verify_live(surface, &probe, viewport, &case);
                     let pal = Pal::new(dark);
                     let animated_modal = matches!(surface, Surface::Settings | Surface::Palette);
-                    if animated_modal || output.is_some() {
+                    let live_paint = live_paint_sample(surface);
+                    if animated_modal || live_paint.is_some() || output.is_some() {
                         let pixmap = harness.draw(pal, mouse::Cursor::Unavailable);
                         if let Some(directory) = &output {
                             write_png(&pixmap, directory, &case);
+                        }
+                        if let Some(prefix) = live_paint {
+                            verify_live_paint(
+                                &pixmap, &probe, viewport, prefix, surface, dark, &case,
+                            );
                         }
                         if animated_modal {
                             verify_modal_paint(
@@ -443,7 +682,21 @@ fn production_render_matrix() {
                     } else {
                         harness.record_frame(pal, mouse::Cursor::Unavailable);
                     }
-                    renderer = harness.renderer;
+                    let overflow = matches!(surface, Surface::Activity)
+                        .then(|| activity_controls(&mut harness, &probe, viewport, pal, &case))
+                        .flatten();
+                    renderer = harness.into_renderer();
+                    if let Some(message) = overflow {
+                        drop(app.update(message));
+                        let mut menu = Harness::with_renderer(app.view(), width, height, renderer);
+                        assert!(
+                            menu.measure()
+                                .text_regions(viewport, None)
+                                .any(|(_, text)| text == "Deny"),
+                            "{case}: missing Deny in approval overflow"
+                        );
+                        renderer = menu.renderer;
+                    }
                 }
             }
         }

@@ -2,7 +2,11 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{Mode, MutationKind, PendingState, SessionStatus, Target, WorkStatus};
+use client_state::re_exports::SessionId;
+use client_state::view::{
+    Mode, MutationKind, OutboxState, PendingState, Q, SessionStatus, SyncState, Target, TurnPhase,
+    WorkStatus,
+};
 
 use crate::model::phase_text;
 use crate::projects::{ModeChoice, Offers, ProfileChoice};
@@ -17,40 +21,116 @@ impl App {
 
     /// Whether the active session has work a stop would reach.
     pub(crate) fn can_stop(&self) -> bool {
-        let Some(id) = self.active.filter(|_| self.sink.is_some()) else {
-            return false;
-        };
-        let running_turn = self.model.transcript(id).and_then(WorkStatus::of).is_some();
-        if self
-            .model
-            .pending_for(Target::Session(id))
-            .is_some_and(|pending| pending.kind == MutationKind::Stop)
-        {
-            return false;
+        self.stop_blocked().is_none()
+    }
+
+    /// Keep a disabled Stop visible while its request is unresolved.
+    pub(crate) fn show_stop(&self) -> bool {
+        matches!(
+            self.stop_control(),
+            StopControl::Ready | StopControl::Request(_) | StopControl::Stopping
+        )
+    }
+
+    pub(super) fn stop_blocked(&self) -> Option<&'static str> {
+        match self.stop_control() {
+            StopControl::Ready => None,
+            StopControl::NoSession => Some("Select a session to stop its work"),
+            StopControl::NoRuntime => Some("Start a connection before stopping work"),
+            StopControl::NoWork => Some("There is no work to stop"),
+            StopControl::Request(OutboxState::Pending) => Some("Waiting to send the stop request"),
+            StopControl::Request(OutboxState::Sent) | StopControl::Stopping => {
+                Some("Work is already stopping")
+            }
+            StopControl::Request(OutboxState::Uncertain) => Some("Waiting for stop confirmation"),
+            StopControl::Request(OutboxState::Conflict) => Some("The stop request needs attention"),
         }
-        let busy = self.model.row(id).is_some_and(|row| {
+    }
+
+    fn stop_control(&self) -> StopControl {
+        let Some(id) = self.active else {
+            return StopControl::NoSession;
+        };
+        if self.sink.is_none() {
+            return StopControl::NoRuntime;
+        }
+        if let Some(state) = self.composer_pending(id, ComposerAction::Stop) {
+            return StopControl::Request(state);
+        }
+        if let Some(view) = self.model.transcript(id) {
+            if let Some(work) = WorkStatus::of(view) {
+                return if work.phase == Some(TurnPhase::Stopping) {
+                    StopControl::Stopping
+                } else {
+                    StopControl::Ready
+                };
+            }
+            if view.sync == SyncState::Live {
+                return StopControl::NoWork;
+            }
+        }
+        if self.model.row(id).is_some_and(|row| {
             matches!(
                 row.status,
                 SessionStatus::Running | SessionStatus::AwaitingApproval
             )
-        });
-        running_turn || busy
+        }) {
+            StopControl::Ready
+        } else {
+            StopControl::NoWork
+        }
     }
 
-    /// The composer's connection hint.
+    fn composer_pending(
+        &self,
+        session: Q<SessionId>,
+        action: ComposerAction,
+    ) -> Option<OutboxState> {
+        let target = Target::Session(session);
+        let kind = action.kind();
+        let row = self
+            .model
+            .snapshot
+            .master(session.master())
+            .and_then(|master| {
+                master
+                    .outbox()
+                    .iter()
+                    .rev()
+                    .find(|row| row.target == target && row.kind == kind)
+            });
+        if let Some(row) = row {
+            return Some(row.state);
+        }
+        let pending = self
+            .model
+            .pending_for(target)
+            .filter(|pending| pending.kind == kind)?;
+        Some(match pending.state {
+            PendingState::Queued => OutboxState::Pending,
+            PendingState::InFlight => OutboxState::Sent,
+            PendingState::Uncertain => OutboxState::Uncertain,
+            PendingState::Conflict(_) => OutboxState::Conflict,
+        })
+    }
+
+    /// The composer's connection hint and current Send or Stop status.
     pub(crate) fn composer_status(&self) -> String {
-        if let Some(pending) = self
-            .active
-            .and_then(|id| self.model.pending_for(Target::Session(id)))
-        {
-            return match pending.state {
-                PendingState::InFlight if pending.kind == MutationKind::Stop => "Stopping…",
-                PendingState::InFlight => "Sending…",
-                PendingState::Queued => "Waiting to send",
-                PendingState::Uncertain => "Waiting for confirmation",
-                PendingState::Conflict(_) => "A change needs your attention",
+        if let Some(session) = self.active {
+            if let Some(state) = self.composer_pending(session, ComposerAction::Stop) {
+                return ComposerAction::Stop.label(state).into();
             }
-            .into();
+            if self
+                .model
+                .transcript(session)
+                .and_then(WorkStatus::of)
+                .is_some_and(|work| work.phase == Some(TurnPhase::Stopping))
+            {
+                return ComposerAction::Stop.label(OutboxState::Sent).into();
+            }
+            if let Some(state) = self.composer_pending(session, ComposerAction::Send) {
+                return ComposerAction::Send.label(state).into();
+            }
         }
         match &self.link {
             Link::Demo => "Demo content; nothing is sent".into(),
@@ -110,5 +190,42 @@ impl App {
             || (Vec::new(), ProfileChoice::Default),
             |offers| (offers.profile_choices(), offers.profile_selected(overrides)),
         )
+    }
+}
+
+enum StopControl {
+    Ready,
+    NoSession,
+    NoRuntime,
+    NoWork,
+    Request(OutboxState),
+    Stopping,
+}
+
+#[derive(Clone, Copy)]
+enum ComposerAction {
+    Send,
+    Stop,
+}
+
+impl ComposerAction {
+    const fn kind(self) -> MutationKind {
+        match self {
+            Self::Send => MutationKind::SendTurn,
+            Self::Stop => MutationKind::Stop,
+        }
+    }
+
+    const fn label(self, state: OutboxState) -> &'static str {
+        match (self, state) {
+            (Self::Send, OutboxState::Pending) => "Waiting to send",
+            (Self::Send, OutboxState::Sent) => "Sending…",
+            (Self::Send, OutboxState::Uncertain) => "Waiting for confirmation",
+            (Self::Send, OutboxState::Conflict) => "Message needs attention",
+            (Self::Stop, OutboxState::Pending) => "Stop requested · waiting to send",
+            (Self::Stop, OutboxState::Sent) => "Stopping…",
+            (Self::Stop, OutboxState::Uncertain) => "Waiting for stop confirmation",
+            (Self::Stop, OutboxState::Conflict) => "Stop needs attention",
+        }
     }
 }

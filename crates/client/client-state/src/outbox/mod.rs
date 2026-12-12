@@ -11,10 +11,14 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use id_base::{IdempotencyKey, SessionId};
-use protocol::Corr;
+use protocol::{Corr, MAX_PREVIEW};
 use time_base::Timestamp;
 
-use crate::view::{IntentId, Mutation, OutboxPersistence, OutboxRow, OutboxState, RpcFailure};
+use crate::view::{
+    IntentId, Mutation, OutboxPersistence, OutboxRow, OutboxState, RpcFailure, SendPreview, Target,
+};
+
+use crate::wire::intent_out::utf8_prefix;
 
 pub(crate) use persist::{decode_payload, encode_payload};
 pub(crate) use upload::{MESSAGE_MEDIA_TYPE, Upload, UploadFault, needs_upload};
@@ -61,12 +65,49 @@ pub(crate) struct OutboxEntry {
     corr: Option<Corr>,
     retry_at: Option<Instant>,
     attempts: u32,
+    restored: bool,
     queued_at: Instant,
     /// `None` keeps the entry in memory only.
     pub(crate) stored: Option<Stored>,
 }
 
 impl OutboxEntry {
+    fn new(
+        intent: IntentId,
+        key: IdempotencyKey,
+        mutation: Mutation,
+        queued_at: Instant,
+        stored: Option<Stored>,
+    ) -> Self {
+        Self {
+            intent,
+            key,
+            mutation,
+            upload: None,
+            state: OutboxState::Pending,
+            conflict: None,
+            rebases: 0,
+            corr: None,
+            retry_at: None,
+            attempts: 0,
+            restored: false,
+            queued_at,
+            stored,
+        }
+    }
+
+    fn send_preview(&self) -> Option<SendPreview> {
+        let Mutation::SendTurn { markdown, .. } = &self.mutation else {
+            return None;
+        };
+        let unsent = !self.restored && self.attempts == 0 && self.state == OutboxState::Pending;
+        Some(if unsent {
+            SendPreview::Unsent(utf8_prefix(markdown, MAX_PREVIEW))
+        } else {
+            SendPreview::StatusOnly
+        })
+    }
+
     fn scope(&self) -> Scope {
         self.mutation
             .session()
@@ -169,14 +210,9 @@ impl Outbox {
         queued_at: Instant,
         stored: Option<Stored>,
     ) {
-        self.restore(
-            intent,
-            key,
-            mutation,
-            queued_at,
-            stored,
-            (OutboxState::Pending, 0),
-        );
+        let entry = OutboxEntry::new(intent, key, mutation, queued_at, stored);
+        self.entries.push_back(entry);
+        self.changed(intent);
     }
 
     /// Adds an entry in `state` after `attempts` sends, as a claimed one resumes.
@@ -189,20 +225,11 @@ impl Outbox {
         stored: Option<Stored>,
         (state, attempts): (OutboxState, u32),
     ) {
-        self.entries.push_back(OutboxEntry {
-            intent,
-            key,
-            mutation,
-            upload: None,
-            state,
-            conflict: None,
-            rebases: 0,
-            corr: None,
-            retry_at: None,
-            attempts,
-            queued_at,
-            stored,
-        });
+        let mut entry = OutboxEntry::new(intent, key, mutation, queued_at, stored);
+        entry.state = state;
+        entry.attempts = attempts;
+        entry.restored = true;
+        self.entries.push_back(entry);
         self.changed(intent);
     }
 
@@ -417,6 +444,8 @@ impl Outbox {
                 state: entry.state,
                 attempts: entry.attempts,
                 kind: entry.mutation.kind(),
+                target: Target::of(&entry.mutation),
+                send_preview: entry.send_preview(),
                 item: entry.mutation.target_item(),
                 upload: entry.upload.as_ref().map(Upload::progress),
                 conflict: entry.conflict.clone(),

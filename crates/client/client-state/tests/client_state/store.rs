@@ -236,6 +236,24 @@ fn secret_bearing_and_invite_intents_are_never_written_to_the_outbox() {
 }
 
 #[test]
+fn restored_pending_zero_attempts_cannot_reveal_message_text_as_unsent() {
+    use hn_code_client_state::view::SendPreview;
+
+    let mut source = harness(durable());
+    let (_, effects) = source.intent(turn("may have been sent after this write"));
+    let entry = stored(&effects).pop().unwrap();
+    assert_eq!(entry.state, OutboxState::Pending);
+    assert_eq!(entry.attempts, 0);
+
+    let mut restored = harness(durable());
+    claim(&mut restored, 91, entry);
+    let rows = restored.state.outbox(master());
+    assert_eq!(rows[0].state, OutboxState::Pending);
+    assert_eq!(rows[0].attempts, 0);
+    assert_eq!(rows[0].send_preview, Some(SendPreview::StatusOnly));
+}
+
+#[test]
 fn claimed_sent_entry_is_resent_as_uncertain_under_its_stored_key() {
     let mut first = ready(durable());
     let (_, effects) = first.intent(turn("survives a restart"));

@@ -14,8 +14,8 @@ pub use provider::{provider_kind, quantization, reasoning_level, sort_by, sort_p
 pub use queue::{delivery, item_kind, lane_kind, outbox_state, queue_preview, queue_row_text};
 pub use status::{
     approval_outcome, approval_state, attempt_state, block_abort_reason, device_kind, item_state,
-    master_phase, mode, session_status, tool_effect, tool_status, turn_phase, workspace_action,
-    workspace_outcome,
+    master_phase, mode, session_status, tool_effect, tool_status, turn_phase, work_status,
+    workspace_action, workspace_outcome,
 };
 pub use wording::{Case, NextStep, Wording};
 

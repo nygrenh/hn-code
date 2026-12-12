@@ -432,7 +432,7 @@ impl App {
                 Sessions,
                 "Stop work".into(),
                 String::new(),
-                available(self.can_stop(), "There is no work to stop"),
+                self.stop_blocked().map_or(ok, Availability::Disabled),
             ),
         };
         Command {

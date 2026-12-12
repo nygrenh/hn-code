@@ -1,6 +1,8 @@
 //! How an intent ends: replies, failures and outbox rows.
 use crate::prelude::*;
 
+use std::fmt;
+
 use id_base::{IdempotencyKey, InviteId, ItemId, ProfileId, ProjectId, SessionId};
 
 use super::super::blob::WorkItemDetailView;
@@ -16,6 +18,7 @@ use super::super::models::ModelPageView;
 use super::super::session::Actor;
 use super::mutation::MutationKind;
 use super::{IntentId, PageCursor};
+use crate::view::Target;
 
 /// Whether a reply is an idempotent replay of an earlier success.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -292,12 +295,34 @@ pub struct UploadProgress {
 /// Whether an outbox entry survives this process exiting before it is confirmed.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum OutboxPersistence {
-    /// Held in the device store; another runtime resumes it.
+    /// Eligible for the device store. A runtime write failure can prevent later recovery.
     Stored,
     /// Held in memory only: the outbox is not durable, or the change (a message
     /// that needs an upload, over [`crate::MAX_OUTBOX_PAYLOAD_BYTES`]) has no
     /// stored form. Lost if this process exits first.
     MemoryOnly,
+}
+
+/// Whether a provisional send can safely repeat its text inline.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub enum SendPreview {
+    /// A bounded UTF-8 preview of a send submitted in this runtime that
+    /// definitely has not been attempted.
+    Unsent(String),
+    /// It may already appear in the verified history. Show delivery status only.
+    StatusOnly,
+}
+
+impl fmt::Debug for SendPreview {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsent(text) => formatter
+                .debug_struct("Unsent")
+                .field("text_bytes", &text.len())
+                .finish(),
+            Self::StatusOnly => formatter.write_str("StatusOnly"),
+        }
+    }
 }
 
 /// One unconfirmed change; queue projections show these as provisional rows.
@@ -317,6 +342,10 @@ pub struct OutboxRow {
     pub attempts: u32,
     /// Which change it is.
     pub kind: MutationKind,
+    /// The action's precise target, including an item-specific stop.
+    pub target: Target,
+    /// Preview policy for a local message send.
+    pub send_preview: Option<SendPreview>,
     /// The existing item it edits or retries.
     pub item: Option<ItemId>,
     /// Upload progress of a long message.

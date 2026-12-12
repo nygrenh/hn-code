@@ -157,3 +157,59 @@ fn scan_source(directory: &Path) {
         }
     }
 }
+
+#[test]
+fn live_response_words_every_phase_and_uses_actual_pending_approval() {
+    use client_state::re_exports::{ApprovalId, TurnId};
+    use client_state::view::{TurnPhase, WorkStatus};
+
+    let mut work = WorkStatus {
+        turn: TurnId::from_bytes([1; 16]),
+        phase: None,
+        round: 0,
+        since: Timestamp::UNIX_EPOCH,
+        waiting_on: None,
+    };
+    let initial = crate::work_status(work, "just now");
+    assert_eq!(initial.headline, "Working");
+    assert_eq!(
+        initial.detail.as_deref(),
+        Some("Response recorded just now")
+    );
+    work.round = 2;
+    for (phase, expected) in [
+        (TurnPhase::WaitingForModel, "Waiting for the model"),
+        (TurnPhase::Streaming, "Writing a response"),
+        (TurnPhase::RunningTool, "Using a tool"),
+        (TurnPhase::AwaitingApproval, "Waiting for approval"),
+        (TurnPhase::WaitingForWorkspace, "Waiting for the workspace"),
+        (
+            TurnPhase::WaitingForResource,
+            "Waiting for a shared resource",
+        ),
+        (TurnPhase::Stopping, "Stopping"),
+        (TurnPhase::Unknown(99), "Working"),
+    ] {
+        work.phase = Some(phase);
+        let wording = crate::work_status(work, "2 minutes ago");
+        assert_eq!(wording.headline, expected);
+        assert_eq!(
+            wording.detail.as_deref(),
+            Some("Round 2 · Phase observed 2 minutes ago")
+        );
+    }
+    work.phase = Some(TurnPhase::Streaming);
+    work.waiting_on = Some(ApprovalId::from_bytes([2; 16]));
+    assert_eq!(
+        crate::work_status(work, "now").headline,
+        "Waiting for approval"
+    );
+}
+
+#[test]
+fn durations_keep_subsecond_and_transition_precision() {
+    assert_eq!(crate::duration(799), "799ms");
+    assert_eq!(crate::duration(59_900), "59.9s");
+    assert_eq!(crate::duration(60_000), "1m00s");
+    assert_eq!(crate::duration(3_600_000), "1h00m00s");
+}

@@ -12,7 +12,7 @@ use client_state::view::{
     TurnView, UserMessageView,
 };
 use iced::widget::text::{LineHeight, Span};
-use iced::widget::{Space, column, container, keyed_column, rich_text, row, span};
+use iced::widget::{column, container, keyed_column, rich_text, row, span};
 use iced::{Color, Element, Fill, Font, border};
 
 use crate::app::{Layer, Message, layers::gate};
@@ -141,12 +141,18 @@ fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Elem
             .spacing(Spacing::Sm.pixels()),
         );
     }
-    if opening {
-        col = col.push(row![
-            Space::new().width(Fill),
-            branch::edit_button(cx, turn)
-        ]);
-    }
+    let copy = super::copy_action(if cut { "Copy preview" } else { "Copy" }, body).map(|action| {
+        action.id(format!(
+            "copy-message:{}:{}:{}",
+            cx.session.master(),
+            cx.session.id(),
+            m.message_id
+        ))
+    });
+    let controls = copy
+        .into_iter()
+        .chain(opening.then(|| branch::edit_action(cx, turn)));
+    col = col.push(ActionBar::new(l, Line::new(l, ""), controls));
     container(col)
         .padding([Spacing::Md.pixels(), Spacing::Lg.pixels()])
         .width(Fill)
@@ -185,8 +191,8 @@ fn thinking<'a>(
 fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
-    let (body, live, note) = match &b.state {
-        BlockState::Open(o) => (o.text.as_str(), true, None),
+    let (body, live, preview, note) = match &b.state {
+        BlockState::Open(o) => (o.text.as_str(), true, false, None),
         BlockState::Completed { content, partial } => {
             let (s, cut) = content_text(content);
             let note = match (cut, *partial) {
@@ -194,7 +200,7 @@ fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
                 (false, true) => Some("cut short"),
                 (false, false) => None,
             };
-            (s, false, note)
+            (s, false, cut, note)
         }
         BlockState::Aborted { reason } => {
             return l
@@ -211,7 +217,14 @@ fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
     let mut col = column![].spacing(Spacing::Sm.pixels());
     col = col.push(match b.kind {
         BlockKind::Thinking => thinking(cx, b, body, live),
-        BlockKind::Text | BlockKind::Unknown(_) => rich(l, body, 14.0, p.text),
+        BlockKind::Text | BlockKind::Unknown(_) => {
+            let copy = super::copy_action(if preview { "Copy preview" } else { "Copy" }, body);
+            column![
+                rich(l, body, 14.0, p.text),
+                copy.map(|action| action.view(l)),
+            ]
+            .into()
+        }
     });
     if live {
         col = col.push(l.status_dot(p.accent, 6.0, true));
@@ -250,7 +263,15 @@ pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a,
                     .is_some_and(|approval| (cx.session, approval.id) == edit.0),
                 (Some(_), _) => false,
             };
-            rows.push((key(id), gate(element, active)));
+            let owned = crate::app::layers::item_gate(
+                gate(element, active),
+                format!(
+                    "transcript:{}:{}:{id:?}",
+                    cx.session.master(),
+                    cx.session.id()
+                ),
+            );
+            rows.push((key(id), owned));
         }
     }
     let live = cx.work.filter(|status| status.turn == turn.id);

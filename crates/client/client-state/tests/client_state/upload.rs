@@ -5,7 +5,7 @@ use std::time::Duration;
 use event_records::re_exports::BlobDigest;
 use hn_code_client_state::TransportEvent;
 use hn_code_client_state::view::{
-    Delivery, IntentFailure, IntentStatus, Mutation, TurnOverrides, UploadProgress,
+    Delivery, IntentFailure, IntentStatus, Mutation, SendPreview, TurnOverrides, UploadProgress,
 };
 use id_base::UploadId;
 use protocol::{
@@ -93,10 +93,20 @@ fn upload_chunks(
 
 #[test]
 fn long_message_uploads_in_chunks_then_sends_the_blob_with_a_safe_preview() {
-    let mut harness = Harness::ready();
+    let mut harness = Harness::new();
+    harness.add_master(None);
     let text = "é".repeat(60_000);
     let (id, effects) = harness.mutate(send(text.clone()));
     assert_eq!(statuses(&effects, id), [&IntentStatus::Queued]);
+    assert!(matches!(
+        harness.state.outbox(master())[0].send_preview,
+        Some(SendPreview::Unsent(_))
+    ));
+    let effects = harness.connect_ready();
+    assert_eq!(
+        harness.state.outbox(master())[0].send_preview,
+        Some(SendPreview::StatusOnly)
+    );
     let (corr, body) = request(&effects, is_begin);
     let ClientBody::PutBlobBegin(begin) = body else {
         panic!("matched above");
@@ -106,6 +116,10 @@ fn long_message_uploads_in_chunks_then_sends_the_blob_with_a_safe_preview() {
     assert_eq!(begin.session_id, *qsession().id());
     let effects = harness.reply(corr, ready(0, Present::No));
     assert!(harness.state.outbox(master())[0].upload.is_some());
+    assert_eq!(
+        harness.state.outbox(master())[0].send_preview,
+        Some(SendPreview::StatusOnly)
+    );
     let (corr, received) = upload_chunks(&mut harness, effects);
     assert_eq!(received, text.as_bytes());
     let effects = harness.reply(corr, stored(&text));

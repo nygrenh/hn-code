@@ -4,9 +4,9 @@ use crate::prelude::*;
 
 use crate::ui::Spacing;
 
-use client_state::view::{SessionRow, SessionStatus};
+use client_state::view::{SessionRow, SessionStatus, TurnPhase, WorkStatus};
 use iced::widget::{Space, column, container, row};
-use iced::{Center, Element, Fill};
+use iced::{Center, Color, Element, Fill};
 
 use crate::app::{App, Message};
 use crate::icons::Icon;
@@ -104,6 +104,76 @@ fn confirm<'a>(ctx: Ctx, name: &str, indent: f32) -> Element<'a, Message> {
     .into()
 }
 
+fn work_indicator(l: Ctx, work: WorkStatus) -> (Color, bool) {
+    if work.waiting_on.is_some() {
+        return (l.pal.amber, false);
+    }
+    match work.phase {
+        Some(TurnPhase::AwaitingApproval | TurnPhase::Stopping) => (l.pal.amber, false),
+        Some(TurnPhase::WaitingForWorkspace | TurnPhase::WaitingForResource) => {
+            (l.pal.accent, false)
+        }
+        Some(
+            TurnPhase::WaitingForModel
+            | TurnPhase::Streaming
+            | TurnPhase::RunningTool
+            | TurnPhase::Unknown(_),
+        )
+        | None => (l.pal.accent, true),
+    }
+}
+
+fn status_row<'a>(app: &App, l: Ctx, session: &SessionRow, indent: f32) -> Element<'a, Message> {
+    let work = app.model.transcript(session.id).and_then(WorkStatus::of);
+    let status = if session.pending_approvals > 0
+        && matches!(
+            session.status,
+            SessionStatus::Running | SessionStatus::Queued
+        ) {
+        SessionStatus::AwaitingApproval
+    } else {
+        session.status
+    };
+    let wording = work.map_or_else(
+        || client_present::session_status(status),
+        |work| client_present::work_status(work, &l.clock.when(work.since)),
+    );
+    let (color, pulse) = work.map_or_else(
+        || {
+            (
+                status_color(l.pal, status),
+                status == SessionStatus::Running,
+            )
+        },
+        |work| work_indicator(l, work),
+    );
+    let mut meta = vec![wording.headline.into_owned()];
+    if session.archived {
+        meta.push("Archived".into());
+    }
+    if session.pending_approvals > 0 {
+        meta.push(crate::approvals::badge_text(
+            session.pending_approvals as usize,
+        ));
+    }
+    let label = meta.join(" · ");
+    let tooltip = wording
+        .detail
+        .map_or_else(|| label.clone(), |detail| format!("{label}\n{detail}"));
+    let status = row![
+        l.status_dot(color, 6.0, pulse),
+        Line::new(l, label).size(10.5).color(l.pal.muted),
+    ]
+    .spacing(Spacing::Xs.pixels())
+    .align_y(Center);
+    row![
+        Space::new().width(indent),
+        Tip::new(tooltip).wrap(l, status.into()),
+    ]
+    .align_y(Center)
+    .into()
+}
+
 /// A session row: select on press, `⋯` opens its actions.
 pub(crate) fn session<'a>(
     app: &'a App,
@@ -112,7 +182,6 @@ pub(crate) fn session<'a>(
     indent: f32,
     render_editor: bool,
 ) -> Element<'a, Message> {
-    let p = l.pal;
     if render_editor
         && let Some((_, value)) = app.layers.session_rename().filter(|(id, _)| *id == s.id)
     {
@@ -120,26 +189,6 @@ pub(crate) fn session<'a>(
     }
     let selected = app.active == Some(s.id);
     let shown = crate::labels::session_label(&app.model, s, false);
-    let work = app
-        .model
-        .transcript(s.id)
-        .and_then(client_state::view::WorkStatus::of);
-    let status = work.and_then(|status| status.phase).map_or_else(
-        || {
-            client_present::session_status(s.status)
-                .headline
-                .into_owned()
-        },
-        |phase| client_present::turn_phase(phase).headline.into_owned(),
-    );
-    let mut meta = vec![status];
-    if s.archived {
-        meta.push("Archived".into());
-    }
-    if s.pending_approvals > 0 {
-        meta.push(crate::approvals::badge_text(s.pending_approvals as usize));
-    }
-    let label = meta.join(" · ");
     let open = render_editor && app.layers.session_menu().copied() == Some(s.id);
     let action = Action::new(
         shown.clone(),
@@ -159,17 +208,7 @@ pub(crate) fn session<'a>(
     .view(l);
     let head = column![
         row![Space::new().width(indent), action, more].align_y(Center),
-        row![
-            Space::new().width(indent),
-            l.status_dot(
-                status_color(p, s.status),
-                6.0,
-                s.status == SessionStatus::Running
-            ),
-            Line::new(l, label).size(10.5).color(p.muted),
-        ]
-        .spacing(Spacing::Xs.pixels())
-        .align_y(Center),
+        status_row(app, l, s, indent),
     ];
     let mut col = column![crate::app::layers::gate(
         head.into(),

@@ -2,17 +2,36 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{AllowRule, ApprovalDecision, Intent, Mutation};
+use client_state::view::{AllowRule, ApprovalDecision, AttentionState, Intent, Mutation};
 
 use crate::app::App;
 
-use super::{ApprovalMsg, Draft, Key, RuleDraft, clamp_reason};
+use super::{ActivityAnswer, ApprovalMsg, Draft, Key, RuleDraft, clamp_reason};
 
 impl App {
     /// Applies an approval card event.
     pub(crate) fn approval_update(&mut self, msg: ApprovalMsg) {
         match msg {
             ApprovalMsg::Approve(key) => self.respond(key, ApprovalDecision::Approve, None),
+            ApprovalMsg::Activity(key, answer) => {
+                let (session, approval) = key;
+                let still_listed = self.model.attention.awaiting_approval().any(|entry| {
+                    entry.session == session
+                        && matches!(
+                            entry.state, AttentionState::AwaitingApproval { approval: current, .. }
+                                if current == approval
+                        )
+                });
+                if still_listed {
+                    let decision = match answer {
+                        ActivityAnswer::Approve => ApprovalDecision::Approve,
+                        ActivityAnswer::Deny => ApprovalDecision::Deny {
+                            reason: String::new(),
+                        },
+                    };
+                    self.respond(key, decision, None);
+                }
+            }
             ApprovalMsg::Remember(key) => {
                 if let Some(rule) = self.suggestion(key) {
                     let draft = Draft::Remember(RuleDraft::from_rule(&rule));
@@ -72,7 +91,10 @@ impl App {
     }
 
     fn respond(&mut self, key: Key, decision: ApprovalDecision, remember: Option<AllowRule>) {
-        if self.model.pending_for(super::target(key)).is_some() {
+        if self.model.pending_for(super::target(key)).is_some()
+            || super::answer(&self.model, key).is_some()
+            || !super::waiting(&self.model, key)
+        {
             return;
         }
         let (session, approval) = key;

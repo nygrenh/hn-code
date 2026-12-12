@@ -98,7 +98,7 @@ impl Tip {
         clippy::disallowed_methods,
         reason = "implements passive component tooltips"
     )]
-    pub(super) fn wrap(self, ctx: Ctx, child: Element<'_, Message>) -> Element<'_, Message> {
+    pub(crate) fn wrap(self, ctx: Ctx, child: Element<'_, Message>) -> Element<'_, Message> {
         let position = self.position;
         tooltip(child, tip_body(ctx, self.text()), position.into())
             .gap(Spacing::Sm.pixels())
