@@ -9,13 +9,16 @@ use std::{
 
 use agent::ModelProvider;
 use base::BoxFuture;
-use catalog::{ModelProfile, Revision, SecretState};
+use catalog::{ModelProfile, ProfileParams, Revision, SecretState};
 use id_base::ProfileId;
 use key_store::{KeyAlias, ProviderSecret};
 use session::{ModelChoice, re_exports::BoundedText};
 use session_runtime::{ModelResolver, ResolvedModel, re_exports::ContextBudget};
 
 use crate::shared::Shared;
+
+#[cfg(test)]
+mod tests;
 
 /// Bytes of context per token of the profile's window: a coarse estimate.
 const BYTES_PER_TOKEN: u64 = 3;
@@ -106,14 +109,7 @@ impl Resolver {
                 master_runtime_err!(Invalid { field: "model" }, "model name too long", source)
             })?,
         };
-        let budget = match parts.params.context_window_tokens {
-            Some(tokens) => {
-                let tokens = u64::from(tokens.get());
-                ContextBudget::new(tokens.saturating_mul(BYTES_PER_TOKEN))
-                    .with_max_input_tokens(tokens)
-            }
-            None => ContextBudget::new(DEFAULT_CONTEXT_BYTES),
-        };
+        let budget = context_budget(parts.params);
         Ok(Some(ResolvedModel {
             choice,
             provider,
@@ -185,6 +181,26 @@ impl Resolver {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Cache> {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Reserves an explicitly configured output allowance from a configured context
+/// window. The resulting input-token limit remains the calibration target when
+/// provider usage samples adjust the byte estimate, while the existing coarse
+/// bytes-per-token guard gives history selection an initial byte ceiling. A zero
+/// budget is intentional: context assembly still keeps the current turn whole
+/// under its existing rule and then excludes older history.
+fn context_budget(params: ProfileParams) -> ContextBudget {
+    match params.context_window_tokens {
+        Some(window) => {
+            let window = u64::from(window.get());
+            let output = params
+                .max_output_tokens
+                .map_or(0, |tokens| u64::from(tokens.get()));
+            let input = window.saturating_sub(output);
+            ContextBudget::new(input.saturating_mul(BYTES_PER_TOKEN)).with_max_input_tokens(input)
+        }
+        None => ContextBudget::new(DEFAULT_CONTEXT_BYTES),
     }
 }
 
