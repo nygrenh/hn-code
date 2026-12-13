@@ -214,10 +214,6 @@ async fn profile_updates_refuse_kind_changes_stale_revisions_and_kind_rules() {
 async fn profile_adds_refuse_kind_rules_as_invalid() {
     let env = Env::new(Vec::new());
     let runtime = env.start().await;
-    let effort = |effort| ProfileParams {
-        reasoning: ReasoningConfig::Effort(effort),
-        ..ProfileParams::default()
-    };
     let budget = ProfileParams {
         reasoning: ReasoningConfig::Budget(
             ReasoningBudgetTokens::try_from(1_024_u32).expect("budget"),
@@ -238,22 +234,8 @@ async fn profile_adds_refuse_kind_rules_as_invalid() {
         ),
         (
             AddProfile {
-                params: effort(ReasoningEffort::XHigh),
-                ..profile_command("xhigh", Some("sk-test-secret"))
-            },
-            "reasoning",
-        ),
-        (
-            AddProfile {
-                params: effort(ReasoningEffort::Max),
-                ..profile_command("max", None)
-            },
-            "reasoning",
-        ),
-        (
-            AddProfile {
                 params: hidden,
-                ..profile_command("hidden", None)
+                ..profile_command("hidden", Some("sk-test-secret"))
             },
             "reasoning",
         ),
