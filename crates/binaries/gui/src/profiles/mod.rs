@@ -21,7 +21,7 @@ use crate::wizard::{Flow, Nav};
 pub(crate) use check::ValidationIssue;
 pub(crate) use kind::KindChoice;
 pub(crate) use models::{ModelSearch, Picker, TICK};
-pub(crate) use params::{ParamsDraft, ParamsMsg, ReasoningMode};
+pub(crate) use params::{ParamsDraft, ParamsMsg, ReasoningMode, efforts};
 pub(crate) use routing::{PartitionChoice, RoutingDraft, RoutingMsg, SortChoice, Tri};
 #[cfg(test)]
 pub(crate) use routing::{parse_per_mtok, per_mtok_text};

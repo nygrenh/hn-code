@@ -168,7 +168,7 @@ fn an_openai_profile_sends_no_routing_and_effort_reasoning() {
 }
 
 #[test]
-fn switching_to_openai_drops_choices_it_does_not_take() {
+fn switching_to_openai_drops_hidden_but_keeps_supported_effort() {
     let (mut app, _recorder) = filled();
     params(&mut app, ParamsMsg::Mode(ReasoningMode::Effort));
     params(&mut app, ParamsMsg::Effort(ReasoningLevel::Max));
@@ -176,7 +176,7 @@ fn switching_to_openai_drops_choices_it_does_not_take() {
     pm(&mut app, ProfilesMsg::Kind(openai()));
     let draft = &&app.layers.profiles().unwrap().params;
     assert!(!draft.hidden);
-    assert_eq!(draft.effort, ReasoningLevel::High);
+    assert_eq!(draft.effort, ReasoningLevel::Max);
 }
 
 /// A named edit that makes the filled form invalid.

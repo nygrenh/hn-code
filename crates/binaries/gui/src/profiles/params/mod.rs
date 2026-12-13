@@ -33,17 +33,15 @@ impl fmt::Display for ReasoningMode {
     }
 }
 
-/// Effort levels `kind` accepts; OpenAI-compatible endpoints stop at `high`.
-pub(crate) fn efforts(kind: Option<ProviderKind>) -> Vec<ReasoningLevel> {
+/// Effort levels accepted by the provider kinds.
+pub(crate) fn efforts() -> Vec<ReasoningLevel> {
     let mut levels = vec![
         ReasoningLevel::Minimal,
         ReasoningLevel::Low,
         ReasoningLevel::Medium,
         ReasoningLevel::High,
     ];
-    if kind == Some(ProviderKind::OpenRouter) {
-        levels.extend([ReasoningLevel::XHigh, ReasoningLevel::Max]);
-    }
+    levels.extend([ReasoningLevel::XHigh, ReasoningLevel::Max]);
     levels
 }
 
@@ -168,7 +166,7 @@ impl ParamsDraft {
         Ok(match self.mode {
             ReasoningMode::Default => ReasoningChoice::Default,
             ReasoningMode::Off => ReasoningChoice::Off,
-            ReasoningMode::Effort if efforts(Some(kind)).contains(&self.effort) => {
+            ReasoningMode::Effort if efforts().contains(&self.effort) => {
                 ReasoningChoice::Effort(self.effort)
             }
             ReasoningMode::Effort => return Err(ParamsIssue::UnsupportedEffort),
@@ -221,7 +219,7 @@ impl ParamsDraft {
                 self.mode = ReasoningMode::Default;
             }
         }
-        if !efforts(Some(kind)).contains(&self.effort) {
+        if !efforts().contains(&self.effort) {
             self.effort = ReasoningLevel::High;
         }
     }

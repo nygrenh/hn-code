@@ -116,6 +116,22 @@ fn openai_reasoning_off_sends_effort_none() {
 }
 
 #[test]
+fn openai_maps_xhigh_and_max_efforts() {
+    for (profile_effort, expected) in [
+        (ProfileEffort::XHigh, OpenAiEffort::XHigh),
+        (ProfileEffort::Max, OpenAiEffort::Max),
+    ] {
+        let params = ProfileParams {
+            reasoning: ReasoningConfig::Effort(profile_effort),
+            ..ProfileParams::default()
+        };
+        let profile = profile(ProviderSettings::OpenAi, None, params);
+        let config = openai_config(&profile, None).unwrap();
+        assert_eq!(config.reasoning_effort(), Some(expected));
+    }
+}
+
+#[test]
 fn openrouter_profiles_map_every_setting() {
     let params = ProfileParams {
         max_output_tokens: Some(MaxOutputTokens::try_from(4096_u32).unwrap()),

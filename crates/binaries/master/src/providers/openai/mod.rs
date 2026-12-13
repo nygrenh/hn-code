@@ -47,12 +47,8 @@ pub(crate) fn openai_config(
         ReasoningConfig::Effort(ProfileEffort::Low) => ReasoningEffort::Low,
         ReasoningConfig::Effort(ProfileEffort::Medium) => ReasoningEffort::Medium,
         ReasoningConfig::Effort(ProfileEffort::High) => ReasoningEffort::High,
-        ReasoningConfig::Effort(ProfileEffort::XHigh | ProfileEffort::Max) => {
-            return Err(master_err!(
-                Config,
-                "openai profiles support reasoning effort up to high"
-            ));
-        }
+        ReasoningConfig::Effort(ProfileEffort::XHigh) => ReasoningEffort::XHigh,
+        ReasoningConfig::Effort(ProfileEffort::Max) => ReasoningEffort::Max,
     };
     Ok(config.with_reasoning_effort(effort))
 }

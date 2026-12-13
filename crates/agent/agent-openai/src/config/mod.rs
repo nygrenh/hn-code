@@ -24,6 +24,10 @@ pub enum ReasoningEffort {
     Medium,
     /// Most reasoning.
     High,
+    /// Very high reasoning effort.
+    XHigh,
+    /// Maximum reasoning effort.
+    Max,
 }
 
 impl ReasoningEffort {
@@ -34,6 +38,8 @@ impl ReasoningEffort {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
+            Self::XHigh => "xhigh",
+            Self::Max => "max",
         }
     }
 }

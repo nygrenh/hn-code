@@ -19,6 +19,7 @@ use crate::projects::CatalogMsg;
 
 mod actions;
 mod branch;
+mod efforts;
 mod grouping;
 mod models;
 mod offers;

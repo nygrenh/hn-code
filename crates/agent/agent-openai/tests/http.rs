@@ -267,6 +267,8 @@ async fn every_reasoning_effort_has_its_wire_name() {
         (ReasoningEffort::Low, "low"),
         (ReasoningEffort::Medium, "medium"),
         (ReasoningEffort::High, "high"),
+        (ReasoningEffort::XHigh, "xhigh"),
+        (ReasoningEffort::Max, "max"),
     ] {
         let server = MockServer::start_async().await;
         let mock = server

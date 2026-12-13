@@ -236,7 +236,7 @@ and `--json`; use `profiles add` or `hn-code setup --non-interactive` for script
 Parameter flags, for both commands:
 
 - `--context-window <tokens>`, `--max-output-tokens <n>`, `--temperature-milli <n>` (temperature × 1000).
-- `--reasoning default|off|minimal|low|medium|high|xhigh|max`: `default` leaves the choice to the provider, `off` asks for no reasoning, the rest are efforts.
+- `--reasoning default|off|minimal|low|medium|high|xhigh|max`: `default` leaves the choice to the provider, `off` asks for no reasoning, the rest are efforts. The selected endpoint may reject an effort it does not support.
 - `--reasoning-budget <tokens>`: a reasoning token budget instead of an effort; conflicts with `--reasoning`.
 - `--hide-reasoning` asks the provider to reason without returning the text; `--show-reasoning` returns it again (the default).
 

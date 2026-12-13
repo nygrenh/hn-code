@@ -116,7 +116,7 @@ fn effort_row<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
         .map(|s| s.efforts.clone())
         .filter(|e| !e.is_empty());
     let mut line = row![].spacing(Spacing::Sm.pixels());
-    for level in efforts(form.kind) {
+    for level in efforts() {
         if offered.as_ref().is_some_and(|e| !e.contains(&level)) {
             continue;
         }

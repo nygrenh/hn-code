@@ -100,14 +100,6 @@ fn openai_rejects_reasoning_it_cannot_express() {
     for params in [
         reasoning(ReasoningConfig::Budget(budget), ReasoningVisibility::Shown),
         reasoning(ReasoningConfig::Default, ReasoningVisibility::Hidden),
-        reasoning(
-            ReasoningConfig::Effort(ReasoningEffort::XHigh),
-            ReasoningVisibility::Shown,
-        ),
-        reasoning(
-            ReasoningConfig::Effort(ReasoningEffort::Max),
-            ReasoningVisibility::Shown,
-        ),
     ] {
         let error = ModelProfile::from_parts(parts(ProviderSettings::OpenAi, params))
             .expect_err("unsupported reasoning");
@@ -120,6 +112,8 @@ fn openai_rejects_reasoning_it_cannot_express() {
         ReasoningConfig::Off,
         ReasoningConfig::Effort(ReasoningEffort::Minimal),
         ReasoningConfig::Effort(ReasoningEffort::High),
+        ReasoningConfig::Effort(ReasoningEffort::XHigh),
+        ReasoningConfig::Effort(ReasoningEffort::Max),
     ] {
         ModelProfile::from_parts(parts(
             ProviderSettings::OpenAi,
