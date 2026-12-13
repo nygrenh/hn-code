@@ -652,7 +652,6 @@ fn unsaved_local_probe_obeys_profile_url_secret_and_model_bounds() {
                 id: s(1),
                 context_window_tokens: None,
             }],
-            ..response
         },
         "models",
         Malformed,
