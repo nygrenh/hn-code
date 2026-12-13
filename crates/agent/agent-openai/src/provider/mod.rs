@@ -17,6 +17,8 @@ use observe_base::tracing::debug;
 use runtime_base::CancellationToken;
 use std::{collections::VecDeque, fmt, future::Future, pin::Pin, sync::Arc};
 
+pub use local_models::probe_local_models;
+
 use local_models::LocalModelsEndpoint;
 mod local_models;
 
@@ -115,46 +117,6 @@ impl fmt::Debug for OpenAiProvider {
 /// constructed. No request is made and no background work is started.
 pub fn model_provider(config: OpenAiConfig) -> Result<Arc<dyn ModelProvider>, Error> {
     Ok(Arc::new(OpenAiProvider::new(config)?))
-}
-
-/// Reads the model list at an unsaved local OpenAI-compatible endpoint.
-///
-/// Only IP-literal loopback HTTP(S) addresses with the root or standard API
-/// base path are accepted. A key, if given, is sent only to that endpoint.
-/// The request is bounded, bypasses proxy settings and never follows redirects.
-///
-/// # Errors
-/// Returns a semantic provider error on authentication, I/O or invalid response.
-/// An unsupported address returns `Ok(None)` without I/O.
-///
-/// # Deadlines and cancellation
-/// The caller owns the deadline. The token cancels the request and dropping the
-/// future closes it. No task is spawned and no state is written.
-///
-/// # Panics
-/// Does not panic.
-pub async fn probe_local_models(
-    base_url: &str,
-    api_key: Option<&str>,
-    cancel: CancellationToken,
-) -> Result<Option<Vec<agent::LocalModel>>, agent::Error> {
-    let Some(endpoint) = LocalModelsEndpoint::for_probe(base_url) else {
-        return Ok(None);
-    };
-    if let Some(key) = api_key {
-        crate::config::validate_api_key(key).map_err(|error| {
-            translate_error(agent_openai_err!(
-                Authentication,
-                "api key is invalid",
-                error
-            ))
-        })?;
-    }
-    let client = http_client(true).map_err(translate_error)?;
-    local_models::fetch(&endpoint, &client, api_key, cancel)
-        .await
-        .map(Some)
-        .map_err(translate_error)
 }
 
 fn http_client(loopback: bool) -> Result<Client, Error> {

@@ -35,7 +35,7 @@ impl LocalModelsEndpoint {
         })
     }
 
-    pub(super) fn for_probe(base_url: &str) -> Option<Self> {
+    fn for_probe(base_url: &str) -> Option<Self> {
         let mut url = crate::config::parse_base_url(base_url).ok()?;
         if !is_loopback(&url) || !matches!(url.path(), "" | "/" | "/v1" | "/v1/") {
             return None;
@@ -49,6 +49,46 @@ fn is_loopback(url: &Url) -> bool {
     url.host_str()
         .and_then(parse_ip_literal)
         .is_some_and(|address| address.is_loopback())
+}
+
+/// Reads the model list at an unsaved local OpenAI-compatible endpoint.
+///
+/// Only IP-literal loopback HTTP(S) addresses with the root or standard API
+/// base path are accepted. A key, if given, is sent only to that endpoint.
+/// The request is bounded, bypasses proxy settings and never follows redirects.
+///
+/// # Errors
+/// Returns a semantic provider error on authentication, I/O or invalid response.
+/// An unsupported address returns `Ok(None)` without I/O.
+///
+/// # Deadlines and cancellation
+/// The caller owns the deadline. The token cancels the request and dropping the
+/// future closes it. No task is spawned and no state is written.
+///
+/// # Panics
+/// Does not panic.
+pub async fn probe_local_models(
+    base_url: &str,
+    api_key: Option<&str>,
+    cancel: CancellationToken,
+) -> Result<Option<Vec<agent::LocalModel>>, agent::Error> {
+    let Some(endpoint) = LocalModelsEndpoint::for_probe(base_url) else {
+        return Ok(None);
+    };
+    if let Some(key) = api_key {
+        crate::config::validate_api_key(key).map_err(|error| {
+            super::translate_error(agent_openai_err!(
+                Authentication,
+                "api key is invalid",
+                error
+            ))
+        })?;
+    }
+    let client = super::http_client(true).map_err(super::translate_error)?;
+    fetch(&endpoint, &client, api_key, cancel)
+        .await
+        .map(Some)
+        .map_err(super::translate_error)
 }
 
 fn parse_ip_literal(host: &str) -> Option<IpAddr> {
