@@ -479,6 +479,11 @@ fn unsaved_local_model_probe_is_ready_only_one_shot_and_redacted() {
     let debug = format!("{intent:?}");
     assert!(!debug.contains("30000"));
     assert!(!debug.contains("key-secret"));
+    let ordinary_debug = format!(
+        "{:?}",
+        Intent::Read(ReadRequest::ListLocalModels(master(), PROFILE))
+    );
+    assert!(ordinary_debug.contains("ListLocalModels"));
 
     let mut inactive = Harness::new();
     inactive.add_master(None);

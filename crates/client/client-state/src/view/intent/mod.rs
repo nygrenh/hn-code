@@ -297,22 +297,68 @@ impl fmt::Debug for Intent {
                 .field("base_url", &"<redacted>")
                 .field("secret", &"<redacted>")
                 .finish(),
-            Self::Connect(_) => formatter.write_str("Intent::Connect"),
-            Self::Disconnect(_) => formatter.write_str("Intent::Disconnect"),
-            Self::Pair { .. } => formatter.write_str("Intent::Pair(<redacted>)"),
-            Self::Mutate(_) => formatter.write_str("Intent::Mutate(<details omitted>)"),
-            Self::MutateKeyed { .. } => {
-                formatter.write_str("Intent::MutateKeyed(<details omitted>)")
+            Self::Connect(master) => formatter.debug_tuple("Connect").field(master).finish(),
+            Self::Disconnect(master) => formatter.debug_tuple("Disconnect").field(master).finish(),
+            Self::Pair { master, ticket } => formatter
+                .debug_struct("Pair")
+                .field("master", master)
+                .field("ticket", ticket)
+                .finish(),
+            Self::Mutate(mutation) => formatter.debug_tuple("Mutate").field(mutation).finish(),
+            Self::MutateKeyed { mutation, key } => formatter
+                .debug_struct("MutateKeyed")
+                .field("mutation", mutation)
+                .field("key", key)
+                .finish(),
+            Self::Read(read) => formatter.debug_tuple("Read").field(read).finish(),
+            Self::OpenSession {
+                session,
+                deltas,
+                follow,
+            } => formatter
+                .debug_struct("OpenSession")
+                .field("session", session)
+                .field("deltas", deltas)
+                .field("follow", follow)
+                .finish(),
+            Self::CloseSession(session) => formatter
+                .debug_tuple("CloseSession")
+                .field(session)
+                .finish(),
+            Self::SubscribeAttention(master) => formatter
+                .debug_tuple("SubscribeAttention")
+                .field(master)
+                .finish(),
+            Self::UnsubscribeAttention(master) => formatter
+                .debug_tuple("UnsubscribeAttention")
+                .field(master)
+                .finish(),
+            Self::OpenQueue {
+                session,
+                include_terminal,
+            } => formatter
+                .debug_struct("OpenQueue")
+                .field("session", session)
+                .field("include_terminal", include_terminal)
+                .finish(),
+            Self::CloseQueue(session) => {
+                formatter.debug_tuple("CloseQueue").field(session).finish()
             }
-            Self::Read(_) => formatter.write_str("Intent::Read(<details omitted>)"),
-            Self::OpenSession { .. } => formatter.write_str("Intent::OpenSession"),
-            Self::CloseSession(_) => formatter.write_str("Intent::CloseSession"),
-            Self::SubscribeAttention(_) => formatter.write_str("Intent::SubscribeAttention"),
-            Self::UnsubscribeAttention(_) => formatter.write_str("Intent::UnsubscribeAttention"),
-            Self::OpenQueue { .. } => formatter.write_str("Intent::OpenQueue"),
-            Self::CloseQueue(_) => formatter.write_str("Intent::CloseQueue"),
-            Self::DiscardFailedDraft { .. } => formatter.write_str("Intent::DiscardFailedDraft"),
-            Self::ResolveConflict { .. } => formatter.write_str("Intent::ResolveConflict"),
+            Self::DiscardFailedDraft { session, draft } => formatter
+                .debug_struct("DiscardFailedDraft")
+                .field("session", session)
+                .field("draft", draft)
+                .finish(),
+            Self::ResolveConflict {
+                master,
+                intent,
+                resolution,
+            } => formatter
+                .debug_struct("ResolveConflict")
+                .field("master", master)
+                .field("intent", intent)
+                .field("resolution", resolution)
+                .finish(),
         }
     }
 }
