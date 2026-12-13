@@ -252,10 +252,6 @@ async fn add_rejects_kind_rule_violations_as_invalid_and_stores_nothing() {
     let fixture = Fixture::new().await;
     let primary_fallback: ProviderSettings =
         OpenRouterSettings::new(models(&["anthropic/claude"]), ProviderRouting::default()).into();
-    let effort = |effort| ProfileParams {
-        reasoning: ReasoningConfig::Effort(effort),
-        ..ProfileParams::default()
-    };
     let hidden = ProfileParams {
         reasoning_visibility: ReasoningVisibility::Hidden,
         ..ProfileParams::default()
@@ -269,16 +265,6 @@ async fn add_rejects_kind_rule_violations_as_invalid_and_stores_nothing() {
             primary_fallback,
             add(1, full_settings()).params,
             "fallback_models",
-        ),
-        (
-            ProviderSettings::OpenAi,
-            effort(ReasoningEffort::XHigh),
-            "reasoning",
-        ),
-        (
-            ProviderSettings::OpenAi,
-            effort(ReasoningEffort::Max),
-            "reasoning",
         ),
         (ProviderSettings::OpenAi, hidden, "reasoning"),
         (ProviderSettings::OpenAi, budget, "reasoning"),
@@ -301,6 +287,29 @@ async fn add_rejects_kind_rule_violations_as_invalid_and_stores_nothing() {
             .is_empty()
     );
     added(&fixture, 1).await;
+}
+
+#[tokio::test]
+async fn compatible_profile_extended_efforts_round_trip() {
+    let fixture = Fixture::new().await;
+    for (n, effort) in [(1, ReasoningEffort::XHigh), (2, ReasoningEffort::Max)] {
+        let mut command = add(n, ProviderSettings::OpenAi);
+        command.params = ProfileParams {
+            reasoning: ReasoningConfig::Effort(effort),
+            ..ProfileParams::default()
+        };
+        let stored = fixture
+            .store
+            .add_profile(command, fixture.write())
+            .await
+            .expect("add");
+        let loaded = fixture.store.get_profile(profile_id(n)).await.expect("get");
+        assert_eq!(loaded, stored);
+        assert_eq!(
+            loaded.parts().params.reasoning,
+            ReasoningConfig::Effort(effort)
+        );
+    }
 }
 
 #[tokio::test]
