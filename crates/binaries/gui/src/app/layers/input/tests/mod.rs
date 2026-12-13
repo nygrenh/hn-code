@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::time::Instant;
 
 use iced::keyboard::{self, Key, Location, Modifiers, key};
-use iced::{Element, Event, Font, Pixels, Point, Size, mouse};
+use iced::{Element, Event, Font, Length, Pixels, Point, Size, mouse};
 use iced_runtime::user_interface::{Cache, UserInterface};
 
 use crate::app::Message;
@@ -12,7 +12,7 @@ use crate::settings::Settings;
 use crate::theme::Pal;
 use crate::ui::{Action, ActionKind, ActionState, Ctx, Look, SizeClass};
 
-use super::item_gate;
+use super::{gate, item_gate};
 
 fn row(owner: &str, action: Message) -> Element<'static, Message> {
     let ctx = Ctx {
@@ -22,6 +22,30 @@ fn row(owner: &str, action: Message) -> Element<'static, Message> {
     };
     let control = Action::new("Revoke", ActionKind::Danger, ActionState::Enabled(action));
     item_gate(control.view(ctx), owner.to_owned())
+}
+
+#[test]
+fn keyed_row_can_transition_from_stateless_content_to_a_gate() {
+    use iced::widget::{keyed_column, text};
+
+    let mut renderer =
+        iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(14.0)));
+    let size = Size::new(360.0, 120.0);
+    let running: Element<'static, Message> = text("running").into();
+    let ui = UserInterface::build(
+        keyed_column(vec![(1_u8, running)]).width(Length::Fill),
+        size,
+        Cache::default(),
+        &mut renderer,
+    );
+
+    let finished: Element<'static, Message> = gate(text("finished").into(), true);
+    let _ui = UserInterface::build(
+        keyed_column(vec![(1_u8, finished)]).width(Length::Fill),
+        size,
+        ui.into_cache(),
+        &mut renderer,
+    );
 }
 
 #[test]

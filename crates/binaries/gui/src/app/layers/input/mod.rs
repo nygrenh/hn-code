@@ -61,6 +61,15 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Gate<'_> {
     }
 
     fn diff(&self, tree: &mut Tree) {
+        if tree.tag != self.tag() {
+            // KeyedColumn may diff a stable key directly across widget types.
+            *tree = Tree {
+                tag: self.tag(),
+                state: self.state(),
+                children: self.children(),
+            };
+            return;
+        }
         let owner = tree.state.downcast_mut::<Option<Key>>();
         if *owner == self.key {
             tree.diff_children(std::slice::from_ref(&self.content));
