@@ -602,6 +602,64 @@ fn local_models_requires_bounded_positive_rows_only_when_listed() {
 }
 
 #[test]
+fn unsaved_local_probe_obeys_profile_url_secret_and_model_bounds() {
+    let request = ProbeLocalModels {
+        base_url: s(512),
+        secret: Some(WriteOnlySecret::new(vec![0xFF; MAX_SECRET])),
+    };
+    request.validate().expect("maximum request bounds");
+    let debug = format!("{request:?}");
+    assert!(!debug.contains(&request.base_url));
+    assert!(!debug.contains("FF"));
+    rejects(
+        &ProbeLocalModels {
+            base_url: s(513),
+            secret: None,
+        },
+        "base_url",
+        TooLong,
+    );
+
+    let response = ProbedLocalModels {
+        status: LocalModelListStatus::LISTED,
+        models: vec![
+            LocalModelW {
+                id: s(MAX_MODEL_ID),
+                context_window_tokens: Some(u32::MAX)
+            };
+            usize::from(MAX_MODEL_PAGE)
+        ],
+    };
+    response.validate().expect("maximal probe result");
+    rejects(
+        &ProbedLocalModels {
+            models: vec![
+                LocalModelW {
+                    id: s(1),
+                    context_window_tokens: None
+                };
+                usize::from(MAX_MODEL_PAGE) + 1
+            ],
+            ..response.clone()
+        },
+        "models",
+        TooMany,
+    );
+    rejects(
+        &ProbedLocalModels {
+            status: LocalModelListStatus::UNAVAILABLE,
+            models: vec![LocalModelW {
+                id: s(1),
+                context_window_tokens: None,
+            }],
+            ..response
+        },
+        "models",
+        Malformed,
+    );
+}
+
+#[test]
 fn new_codes_name_their_values() {
     assert_eq!(ProviderKindCode::OPENROUTER.to_string(), "openrouter");
     assert_eq!(ReasoningLevel::XHIGH.to_string(), "xhigh");

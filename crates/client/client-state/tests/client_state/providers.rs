@@ -7,7 +7,8 @@ use hn_code_client_state::view::{
     FallbackPolicy, Intent, IntentFailure, IntentReply, IntentStatus, LocalModelListStatus,
     MAX_MODEL_PAGE, ModelPageView, ModelParam, ModelsQuery, Mutation, MutationKind, OpenRouterView,
     PageReset, PriceView, ProfileParams, ProfileView, ProviderKind, ProviderView, Quantization,
-    ReadRequest, ReasoningChoice, ReasoningLevel, ReasoningVisibility, SortBy, format_usd,
+    ReadRequest, ReasoningChoice, ReasoningLevel, ReasoningVisibility, SecretBytes, SortBy,
+    format_usd,
 };
 use id_base::ProfileId;
 use protocol::{
@@ -466,6 +467,64 @@ fn local_model_read_is_profile_scoped_and_surfaces_typed_status_and_rows() {
     assert_eq!(models.status, LocalModelListStatus::Listed);
     assert_eq!(models.models.len(), 1);
     assert_eq!(models.models[0].context_window_tokens, Some(262_144));
+}
+
+#[test]
+fn unsaved_local_model_probe_is_ready_only_one_shot_and_redacted() {
+    let intent = Intent::ProbeLocalModels {
+        master: master(),
+        base_url: String::from("http://127.0.0.1:30000/v1"),
+        secret: Some(SecretBytes::new(b"key-secret".to_vec())),
+    };
+    let debug = format!("{intent:?}");
+    assert!(!debug.contains("30000"));
+    assert!(!debug.contains("key-secret"));
+
+    let mut inactive = Harness::new();
+    inactive.add_master(None);
+    let (id, effects) = inactive.intent(intent);
+    assert!(matches!(
+        statuses(&effects, id).as_slice(),
+        [IntentStatus::Failed(IntentFailure::NotConnected)]
+    ));
+    assert!(
+        effects
+            .iter()
+            .all(|effect| !matches!(effect, hn_code_client_state::Effect::Send { .. }))
+    );
+    assert!(inactive.state.outbox(master()).is_empty());
+
+    let mut ready = Harness::ready();
+    let (id, effects) = ready.intent(Intent::ProbeLocalModels {
+        master: master(),
+        base_url: String::from("http://127.0.0.1:30000/v1"),
+        secret: Some(SecretBytes::new(b"key-secret".to_vec())),
+    });
+    let (corr, ClientBody::ProbeLocalModels(sent)) = request(&effects, |body| {
+        matches!(body, ClientBody::ProbeLocalModels(_))
+    }) else {
+        panic!("probe request")
+    };
+    assert_eq!(sent.base_url, "http://127.0.0.1:30000/v1");
+    assert!(sent.secret.is_some());
+    assert!(ready.state.outbox(master()).is_empty());
+    let effects = ready.reply(
+        corr,
+        ServerBody::ProbedLocalModels(protocol::ProbedLocalModels {
+            status: WireLocalModelListStatus::LISTED,
+            models: vec![LocalModelW {
+                id: String::from("qwen"),
+                context_window_tokens: Some(32768),
+            }],
+        }),
+    );
+    let found = statuses(&effects, id);
+    let [IntentStatus::Completed(IntentReply::ProbedLocalModels(view))] = found.as_slice() else {
+        panic!("probe result")
+    };
+    assert_eq!(view.status, LocalModelListStatus::Listed);
+    assert_eq!(view.models[0].context_window_tokens, Some(32768));
+    assert!(ready.state.outbox(master()).is_empty());
 }
 
 #[test]
