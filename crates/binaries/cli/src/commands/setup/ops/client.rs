@@ -147,6 +147,42 @@ impl Ops for ClientOps {
         })
     }
 
+    async fn probe_local(
+        &mut self,
+        base_url: &str,
+        secret: Option<&str>,
+    ) -> Result<client_state::view::ProbedLocalModelsView, Error> {
+        let (client, master) = self.client()?;
+        let secret = secret.map(|key| SecretBytes::new(key.as_bytes().to_vec()));
+        let reply = client
+            .request(Intent::ProbeLocalModels {
+                master,
+                base_url: base_url.trim().to_owned(),
+                secret,
+            })
+            .await?;
+        let IntentReply::ProbedLocalModels(view) = reply else {
+            return Err(unexpected());
+        };
+        Ok(*view)
+    }
+
+    async fn verify_local_profile(&mut self, profile: &ProfileRow) -> Result<bool, Error> {
+        let (client, master) = self.client()?;
+        let reply = client
+            .request(Intent::Read(ReadRequest::ListLocalModels(
+                master, profile.id,
+            )))
+            .await?;
+        let IntentReply::LocalModels(view) = reply else {
+            return Err(unexpected());
+        };
+        Ok(
+            view.status == client_state::view::LocalModelListStatus::Listed
+                && view.models.iter().any(|model| model.id == profile.model),
+        )
+    }
+
     async fn rename_device(&mut self, name: &str) -> Result<(), Error> {
         let (client, master) = self.client()?;
         let device = client
@@ -182,6 +218,7 @@ impl Ops for ClientOps {
                 base_url: profile.base_url.clone(),
                 params: ProfileParams {
                     reasoning: profile.reasoning,
+                    context_window_tokens: profile.context_window_tokens,
                     ..ProfileParams::default()
                 },
                 secret: profile

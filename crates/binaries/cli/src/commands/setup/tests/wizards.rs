@@ -47,7 +47,7 @@ async fn first_run_starts_the_server_and_creates_everything() {
         "catalogue".to_owned(),
         "probe".to_owned(),
         "rename host-2".to_owned(),
-        "add_profile one a/one key=sk-test".to_owned(),
+        "add_profile one a/one key=sk-test context=None".to_owned(),
     ];
     assert_eq!(log[..7], expected);
     assert!(log[7].starts_with("register_project "), "{log:?}");
@@ -120,7 +120,7 @@ async fn an_empty_key_is_refused_inline_and_nothing_is_created() {
     let (ops, log) = FakeOps::new(facts());
     let mut rig = rig(Kind::FirstRun, Vec::new(), ops, log);
     // master, device, provider, model, reasoning, name, then an empty key.
-    let keys = [
+    let keys = vec![
         "<enter>", "<enter>", "<enter>", "<enter>", "<enter>", "<enter>", "<enter>",
     ];
     let (result, screen) = rig.run(script(&keys)).await;
@@ -131,6 +131,84 @@ async fn an_empty_key_is_refused_inline_and_nothing_is_created() {
             .frames
             .iter()
             .any(|frame| frame.contains("needs a key"))
+    );
+    assert!(
+        rig.log()
+            .iter()
+            .all(|line| !line.starts_with("add_profile"))
+    );
+}
+
+#[tokio::test]
+async fn local_discovery_retries_authentication_without_losing_other_answers() {
+    let (mut ops, log) = FakeOps::new(facts());
+    ops.auth_failures = 1;
+    let mut rig = rig(Kind::Profile, vec![local_master(false)], ops, log);
+    let mut keys = vec![
+        "<down>",
+        "<down>",
+        "<enter>", // local model server
+        "<enter>", // preset address
+        "wrong-key",
+        "<enter>", // key rejected without clearing earlier answers
+    ];
+    keys.extend(["<backspace>"; 9]);
+    keys.extend([
+        "right-key",
+        "<enter>", // retry and discover models
+        "<enter>", // one discovered model
+        "<enter>", // reasoning
+        "<enter>", // keep reported context opt-in off
+        "<enter>", // suggested profile name
+        "<enter>",
+        "<enter>",
+        "<enter>", // review, save, done
+    ]);
+    let (result, screen) = rig.run(script(&keys)).await;
+    assert_eq!(result.unwrap(), Outcome::Completed);
+    let log = rig.log();
+    assert!(
+        log.iter().any(|line| {
+            line == "add_profile test-model local/test-model key=right-key context=None"
+        }),
+        "{log:?}\n{:#?}",
+        screen.frames
+    );
+    assert!(
+        log.iter()
+            .any(|line| line.starts_with("probe_local http://127.0.0.1:30000/v1 key=true")),
+        "{log:?}"
+    );
+    assert!(
+        screen
+            .frames
+            .iter()
+            .any(|frame| frame.contains("needs an API key"))
+    );
+}
+
+#[tokio::test]
+async fn local_picker_refuses_a_custom_model_id_outside_the_discovered_list() {
+    let (ops, log) = FakeOps::new(facts());
+    let mut rig = rig(Kind::Profile, vec![local_master(false)], ops, log);
+    let keys = [
+        "<down>",
+        "<down>",
+        "<enter>", // local model server
+        "<enter>", // preset address
+        "local-key",
+        "<enter>", // discover the listed models
+        "not-listed",
+        "<enter>",
+    ];
+    let (result, screen) = rig.run(script(&keys)).await;
+    result.unwrap_err();
+    assert_eq!(rig.wizard.current_id().map(AsRef::as_ref), Some("model"));
+    assert!(
+        screen
+            .frames
+            .iter()
+            .any(|frame| frame.contains("returned by the local server"))
     );
     assert!(
         rig.log()

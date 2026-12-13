@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ProfileId, ProjectId, SessionId};
-use client_state::view::{ModelParam, PageCursor};
+use client_state::view::{
+    LocalModelListStatus, LocalModelView, ModelParam, PageCursor, ProbedLocalModelsView,
+};
 use client_state::view::{
     ModelPricingView, ModelView, PriceView, ReasoningLevel, ReasoningRequirement,
     ReasoningSupportView,
@@ -41,6 +43,9 @@ pub(super) struct FakeOps {
     pub(super) fail_project: usize,
     /// Probes that fail before the master answers again.
     pub(super) down: usize,
+    pub(super) local_status: LocalModelListStatus,
+    pub(super) local_models: Vec<LocalModelView>,
+    pub(super) auth_failures: usize,
 }
 
 pub(super) fn facts() -> Facts {
@@ -89,6 +94,12 @@ impl FakeOps {
             fail_session: 0,
             fail_project: 0,
             down: 0,
+            local_status: LocalModelListStatus::Listed,
+            local_models: vec![LocalModelView {
+                id: "local/test-model".to_owned(),
+                context_window_tokens: Some(32_768),
+            }],
+            auth_failures: 0,
         };
         (ops, log)
     }
@@ -155,6 +166,33 @@ impl Ops for FakeOps {
         })
     }
 
+    async fn probe_local(
+        &mut self,
+        base_url: &str,
+        secret: Option<&str>,
+    ) -> Result<ProbedLocalModelsView, Error> {
+        self.note(format!("probe_local {base_url} key={}", secret.is_some()));
+        if self.auth_failures > 0 {
+            self.auth_failures -= 1;
+            return Ok(ProbedLocalModelsView {
+                status: LocalModelListStatus::AuthenticationFailed,
+                models: Vec::new(),
+            });
+        }
+        Ok(ProbedLocalModelsView {
+            status: self.local_status,
+            models: self.local_models.clone(),
+        })
+    }
+
+    async fn verify_local_profile(&mut self, profile: &ProfileRow) -> Result<bool, Error> {
+        self.note(format!(
+            "verify_local_profile {} {}",
+            profile.name, profile.model
+        ));
+        Ok(true)
+    }
+
     async fn rename_device(&mut self, name: &str) -> Result<(), Error> {
         self.note(format!("rename {name}"));
         Ok(())
@@ -162,10 +200,11 @@ impl Ops for FakeOps {
 
     async fn add_profile(&mut self, profile: &NewProfile) -> Result<ProfileRow, Error> {
         self.note(format!(
-            "add_profile {} {} key={}",
+            "add_profile {} {} key={} context={:?}",
             profile.name,
             profile.model,
-            profile.key.as_deref().unwrap_or("-")
+            profile.key.as_deref().unwrap_or("-"),
+            profile.context_window_tokens,
         ));
         Ok(ProfileRow {
             id: ProfileId::from_bytes([1; 16]),
@@ -259,6 +298,7 @@ pub(super) fn script(parts: &[&str]) -> Script {
             "<esc>" => inputs.push_back(Input::Key(Key::Esc)),
             "<down>" => inputs.push_back(Input::Key(Key::Down)),
             "<up>" => inputs.push_back(Input::Key(Key::Up)),
+            "<backspace>" => inputs.push_back(Input::Key(Key::Backspace)),
             "<ctrl-c>" => inputs.push_back(Input::Key(Key::Ctrl('c'))),
             text => inputs.extend(text.chars().map(|c| Input::Key(Key::Char(c)))),
         }

@@ -27,6 +27,7 @@ pub(in crate::commands) fn interactive() -> bool {
 /// A change a host makes to the running wizard.
 #[derive(Debug)]
 pub(in crate::commands::setup) enum Update {
+    Rows(&'static str, Vec<SearchRow>),
     MoreRows(&'static str, Vec<SearchRow>, bool),
     LoadFailed(&'static str, String),
     Phase(&'static str, usize, PhaseState),
@@ -41,6 +42,9 @@ pub(in crate::commands::setup) enum Update {
 impl Update {
     pub(in crate::commands::setup) fn apply(self, wizard: &mut Wizard) {
         match self {
+            Self::Rows(id, rows) => {
+                wizard.set_rows(id, rows);
+            }
             Self::MoreRows(id, rows, more) => {
                 wizard.append_rows(id, rows, more);
             }

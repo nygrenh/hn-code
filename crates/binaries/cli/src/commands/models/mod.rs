@@ -24,6 +24,12 @@ pub(crate) async fn list(
     args: ModelsLs,
     json: bool,
 ) -> Result<Exit, Error> {
+    if args.provider == crate::args::ProviderArg::Local {
+        return Err(cli_err!(
+            Usage,
+            "use `hn-code setup --provider local` to discover a local model server"
+        ));
+    }
     let (mut client, master) = connect(settings, wanted).await?;
     let result = read_models(&mut client, master, &args).await;
     client.shutdown().await;

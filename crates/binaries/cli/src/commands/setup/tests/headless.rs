@@ -31,7 +31,7 @@ async fn a_fresh_machine_gets_everything_and_the_report_names_it() {
     assert_eq!(log[1], "pair ci");
     assert!(
         log.iter()
-            .any(|line| line == "add_profile model vendor/model key=sk-ci")
+            .any(|line| line == "add_profile model vendor/model key=sk-ci context=None")
     );
     assert!(report.profile.as_ref().unwrap().created);
     assert!(report.project.as_ref().unwrap().created);
@@ -122,6 +122,94 @@ async fn flags_that_do_not_add_up_fail_before_anything_changes() {
         .await
         .unwrap_err();
     assert!(error.message().contains("OpenRouter"));
+}
+
+#[tokio::test]
+async fn local_setup_auto_selects_one_discovered_model_and_opts_in_to_context() {
+    let (mut ops, log) = FakeOps::new(facts());
+    let request = Request {
+        local_master: true,
+        provider: Some(ProviderArg::Local),
+        key: Some(Zeroizing::new("local-key".to_owned())),
+        use_reported_context: true,
+        ..Request::default()
+    };
+    run_with(&mut ops, request, &[]).await.unwrap();
+    let log = log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|line| { line == "probe_local http://127.0.0.1:30000/v1 key=true" })
+    );
+    assert!(log.iter().any(|line| {
+        line == "add_profile test-model local/test-model key=local-key context=Some(32768)"
+    }));
+    assert!(
+        log.iter()
+            .any(|line| { line == "verify_local_profile test-model local/test-model" })
+    );
+}
+
+#[tokio::test]
+async fn local_setup_requires_an_explicit_id_when_discovery_lists_multiple_models() {
+    let (mut ops, log) = FakeOps::new(facts());
+    ops.local_models.push(client_state::view::LocalModelView {
+        id: "local/another".to_owned(),
+        context_window_tokens: None,
+    });
+    let request = Request {
+        local_master: true,
+        provider: Some(ProviderArg::Local),
+        no_key: true,
+        ..Request::default()
+    };
+    let error = run_with(&mut ops, request, &[]).await.unwrap_err();
+    assert!(error.message().contains("local/test-model, local/another"));
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .all(|line| !line.starts_with("add_profile"))
+    );
+}
+
+#[tokio::test]
+async fn local_setup_rejects_an_id_absent_from_the_discovered_list() {
+    let (mut ops, log) = FakeOps::new(facts());
+    let request = Request {
+        local_master: true,
+        provider: Some(ProviderArg::Local),
+        model: Some("not-listed".to_owned()),
+        no_key: true,
+        ..Request::default()
+    };
+    let error = run_with(&mut ops, request, &[]).await.unwrap_err();
+    assert!(error.message().contains("not-listed was not listed"));
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .all(|line| !line.starts_with("add_profile"))
+    );
+}
+
+#[tokio::test]
+async fn local_setup_reuses_one_saved_profile_and_checks_its_saved_key_without_prompting() {
+    let mut existing = facts();
+    existing.profiles.push(profile_row());
+    let (mut ops, log) = FakeOps::new(existing);
+    let request = Request {
+        local_master: true,
+        provider: Some(ProviderArg::Local),
+        ..Request::default()
+    };
+    run_with(&mut ops, request, &[]).await.unwrap();
+    let log = log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|line| line == "verify_local_profile main x/y")
+    );
+    assert!(log.iter().all(|line| !line.starts_with("probe_local")));
+    assert!(log.iter().all(|line| !line.starts_with("add_profile")));
 }
 
 #[tokio::test]

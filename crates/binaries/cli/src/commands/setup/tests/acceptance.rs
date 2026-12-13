@@ -211,6 +211,7 @@ fn context<'a>(
         masters,
         facts,
         models: &[],
+        local_models: &[],
         repo,
     }
 }

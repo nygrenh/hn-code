@@ -337,6 +337,7 @@ pub(crate) async fn resolve_session(
         | IntentReply::MasterInfo(..)
         | IntentReply::Models(..)
         | IntentReply::LocalModels(..)
+        | IntentReply::ProbedLocalModels(..)
         | IntentReply::BlobChunk(..)
         | IntentReply::ApprovalResponded(..)
         | IntentReply::QueueItemEdited(..)

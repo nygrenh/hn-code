@@ -108,6 +108,7 @@ async fn profile_names(
             | IntentReply::MasterInfo(..)
             | IntentReply::Models(..)
             | IntentReply::LocalModels(..)
+            | IntentReply::ProbedLocalModels(..)
             | IntentReply::BlobChunk(..)
             | IntentReply::ApprovalResponded(..)
             | IntentReply::QueueItemEdited(..)

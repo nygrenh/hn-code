@@ -2,10 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::ModelView;
+use client_state::view::{LocalModelView, ModelView};
 use tui_wizard::{Adjust, Answers, SelectItem};
 
-use super::model::{is_openai, openai_reasoning_items, reasoning_items};
+use super::model::{is_local, is_openai, openai_reasoning_items, reasoning_items};
 use super::project::name_from_path;
 use super::{Kind, MasterChoice};
 use crate::commands::setup::facts::Facts;
@@ -42,6 +42,7 @@ pub(in crate::commands::setup) struct Context<'a> {
     pub(in crate::commands::setup) masters: &'a [MasterChoice],
     pub(in crate::commands::setup) facts: Option<&'a Facts>,
     pub(in crate::commands::setup) models: &'a [ModelView],
+    pub(in crate::commands::setup) local_models: &'a [LocalModelView],
     /// The git repository the process runs in; the project folder's default.
     pub(in crate::commands::setup) repo: Option<&'a str>,
 }
@@ -79,8 +80,13 @@ pub(in crate::commands::setup) fn adjusts(ctx: &Context<'_>, answers: &Answers) 
     let project_on = groups.project.active(facts.map(|f| f.projects.is_empty()));
     let session_on = groups.session.active(facts.map(|f| f.sessions.is_empty()));
     let openai = is_openai(answers);
+    let local = is_local(answers);
     let offer = reasoning_offer(ctx.models, answers);
-    let skips: [(&str, bool); 24] = [
+    let local_context = answers
+        .choice("model")
+        .and_then(|id| ctx.local_models.iter().find(|model| model.id == id))
+        .is_some_and(|model| model.context_window_tokens.is_some());
+    let skips: [(&str, bool); 26] = [
         ("link", master != Some("new-remote")),
         (
             "start_local",
@@ -88,11 +94,13 @@ pub(in crate::commands::setup) fn adjusts(ctx: &Context<'_>, answers: &Answers) 
         ),
         ("provider", !model_on),
         ("name", !model_on),
-        ("key", !model_on),
+        ("key", !(model_on && !local)),
+        ("local_key", !(model_on && local)),
         ("base_url", !(model_on && openai)),
-        ("model_id", !(model_on && openai)),
-        ("model", !(model_on && !openai)),
+        ("model_id", !(model_on && openai && !local)),
+        ("model", !(model_on && (!openai || local))),
         ("reasoning", !(model_on && offer.is_some())),
+        ("use_context", !(model_on && local_context)),
         ("fallbacks", !(model_on && !openai)),
         ("privacy", !(model_on && !openai)),
         ("project_path", !project_on),
@@ -126,6 +134,12 @@ pub(in crate::commands::setup) fn adjusts(ctx: &Context<'_>, answers: &Answers) 
     {
         let short = id.trim().rsplit('/').next().unwrap_or_default();
         adjusts.push(Adjust::Text("name".to_owned(), short.to_owned()));
+    }
+    if local && answers.text("base_url").is_none() {
+        adjusts.push(Adjust::Text(
+            "base_url".to_owned(),
+            client_state::view::NINFER_LOCAL_BASE_URL.to_owned(),
+        ));
     }
     if answers.text("project_path").is_none()
         && facts.is_some_and(|f| f.local)

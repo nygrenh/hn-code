@@ -3,7 +3,7 @@
 //! [`ClientOps`] talks to a real master; tests plug in a fake.
 use crate::prelude::*;
 
-use client_state::view::{ModelView, PageCursor};
+use client_state::view::{ModelView, PageCursor, ProbedLocalModelsView};
 use zeroize::Zeroizing;
 
 use super::facts::{
@@ -41,6 +41,14 @@ pub(in crate::commands::setup) trait Ops {
         provider: ProviderArg,
         after: Option<PageCursor>,
     ) -> Result<ModelPage, Error>;
+    /// Discovers models through an unsaved local endpoint.
+    async fn probe_local(
+        &mut self,
+        base_url: &str,
+        secret: Option<&str>,
+    ) -> Result<ProbedLocalModelsView, Error>;
+    /// Checks the saved profile and credential before the setup flow uses it.
+    async fn verify_local_profile(&mut self, profile: &ProfileRow) -> Result<bool, Error>;
     async fn rename_device(&mut self, name: &str) -> Result<(), Error>;
     async fn add_profile(&mut self, profile: &NewProfile) -> Result<ProfileRow, Error>;
     async fn register_project(

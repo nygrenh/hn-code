@@ -37,12 +37,15 @@ pub(crate) struct SetupArgs {
     /// Provider of the model profile to create.
     #[arg(long, value_enum, requires = "non_interactive")]
     pub(crate) provider: Option<ProviderArg>,
-    /// Model id of the profile; without it an existing profile is used.
+    /// Model id of the profile; local discovery may select it when exactly one is available.
     #[arg(long, requires = "non_interactive")]
     pub(crate) model: Option<String>,
     /// Base URL of an OpenAI-compatible server.
     #[arg(long, requires = "non_interactive")]
     pub(crate) base_url: Option<String>,
+    /// Save a context window reported by the local model server.
+    #[arg(long, requires = "non_interactive")]
+    pub(crate) use_reported_context: bool,
     /// Profile name; defaults to the model id. An existing profile of that name is reused.
     #[arg(long, requires = "non_interactive")]
     pub(crate) profile_name: Option<String>,

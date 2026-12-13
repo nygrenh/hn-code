@@ -58,8 +58,9 @@ through these steps, skipping those already done:
 1. **Server**: use the one on this computer (started in the background if it is
    stopped) or connect to another with a connection link.
 2. **Device**: the name this computer shows in the server's device list.
-3. **Model**: provider, model (searchable catalogue for OpenRouter), API key,
-   reasoning where the model supports it, fallbacks, then a review.
+3. **Model**: provider, model (searchable catalogue for OpenRouter or live
+   discovery for a local model server), API key, reasoning where supported,
+   optional reported context, fallbacks, then a review.
 4. **Project**: a Git repository on the server's computer.
 5. **Session**: mode, title and the model to use. It ends by opening the chat.
 
@@ -76,35 +77,45 @@ each `{"id", "name", "created"}` (the device is a name). Anything created before
 failure stays; a rerun continues. Every flag except `--data-dir` needs
 `--non-interactive`.
 
-| flag                            | meaning                                                                                       |
-| ------------------------------- | --------------------------------------------------------------------------------------------- |
-| `--data-dir <dir>`              | the local master's data directory (`HN_CODE_DATA_DIR`); default as for `hn-code master`       |
-| `--local-master`                | use the server on this computer, starting it if needed; conflicts with `--master-link-stdin`  |
-| `--master-link-stdin`           | read a connection link from stdin (first line) and pair with that server                      |
-| `--device-name <name>`          | this device's name (`HN_CODE_DEVICE_NAME`); default the host name                             |
-| `--provider openai\|openrouter` | provider of the profile to create; default `openrouter`                                       |
-| `--model <id>`                  | creates a profile; without it an existing profile is used                                     |
-| `--base-url <url>`              | OpenAI-compatible server; only with `--provider openai`                                       |
-| `--profile-name <name>`         | profile name, default the model id's last segment; an existing profile of that name is reused |
-| `--api-key-stdin`               | read the API key from stdin (after the link line, if both are read)                           |
-| `--no-api-key`                  | create the profile without a key; conflicts with `--api-key-stdin`                            |
-| `--reasoning <level>`           | `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`                        |
-| `--fallback <model>`            | OpenRouter fallback model; repeatable                                                         |
-| `--project-path <path>`         | repository to register; an existing project of that path is reused                            |
-| `--project-name <name>`         | project name, default the folder name                                                         |
-| `--branch <branch>`             | default branch, detected when omitted                                                         |
-| `--session-title <title>`       | session title; an existing session of that title is reused                                    |
-| `--mode ask\|plan\|agent`       | session mode, default `agent`                                                                 |
+| flag                                   | meaning                                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `--data-dir <dir>`                     | the local master's data directory (`HN_CODE_DATA_DIR`); default as for `hn-code master`           |
+| `--local-master`                       | use the server on this computer, starting it if needed; conflicts with `--master-link-stdin`      |
+| `--master-link-stdin`                  | read a connection link from stdin (first line) and pair with that server                          |
+| `--device-name <name>`                 | this device's name (`HN_CODE_DEVICE_NAME`); default the host name                                 |
+| `--provider openai\|openrouter\|local` | provider of the profile to create; default `openrouter`; `local` uses OpenAI-compatible discovery |
+| `--model <id>`                         | creates a profile; local discovery may select it when exactly one model is listed                 |
+| `--base-url <url>`                     | OpenAI-compatible endpoint for `openai` or `local`; local defaults to the NInfer preset           |
+| `--use-reported-context`               | save the selected local model's reported context window                                           |
+| `--profile-name <name>`                | profile name, default the model id's last segment; an existing profile of that name is reused     |
+| `--api-key-stdin`                      | read the API key from stdin (after the link line, if both are read)                               |
+| `--no-api-key`                         | create the profile without a key; conflicts with `--api-key-stdin`                                |
+| `--reasoning <level>`                  | `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`                            |
+| `--fallback <model>`                   | OpenRouter fallback model; repeatable                                                             |
+| `--project-path <path>`                | repository to register; an existing project of that path is reused                                |
+| `--project-name <name>`                | project name, default the folder name                                                             |
+| `--branch <branch>`                    | default branch, detected when omitted                                                             |
+| `--session-title <title>`              | session title; an existing session of that title is reused                                        |
+| `--mode ask\|plan\|agent`              | session mode, default `agent`                                                                     |
 
-With `--model`, a key is required unless `--no-api-key` is given or `--provider
-openai` has a `--base-url`. With no server registered, `--local-master` or
+With `--model`, a key is required unless `--no-api-key` is given or an
+OpenAI-compatible endpoint is supplied. Local setup discovers models before
+saving; without `--model`, it selects a model only when the server lists exactly
+one. With multiple models, pass an id from the reported list. The local endpoint
+defaults to `http://127.0.0.1:30000/v1` (NInfer); change it with `--base-url`.
+The endpoint is used from the hn-code server's computer and discovery accepts
+HTTP(S) root or `/v1` URLs on literal loopback IPv4 or IPv6 addresses. Some local
+servers require an API key; provide it with `--api-key-stdin`.
+Before a local profile is used to create a session, setup checks the saved
+profile and its stored credential against the endpoint.
+With no server registered, `--local-master` or
 `--master-link-stdin` is required; with several registered, choose one with
 `--master`. Without `--project-path` or `--model`, a lone existing project or
 profile is used. Example, a local OpenAI-compatible server:
 
 ```text
 echo local | hn-code setup --non-interactive --local-master \
-    --provider openai --model qwen --base-url http://127.0.0.1:30000 \
+    --provider local --model qwen \
     --api-key-stdin --project-path "$PWD"
 ```
 
@@ -224,11 +235,19 @@ hn-code profiles check <profile> [--json]
 
 `profiles setup` is the model wizard: provider, key, model (OpenRouter models
 come from the master's searchable catalogue with tools, reasoning, context and
-price; a model id can also be typed), reasoning when the model supports it,
+price; local models are discovered from the editable endpoint and a single
+reported model is preselected; a model id can also be typed), reasoning when the model supports it,
 fallbacks and routing for OpenRouter, then a review. The key is hidden while
 typing and travels through the normal encrypted profile mutation. Use
 `--master` when more than one master is registered. It refuses nonterminal input
 and `--json`; use `profiles add` or `hn-code setup --non-interactive` for scripts.
+
+Local discovery uses the endpoint as seen from the hn-code server. The default
+NInfer preset is `http://127.0.0.1:30000/v1`; the address is editable. Discovery
+accepts HTTP(S) root or `/v1` URLs on literal loopback IPv4 or IPv6 addresses.
+If the server needs authentication, entering or correcting the key retries the
+model list without clearing other setup answers. Reported context is displayed
+for selection and saved only after opting in.
 
 `profiles add` reads the API key from stdin without echo; `--no-secret` stores none, for a provider that needs none. The key is stored in the master's key store and never shown again. `openai` covers any OpenAI-compatible chat-completions endpoint given by `--base-url`; `openrouter` talks to OpenRouter, with its default endpoint unless `--base-url` overrides it.
 

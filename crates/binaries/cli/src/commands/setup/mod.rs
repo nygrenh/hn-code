@@ -230,6 +230,7 @@ async fn scripted(settings: &Settings, args: SetupArgs) -> Result<Exit, Error> {
         provider: args.provider,
         model: args.model,
         base_url: args.base_url,
+        use_reported_context: args.use_reported_context,
         profile_name: args.profile_name,
         key,
         no_key: args.no_api_key,

@@ -110,6 +110,10 @@ pub(crate) fn routing(
 /// OpenRouter, and as [`routing`].
 pub(crate) fn provider(kind: ProviderArg, args: RoutingArgs) -> Result<ProviderView, Error> {
     match kind {
+        ProviderArg::Local => Err(cli_err!(
+            Usage,
+            "use `hn-code setup --provider local` to discover a local model server"
+        )),
         ProviderArg::OpenRouter => Ok(ProviderView::OpenRouter(Box::new(routing(
             OpenRouterView::default(),
             args,

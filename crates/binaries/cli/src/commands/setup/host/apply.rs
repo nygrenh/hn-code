@@ -8,7 +8,7 @@ use tui_wizard::{Answers, Done, PhaseState};
 use super::{SetupHost, send};
 use crate::commands::setup::driver::Update;
 use crate::commands::setup::facts::{NewProfile, NewSession, PolicyChange, Timeout};
-use crate::commands::setup::flow::model::{fallback_ids, is_openai, reasoning_choice};
+use crate::commands::setup::flow::model::{fallback_ids, is_local, is_openai, reasoning_choice};
 use crate::commands::setup::flow::project::check_path;
 use crate::commands::setup::flow::{ApplyPhase, Kind};
 use crate::commands::setup::ops::Ops;
@@ -148,9 +148,22 @@ impl<O: Ops> SetupHost<O> {
                     self.created.device = Some(name);
                 }
             }
-            ApplyPhase::Profile if self.created.profile.is_none() => {
-                let profile = self.new_profile(answers)?;
-                self.created.profile = Some(self.ops.add_profile(&profile).await?);
+            ApplyPhase::Profile => {
+                if self.created.profile.is_none() {
+                    let profile = self.new_profile(answers)?;
+                    self.created.profile = Some(self.ops.add_profile(&profile).await?);
+                }
+                if is_local(answers) {
+                    let profile = self.created.profile.as_ref().ok_or_else(|| {
+                        cli_err!(Runtime, "the local model profile was not saved")
+                    })?;
+                    if !self.ops.verify_local_profile(profile).await? {
+                        return Err(cli_err!(
+                            Rejected,
+                            "the saved local profile could not verify its configured model"
+                        ));
+                    }
+                }
             }
             ApplyPhase::Project if self.created.project.is_none() => {
                 let local = self.facts.as_ref().is_some_and(|facts| facts.local);
@@ -184,6 +197,17 @@ impl<O: Ops> SetupHost<O> {
     fn new_profile(&self, answers: &Answers) -> Result<NewProfile, Error> {
         let model = model_id(answers).ok_or_else(|| cli_err!(Usage, "no model is chosen"))?;
         let openrouter = !is_openai(answers);
+        let context_window_tokens = (answers.flag("use_context") == Some(true))
+            .then(|| {
+                self.shared
+                    .local_models
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .find(|reported| reported.id == model)
+                    .and_then(|reported| reported.context_window_tokens)
+            })
+            .flatten();
         Ok(NewProfile {
             name: answers.text("name").unwrap_or_default().trim().to_owned(),
             openrouter,
@@ -193,6 +217,7 @@ impl<O: Ops> SetupHost<O> {
                 .filter(|url| !url.is_empty() && !openrouter)
                 .map(str::to_owned),
             model,
+            context_window_tokens,
             reasoning: reasoning_choice(answers.choice("reasoning").unwrap_or("default")),
             fallbacks: answers
                 .text("fallbacks")
@@ -200,7 +225,11 @@ impl<O: Ops> SetupHost<O> {
                 .unwrap_or_default(),
             deny_data_collection: answers.flag("privacy").unwrap_or(false),
             key: answers
-                .secret("key")
+                .secret(if is_local(answers) {
+                    "local_key"
+                } else {
+                    "key"
+                })
                 .filter(|key| !key.is_empty())
                 .map(|key| key.expose().trim().to_owned()),
         })

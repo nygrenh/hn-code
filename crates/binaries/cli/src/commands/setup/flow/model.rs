@@ -17,7 +17,12 @@ use super::Shared;
 
 /// The provider chosen so far; OpenRouter until the user says otherwise.
 pub(in crate::commands::setup) fn is_openai(answers: &Answers) -> bool {
-    answers.choice("provider") == Some("openai")
+    matches!(answers.choice("provider"), Some("openai" | "local"))
+}
+
+/// Whether the selected OpenAI-compatible endpoint is a local server.
+pub(in crate::commands::setup) fn is_local(answers: &Answers) -> bool {
+    answers.choice("provider") == Some("local")
 }
 
 pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
@@ -29,6 +34,9 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
         .item(SelectItem::new("openai", "OpenAI or compatible").describe(
             "OpenAI itself, or any server that speaks the OpenAI API, such as a local model.",
         ))
+        .item(SelectItem::new("local", "Local model server").describe(
+            "A model server on this computer or your network, using the OpenAI-compatible API.",
+        ))
         .default_key("openrouter");
     let columns = vec![
         Column::new("Model").max_width(44),
@@ -37,6 +45,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
         Column::new("Tags"),
     ];
     let names = Arc::clone(shared);
+    let local_models = Arc::clone(shared);
     vec![
         Step::select("provider", "Where do the models come from?", providers)
             .review_as("Provider"),
@@ -45,7 +54,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
             "Server address",
             TextInput::new().placeholder("e.g. http://localhost:11434/v1 (empty for OpenAI)"),
         )
-        .help("Leave empty for OpenAI itself. For a local or other server, enter its address.")
+        .help("For a local server, use its address as seen by the hn-code server. NInfer runs at http://127.0.0.1:30000/v1 by default. Local discovery accepts HTTP(S) on literal loopback IPv4 or IPv6 addresses, with a root or /v1 path.")
         .review_as("Server address")
         .validate(|_, answer| match answer {
             Answer::Text(url)
@@ -56,13 +65,34 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
             }
             _ => Ok(()),
         }),
+        Step::secret("local_key", "Local server API key (optional)", SecretInput::new().placeholder("paste its key here, or leave empty"))
+            .help("The key is sent to the hn-code server for model discovery and kept with the saved profile. Leave it empty if this server does not require authentication.")
+            .review_as("API key"),
         Step::search(
             "model",
             "Pick a model",
             SearchList::new(columns).allow_custom("Use this model id:"),
         )
-        .help("Type to search. If a model is missing, type its exact id and choose the last line.")
-        .review_as("Model"),
+        .help("Type to search. Choose a listed model; OpenRouter also lets you enter a model id directly.")
+        .review_as("Model")
+        .validate(move |answers, answer| {
+            if !is_local(answers) {
+                return Ok(());
+            }
+            let id = match answer {
+                Answer::Choice(id) | Answer::Text(id) => id,
+                _ => return Err("Choose a model returned by the local server.".to_owned()),
+            };
+            let models = local_models
+                .local_models
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if models.iter().any(|model| model.id == *id) {
+                Ok(())
+            } else {
+                Err("Choose a model returned by the local server.".to_owned())
+            }
+        }),
         Step::text("model_id", "Model id", TextInput::new().placeholder("e.g. gpt-5"))
             .help("The exact id the server expects, such as gpt-5 or llama3.")
             .review_as("Model")
@@ -85,6 +115,10 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
         .help("Only models that think use this; if unsure, keep \"Let the model decide\". More thinking can help on hard problems but is slower and costs more.")
         .review_as("Thinking")
         .unnumbered(),
+        Step::confirm("use_context", "Use the server-reported context window?", Confirm::new(false))
+            .help("The value reported by the model server is optional. hn-code uses it only if you opt in here.")
+            .review_as("Use reported context window")
+            .unnumbered(),
         Step::text("name", "Name this model setup", TextInput::new())
             .help("A short name you will see in lists, such as \"work\" or \"fast\".")
             .review_as("Name")
@@ -202,7 +236,7 @@ pub(in crate::commands::setup) fn rows(models: &[ModelView]) -> Vec<SearchRow> {
 }
 
 /// `8k`, `128k`, `1M`.
-fn context(tokens: u32) -> String {
+pub(in crate::commands::setup) fn context(tokens: u32) -> String {
     if tokens >= 1_000_000 {
         let tenths = tokens / 100_000;
         if tenths.is_multiple_of(10) {

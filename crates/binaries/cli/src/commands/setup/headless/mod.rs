@@ -22,6 +22,7 @@ pub(super) struct Request {
     pub(super) provider: Option<ProviderArg>,
     pub(super) model: Option<String>,
     pub(super) base_url: Option<String>,
+    pub(super) use_reported_context: bool,
     pub(super) profile_name: Option<String>,
     pub(super) key: Option<Zeroizing<String>>,
     pub(super) no_key: bool,
@@ -138,6 +139,11 @@ pub(super) async fn run_with<O: Ops>(
 
 /// Flags that cannot work together, found before anything is changed.
 fn check_flags(request: &Request) -> Result<(), Error> {
+    if request.use_reported_context && request.provider != Some(ProviderArg::Local) {
+        return Err(usage(
+            "--use-reported-context applies only to --provider local",
+        ));
+    }
     if request.model.is_none() {
         return Ok(());
     }
@@ -146,9 +152,12 @@ fn check_flags(request: &Request) -> Result<(), Error> {
         return Err(usage("--fallback applies only to an OpenRouter model"));
     }
     if openrouter && request.base_url.is_some() {
-        return Err(usage("--base-url applies only to --provider openai"));
+        return Err(usage(
+            "--base-url applies only to --provider openai or local",
+        ));
     }
-    let own_server = !openrouter && request.base_url.is_some();
+    let own_server =
+        !openrouter && (request.base_url.is_some() || request.provider == Some(ProviderArg::Local));
     if request.key.is_none() && !request.no_key && !own_server {
         return Err(usage(
             "this model needs an API key: pass --api-key-stdin, or --no-api-key to go without",
@@ -215,7 +224,8 @@ async fn profile<O: Ops>(
     facts: &Facts,
     report: &mut Report,
 ) -> Result<Option<crate::commands::setup::facts::ProfileRow>, Error> {
-    let Some(model) = request.model.as_deref() else {
+    let local = request.provider == Some(ProviderArg::Local);
+    if request.model.is_none() && !local {
         let named = request
             .profile_name
             .as_deref()
@@ -231,12 +241,128 @@ async fn profile<O: Ops>(
             created: false,
         });
         return Ok(found);
+    }
+    if local {
+        if request.model.is_none()
+            && request.profile_name.is_none()
+            && let [existing] = facts.profiles.as_slice()
+            && ops.verify_local_profile(existing).await?
+        {
+            report.profile = Some(Item {
+                id: existing.id.to_string(),
+                name: existing.name.clone(),
+                created: false,
+            });
+            return Ok(Some(existing.clone()));
+        }
+        let reuse_name = request.profile_name.as_deref().or_else(|| {
+            request
+                .model
+                .as_deref()
+                .map(|model| model.rsplit('/').next().unwrap_or(model))
+        });
+        if let Some(existing) =
+            reuse_name.and_then(|name| facts.profiles.iter().find(|row| row.name == name))
+        {
+            if !ops.verify_local_profile(existing).await? {
+                return Err(usage(
+                    "the saved local profile could not verify its configured model",
+                ));
+            }
+            report.profile = Some(Item {
+                id: existing.id.to_string(),
+                name: existing.name.clone(),
+                created: false,
+            });
+            return Ok(Some(existing.clone()));
+        }
+    }
+    let base_url = request
+        .base_url
+        .as_deref()
+        .or_else(|| local.then_some(client_state::view::NINFER_LOCAL_BASE_URL));
+    let discovered = if local {
+        let result = ops
+            .probe_local(
+                base_url.unwrap_or_default(),
+                request.key.as_ref().map(|key| key.as_str().trim()),
+            )
+            .await?;
+        if result.status != client_state::view::LocalModelListStatus::Listed {
+            let message = if result.status
+                == client_state::view::LocalModelListStatus::AuthenticationFailed
+            {
+                "the local model server needs an API key; pass --api-key-stdin"
+            } else {
+                "the local model server could not provide a model list; check --base-url"
+            };
+            return Err(usage(message));
+        }
+        Some(result.models)
+    } else {
+        None
     };
+    if local
+        && let Some(model) = request.model.as_deref()
+        && !discovered
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|reported| reported.id == model)
+    {
+        let ids = discovered
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|reported| reported.id.as_str())
+            .collect::<Vec<_>>();
+        let message = if ids.is_empty() {
+            format!("model {model} was not listed by the local server")
+        } else {
+            format!(
+                "model {model} was not listed; available ids: {}",
+                ids.join(", ")
+            )
+        };
+        return Err(cli_err!(Usage, message));
+    }
+    let auto_model = if request.model.is_none() {
+        let models = discovered.as_deref().unwrap_or_default();
+        match models {
+            [only] => Some(only.id.as_str()),
+            [] => {
+                return Err(usage(
+                    "the local model server listed no models; pass --model",
+                ));
+            }
+            models => {
+                let ids = models
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>();
+                return Err(cli_err!(
+                    Usage,
+                    format!(
+                        "choose a local model with --model; available ids: {}",
+                        ids.join(", ")
+                    )
+                ));
+            }
+        }
+    } else {
+        None
+    };
+    let model = request.model.as_deref().or(auto_model).unwrap_or_default();
     let name = request
         .profile_name
         .clone()
         .unwrap_or_else(|| model.rsplit('/').next().unwrap_or(model).to_owned());
     if let Some(existing) = facts.profiles.iter().find(|row| row.name == name) {
+        if local && !ops.verify_local_profile(existing).await? {
+            return Err(usage(
+                "the saved local profile could not verify its configured model",
+            ));
+        }
         report.profile = Some(Item {
             id: existing.id.to_string(),
             name,
@@ -248,14 +374,29 @@ async fn profile<O: Ops>(
     let profile = NewProfile {
         name: name.clone(),
         openrouter,
-        base_url: request.base_url.clone(),
+        base_url: base_url.map(str::to_owned),
         model: model.to_owned(),
+        context_window_tokens: (local && request.use_reported_context)
+            .then(|| {
+                discovered
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .find(|reported| reported.id == model)
+                    .and_then(|reported| reported.context_window_tokens)
+            })
+            .flatten(),
         reasoning: reasoning(request.reasoning),
         fallbacks: request.fallbacks.clone(),
         deny_data_collection: false,
         key: request.key.as_ref().map(|key| key.trim().to_owned()),
     };
     let row = ops.add_profile(&profile).await?;
+    if local && !ops.verify_local_profile(&row).await? {
+        return Err(usage(
+            "the saved local profile could not verify its configured model",
+        ));
+    }
     report.profile = Some(Item {
         id: row.id.to_string(),
         name,

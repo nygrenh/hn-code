@@ -17,6 +17,9 @@ pub(crate) enum ProviderArg {
     OpenAi,
     #[value(name = "openrouter")]
     OpenRouter,
+    /// Local OpenAI-compatible server (profile setup only).
+    #[value(name = "local")]
+    Local,
 }
 
 impl From<ProviderArg> for ProviderKind {
@@ -24,6 +27,7 @@ impl From<ProviderArg> for ProviderKind {
         match provider {
             ProviderArg::OpenAi => Self::OpenAi,
             ProviderArg::OpenRouter => Self::OpenRouter,
+            ProviderArg::Local => Self::OpenAi,
         }
     }
 }

@@ -5,7 +5,7 @@ use crate::prelude::*;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use client_state::view::ModelView;
+use client_state::view::{LocalModelView, ModelView};
 
 use tui_wizard::{
     Answer, Confirm, Done, Progress, Review, SecretInput, Select, SelectItem, Step, TextInput,
@@ -130,6 +130,8 @@ pub(in crate::commands::setup) struct Shared {
     pub(in crate::commands::setup) facts: Mutex<Option<Facts>>,
     /// The catalogue read so far.
     pub(in crate::commands::setup) models: Mutex<Vec<ModelView>>,
+    /// Models discovered from an unsaved local endpoint.
+    pub(in crate::commands::setup) local_models: Mutex<Vec<LocalModelView>>,
 }
 
 /// What building a wizard needs.
@@ -167,11 +169,16 @@ pub(in crate::commands::setup) fn build(inputs: &Inputs) -> Wizard {
     Wizard::with_rule(inputs.kind.title(), steps, move |answers| {
         let facts = shared.facts.lock().unwrap_or_else(PoisonError::into_inner);
         let models = shared.models.lock().unwrap_or_else(PoisonError::into_inner);
+        let local_models = shared
+            .local_models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let context = Context {
             kind,
             masters: &masters,
             facts: facts.as_ref(),
             models: &models,
+            local_models: &local_models,
             repo: repo.as_deref(),
         };
         adjusts(&context, answers)

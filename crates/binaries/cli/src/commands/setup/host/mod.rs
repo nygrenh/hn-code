@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use super::driver::{Host, Update};
 use super::facts::{Facts, PolicyFacts, ProfileRow, ProjectRow, SessionLite};
-use super::flow::model::{self, sort as models_sort};
+use super::flow::model::{self, is_local, sort as models_sort};
 use super::flow::policy::mode_label;
 use super::flow::{ApplyPhase, ConnectPhase, Context, Kind, MasterChoice, Shared, plan};
 use super::ops::Ops;
@@ -107,15 +107,25 @@ impl<O: Ops> SetupHost<O> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let local_models = self
+            .shared
+            .local_models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let context = Context {
             kind: self.kind,
             masters: &self.masters,
             facts: self.facts.as_ref(),
             models: &models,
+            local_models: &local_models,
             repo: None,
         };
         let result = plan(&context, answers);
-        let has_key = answers.secret("key").is_some_and(|key| !key.is_empty());
+        let has_key = answers
+            .secret("local_key")
+            .or_else(|| answers.secret("key"))
+            .is_some_and(|key| !key.is_empty());
         self.apply = result.apply;
         let labels = self
             .apply
@@ -238,7 +248,10 @@ impl<O: Ops> SetupHost<O> {
         Ok(())
     }
 
-    async fn load(&mut self, tx: &UnboundedSender<Update>) {
+    async fn load(&mut self, answers: &Answers, tx: &UnboundedSender<Update>) {
+        if is_local(answers) {
+            return;
+        }
         let mut after = None;
         self.shared
             .models
@@ -296,12 +309,115 @@ impl<O: Ops> SetupHost<O> {
     }
 
     async fn answered(&mut self, id: &str, answers: &Answers, tx: &UnboundedSender<Update>) {
+        if is_local(answers) && id == "local_key" {
+            self.probe_local(answers, id, tx).await;
+        }
         if id == "policy_session"
             && let Some(key) = answers.choice("policy_session")
         {
             self.policy_chosen(key, tx).await;
         }
         self.sync(answers, tx, id == "master");
+    }
+
+    async fn probe_local(
+        &mut self,
+        answers: &Answers,
+        changed: &str,
+        tx: &UnboundedSender<Update>,
+    ) {
+        let Some(_facts) = self.facts.as_ref() else {
+            return;
+        };
+        let base_url = answers
+            .text("base_url")
+            .filter(|url| !url.trim().is_empty())
+            .unwrap_or(client_state::view::NINFER_LOCAL_BASE_URL);
+        *self
+            .shared
+            .local_models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Vec::new();
+        send(tx, Update::Rows("model", Vec::new()));
+        let secret = answers.secret("local_key").filter(|key| !key.is_empty());
+        match self
+            .ops
+            .probe_local(base_url, secret.map(|key| key.expose().trim()))
+            .await
+        {
+            Ok(result) if result.status == client_state::view::LocalModelListStatus::Listed => {
+                let mut models = result.models;
+                models.sort_by(|left, right| left.id.cmp(&right.id));
+                let rows = models
+                    .iter()
+                    .map(|model| tui_wizard::SearchRow {
+                        key: model.id.clone(),
+                        cells: vec![
+                            model.id.clone(),
+                            model
+                                .context_window_tokens
+                                .map_or_else(String::new, model::context),
+                            String::new(),
+                            String::new(),
+                        ],
+                    })
+                    .collect();
+                *self
+                    .shared
+                    .local_models
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = models;
+                send(tx, Update::Rows("model", rows));
+                let single = self
+                    .shared
+                    .local_models
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if let [model] = single.as_slice() {
+                    send(tx, Update::Default("model", model.id.clone()));
+                }
+            }
+            Ok(result) => {
+                let message = match result.status {
+                    client_state::view::LocalModelListStatus::AuthenticationFailed => {
+                        "The server needs an API key. Enter or correct it and try again."
+                    }
+                    client_state::view::LocalModelListStatus::Unsupported => {
+                        "This address does not support OpenAI-compatible model discovery."
+                    }
+                    client_state::view::LocalModelListStatus::Unavailable => {
+                        "The local model server could not be reached. Check the address and try again."
+                    }
+                    client_state::view::LocalModelListStatus::InvalidResponse => {
+                        "The local model server returned an invalid model list."
+                    }
+                    client_state::view::LocalModelListStatus::TimedOut => {
+                        "The local model server did not answer in time."
+                    }
+                    client_state::view::LocalModelListStatus::RateLimited => {
+                        "The local model server is rate limiting requests. Try again shortly."
+                    }
+                    client_state::view::LocalModelListStatus::Listed => return,
+                    client_state::view::LocalModelListStatus::Unknown(_) => {
+                        "The local model server returned an unknown discovery status."
+                    }
+                };
+                if result.status == client_state::view::LocalModelListStatus::AuthenticationFailed
+                    && changed == "local_key"
+                {
+                    send(tx, Update::Reject("local_key", message.to_owned()));
+                } else {
+                    send(tx, Update::LoadFailed("model", message.to_owned()));
+                }
+            }
+            Err(error) => send(
+                tx,
+                Update::LoadFailed(
+                    "model",
+                    format!("Model discovery failed ({}).", error.message()),
+                ),
+            ),
+        }
     }
 
     async fn policy_chosen(&mut self, key: &str, tx: &UnboundedSender<Update>) {
@@ -367,7 +483,7 @@ impl<O: Ops> Host for SetupHost<O> {
             Effect::Run { step, from } if step.as_str() == "apply" => {
                 self.apply(from, &answers, tx).await;
             }
-            Effect::Load(_) => self.load(tx).await,
+            Effect::Load(_) => self.load(&answers, tx).await,
             Effect::Answered(id) => self.answered(id.as_str(), &answers, tx).await,
             _ => {}
         }
