@@ -68,7 +68,7 @@ fn stored(effects: &[Effect]) -> Vec<StoredIntent> {
     writes(effects)
         .into_iter()
         .filter_map(|write| match write {
-            StoreWrite::PutIntent(intent) => Some(intent.clone()),
+            StoreWrite::PutIntent { stored, .. } => Some(stored.clone()),
             _ => None,
         })
         .collect()
@@ -106,13 +106,17 @@ fn turn_key(effects: &[Effect]) -> Option<IdempotencyKey> {
 #[test]
 fn durable_outbox_stores_a_queued_change_and_deletes_it_once_confirmed() {
     let mut harness = ready(durable());
-    let (_, effects) = harness.intent(turn("hello"));
+    let (intent, effects) = harness.intent(turn("hello"));
     let stored = stored(&effects);
     // Queued and sent in one input: one write with the latest state.
     assert_eq!(stored.len(), 1, "{stored:?}");
     assert_eq!(stored[0].state, OutboxState::Sent);
     assert_eq!(stored[0].attempts, 1);
     assert_eq!(stored[0].session, Some(SESSION));
+    assert!(writes(&effects).contains(&&StoreWrite::PutIntent {
+        intent,
+        stored: stored[0].clone(),
+    }));
     let key = stored[0].idempotency_key;
     let (corr, _) = request(&effects, |body| matches!(body, ClientBody::EnqueueTurn(_)));
     let effects = harness.reply(

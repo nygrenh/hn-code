@@ -8,13 +8,13 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Instant;
 
-use client_state::view::{Intent, MasterSpec, Q};
+use client_state::view::{Intent, IntentId, MasterSpec, Q};
 use client_state::{
     CachedMaster, ClaimedIntent, ClientState, ConnectionId, Input, MasterState,
     OUTBOX_HEARTBEAT_INTERVAL, RegistryRecord, StoredIntent,
 };
 use crypto::NoiseKeyPair;
-use id_base::{MasterId, SessionId};
+use id_base::{IdempotencyKey, MasterId, SessionId};
 use protocol::WireCodec;
 use runtime_base::{BlockingPool, CancellationToken, TaskOwner};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -24,10 +24,12 @@ use crate::connection::{ConnEvent, Outbound};
 use crate::events::{LocalStoreOperation, RuntimeEvent};
 use crate::handle::{Command, IntentIds};
 use crate::snapshot::ClientSnapshot;
+use crate::snapshot::OutboxWriteState;
 use crate::worker::{StoreJob, StoreWorker};
 
 mod commands;
 mod effects;
+mod outbox_receipts;
 mod persist;
 mod shutdown;
 
@@ -51,6 +53,47 @@ pub(crate) enum Internal {
         master: MasterId,
         intents: Vec<StoredIntent>,
     },
+    OutboxPut {
+        tag: OutboxReceiptTag,
+        result: OutboxPutResult,
+    },
+}
+
+#[derive(Debug)]
+pub(crate) enum OutboxPutResult {
+    Stored,
+    Unavailable,
+    Failed {
+        operation: LocalStoreOperation,
+        message: String,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct OutboxReceiptTag {
+    pub(crate) intent: IntentId,
+    pub(crate) master: MasterId,
+    pub(crate) key: IdempotencyKey,
+    pub(crate) generation: u64,
+}
+
+impl std::fmt::Debug for OutboxReceiptTag {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OutboxReceiptTag")
+            .field("intent", &self.intent)
+            .field("master", &self.master)
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OutboxReceipt {
+    master: MasterId,
+    key: IdempotencyKey,
+    generation: u64,
+    state: OutboxWriteState,
 }
 
 /// One registered master and the device key it connects with.
@@ -116,6 +159,8 @@ pub(crate) struct Owner {
     intents: Arc<IntentIds>,
     store: Option<mpsc::Sender<StoreJob>>,
     heartbeat: Option<Instant>,
+    outbox_receipts: BTreeMap<IntentId, OutboxReceipt>,
+    store_generation: u64,
 }
 
 impl Owner {
@@ -152,6 +197,8 @@ impl Owner {
             heartbeat: parts
                 .durable
                 .then(|| Instant::now() + OUTBOX_HEARTBEAT_INTERVAL),
+            outbox_receipts: BTreeMap::new(),
+            store_generation: 0,
         }
     }
 
@@ -223,9 +270,10 @@ impl Owner {
         }
         let intents = intents
             .into_iter()
-            .map(|stored| ClaimedIntent {
-                intent: self.intents.next(),
-                stored,
+            .map(|stored| {
+                let intent = self.intents.next();
+                self.mark_claimed(intent, master, stored.idempotency_key);
+                ClaimedIntent { intent, stored }
             })
             .collect();
         self.apply(Input::IntentsClaimed { master, intents });
@@ -325,6 +373,7 @@ impl Owner {
                     self.claimed(master, intents);
                 }
             }
+            Internal::OutboxPut { tag, result } => self.outbox_put(tag, result),
         }
     }
 
@@ -347,11 +396,14 @@ impl Owner {
             .iter()
             .map(|(id, slot)| (*id, slot.record.clone()))
             .collect();
+        let (outboxes, outbox_writes) = self.outbox_snapshot_data();
         let snapshot = ClientSnapshot::capture(
             self.version,
             &self.state,
             (&self.sessions, &self.queues),
             &records,
+            outboxes,
+            outbox_writes,
         );
         self.snapshots.send_replace(Arc::new(snapshot));
     }

@@ -84,6 +84,10 @@ impl App {
     }
 
     pub(super) fn dismiss_layer(&mut self) -> Task<Message> {
+        if let Some(Layer::CloseConsent(prompt)) = self.layers.top() {
+            let (window, attempt, consent) = (prompt.window, prompt.attempt, prompt.consent);
+            return self.close_consent(window, attempt, consent, false);
+        }
         let dirty = match self.layers.top() {
             Some(Layer::SessionRename(rename)) => self
                 .model
@@ -106,6 +110,7 @@ impl App {
                 return Task::none();
             }
             Some(Layer::ConnectForm(form)) => form.dirty(),
+            Some(Layer::CloseConsent(_)) => false,
             Some(_) | None => false,
         };
         if dirty {
@@ -156,12 +161,17 @@ impl App {
                 .map_or_else(Task::none, |id| self.choices_update(ChoiceMsg::Close(id))),
             Some(Layer::Confirmation(confirmation)) => {
                 match **confirmation {
-                    Confirmation::Discard => self.layers.set_confirmation(None),
+                    Confirmation::Discard | Confirmation::Destructive(_) => {
+                        self.layers.set_confirmation(None);
+                    }
                     Confirmation::LeaveWizard => {
                         self.wizard_update(WizardMsg::Leave(crate::projects::wizard::Leave::Stay))
                     }
                 }
                 Task::none()
+            }
+            Some(Layer::CloseConsent(prompt)) => {
+                self.close_consent(prompt.window, prompt.attempt, prompt.consent, false)
             }
             Some(Layer::Sidebar) => {
                 self.layers.set_sidebar(false);

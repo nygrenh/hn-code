@@ -92,14 +92,30 @@ impl App {
         }
         match message {
             Message::ResetLayout => {
+                let before = self.undo_layout_state();
                 let l = layouts::default_layout();
                 self.set_layout(l.tree, l.shown);
+                let after = self.undo_layout_state();
+                if !before.matches(self) {
+                    self.set_undo(crate::app::undo::Undo::layout(
+                        before,
+                        after,
+                        "Layout reset",
+                    ));
+                }
             }
             Message::ApplyLayout(w) => self.apply_layout(w),
             Message::SaveLayout => self.save_layout(),
             Message::DeleteLayout(i) => {
-                if i < self.saved_layouts.len() {
+                if let Some(layout) = self.saved_layouts.get(i) {
+                    let before = self.saved_layouts.clone();
+                    let name = layout.name.clone();
                     self.saved_layouts.remove(i);
+                    self.set_undo(crate::app::undo::Undo::layouts(
+                        before,
+                        self.saved_layouts.clone(),
+                        format!("Layout deleted · {name}"),
+                    ));
                 }
             }
             Message::FocusPane(k) => {

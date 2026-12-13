@@ -8,10 +8,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use client_state::re_exports::{ProjectId, SessionId};
-use client_state::view::Q;
+use client_state::view::{IntentId, Q};
 use iced::widget::text_editor;
 use iced::{Subscription, window};
 
+use crate::app::undo::Undo;
 use crate::connection::Connections;
 use crate::conversation::keys::RowKey;
 use crate::dock::{Node, Pane, Panes, SplitId};
@@ -21,7 +22,7 @@ use crate::model::Model;
 use crate::notify::{self, Notifier};
 use crate::onboarding::Onboarding;
 use crate::palette::{Cmd, PaletteMsg};
-use crate::persist::{self, UiState};
+use crate::persist::{self, UiState, WorkspaceState};
 use crate::projects::Catalog;
 use crate::queue::QueueUi;
 use crate::session_ui::SessionUi;
@@ -38,8 +39,10 @@ pub(crate) use layers::{
 };
 pub(crate) use message::Message;
 pub(crate) use notices::{Cause, LocalOperation, Retry, Severity};
+pub(crate) use undo::{PendingArchive, PendingArchiveState, UndoToken};
 
 mod appearance;
+mod close;
 mod commands;
 mod composer;
 mod intents;
@@ -50,9 +53,12 @@ mod message;
 mod notices;
 mod panes;
 mod prefs;
+mod save;
+mod undo;
 mod update;
 mod view;
 mod viewport;
+mod workspace;
 
 /// Main window title.
 pub(crate) const TITLE: &str = "hn-code";
@@ -100,6 +106,7 @@ pub(crate) struct App {
     pub(crate) layers: layers::LayerStack,
     pub(crate) recent_cmds: Vec<Cmd>,
     pub(crate) settings: Settings,
+    pub(crate) settings_version: u64,
     pub(crate) system_dark: bool,
     pub(crate) dark: bool,
     pal_from: Pal,
@@ -109,8 +116,13 @@ pub(crate) struct App {
     pub(crate) switch_t: f32,
     /// Where UI state is saved; `None` disables saving.
     state_path: Option<PathBuf>,
+    writer: save::StateWriter,
+    close: close::CloseState,
     /// Shown above the dock until dismissed.
     pub(crate) notices: notices::Notices,
+    pub(crate) undo: Option<Undo>,
+    next_undo_token: u64,
+    pub(crate) pending_archives: HashMap<client_state::view::IntentId, PendingArchiveState>,
     /// Queue pane state.
     pub(crate) queue: QueueUi,
     /// Session management, search, offers and branch-action state.
@@ -118,6 +130,12 @@ pub(crate) struct App {
     /// The model profile screen, when open.
     /// First-run setup and its checklist.
     pub(crate) onboarding: Onboarding,
+    /// Persistent workspace preferences and locally recovered text.
+    pub(crate) workspace: WorkspaceState,
+    recovery_sources:
+        HashMap<(Q<SessionId>, client_state::view::IntentId), persist::LocalRecoveryId>,
+    /// An active session restored after its owning master list is authoritative.
+    restored_active: Option<Q<SessionId>>,
 }
 
 impl std::fmt::Debug for App {
@@ -143,10 +161,16 @@ impl App {
         let settings = state.settings;
         let dark = settings.theme.resolve(system_dark);
         let next_split = state.layout.max_id().next();
-        let active = model.newest();
+        let saved_active = state.workspace.active_session;
+        let restored_active = saved_active.filter(|session| model.row(*session).is_none());
+        let active = if restored_active.is_some() {
+            None
+        } else {
+            saved_active.or_else(|| model.newest())
+        };
         let clock = crate::connection::Clock::default();
         model.label_sessions(clock.offset);
-        Self {
+        let mut app = Self {
             model: Arc::new(model),
             clock,
             viewport: viewport::DEFAULT_SIZE,
@@ -176,6 +200,7 @@ impl App {
             layers: layers::LayerStack::default(),
             recent_cmds: Vec::new(),
             settings,
+            settings_version: 0,
             system_dark,
             dark,
             pal_from: Pal::themed(dark, settings.accent),
@@ -184,29 +209,63 @@ impl App {
             switch_start: None,
             switch_t: 1.0,
             state_path,
+            writer: save::StateWriter::default(),
+            close: close::CloseState::default(),
             notices: notices::Notices::default(),
+            undo: None,
+            next_undo_token: 0,
+            pending_archives: HashMap::new(),
             queue: QueueUi::default(),
             catalog: Catalog::default(),
             onboarding: Onboarding::default(),
-        }
+            workspace: state.workspace.clone(),
+            recovery_sources: HashMap::new(),
+            restored_active,
+        };
+        let workspace = app.workspace.clone();
+        app.restore_workspace(&workspace);
+        app
     }
 
     /// The state that is saved between runs.
-    pub(crate) fn ui_state(&self) -> UiState {
+    pub(crate) fn capture_ui_state(&self) -> UiState {
+        let mut workspace = self.workspace.clone();
+        workspace.active_session = self.active.or(self.restored_active);
+        workspace.collapsed_projects = self.collapsed.iter().copied().collect();
+        workspace.collapsed_projects.sort_unstable();
+        workspace.active_pane = self.shown[self.active_pane].then_some(self.active_pane);
+        self.onboarding.save_workspace(&mut workspace);
+        workspace.composer_drafts = self
+            .session_ui
+            .iter()
+            .filter(|(_, ui)| !ui.draft.is_empty())
+            .map(|(session, ui)| persist::ComposerDraft {
+                session: *session,
+                text: ui.draft.clone(),
+            })
+            .collect();
+        if let Some(session) = self.active {
+            let text = self.input.text();
+            if !text.is_empty() {
+                workspace
+                    .composer_drafts
+                    .retain(|draft| draft.session != session);
+                workspace
+                    .composer_drafts
+                    .push(persist::ComposerDraft { session, text });
+            } else {
+                workspace
+                    .composer_drafts
+                    .retain(|draft| draft.session != session);
+            }
+        }
         UiState {
             layout: self.layout.clone(),
             shown: self.shown,
             sidebar: self.sidebar,
             settings: self.settings,
             layouts: self.saved_layouts.clone(),
-        }
-    }
-
-    /// Saves UI state; a failure is logged and shown, never fatal.
-    pub(crate) fn save(&mut self) {
-        let Some(path) = &self.state_path else { return };
-        if let Err(error) = persist::save(path, &self.ui_state()) {
-            self.local_notice(LocalOperation::SaveUi, error, None);
+            workspace,
         }
     }
 
@@ -230,7 +289,7 @@ impl App {
         if modal.is_some_and(Modal::animating) {
             subs.push(window::frames().map(|_| Message::Settings(SettingsMsg::Frame)));
         }
-        if self.theme_start.is_some() || self.switch_start.is_some() {
+        if self.theme_start.is_some() || self.switch_start.is_some() || self.undo.is_some() {
             subs.push(window::frames().map(Message::Frame));
         }
         if let Some(p) = self.layers.palette()

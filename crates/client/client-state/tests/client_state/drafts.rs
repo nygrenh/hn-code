@@ -56,6 +56,16 @@ fn uncertain_and_conflicting_sends_keep_all_text_for_the_original_session() {
     assert_eq!(drafts[1].intent, second);
     assert_eq!(drafts[1].text.as_ref(), "second message");
     assert_eq!(drafts[1].failure, DraftFailure::Uncertain);
+    let all = harness
+        .state
+        .requests()
+        .all_failed_drafts()
+        .collect::<Vec<_>>();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].0, qsession());
+    assert_eq!(all[0].1.intent, first);
+    assert_eq!(all[1].0, qsession());
+    assert_eq!(all[1].1.intent, second);
 
     let other = hn_code_client_state::view::Q::new(master(), crate::common::OTHER_SESSION);
     harness.intent(Intent::DiscardFailedDraft {

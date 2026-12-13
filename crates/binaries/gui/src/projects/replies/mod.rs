@@ -37,6 +37,20 @@ impl App {
         let ClientEvent::Intent { id, status, action } = event else {
             return;
         };
+        if action.as_ref().is_some_and(|action| {
+            matches!(
+                action.kind,
+                MutationKind::ArchiveProject | MutationKind::ArchiveSession
+            )
+        }) {
+            match status {
+                IntentStatus::Completed(reply) => self.archive_finished(*id, Some(reply)),
+                IntentStatus::Failed(_) | IntentStatus::Conflict(_) => {
+                    self.archive_finished(*id, None)
+                }
+                IntentStatus::Queued | IntentStatus::Uncertain => {}
+            }
+        }
         let result = match status {
             IntentStatus::Completed(reply) => Ok(reply),
             IntentStatus::Failed(failure) => Err(failure.clone()),
@@ -184,6 +198,7 @@ impl App {
     /// Asks newly connected masters for their modes and profiles, and forgets
     /// overrides of sessions no longer listed.
     pub(crate) fn catalog_snapshot(&mut self, previous: &crate::model::Model) {
+        self.update_archives();
         let ready: HashSet<MasterId> = self
             .model
             .masters

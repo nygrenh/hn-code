@@ -32,8 +32,10 @@ const TAB_LABEL_SIZE: f32 = 12.0;
 const fn placeholder(pane: Pane) -> &'static str {
     match pane {
         Pane::Conversation | Pane::Activity | Pane::Queue => "",
-        Pane::Changes => "Diffs from tool runs appear here.",
-        Pane::Editor | Pane::Terminal => "Not available yet.",
+        Pane::Changes | Pane::Editor | Pane::Terminal => match pane.coming_soon() {
+            Some(wording) => wording,
+            None => "",
+        },
     }
 }
 
@@ -113,7 +115,8 @@ impl App {
             Pane::Conversation => conversation::view(self, l),
             Pane::Activity => approvals::list(self, l),
             Pane::Queue => queue::view(self, l),
-            other => container(l.label(placeholder(other), 13.0, p.faint))
+            other => container(crate::ui::para(l, placeholder(other), 13.0, p.muted))
+                .padding(Spacing::Md.pixels())
                 .center(Fill)
                 .into(),
         };
@@ -213,7 +216,15 @@ impl App {
         layers.extend(self.layers.iter().filter_map(|layer| {
             let view = match layer {
                 Layer::Palette(_) => Some(palette::view(self, ctx)),
-                Layer::Settings(modal) => Some(settings::view(modal, self.settings, l)),
+                Layer::Settings(modal) => Some(settings::view(
+                    modal,
+                    self.settings,
+                    self.undo
+                        .as_ref()
+                        .filter(|undo| undo.active(l.now))
+                        .map(|undo| undo.token),
+                    l,
+                )),
                 Layer::Profiles(form) => self
                     .layers
                     .id_of(layer)
@@ -237,8 +248,14 @@ impl App {
                     .id_of(layer)
                     .map(|id| connection::device_rename_view(self, l, id, edit)),
                 Layer::ProjectRename(edit) => Some(crate::projects::rename_view(l, edit)),
-                Layer::RevokeDevice(device) => Some(connection::revoke_view(self, l, **device)),
-                Layer::RemoveMaster(ask) => Some(connection::remove_view(self, l, **ask)),
+                Layer::RevokeDevice(device) => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| connection::revoke_view(self, l, id, **device)),
+                Layer::RemoveMaster(ask) => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| connection::remove_view(self, l, id, **ask)),
                 Layer::Setup => self
                     .layers
                     .id_of(layer)
@@ -251,6 +268,12 @@ impl App {
                     .layers
                     .id_of(layer)
                     .map(|id| super::layers::confirm_view(self, id, **confirm, l)),
+                Layer::CloseConsent(prompt) => Some(super::close::view(
+                    **prompt,
+                    self.close_shutdown_failed(),
+                    self.close_save_failed(),
+                    l,
+                )),
                 Layer::Sidebar => Some(
                     container(sidebar::view(self, l))
                         .width(Fill)
@@ -269,5 +292,20 @@ impl App {
             view.map(|view| super::layers::mounted_gate(view, active, self.layers.id_of(layer)))
         }));
         stack(layers).into()
+    }
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use crate::dock::Pane;
+    use crate::prelude::*;
+
+    use super::placeholder;
+
+    #[test]
+    fn unfinished_pane_content_uses_coming_soon_explanations() {
+        for pane in [Pane::Changes, Pane::Editor, Pane::Terminal] {
+            assert_eq!(placeholder(pane), pane.coming_soon().unwrap());
+        }
     }
 }

@@ -59,7 +59,12 @@ impl App {
                 if !self.onboarding_visible() {
                     self.layers.set_masters(true);
                 }
-                Routed::Handled(Task::done(super::msg(super::ConnMsg::Select(master))))
+                let task = if self.defer_pair_selection(master) {
+                    Task::none()
+                } else {
+                    Task::done(super::msg(super::ConnMsg::Select(master)))
+                };
+                Routed::Handled(task)
             }
             ClientEvent::PairingFailed { master, failure } => {
                 if self.connection.pairing == Some(master) {

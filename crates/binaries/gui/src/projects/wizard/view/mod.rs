@@ -178,7 +178,11 @@ fn step<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
 }
 
 /// The question shown when closing would leave something behind or unfinished.
-pub(crate) fn leave_question(app: &App, l: Ctx) -> Element<'_, Message> {
+pub(crate) fn leave_question(
+    app: &App,
+    owner: crate::app::LayerId,
+    l: Ctx,
+) -> Element<'_, Message> {
     let Some(w) = app.layers.wizard() else {
         return iced::widget::Space::new().into();
     };
@@ -204,24 +208,33 @@ pub(crate) fn leave_question(app: &App, l: Ctx) -> Element<'_, Message> {
         if let Some(project) = w.confirmed_project {
             lines.push(format!("The project {} was added.", named(project)));
         }
-        if w.created.is_some() {
-            lines.push("The session was created.".to_owned());
+        if let Some(session) = w.created {
+            let name = crate::app::layers::named_session(app, session);
+            lines.push(format!(
+                "Deleting {name} will remove its worktree and history."
+            ));
         }
-        lines.push("Keep what exists, or remove it?".to_owned());
+        if let Some(project) = w.confirmed_project {
+            lines.push(format!(
+                "Removal will archive the project “{}”.",
+                named(project)
+            ));
+        }
     }
+    let action = |choice| crate::app::layers::owned_action(owner, m(WizardMsg::Leave(choice)));
     let mut buttons = row![Space::new().width(Fill)].spacing(Spacing::Md.pixels());
     buttons = buttons.push(outline(
         l,
         if w.busy() { "Keep waiting" } else { "Go back" },
-        m(WizardMsg::Leave(Leave::Stay)),
+        action(Leave::Stay),
     ));
     buttons = buttons.push(outline(
         l,
         if w.busy() { "Close anyway" } else { "Keep it" },
-        m(WizardMsg::Leave(Leave::Keep)),
+        action(Leave::Keep),
     ));
     if !w.busy() {
-        buttons = buttons.push(outline(l, "Remove it", m(WizardMsg::Leave(Leave::Remove))));
+        buttons = buttons.push(outline(l, "Remove it", action(Leave::Remove)));
     }
     let mut col = column![].spacing(Spacing::Sm.pixels());
     for line in lines {

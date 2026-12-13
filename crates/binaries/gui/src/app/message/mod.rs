@@ -4,6 +4,7 @@ use crate::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;
 
+use client_runtime::ClientSnapshot;
 use client_state::re_exports::{ProjectId, SessionId};
 use client_state::view::{ClientEvent, IntentId, Q};
 use iced::widget::text_editor;
@@ -19,6 +20,7 @@ use crate::model::Model;
 use crate::notify::NotifyMsg;
 use crate::onboarding::OnbMsg;
 use crate::palette::PaletteMsg;
+use crate::persist::LocalRecoveryId;
 use crate::profiles::ProfilesMsg;
 use crate::projects::CatalogMsg;
 use crate::queue::QueueMsg;
@@ -40,6 +42,33 @@ pub(crate) enum Message {
     ClockChanged(crate::connection::Clock),
     Key(keyboard::Event, iced::event::Status),
     CloseRequested(window::Id),
+    CloseBarrier {
+        window: window::Id,
+        attempt: u64,
+        deadline: Instant,
+        receipts_checked: bool,
+        result: Result<Arc<ClientSnapshot>, Arc<Error>>,
+    },
+    CloseSaved {
+        window: window::Id,
+        attempt: u64,
+        result: Result<(), Arc<Error>>,
+    },
+    CloseProducerTimeout {
+        window: window::Id,
+        attempt: u64,
+    },
+    CloseShutdownFinished {
+        window: window::Id,
+        attempt: u64,
+        result: Result<(), Arc<Error>>,
+    },
+    CloseConsent {
+        window: window::Id,
+        attempt: u64,
+        consent: u64,
+        proceed: bool,
+    },
     WindowOpened(window::Id),
     WindowResized(window::Id, iced::Size),
     MonitorSize(window::Id, Option<iced::Size>),
@@ -57,6 +86,7 @@ pub(crate) enum Message {
     ApplyLayout(Which),
     SaveLayout,
     DeleteLayout(usize),
+    Undo(super::UndoToken),
     FocusPane(Pane),
     TogglePane(Pane),
     PaneMaximize(Pane),
@@ -74,6 +104,7 @@ pub(crate) enum Message {
     ChatScrolled(f32, f32),
     JumpLatest,
     ToggleRow(RowKey),
+    UiStateSaved(Result<(), Arc<Error>>),
     /// The runtime started, or why it did not.
     Started(Result<Live, Arc<Error>>),
     /// A newer merged snapshot; replaces the model.
@@ -96,6 +127,11 @@ pub(crate) enum Message {
         session: Q<SessionId>,
         draft: IntentId,
     },
+    /// Copies locally recovered message text to the clipboard.
+    CopyRecovered(LocalRecoveryId),
+    RestoreRecovered(LocalRecoveryId),
+    /// Requests confirmation before deleting a local recovery copy.
+    DiscardRecovered(LocalRecoveryId),
     /// Stops the active session's running turn.
     Stop,
     /// An approval card event.

@@ -1,7 +1,7 @@
 //! Registry, durable outbox and cache through the real `client.db` adapter,
 //! plus two masters on one runtime (S3-2 §10.7).
 
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use client_cache_sqlite::SqliteClientCache;
@@ -13,7 +13,9 @@ use hn_code_client_runtime::re_exports::view::{
 use hn_code_client_runtime::re_exports::{
     ClientCache, ClientRegistry, MasterId, MasterState, OutboxStore, SessionId, Timestamp,
 };
-use hn_code_client_runtime::{ClientRuntime, EventStream, RuntimeEvent, RuntimeStores};
+use hn_code_client_runtime::{
+    ClientRuntime, EventStream, OutboxWriteState, RuntimeEvent, RuntimeStores,
+};
 use id_base::IdempotencyKey;
 use key_store::KeyStore;
 use protocol::{ClientBody, FeedCursor};
@@ -39,6 +41,53 @@ struct Store {
 struct Observed {
     db: SqliteClientCache,
     puts: watch::Sender<u64>,
+    gate: Option<Arc<WriteGate>>,
+    fail_put: bool,
+}
+
+struct WriteGate {
+    released: (Mutex<bool>, Condvar),
+    entered: watch::Sender<bool>,
+}
+
+impl WriteGate {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            released: (Mutex::new(false), Condvar::new()),
+            entered: watch::Sender::new(false),
+        })
+    }
+
+    fn hold(&self) {
+        self.entered.send_replace(true);
+        let (released, changed) = &self.released;
+        let mut released = released.lock().unwrap();
+        while !*released {
+            released = changed.wait(released).unwrap();
+        }
+    }
+
+    fn release(&self) {
+        let (released, changed) = &self.released;
+        *released.lock().unwrap() = true;
+        changed.notify_all();
+    }
+
+    async fn wait_until_entered(&self) {
+        let mut entered = self.entered.subscribe();
+        tokio::time::timeout(BOUND, entered.wait_for(|entered| *entered))
+            .await
+            .expect("the outbox worker reached the gate in time")
+            .unwrap();
+    }
+}
+
+struct ReleaseGate(Arc<WriteGate>);
+
+impl Drop for ReleaseGate {
+    fn drop(&mut self) {
+        self.0.release();
+    }
 }
 
 impl OutboxStore for Observed {
@@ -48,6 +97,15 @@ impl OutboxStore for Observed {
         intent: &StoredIntent,
         now: Timestamp,
     ) -> Result<(), client_state::Error> {
+        if let Some(gate) = &self.gate {
+            gate.hold();
+        }
+        if self.fail_put {
+            return Err(client_state::Error::port(
+                "test-outbox",
+                std::io::Error::other("injected outbox failure"),
+            ));
+        }
         let outcome = self.db.put_intent(owner, intent, now);
         self.puts.send_modify(|puts| *puts += 1);
         outcome
@@ -88,20 +146,31 @@ impl Store {
         }
     }
 
-    fn stores(&self) -> RuntimeStores {
+    fn stores_with(&self, gate: Option<Arc<WriteGate>>, fail_put: bool) -> RuntimeStores {
         RuntimeStores {
             registry: Some(Arc::new(self.db.clone())),
             outbox: Some(Arc::new(Observed {
                 db: self.db.clone(),
                 puts: self.puts.clone(),
+                gate,
+                fail_put,
             })),
             cache: Some(Box::new(self.db.clone())),
         }
     }
 
     async fn start(&self) -> (ClientRuntime, EventStream) {
+        self.start_with(config(), None, false).await
+    }
+
+    async fn start_with(
+        &self,
+        config: hn_code_client_runtime::RuntimeConfig,
+        gate: Option<Arc<WriteGate>>,
+        fail_put: bool,
+    ) -> (ClientRuntime, EventStream) {
         let keys: Arc<dyn KeyStore> = self.fixture.keys.clone();
-        ClientRuntime::start(config(), keys, self.stores())
+        ClientRuntime::start(config, keys, self.stores_with(gate, fail_put))
             .await
             .unwrap()
     }
@@ -470,6 +539,131 @@ async fn a_live_owner_keeps_its_entries_from_a_second_runtime() {
         );
         other.shutdown(deadline()).await.unwrap();
         owner.shutdown(deadline()).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn outbox_write_state_tracks_held_success_and_queue_rejection() {
+    bounded(async {
+        let fake = FakeMaster::start(Options::default()).await;
+        let store = Store::new();
+        store.paired_with(&fake, false);
+        let gate = WriteGate::new();
+        let _release = ReleaseGate(Arc::clone(&gate));
+        let (runtime, _events) = store
+            .start_with(
+                hn_code_client_runtime::RuntimeConfig {
+                    store_queue: 1,
+                    ..config()
+                },
+                Some(Arc::clone(&gate)),
+                false,
+            )
+            .await;
+        let mut handle = runtime.handle();
+        let first = handle.intent(turn(&fake, "first")).unwrap();
+        let _barrier = handle.snapshot_after_commands(deadline()).await.unwrap();
+        gate.wait_until_entered().await;
+        let second = handle.intent(turn(&fake, "second")).unwrap();
+        let third = handle.intent(turn(&fake, "third")).unwrap();
+        let _barrier = handle.snapshot_after_commands(deadline()).await.unwrap();
+        let snapshot = handle.snapshot();
+        assert_eq!(
+            snapshot.outbox_write_state(first),
+            Some(OutboxWriteState::AwaitingWrite)
+        );
+        assert_eq!(
+            snapshot.outbox_write_state(second),
+            Some(OutboxWriteState::AwaitingWrite)
+        );
+        assert_eq!(
+            snapshot.outbox_write_state(third),
+            Some(OutboxWriteState::Failed)
+        );
+        assert_eq!(snapshot.outbox_write_counts().unsafe_rows(), 3);
+
+        gate.release();
+        let snapshot = wait_for(&mut handle, |snapshot| {
+            snapshot.outbox_write_state(first) == Some(OutboxWriteState::Durable)
+                && snapshot.outbox_write_state(second) == Some(OutboxWriteState::Durable)
+        })
+        .await;
+        assert_eq!(
+            snapshot.outbox_write_state(third),
+            Some(OutboxWriteState::Failed)
+        );
+        assert_eq!(snapshot.outbox_write_counts().durable, 2);
+        runtime.shutdown(deadline()).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_first_outbox_write_is_reported_as_unsafe() {
+    bounded(async {
+        let fake = FakeMaster::start(Options::default()).await;
+        let store = Store::new();
+        store.paired_with(&fake, false);
+        let (runtime, _events) = store.start_with(config(), None, true).await;
+        let mut handle = runtime.handle();
+        let id = handle.intent(turn(&fake, "first write fails")).unwrap();
+        let snapshot = wait_for(&mut handle, |snapshot| {
+            snapshot.outbox_write_state(id) == Some(OutboxWriteState::Failed)
+        })
+        .await;
+        assert_eq!(snapshot.outbox_write_counts().failed, 1);
+        runtime.shutdown(deadline()).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_only_outbox_rows_are_classified_without_a_store_write() {
+    bounded(async {
+        let fake = FakeMaster::start(Options::default()).await;
+        let fixture = Fixture::new();
+        fixture.paired_with(&fake);
+        let (runtime, _events) = fixture.start(config()).await;
+        let handle = runtime.handle();
+        let id = handle.intent(turn(&fake, "memory only")).unwrap();
+        let snapshot = handle.snapshot_after_commands(deadline()).await.unwrap();
+        assert_eq!(
+            snapshot.outbox_write_state(id),
+            Some(OutboxWriteState::MemoryOnly)
+        );
+        assert_eq!(snapshot.outbox_write_counts().memory_only, 1);
+        runtime.shutdown(deadline()).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_outbox_receipt_after_master_removal_is_ignored() {
+    bounded(async {
+        let fake = FakeMaster::start(Options::default()).await;
+        let store = Store::new();
+        store.paired_with(&fake, false);
+        let gate = WriteGate::new();
+        let _release = ReleaseGate(Arc::clone(&gate));
+        let (runtime, _events) = store
+            .start_with(config(), Some(Arc::clone(&gate)), false)
+            .await;
+        let handle = runtime.handle();
+        handle
+            .intent(turn(&fake, "removed while write is pending"))
+            .unwrap();
+        let _barrier = handle.snapshot_after_commands(deadline()).await.unwrap();
+        gate.wait_until_entered().await;
+
+        handle.remove_master(fake.id()).await.unwrap();
+        let removed = handle.snapshot();
+        assert!(removed.master(fake.id()).is_none());
+
+        gate.release();
+        runtime.shutdown(deadline()).await.unwrap();
+        assert_eq!(handle.snapshot().version(), removed.version());
+        assert!(handle.snapshot().master(fake.id()).is_none());
     })
     .await;
 }

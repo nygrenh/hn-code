@@ -54,6 +54,12 @@ impl RequestViews {
         self.drafts.failed(session)
     }
 
+    /// All unconfirmed submitted text, paired with its master-qualified session
+    /// key. Ordering is by session key and then intent id.
+    pub fn all_failed_drafts(&self) -> impl Iterator<Item = (Q<SessionId>, &FailedDraft)> {
+        self.drafts.all_failed()
+    }
+
     pub(crate) fn begin(&mut self, id: IntentId, intent: &Intent) {
         match intent {
             Intent::Read(read) => self.reads.begin(id, read),

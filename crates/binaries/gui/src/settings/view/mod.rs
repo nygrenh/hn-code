@@ -141,19 +141,32 @@ fn body<'a>(ctx: Ctx, s: Settings) -> Element<'a, Message> {
 }
 
 /// Displays the settings layer using the current fade and keyboard scope.
-pub(crate) fn view<'a>(modal: &Modal, settings: Settings, ctx: Ctx) -> Element<'a, Message> {
+pub(crate) fn view<'a>(
+    modal: &Modal,
+    settings: Settings,
+    undo_token: Option<crate::app::UndoToken>,
+    ctx: Ctx,
+) -> Element<'a, Message> {
     let ctx = ctx.with_look(ctx.look.faded(modal.fade.value_at(ctx.now, standard)));
     let close = msg(SettingsMsg::Close);
+    let mut actions = vec![Action::new(
+        "Reset to defaults",
+        ActionKind::Secondary,
+        ActionState::Enabled(msg(SettingsMsg::Reset)),
+    )];
+    if let Some(token) = undo_token {
+        actions.push(Action::new(
+            "Undo",
+            ActionKind::Secondary,
+            ActionState::Enabled(Message::Undo(token)),
+        ));
+    }
     Panel::new(
         ctx,
         "Settings",
         ModalSize::Medium,
         body(ctx, settings),
-        [Action::new(
-            "Reset to defaults",
-            ActionKind::Secondary,
-            ActionState::Enabled(msg(SettingsMsg::Reset)),
-        )],
+        actions,
         Some(close),
     )
     .into()

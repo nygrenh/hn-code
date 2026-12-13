@@ -30,13 +30,20 @@ impl App {
             .master(master.id)
             .map(|view| view.session_list_remote())
             .unwrap_or_default();
-        Facts::from_resources(
+        let facts = Facts::from_resources(
             master.ready(),
             self.onboarding.pending_names.contains(&master.id),
             master.device.is_some(),
             self.profile_count_remote(master.id),
             list,
-        )
+        );
+        if self.onboarding.completed.contains(&master.id)
+            && setup_state(&facts) != Some(SetupState::Incomplete)
+        {
+            Facts::completed_record(true)
+        } else {
+            facts
+        }
     }
 
     pub(crate) fn onboarding_incomplete(&self) -> bool {
@@ -62,6 +69,17 @@ impl App {
                 .map(|session| session.master())
                 .filter(|id| self.connection.entry(*id).is_some())
                 .or_else(|| self.connection.masters.first().map(|entry| entry.id));
+        }
+        if let Some(master) = self.setup_master().map(|master| master.id) {
+            match setup_state(&self.onboarding_facts()) {
+                Some(SetupState::Complete) if !self.onboarding.completed.contains(&master) => {
+                    self.onboarding.completed.push(master);
+                }
+                Some(SetupState::Incomplete) => {
+                    self.onboarding.completed.retain(|id| *id != master)
+                }
+                Some(SetupState::Complete | SetupState::NoMaster) | None => {}
+            }
         }
         if !self.onboarding.dismissed && self.onboarding_incomplete() && self.layers.top().is_none()
         {
@@ -95,6 +113,7 @@ impl App {
         if self.onboarding.selected == Some(master) {
             self.onboarding.selected = None;
         }
+        self.onboarding.completed.retain(|id| *id != master);
         self.onboarding.pending_names.retain(|id| *id != master);
         self.onboarding
             .skipped

@@ -15,9 +15,28 @@ use super::{NotifyMsg, Urgency, describe};
 /// The toast stack, bottom right; `None` when empty.
 pub(crate) fn view(app: &App, l: Ctx) -> Option<Element<'_, Message>> {
     let notifier = &app.notify;
-    if notifier.shown().is_empty() {
+    let undo = app.undo.as_ref().filter(|undo| undo.active(l.now));
+    if undo.is_none() && notifier.shown().is_empty() {
         return None;
     }
+    let undo_card = undo.map(|undo| {
+        let wording = client_present::Wording {
+            headline: undo.label.clone().into(),
+            detail: None,
+            next: None,
+        };
+        let body = toast(
+            l,
+            crate::app::Severity::Info,
+            &wording,
+            [Action::new(
+                "Undo",
+                ActionKind::Secondary,
+                ActionState::Enabled(Message::Undo(undo.token)),
+            )],
+        );
+        crate::app::layers::item_gate(body, format!("undo:{:?}", undo.token))
+    });
     let cards = notifier.shown().iter().map(|record| {
         let (text, urgency) = describe(&record.note, &app.model);
         let severity = match urgency {
@@ -50,8 +69,11 @@ pub(crate) fn view(app: &App, l: Ctx) -> Option<Element<'_, Message>> {
     });
     Some(
         container(
-            crate::ui::Scroll::new(l, column(cards).spacing(Spacing::Xs.pixels()))
-                .max_height(100.0),
+            crate::ui::Scroll::new(
+                l,
+                column(undo_card.into_iter().chain(cards)).spacing(Spacing::Xs.pixels()),
+            )
+            .max_height(100.0),
         )
         .width(Fill)
         .align_x(iced::alignment::Horizontal::Right)

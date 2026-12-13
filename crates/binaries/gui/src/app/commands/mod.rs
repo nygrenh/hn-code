@@ -229,25 +229,38 @@ impl App {
                     !shown || self.visible_count() > 1,
                     "Keep at least one pane open",
                 );
+                let title = format!("{} {}", if shown { "Hide" } else { "Show" }, pane.title());
+                let title = if pane.coming_soon().is_some() {
+                    format!("{title} (coming soon)")
+                } else {
+                    title
+                };
                 (
                     Glyph(pane_icon(pane)),
                     Panes,
-                    format!("{} {}", if shown { "Hide" } else { "Show" }, pane.title()),
-                    String::new(),
+                    title,
+                    pane.coming_soon().map_or_else(String::new, str::to_owned),
                     state,
                 )
             }
-            FocusPane(pane) => (
-                Glyph(Icon::Crosshair),
-                Panes,
-                format!("Focus {}", pane.title()),
-                if self.active_pane == pane {
-                    "active".into()
+            FocusPane(pane) => {
+                let title = if pane.coming_soon().is_some() {
+                    format!("Focus {} (coming soon)", pane.title())
                 } else {
-                    String::new()
-                },
-                ok,
-            ),
+                    format!("Focus {}", pane.title())
+                };
+                let detail = pane.coming_soon().map_or_else(
+                    || {
+                        if self.active_pane == pane {
+                            "active".into()
+                        } else {
+                            String::new()
+                        }
+                    },
+                    str::to_owned,
+                );
+                (Glyph(Icon::Crosshair), Panes, title, detail, ok)
+            }
             PaneMenu => (
                 Glyph(Icon::Layout),
                 Panes,
@@ -451,6 +464,32 @@ impl App {
         }
         self.update(id.action())
     }
+
+    pub(crate) fn pane_choices(&self) -> Vec<crate::app::layers::ChoiceEntry> {
+        Pane::ALL
+            .into_iter()
+            .map(|pane| {
+                let id = CommandId::FocusPane(pane);
+                let command = self.command(id);
+                let label = if command.detail.is_empty() {
+                    command.title
+                } else {
+                    format!("{} — {}", command.title, command.detail)
+                };
+                crate::app::layers::ChoiceEntry {
+                    label,
+                    state: match command.availability {
+                        Availability::Ready => crate::app::layers::ChoiceState::Enabled(id.press()),
+                        Availability::Disabled(reason) => {
+                            crate::app::layers::ChoiceState::Disabled(
+                                client_present::Wording::label(reason),
+                            )
+                        }
+                    },
+                }
+            })
+            .collect()
+    }
 }
 
 pub(crate) const fn pane_icon(pane: Pane) -> Icon {
@@ -548,6 +587,41 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn registry_commands_that_remove_layout_state_have_undo_policy() {
+        use CommandId::*;
+
+        // Exhaustive so a new command has to be assessed for loss of saved state.
+        fn removes_layout_state(command: CommandId) -> bool {
+            match command {
+                ResetLayout | DeleteLayout(_) => true,
+                Palette | Session(_) | TogglePane(_) | FocusPane(_) | MovePane(_)
+                | MaximizePane(_) | PaneMenu | ApplyLayout(_) | SaveLayout | ToggleTheme
+                | ToggleSidebar | Settings | Profiles | Setup | AddMaster | ProjectWizard
+                | SessionWizard | SessionSettings(_) | ConnectDevice | Send | Stop => false,
+            }
+        }
+
+        let model = crate::demo::model().unwrap();
+        let session = model.newest().unwrap();
+        let mut app = App::new(model, crate::persist::UiState::default(), true, None);
+        drop(app.run_command(SaveLayout));
+        let actions = app
+            .palette_entries()
+            .into_iter()
+            .map(|entry| entry.cmd)
+            .chain([Palette, PaneMenu, SessionSettings(session), Send, Stop])
+            .filter(|command| removes_layout_state(*command))
+            .collect::<Vec<_>>();
+        assert_eq!(actions.len(), 2);
+        assert!(actions.contains(&ResetLayout));
+        assert!(actions.contains(&DeleteLayout(0)));
+        assert!(actions.into_iter().all(|command| matches!(
+            command.action(),
+            Message::ResetLayout | Message::DeleteLayout(_)
+        )));
+    }
+
+    #[test]
     fn commands_have_unique_ids_and_shortcuts_and_palette_uses_their_labels() {
         let app = App::new(
             crate::model::Model::default(),
@@ -578,6 +652,42 @@ mod tests {
             assert_eq!(entry.title, command.title);
             assert_eq!(entry.hint, command.hint.unwrap_or_default());
             assert_eq!(Availability::Ready, command.availability);
+        }
+    }
+
+    #[test]
+    fn unfinished_panes_remain_in_palette_with_coming_soon_explanations() {
+        let app = App::new(
+            crate::model::Model::default(),
+            crate::persist::UiState::default(),
+            true,
+            None,
+        );
+        for pane in [Pane::Changes, Pane::Editor, Pane::Terminal] {
+            let explanation = pane.coming_soon().unwrap();
+            for id in [CommandId::TogglePane(pane), CommandId::FocusPane(pane)] {
+                let command = app.command(id);
+                assert!(command.title.contains("coming soon"));
+                assert_eq!(command.detail, explanation);
+                assert!(app.palette_entries().iter().any(|entry| entry.cmd == id));
+            }
+        }
+    }
+
+    #[test]
+    fn pane_menu_uses_registry_wording_for_unfinished_panes() {
+        let app = App::new(
+            crate::model::Model::default(),
+            crate::persist::UiState::default(),
+            true,
+            None,
+        );
+        let choices = app.pane_choices();
+        for pane in [Pane::Changes, Pane::Editor, Pane::Terminal] {
+            let command = app.command(CommandId::FocusPane(pane));
+            assert!(choices.iter().any(|entry| {
+                entry.label.contains(&command.title) && entry.label.contains(&command.detail)
+            }));
         }
     }
 

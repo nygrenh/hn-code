@@ -66,9 +66,15 @@ enum Surface {
     Activity,
     Delivery,
     Work,
+    ComingSoon,
+    DiscardFailedDraft,
+    Undo,
+    SettingsUndo,
+    CloseDirtyForm,
+    LocalRecovery,
 }
 
-const SURFACES: [(&str, Surface); 33] = [
+const SURFACES: [(&str, Surface); 39] = [
     ("main", Surface::Main),
     ("offline", Surface::Offline),
     ("palette", Surface::Palette),
@@ -102,6 +108,12 @@ const SURFACES: [(&str, Surface); 33] = [
     ("activity", Surface::Activity),
     ("delivery", Surface::Delivery),
     ("live-work", Surface::Work),
+    ("coming-soon", Surface::ComingSoon),
+    ("discard-failed-draft", Surface::DiscardFailedDraft),
+    ("undo", Surface::Undo),
+    ("settings-undo", Surface::SettingsUndo),
+    ("close-dirty-form", Surface::CloseDirtyForm),
+    ("local-recovery", Surface::LocalRecovery),
 ];
 
 fn settings(scale: f32, dark: bool) -> UiState {
@@ -124,12 +136,21 @@ fn fixture(
     dark: bool,
     offline: (&Model, Q<SessionId>),
 ) -> App {
-    if matches!(surface, Surface::Delivery) {
+    if matches!(surface, Surface::Delivery | Surface::DiscardFailedDraft) {
         let (model, session) = offline;
         let mut app = App::new(model.clone(), settings(scale, dark), dark, None);
         app.viewport = size;
         app.active = Some(session);
         live::delivery(&mut app);
+        if matches!(surface, Surface::DiscardFailedDraft) {
+            let draft = app
+                .model
+                .failed_drafts(session)
+                .next()
+                .expect("failed send")
+                .intent;
+            drop(app.update(Message::DiscardDraft { session, draft }));
+        }
         return app;
     }
     let mut model = crate::demo::model().expect("demo snapshots");
@@ -167,7 +188,8 @@ fn fixture(
         }),
     });
     match surface {
-        Surface::Main | Surface::Delivery => {}
+        Surface::Main | Surface::Delivery | Surface::DiscardFailedDraft => {}
+        Surface::ComingSoon => live::show(&mut app, crate::dock::Pane::Changes),
         Surface::Offline => {
             app.link = crate::app::Link::Down(crate::app::LinkDown::Stopped);
             app.notice(
@@ -182,6 +204,34 @@ fn fixture(
         }
         Surface::Palette => drop(app.update(Message::Palette(PaletteMsg::Toggle))),
         Surface::Settings => drop(app.update(Message::Settings(SettingsMsg::Toggle))),
+        Surface::Undo | Surface::SettingsUndo => {
+            app.save_layout();
+            drop(app.update(crate::app::CommandId::DeleteLayout(0).press()));
+            if matches!(surface, Surface::SettingsUndo) {
+                drop(app.update(Message::Settings(SettingsMsg::Toggle)));
+            }
+        }
+        Surface::CloseDirtyForm => {
+            let mut edit = NameEdit::new(project, "Work".into());
+            edit.name = "Unsubmitted project name".into();
+            app.layers.set_project_rename(Some(edit));
+            drop(app.update(Message::CloseRequested(iced::window::Id::unique())));
+        }
+        Surface::LocalRecovery => {
+            let session = app.active.expect("demo session");
+            let id = app
+                .workspace
+                .allocate_recovery_id()
+                .expect("local recovery identity");
+            app.workspace
+                .recovered_messages
+                .push(crate::persist::RecoveredMessage {
+                    id,
+                    session,
+                    text: "Restore the message from a previous launch".into(),
+                });
+            live::show(&mut app, crate::dock::Pane::Conversation);
+        }
         Surface::Masters => drop(app.update(Message::Connection(ConnMsg::Open))),
         Surface::Connection => app.layers.set_connect_form(Some(AddForm::default())),
         Surface::Device => app.layers.set_device(Some(DeviceWizard::new(Some(master)))),
@@ -653,6 +703,9 @@ async fn production_render_matrix() {
                             | Surface::Activity
                             | Surface::Delivery
                             | Surface::Work
+                            | Surface::ComingSoon
+                            | Surface::Undo
+                            | Surface::LocalRecovery
                     ) {
                         assert!(
                             !probe.docks.is_empty(),
@@ -691,6 +744,14 @@ async fn production_render_matrix() {
                         }
                     }
                     verify(&probe, viewport, &case);
+                    if matches!(surface, Surface::ComingSoon) {
+                        let wording = crate::dock::Pane::Changes.coming_soon().unwrap();
+                        assert!(
+                            probe
+                                .text_regions(viewport, None)
+                                .any(|(_, text)| text == wording)
+                        );
+                    }
                     if matches!(
                         surface,
                         Surface::NewProject
@@ -708,6 +769,17 @@ async fn production_render_matrix() {
                                 "{case}: missing {label} in form footer"
                             );
                         }
+                    }
+                    if matches!(surface, Surface::Undo | Surface::SettingsUndo) {
+                        let footer = probe.containers.get(&Id::new(FOOTER_ID));
+                        assert!(
+                            probe.text_regions(viewport, None).any(|(bounds, text)| {
+                                text == "Undo"
+                                    && (matches!(surface, Surface::Undo)
+                                        || footer.is_some_and(|footer| within(bounds, *footer)))
+                            }),
+                            "{case}: Undo action is unreachable"
+                        );
                     }
                     verify_live(surface, &probe, viewport, &case);
                     let pal = Pal::new(dark);

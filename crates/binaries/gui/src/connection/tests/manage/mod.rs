@@ -50,7 +50,10 @@ fn device_list_reply_marks_this_device_and_renders() {
     assert!(devices[0].this_device);
     assert_eq!(detail.invites.as_deref(), Some(&[][..]));
     drop(app.view());
-    send(&mut app, ConnMsg::RevokeAsk(own_device()));
+    send(
+        &mut app,
+        ConnMsg::RevokeAsk(client_state::view::Q::new(master(), own_device())),
+    );
     drop(app.view());
 }
 
@@ -99,7 +102,10 @@ fn rename_sends_rename_device_and_refuses_an_empty_name() {
 #[test]
 fn revoking_the_last_device_shows_the_refusal() {
     let (mut app, recorder) = selected(vec![device(own_device(), true)]);
-    send(&mut app, ConnMsg::RevokeAsk(own_device()));
+    send(
+        &mut app,
+        ConnMsg::RevokeAsk(client_state::view::Q::new(master(), own_device())),
+    );
     send(&mut app, ConnMsg::RevokeConfirm);
     assert_eq!(
         recorder.take(),
@@ -196,7 +202,13 @@ fn revoking_an_invite_sends_it_and_reloads_the_list() {
     };
     app.connection.detail.as_mut().unwrap().invites = Some(vec![open]);
     drop(app.view());
-    send(&mut app, ConnMsg::RevokeInvite(invite_id()));
+    send(
+        &mut app,
+        ConnMsg::RevokeInvite(client_state::view::Q::new(master(), invite_id())),
+    );
+    assert!(recorder.take().is_empty());
+    let owner = app.layers.focus_key().unwrap();
+    drop(app.update(Message::Confirm(crate::app::ConfirmMsg::Apply(owner))));
     assert_eq!(
         recorder.take(),
         vec![Intent::Mutate(Mutation::RevokeInvite {

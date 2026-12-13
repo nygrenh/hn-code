@@ -165,6 +165,7 @@ pub(crate) fn add_view<'a>(
 pub(crate) fn revoke_view(
     app: &App,
     l: Ctx,
+    owner: crate::app::LayerId,
     target: client_state::view::Q<client_state::re_exports::DeviceId>,
 ) -> Element<'_, Message> {
     let name = app
@@ -174,27 +175,41 @@ pub(crate) fn revoke_view(
         .filter(|detail| detail.master == target.master())
         .and_then(|detail| detail.devices.as_ref())
         .and_then(|devices| devices.iter().find(|row| row.id == *target.id()))
-        .map_or("this device", |row| row.name.as_str());
+        .map_or_else(|| format!("device {}", target.id()), |row| row.name.clone());
+    let master = app
+        .connection
+        .entry(target.master())
+        .map_or_else(|| target.master().to_string(), |row| row.label.clone());
     Modal::new(
         l,
-        format!("Revoke access for {name}?"),
+        "Revoke device access?",
         ModalSize::Small,
-        crate::ui::para(
-            l,
-            "This device will need a new connection link to connect again.",
-            13.0,
-            l.pal.muted,
-        ),
+        iced::widget::column![
+            crate::ui::para(l, format!("{name} on {master}"), 13.0, l.pal.text),
+            crate::ui::para(
+                l,
+                "This device will need a new connection link to connect again.",
+                12.5,
+                l.pal.muted,
+            ),
+        ]
+        .spacing(Spacing::Sm.pixels()),
         [
             Action::new(
                 "Revoke",
                 ActionKind::Danger,
-                ActionState::Enabled(msg(ConnMsg::RevokeConfirm)),
+                ActionState::Enabled(crate::app::layers::owned_action(
+                    owner,
+                    msg(ConnMsg::RevokeConfirm),
+                )),
             ),
             Action::new(
                 "Cancel",
                 ActionKind::Secondary,
-                ActionState::Enabled(msg(ConnMsg::RevokeCancel)),
+                ActionState::Enabled(crate::app::layers::owned_action(
+                    owner,
+                    msg(ConnMsg::RevokeCancel),
+                )),
             ),
         ],
         None,
@@ -202,25 +217,45 @@ pub(crate) fn revoke_view(
     .into()
 }
 
-pub(crate) fn remove_view(app: &App, l: Ctx, ask: super::RemoveAsk) -> Element<'_, Message> {
+pub(crate) fn remove_view(
+    app: &App,
+    l: Ctx,
+    owner: crate::app::LayerId,
+    ask: super::RemoveAsk,
+) -> Element<'_, Message> {
     let Some(master) = app.connection.entry(ask.master) else {
         return Space::new().into();
     };
     Modal::new(
         l,
-        format!("Remove {}?", client_present::master_name(&master.label)),
+        "Remove master?",
         ModalSize::Small,
-        master::remove_confirm(l, master, ask.revoke),
+        iced::widget::column![
+            crate::ui::para(
+                l,
+                client_present::master_name(&master.label),
+                13.0,
+                l.pal.text
+            ),
+            master::remove_confirm(l, owner, master, ask.revoke),
+        ]
+        .spacing(Spacing::Sm.pixels()),
         [
             Action::new(
                 "Remove",
                 ActionKind::Danger,
-                ActionState::Enabled(msg(ConnMsg::RemoveConfirm)),
+                ActionState::Enabled(crate::app::layers::owned_action(
+                    owner,
+                    msg(ConnMsg::RemoveConfirm),
+                )),
             ),
             Action::new(
                 "Cancel",
                 ActionKind::Secondary,
-                ActionState::Enabled(msg(ConnMsg::RemoveCancel)),
+                ActionState::Enabled(crate::app::layers::owned_action(
+                    owner,
+                    msg(ConnMsg::RemoveCancel),
+                )),
             ),
         ],
         None,

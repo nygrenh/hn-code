@@ -64,6 +64,15 @@ impl fmt::Debug for Drafts {
 }
 
 impl Drafts {
+    pub(super) fn all_failed(&self) -> impl Iterator<Item = (Q<SessionId>, &FailedDraft)> {
+        self.by_session.iter().flat_map(|(session, drafts)| {
+            drafts.values().filter_map(move |text| match text {
+                Text::Recoverable(draft) => Some((*session, draft)),
+                Text::Submitted(_) => None,
+            })
+        })
+    }
+
     pub(super) fn failed(&self, session: Q<SessionId>) -> impl Iterator<Item = &FailedDraft> {
         self.by_session
             .get(&session)

@@ -8,7 +8,7 @@ use crate::layouts::{builtin, default_layout, unique_name};
 #[test]
 fn builtins_are_valid_and_distinct() {
     let all = builtin();
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), 2);
     for l in &all {
         assert!(l.is_valid(), "{}", l.name);
     }
@@ -27,7 +27,11 @@ fn builtins_show_what_they_name() {
         all[0].shown,
         Panes::from([true, false, false, false, false, false])
     );
-    assert_eq!(all[3].shown, Panes::from([true; 6]));
+    for layout in &all {
+        assert!(!layout.shown[Pane::Changes]);
+        assert!(!layout.shown[Pane::Editor]);
+        assert!(!layout.shown[Pane::Terminal]);
+    }
 }
 
 #[test]
@@ -52,7 +56,7 @@ fn default_layout_shows_conversation_and_queue() {
 
 #[test]
 fn current_ignores_ratios() {
-    let l = &builtin()[3];
+    let l = &builtin()[1];
     let mut t = l.tree.clone();
     t.set_ratio(SplitId::new(1), 0.3);
     assert!(l.is_current(&t, &l.shown));

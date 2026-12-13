@@ -3,7 +3,9 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_state::view::{ClientEvent, Intent, Mutation, Q, QueueMove};
+use client_state::view::{
+    ClientEvent, ConflictResolution, Intent, IntentId, Mutation, Q, QueueMove,
+};
 use iced::Task;
 
 use crate::app::{App, Cause, LocalOperation, Message, Retry, Severity};
@@ -42,12 +44,11 @@ impl App {
                 self.queue_submit(Intent::Mutate(steer));
             }
             QueueMsg::Cancel(t) => {
-                let cancel = Mutation::CancelQueueItem {
-                    session: t.session,
-                    item: t.item,
-                    expected_revision: Some(t.revision),
-                };
-                self.queue_submit(Intent::Mutate(cancel));
+                if self.sink.is_some() {
+                    self.ask_destructive(crate::app::layers::Destructive::CancelItem(t));
+                } else {
+                    self.notice(Severity::Warning, Cause::QueueRequiresApp, None);
+                }
             }
             QueueMsg::Retry(t) => {
                 let retry = Mutation::Retry {
@@ -68,6 +69,13 @@ impl App {
             QueueMsg::Resolve {
                 master,
                 intent,
+                resolution: ConflictResolution::Discard,
+            } => self.ask_destructive(crate::app::layers::Destructive::DiscardConflict(Q::new(
+                master, intent,
+            ))),
+            QueueMsg::Resolve {
+                master,
+                intent,
                 resolution,
             } => {
                 let resolve = Intent::ResolveConflict {
@@ -79,6 +87,22 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    pub(crate) fn cancel_queue_item(&mut self, t: Target) {
+        self.queue_submit(Intent::Mutate(Mutation::CancelQueueItem {
+            session: t.session,
+            item: t.item,
+            expected_revision: Some(t.revision),
+        }));
+    }
+
+    pub(crate) fn discard_queue_conflict(&mut self, target: Q<IntentId>) {
+        self.queue_submit(Intent::ResolveConflict {
+            master: target.master(),
+            intent: *target.id(),
+            resolution: ConflictResolution::Discard,
+        });
     }
 
     fn queue_move(&mut self, t: Target, to: QueueMove) {

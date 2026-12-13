@@ -48,6 +48,7 @@ pub(crate) enum Cause {
     QueueRequiresApp,
     EmptyQueueMessage,
     WizardClosedWhileSending,
+    UndoUnavailable,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -134,9 +135,10 @@ impl super::App {
     pub(crate) fn local_notice(
         &mut self,
         operation: LocalOperation,
-        source: Error,
+        source: impl Into<Arc<Error>>,
         retry: Option<Retry>,
     ) {
+        let source = source.into();
         tracing::warn!(%source, ?operation, "desktop action failed");
         let master = match retry {
             Some(Retry::OpenSession(session) | Retry::Queue(session)) => Some(session.master()),
@@ -145,10 +147,7 @@ impl super::App {
         };
         self.notices.push(
             Severity::Error,
-            Cause::Local {
-                operation,
-                source: Arc::new(source),
-            },
+            Cause::Local { operation, source },
             master,
             retry,
         );

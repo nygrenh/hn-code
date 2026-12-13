@@ -352,6 +352,7 @@ pub struct OutboxRow {
     pub upload: Option<UploadProgress>,
     /// Why it is held, in [`OutboxState::Conflict`].
     pub conflict: Option<RpcFailure>,
-    /// Whether it survives this process exiting.
+    /// Whether a stored representation can be produced for the device outbox.
+    /// This records eligibility only; it does not assert that a write succeeded.
     pub persistence: OutboxPersistence,
 }

@@ -79,8 +79,13 @@ fn menu<'a>(ctx: Ctx, session: &SessionRow, indent: f32) -> Element<'a, Message>
     .into()
 }
 
-fn confirm<'a>(ctx: Ctx, name: &str, indent: f32) -> Element<'a, Message> {
-    let ask = format!("Delete “{name}” with its worktree and history?");
+fn confirm<'a>(
+    ctx: Ctx,
+    owner: crate::app::LayerId,
+    name: &str,
+    indent: f32,
+) -> Element<'a, Message> {
+    let ask = format!("Delete {name} with its worktree and history?");
     container(column![
         crate::ui::para(ctx, ask, 12.0, ctx.pal.text),
         ActionBar::new(
@@ -90,12 +95,18 @@ fn confirm<'a>(ctx: Ctx, name: &str, indent: f32) -> Element<'a, Message> {
                 Action::new(
                     "Delete",
                     ActionKind::Danger,
-                    ActionState::Enabled(cat(CatalogMsg::ConfirmDelete))
+                    ActionState::Enabled(crate::app::layers::owned_action(
+                        owner,
+                        cat(CatalogMsg::ConfirmDelete)
+                    ))
                 ),
                 Action::new(
                     "Cancel",
                     ActionKind::Secondary,
-                    ActionState::Enabled(cat(CatalogMsg::CancelDelete))
+                    ActionState::Enabled(crate::app::layers::owned_action(
+                        owner,
+                        cat(CatalogMsg::CancelDelete)
+                    ))
                 ),
             ]
         ),
@@ -218,8 +229,13 @@ pub(crate) fn session<'a>(
     if open {
         col = col.push(app.layers.inline_widget(menu(l, s, indent)));
     }
-    if render_editor && app.layers.delete_session().copied() == Some(s.id) {
-        col = col.push(app.layers.inline_widget(confirm(l, &shown, indent)));
+    if render_editor
+        && let Some(layer @ crate::app::Layer::DeleteSession(target)) = app.layers.inline()
+        && **target == s.id
+        && let Some(owner) = app.layers.id_of(layer)
+    {
+        let name = crate::app::layers::named_session(app, s.id);
+        col = col.push(app.layers.inline_widget(confirm(l, owner, &name, indent)));
     }
     crate::app::layers::item_gate(
         col.into(),

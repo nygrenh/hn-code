@@ -81,22 +81,11 @@ impl Layout {
 
 /// The built-in presets.
 pub(crate) fn builtin() -> Vec<Layout> {
-    use Pane::{Activity, Changes, Conversation, Editor, Queue, Terminal};
+    use Pane::{Activity, Conversation, Queue};
     let p = Spec::Pane;
     vec![
         p(Conversation).layout("Focus conversation"),
-        row(0.6, p(Conversation), p(Changes)).layout("Review changes"),
         row(0.66, p(Conversation), col(0.6, p(Queue), p(Activity))).layout("Queue and activity"),
-        row(
-            0.42,
-            p(Conversation),
-            col(
-                0.5,
-                row(0.5, p(Queue), p(Changes)),
-                row(0.5, p(Activity), col(0.6, p(Editor), p(Terminal))),
-            ),
-        )
-        .layout("Everything"),
     ]
 }
 

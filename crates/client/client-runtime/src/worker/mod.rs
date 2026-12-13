@@ -16,11 +16,16 @@ use tokio::sync::mpsc;
 
 use crate::credentials::KeyStoreCredentials;
 use crate::events::LocalStoreOperation;
-use crate::owner::Internal;
+use crate::owner::{Internal, OutboxPutResult, OutboxReceiptTag};
 
 /// One unit of store work.
 pub(crate) enum StoreJob {
     Write(StoreWrite),
+    PutIntent {
+        intent: client_state::view::IntentId,
+        generation: u64,
+        stored: StoredIntent,
+    },
     /// The credential, then the registry entry, of a newly paired master.
     SavePairing {
         master: MasterId,
@@ -41,6 +46,16 @@ impl fmt::Debug for StoreJob {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Write(write) => formatter.debug_tuple("Write").field(write).finish(),
+            Self::PutIntent {
+                intent,
+                generation,
+                stored,
+            } => formatter
+                .debug_struct("PutIntent")
+                .field("intent", intent)
+                .field("generation", generation)
+                .field("master", &stored.master)
+                .finish_non_exhaustive(),
             Self::SavePairing { master, .. } => formatter
                 .debug_struct("SavePairing")
                 .field("master", master)
@@ -108,6 +123,45 @@ impl StoreWorker {
                 let master = write_master(&write);
                 let outcome = self.write(write).await;
                 self.report(master, outcome).await;
+            }
+            StoreJob::PutIntent {
+                intent,
+                generation,
+                stored,
+            } => {
+                let master = stored.master;
+                let key = stored.idempotency_key;
+                let result = match self.outbox.clone() {
+                    Some(outbox) => {
+                        let owner = self.owner;
+                        match self
+                            .blocking(
+                                "store-outbox-intent",
+                                LocalStoreOperation::OutboxWrite,
+                                move || put(outbox.as_ref(), owner, &stored),
+                            )
+                            .await
+                        {
+                            Ok(()) => OutboxPutResult::Stored,
+                            Err((operation, message)) => {
+                                OutboxPutResult::Failed { operation, message }
+                            }
+                        }
+                    }
+                    None => OutboxPutResult::Unavailable,
+                };
+                let _ignored = self
+                    .reports
+                    .send(Internal::OutboxPut {
+                        tag: OutboxReceiptTag {
+                            intent,
+                            master,
+                            key,
+                            generation,
+                        },
+                        result,
+                    })
+                    .await;
             }
             StoreJob::SavePairing {
                 master,
@@ -210,10 +264,10 @@ impl StoreWorker {
             "store-write",
             LocalStoreOperation::OutboxWrite,
             move || match write {
-                StoreWrite::PutIntent(intent) => match outbox {
-                    Some(outbox) => put(outbox.as_ref(), owner, &intent),
-                    None => Ok(()),
-                },
+                StoreWrite::PutIntent { .. } => Err((
+                    LocalStoreOperation::OutboxWrite,
+                    String::from("outbox write is missing its receipt identity"),
+                )),
                 StoreWrite::RemoveIntent { master, key } => match outbox {
                     Some(outbox) => outbox
                         .remove_intent(owner, master, key)
@@ -314,7 +368,7 @@ fn put(
 
 fn write_master(write: &StoreWrite) -> Option<MasterId> {
     match write {
-        StoreWrite::PutIntent(intent) => Some(intent.master),
+        StoreWrite::PutIntent { stored: intent, .. } => Some(intent.master),
         StoreWrite::RemoveIntent { master, .. }
         | StoreWrite::MasterReady { master }
         | StoreWrite::MasterRevoked { master } => Some(*master),

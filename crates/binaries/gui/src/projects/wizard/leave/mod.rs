@@ -35,6 +35,9 @@ impl App {
     }
 
     pub(super) fn wizard_leave(&mut self, choice: Leave) {
+        if self.layers.confirmation() != Some(&crate::app::Confirmation::LeaveWizard) {
+            return;
+        }
         let Some((busy, session)) = self.layers.wizard().map(|w| (w.busy(), w.created)) else {
             return;
         };

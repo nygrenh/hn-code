@@ -77,7 +77,7 @@ impl App {
         )
     }
 
-    pub(super) fn local_master_started(
+    pub(crate) fn local_master_started(
         &mut self,
         result: Result<SecretText, Arc<Error>>,
     ) -> Task<Message> {
@@ -85,11 +85,9 @@ impl App {
             return Task::none();
         }
         self.connection.starting_local = false;
-        if let Some(id) = self.connection.close_after_start.take() {
-            return self
-                .shutdown()
-                .chain(iced::window::close(id))
-                .chain(iced::exit());
+        if self.close_in_progress() {
+            self.defer_local_start(result);
+            return Task::none();
         }
         let form = self.connection.local_form.take();
         match result {

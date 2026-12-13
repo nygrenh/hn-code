@@ -37,6 +37,10 @@ impl Owner {
 
     /// Mirrors a store write in the registry entries snapshots show, then queues it.
     pub(super) fn persist(&mut self, write: StoreWrite) {
+        if let StoreWrite::PutIntent { intent, stored } = write {
+            self.put_intent(intent, stored);
+            return;
+        }
         match &write {
             StoreWrite::MasterReady { master } => {
                 if let (Some(slot), Ok(now)) = (self.slots.get_mut(master), Timestamp::now()) {

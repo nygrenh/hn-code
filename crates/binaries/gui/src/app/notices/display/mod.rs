@@ -14,6 +14,8 @@ use super::{Cause, Notice, Severity};
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LocalOperation {
     SaveUi,
+    Shutdown,
+    CloseCheck,
     Submit,
     OpenSession,
     OpenQueue,
@@ -26,6 +28,8 @@ impl LocalOperation {
     fn title(self) -> &'static str {
         match self {
             Self::SaveUi => "Window preferences could not be saved",
+            Self::Shutdown => "The client did not stop cleanly",
+            Self::CloseCheck => "The current changes could not be verified",
             Self::Submit => "The request was not sent",
             Self::OpenSession => "The session could not be opened",
             Self::OpenQueue => "The queue could not be opened",
@@ -84,6 +88,7 @@ impl Cause {
                 "Changes may still appear in the list",
             )
             .with_detail("The master may have received the requests sent before the form closed."),
+            Self::UndoUnavailable => Wording::label("Undo is no longer available"),
         }
     }
 }

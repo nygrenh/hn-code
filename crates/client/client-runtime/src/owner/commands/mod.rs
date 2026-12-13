@@ -1,6 +1,8 @@
 //! UI commands: intents and master registration.
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use client_state::view::{Intent, MasterSpec, PairingTicket};
 use client_state::{Input, RegistryRecord};
 use crypto::NoiseKeyPair;
@@ -12,6 +14,9 @@ use crate::handle::Command;
 impl Owner {
     pub(super) fn on_command(&mut self, command: Command) {
         match command {
+            Command::SnapshotAfterCommands { reply } => {
+                let _ignored = reply.send(Arc::clone(&self.snapshots.borrow()));
+            }
             Command::Intent(id, intent) => {
                 match &intent {
                     Intent::OpenSession { session, .. } => {

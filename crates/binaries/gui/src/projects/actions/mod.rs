@@ -79,7 +79,13 @@ impl App {
             CatalogMsg::RenameCancel => self.layers.set_session_rename(None),
             CatalogMsg::Archive(session) => {
                 self.layers.set_session_menu(None);
-                self.mutate(Mutation::ArchiveSession { session });
+                let before = self.session_archive_snapshot(session);
+                if let Some(id) =
+                    self.submit_id(Intent::Mutate(Mutation::ArchiveSession { session }))
+                    && let Some(before) = before
+                {
+                    self.pending_archive(id, crate::app::PendingArchive::Session(before));
+                }
             }
             CatalogMsg::Unarchive(session) => {
                 self.layers.set_session_menu(None);

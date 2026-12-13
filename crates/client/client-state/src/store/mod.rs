@@ -17,7 +17,12 @@ pub enum StoreWrite {
     /// A cache write; only with [`crate::CacheMode::On`].
     Cache(CacheWrite),
     /// Stores or updates an outbox entry; only with [`crate::OutboxDurability::Durable`].
-    PutIntent(StoredIntent),
+    PutIntent {
+        /// The local intent whose outbox row is being written.
+        intent: IntentId,
+        /// The stored representation.
+        stored: StoredIntent,
+    },
     /// Deletes a finished outbox entry.
     RemoveIntent {
         /// The master.

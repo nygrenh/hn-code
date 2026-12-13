@@ -53,15 +53,18 @@ impl MasterState {
                     let Some(stored) = &entry.stored else {
                         continue;
                     };
-                    let write = StoreWrite::PutIntent(StoredIntent {
-                        master: self.id,
-                        idempotency_key: entry.key,
-                        session: entry.mutation.session(),
-                        state: entry.state(),
-                        attempts: entry.attempts(),
-                        created_at: stored.created_at,
-                        payload: stored.payload.clone(),
-                    });
+                    let write = StoreWrite::PutIntent {
+                        intent,
+                        stored: StoredIntent {
+                            master: self.id,
+                            idempotency_key: entry.key,
+                            session: entry.mutation.session(),
+                            state: entry.state(),
+                            attempts: entry.attempts(),
+                            created_at: stored.created_at,
+                            payload: stored.payload.clone(),
+                        },
+                    };
                     ctx.persist(write);
                 }
                 Journal::Removed(key) => ctx.persist(StoreWrite::RemoveIntent {

@@ -128,6 +128,11 @@ fn act(app: &mut App, message: QueueMsg) {
     drop(app.update(Message::Queue(message)));
 }
 
+fn confirm(app: &mut App) {
+    let owner = app.layers.focus_key().unwrap();
+    drop(app.update(Message::Confirm(crate::app::ConfirmMsg::Apply(owner))));
+}
+
 #[test]
 fn connecting_opens_the_selected_sessions_queue_with_recent_finished_items() {
     let (mut app, recorder) = live_app(false);
@@ -273,6 +278,8 @@ fn cancel_is_revision_checked() {
     let session = app.active.unwrap();
     let t = target(&app, 2);
     act(&mut app, QueueMsg::Cancel(t));
+    assert!(recorder.take().is_empty());
+    confirm(&mut app);
     assert_eq!(
         recorder.take(),
         vec![Intent::Mutate(Mutation::CancelQueueItem {
@@ -281,6 +288,32 @@ fn cancel_is_revision_checked() {
             expected_revision: Some(5),
         })]
     );
+}
+
+#[test]
+fn cancel_does_not_apply_to_a_different_prompt_or_changed_revision() {
+    let (mut app, recorder) = with_queue(three);
+    let session = app.active.unwrap();
+    let t = target(&app, 2);
+    act(&mut app, QueueMsg::Cancel(t));
+    let stale = app.layers.focus_key().unwrap();
+    drop(app.update(Message::Confirm(crate::app::ConfirmMsg::KeepEditing(stale))));
+    act(&mut app, QueueMsg::Cancel(t));
+    drop(app.update(Message::Confirm(crate::app::ConfirmMsg::Apply(stale))));
+    assert!(app.layers.confirmation().is_some());
+    assert!(recorder.take().is_empty());
+
+    let mut changed = three(session);
+    for entry in changed.lanes.iter_mut().flat_map(|lane| &mut lane.entries) {
+        if let QueueEntry::Item(row) = entry
+            && *row.item.id.id() == t.item
+        {
+            row.item.revision += 1;
+        }
+    }
+    show(&mut app, changed);
+    confirm(&mut app);
+    assert!(recorder.take().is_empty());
 }
 
 #[test]
@@ -426,6 +459,8 @@ fn a_held_conflict_can_be_discarded_and_settles_when_the_view_drops_it() {
         resolution: ConflictResolution::Discard,
     };
     act(&mut app, discard);
+    assert!(recorder.take().is_empty());
+    confirm(&mut app);
     assert_eq!(
         recorder.take(),
         vec![Intent::ResolveConflict {
@@ -443,8 +478,10 @@ fn a_failed_queue_change_is_shown_but_a_discarded_one_is_not() {
     let (mut app, recorder) = with_queue(three);
     let t = target(&app, 1);
     act(&mut app, QueueMsg::Cancel(t));
+    confirm(&mut app);
     let t = target(&app, 2);
     act(&mut app, QueueMsg::Cancel(t));
+    confirm(&mut app);
     let ids = recorder.take_ids();
     assert_eq!(ids.len(), 2);
     app.notices.clear();

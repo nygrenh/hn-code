@@ -16,6 +16,7 @@ impl App {
     pub(crate) fn apply_settings(&mut self, next: Settings) {
         let from = self.pal();
         self.settings = next.sanitized();
+        self.settings_version = self.settings_version.saturating_add(1);
         self.dark = self.settings.theme.resolve(self.system_dark);
         if from.dark != self.dark || from.accent != self.pal_target().accent {
             self.start_theme_fade(from);
@@ -68,7 +69,18 @@ impl App {
                     ..s
                 });
             }
-            SettingsMsg::Reset => self.apply_settings(Settings::default()),
+            SettingsMsg::Reset => {
+                let before = self.settings;
+                let after = Settings::default();
+                self.apply_settings(after);
+                if before != self.settings {
+                    self.set_undo(crate::app::undo::Undo::settings(
+                        before,
+                        self.settings,
+                        self.settings_version,
+                    ));
+                }
+            }
         }
     }
 

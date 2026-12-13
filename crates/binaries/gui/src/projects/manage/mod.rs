@@ -63,6 +63,7 @@ impl App {
     /// Archives `project`. The master refuses while it has unarchived
     /// sessions, so that is refused here first.
     pub(super) fn project_archive(&mut self, project: Q<ProjectId>) {
+        let before = self.project_archive_snapshot(project);
         let live = self.live_sessions(project);
         if live > 0 {
             if let Some(dialog) = self.layers.dialog_mut() {
@@ -70,9 +71,12 @@ impl App {
             }
             return;
         }
-        self.submit(client_state::view::Intent::Mutate(
+        if let Some(id) = self.submit_id(client_state::view::Intent::Mutate(
             Mutation::ArchiveProject { project },
-        ));
+        )) && let Some(before) = before
+        {
+            self.pending_archive(id, crate::app::PendingArchive::Project(before));
+        }
     }
 
     /// Unarchived sessions listed in `project`.

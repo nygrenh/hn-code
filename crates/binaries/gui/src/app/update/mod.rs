@@ -9,7 +9,7 @@ use client_state::view::{ClientEvent, Q};
 use iced::widget::{operation, scrollable, text_editor};
 use iced::{Task, window};
 
-use crate::connection::Routed;
+use crate::connection::{ConnMsg, Routed};
 use crate::conversation;
 use crate::session_ui::follow_after;
 use crate::settings::{self, SettingsMsg};
@@ -22,6 +22,61 @@ const SWITCH: Duration = Duration::from_millis(200);
 impl App {
     /// Applies one message; layout and preference changes are saved.
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
+        let close_navigation = self.layers.close_consent().is_some()
+            && matches!(
+                &message,
+                Message::Key(iced::keyboard::Event::KeyPressed { key, .. }, _)
+                    if matches!(
+                        key.as_ref(),
+                        iced::keyboard::Key::Named(
+                            iced::keyboard::key::Named::Escape | iced::keyboard::key::Named::Tab
+                        )
+                    )
+            );
+        let terminal_connection = matches!(
+            &message,
+            Message::Client(ClientEvent::Connection { phase, .. }) if phase.is_terminal()
+        );
+        if self.close.frozen
+            && !terminal_connection
+            && !close_navigation
+            && !matches!(
+                &message,
+                Message::CloseRequested(_)
+                    | Message::CloseBarrier { .. }
+                    | Message::CloseSaved { .. }
+                    | Message::CloseProducerTimeout { .. }
+                    | Message::CloseShutdownFinished { .. }
+                    | Message::CloseConsent { .. }
+                    | Message::Snapshot(_)
+                    | Message::RuntimeStopped
+                    | Message::Started(_)
+                    | Message::UiStateSaved(_)
+                    | Message::Client(
+                        ClientEvent::Intent { .. }
+                            | ClientEvent::Paired { .. }
+                            | ClientEvent::PairingFailed { .. }
+                    )
+                    | Message::Connection(
+                        ConnMsg::Added(..)
+                            | ConnMsg::AutoConnectSaved(..)
+                            | ConnMsg::Removed(..)
+                            | ConnMsg::LocalStarted(..)
+                            | ConnMsg::LocalDone(..)
+                            | ConnMsg::LogOpened(..)
+                            | ConnMsg::CredentialSaved(..)
+                            | ConnMsg::CredentialSaveFailed(..)
+                    )
+            )
+        {
+            return Task::none();
+        }
+        if self.close.frozen
+            && let Message::Snapshot(model) = &message
+        {
+            self.close.deferred_snapshot = Some(std::sync::Arc::clone(model));
+            return Task::none();
+        }
         let persist = matches!(
             message,
             Message::DropPane(..)
@@ -34,6 +89,14 @@ impl App {
                 | Message::FocusPane(_)
                 | Message::ToggleTheme
                 | Message::ToggleSidebar
+                | Message::SelectSession(_)
+                | Message::ToggleProject(_)
+                | Message::Activate(_)
+                | Message::Onboarding(
+                    crate::onboarding::OnbMsg::CloseChecklist(_)
+                        | crate::onboarding::OnbMsg::Select(_, _)
+                        | crate::onboarding::OnbMsg::Skip(_, _),
+                )
                 | Message::Settings(
                     SettingsMsg::Theme(_)
                         | SettingsMsg::Accent(_)
@@ -50,13 +113,17 @@ impl App {
         let frame = matches!(message, Message::Frame(_));
         self.queue_observe(&message);
         let task = self.update_inner(message);
-        self.queue_sync();
-        if !frame {
+        if !self.close.frozen {
+            self.queue_sync();
+        }
+        if !frame && !self.close.frozen {
             self.onboarding_sync();
         }
-        if persist {
-            self.save();
-        }
+        let task = if persist {
+            Task::batch([task, self.save()])
+        } else {
+            task
+        };
         if self.layers.focus_key() != focus {
             task.chain(self.restore_layer_focus())
         } else {
@@ -67,7 +134,17 @@ impl App {
     fn update_inner(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Noop => {}
+            Message::UiStateSaved(result) => return self.ui_state_saved(result),
             Message::CopyText(text) => return iced::clipboard::write(text),
+            Message::CopyRecovered(id) => {
+                if let Some(message) = self.recovered_message(id) {
+                    return iced::clipboard::write(message.text.clone());
+                }
+            }
+            Message::RestoreRecovered(id) => self.restore_recovered(id),
+            Message::DiscardRecovered(id) => {
+                self.ask_destructive(super::layers::Destructive::Recovered(id));
+            }
             Message::DismissLayer => return self.dismiss_layer(),
             Message::FormCancel(owner) => return self.cancel_form(owner),
             Message::FormAction { owner, action } => {
@@ -95,40 +172,46 @@ impl App {
             Message::WindowOpened(id) => return self.opened_window(id),
             Message::WindowResized(id, size) => self.resized_window(id, size),
             Message::MonitorSize(id, size) => return self.initial_monitor(id, size),
-            Message::CloseRequested(id) => {
-                if self.connection.starting_local {
-                    self.connection.close_after_start = Some(id);
-                    return Task::none();
-                }
-                // Divider drags are only saved here.
-                self.save();
-                return self.shutdown().chain(window::close(id)).chain(iced::exit());
+            Message::CloseRequested(id) => return self.close_requested(id),
+            Message::CloseBarrier {
+                window,
+                attempt,
+                deadline,
+                receipts_checked,
+                result,
+            } => {
+                return self.close_barrier(window, attempt, deadline, receipts_checked, result);
+            }
+            Message::CloseSaved {
+                window,
+                attempt,
+                result,
+            } => {
+                return self.close_saved(window, attempt, result);
+            }
+            Message::CloseProducerTimeout { window, attempt } => {
+                return self.close_producer_timeout(window, attempt);
+            }
+            Message::CloseShutdownFinished {
+                window,
+                attempt,
+                result,
+            } => {
+                return self.close_shutdown_finished(window, attempt, result);
+            }
+            Message::CloseConsent {
+                window,
+                attempt,
+                consent,
+                proceed,
+            } => {
+                return self.close_consent(window, attempt, consent, proceed);
             }
             Message::Palette(m) => return self.palette_update(m),
             Message::Command(id) => return self.run_command(id),
             Message::PaneMenu => {
-                let picks = crate::dock::Pane::ALL
-                    .into_iter()
-                    .map(|pane| {
-                        let id = super::CommandId::FocusPane(pane);
-                        let command = self.command(id);
-                        super::layers::ChoiceEntry {
-                            label: command.title,
-                            state: match command.availability {
-                                super::commands::Availability::Ready => {
-                                    super::layers::ChoiceState::Enabled(id.press())
-                                }
-                                super::commands::Availability::Disabled(reason) => {
-                                    super::layers::ChoiceState::Disabled(
-                                        client_present::Wording::label(reason),
-                                    )
-                                }
-                            },
-                        }
-                    })
-                    .collect();
                 return self.choices_update(super::layers::ChoiceMsg::Open(Box::new(
-                    super::layers::Choices::new("Panes", picks, 0),
+                    super::layers::Choices::new("Panes", self.pane_choices(), 0),
                 )));
             }
             Message::Choices(message) => return self.choices_update(message),
@@ -144,23 +227,32 @@ impl App {
                 self.device_runtime_stopped();
                 self.wizard_runtime_stopped();
                 self.live_update(Message::RuntimeStopped);
+                return self.connection_producers_settled();
             }
-            Message::Connection(m) => return self.connection_update(m),
+            Message::Connection(m) => {
+                let task = self.connection_update(m);
+                return task.chain(self.connection_producers_settled());
+            }
             Message::Client(ClientEvent::Notify(n)) => return self.notification(&n),
             Message::Client(ClientEvent::Intent { .. })
                 if matches!(self.link, super::Link::Down(super::LinkDown::Stopped)) => {}
             Message::Client(event) => {
                 if self.profile_event(&event) {
-                    return Task::none();
+                    return self.connection_producers_settled();
                 }
                 if let Some(task) = self.device_name_event(&event) {
-                    return task;
+                    return task.chain(self.connection_producers_settled());
                 }
                 self.catalog_event(&event);
                 match self.connection_event(event) {
-                    Routed::Handled(task) => return task,
-                    Routed::Pass(event) => self.live_update(Message::Client(*event)),
+                    Routed::Handled(task) => {
+                        return task.chain(self.connection_producers_settled());
+                    }
+                    Routed::Pass(event) => {
+                        self.live_update(Message::Client(*event));
+                    }
                 }
+                return self.connection_producers_settled();
             }
             Message::Snapshot(model) => {
                 let previous = std::sync::Arc::clone(&self.model);
@@ -170,7 +262,18 @@ impl App {
                 self.catalog_snapshot(&previous);
                 self.edit_sync();
             }
+            Message::Started(result) => {
+                self.live_update(Message::Started(result));
+                return self.connection_producers_settled();
+            }
             Message::DismissNotice(id) => self.notices.dismiss(id),
+            Message::Undo(token) => {
+                let matched = self.undo.as_ref().is_some_and(|undo| undo.token == token);
+                self.run_undo(token);
+                if matched {
+                    return self.save();
+                }
+            }
             Message::RetryNotice(id) => self.retry_notice(id),
             Message::Frame(now) => return self.frame(now),
             Message::ReplaceProfileKey(profile) => {
@@ -211,8 +314,7 @@ impl App {
             Message::ToggleTheme => self.toggle_theme(),
             Message::Approval(m) => self.approval_update(m),
             Message::Notify(m) => self.notify_update(m),
-            Message::Started(..)
-            | Message::RuntimeNotice(..)
+            Message::RuntimeNotice(..)
             | Message::Send
             | Message::Stop
             | Message::RestoreDraft { .. }
@@ -223,6 +325,7 @@ impl App {
     }
 
     fn frame(&mut self, now: Instant) -> Task<Message> {
+        self.undo_expire(now);
         self.step_theme_fade(now);
         let Some(start) = self.switch_start else {
             return Task::none();
@@ -249,11 +352,12 @@ impl App {
 
     /// Saves the outgoing session's draft and scroll, then shows `id` with a fade.
     pub(crate) fn switch_to(&mut self, id: Q<SessionId>) {
+        self.restored_active = None;
         if self.active == Some(id) {
             return;
         }
         if let Some(old) = self.active {
-            let draft = self.input.text().trim_end_matches('\n').to_owned();
+            let draft = self.input.text();
             self.session_ui
                 .entry(old)
                 .or_default()

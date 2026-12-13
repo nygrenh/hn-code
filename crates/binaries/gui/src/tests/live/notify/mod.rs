@@ -12,7 +12,7 @@ use client_state::view::{
 
 use crate::app::{App, Message};
 use crate::notify::{MAX_TOASTS, NotifyMsg, Urgency, wants_desktop};
-use crate::persist::{self, UiState};
+use crate::persist::UiState;
 use crate::settings::{Settings, SettingsMsg};
 
 use super::{connected, pending_approval};
@@ -175,19 +175,15 @@ fn an_approval_toast_goes_once_the_snapshot_shows_it_resolved() {
 }
 
 #[test]
-fn turning_toasts_off_shows_none_and_is_saved() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ui.json");
+fn turning_toasts_off_shows_none_and_updates_the_preferences_checkpoint() {
     let model = crate::demo::model().unwrap();
-    let mut app = App::new(model, UiState::default(), true, Some(path.clone()));
+    let mut app = App::new(model, UiState::default(), true, None);
     drop(app.update(Message::Settings(SettingsMsg::Toasts(false))));
     notify(&mut app, finished(1));
     assert!(app.notify.shown().is_empty());
-    let loaded = persist::load(&path);
-    assert!(loaded.warnings.is_empty());
-    assert!(!loaded.state.settings.toasts);
+    assert!(!app.capture_ui_state().settings.toasts);
     drop(app.update(Message::Settings(SettingsMsg::DesktopNotify(true))));
-    assert!(persist::load(&path).state.settings.desktop_notify);
+    assert!(app.capture_ui_state().settings.desktop_notify);
     assert!(Settings::default().toasts && !Settings::default().desktop_notify);
 }
 

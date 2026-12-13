@@ -66,11 +66,18 @@ pub(super) fn detail<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Elem
     col.spacing(Spacing::Md.pixels()).into()
 }
 
-pub(super) fn remove_confirm(l: Ctx, m: &MasterEntry, revoke: bool) -> Element<'_, Message> {
+pub(super) fn remove_confirm(
+    l: Ctx,
+    owner: crate::app::LayerId,
+    m: &MasterEntry,
+    revoke: bool,
+) -> Element<'_, Message> {
     let p = l.pal;
     let can_revoke = m.ready() && m.device.is_some();
     let state = if can_revoke {
-        SwitchState::Enabled(Box::new(|on| msg(ConnMsg::RemoveRevoke(on))))
+        SwitchState::Enabled(Box::new(move |on| {
+            crate::app::layers::owned_action(owner, msg(ConnMsg::RemoveRevoke(on)))
+        }))
     } else {
         SwitchState::Disabled(client_present::Wording::label(
             "Connect the master to revoke this device",

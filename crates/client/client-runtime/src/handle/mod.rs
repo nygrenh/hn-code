@@ -19,6 +19,9 @@ use crate::snapshot::ClientSnapshot;
 /// A request to the state owner.
 pub(crate) enum Command {
     Intent(IntentId, Intent),
+    SnapshotAfterCommands {
+        reply: oneshot::Sender<Arc<ClientSnapshot>>,
+    },
     AddMaster {
         record: Box<client_state::RegistryRecord>,
         device: NoiseKeyPair,
@@ -43,6 +46,9 @@ impl fmt::Debug for Command {
                 .field(id)
                 .field(intent)
                 .finish(),
+            Self::SnapshotAfterCommands { .. } => formatter
+                .debug_struct("SnapshotAfterCommands")
+                .finish_non_exhaustive(),
             Self::AddMaster { record, ticket, .. } => formatter
                 .debug_struct("AddMaster")
                 .field("record", record)
@@ -142,6 +148,48 @@ impl ClientHandle {
     /// The latest published state. Never blocks the state owner.
     pub fn snapshot(&self) -> Arc<ClientSnapshot> {
         Arc::clone(&self.snapshots.borrow())
+    }
+
+    /// Returns a snapshot after every command accepted before this request on the
+    /// runtime command queue has been applied.
+    ///
+    /// The caller owns one absolute deadline for enqueue and reply. The owner
+    /// does no I/O for this request, and the snapshot is the last published
+    /// projection after earlier queued commands.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Timeout`] if the deadline expires while enqueueing or
+    /// waiting for the owner, and [`ErrorKind::ShuttingDown`] if the owner has
+    /// stopped. No client state is changed by the request.
+    ///
+    /// # Cancellation
+    ///
+    /// Cancellation before enqueue has no effect. After enqueue, the read-only
+    /// request may still complete; it creates no task, performs no I/O, and
+    /// does not affect command ordering or cleanup.
+    pub async fn snapshot_after_commands(
+        &self,
+        deadline: Instant,
+    ) -> Result<Arc<ClientSnapshot>, Error> {
+        if deadline <= Instant::now() {
+            return Err(client_runtime_err!(
+                Timeout,
+                "client snapshot deadline expired"
+            ));
+        }
+        let (reply, answer) = oneshot::channel();
+        let command = Command::SnapshotAfterCommands { reply };
+        let until = tokio::time::Instant::from_std(deadline);
+        tokio::time::timeout_at(until, async {
+            self.commands
+                .send(command)
+                .await
+                .map_err(|_closed| Error::shutting_down())?;
+            answer.await.map_err(|_dropped| Error::shutting_down())
+        })
+        .await
+        .map_err(|_elapsed| client_runtime_err!(Timeout, "client snapshot deadline expired"))?
     }
 
     /// Waits until a snapshot newer than the last one this handle saw is published.

@@ -1,6 +1,8 @@
 //! Event backpressure, shutdown and configuration bounds.
 
+use std::future::Future;
 use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 
 use hn_code_client_runtime::re_exports::view::{ClientEvent, Intent, IntentFailure, IntentStatus};
 use hn_code_client_runtime::{
@@ -87,6 +89,57 @@ async fn shutdown_says_goodbye_and_joins_every_task() {
         // Streams end once the owner is gone.
         while events.next().await.is_some() {}
         assert!(handle.events().next().await.is_none());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn snapshot_after_commands_is_bounded_and_stops_with_owner() {
+    bounded(async {
+        let fixture = Fixture::new();
+        let (runtime, _events) = fixture.start(config()).await;
+        let handle = runtime.handle();
+        let before = handle.snapshot();
+        let unknown = MasterKey::from_bytes([7; 32]).master_id();
+        handle
+            .intent(hn_code_client_runtime::re_exports::view::Intent::Connect(
+                unknown,
+            ))
+            .unwrap();
+        assert_eq!(handle.snapshot().version(), before.version());
+        let after = handle.snapshot_after_commands(deadline()).await.unwrap();
+        assert!(after.version() > before.version());
+
+        let expired = std::time::Instant::now();
+        let error = handle.snapshot_after_commands(expired).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Timeout);
+
+        runtime.shutdown(deadline()).await.unwrap();
+        let error = handle
+            .snapshot_after_commands(deadline())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ShuttingDown);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cancelled_snapshot_probe_after_enqueue_is_harmless() {
+    bounded(async {
+        let fixture = Fixture::new();
+        let (runtime, _events) = fixture.start(config()).await;
+        let handle = runtime.handle();
+        let mut context = Context::from_waker(Waker::noop());
+        let mut probe = Box::pin(handle.snapshot_after_commands(deadline()));
+        assert!(matches!(
+            Future::poll(probe.as_mut(), &mut context),
+            Poll::Pending
+        ));
+        drop(probe);
+
+        let _snapshot = handle.snapshot_after_commands(deadline()).await.unwrap();
+        runtime.shutdown(deadline()).await.unwrap();
     })
     .await;
 }

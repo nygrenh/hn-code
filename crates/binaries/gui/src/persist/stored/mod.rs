@@ -7,6 +7,9 @@ use crate::dock::{Axis, Node, PANE_COUNT, Pane, Panes, SplitId};
 use crate::layouts::Layout;
 use crate::settings::{Accent, Settings, ThemeMode};
 
+pub(crate) use workspace::StoredWorkspace;
+mod workspace;
+
 /// A split tree as stored; panes by [`Pane::index`].
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) enum StoredNode {

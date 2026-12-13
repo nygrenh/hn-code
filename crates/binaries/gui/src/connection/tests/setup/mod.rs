@@ -125,19 +125,35 @@ fn a_started_local_master_is_paired_under_a_friendly_name() {
 }
 
 #[test]
-fn closing_during_local_start_waits_for_the_startup_result() {
-    let (mut app, _) = app_with(None);
+fn keeping_the_window_open_resumes_a_local_start_that_finished_during_close() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
     send(&mut app, ConnMsg::AddOpen);
+    app.layers.add_draft_mut().unwrap().values_mut().label = String::from("Fixture");
     app.connection.starting_local = true;
+    app.connection.local_form = app.layers.add_draft_id();
     let window = iced::window::Id::unique();
     drop(app.update(Message::CloseRequested(window)));
-    assert_eq!(app.connection.close_after_start, Some(window));
     assert!(app.connection.starting_local);
+    assert!(app.layers.close_consent().is_none());
+
     send(&mut app, ConnMsg::LocalStarted(Ok(secret(&uri()))));
     assert!(!app.connection.starting_local);
-    assert!(app.connection.close_after_start.is_none());
     assert!(app.layers.add_draft().unwrap().values().uri.is_blank());
     assert!(app.connection.pairing.is_none());
+    assert!(recorder.take().is_empty());
+    let prompt = *app.layers.close_consent().unwrap();
+
+    drop(app.update(Message::CloseConsent {
+        window,
+        attempt: prompt.attempt,
+        consent: prompt.consent,
+        proceed: false,
+    }));
+    assert_eq!(app.connection.pairing, Some(master()));
+    assert!(matches!(
+        recorder.take().as_slice(),
+        [Intent::Pair { master: paired, .. }] if *paired == master()
+    ));
 }
 
 #[test]

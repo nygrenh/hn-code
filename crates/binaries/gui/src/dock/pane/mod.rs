@@ -35,6 +35,16 @@ impl Pane {
         Self::Terminal,
     ];
 
+    /// Explains why an unfinished pane has no working content yet.
+    pub(crate) const fn coming_soon(self) -> Option<&'static str> {
+        match self {
+            Self::Changes => Some("Coming soon: changes from tool runs will appear here."),
+            Self::Editor => Some("Coming soon: edit project files here."),
+            Self::Terminal => Some("Coming soon: run project commands here."),
+            Self::Conversation | Self::Queue | Self::Activity => None,
+        }
+    }
+
     /// Stable index used by the saved layout file.
     pub(crate) const fn index(self) -> usize {
         self as usize

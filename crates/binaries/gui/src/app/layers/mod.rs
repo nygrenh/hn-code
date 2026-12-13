@@ -4,6 +4,7 @@ use crate::prelude::*;
 use client_state::re_exports::{DeviceId, ProfileId, ProjectId, SessionId};
 use client_state::view::Q;
 
+use super::close::Prompt as ClosePrompt;
 use crate::approvals::{Draft, Key};
 use crate::connection::{AddForm, DeviceName, DeviceWizard, RemoveAsk};
 use crate::palette::PaletteState;
@@ -13,7 +14,8 @@ use crate::queue::Editing;
 use crate::settings::Modal;
 
 pub(super) use confirm::view as confirm_view;
-pub(crate) use confirm::{ConfirmMsg, Confirmation};
+pub(crate) use confirm::{ConfirmMsg, Confirmation, Destructive, named_session};
+
 pub(super) use input::mounted_gate;
 pub(crate) use input::{gate, item_gate};
 pub(super) use select::view as choices_view;
@@ -22,6 +24,13 @@ pub(crate) use select::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
 mod confirm;
 mod input;
 mod select;
+
+pub(crate) fn owned_action(owner: LayerId, action: super::Message) -> super::Message {
+    super::Message::FormAction {
+        owner,
+        action: Box::new(action),
+    }
+}
 
 #[derive(Debug)]
 pub(crate) enum Layer {
@@ -47,6 +56,7 @@ pub(crate) enum Layer {
     QueueEdit(Box<Editing>),
     Choices(Box<Choices>),
     Confirmation(Box<Confirmation>),
+    CloseConsent(Box<ClosePrompt>),
 }
 
 impl Layer {
@@ -525,7 +535,7 @@ surface!(
 surface!(
     DeleteSession,
     Q<SessionId>,
-    [delete_session],
+    [],
     [],
     set_delete_session,
     take_delete_session,
@@ -566,6 +576,15 @@ surface!(
     set_confirmation,
     take_confirmation,
     child
+);
+
+surface!(
+    CloseConsent,
+    ClosePrompt,
+    [close_consent],
+    [],
+    set_close_consent,
+    take_close_consent
 );
 
 surface!(

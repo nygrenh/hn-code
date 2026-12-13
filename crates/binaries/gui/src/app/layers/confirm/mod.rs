@@ -8,16 +8,22 @@ use crate::wizard::Nav;
 
 use super::super::{App, Layer, LayerId, Message};
 
+pub(crate) use destructive::{Destructive, named_session};
+
+mod destructive;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Confirmation {
     Discard,
     LeaveWizard,
+    Destructive(Destructive),
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ConfirmMsg {
     KeepEditing(LayerId),
     Discard(LayerId),
+    Apply(LayerId),
 }
 
 impl App {
@@ -25,7 +31,22 @@ impl App {
         let (owner, discard) = match message {
             ConfirmMsg::KeepEditing(owner) => (owner, false),
             ConfirmMsg::Discard(owner) => (owner, true),
+            ConfirmMsg::Apply(owner) => (owner, false),
         };
+        if let Some(Confirmation::Destructive(action)) = self.layers.confirmation().copied() {
+            if self.layers.focus_key() == Some(owner)
+                && matches!(message, ConfirmMsg::KeepEditing(_) | ConfirmMsg::Apply(_))
+            {
+                self.layers.set_confirmation(None);
+                if matches!(message, ConfirmMsg::Apply(_)) {
+                    return self.apply_destructive(action);
+                }
+            }
+            return Task::none();
+        }
+        if matches!(message, ConfirmMsg::Apply(_)) {
+            return Task::none();
+        }
         if self.layers.focus_key() != Some(owner)
             || self.layers.confirmation() != Some(&Confirmation::Discard)
         {
@@ -75,7 +96,8 @@ impl App {
                 | Layer::DeleteSession(_)
                 | Layer::SessionMenu(_)
                 | Layer::RevokeDevice(_)
-                | Layer::RemoveMaster(_),
+                | Layer::RemoveMaster(_)
+                | Layer::CloseConsent(_),
             )
             | None => Task::none(),
         }
@@ -95,6 +117,7 @@ pub(in crate::app) fn view(
     use crate::ui::{Action, ActionKind, ActionState, Modal, ModalSize};
 
     match confirmation {
+        Confirmation::Destructive(action) => destructive::view(app, owner, action, l),
         Confirmation::Discard => Modal::new(
             l,
             "Discard your changes?",
@@ -119,7 +142,7 @@ pub(in crate::app) fn view(
             l,
             "Keep or remove your changes?",
             ModalSize::Small,
-            crate::projects::wizard::leave_question(app, l),
+            crate::projects::wizard::leave_question(app, owner, l),
             [],
             None,
         )

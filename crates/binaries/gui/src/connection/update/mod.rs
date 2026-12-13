@@ -167,12 +167,26 @@ impl App {
                     )));
                 }
             }
-            ConnMsg::RevokeAsk(device) => self
-                .layers
-                .set_revoke_device(Some(client_state::view::Q::new(master, device))),
+            ConnMsg::RevokeAsk(device)
+                if device.master() == master
+                    && detail
+                        .devices
+                        .iter()
+                        .flatten()
+                        .any(|row| row.id == *device.id() && row.revoked_at.is_none()) =>
+            {
+                self.layers.set_revoke_device(Some(device));
+            }
             ConnMsg::RevokeCancel => self.layers.set_revoke_device(None),
             ConnMsg::RevokeConfirm => {
-                if let Some(device) = self.layers.take_revoke_device() {
+                if let Some(device) = self.layers.take_revoke_device()
+                    && device.master() == master
+                    && detail
+                        .devices
+                        .iter()
+                        .flatten()
+                        .any(|row| row.id == *device.id() && row.revoked_at.is_none())
+                {
                     let revoke = Mutation::RevokeDevice {
                         master: device.master(),
                         device: *device.id(),
@@ -184,11 +198,22 @@ impl App {
                 }
             }
             ConnMsg::RevokeInvite(invite) => {
-                let revoke = Mutation::RevokeInvite { master, invite };
-                self.track(Intent::Mutate(revoke), Request::RevokeInvite(master));
+                self.ask_destructive(crate::app::layers::Destructive::RevokeInvite(invite));
             }
             _ => {}
         }
+    }
+
+    pub(crate) fn revoke_invite(
+        &mut self,
+        invite: client_state::view::Q<client_state::re_exports::InviteId>,
+    ) {
+        let master = invite.master();
+        let revoke = Mutation::RevokeInvite {
+            master,
+            invite: *invite.id(),
+        };
+        self.track(Intent::Mutate(revoke), Request::RevokeInvite(master));
     }
 
     /// Re-reads the masters from the runtime's latest snapshot.

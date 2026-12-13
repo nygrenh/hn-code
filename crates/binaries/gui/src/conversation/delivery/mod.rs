@@ -108,7 +108,7 @@ impl DeliveryRow<'_> {
                 )
                 .id(action_id("copy-failed-draft")),
             );
-            let copy = if app.input.text().trim().is_empty() {
+            let copy = if app.input.text().is_empty() {
                 ActionState::Enabled(Message::RestoreDraft { session, draft: id })
             } else {
                 ActionState::Disabled(client_present::Wording::label(
@@ -165,26 +165,68 @@ pub(super) fn view(app: &App, l: Ctx, session: Q<SessionId>) -> Option<Element<'
     if rows.is_empty() {
         return None;
     }
-    let rendered = rows.into_iter().map(|(id, delivery)| {
-        let actions = delivery.actions(app, session, id);
+    let mut rendered: Vec<Element<'static, Message>> = rows
+        .into_iter()
+        .map(|(id, delivery)| {
+            let actions = delivery.actions(app, session, id);
+            let body = column![
+                delivery
+                    .preview()
+                    .map(|text| para(l, text.to_owned(), 13.0, l.pal.text)),
+                para(l, delivery.status(), 12.0, l.pal.muted),
+                (!actions.is_empty()).then(|| ActionBar::new(l, Line::new(l, ""), actions)),
+            ]
+            .spacing(Spacing::Xs.pixels());
+            crate::app::layers::item_gate(
+                body.into(),
+                format!(
+                    "delivery:{}:{}:{}",
+                    session.master(),
+                    session.id(),
+                    id.get()
+                ),
+            )
+        })
+        .collect();
+    for recovered in app
+        .workspace
+        .recovered_messages
+        .iter()
+        .filter(|message| message.session == session && !app.recovery_is_live(message.id))
+    {
+        let actions = [
+            Action::new(
+                "Copy message",
+                ActionKind::Secondary,
+                ActionState::Enabled(Message::CopyRecovered(recovered.id)),
+            ),
+            Action::new(
+                "Copy to composer",
+                ActionKind::Secondary,
+                if app.input.text().is_empty() {
+                    ActionState::Enabled(Message::RestoreRecovered(recovered.id))
+                } else {
+                    ActionState::Disabled(client_present::Wording::label(
+                        "Clear the composer before copying this message",
+                    ))
+                },
+            ),
+            Action::new(
+                "Discard copy",
+                ActionKind::Ghost,
+                ActionState::Enabled(Message::DiscardRecovered(recovered.id)),
+            ),
+        ];
         let body = column![
-            delivery
-                .preview()
-                .map(|text| para(l, text.to_owned(), 13.0, l.pal.text)),
-            para(l, delivery.status(), 12.0, l.pal.muted),
-            (!actions.is_empty()).then(|| ActionBar::new(l, Line::new(l, ""), actions)),
+            para(l, recovered.text.clone(), 13.0, l.pal.text),
+            ActionBar::new(l, Line::new(l, "Saved on this device"), actions),
         ]
         .spacing(Spacing::Xs.pixels());
-        crate::app::layers::item_gate(
+        rendered.push(crate::app::layers::item_gate(
             body.into(),
-            format!(
-                "delivery:{}:{}:{}",
-                session.master(),
-                session.id(),
-                id.get()
-            ),
-        )
-    });
+            format!("local-recovery:{}:{}", session.master(), recovered.id.get()),
+        ));
+    }
     let enabled = app.layers.inline().is_none();
     Some(crate::app::layers::gate(
         column(rendered).spacing(Spacing::Md.pixels()).into(),

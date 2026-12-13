@@ -104,28 +104,38 @@ impl Live {
 
     /// Says goodbye to masters, joins every task within a short grace and
     /// closes `client.db`; failures are only logged. Later calls do nothing.
-    pub(crate) async fn shutdown(self) {
+    pub(crate) async fn shutdown(self) -> Result<(), Error> {
         let runtime = self
             .runtime
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         let Some(runtime) = runtime else {
-            return;
+            return Ok(());
         };
-        if let Err(error) = runtime.shutdown(Instant::now() + SHUTDOWN_GRACE).await {
-            tracing::warn!(%error, "client runtime did not stop cleanly");
+        let stopped = runtime.shutdown(Instant::now() + SHUTDOWN_GRACE).await;
+        let closed = close(self.store).await;
+        if let Err(error) = stopped {
+            let message = error.to_string();
+            return Err(error_base::translate(error, ErrorKind::Runtime, message));
         }
-        close(self.store).await;
+        closed
     }
 }
 
 /// Closes `client.db` off the async workers once the runtime released it.
-async fn close(store: SqliteClientCache) {
+async fn close(store: SqliteClientCache) -> Result<(), Error> {
     match tokio::task::spawn_blocking(move || store.close()).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::warn!(%error, "client database did not close cleanly"),
-        Err(error) => tracing::warn!(%error, "client database close task failed"),
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            let message = error.to_string();
+            Err(error_base::translate(error, ErrorKind::LocalStore, message))
+        }
+        Err(error) => Err(gui_err!(
+            Runtime,
+            "client database close task failed",
+            error
+        )),
     }
 }
 
@@ -190,9 +200,15 @@ pub(crate) async fn start(dir: PathBuf) -> Result<Live, Error> {
     let (runtime, events) = match ClientRuntime::start(config(), keys, stores).await {
         Ok(started) => started,
         Err(error) => {
-            close(store).await;
             let message = error.to_string();
-            return Err(error_base::translate(error, ErrorKind::Runtime, message));
+            return match close(store).await {
+                Ok(()) => Err(error_base::translate(error, ErrorKind::Runtime, message)),
+                Err(close_error) => Err(gui_err!(
+                    LocalStore,
+                    "client database could not close after runtime startup failed",
+                    close_error
+                )),
+            };
         }
     };
     Ok(Live {

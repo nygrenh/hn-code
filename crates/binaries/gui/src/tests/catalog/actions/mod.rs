@@ -74,7 +74,9 @@ fn delete_sends_nothing_until_confirmed() {
     let session = app.model.list.sessions[2].id;
     cat(&mut app, CatalogMsg::Delete(session));
     assert!(recorder.intents().is_empty(), "asking is not deleting");
-    assert_eq!(app.layers.delete_session().copied(), Some(session));
+    assert!(
+        matches!(app.layers.top(), Some(crate::app::Layer::DeleteSession(target)) if **target == session)
+    );
     cat(&mut app, CatalogMsg::CancelDelete);
     cat(&mut app, CatalogMsg::ConfirmDelete);
     assert!(

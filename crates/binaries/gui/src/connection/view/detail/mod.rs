@@ -51,7 +51,11 @@ fn device_row<'a>(
     if row_.revoked_at.is_none() {
         line = line
             .push(action(l, "Rename", Some(ConnMsg::RenameStart(row_.id))))
-            .push(danger(l, "Revoke", ConnMsg::RevokeAsk(row_.id)));
+            .push(danger(
+                l,
+                "Revoke",
+                ConnMsg::RevokeAsk(client_state::view::Q::new(master, row_.id)),
+            ));
     }
     crate::app::layers::item_gate(line.into(), format!("device:{master}:{}", row_.id))
 }
@@ -85,7 +89,11 @@ fn invite_row<'a>(l: Ctx, d: &'a Detail, row_: &'a InviteInfoView) -> Element<'a
         .spacing(Spacing::Xs.pixels());
     let mut line = row![info.width(Fill)].align_y(Center);
     if open {
-        line = line.push(danger(l, "Revoke", ConnMsg::RevokeInvite(row_.id)));
+        line = line.push(danger(
+            l,
+            "Revoke",
+            ConnMsg::RevokeInvite(client_state::view::Q::new(d.master, row_.id)),
+        ));
     }
     crate::app::layers::item_gate(line.into(), format!("invite:{}:{}", d.master, row_.id))
 }

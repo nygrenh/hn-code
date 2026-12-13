@@ -9,12 +9,49 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use client_state::view::{
-    ActionOutcome, AttentionView, ConnectionView, FailedDraft, IntentReply, MasterListPart,
-    MergedMasters, OutboxRow, PendingView, Q, QueueView, ReadRequest, Remote, RequestViews,
-    SessionListView, SessionView, Target,
+    ActionOutcome, AttentionView, ConnectionView, FailedDraft, IntentId, IntentReply,
+    MasterListPart, MergedMasters, OutboxPersistence, OutboxRow, PendingView, Q, QueueView,
+    ReadRequest, Remote, RequestViews, SessionListView, SessionView, Target,
 };
 use client_state::{ClientState, RegistryRecord};
 use id_base::{MasterId, SessionId};
+
+/// Runtime knowledge about whether an unconfirmed outbox row can be recovered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutboxWriteState {
+    /// At least one real first insert for this row's current key succeeded.
+    Durable,
+    /// An eligible row is waiting for its first successful store receipt.
+    AwaitingWrite,
+    /// The row has no stored representation or durable outbox configuration.
+    MemoryOnly,
+    /// The configured outbox backend could not perform the write.
+    Unavailable,
+    /// Its first write was rejected or failed; no successful insert is known.
+    Failed,
+}
+
+/// Counts of active outbox rows by runtime-observed persistence state.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OutboxWriteCounts {
+    /// Rows known to have a successful first insert for their current key.
+    pub durable: usize,
+    /// Eligible rows whose first insert has not completed successfully.
+    pub awaiting_write: usize,
+    /// Rows which are not eligible for durable storage.
+    pub memory_only: usize,
+    /// Eligible rows with no usable outbox backend.
+    pub unavailable: usize,
+    /// Rows whose first insert was rejected or failed.
+    pub failed: usize,
+}
+
+impl OutboxWriteCounts {
+    /// Rows not known to survive process exit before master confirmation.
+    pub const fn unsafe_rows(self) -> usize {
+        self.awaiting_write + self.memory_only + self.unavailable + self.failed
+    }
+}
 
 /// One master's state at one point in time.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,6 +121,7 @@ pub struct ClientSnapshot {
     sessions: BTreeMap<Q<SessionId>, Arc<SessionView>>,
     queues: BTreeMap<Q<SessionId>, Remote<Arc<QueueView>>>,
     requests: Arc<RequestViews>,
+    outbox_writes: BTreeMap<IntentId, OutboxWriteState>,
 }
 
 impl ClientSnapshot {
@@ -93,6 +131,8 @@ impl ClientSnapshot {
         state: &ClientState,
         (sessions, queues): (&BTreeSet<Q<SessionId>>, &BTreeSet<Q<SessionId>>),
         records: &BTreeMap<MasterId, RegistryRecord>,
+        mut outboxes: BTreeMap<MasterId, Vec<OutboxRow>>,
+        outbox_writes: BTreeMap<IntentId, OutboxWriteState>,
     ) -> Self {
         let masters = state
             .masters()
@@ -108,7 +148,7 @@ impl ClientSnapshot {
                         session_list: Arc::new(session_list),
                         session_list_fetch,
                         attention: Arc::new(attention),
-                        outbox: state.outbox(master).into(),
+                        outbox: outboxes.remove(&master).unwrap_or_default().into(),
                         record: records.get(&master).cloned(),
                     },
                 ))
@@ -132,6 +172,7 @@ impl ClientSnapshot {
             sessions,
             queues,
             requests: Arc::clone(state.requests()),
+            outbox_writes,
         }
     }
 
@@ -199,5 +240,31 @@ impl ClientSnapshot {
     /// Unconfirmed text to recover in this session, by submission order.
     pub fn failed_drafts(&self, session: Q<SessionId>) -> impl Iterator<Item = &FailedDraft> {
         self.requests.failed_drafts(session)
+    }
+
+    /// All unconfirmed submitted text, paired with its master-qualified session
+    /// key. Ordering is by session key and then intent id.
+    pub fn all_failed_drafts(&self) -> impl Iterator<Item = (Q<SessionId>, &FailedDraft)> {
+        self.requests.all_failed_drafts()
+    }
+
+    /// Runtime-observed persistence state for one active outbox row.
+    pub fn outbox_write_state(&self, intent: IntentId) -> Option<OutboxWriteState> {
+        self.outbox_writes.get(&intent).copied()
+    }
+
+    /// Counts every active outbox row by its runtime-observed persistence state.
+    pub fn outbox_write_counts(&self) -> OutboxWriteCounts {
+        let mut counts = OutboxWriteCounts::default();
+        for state in self.outbox_writes.values() {
+            match state {
+                OutboxWriteState::Durable => counts.durable += 1,
+                OutboxWriteState::AwaitingWrite => counts.awaiting_write += 1,
+                OutboxWriteState::MemoryOnly => counts.memory_only += 1,
+                OutboxWriteState::Unavailable => counts.unavailable += 1,
+                OutboxWriteState::Failed => counts.failed += 1,
+            }
+        }
+        counts
     }
 }

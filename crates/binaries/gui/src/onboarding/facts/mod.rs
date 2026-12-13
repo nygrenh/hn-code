@@ -55,6 +55,30 @@ fn status(remote: &Remote<usize>) -> Status {
 }
 
 impl Facts {
+    pub(super) fn completed_record(selected: bool) -> Self {
+        Self {
+            selected,
+            connected: true,
+            device_known: true,
+            profiles: Remote {
+                value: Some(1),
+                source: RemoteSource::Live,
+                fetch: Fetch::Idle,
+            },
+            projects: Remote {
+                value: Some(1),
+                source: RemoteSource::Live,
+                fetch: Fetch::Idle,
+            },
+            sessions: Remote {
+                value: Some(1),
+                source: RemoteSource::Live,
+                fetch: Fetch::Idle,
+            },
+            ..Self::default()
+        }
+    }
+
     pub(super) fn from_resources(
         connected: bool,
         device_pending: bool,

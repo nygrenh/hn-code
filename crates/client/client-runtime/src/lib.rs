@@ -16,6 +16,7 @@ error_base::define_error!(
     client_runtime_err {
         Invalid { field: &'static str },
         Busy,
+        Timeout,
         ShuttingDown,
         UnknownMaster,
         Entropy,
@@ -31,7 +32,7 @@ pub use events::{EventStream, LocalStoreOperation, RuntimeEvent};
 pub use handle::ClientHandle;
 pub use registry::{Invite, MasterKey};
 pub use runtime::ClientRuntime;
-pub use snapshot::{ClientSnapshot, MasterSnapshot};
+pub use snapshot::{ClientSnapshot, MasterSnapshot, OutboxWriteCounts, OutboxWriteState};
 pub use stores::{MemoryRegistry, RuntimeStores};
 
 mod config;

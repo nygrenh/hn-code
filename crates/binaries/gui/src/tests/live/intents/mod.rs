@@ -164,6 +164,32 @@ fn a_failed_send_survives_switching_sessions_and_does_not_replace_another_draft(
 }
 
 #[test]
+fn discarding_a_failed_draft_requires_confirmation_of_the_qualified_draft() {
+    let (mut app, recorder) = connected();
+    let session = app.active.unwrap();
+    let draft = client_state::view::IntentId::new(1);
+    Arc::make_mut(&mut app.model).test_drafts.insert(
+        session,
+        vec![FailedDraft {
+            intent: draft,
+            text: Arc::from("Recover the entire message"),
+            failure: DraftFailure::Uncertain,
+        }],
+    );
+
+    drop(app.update(Message::DiscardDraft { session, draft }));
+    let owner = app.layers.focus_key().unwrap();
+    assert!(recorder.take().is_empty());
+    drop(app.update(Message::Confirm(crate::app::ConfirmMsg::Apply(owner))));
+    assert_eq!(
+        recorder.take(),
+        vec![Intent::DiscardFailedDraft { session, draft }]
+    );
+    drop(app.update(Message::Confirm(crate::app::ConfirmMsg::Apply(owner))));
+    assert!(recorder.take().is_empty());
+}
+
+#[test]
 fn stop_targets_the_running_turn_only_when_one_runs() {
     let (mut app, recorder) = connected();
     let running = app.active.unwrap();

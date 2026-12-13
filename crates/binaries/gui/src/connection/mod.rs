@@ -9,7 +9,7 @@ use std::sync::Arc;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::Timestamp;
 use client_state::re_exports::{DeviceId, InviteId};
-use client_state::view::{CreatedInvite, DeviceInfoView, IntentId, InviteInfoView};
+use client_state::view::{CreatedInvite, DeviceInfoView, IntentId, InviteInfoView, Q};
 
 #[cfg(test)]
 pub(crate) use connect::connect_blocked;
@@ -95,10 +95,10 @@ pub(crate) enum ConnMsg {
     Refresh,
     RenameStart(DeviceId),
     DeviceName(NameMsg),
-    RevokeAsk(DeviceId),
+    RevokeAsk(Q<DeviceId>),
     RevokeConfirm,
     RevokeCancel,
-    RevokeInvite(InviteId),
+    RevokeInvite(Q<InviteId>),
     DismissStatus,
 }
 
@@ -159,7 +159,6 @@ pub(crate) struct Connections {
     pub(crate) local_form: Option<crate::app::LayerId>,
     pub(crate) pair_form: Option<crate::app::LayerId>,
     pub(super) connect_feedback_owner: Option<crate::app::LayerId>,
-    pub(crate) close_after_start: Option<iced::window::Id>,
     pub(crate) local_data_dir: Option<std::path::PathBuf>,
     pub(crate) local: LocalControl,
     /// Registered masters from the latest snapshot.

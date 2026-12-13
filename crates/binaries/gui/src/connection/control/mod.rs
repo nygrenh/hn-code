@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use client_runtime::re_exports::MasterId;
-use client_state::view::Intent;
 use iced::Task;
 use process_base::{InviteRequest, LocalMaster, LocalMasterStatus};
 
@@ -247,7 +246,7 @@ impl App {
                     .filter(|_| running && action != LocalAction::Stop)
                     .filter(|id| c.entry(*id).is_some_and(MasterEntry::can_connect));
                 if let Some(master) = reconnect {
-                    self.plain_intent(Intent::Connect(master));
+                    return self.connect_after_local_operation(master);
                 }
             }
             (Some(action), Err(reason)) => {

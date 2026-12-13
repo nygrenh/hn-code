@@ -397,6 +397,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     drop(h);
     timeout(STEP, live.shutdown())
         .await
-        .expect("runtime stopped in time");
+        .expect("runtime stopped in time")
+        .expect("runtime shut down cleanly");
     master.stop().await;
 }

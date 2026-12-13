@@ -58,11 +58,13 @@ impl App {
     pub(crate) fn live_update(&mut self, message: Message) {
         match message {
             Message::Started(Ok(live)) => {
-                self.sink = Some(Arc::new(live.clone()));
+                self.set_live_sink(Arc::new(live.clone()));
                 self.link = Link::Live(live);
                 self.onboarding.enabled = true;
                 self.refresh_masters();
-                self.open_active();
+                if !self.close.frozen {
+                    self.open_active();
+                }
             }
             Message::Started(Err(reason)) => {
                 self.onboarding.enabled = false;
@@ -83,7 +85,9 @@ impl App {
             Message::Stop => self.stop(),
             Message::RestoreDraft { session, draft } => self.restore_draft(session, draft),
             Message::DiscardDraft { session, draft } => {
-                self.submit(Intent::DiscardFailedDraft { session, draft });
+                self.ask_destructive(super::layers::Destructive::DiscardFailedDraft(
+                    session, draft,
+                ));
             }
             _ => {}
         }
@@ -102,7 +106,9 @@ impl App {
             self.layers.set_approval_editor(None);
         }
         self.notify.drop_answered(&self.model);
+        self.restore_active_from_snapshot();
         if self.active.is_none()
+            && self.restored_active.is_none()
             && let Some(newest) = self.model.newest()
         {
             self.switch_to(newest);
@@ -137,7 +143,7 @@ impl App {
     }
 
     fn restore_draft(&mut self, session: Q<SessionId>, id: IntentId) {
-        if self.active != Some(session) || !self.input.text().trim().is_empty() {
+        if self.active != Some(session) || !self.input.text().is_empty() {
             return;
         }
         let draft = self
@@ -226,18 +232,6 @@ impl App {
             request: StopRequest::RunningTurn,
         });
         self.submit(intent);
-    }
-
-    /// Ends the runtime before the window closes; nothing is sent afterwards.
-    pub(crate) fn shutdown(&mut self) -> Task<Message> {
-        self.sink = None;
-        match std::mem::replace(&mut self.link, Link::Down(LinkDown::Closing)) {
-            Link::Live(live) => Task::perform(live.shutdown(), |()| Message::Noop),
-            other => {
-                self.link = other;
-                Task::none()
-            }
-        }
     }
 
     fn set_input(&mut self, text: &str) {
