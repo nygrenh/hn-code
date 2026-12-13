@@ -50,6 +50,7 @@ struct Stream {
     round: u32,
     started: Instant,
     first_event: Option<Duration>,
+    streaming: bool,
     calls: Vec<PendingCall>,
     args_bytes: usize,
     usage: Usage,
@@ -90,6 +91,7 @@ impl Run<'_> {
             round,
             started,
             first_event: None,
+            streaming: false,
             calls: Vec::new(),
             args_bytes: 0,
             usage: Usage::default(),
@@ -121,6 +123,16 @@ impl Run<'_> {
                 Poll::Event(Ok(event)) => {
                     if state.first_event.is_none() {
                         state.first_event = Some(started.elapsed());
+                    }
+                    if !state.streaming
+                        && matches!(
+                            event,
+                            ModelEvent::TextDelta { .. }
+                                | ModelEvent::ThinkingDelta { .. }
+                                | ModelEvent::ToolCallStart { .. }
+                        )
+                    {
+                        state.streaming = true;
                         self.phase(round, TurnPhase::Streaming);
                     }
                     match self.handle_event(&mut state, event).await {

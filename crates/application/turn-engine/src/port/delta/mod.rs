@@ -18,7 +18,7 @@ pub const MAX_DELTA_BYTES: usize = 8 * 1024;
 pub enum TurnPhase {
     /// A provider call was sent.
     WaitingForModel,
-    /// The stream delivered its first event.
+    /// The model started producing text, reasoning or a tool call.
     Streaming,
     /// A tool is executing.
     RunningTool,

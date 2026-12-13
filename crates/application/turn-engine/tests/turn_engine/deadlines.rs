@@ -2,9 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use agent::re_exports::CancellationToken;
+use agent::{ModelEvent, ServedModel, re_exports::CancellationToken};
 use hn_code_turn_engine::{
-    ApprovalVerdict, Outcome, TurnConfig, TurnConfigParts, TurnFact, TurnReport,
+    ApprovalVerdict, Outcome, TurnConfig, TurnConfigParts, TurnDelta, TurnFact, TurnPhase,
+    TurnReport,
 };
 use session::re_exports::{FailureClass, Mode, ModelCallStatus, ToolStatus};
 use tokio::time::Instant;
@@ -75,6 +76,32 @@ async fn provider_first_event_expiry_fails_provider_timeout() {
     assert_eq!(class(&report), FailureClass::ProviderTimeout);
     assert_eq!(started.elapsed(), Duration::from_secs(60));
     assert_eq!(round_status(&port), [ModelCallStatus::TimedOut]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn provider_metadata_refreshes_the_deadline_without_showing_generation() {
+    let provider = FakeProvider::new(vec![vec![
+        Step::Event(ModelEvent::Served {
+            model: ServedModel::try_new("local-model").expect("served model"),
+            provider: None,
+        }),
+        start(0),
+        Step::Hang,
+    ]]);
+    let port = FakePort::new("hi");
+    let started = Instant::now();
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert_eq!(class(&report), FailureClass::ProviderTimeout);
+    assert_eq!(started.elapsed(), Duration::from_secs(120));
+    let phases: Vec<_> = port
+        .deltas()
+        .into_iter()
+        .filter_map(|delta| match delta {
+            TurnDelta::Phase { phase, .. } => Some(phase),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(phases, [TurnPhase::WaitingForModel]);
 }
 
 #[tokio::test(start_paused = true)]

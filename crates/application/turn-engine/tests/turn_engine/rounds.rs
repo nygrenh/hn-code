@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use agent::{ChatMessage, FinishReason, ModelEvent, re_exports::CancellationToken};
-use hn_code_turn_engine::{Outcome, TurnDelta, TurnFact};
+use hn_code_turn_engine::{Outcome, TurnDelta, TurnFact, TurnPhase};
 use session::{
     ToolDecision,
     re_exports::{FailureClass, Mode, ModelCallStatus, ToolStatus},
@@ -38,15 +38,20 @@ async fn text_round_completes_with_one_block_and_deltas() {
             "round_completed"
         ]
     );
-    let texts: Vec<String> = port
-        .deltas()
-        .into_iter()
-        .filter_map(|delta| match delta {
-            TurnDelta::Block { text, .. } => Some(text),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(texts, ["hello"]);
+    assert!(matches!(
+        port.deltas().as_slice(),
+        [
+            TurnDelta::Phase {
+                round: 1,
+                phase: TurnPhase::WaitingForModel,
+            },
+            TurnDelta::Phase {
+                round: 1,
+                phase: TurnPhase::Streaming,
+            },
+            TurnDelta::Block { text, .. },
+        ] if text == "hello"
+    ));
     let request = &provider.requests()[0];
     assert_eq!(request.call().round(), 1);
     assert_eq!(request.system(), Some("be brief"));
