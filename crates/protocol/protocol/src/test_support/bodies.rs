@@ -224,6 +224,11 @@ pub fn client_bodies() -> Vec<ClientBody> {
         }
         .into(),
         ListLocalModels { profile_id: prof() }.into(),
+        ProbeLocalModels {
+            base_url: s(512),
+            secret: Some(WriteOnlySecret::new(vec![0xFF; MAX_SECRET])),
+        }
+        .into(),
         EnqueueTurn {
             session_id: sid(),
             idempotency_key: key(),

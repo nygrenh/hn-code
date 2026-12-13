@@ -178,6 +178,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
         .into(),
         model_page().into(),
         local_models().into(),
+        probed_local_models().into(),
         Enqueued {
             item: work_item(),
             queue_change_seq: u64::MAX,

@@ -49,7 +49,8 @@ pub use invite::{InviteParts, MAX_INVITE_ENDPOINTS, MAX_INVITE_LABEL};
 pub use merged::{MasterListPart, MasterRow, MergedMasters};
 pub use models::{
     CatalogRefresh, CivilDate, LocalModelView, LocalModelsView, MAX_MODEL_PAGE, ModelPageView,
-    ModelPricingView, ModelView, ModelsQuery, ReasoningSupportView,
+    ModelPricingView, ModelView, ModelsQuery, NINFER_LOCAL_BASE_URL, ProbedLocalModelsView,
+    ReasoningSupportView,
 };
 pub use money::{CostView, PriceView, format_usd};
 pub use queue::{ProvisionalItem, QueueEntry, QueueItemRow, QueueLane, QueueView};

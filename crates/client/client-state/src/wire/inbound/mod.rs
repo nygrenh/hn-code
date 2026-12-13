@@ -320,6 +320,19 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
         ServerBody::MasterInfo(body) => IntentReply::MasterInfo(Box::new(master_info(body))),
         ServerBody::ModelPage(body) => IntentReply::Models(Box::new(model_page(body)?)),
         ServerBody::LocalModels(body) => IntentReply::LocalModels(Box::new(local_models(body))),
+        ServerBody::ProbedLocalModels(body) => {
+            IntentReply::ProbedLocalModels(Box::new(crate::view::ProbedLocalModelsView {
+                status: crate::view::LocalModelListStatus::from_code(body.status.get()),
+                models: body
+                    .models
+                    .into_iter()
+                    .map(|model| crate::view::LocalModelView {
+                        id: model.id,
+                        context_window_tokens: model.context_window_tokens,
+                    })
+                    .collect(),
+            }))
+        }
         ServerBody::BlobChunk(body) => IntentReply::BlobChunk(blob_chunk(body)),
         ServerBody::ApprovalResponded(body) => IntentReply::ApprovalResponded(
             ApprovalRespondedView {

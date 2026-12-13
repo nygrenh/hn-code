@@ -52,6 +52,38 @@ impl MasterState {
             Intent::MutateKeyed { mutation, key } => {
                 self.on_mutation(ctx, id, mutation, Some(key));
             }
+            Intent::ProbeLocalModels {
+                master,
+                base_url,
+                secret,
+            } => {
+                if master != self.id || self.phase != MasterPhase::Ready {
+                    ctx.intent(id, IntentStatus::Failed(IntentFailure::NotConnected));
+                } else if self.corr.inflight()
+                    >= self
+                        .negotiated
+                        .as_ref()
+                        .map_or(0, |n| usize::from(n.limits.max_inflight))
+                {
+                    ctx.intent(id, IntentStatus::Failed(IntentFailure::Busy));
+                } else {
+                    let body = ClientBody::ProbeLocalModels(protocol::ProbeLocalModels {
+                        base_url,
+                        secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
+                    });
+                    if let Err(failure) = check_bounds(&body) {
+                        ctx.intent(id, IntentStatus::Failed(failure));
+                    } else {
+                        self.send_request(
+                            ctx,
+                            Purpose::Read(id),
+                            SubId(0),
+                            ctx.config.request_deadline,
+                            body,
+                        );
+                    }
+                }
+            }
             Intent::Read(read) => self.on_read(ctx, id, read),
             Intent::OpenSession {
                 session,

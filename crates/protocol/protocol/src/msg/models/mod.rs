@@ -3,7 +3,9 @@ use crate::prelude::*;
 
 use id_base::ProfileId;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
+use crate::secret::WriteOnlySecret;
 use crate::types::{
     CatalogStale, Ext, LocalModelListStatus, ModalityCode, ModelParamCode, PageReset, PageToken,
     PriceKind, ProviderKindCode, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
@@ -23,6 +25,53 @@ pub struct ListLocalModels {
 impl Validate for ListLocalModels {
     fn validate(&self) -> Result<(), Error> {
         Ok(())
+    }
+}
+
+/// Probes an unsaved OpenAI-compatible endpoint for its model list (0x030F).
+#[derive(Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeLocalModels {
+    /// Endpoint base URL, at most 512 bytes.
+    pub base_url: String,
+    /// Optional API key; never echoed or persisted.
+    pub secret: Option<WriteOnlySecret>,
+}
+
+impl Validate for ProbeLocalModels {
+    fn validate(&self) -> Result<(), Error> {
+        text("base_url", &self.base_url, 1, 512)?;
+        self.secret.validate()
+    }
+}
+
+impl fmt::Debug for ProbeLocalModels {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProbeLocalModels")
+            .field("base_url", &"<redacted>")
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+/// Models returned by an unsaved endpoint probe (0x0310).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbedLocalModels {
+    /// Whether a list was returned or why it was unavailable.
+    pub status: LocalModelListStatus,
+    /// Models returned only when `status` is `LISTED`.
+    pub models: Vec<LocalModelW>,
+}
+
+impl Validate for ProbedLocalModels {
+    fn validate(&self) -> Result<(), Error> {
+        count("models", self.models.len(), 0, usize::from(MAX_MODEL_PAGE))?;
+        if self.status != LocalModelListStatus::LISTED && !self.models.is_empty() {
+            return Err(bound("models", BoundReason::Malformed));
+        }
+        self.models.iter().try_for_each(Validate::validate)
     }
 }
 
@@ -294,4 +343,6 @@ wire_body! {
     ModelPage => MODEL_PAGE,
     ListLocalModels => LIST_LOCAL_MODELS,
     LocalModels => LOCAL_MODELS,
+    ProbeLocalModels => PROBE_LOCAL_MODELS,
+    ProbedLocalModels => PROBED_LOCAL_MODELS,
 }

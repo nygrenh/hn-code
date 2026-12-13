@@ -317,6 +317,19 @@ pub fn local_models() -> LocalModels {
     }
 }
 
+pub fn probed_local_models() -> ProbedLocalModels {
+    ProbedLocalModels {
+        status: LocalModelListStatus::LISTED,
+        models: vec![
+            LocalModelW {
+                id: s(MAX_MODEL_ID),
+                context_window_tokens: Some(u32::MAX)
+            };
+            usize::from(MAX_MODEL_PAGE)
+        ],
+    }
+}
+
 pub fn attention() -> AttentionEntryW {
     AttentionEntryW {
         seq: u64::MAX,

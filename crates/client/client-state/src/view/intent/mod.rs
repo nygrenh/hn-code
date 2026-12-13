@@ -1,6 +1,8 @@
 //! What a UI asks for and how the answer comes back.
 use crate::prelude::*;
 
+use std::fmt;
+
 use event_records::re_exports::BlobDigest;
 use id_base::{IdempotencyKey, ItemId, MasterId, ProfileId, ProjectId, SessionId};
 
@@ -196,7 +198,7 @@ pub enum FollowMode {
 }
 
 /// What a UI asks the client core to do.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub enum Intent {
     /// Connects a known master now.
     Connect(MasterId),
@@ -211,6 +213,15 @@ pub enum Intent {
     },
     /// A durable change under a fresh random idempotency key.
     Mutate(Mutation),
+    /// One-shot unsaved local endpoint probe; never queued or replayed.
+    ProbeLocalModels {
+        /// The master.
+        master: MasterId,
+        /// Endpoint base URL.
+        base_url: String,
+        /// Optional API key, kept only until this request is sent.
+        secret: Option<SecretBytes>,
+    },
     /// A durable change under a caller-chosen idempotency key, so a separate
     /// process can retry it safely: the master replays the original answer.
     ///
@@ -277,6 +288,35 @@ pub enum Intent {
     },
 }
 
+impl fmt::Debug for Intent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ProbeLocalModels { master, .. } => formatter
+                .debug_struct("Intent::ProbeLocalModels")
+                .field("master", master)
+                .field("base_url", &"<redacted>")
+                .field("secret", &"<redacted>")
+                .finish(),
+            Self::Connect(_) => formatter.write_str("Intent::Connect"),
+            Self::Disconnect(_) => formatter.write_str("Intent::Disconnect"),
+            Self::Pair { .. } => formatter.write_str("Intent::Pair(<redacted>)"),
+            Self::Mutate(_) => formatter.write_str("Intent::Mutate(<details omitted>)"),
+            Self::MutateKeyed { .. } => {
+                formatter.write_str("Intent::MutateKeyed(<details omitted>)")
+            }
+            Self::Read(_) => formatter.write_str("Intent::Read(<details omitted>)"),
+            Self::OpenSession { .. } => formatter.write_str("Intent::OpenSession"),
+            Self::CloseSession(_) => formatter.write_str("Intent::CloseSession"),
+            Self::SubscribeAttention(_) => formatter.write_str("Intent::SubscribeAttention"),
+            Self::UnsubscribeAttention(_) => formatter.write_str("Intent::UnsubscribeAttention"),
+            Self::OpenQueue { .. } => formatter.write_str("Intent::OpenQueue"),
+            Self::CloseQueue(_) => formatter.write_str("Intent::CloseQueue"),
+            Self::DiscardFailedDraft { .. } => formatter.write_str("Intent::DiscardFailedDraft"),
+            Self::ResolveConflict { .. } => formatter.write_str("Intent::ResolveConflict"),
+        }
+    }
+}
+
 impl Intent {
     /// The master this intent concerns.
     pub fn master(&self) -> MasterId {
@@ -286,6 +326,7 @@ impl Intent {
             | Self::SubscribeAttention(master)
             | Self::UnsubscribeAttention(master) => *master,
             Self::Pair { master, .. } | Self::ResolveConflict { master, .. } => *master,
+            Self::ProbeLocalModels { master, .. } => *master,
             Self::Mutate(mutation) | Self::MutateKeyed { mutation, .. } => mutation.master(),
             Self::Read(read) => read.master(),
             Self::OpenSession { session, .. }

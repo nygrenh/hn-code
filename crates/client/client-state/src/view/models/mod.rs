@@ -205,3 +205,15 @@ pub struct LocalModelsView {
     /// Models returned only for [`LocalModelListStatus::Listed`].
     pub models: Vec<LocalModelView>,
 }
+
+/// Default editable base URL for a local inference server.
+pub const NINFER_LOCAL_BASE_URL: &str = "http://127.0.0.1:30000/v1";
+
+/// Result of probing an unsaved local endpoint.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProbedLocalModelsView {
+    /// Whether a list was returned or why it was unavailable.
+    pub status: LocalModelListStatus,
+    /// Models returned only for [`LocalModelListStatus::Listed`].
+    pub models: Vec<LocalModelView>,
+}

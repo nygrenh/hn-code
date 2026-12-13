@@ -105,6 +105,8 @@ kinds! {
     MODEL_PAGE = 0x030C, "ModelPage", ServerToClient, RESP, None, Encoded;
     LIST_LOCAL_MODELS = 0x030D, "ListLocalModels", ClientToServer, REQ, Some(Kind::LOCAL_MODELS), Bounded;
     LOCAL_MODELS = 0x030E, "LocalModels", ServerToClient, RESP, None, Encoded;
+    PROBE_LOCAL_MODELS = 0x030F, "ProbeLocalModels", ClientToServer, REQ, Some(Kind::PROBED_LOCAL_MODELS), Bounded;
+    PROBED_LOCAL_MODELS = 0x0310, "ProbedLocalModels", ServerToClient, RESP, None, Encoded;
 
     ENQUEUE_TURN = 0x0401, "EnqueueTurn", ClientToServer, REQ, Some(Kind::ENQUEUED), Bounded;
     ENQUEUED = 0x0402, "Enqueued", ServerToClient, RESP, None, Bounded;
