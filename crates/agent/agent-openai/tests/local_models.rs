@@ -6,7 +6,7 @@
     reason = "test assertions and fixtures"
 )]
 use agent::{ErrorKind, ModelProvider, re_exports::CancellationToken};
-use hn_code_agent_openai::{OpenAiConfig, OpenAiProvider};
+use hn_code_agent_openai::{OpenAiConfig, OpenAiProvider, probe_local_models};
 use std::{net::SocketAddr, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -87,6 +87,75 @@ async fn fetch(base_url: String) -> Result<Option<Vec<agent::LocalModel>>, agent
     )
     .await
     .expect("discovery deadline")
+}
+
+#[tokio::test]
+async fn draft_and_saved_keyless_checks_send_no_authorization() {
+    let response = br#"{"data":[{"id":"local-model"}]}"#;
+    let (base, task) = serve_once(200, response.to_vec(), "").await;
+    let root = base.strip_suffix("/v1").unwrap();
+    let models = timeout(
+        TEST_TIMEOUT,
+        probe_local_models(root, None, CancellationToken::new()),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    assert_eq!(models.len(), 1);
+    let draft_request = timeout(TEST_TIMEOUT, task).await.unwrap().unwrap();
+    assert!(draft_request.starts_with("GET /v1/models HTTP/1.1\r\n"));
+    assert!(
+        !draft_request
+            .to_ascii_lowercase()
+            .contains("authorization:")
+    );
+
+    let (base, task) = serve_once(200, response.to_vec(), "").await;
+    let provider =
+        OpenAiProvider::new(OpenAiConfig::try_new_without_api_key("local-model", base).unwrap())
+            .unwrap();
+    assert_eq!(
+        timeout(
+            TEST_TIMEOUT,
+            provider.local_models(CancellationToken::new())
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap(),
+        models
+    );
+    let saved_request = timeout(TEST_TIMEOUT, task).await.unwrap().unwrap();
+    assert!(
+        !saved_request
+            .to_ascii_lowercase()
+            .contains("authorization:")
+    );
+}
+
+#[tokio::test]
+async fn draft_rejects_nonstandard_paths_hostnames_and_userinfo_without_io() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    for base in [
+        format!("http://{address}/custom/v1"),
+        format!("http://localhost:{}/v1", address.port()),
+        format!("http://user:password@{address}/v1"),
+        format!("http://{address}/v1?query=1"),
+    ] {
+        assert!(
+            probe_local_models(&base, Some(SECRET), CancellationToken::new())
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(
+        timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

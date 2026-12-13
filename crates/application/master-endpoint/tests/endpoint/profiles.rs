@@ -161,6 +161,47 @@ async fn models_for(client: &mut Client, profile: &ProfileInfo) -> LocalModels {
     models
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn draft_profile_probe_uses_optional_key_and_creates_no_profile() {
+    bounded(async {
+        let master = Master::start().await;
+        let id = CatalogModelId::try_new("local-model").unwrap();
+        master
+            .factory
+            .provider
+            .set_local_models(Ok(vec![LocalModel::try_new(id, Some(4096)).unwrap()]));
+        for codec in [WireCodec::Json, WireCodec::Postcard] {
+            let mut client = Client::paired(&master, codec).await;
+            for (key, status) in [
+                (Some("draft-fixture-key"), LocalModelListStatus::LISTED),
+                (None, LocalModelListStatus::AUTHENTICATION_FAILED),
+            ] {
+                let result = client
+                    .request(ClientBody::ProbeLocalModels(protocol::ProbeLocalModels {
+                        base_url: "http://127.0.0.1:30000/v1".to_owned(),
+                        secret: key
+                            .map(|key| protocol::WriteOnlySecret::new(key.as_bytes().to_vec())),
+                    }))
+                    .await;
+                let ServerBody::ProbedLocalModels(report) = result else {
+                    panic!("expected draft model list, got {result:?}");
+                };
+                assert_eq!(report.status, status);
+                assert_eq!(
+                    report.models.first().map(|model| model.id.as_str()),
+                    key.map(|_| "local-model")
+                );
+            }
+            let profiles = client
+                .request(ClientBody::ListProfiles(ListProfiles::default()))
+                .await;
+            assert!(matches!(profiles, ServerBody::ProfileList(list) if list.profiles.is_empty()));
+        }
+        master.stop().await;
+    })
+    .await;
+}
+
 async fn updated(client: &mut Client, body: UpdateProfile) -> ProfileInfo {
     match client.request(ClientBody::UpdateProfile(body)).await {
         ServerBody::ProfileUpdated(updated) => updated.profile,

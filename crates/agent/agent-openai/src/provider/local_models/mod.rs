@@ -21,9 +21,7 @@ impl LocalModelsEndpoint {
     /// Returns `None` for domains and non-loopback IPs. No hostname is resolved.
     pub(super) fn parse(base_url: &str) -> Option<Self> {
         let parsed = Url::parse(base_url).ok()?;
-        let host = parsed.host_str()?;
-        let address = parse_ip_literal(host)?;
-        if !address.is_loopback() {
+        if !is_loopback(&parsed) {
             return None;
         }
         let base = base_url.trim_end_matches('/');
@@ -36,6 +34,21 @@ impl LocalModelsEndpoint {
             url: Url::parse(&endpoint).ok()?,
         })
     }
+
+    pub(super) fn for_probe(base_url: &str) -> Option<Self> {
+        let mut url = crate::config::parse_base_url(base_url).ok()?;
+        if !is_loopback(&url) || !matches!(url.path(), "" | "/" | "/v1" | "/v1/") {
+            return None;
+        }
+        url.set_path("/v1/models");
+        Some(Self { url })
+    }
+}
+
+fn is_loopback(url: &Url) -> bool {
+    url.host_str()
+        .and_then(parse_ip_literal)
+        .is_some_and(|address| address.is_loopback())
 }
 
 fn parse_ip_literal(host: &str) -> Option<IpAddr> {
@@ -62,20 +75,17 @@ struct ModelEntry {
 pub(super) async fn fetch(
     endpoint: &LocalModelsEndpoint,
     client: &Client,
-    api_key: &str,
+    api_key: Option<&str>,
     cancel: CancellationToken,
 ) -> Result<Vec<agent::LocalModel>, Error> {
-    let response = agent_http_base::until_cancelled(
-        &cancel,
-        client
-            .get(endpoint.url.clone())
-            .bearer_auth(api_key)
-            .header(header::ACCEPT, "application/json")
-            .send(),
-    )
-    .await
-    .map_err(super::http_error)?
-    .map_err(request_error)?;
+    let request = client
+        .get(endpoint.url.clone())
+        .header(header::ACCEPT, "application/json");
+    let request = super::with_key(request, api_key);
+    let response = agent_http_base::until_cancelled(&cancel, request.send())
+        .await
+        .map_err(super::http_error)?
+        .map_err(request_error)?;
     let status = response.status();
     if !status.is_success() {
         if status == agent_http_base::reqwest::StatusCode::NOT_FOUND {

@@ -29,7 +29,9 @@ use work_queue::{
 use crate::wire::errors::malformed_request;
 
 pub(crate) use models::{MODEL_TOKEN_LEN, ModelsRequest, list_models};
-pub(crate) use profile::{add_profile, provider_kind, provider_secret, update_profile};
+pub(crate) use profile::{
+    add_profile, probe_local_models, provider_kind, provider_secret, update_profile,
+};
 pub(crate) use work::{edit_and_resend, generate_title, regenerate, set_active_branch, set_policy};
 
 mod models;

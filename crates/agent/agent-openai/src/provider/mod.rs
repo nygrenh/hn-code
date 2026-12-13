@@ -8,7 +8,7 @@ use crate::{
 use agent::ModelCallRef;
 use agent_http_base::{
     SseDecoder, read_bounded_body,
-    reqwest::{self, Client, Response, header, redirect},
+    reqwest::{self, Client, RequestBuilder, Response, header, redirect},
     retry_after,
 };
 use base::{BoxFuture, BoxStream};
@@ -84,16 +84,7 @@ impl OpenAiProvider {
     /// ```
     pub fn new(config: OpenAiConfig) -> Result<Self, Error> {
         let local_models = LocalModelsEndpoint::parse(config.base_url());
-        let builder = Client::builder().redirect(redirect::Policy::none());
-        let builder = if local_models.is_some() {
-            // A literal loopback endpoint must not inherit process proxy settings.
-            builder.no_proxy()
-        } else {
-            builder
-        };
-        let client = builder.build().map_err(|error| {
-            agent_openai_err!(ClientBuild, "failed to build HTTP client", error)
-        })?;
+        let client = http_client(local_models.is_some())?;
         Ok(Self {
             config,
             client,
@@ -124,6 +115,65 @@ impl fmt::Debug for OpenAiProvider {
 /// constructed. No request is made and no background work is started.
 pub fn model_provider(config: OpenAiConfig) -> Result<Arc<dyn ModelProvider>, Error> {
     Ok(Arc::new(OpenAiProvider::new(config)?))
+}
+
+/// Reads the model list at an unsaved local OpenAI-compatible endpoint.
+///
+/// Only IP-literal loopback HTTP(S) addresses with the root or standard API
+/// base path are accepted. A key, if given, is sent only to that endpoint.
+/// The request is bounded, bypasses proxy settings and never follows redirects.
+///
+/// # Errors
+/// Returns a semantic provider error on authentication, I/O or invalid response.
+/// An unsupported address returns `Ok(None)` without I/O.
+///
+/// # Deadlines and cancellation
+/// The caller owns the deadline. The token cancels the request and dropping the
+/// future closes it. No task is spawned and no state is written.
+///
+/// # Panics
+/// Does not panic.
+pub async fn probe_local_models(
+    base_url: &str,
+    api_key: Option<&str>,
+    cancel: CancellationToken,
+) -> Result<Option<Vec<agent::LocalModel>>, agent::Error> {
+    let Some(endpoint) = LocalModelsEndpoint::for_probe(base_url) else {
+        return Ok(None);
+    };
+    if let Some(key) = api_key {
+        crate::config::validate_api_key(key).map_err(|error| {
+            translate_error(agent_openai_err!(
+                Authentication,
+                "api key is invalid",
+                error
+            ))
+        })?;
+    }
+    let client = http_client(true).map_err(translate_error)?;
+    local_models::fetch(&endpoint, &client, api_key, cancel)
+        .await
+        .map(Some)
+        .map_err(translate_error)
+}
+
+fn http_client(loopback: bool) -> Result<Client, Error> {
+    let builder = Client::builder().redirect(redirect::Policy::none());
+    let builder = if loopback {
+        builder.no_proxy()
+    } else {
+        builder
+    };
+    builder
+        .build()
+        .map_err(|error| agent_openai_err!(ClientBuild, "failed to build HTTP client", error))
+}
+
+fn with_key(request: RequestBuilder, api_key: Option<&str>) -> RequestBuilder {
+    match api_key {
+        Some(key) => request.bearer_auth(key),
+        None => request,
+    }
 }
 
 impl ModelProvider for OpenAiProvider {
@@ -282,13 +332,12 @@ async fn connect(
         input_bytes = request.input_bytes(),
         "provider stream starting"
     );
-    let send = provider
+    let request = provider
         .client
         .post(config.chat_completions_url())
-        .bearer_auth(config.api_key())
         .header(header::ACCEPT, "text/event-stream")
-        .json(&body)
-        .send();
+        .json(&body);
+    let send = with_key(request, config.api_key()).send();
     let response = until_cancelled(cancel, Box::pin(send))
         .await?
         .map_err(request_error)?;

@@ -4,8 +4,8 @@ use crate::prelude::*;
 use master_runtime::{LocalModelsStatus, ModelPageCursor};
 use protocol::{
     AddProfile, Kind, ListLocalModels, ListModels, LocalModelListStatus, LocalModelW, LocalModels,
-    MAX_MODEL_PAGE, ProfileList, ProfileRemoved, ProfileUpdated, RemoveProfile, ServerBody,
-    SetProfileSecret, UpdateProfile, WireError,
+    MAX_MODEL_PAGE, ProbeLocalModels, ProbedLocalModels, ProfileList, ProfileRemoved,
+    ProfileUpdated, RemoveProfile, ServerBody, SetProfileSecret, UpdateProfile, WireError,
 };
 
 use super::{failed, fits, limit};
@@ -134,7 +134,36 @@ pub(super) async fn list_local_models(
         .await
         .map_err(failed(conn, Kind::LIST_LOCAL_MODELS))?;
     let (configured_model, profile_revision, status) = report.into_parts();
-    let (status, models) = match status {
+    let (status, models) = local_models(status);
+    Ok(ServerBody::LocalModels(LocalModels {
+        profile_id: body.profile_id,
+        profile_revision: outbound::profile_revision(profile_revision),
+        configured_model: configured_model.as_str().to_owned(),
+        status,
+        models,
+    }))
+}
+
+pub(super) async fn probe_local_models(
+    conn: &Conn,
+    body: &ProbeLocalModels,
+) -> Result<ServerBody, WireError> {
+    let (base_url, key) = inbound::probe_local_models(body)?;
+    let report = conn
+        .shared
+        .runtime
+        .probe_local_models(&base_url, key)
+        .await
+        .map_err(failed(conn, Kind::PROBE_LOCAL_MODELS))?;
+    let (status, models) = local_models(report);
+    Ok(ServerBody::ProbedLocalModels(ProbedLocalModels {
+        status,
+        models,
+    }))
+}
+
+fn local_models(status: LocalModelsStatus) -> (LocalModelListStatus, Vec<LocalModelW>) {
+    match status {
         LocalModelsStatus::Listed(models) if models.len() <= usize::from(MAX_MODEL_PAGE) => (
             LocalModelListStatus::LISTED,
             models
@@ -146,14 +175,7 @@ pub(super) async fn list_local_models(
                 .collect(),
         ),
         failure => (local_model_failure(failure), Vec::new()),
-    };
-    Ok(ServerBody::LocalModels(LocalModels {
-        profile_id: body.profile_id,
-        profile_revision: outbound::profile_revision(profile_revision),
-        configured_model: configured_model.as_str().to_owned(),
-        status,
-        models,
-    }))
+    }
 }
 
 fn local_model_failure(status: LocalModelsStatus) -> LocalModelListStatus {

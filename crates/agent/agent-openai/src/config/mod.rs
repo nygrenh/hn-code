@@ -48,7 +48,7 @@ impl ReasoningEffort {
 ///
 /// The API key is zeroized on drop and never appears in `Debug`.
 pub struct OpenAiConfig {
-    api_key: Zeroizing<String>,
+    api_key: Option<Zeroizing<String>>,
     model: String,
     base_url: String,
     max_tokens: Option<u32>,
@@ -106,14 +106,36 @@ impl OpenAiConfig {
         model: impl Into<String>,
         base_url: Option<impl Into<String>>,
     ) -> Result<Self, Error> {
-        let api_key = Zeroizing::new(api_key.into());
-        let model = model.into();
         let base_url = base_url
             .map(Into::into)
             .unwrap_or_else(|| String::from(OPENAI_BASE_URL));
-        validate_api_key(&api_key)?;
+        Self::from_parts(Some(Zeroizing::new(api_key.into())), model.into(), base_url)
+    }
+
+    /// Creates settings for an endpoint that does not require an API key.
+    ///
+    /// # Errors
+    /// Returns `InvalidConfig` for invalid model or endpoint values. No I/O occurs.
+    ///
+    /// # Panics
+    /// Does not panic.
+    pub fn try_new_without_api_key(
+        model: impl Into<String>,
+        base_url: impl Into<String>,
+    ) -> Result<Self, Error> {
+        Self::from_parts(None, model.into(), base_url.into())
+    }
+
+    fn from_parts(
+        api_key: Option<Zeroizing<String>>,
+        model: String,
+        base_url: String,
+    ) -> Result<Self, Error> {
+        if let Some(key) = &api_key {
+            validate_api_key(key)?;
+        }
         validate_nonempty_bounded(&model, MAX_MODEL_BYTES, "model")?;
-        validate_base_url(&base_url)?;
+        parse_base_url(&base_url)?;
         Ok(Self {
             api_key,
             model,
@@ -179,8 +201,8 @@ impl OpenAiConfig {
         self
     }
 
-    pub(crate) fn api_key(&self) -> &str {
-        &self.api_key
+    pub(crate) fn api_key(&self) -> Option<&str> {
+        self.api_key.as_ref().map(|key| key.as_str())
     }
 
     /// Returns the configured model name.
@@ -232,7 +254,7 @@ impl fmt::Debug for OpenAiConfig {
     }
 }
 
-fn validate_api_key(value: &str) -> Result<(), Error> {
+pub(crate) fn validate_api_key(value: &str) -> Result<(), Error> {
     validate_nonempty_bounded(value, MAX_API_KEY_BYTES, "api key")?;
     if !value.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
         return Err(agent_openai_err!(
@@ -259,7 +281,7 @@ fn validate_nonempty_bounded(value: &str, max: usize, label: &str) -> Result<(),
     Ok(())
 }
 
-fn validate_base_url(value: &str) -> Result<(), Error> {
+pub(crate) fn parse_base_url(value: &str) -> Result<Url, Error> {
     validate_nonempty_bounded(value, MAX_BASE_URL_BYTES, "base URL")?;
     let parsed = Url::parse(value)
         .map_err(|error| agent_openai_err!(InvalidConfig, "base URL is invalid", error))?;
@@ -272,5 +294,5 @@ fn validate_base_url(value: &str) -> Result<(), Error> {
     {
         return Err(agent_openai_err!(InvalidConfig, "base URL is invalid"));
     }
-    Ok(())
+    Ok(parsed)
 }

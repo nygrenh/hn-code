@@ -271,6 +271,7 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
         ClientBody::RemoveProfile(body) => profiles::remove(conn, &body).await,
         ClientBody::ListModels(body) => profiles::list_models(conn, &body).await,
         ClientBody::ListLocalModels(body) => profiles::list_local_models(conn, &body).await,
+        ClientBody::ProbeLocalModels(body) => profiles::probe_local_models(conn, &body).await,
         ClientBody::EnqueueTurn(body) => {
             let request = inbound::enqueue_turn(&body, conn.queue_actor())?;
             let adoption = queue::Adoption::of(

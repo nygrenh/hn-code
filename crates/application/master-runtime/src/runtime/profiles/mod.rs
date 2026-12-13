@@ -1,14 +1,14 @@
 //! Model profiles and provider model catalogues.
 use crate::prelude::*;
 
-use catalog::{Actor, ModelProfile, PageLimit, ProfileListing, ProviderKind};
+use catalog::{Actor, BaseUrl, ModelProfile, PageLimit, ProfileListing, ProviderKind};
 use id_base::{IdempotencyKey, ProfileId};
 use key_store::WriteOnlySecret;
 
 use super::MasterRuntime;
 use crate::{
-    AddProfile, CommandOutcome, LocalModelsReport, ModelPage, ModelPageCursor, ModelQuery,
-    UpdateProfile, profiles,
+    AddProfile, CommandOutcome, LocalModelsReport, LocalModelsStatus, ModelPage, ModelPageCursor,
+    ModelQuery, UpdateProfile, profiles,
 };
 
 impl MasterRuntime {
@@ -140,6 +140,28 @@ impl MasterRuntime {
         profile_id: ProfileId,
     ) -> Result<LocalModelsReport, Error> {
         self.models.list_local_models(profile_id).await
+    }
+
+    /// Reads the model list for an unsaved local compatible endpoint. The
+    /// address and optional key are used for this request only.
+    ///
+    /// # Errors
+    /// Returns an operational provider error if the check cannot run.
+    /// Endpoint and authentication failures are represented in the result.
+    ///
+    /// # Deadlines and cancellation
+    /// The interactive catalogue deadline bounds the operation. Dropping the
+    /// future cancels the I/O. There is no retry, persisted state, or background
+    /// work left to clean up. Concurrent probes have no ordering guarantee.
+    ///
+    /// # Panics
+    /// Does not panic.
+    pub async fn probe_local_models(
+        &self,
+        base_url: &BaseUrl,
+        api_key: Option<&str>,
+    ) -> Result<LocalModelsStatus, Error> {
+        self.models.probe_local_models(base_url, api_key).await
     }
 
     /// Lists one page of `kind`'s model catalogue, filtered by `query`, in the

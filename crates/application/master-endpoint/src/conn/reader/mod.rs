@@ -468,6 +468,7 @@ fn is_read(body: &ClientBody) -> bool {
             | ClientBody::ListProfiles(_)
             | ClientBody::ListModels(_)
             | ClientBody::ListLocalModels(_)
+            | ClientBody::ProbeLocalModels(_)
             | ClientBody::ListQueue(_)
             | ClientBody::GetWorkItem(_)
             | ClientBody::ListApprovals(_)

@@ -4,9 +4,6 @@ use crate::prelude::*;
 use agent_openai::{OpenAiConfig, ReasoningEffort};
 use catalog::{ModelProfile, ReasoningConfig, ReasoningEffort as ProfileEffort};
 
-/// Sent as the bearer token for profiles stored without a secret (local servers).
-const NO_SECRET_KEY: &str = "unused";
-
 /// Maps an OpenAI-compatible profile and its key to adapter settings.
 ///
 /// # Errors
@@ -19,11 +16,13 @@ pub(crate) fn openai_config(
 ) -> Result<OpenAiConfig, Error> {
     let parts = profile.parts();
     let base_url = parts.base_url.as_ref().map(|url| url.as_str().to_owned());
-    let mut config = OpenAiConfig::try_new_with_base_url(
-        key.unwrap_or(NO_SECRET_KEY),
-        parts.model.as_str(),
-        base_url,
-    )
+    let mut config = match (key, base_url) {
+        (None, Some(url)) => OpenAiConfig::try_new_without_api_key(parts.model.as_str(), url),
+        // Keep the existing hosted-profile behavior when no key was stored.
+        (key, url) => {
+            OpenAiConfig::try_new_with_base_url(key.unwrap_or("unused"), parts.model.as_str(), url)
+        }
+    }
     .map_err(refused)?;
     let params = parts.params;
     if let Some(tokens) = params.max_output_tokens {

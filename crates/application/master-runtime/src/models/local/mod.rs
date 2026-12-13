@@ -1,10 +1,10 @@
 //! A read-only probe of a saved profile's local endpoint.
 use crate::prelude::*;
 
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 use agent::{LocalModel, re_exports::CancellationToken};
-use catalog::{ModelName, ProviderKind, Revision};
+use catalog::{BaseUrl, ModelName, ProviderKind, Revision};
 use id_base::ProfileId;
 
 use super::Resolver;
@@ -68,19 +68,8 @@ impl Resolver {
         };
         let status = match provider {
             Some(provider) => {
-                let timeout = self
-                    .shared
-                    .config
-                    .parts()
-                    .catalog_fetch_timeout
-                    .min(LOCAL_MODEL_CHECK_MAX);
-                let probe = provider.local_models(CancellationToken::new());
-                match tokio::time::timeout(timeout, probe).await {
-                    Ok(Ok(Some(models))) => LocalModelsStatus::Listed(models),
-                    Ok(Ok(None)) => LocalModelsStatus::Unsupported,
-                    Ok(Err(error)) => probe_failure(error)?,
-                    Err(_elapsed) => LocalModelsStatus::TimedOut,
-                }
+                self.observe_probe(provider.local_models(CancellationToken::new()))
+                    .await?
             }
             None => LocalModelsStatus::Unsupported,
         };
@@ -89,6 +78,37 @@ impl Resolver {
             profile_revision: parts.revision,
             status,
         })
+    }
+
+    pub(crate) async fn probe_local_models(
+        &self,
+        base_url: &BaseUrl,
+        api_key: Option<&str>,
+    ) -> Result<LocalModelsStatus, Error> {
+        let probe = self.shared.ports.providers.probe_local_models(
+            base_url,
+            api_key,
+            CancellationToken::new(),
+        );
+        self.observe_probe(probe).await
+    }
+
+    async fn observe_probe(
+        &self,
+        probe: impl Future<Output = Result<Option<Vec<LocalModel>>, agent::Error>>,
+    ) -> Result<LocalModelsStatus, Error> {
+        let timeout = self
+            .shared
+            .config
+            .parts()
+            .catalog_fetch_timeout
+            .min(LOCAL_MODEL_CHECK_MAX);
+        match tokio::time::timeout(timeout, probe).await {
+            Ok(Ok(Some(models))) => Ok(LocalModelsStatus::Listed(models)),
+            Ok(Ok(None)) => Ok(LocalModelsStatus::Unsupported),
+            Ok(Err(error)) => probe_failure(error),
+            Err(_elapsed) => Ok(LocalModelsStatus::TimedOut),
+        }
     }
 }
 

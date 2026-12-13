@@ -3,13 +3,13 @@ use crate::prelude::*;
 
 use std::{fmt, path::Path, sync::Arc};
 
-use agent::{ModelProvider, ToolRegistry};
-use base::BoxError;
+use agent::{LocalModel, ModelProvider, ToolRegistry};
+use base::{BoxError, BoxFuture};
 use blobs::BlobStore;
-use catalog::{MasterStore, ModelProfile};
+use catalog::{BaseUrl, MasterStore, ModelProfile};
 use exec::CommandExecutor;
 use key_store::{KeyStore, ProviderSecret};
-use runtime_base::BlockingPool;
+use runtime_base::{BlockingPool, CancellationToken};
 use session::SessionStore;
 use session_runtime::{SessionBlobs, SessionSpools, StoreBlobs};
 use worktree::Workspace;
@@ -40,6 +40,28 @@ pub trait ModelProviderFactory: Send + Sync {
         profile: &ModelProfile,
         secret: Option<&ProviderSecret>,
     ) -> Result<Option<Arc<dyn ModelProvider>>, Error>;
+
+    /// Fetches models from an unsaved local compatible endpoint. The default
+    /// reports no discovery support.
+    ///
+    /// # Errors
+    /// Provider errors describe authentication, I/O or malformed responses.
+    /// An unsupported endpoint returns `Ok(None)` without I/O.
+    ///
+    /// # Deadlines and cancellation
+    /// The caller sets the deadline. Implementations must cancel on token or
+    /// future drop, perform no background work and keep no settings or key.
+    ///
+    /// # Panics
+    /// Does not panic.
+    fn probe_local_models<'a>(
+        &'a self,
+        _base_url: &'a BaseUrl,
+        _api_key: Option<&'a str>,
+        _cancel: CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<Vec<LocalModel>>, agent::Error>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Opens the blob store of one session directory.

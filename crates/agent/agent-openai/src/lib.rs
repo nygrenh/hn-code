@@ -27,7 +27,7 @@ error_base::define_error!(
 );
 
 pub use config::{OpenAiConfig, ReasoningEffort};
-pub use provider::{OpenAiProvider, model_provider};
+pub use provider::{OpenAiProvider, model_provider, probe_local_models};
 
 mod assemble;
 mod config;

@@ -4,8 +4,11 @@ use crate::prelude::*;
 
 use std::sync::Arc;
 
-use agent::ModelProvider;
-use catalog::{ModelProfile, ProviderKind, ProviderSettings};
+use agent::{
+    LocalModel, ModelProvider,
+    re_exports::{BoxFuture, CancellationToken},
+};
+use catalog::{BaseUrl, ModelProfile, ProviderKind, ProviderSettings};
 use key_store::ProviderSecret;
 use master_runtime::{ModelCatalogs, ModelProviderFactory};
 use observe_base::tracing::warn;
@@ -24,6 +27,19 @@ pub(crate) const KINDS: &[ProviderKind] = ProviderKind::ALL;
 pub(crate) struct Providers;
 
 impl ModelProviderFactory for Providers {
+    fn probe_local_models<'a>(
+        &'a self,
+        base_url: &'a BaseUrl,
+        api_key: Option<&'a str>,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<Vec<LocalModel>>, agent::Error>> {
+        Box::pin(agent_openai::probe_local_models(
+            base_url.as_str(),
+            api_key,
+            cancel,
+        ))
+    }
+
     fn build(
         &self,
         profile: &ModelProfile,

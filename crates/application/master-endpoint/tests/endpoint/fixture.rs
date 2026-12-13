@@ -16,7 +16,7 @@ use agent::{
     re_exports::{BoxStream, CancellationToken},
 };
 use blobs_fs::{FileBlobStore, FsLimits};
-use catalog::{KeyStoreBackend, MasterDisplayName, ModelProfile, ProviderKind};
+use catalog::{BaseUrl, KeyStoreBackend, MasterDisplayName, ModelProfile, ProviderKind};
 use hn_code_master_endpoint::{
     Accepted, BlobReader, DeviceConnections, Endpoint, EndpointConfig, EndpointConfigParts,
     RawListener, RawReader, RawWriter, RecvOutcome, StoreBlobReader, StoreUploads, UploadFault,
@@ -187,6 +187,26 @@ pub(crate) struct FakeFactory {
 }
 
 impl ModelProviderFactory for FakeFactory {
+    fn probe_local_models<'a>(
+        &'a self,
+        base_url: &'a BaseUrl,
+        api_key: Option<&'a str>,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<Vec<LocalModel>>, agent::Error>> {
+        match (base_url.as_str(), api_key) {
+            ("http://127.0.0.1:30000/v1", Some("draft-fixture-key")) => {
+                self.provider.local_models(cancel)
+            }
+            ("http://127.0.0.1:30000/v1", _) => Box::pin(async {
+                Err(agent::Error::new(
+                    agent::ErrorKind::Authentication,
+                    "test key rejected",
+                ))
+            }),
+            _ => Box::pin(async { Ok(None) }),
+        }
+    }
+
     fn build(
         &self,
         _profile: &ModelProfile,

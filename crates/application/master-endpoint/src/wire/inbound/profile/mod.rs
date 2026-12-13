@@ -142,3 +142,15 @@ pub(crate) fn provider_secret(
         key_store::WriteOnlySecret::new(secret.expose().to_vec()),
     )
 }
+
+pub(crate) fn probe_local_models(
+    body: &protocol::ProbeLocalModels,
+) -> Result<(BaseUrl, Option<&str>), WireError> {
+    let url = check("base_url", BaseUrl::try_from(body.base_url.as_str()))?;
+    let key = body
+        .secret
+        .as_ref()
+        .map(|secret| check("secret", std::str::from_utf8(secret.expose())))
+        .transpose()?;
+    Ok((url, key))
+}
