@@ -20,6 +20,12 @@ use std::{collections::VecDeque, fmt, future::Future, pin::Pin, sync::Arc};
 use local_models::LocalModelsEndpoint;
 mod local_models;
 
+/// Fuzz-only entry point for the private local model list parser.
+#[cfg(feature = "fuzzing")]
+pub(crate) fn fuzz_parse_local_models(body: &[u8]) {
+    local_models::fuzz_parse_models(body);
+}
+
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 // Equals the largest blob a reply could become.
 const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;

@@ -25,3 +25,8 @@ pub fn parse_sse_bytes(bytes: &[u8]) {
 pub fn parse_response_bytes(bytes: &[u8]) {
     let _error = status_error(StatusCode::BAD_REQUEST, None, bytes);
 }
+
+/// Runs the bounded local model-list JSON parser over `bytes`.
+pub fn parse_local_models_bytes(bytes: &[u8]) {
+    crate::provider::fuzz_parse_local_models(bytes);
+}

@@ -6,4 +6,5 @@ use libfuzzer_sys::fuzz_target;
 // HTTP response. Must never panic.
 fuzz_target!(|data: &[u8]| {
     agent_openai::fuzz_support::parse_response_bytes(data);
+    agent_openai::fuzz_support::parse_local_models_bytes(data);
 });

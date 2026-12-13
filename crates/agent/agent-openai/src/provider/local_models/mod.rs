@@ -149,5 +149,11 @@ fn parse_models(body: &[u8]) -> Result<Vec<agent::LocalModel>, Error> {
         .collect()
 }
 
+/// Exercises the private model-list parser from the fuzz-only adapter surface.
+#[cfg(feature = "fuzzing")]
+pub(super) fn fuzz_parse_models(body: &[u8]) {
+    let _result = parse_models(body);
+}
+
 #[cfg(test)]
 mod tests;

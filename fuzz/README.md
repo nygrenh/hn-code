@@ -2,7 +2,8 @@
 
 `cargo-fuzz`/`libfuzzer-sys` targets for hn-code's untrusted-input parsers:
 shared provider SSE framing, OpenAI response parsing, OpenRouter stream and
-model-catalogue parsing, money/price decimal parsing, the postcard wire
+model-catalogue parsing, local OpenAI-compatible `/v1/models` list parsing,
+money/price decimal parsing, the postcard wire
 codec, stored event records, secure-channel handshake framing and decryption,
 key-store record parsing, worktree branch-name validation, and ID parsing.
 
@@ -30,3 +31,8 @@ nix develop .#fuzz --command cargo fuzz run --fuzz-dir fuzz <target_name> \
 List targets with `nix develop .#fuzz --command cargo fuzz list --fuzz-dir fuzz`.
 Each target's goal is simply: never panic on arbitrary bytes, only ever return
 `Ok` or a semantic `Err`.
+
+`openai_response_parse` exercises both OpenAI error-body classification and
+the private bounded parser for local `/v1/models` responses. Its seeds include
+a valid list, absent optional context size, duplicate ids, an invalid context
+size, and a malformed envelope.
