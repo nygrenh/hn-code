@@ -21,6 +21,7 @@ pub(crate) enum ValidationIssue {
     NameTaken,
     Model,
     BaseUrl,
+    LocalAddress,
     KeyRequired,
     ReplacementKeyRequired,
     Params(ParamsIssue),
@@ -38,6 +39,9 @@ impl ValidationIssue {
             Self::NameTaken => "A profile with that name already exists; choose another",
             Self::Model => "Choose a model or type its id",
             Self::BaseUrl => "Enter a server address starting with http:// or https://",
+            Self::LocalAddress => {
+                "Use a local server address with a loopback IP and a root or /v1 path"
+            }
             Self::KeyRequired => "Enter your OpenRouter API key",
             Self::ReplacementKeyRequired => "Type the new API key",
             Self::Params(issue) => issue.text(),
@@ -75,7 +79,16 @@ impl Validate for ProfileForm {
             Some(_) => {}
         }
         if !address_valid(self.base_url.trim()) {
-            push(Field::BaseUrl, ValidationIssue::BaseUrl);
+            push(
+                Field::BaseUrl,
+                if self.local_server {
+                    ValidationIssue::LocalAddress
+                } else {
+                    ValidationIssue::BaseUrl
+                },
+            );
+        } else if self.local_server && self.base_url.trim().is_empty() {
+            push(Field::BaseUrl, ValidationIssue::LocalAddress);
         }
         if self.secret.is_blank() {
             if self.editing.is_none() && self.is_openrouter() {
@@ -85,6 +98,17 @@ impl Validate for ProfileForm {
             }
         }
         if self.model.trim().is_empty() {
+            push(Field::Model, ValidationIssue::Model);
+        } else if self.local_server
+            && self.editing.is_none()
+            && !self.local_probe_result.as_ref().is_some_and(|result| {
+                result.status == client_state::view::LocalModelListStatus::Listed
+                    && result
+                        .models
+                        .iter()
+                        .any(|model| model.id == self.model.trim())
+            })
+        {
             push(Field::Model, ValidationIssue::Model);
         }
         if let Err(issue) = self.params.limits() {

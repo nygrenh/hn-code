@@ -79,6 +79,11 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                 "Custom address (optional)",
                 "Only change this if you use a proxy in front of OpenRouter.",
             )
+        } else if form.local_server {
+            (
+                "Local server address",
+                "This address is reached from the master machine. Use a loopback IP such as 127.0.0.1 for a server running beside the master.",
+            )
         } else {
             (
                 "Server address (optional)",
@@ -91,8 +96,27 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             label,
             Some(help),
             error,
-            input(l, OPENAI_URL, &form.base_url, ProfilesMsg::BaseUrl).id("profile-address"),
+            input(
+                l,
+                if form.local_server {
+                    client_state::view::NINFER_LOCAL_BASE_URL
+                } else {
+                    OPENAI_URL
+                },
+                &form.base_url,
+                ProfilesMsg::BaseUrl,
+            )
+            .id("profile-address"),
         ));
+        if form.local_server && form.base_url != client_state::view::NINFER_LOCAL_BASE_URL {
+            items.push(small(
+                l,
+                "Use NInfer address",
+                Some(ProfilesMsg::BaseUrl(
+                    client_state::view::NINFER_LOCAL_BASE_URL.to_owned(),
+                )),
+            ));
+        }
     }
     if !form.editing_form() {
         items.insert(0, intro(l, "How should the master reach the provider?"));
@@ -100,6 +124,47 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             l.label("Your key stays on the master.", 11.5, p.faint)
                 .into(),
         );
+    }
+    if form.local_server {
+        items.push(small(
+            l,
+            if form.local_probe_asked.is_some() {
+                "Finding models…"
+            } else {
+                "Find models"
+            },
+            (form.local_probe_asked.is_none() && !form.base_url.trim().is_empty())
+                .then_some(ProfilesMsg::ProbeLocalModels),
+        ));
+        if form.local_probe_failed {
+            items.push(l.label("Could not reach this local model server. Check the address and key, then try again.", 12.0, p.red).into());
+        }
+        if let Some(result) = &form.local_probe_result {
+            use client_state::view::LocalModelListStatus;
+            if result.status == LocalModelListStatus::Listed {
+                items.push(
+                    l.label(
+                        format!(
+                            "Found {} model{}.",
+                            result.models.len(),
+                            if result.models.len() == 1 { "" } else { "s" }
+                        ),
+                        12.0,
+                        p.green,
+                    )
+                    .into(),
+                );
+            } else {
+                items.push(
+                    l.label(
+                        client_present::local_model_list_status(result.status).headline,
+                        12.0,
+                        p.amber,
+                    )
+                    .into(),
+                );
+            }
+        }
     }
     stack(items)
 }

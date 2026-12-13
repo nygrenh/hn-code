@@ -57,7 +57,7 @@ pub(crate) fn view<'a>(
     state: &'a super::ProfileForm,
 ) -> Option<Element<'a, Message>> {
     let body = if state.wizard {
-        page::page(app, l, state)
+        page::page(app, l, owner, state)
     } else if state.editing_form() {
         edit::view(app, l, owner, state)
     } else {

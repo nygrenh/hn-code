@@ -74,6 +74,9 @@ impl Attempt {
 
 impl App {
     pub(crate) fn profile_event(&mut self, event: &ClientEvent) -> bool {
+        if self.local_probe_event(event) {
+            return true;
+        }
         if self.local_models_event(event) {
             return true;
         }
@@ -228,6 +231,7 @@ impl App {
             return;
         }
         let complete = submission.current().is_none();
+        let local_server = form.local_server;
         form.phase_key = None;
         form.acknowledge(profile);
         let created = form
@@ -240,8 +244,18 @@ impl App {
             form.replace_key = false;
         }
         let key_only = form.key_only;
+        let hold_for_local_check = complete && local_server && form.wizard;
+        if hold_for_local_check {
+            form.local_saved_profile = Some(profile.clone());
+            form.submission = None;
+        }
         self.update_listed_profile(profile);
         if complete {
+            if hold_for_local_check {
+                let _ = self.check_local_models(owner, profile.id.master(), *profile.id.id());
+                let _ = self.refresh_offers(profile.id.master());
+                return;
+            }
             if self.complete_form(owner, created)
                 && key_only
                 && let Some(parent) = parent

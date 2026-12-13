@@ -101,8 +101,15 @@ fn cards<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message
             l,
             "OpenAI-compatible",
             "OpenAI itself, or any server that speaks the same API, including local ones.",
-            form.kind == Some(ProviderKind::OpenAi),
+            form.kind == Some(ProviderKind::OpenAi) && !form.local_server,
             msg(ProfilesMsg::Kind(choice)),
+        ));
+        col = col.push(choice_card(
+            l,
+            "Local model server",
+            "Find models on a local OpenAI-compatible server before saving.",
+            form.kind == Some(ProviderKind::OpenAi) && form.local_server,
+            msg(ProfilesMsg::LocalServer),
         ));
     }
     let error = shown(app, form, Step::Provider, Field::Provider);

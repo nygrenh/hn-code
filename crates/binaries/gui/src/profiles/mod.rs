@@ -10,7 +10,8 @@ use std::time::Instant;
 
 use client_state::re_exports::{IdempotencyKey, MasterId, ProfileId};
 use client_state::view::{
-    IntentFailure, IntentId, LocalModelsView, ModelView, ProfileView, ProviderKind, Q,
+    IntentFailure, IntentId, LocalModelsView, ModelView, ProbedLocalModelsView, ProfileView,
+    ProviderKind, Q,
 };
 
 use crate::app::LayerId;
@@ -35,6 +36,7 @@ mod check;
 mod edit;
 mod kind;
 mod local_check;
+mod local_probe;
 mod models;
 mod params;
 mod replies;
@@ -87,6 +89,8 @@ pub(crate) struct ProfileForm {
     pub(crate) flow: Flow,
     pub(crate) steps: Vec<Step>,
     pub(crate) submission: Option<Submission<Task, submit::SubmitIssue>>,
+    /// The OpenAI-compatible draft was started from the local-server choice.
+    pub(crate) local_server: bool,
     draft: Draft<ProfileValues>,
     phase_key: Option<IdempotencyKey>,
     /// The profile being edited; `None` adds one.
@@ -118,6 +122,15 @@ pub(crate) struct ProfileForm {
     pub(crate) fallback_search: ModelSearch,
     /// The one pending or most recent saved-profile model check.
     pub(crate) local_model_check: Option<LocalModelCheck>,
+    /// Profile saved while the local endpoint is being checked after writes.
+    pub(crate) local_saved_profile: Option<ProfileView>,
+    /// Latest one-shot discovery attempt for the unsaved endpoint.
+    pub(crate) local_probe_asked: Option<IntentId>,
+    pub(crate) local_probe_result: Option<ProbedLocalModelsView>,
+    pub(crate) local_probe_failed: bool,
+    /// Context size reported for the selected local model, if known.
+    pub(crate) reported_context: Option<u32>,
+    pub(crate) use_reported_context: bool,
     /// The last outcome shown on the list.
     pub(crate) note: Option<ProfileFeedback>,
 }
@@ -174,6 +187,7 @@ impl Default for ProfileForm {
             flow: Flow::new(&[]),
             steps: Vec::new(),
             submission: None,
+            local_server: false,
             draft: Draft::new(ProfileValues::default(), ProfileValues::default()),
             phase_key: None,
             editing: None,
@@ -192,6 +206,12 @@ impl Default for ProfileForm {
             search: ModelSearch::default(),
             fallback_search: ModelSearch::default(),
             local_model_check: None,
+            local_saved_profile: None,
+            local_probe_asked: None,
+            local_probe_result: None,
+            local_probe_failed: false,
+            reported_context: None,
+            use_reported_context: false,
             note: None,
         }
     }
@@ -211,6 +231,8 @@ pub(crate) enum ProfilesMsg {
     Master(MasterChoice),
     Name(String),
     Kind(KindChoice),
+    /// Chooses the local OpenAI-compatible server preset.
+    LocalServer,
     Model(String),
     /// Catalogue search text of the model step.
     Query(String),
@@ -247,6 +269,16 @@ pub(crate) enum ProfilesMsg {
     Refresh(MasterId),
     /// Checks models through one saved OpenAI-compatible profile.
     CheckModels(LayerId, MasterId, ProfileId),
+    /// Discovers models through the draft local endpoint before saving.
+    ProbeLocalModels,
+    /// Adopts the sole model reported instead of the configured local model.
+    UseSavedSuggestion(String),
+    /// Opens key replacement for the saved profile after an auth check failure.
+    ReplaceSavedKey,
+    /// Selects one model returned by local endpoint discovery.
+    LocalModel(client_state::view::LocalModelView),
+    /// Opts in to a discovered context size.
+    UseReportedContext(bool),
     /// Starts editing a listed profile.
     EditStart(LayerId, MasterId, ProfileId),
     /// Starts replacing a profile's key from the list.

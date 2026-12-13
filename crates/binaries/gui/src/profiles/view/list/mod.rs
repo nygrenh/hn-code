@@ -88,6 +88,11 @@ fn profile_line<'a>(
                 let available = result.models.iter().any(|model| model.id == profile.model);
                 if available {
                     "Configured model is available".to_owned()
+                } else if let [only] = result.models.as_slice() {
+                    format!(
+                        "Configured model is not listed. This server reports one model: {}. Edit this profile to use it.",
+                        only.id
+                    )
                 } else {
                     "Configured model is not listed".to_owned()
                 }

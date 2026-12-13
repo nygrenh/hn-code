@@ -52,6 +52,24 @@ impl App {
             ProfilesMsg::CheckModels(owner, master, profile) => {
                 return self.check_local_models(owner, master, profile);
             }
+            ProfilesMsg::ProbeLocalModels => {
+                let Some(owner) = self.layers.profile_owner() else {
+                    return Task::none();
+                };
+                return self.probe_local_models(owner);
+            }
+            ProfilesMsg::UseSavedSuggestion(model) => {
+                let Some(owner) = self.layers.profile_owner() else {
+                    return Task::none();
+                };
+                return self.use_saved_suggestion(owner, &model);
+            }
+            ProfilesMsg::ReplaceSavedKey => {
+                let Some(owner) = self.layers.profile_owner() else {
+                    return Task::none();
+                };
+                return self.replace_saved_local_key(owner);
+            }
             ProfilesMsg::Tick(now) => {
                 self.models_tick(now);
                 return Task::none();
@@ -97,6 +115,8 @@ impl ProfileForm {
         match message {
             ProfilesMsg::Master(choice) if !editing => {
                 self.master = Some(choice.0);
+                self.clear_local_probe();
+                self.clear_automatic_context();
                 self.search = ModelSearch::default();
                 self.fallback_search = ModelSearch::default();
             }
@@ -106,13 +126,58 @@ impl ProfileForm {
             }
             ProfilesMsg::Kind(choice) if !editing => {
                 self.kind = Some(choice.0);
+                self.local_server = false;
+                self.clear_local_probe();
+                self.clear_automatic_context();
                 self.params.fit(choice.0);
                 self.search = ModelSearch::default();
                 self.fallback_search = ModelSearch::default();
             }
+            ProfilesMsg::LocalServer if !editing => {
+                self.kind = Some(client_state::view::ProviderKind::OpenAi);
+                self.local_server = true;
+                if self.base_url.is_empty() {
+                    self.base_url = client_state::view::NINFER_LOCAL_BASE_URL.to_owned();
+                }
+                self.clear_local_probe();
+                self.clear_automatic_context();
+                self.params.fit(client_state::view::ProviderKind::OpenAi);
+                self.search = ModelSearch::default();
+                self.fallback_search = ModelSearch::default();
+                self.reported_context = None;
+            }
             ProfilesMsg::Model(text) => {
                 self.model = text;
+                self.reported_context = None;
                 self.rename();
+            }
+            ProfilesMsg::LocalModel(model) => {
+                if !self.local_probe_result.as_ref().is_some_and(|result| {
+                    result.status == client_state::view::LocalModelListStatus::Listed
+                        && result.models.contains(&model)
+                }) {
+                    return;
+                }
+                self.clear_automatic_context();
+                self.model = model.id;
+                self.reported_context = model.context_window_tokens;
+                if self.use_reported_context {
+                    let context = model.context_window_tokens;
+                    self.params.prefill(context, None);
+                }
+                self.rename();
+            }
+            ProfilesMsg::UseReportedContext(on) => {
+                self.use_reported_context = on;
+                if on {
+                    let context = self.reported_context;
+                    self.params.prefill(context, None);
+                } else if self
+                    .reported_context
+                    .is_some_and(|tokens| self.params.context_window == tokens.to_string())
+                {
+                    self.params.context_window.clear();
+                }
             }
             ProfilesMsg::Query(text) => {
                 self.query = text;
@@ -123,8 +188,15 @@ impl ProfileForm {
                 self.schedule_search(Picker::Fallback);
             }
             ProfilesMsg::Manual(open) => self.manual = open,
-            ProfilesMsg::BaseUrl(text) => self.base_url = text,
-            ProfilesMsg::Secret(text) => self.secret = text,
+            ProfilesMsg::BaseUrl(text) => {
+                self.base_url = text;
+                self.clear_automatic_context();
+                self.clear_local_probe();
+            }
+            ProfilesMsg::Secret(text) => {
+                self.secret = text;
+                self.clear_local_probe();
+            }
             ProfilesMsg::ShowKey(on) => self.show_key = on,
             ProfilesMsg::ReplaceKey(on) => {
                 self.replace_key = on;
@@ -175,5 +247,16 @@ impl ProfileForm {
         if !self.name_typed {
             self.name = self.derived_name();
         }
+    }
+
+    fn clear_automatic_context(&mut self) {
+        if self.use_reported_context
+            && self
+                .reported_context
+                .is_some_and(|tokens| self.params.context_window == tokens.to_string())
+        {
+            self.params.context_window.clear();
+        }
+        self.reported_context = None;
     }
 }

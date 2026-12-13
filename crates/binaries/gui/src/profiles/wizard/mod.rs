@@ -36,8 +36,44 @@ impl App {
                 Task::none()
             };
         }
+        if let Some(profile) = form.local_saved_profile.as_ref().map(|saved| saved.id) {
+            if nav == Nav::Primary {
+                let waiting = self
+                    .layers
+                    .profiles()
+                    .is_some_and(|form| !form.saved_local_model_verified());
+                if !waiting {
+                    let saved = self
+                        .layers
+                        .profiles()
+                        .and_then(|form| form.local_saved_profile.clone());
+                    let parent = self.layers.parent_of(owner);
+                    let has_wizard_parent =
+                        parent.is_some_and(|parent| self.layers.wizard_at(parent).is_some());
+                    self.complete_form(
+                        owner,
+                        Some(crate::app::FlowResult::ProfileCreated(profile)),
+                    );
+                    if !has_wizard_parent && let Some(saved) = saved {
+                        let task = self.wizard_open(
+                            crate::projects::wizard::Kind::Session,
+                            Some(saved.id.master()),
+                        );
+                        if let Some(wizard) = self.layers.wizard_mut() {
+                            wizard.accept_profile(crate::projects::wizard::choice_of(&saved));
+                        }
+                        return task;
+                    }
+                }
+                return Task::none();
+            }
+            return Task::none();
+        }
         if !form.wizard {
             return Task::none();
+        }
+        if form.key_only && nav == Nav::Primary {
+            return self.save_profile(owner);
         }
         if form.submitting() {
             if nav == Nav::Primary {

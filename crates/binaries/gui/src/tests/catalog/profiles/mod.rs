@@ -6,15 +6,16 @@ use crate::prelude::*;
 use client_state::re_exports::ProfileId;
 use client_state::view::{
     ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, LocalModelListStatus,
-    LocalModelView, LocalModelsView, Mutation, ProfileParams, ProfileView, ProviderKind,
-    ProviderView, Q, ReadRequest, Replayed, RpcCode, RpcFailure, RpcFailureDetail, SecretBytes,
+    LocalModelView, LocalModelsView, Mutation, ProbedLocalModelsView, ProfileParams, ProfileView,
+    ProviderKind, ProviderView, Q, ReadRequest, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
+    SecretBytes,
 };
 
 use crate::app::{App, Message};
 use crate::connection::SecretText;
 use crate::form::{Failure, PhaseState};
 use crate::profiles::SubmitIssue;
-use crate::profiles::{KindChoice, ProfilesMsg};
+use crate::profiles::{KindChoice, LocalModelCheck, ProfilesMsg};
 use crate::wizard::Nav;
 
 use super::{Recorder, demo, reply, two_masters};
@@ -174,6 +175,231 @@ fn a_profile_is_created_then_its_key_is_stored_and_dropped() {
     assert!(!app.layers.profiles().unwrap().wizard);
     assert_key_dropped(&app);
     drop(app.view());
+}
+
+#[test]
+fn local_profile_is_checked_after_the_profile_and_key_are_saved() {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    add(&mut app);
+    pm(&mut app, ProfilesMsg::LocalServer);
+    pm(&mut app, ProfilesMsg::Name("fast".into()));
+    pm(&mut app, ProfilesMsg::Model("local-model".into()));
+    pm(&mut app, ProfilesMsg::Secret(SecretText::new(KEY.into())));
+    pm(&mut app, ProfilesMsg::ProbeLocalModels);
+    let (probe_id, probe) = only_intent(&recorder);
+    assert!(matches!(probe, Intent::ProbeLocalModels { .. }));
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: probe_id,
+        status: IntentStatus::Completed(IntentReply::ProbedLocalModels(Box::new(
+            ProbedLocalModelsView {
+                status: LocalModelListStatus::Listed,
+                models: vec![LocalModelView {
+                    id: "local-model".into(),
+                    context_window_tokens: None,
+                }],
+            },
+        ))),
+        action: None,
+    })));
+    pm(
+        &mut app,
+        ProfilesMsg::LocalModel(LocalModelView {
+            id: "local-model".into(),
+            context_window_tokens: None,
+        }),
+    );
+    app.profile_submit();
+    let (id, _) = sent_add(&recorder);
+    let created = ProfileView {
+        model: "local-model".into(),
+        base_url: Some(client_state::view::NINFER_LOCAL_BASE_URL.into()),
+        ..profile(master)
+    };
+    reply(
+        &mut app,
+        id,
+        IntentReply::Profile(created.clone(), Replayed::No),
+    );
+    let (id, _) = only_intent(&recorder);
+    let stored = ProfileView {
+        has_secret: true,
+        revision: 2,
+        ..created
+    };
+    reply(
+        &mut app,
+        id,
+        IntentReply::Profile(stored.clone(), Replayed::No),
+    );
+    assert!(app.layers.profiles().unwrap().local_saved_profile.is_some());
+    assert!(
+        app.layers.profiles().unwrap().local_model_check.is_some(),
+        "{:#?}",
+        app.layers.profiles()
+    );
+    let (check_id, intent) = recorder
+        .take()
+        .into_iter()
+        .find(|(_, intent)| matches!(intent, Intent::Read(ReadRequest::ListLocalModels(..))))
+        .expect("a saved-profile local model check");
+    assert_eq!(
+        intent,
+        Intent::Read(ReadRequest::ListLocalModels(master, *stored.id.id()))
+    );
+    assert!(app.layers.profiles().unwrap().wizard);
+    assert_eq!(
+        app.layers.profiles().unwrap().local_saved_profile,
+        Some(stored.clone())
+    );
+    nav(&mut app, Nav::Primary);
+    assert!(app.layers.profiles().unwrap().local_saved_profile.is_some());
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: check_id,
+        status: IntentStatus::Completed(IntentReply::LocalModels(Box::new(LocalModelsView {
+            profile_id: *stored.id.id(),
+            profile_revision: stored.revision,
+            configured_model: stored.model.clone(),
+            status: LocalModelListStatus::Listed,
+            models: vec![LocalModelView {
+                id: "replacement-model".into(),
+                context_window_tokens: Some(32768),
+            }],
+        }))),
+        action: None,
+    })));
+    assert!(
+        app.layers
+            .profiles()
+            .unwrap()
+            .local_model_check
+            .as_ref()
+            .unwrap()
+            .result
+            .is_some()
+    );
+    nav(&mut app, Nav::Primary);
+    assert!(app.layers.profiles().unwrap().local_saved_profile.is_some());
+    pm(
+        &mut app,
+        ProfilesMsg::UseSavedSuggestion("replacement-model".into()),
+    );
+    let (update_id, update) = only_intent(&recorder);
+    assert!(matches!(
+        update,
+        Intent::MutateKeyed {
+            mutation: Mutation::UpdateProfile { .. },
+            ..
+        }
+    ));
+    let revised = ProfileView {
+        model: "replacement-model".into(),
+        revision: 3,
+        ..stored.clone()
+    };
+    reply(
+        &mut app,
+        update_id,
+        IntentReply::Profile(revised.clone(), Replayed::No),
+    );
+    let (check_id, _) = recorder
+        .take()
+        .into_iter()
+        .find(|(_, intent)| matches!(intent, Intent::Read(ReadRequest::ListLocalModels(..))))
+        .expect("a check after replacing the suggested model");
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: check_id,
+        status: IntentStatus::Completed(IntentReply::LocalModels(Box::new(LocalModelsView {
+            profile_id: *revised.id.id(),
+            profile_revision: revised.revision,
+            configured_model: revised.model.clone(),
+            status: LocalModelListStatus::Listed,
+            models: vec![LocalModelView {
+                id: revised.model.clone(),
+                context_window_tokens: Some(32768),
+            }],
+        }))),
+        action: None,
+    })));
+    nav(&mut app, Nav::Primary);
+    assert!(!app.layers.profiles().unwrap().wizard);
+    assert_eq!(
+        app.layers.wizard().unwrap().inputs().profile,
+        Some(crate::projects::wizard::choice_of(&revised))
+    );
+}
+
+#[test]
+fn saved_local_auth_failure_opens_key_replacement_and_keeps_profile_fields() {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    add(&mut app);
+    let saved = ProfileView {
+        name: "local profile".into(),
+        model: "local-model".into(),
+        base_url: Some(client_state::view::NINFER_LOCAL_BASE_URL.into()),
+        params: ProfileParams {
+            max_output_tokens: Some(777),
+            ..ProfileParams::default()
+        },
+        has_secret: true,
+        ..profile(master)
+    };
+    app.catalog
+        .offers
+        .entry(master)
+        .or_default()
+        .profiles
+        .push(saved.clone());
+    {
+        let form = app.layers.profiles_mut().unwrap();
+        form.local_server = true;
+        form.local_saved_profile = Some(saved.clone());
+        form.local_model_check = Some(LocalModelCheck {
+            profile: saved.id,
+            profile_revision: saved.revision,
+            asked: None,
+            result: Some(LocalModelsView {
+                profile_id: *saved.id.id(),
+                profile_revision: saved.revision,
+                configured_model: saved.model.clone(),
+                status: LocalModelListStatus::AuthenticationFailed,
+                models: vec![],
+            }),
+            failed: false,
+        });
+    }
+    nav(&mut app, Nav::Primary);
+    assert!(app.layers.profiles().unwrap().local_saved_profile.is_some());
+    pm(&mut app, ProfilesMsg::ReplaceSavedKey);
+    let form = app.layers.profiles().unwrap();
+    assert!(form.key_only);
+    assert!(form.editing.is_some());
+    assert_eq!(form.name, saved.name);
+    assert_eq!(form.model, saved.model);
+    assert_eq!(form.base_url, client_state::view::NINFER_LOCAL_BASE_URL);
+    assert_eq!(form.params.max_output, "777");
+    assert!(form.secret.is_blank());
+    pm(
+        &mut app,
+        ProfilesMsg::Secret(SecretText::new("replacement-key".into())),
+    );
+    nav(&mut app, Nav::Primary);
+    let (id, intent) = only_intent(&recorder);
+    assert!(matches!(
+        intent,
+        Intent::MutateKeyed {
+            mutation: Mutation::SetProfileSecret { .. },
+            ..
+        }
+    ));
+    let replaced = ProfileView {
+        has_secret: true,
+        revision: saved.revision + 1,
+        ..saved.clone()
+    };
+    reply(&mut app, id, IntentReply::Profile(replaced, Replayed::No));
+    assert!(app.layers.profiles().unwrap().local_saved_profile.is_some());
 }
 
 #[test]

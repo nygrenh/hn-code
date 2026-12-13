@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use crate::ui::Spacing;
 
-use client_state::view::{ModelParam, ModelView};
+use client_state::view::{LocalModelListStatus, ModelParam, ModelView};
 use iced::widget::{Space, button, column, container, row};
 use iced::{Center, Element, Fill};
 
@@ -65,6 +65,39 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
         }
     } else {
         items.push(intro(l, "Which model should this server run?"));
+        if form.local_server
+            && let Some(result) = &form.local_probe_result
+            && result.status == LocalModelListStatus::Listed
+        {
+            let rows = result.models.iter().map(|model| {
+                let context = model
+                    .context_window_tokens
+                    .map(|count| format!(" · {} tokens", tokens(count.into())))
+                    .unwrap_or_default();
+                crate::ui::Action::new(
+                    format!("{}{}", model.id, context),
+                    crate::ui::ActionKind::Secondary,
+                    crate::ui::ActionState::Enabled(msg(ProfilesMsg::LocalModel(model.clone()))),
+                )
+                .selected(form.model == model.id)
+                .view(l)
+            });
+            items.push(field(
+                l,
+                "Models found",
+                Some("Choose a model id reported by this server."),
+                None,
+                column(rows).spacing(Spacing::Sm.pixels()),
+            ));
+            if form.reported_context.is_some() {
+                items.push(super::toggle(
+                    l,
+                    "Use the server-reported context size",
+                    form.use_reported_context,
+                    ProfilesMsg::UseReportedContext,
+                ));
+            }
+        }
         items.push(field(
             l,
             "Model id",

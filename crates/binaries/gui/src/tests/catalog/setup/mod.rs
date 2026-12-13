@@ -3,7 +3,8 @@
 use crate::prelude::*;
 
 use client_state::view::{
-    Intent, ModelParam, ProviderKind, ReasoningBudgetSupport, ReasoningRequirement,
+    ClientEvent, Intent, IntentReply, IntentStatus, LocalModelListStatus, LocalModelView,
+    ModelParam, ProbedLocalModelsView, ProviderKind, ReasoningBudgetSupport, ReasoningRequirement,
     ReasoningSupportView,
 };
 
@@ -63,6 +64,109 @@ fn provider_kinds_show_loading_failed_then_a_recommended_default() {
     );
     assert_eq!(blocked(&app), None);
     drop(app.view());
+}
+
+#[test]
+fn local_discovery_selects_reported_model_and_ignores_stale_results() {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    offered(&mut app);
+    add(&mut app);
+    pm(&mut app, ProfilesMsg::LocalServer);
+    pm(&mut app, ProfilesMsg::Name("local".into()));
+    pm(&mut app, ProfilesMsg::Model("manual-id".into()));
+    pm(
+        &mut app,
+        ProfilesMsg::Params(ParamsMsg::MaxOutput("777".into())),
+    );
+    pm(
+        &mut app,
+        ProfilesMsg::Secret(crate::connection::SecretText::new("local-key".into())),
+    );
+    pm(&mut app, ProfilesMsg::ProbeLocalModels);
+    let (asked, intent) = super::profiles::only_intent(&recorder);
+    let Intent::ProbeLocalModels {
+        master: asked_master,
+        base_url,
+        secret,
+    } = intent
+    else {
+        panic!("expected a local endpoint probe");
+    };
+    assert_eq!(asked_master, master);
+    assert_eq!(base_url, client_state::view::NINFER_LOCAL_BASE_URL);
+    assert!(secret.is_some());
+
+    drop(app.update(crate::app::Message::Client(ClientEvent::Intent {
+        id: asked,
+        status: IntentStatus::Completed(IntentReply::ProbedLocalModels(Box::new(
+            ProbedLocalModelsView {
+                status: LocalModelListStatus::Listed,
+                models: vec![LocalModelView {
+                    id: "local-model".into(),
+                    context_window_tokens: Some(65_536),
+                }],
+            },
+        ))),
+        action: None,
+    })));
+    pm(
+        &mut app,
+        ProfilesMsg::LocalModel(LocalModelView {
+            id: "local-model".into(),
+            context_window_tokens: Some(65_536),
+        }),
+    );
+    let form = app.layers.profiles().unwrap();
+    assert_eq!(form.model, "local-model");
+    assert_eq!(form.params.max_output, "777");
+    assert_eq!(form.params.context_window, "");
+    assert_eq!(form.reported_context, Some(65_536));
+
+    pm(&mut app, ProfilesMsg::UseReportedContext(true));
+    assert_eq!(
+        app.layers.profiles().unwrap().params.context_window,
+        "65536"
+    );
+    pm(
+        &mut app,
+        ProfilesMsg::BaseUrl("http://127.0.0.1:8000/v1".into()),
+    );
+    assert_eq!(app.layers.profiles().unwrap().params.context_window, "");
+    assert!(app.layers.profiles().unwrap().local_probe_result.is_none());
+    pm(
+        &mut app,
+        ProfilesMsg::Params(ParamsMsg::ContextWindow("60000".into())),
+    );
+    pm(
+        &mut app,
+        ProfilesMsg::BaseUrl("http://127.0.0.1:9000/v1".into()),
+    );
+    assert_eq!(
+        app.layers.profiles().unwrap().params.context_window,
+        "60000"
+    );
+    pm(
+        &mut app,
+        ProfilesMsg::BaseUrl("http://127.0.0.1:8000/v1".into()),
+    );
+    drop(app.update(crate::app::Message::Client(ClientEvent::Intent {
+        id: asked,
+        status: IntentStatus::Completed(IntentReply::ProbedLocalModels(Box::new(
+            ProbedLocalModelsView {
+                status: LocalModelListStatus::Listed,
+                models: vec![LocalModelView {
+                    id: "stale-model".into(),
+                    context_window_tokens: None,
+                }],
+            },
+        ))),
+        action: None,
+    })));
+    let form = app.layers.profiles().unwrap();
+    assert!(form.local_probe_result.is_none());
+    assert_eq!(form.model, "local-model");
+    assert_eq!(form.base_url, "http://127.0.0.1:8000/v1");
 }
 
 #[test]

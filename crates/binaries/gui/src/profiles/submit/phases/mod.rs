@@ -165,6 +165,9 @@ impl App {
         if !form.wizard && !form.editing_form() {
             return UiTask::none();
         }
+        if form.local_saved_profile.is_some() {
+            return UiTask::none();
+        }
         if form.submission.is_some() {
             self.profile_send(owner);
             return UiTask::none();
