@@ -255,12 +255,6 @@ async fn adds_breaking_a_kind_rule_are_invalid_requests() {
         let mut body = add(ProviderKindCode::OPENROUTER, Some(settings()));
         body.model = String::from("openai/gpt-5");
         cases.push((body, "fallback_models"));
-        for level in [ReasoningLevel::XHIGH, ReasoningLevel::MAX] {
-            let mut body = add(ProviderKindCode::OPENAI, None);
-            body.params = params(ReasoningModeCode::EFFORT, Some(level));
-            body.params.reasoning.visibility = ReasoningVisibilityCode::SHOWN;
-            cases.push((body, "reasoning"));
-        }
         let mut body = add(ProviderKindCode::OPENAI, None);
         body.params = params(ReasoningModeCode::EFFORT, Some(ReasoningLevel::HIGH));
         cases.push((body, "reasoning"));
@@ -281,6 +275,23 @@ async fn adds_breaking_a_kind_rule_are_invalid_requests() {
             other => panic!("expected profiles, got {other:?}"),
         };
         assert!(listed.profiles.is_empty(), "{listed:?}");
+        master.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compatible_profiles_keep_explicit_extended_efforts_over_the_wire() {
+    bounded(async {
+        let master = Master::start().await;
+        let mut client = Client::paired(&master, WireCodec::Json).await;
+        for level in [ReasoningLevel::XHIGH, ReasoningLevel::MAX] {
+            let mut body = add(ProviderKindCode::OPENAI, None);
+            body.params = params(ReasoningModeCode::EFFORT, Some(level));
+            body.params.reasoning.visibility = ReasoningVisibilityCode::SHOWN;
+            let profile = added(&mut client, body).await;
+            assert_eq!(profile.params.reasoning.effort, Some(level));
+        }
         master.stop().await;
     })
     .await;
