@@ -300,6 +300,23 @@ pub fn model_page() -> ModelPage {
     }
 }
 
+/// A maximal saved-profile local model listing.
+pub fn local_models() -> LocalModels {
+    LocalModels {
+        profile_id: ProfileId::from_bytes(id16()),
+        profile_revision: u32::MAX,
+        configured_model: s(MAX_MODEL_ID),
+        status: LocalModelListStatus::LISTED,
+        models: vec![
+            LocalModelW {
+                id: s(MAX_MODEL_ID),
+                context_window_tokens: Some(u32::MAX),
+            };
+            usize::from(MAX_MODEL_PAGE)
+        ],
+    }
+}
+
 pub fn attention() -> AttentionEntryW {
     AttentionEntryW {
         seq: u64::MAX,

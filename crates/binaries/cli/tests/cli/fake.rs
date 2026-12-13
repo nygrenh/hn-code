@@ -122,6 +122,7 @@ pub(crate) enum Seen {
     UpdateProfile(Box<protocol::UpdateProfile>),
     SetProfileSecret(client_state::re_exports::ProfileId),
     ListModels(protocol::ListModels),
+    ListLocalModels(client_state::re_exports::ProfileId),
 }
 
 /// How a keyed request meets the idempotency table.

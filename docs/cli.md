@@ -219,6 +219,7 @@ hn-code profiles update <profile> [--set-key] [--name <name>] [--model <model>]
                  [--base-url <url>|--clear-base-url]
                  [<parameter flags>] [--clear-routing] [<routing flags>]
 hn-code profiles ls
+hn-code profiles check <profile> [--json]
 ```
 
 `profiles setup` is the model wizard: provider, key, model (OpenRouter models
@@ -230,6 +231,15 @@ typing and travels through the normal encrypted profile mutation. Use
 and `--json`; use `profiles add` or `hn-code setup --non-interactive` for scripts.
 
 `profiles add` reads the API key from stdin without echo; `--no-secret` stores none, for a provider that needs none. The key is stored in the master's key store and never shown again. `openai` covers any OpenAI-compatible chat-completions endpoint given by `--base-url`; `openrouter` talks to OpenRouter, with its default endpoint unless `--base-url` overrides it.
+
+`profiles check <profile>` asks the paired master to list models through that
+saved profile. It reports the typed check status and whether the configured
+model id appears exactly in the returned list. A completed check, including a
+typed unavailable or unsupported status, exits successfully; connection and
+protocol errors use the regular command error exit. `--json` prints one object
+with `profile_id`, `profile_revision`, `profile`, `configured_model`, `configured_model_available`
+(`true`, `false`, or `null` when the result cannot be compared), `status`,
+`status_code`, and `models` (`id` plus optional `context_window_tokens`).
 
 `profiles update` takes a profile id and edits the profile against its current revision; flags left out keep their value, and an edit made meanwhile by another client exits 12. `--set-key` replaces the API key, read from stdin without echo, alone or with other flags; the old key is kept when the edit fails. The provider kind cannot change.
 

@@ -1,7 +1,8 @@
-//! `hn-code profiles add|update|ls`.
+//! `hn-code profiles add|update|ls|check`.
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
+use client_state::re_exports::ProfileId;
 use client_state::view::{
     BaseUrlChange, Intent, IntentReply, Mutation, OpenRouterView, ProfileParams, ProfileView,
     ProviderView, ReadRequest, SecretBytes,
@@ -10,13 +11,91 @@ use serde_json::json;
 
 use super::catalog::ask;
 use super::{connect, unexpected};
-use crate::args::{ProfilesAdd, ProfilesUpdate};
+use crate::args::{ProfilesAdd, ProfilesCheck, ProfilesUpdate};
 use crate::client::{Client, blocking};
 use crate::config::Settings;
 use crate::output;
 use crate::secret::read_secret;
 
 mod settings;
+
+/// Checks models through a saved profile's configured endpoint.
+pub(crate) async fn check_profile(
+    settings: &Settings,
+    wanted: Option<&str>,
+    args: ProfilesCheck,
+    json: bool,
+) -> Result<Exit, Error> {
+    let (mut client, master) = connect(settings, wanted).await?;
+    let result = async {
+        let profile = find_profile(&mut client, master, &args.profile).await?;
+        let profile_id = *profile.id.id();
+        let reply = client
+            .request(Intent::Read(ReadRequest::ListLocalModels(
+                master, profile_id,
+            )))
+            .await?;
+        print_local_models(reply, &profile, profile_id, json)
+    }
+    .await;
+    client.shutdown().await;
+    result
+}
+
+fn print_local_models(
+    reply: IntentReply,
+    profile: &ProfileView,
+    profile_id: ProfileId,
+    json: bool,
+) -> Result<Exit, Error> {
+    let IntentReply::LocalModels(models) = reply else {
+        return Err(unexpected());
+    };
+    if models.profile_id != profile_id
+        || models.profile_revision != profile.revision
+        || models.configured_model != profile.model
+    {
+        return Err(unexpected());
+    }
+    let matched = models.models.iter().any(|model| model.id == profile.model);
+    if json {
+        output::json_line(&json!({
+            "profile_id": profile_id.to_string(),
+            "profile_revision": models.profile_revision,
+            "profile": profile.name,
+            "configured_model": profile.model,
+            "configured_model_available": (models.status == client_state::view::LocalModelListStatus::Listed).then_some(matched),
+            "status": models.status.wire_name(),
+            "status_code": models.status.code(),
+            "models": models.models.iter().map(|model| json!({
+                "id": model.id,
+                "context_window_tokens": model.context_window_tokens,
+            })).collect::<Vec<_>>(),
+        }))?;
+    } else {
+        let availability = match (models.status, matched) {
+            (client_state::view::LocalModelListStatus::Listed, true) => "available",
+            (client_state::view::LocalModelListStatus::Listed, false) => "not listed",
+            _ => "unknown",
+        };
+        output::line(&format!(
+            "{}: {} ({}: {})",
+            profile.name,
+            client_present::local_model_list_status(models.status)
+                .headline(client_present::Case::Sentence),
+            profile.model,
+            availability
+        ))?;
+        for model in &models.models {
+            let context = model
+                .context_window_tokens
+                .map(|tokens| format!(" · {tokens} tokens"))
+                .unwrap_or_default();
+            output::line(&format!("{}{}", model.id, context))?;
+        }
+    }
+    Ok(Exit::Success)
+}
 
 /// Adds a profile. Flags are checked first, then the API key is read from
 /// stdin, then the master is contacted.

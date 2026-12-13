@@ -11,11 +11,14 @@ use agent_http_base::{
     reqwest::{self, Client, Response, header, redirect},
     retry_after,
 };
-use base::BoxStream;
+use base::{BoxFuture, BoxStream};
 use futures_util::{Stream, StreamExt, stream};
 use observe_base::tracing::debug;
 use runtime_base::CancellationToken;
 use std::{collections::VecDeque, fmt, future::Future, pin::Pin, sync::Arc};
+
+use local_models::LocalModelsEndpoint;
+mod local_models;
 
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 // Equals the largest blob a reply could become.
@@ -49,6 +52,7 @@ const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;
 pub struct OpenAiProvider {
     config: OpenAiConfig,
     client: Client,
+    local_models: Option<LocalModelsEndpoint>,
 }
 
 impl OpenAiProvider {
@@ -56,8 +60,9 @@ impl OpenAiProvider {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::ClientBuild`] if the local HTTP client cannot be
-    /// constructed. No request is made and no background work is started.
+    /// Returns [`ErrorKind::ClientBuild`] if the HTTP client cannot be
+    /// constructed. A literal loopback endpoint disables proxy use for that
+    /// client. No request is made and no background work is started.
     ///
     /// # Example
     ///
@@ -72,13 +77,22 @@ impl OpenAiProvider {
     /// # }
     /// ```
     pub fn new(config: OpenAiConfig) -> Result<Self, Error> {
-        let client = Client::builder()
-            .redirect(redirect::Policy::none())
-            .build()
-            .map_err(|error| {
-                agent_openai_err!(ClientBuild, "failed to build HTTP client", error)
-            })?;
-        Ok(Self { config, client })
+        let local_models = LocalModelsEndpoint::parse(config.base_url());
+        let builder = Client::builder().redirect(redirect::Policy::none());
+        let builder = if local_models.is_some() {
+            // A literal loopback endpoint must not inherit process proxy settings.
+            builder.no_proxy()
+        } else {
+            builder
+        };
+        let client = builder.build().map_err(|error| {
+            agent_openai_err!(ClientBuild, "failed to build HTTP client", error)
+        })?;
+        Ok(Self {
+            config,
+            client,
+            local_models,
+        })
     }
 
     /// Returns the provider settings without exposing the API key.
@@ -107,6 +121,21 @@ pub fn model_provider(config: OpenAiConfig) -> Result<Arc<dyn ModelProvider>, Er
 }
 
 impl ModelProvider for OpenAiProvider {
+    fn local_models<'a>(
+        &'a self,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<Vec<agent::LocalModel>>, agent::Error>> {
+        let Some(endpoint) = &self.local_models else {
+            return Box::pin(async { Ok(None) });
+        };
+        Box::pin(async move {
+            local_models::fetch(endpoint, &self.client, self.config.api_key(), cancel)
+                .await
+                .map(Some)
+                .map_err(translate_error)
+        })
+    }
+
     fn stream<'a>(
         &'a self,
         request: ChatRequest,

@@ -23,11 +23,11 @@ pub use catalog::{
 pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CatalogFreshness,
     DataCollection, DeviceKind, Effects, FailureClass, FallbackPolicy, FileChange, InterruptReason,
-    ItemKind, ItemState, LaneKind, Modality, Mode, ModelParam, NotFoundEntity, OutputStream,
-    PageReset, ParameterPolicy, PolicyDecision, ProviderKind, Quantization, ReasoningBudgetSupport,
-    ReasoningLevel, ReasoningRequirement, ReasoningVisibility, Retention, RpcCode, SessionStatus,
-    SortBy, SortPartition, TitleSource, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase,
-    WorkspaceAction, WorkspaceOutcome,
+    ItemKind, ItemState, LaneKind, LocalModelListStatus, Modality, Mode, ModelParam,
+    NotFoundEntity, OutputStream, PageReset, ParameterPolicy, PolicyDecision, ProviderKind,
+    Quantization, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
+    ReasoningVisibility, Retention, RpcCode, SessionStatus, SortBy, SortPartition, TitleSource,
+    ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, WorkspaceAction, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket,
@@ -48,8 +48,8 @@ pub use intent::{
 pub use invite::{InviteParts, MAX_INVITE_ENDPOINTS, MAX_INVITE_LABEL};
 pub use merged::{MasterListPart, MasterRow, MergedMasters};
 pub use models::{
-    CatalogRefresh, CivilDate, MAX_MODEL_PAGE, ModelPageView, ModelPricingView, ModelView,
-    ModelsQuery, ReasoningSupportView,
+    CatalogRefresh, CivilDate, LocalModelView, LocalModelsView, MAX_MODEL_PAGE, ModelPageView,
+    ModelPricingView, ModelView, ModelsQuery, ReasoningSupportView,
 };
 pub use money::{CostView, PriceView, format_usd};
 pub use queue::{ProvisionalItem, QueueEntry, QueueItemRow, QueueLane, QueueView};

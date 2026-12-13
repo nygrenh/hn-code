@@ -5,9 +5,9 @@ use crate::prelude::*;
 
 use client_state::re_exports::ProfileId;
 use client_state::view::{
-    ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation,
-    ProfileParams, ProfileView, ProviderKind, ProviderView, Q, Replayed, RpcCode, RpcFailure,
-    RpcFailureDetail, SecretBytes,
+    ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, LocalModelListStatus,
+    LocalModelView, LocalModelsView, Mutation, ProfileParams, ProfileView, ProviderKind,
+    ProviderView, Q, ReadRequest, Replayed, RpcCode, RpcFailure, RpcFailureDetail, SecretBytes,
 };
 
 use crate::app::{App, Message};
@@ -384,6 +384,119 @@ fn replay_recovers_the_profile_id_even_if_it_was_renamed_after_creation() {
     );
     assert!(matches!(key_mutation(only_intent(&recorder).1),
         Mutation::SetProfileSecret { profile, .. } if profile == *actual.id.id()));
+}
+
+#[test]
+fn saved_openai_profile_model_check_is_profile_scoped_and_exact() {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    let saved = profile(master);
+    let profile_id = *saved.id.id();
+    app.catalog
+        .offers
+        .entry(master)
+        .or_default()
+        .profiles
+        .push(saved.clone());
+    pm(&mut app, ProfilesMsg::Open);
+    let owner = app.layers.profile_owner().unwrap();
+    pm(
+        &mut app,
+        ProfilesMsg::CheckModels(owner, master, profile_id),
+    );
+    let (asked, intent) = only_intent(&recorder);
+    assert_eq!(
+        intent,
+        Intent::Read(ReadRequest::ListLocalModels(master, profile_id))
+    );
+    assert_eq!(
+        app.layers
+            .profiles()
+            .unwrap()
+            .local_model_check
+            .as_ref()
+            .unwrap()
+            .asked,
+        Some(asked)
+    );
+    let check_revision = app
+        .layers
+        .profiles()
+        .unwrap()
+        .local_model_check
+        .as_ref()
+        .unwrap()
+        .profile_revision;
+    assert_eq!(check_revision, saved.revision);
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: asked,
+        status: IntentStatus::Completed(IntentReply::LocalModels(Box::new(LocalModelsView {
+            profile_id,
+            profile_revision: saved.revision,
+            configured_model: saved.model.clone(),
+            status: LocalModelListStatus::Listed,
+            models: vec![LocalModelView {
+                id: saved.model.clone(),
+                context_window_tokens: Some(262144),
+            }],
+        }))),
+        action: None,
+    })));
+    let check = app
+        .layers
+        .profiles()
+        .unwrap()
+        .local_model_check
+        .as_ref()
+        .unwrap();
+    assert_eq!(check.result.as_ref().unwrap().models[0].id, saved.model);
+    assert!(!check.failed);
+}
+
+#[test]
+fn saved_model_check_is_discarded_after_same_model_profile_revision_changes() {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    let saved = profile(master);
+    let profile_id = *saved.id.id();
+    app.catalog
+        .offers
+        .entry(master)
+        .or_default()
+        .profiles
+        .push(saved.clone());
+    pm(&mut app, ProfilesMsg::Open);
+    let owner = app.layers.profile_owner().unwrap();
+    pm(
+        &mut app,
+        ProfilesMsg::CheckModels(owner, master, profile_id),
+    );
+    let (asked, _) = only_intent(&recorder);
+    app.catalog
+        .offers
+        .get_mut(&master)
+        .unwrap()
+        .profiles
+        .iter_mut()
+        .find(|listed| listed.id == saved.id)
+        .unwrap()
+        .revision += 1;
+    assert!(app.layers.profiles().unwrap().local_model_check.is_some());
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: asked,
+        status: IntentStatus::Completed(IntentReply::LocalModels(Box::new(LocalModelsView {
+            profile_id,
+            profile_revision: saved.revision,
+            configured_model: saved.model.clone(),
+            status: LocalModelListStatus::Listed,
+            models: vec![LocalModelView {
+                id: saved.model.clone(),
+                context_window_tokens: Some(262144),
+            }],
+        }))),
+        action: None,
+    })));
+    assert!(app.layers.profiles().unwrap().local_model_check.is_none());
 }
 
 #[test]

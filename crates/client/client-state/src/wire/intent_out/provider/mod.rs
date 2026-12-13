@@ -6,10 +6,10 @@
 use crate::prelude::*;
 
 use protocol::{
-    BaseUrlChoice, DataCollectionCode, FallbackPolicyCode, ListModels, ModelParamCode,
-    OpenRouterSettingsW, PageToken, ParameterPolicyCode, ProfileParamsW, ProviderKindCode,
-    QuantizationCode, ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode, ReasoningW,
-    RefreshCatalog, RetentionCode, SortByCode, SortPartitionCode, WireBytes,
+    BaseUrlChoice, DataCollectionCode, FallbackPolicyCode, ListLocalModels, ListModels,
+    ModelParamCode, OpenRouterSettingsW, PageToken, ParameterPolicyCode, ProfileParamsW,
+    ProviderKindCode, QuantizationCode, ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode,
+    ReasoningW, RefreshCatalog, RetentionCode, SortByCode, SortPartitionCode, WireBytes,
 };
 
 use crate::view::{
@@ -119,4 +119,8 @@ pub(super) fn list_models(query: ModelsQuery) -> ListModels {
             .map(|cursor| PageToken::new(WireBytes::new(cursor.0))),
         limit: query.limit,
     }
+}
+
+pub(super) const fn list_local_models(profile_id: id_base::ProfileId) -> ListLocalModels {
+    ListLocalModels { profile_id }
 }

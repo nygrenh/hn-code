@@ -18,8 +18,8 @@ pub(crate) use pairing::{
 #[cfg(test)]
 pub(crate) use profiles::usd_per_mtok;
 pub(crate) use profiles::{
-    ModelsCommand, ModelsLs, ParamArgs, ProfilesAdd, ProfilesCommand, ProfilesUpdate, ProviderArg,
-    ReasoningArg, RoutingArgs,
+    ModelsCommand, ModelsLs, ParamArgs, ProfilesAdd, ProfilesCheck, ProfilesCommand,
+    ProfilesUpdate, ProviderArg, ReasoningArg, RoutingArgs,
 };
 
 pub(crate) use history::{
@@ -131,7 +131,9 @@ impl Command {
             Self::Projects(command) => {
                 !matches!(command, ProjectsCommand::Setup | ProjectsCommand::Ls(_))
             }
-            Self::Profiles(command) => !matches!(command, ProfilesCommand::Ls),
+            Self::Profiles(command) => {
+                !matches!(command, ProfilesCommand::Ls | ProfilesCommand::Check(_))
+            }
             Self::Queue(queue) => !matches!(queue.command, None | Some(QueueCommand::Ls(_))),
             Self::Branch(command) => matches!(command, BranchCommand::Switch(_)),
             Self::Policy(command) => matches!(command, PolicyCommand::Set(_)),

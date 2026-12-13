@@ -7,7 +7,8 @@ use key_store::WriteOnlySecret;
 
 use super::MasterRuntime;
 use crate::{
-    AddProfile, CommandOutcome, ModelPage, ModelPageCursor, ModelQuery, UpdateProfile, profiles,
+    AddProfile, CommandOutcome, LocalModelsReport, ModelPage, ModelPageCursor, ModelQuery,
+    UpdateProfile, profiles,
 };
 
 impl MasterRuntime {
@@ -116,6 +117,29 @@ impl MasterRuntime {
     /// Never panics.
     pub async fn list_profiles(&self, limit: PageLimit) -> Result<Vec<ProfileListing>, Error> {
         profiles::list_profiles(&self.shared, limit).await
+    }
+
+    /// Lists the live models at a saved profile's supported local endpoint.
+    ///
+    /// The master reads the profile once and uses its stored settings and
+    /// credential. The check makes no changes and does not retry.
+    ///
+    /// # Errors
+    /// Returns catalog, key-store or provider construction errors. Diagnosed
+    /// provider failures are reported in the check result.
+    ///
+    /// # Deadlines and cancellation
+    /// The catalog read and provider probe have their configured deadlines.
+    /// Key-store work runs off the executor. Dropping this future aborts the
+    /// network probe, with no background fetch or write left to finish.
+    ///
+    /// # Panics
+    /// Never panics.
+    pub async fn list_local_models(
+        &self,
+        profile_id: ProfileId,
+    ) -> Result<LocalModelsReport, Error> {
+        self.models.list_local_models(profile_id).await
     }
 
     /// Lists one page of `kind`'s model catalogue, filtered by `query`, in the

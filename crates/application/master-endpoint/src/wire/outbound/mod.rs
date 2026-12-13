@@ -23,7 +23,7 @@ pub(crate) use detail::{approval_summary, attention_entry, session_detail, tool_
 pub(crate) use models::{model_info, model_page, model_page_token};
 pub(crate) use pairing::{device_info, invite_info};
 pub(crate) use payload::work_item_payload;
-pub(crate) use profile::{profile_info, provider_kind_info};
+pub(crate) use profile::{profile_info, profile_revision, provider_kind_info};
 
 mod detail;
 mod models;

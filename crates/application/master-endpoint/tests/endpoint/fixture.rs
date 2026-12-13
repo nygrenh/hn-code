@@ -11,8 +11,8 @@ use std::{
 };
 
 use agent::{
-    BlockIndex, BlockKind, ChatRequest, FinishReason, ModelEvent, ModelProvider, ProviderCaps,
-    ReasoningReplay, StaticToolRegistry, TokenUsage,
+    BlockIndex, BlockKind, ChatRequest, FinishReason, LocalModel, ModelEvent, ModelProvider,
+    ProviderCaps, ReasoningReplay, StaticToolRegistry, TokenUsage,
     re_exports::{BoxStream, CancellationToken},
 };
 use blobs_fs::{FileBlobStore, FsLimits};
@@ -104,11 +104,16 @@ pub(crate) struct FakeProvider {
     scripts: Mutex<VecDeque<Vec<Step>>>,
     last: Mutex<Vec<Step>>,
     requests: Mutex<Vec<ChatRequest>>,
+    local_models: Mutex<Option<Result<Vec<LocalModel>, agent::ErrorKind>>>,
 }
 
 impl FakeProvider {
     pub(crate) fn push(&self, script: Vec<Step>) {
         self.scripts.lock().unwrap().push_back(script);
+    }
+
+    pub(crate) fn set_local_models(&self, result: Result<Vec<LocalModel>, agent::ErrorKind>) {
+        *self.local_models.lock().unwrap() = Some(result);
     }
 
     /// The user texts of every request so far, in order.
@@ -127,6 +132,18 @@ impl FakeProvider {
 }
 
 impl ModelProvider for FakeProvider {
+    fn local_models(
+        &self,
+        _cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<Option<Vec<LocalModel>>, agent::Error>> {
+        let response = self.local_models.lock().unwrap().clone();
+        Box::pin(async move {
+            response.transpose().map_err(|kind| {
+                agent::Error::new(kind, "provider response must stay out of the reply")
+            })
+        })
+    }
+
     fn stream<'a>(
         &'a self,
         request: ChatRequest,

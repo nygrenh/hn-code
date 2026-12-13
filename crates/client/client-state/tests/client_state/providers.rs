@@ -4,18 +4,20 @@ use event_records::re_exports::PicoUsd;
 use event_records::{BoundedText, ExtList, ModelCallCompleted, ModelCallStatus, Usage};
 use hn_code_client_state::view::{
     BaseUrlChange, CatalogFreshness, CatalogRefresh, CivilDate, CostView, FailureClass,
-    FallbackPolicy, Intent, IntentFailure, IntentReply, IntentStatus, MAX_MODEL_PAGE,
-    ModelPageView, ModelParam, ModelsQuery, Mutation, MutationKind, OpenRouterView, PageReset,
-    PriceView, ProfileParams, ProfileView, ProviderKind, ProviderView, Quantization, ReadRequest,
-    ReasoningChoice, ReasoningLevel, ReasoningVisibility, SortBy, format_usd,
+    FallbackPolicy, Intent, IntentFailure, IntentReply, IntentStatus, LocalModelListStatus,
+    MAX_MODEL_PAGE, ModelPageView, ModelParam, ModelsQuery, Mutation, MutationKind, OpenRouterView,
+    PageReset, PriceView, ProfileParams, ProfileView, ProviderKind, ProviderView, Quantization,
+    ReadRequest, ReasoningChoice, ReasoningLevel, ReasoningVisibility, SortBy, format_usd,
 };
 use id_base::ProfileId;
 use protocol::{
-    CatalogStale, ClientBody, FallbackPolicyCode, HasSecret, MasterInfo, ModelInfoW, ModelPage,
-    ModelParamCode, OpenRouterSettingsW, PageReset as WireReset, PageToken, PriceKind, PriceW,
-    ProfileInfo, ProfileList, ProfileParamsW, ProviderKindCode, ProviderKindW, QuantizationCode,
-    ReasoningLevel as WireLevel, ReasoningModeCode, ReasoningVisibilityCode, ReasoningW,
-    RefreshCatalog, ServerBody, SessionEvents, SortByCode, UnixMillis, WireActor, WireBytes,
+    CatalogStale, ClientBody, FallbackPolicyCode, HasSecret,
+    LocalModelListStatus as WireLocalModelListStatus, LocalModelW, LocalModels, MasterInfo,
+    ModelInfoW, ModelPage, ModelParamCode, OpenRouterSettingsW, PageReset as WireReset, PageToken,
+    PriceKind, PriceW, ProfileInfo, ProfileList, ProfileParamsW, ProviderKindCode, ProviderKindW,
+    QuantizationCode, ReasoningLevel as WireLevel, ReasoningModeCode, ReasoningVisibilityCode,
+    ReasoningW, RefreshCatalog, ServerBody, SessionEvents, SortByCode, UnixMillis, WireActor,
+    WireBytes,
 };
 
 use crate::common::{Chain, Harness, SESSION, TURN, master, sends, statuses, turn_started};
@@ -426,6 +428,44 @@ fn models_reply(status: IntentStatus) -> ModelPageView {
         IntentStatus::Completed(IntentReply::Models(page)) => *page,
         other => panic!("a model page, got {other:?}"),
     }
+}
+
+#[test]
+fn local_model_read_is_profile_scoped_and_surfaces_typed_status_and_rows() {
+    let mut harness = Harness::ready();
+    let (id, effects) = harness.intent(Intent::Read(ReadRequest::ListLocalModels(
+        master(),
+        PROFILE,
+    )));
+    let (corr, ClientBody::ListLocalModels(sent)) = request(&effects, |body| {
+        matches!(body, ClientBody::ListLocalModels(_))
+    }) else {
+        panic!("list local models");
+    };
+    assert_eq!(sent.profile_id, PROFILE);
+    let effects = harness.reply(
+        corr,
+        ServerBody::LocalModels(LocalModels {
+            profile_id: PROFILE,
+            profile_revision: 1,
+            configured_model: String::from("qwen4-35b-a3b"),
+            status: WireLocalModelListStatus::LISTED,
+            models: vec![LocalModelW {
+                id: String::from("qwen4-35b-a3b"),
+                context_window_tokens: Some(262_144),
+            }],
+        }),
+    );
+    let found = statuses(&effects, id);
+    let [IntentStatus::Completed(IntentReply::LocalModels(models))] = found.as_slice() else {
+        panic!("one local model result");
+    };
+    assert_eq!(models.profile_id, PROFILE);
+    assert_eq!(models.profile_revision, 1);
+    assert_eq!(models.configured_model, "qwen4-35b-a3b");
+    assert_eq!(models.status, LocalModelListStatus::Listed);
+    assert_eq!(models.models.len(), 1);
+    assert_eq!(models.models[0].context_window_tokens, Some(262_144));
 }
 
 #[test]

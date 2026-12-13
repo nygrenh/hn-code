@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use event_records::re_exports::BlobDigest;
-use id_base::{IdempotencyKey, ItemId, MasterId, ProjectId, SessionId};
+use id_base::{IdempotencyKey, ItemId, MasterId, ProfileId, ProjectId, SessionId};
 
 use super::connection::PairingTicket;
 use super::models::ModelsQuery;
@@ -86,6 +86,8 @@ pub enum ReadRequest {
     /// Reads one page of a provider's model catalogue; answered with
     /// [`IntentReply::Models`].
     ListModels(MasterId, ModelsQuery),
+    /// Lists models through a saved profile; answered with [`IntentReply::LocalModels`].
+    ListLocalModels(MasterId, ProfileId),
     /// Reads one chunk of a blob.
     ReadBlob {
         /// The session that references it.
@@ -158,6 +160,7 @@ impl ReadRequest {
             | Self::ListApprovals { master, .. } => *master,
             Self::ListProfiles(master)
             | Self::ListModels(master, _)
+            | Self::ListLocalModels(master, _)
             | Self::GetMasterInfo(master)
             | Self::ListDevices(master)
             | Self::ListInvites(master) => *master,

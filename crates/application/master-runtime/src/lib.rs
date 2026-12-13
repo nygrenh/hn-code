@@ -59,6 +59,7 @@ pub use commands::{
 pub use config::{RuntimeCapacities, RuntimeConfig, RuntimeConfigParts};
 pub use data_dir::DataDir;
 pub use feeds::FeedWatch;
+pub use models::{LocalModelsReport, LocalModelsStatus};
 pub use pairing::LocalRevocation;
 pub use ports::{
     MasterPorts, ModelProviderFactory, SessionBlobsFactory, SessionSpoolsFactory, StoreBlobsFactory,

@@ -22,7 +22,7 @@ use crate::view::{
     StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides, WorkItemDetailView,
     WorkItemView,
 };
-use provider::{model_page, profile_view};
+use provider::{local_models, model_page, profile_view};
 
 mod provider;
 
@@ -319,6 +319,7 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
         },
         ServerBody::MasterInfo(body) => IntentReply::MasterInfo(Box::new(master_info(body))),
         ServerBody::ModelPage(body) => IntentReply::Models(Box::new(model_page(body)?)),
+        ServerBody::LocalModels(body) => IntentReply::LocalModels(Box::new(local_models(body))),
         ServerBody::BlobChunk(body) => IntentReply::BlobChunk(blob_chunk(body)),
         ServerBody::ApprovalResponded(body) => IntentReply::ApprovalResponded(
             ApprovalRespondedView {

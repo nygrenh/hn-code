@@ -74,6 +74,9 @@ impl Attempt {
 
 impl App {
     pub(crate) fn profile_event(&mut self, event: &ClientEvent) -> bool {
+        if self.local_models_event(event) {
+            return true;
+        }
         let ClientEvent::Intent { id, status, action } = event else {
             return false;
         };

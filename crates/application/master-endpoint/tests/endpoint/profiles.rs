@@ -1,13 +1,14 @@
 //! OpenRouter profiles over the wire: add, update, list, rejected settings, provider kinds
 //! in `MasterInfo`, and a turn's cost and served model in `SessionEvents`.
 
-use agent::{ModelEvent, ServedModel, TokenUsage, re_exports::PicoUsd};
+use agent::{CatalogModelId, LocalModel, ModelEvent, ServedModel, TokenUsage, re_exports::PicoUsd};
 use event_records::EventBody;
 use protocol::{
     AddProfile, BaseUrlChoice, ClientBody, DeltaMode, ErrorCode, ErrorDetail, GetMasterInfo,
-    ListProfiles, OpenRouterSettingsW, ProfileInfo, ProfileParamsW, ProviderKindCode,
-    QuantizationCode, ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode, ReasoningW,
-    ServerBody, SortByCode, SortPartitionCode, SubId, UpdateProfile, WireCodec, WireError,
+    ListLocalModels, ListProfiles, LocalModelListStatus, LocalModelW, LocalModels,
+    OpenRouterSettingsW, ProfileInfo, ProfileParamsW, ProviderKindCode, QuantizationCode,
+    ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode, ReasoningW, ServerBody, SortByCode,
+    SortPartitionCode, SubId, UpdateProfile, WireCodec, WireError,
 };
 
 use crate::{
@@ -84,6 +85,80 @@ async fn added(client: &mut Client, body: AddProfile) -> ProfileInfo {
         ServerBody::ProfileUpdated(updated) => updated.profile,
         other => panic!("profile not added: {other:?}"),
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn local_profile_check_reports_models_and_safe_diagnostics_in_both_codecs() {
+    bounded(async {
+        let master = Master::start().await;
+        for codec in [WireCodec::Json, WireCodec::Postcard] {
+            let mut client = Client::paired(&master, codec).await;
+            let missing = client
+                .request(ClientBody::ListLocalModels(ListLocalModels {
+                    profile_id: id_base::ProfileId::from_bytes([0x5a; 16]),
+                }))
+                .await;
+            assert_eq!(error(missing).code, ErrorCode::NOT_FOUND);
+
+            let mut body = add(ProviderKindCode::OPENAI, None);
+            body.params.reasoning.visibility = ReasoningVisibilityCode::SHOWN;
+            let default = added(&mut client, body).await;
+            let unsupported = models_for(&mut client, &default).await;
+            assert_eq!(unsupported.status, LocalModelListStatus::UNSUPPORTED);
+            assert!(unsupported.models.is_empty());
+
+            let mut body = add(ProviderKindCode::OPENAI, None);
+            body.params.reasoning.visibility = ReasoningVisibilityCode::SHOWN;
+            body.model = "not-registered".to_owned();
+            body.base_url = Some("http://127.0.0.1:30000/v1".to_owned());
+            let local = added(&mut client, body).await;
+            let id = CatalogModelId::try_new("qwen4-35b-a3b").unwrap();
+            master
+                .factory
+                .provider
+                .set_local_models(Ok(vec![LocalModel::try_new(id, Some(262_144)).unwrap()]));
+            let models = models_for(&mut client, &local).await;
+            assert_eq!(models.status, LocalModelListStatus::LISTED);
+            assert_eq!(models.configured_model, "not-registered");
+            assert_eq!(
+                models.models,
+                [LocalModelW {
+                    id: "qwen4-35b-a3b".to_owned(),
+                    context_window_tokens: Some(262_144),
+                }]
+            );
+            master
+                .factory
+                .provider
+                .set_local_models(Err(agent::ErrorKind::Authentication));
+            let auth = models_for(&mut client, &local).await;
+            assert_eq!(auth.status, LocalModelListStatus::AUTHENTICATION_FAILED);
+            assert!(auth.models.is_empty());
+
+            let mut change = update(&local);
+            change.base_url = BaseUrlChoice::Set("http://127.0.0.1:31000/v1".to_owned());
+            let revised = updated(&mut client, change).await;
+            let report = models_for(&mut client, &revised).await;
+            assert_ne!(auth.profile_revision, report.profile_revision);
+            assert_eq!(auth.configured_model, report.configured_model);
+        }
+        master.stop().await;
+    })
+    .await;
+}
+
+async fn models_for(client: &mut Client, profile: &ProfileInfo) -> LocalModels {
+    let response = client
+        .request(ClientBody::ListLocalModels(ListLocalModels {
+            profile_id: profile.profile_id,
+        }))
+        .await;
+    let ServerBody::LocalModels(models) = response else {
+        panic!("expected local models, got {response:?}");
+    };
+    assert_eq!(models.profile_id, profile.profile_id);
+    assert_eq!(models.profile_revision, profile.revision);
+    models
 }
 
 async fn updated(client: &mut Client, body: UpdateProfile) -> ProfileInfo {

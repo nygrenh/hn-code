@@ -233,6 +233,9 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Profiles(ProfilesCommand::Ls)) => {
             profiles::list_profiles(settings, wanted, json).await
         }
+        Some(Command::Profiles(ProfilesCommand::Check(args))) => {
+            profiles::check_profile(settings, wanted, args, json).await
+        }
         Some(Command::Models(ModelsCommand::Ls(args))) => {
             models::list(settings, wanted, args, json).await
         }
@@ -333,6 +336,7 @@ pub(crate) async fn resolve_session(
         | IntentReply::Profiles { .. }
         | IntentReply::MasterInfo(..)
         | IntentReply::Models(..)
+        | IntentReply::LocalModels(..)
         | IntentReply::BlobChunk(..)
         | IntentReply::ApprovalResponded(..)
         | IntentReply::QueueItemEdited(..)

@@ -105,3 +105,15 @@ open_code!(
     /// Whether a catalogue model accepts a reasoning token budget.
     ReasoningBudgetSupport { UNSUPPORTED = 1 => "unsupported", SUPPORTED = 2 => "supported" }
 );
+open_code!(
+    /// Outcome of listing models through a saved local provider profile.
+    LocalModelListStatus {
+        LISTED = 1 => "listed",
+        UNSUPPORTED = 2 => "unsupported",
+        AUTHENTICATION_FAILED = 3 => "authentication_failed",
+        UNAVAILABLE = 4 => "unavailable",
+        INVALID_RESPONSE = 5 => "invalid_response",
+        TIMED_OUT = 6 => "timed_out",
+        RATE_LIMITED = 7 => "rate_limited",
+    }
+);

@@ -1,14 +1,83 @@
-//! Provider model catalogue (0x030B..0x030C), paged from the master's cache.
+//! Provider model catalogues and saved local-model checks (0x030B..0x030E).
 use crate::prelude::*;
 
+use id_base::ProfileId;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    CatalogStale, Ext, ModalityCode, ModelParamCode, PageReset, PageToken, PriceKind,
-    ProviderKindCode, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement, RefreshCatalog,
-    UnixMillis, ext_list,
+    CatalogStale, Ext, LocalModelListStatus, ModalityCode, ModelParamCode, PageReset, PageToken,
+    PriceKind, ProviderKindCode, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
+    RefreshCatalog, UnixMillis, ext_list,
 };
 use crate::validate::{BoundReason, bound, count, opt_text, range, text};
+
+/// Checks a saved OpenAI-compatible profile's configured model against the endpoint.
+/// The request carries no URL or key; lookup and authorization use the saved profile.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListLocalModels {
+    /// Saved profile to inspect.
+    pub profile_id: ProfileId,
+}
+
+impl Validate for ListLocalModels {
+    fn validate(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Result of a saved-profile local model check (0x030E).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalModels {
+    /// Saved profile checked by the master.
+    pub profile_id: ProfileId,
+    /// Saved profile revision whose endpoint supplied this result.
+    pub profile_revision: u32,
+    /// Model id configured on the profile.
+    pub configured_model: String,
+    /// Whether a list was returned or why it was unavailable.
+    pub status: LocalModelListStatus,
+    /// Models returned only when `status` is `LISTED`.
+    pub models: Vec<LocalModelW>,
+}
+
+impl Validate for LocalModels {
+    fn validate(&self) -> Result<(), Error> {
+        if self.profile_revision == 0 {
+            return Err(bound("profile_revision", BoundReason::OutOfRange));
+        }
+        text("configured_model", &self.configured_model, 1, MAX_MODEL_ID)?;
+        count("models", self.models.len(), 0, usize::from(MAX_MODEL_PAGE))?;
+        if self.status != LocalModelListStatus::LISTED && !self.models.is_empty() {
+            return Err(bound("models", BoundReason::Malformed));
+        }
+        self.models.iter().try_for_each(Validate::validate)
+    }
+}
+
+/// One model reported by a local OpenAI-compatible endpoint.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalModelW {
+    /// Endpoint model id.
+    pub id: String,
+    /// Context window in tokens, when the endpoint reports a positive value.
+    pub context_window_tokens: Option<u32>,
+}
+
+impl Validate for LocalModelW {
+    fn validate(&self) -> Result<(), Error> {
+        text("models.id", &self.id, 1, MAX_MODEL_ID)?;
+        if self.context_window_tokens == Some(0) {
+            return Err(bound(
+                "models.context_window_tokens",
+                BoundReason::OutOfRange,
+            ));
+        }
+        Ok(())
+    }
+}
 
 /// Most models in one `ModelPage`: a maximal ASCII page fits one frame in both codecs.
 pub const MAX_MODEL_PAGE: u16 = 40;
@@ -223,4 +292,6 @@ fn model_ext(items: &[Ext]) -> Result<(), Error> {
 wire_body! {
     ListModels => LIST_MODELS,
     ModelPage => MODEL_PAGE,
+    ListLocalModels => LIST_LOCAL_MODELS,
+    LocalModels => LOCAL_MODELS,
 }

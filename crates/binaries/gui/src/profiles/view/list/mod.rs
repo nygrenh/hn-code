@@ -5,9 +5,9 @@ use crate::prelude::*;
 use crate::ui::Spacing;
 
 use client_state::re_exports::MasterId;
-use client_state::view::ProfileView;
+use client_state::view::{LocalModelListStatus, ProfileView, ProviderKind};
 use iced::Element;
-use iced::widget::column;
+use iced::widget::{column, text};
 
 use crate::app::{App, LayerId, Message};
 use crate::icons::Icon;
@@ -36,6 +36,20 @@ fn profile_line<'a>(
         .is_some_and(|edit| edit.original.id == profile.id);
     let mut actions = Vec::new();
     if app.sink.is_some() {
+        if profile.provider.kind() == ProviderKind::OpenAi {
+            let pending = app
+                .layers
+                .profiles()
+                .and_then(|form| form.local_model_check.as_ref())
+                .is_some_and(|check| check.asked.is_some());
+            if !pending {
+                actions.push(Action::new(
+                    "Check models",
+                    ActionKind::Secondary,
+                    ActionState::Enabled(msg(ProfilesMsg::CheckModels(owner, master, id))),
+                ));
+            }
+        }
         if !editing {
             actions.push(Action::new(
                 "Edit",
@@ -50,9 +64,57 @@ fn profile_line<'a>(
         ));
     }
     let kind = super::super::kind::label(app.catalog.offers.get(&master), profile.provider.kind());
-    let body = ListRow::new(l, client_present::profile_name(&profile.name), actions)
-        .meta(format!("{kind} · {}", profile.model))
-        .badge(key);
+    let mut body = column![
+        ListRow::new(l, client_present::profile_name(&profile.name), actions)
+            .meta(format!("{kind} · {}", profile.model))
+            .badge(key)
+    ];
+    if let Some(check) = app
+        .layers
+        .profiles()
+        .and_then(|form| form.local_model_check.as_ref())
+        .filter(|check| {
+            *check.profile.id() == id
+                && check.profile.master() == master
+                && check.profile_revision == profile.revision
+        })
+    {
+        let summary = if check.asked.is_some() {
+            "Checking saved profile…".to_owned()
+        } else if check.failed {
+            "Could not check the saved profile. Try again.".to_owned()
+        } else if let Some(result) = &check.result {
+            if result.status == LocalModelListStatus::Listed {
+                let available = result.models.iter().any(|model| model.id == profile.model);
+                if available {
+                    "Configured model is available".to_owned()
+                } else {
+                    "Configured model is not listed".to_owned()
+                }
+            } else {
+                client_present::local_model_list_status(result.status)
+                    .headline(client_present::Case::Sentence)
+            }
+        } else {
+            String::new()
+        };
+        if !summary.is_empty() {
+            body = body.push(text(summary));
+        }
+        if let Some(result) = check
+            .result
+            .as_ref()
+            .filter(|r| r.status == LocalModelListStatus::Listed)
+        {
+            for model in &result.models {
+                let context = model
+                    .context_window_tokens
+                    .map(|n| format!(" · {n} tokens"))
+                    .unwrap_or_default();
+                body = body.push(text(format!("{}{}", model.id, context)));
+            }
+        }
+    }
     crate::app::layers::item_gate(body.into(), format!("profile:{master}:{id}"))
 }
 

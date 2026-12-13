@@ -4,8 +4,8 @@ use crate::prelude::*;
 use time_base::Timestamp;
 
 use super::codes::{
-    CatalogFreshness, Modality, ModelParam, PageReset, ProviderKind, ReasoningBudgetSupport,
-    ReasoningLevel, ReasoningRequirement,
+    CatalogFreshness, LocalModelListStatus, Modality, ModelParam, PageReset, ProviderKind,
+    ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
 };
 use super::intent::PageCursor;
 use super::money::PriceView;
@@ -180,4 +180,28 @@ pub struct ModelPageView {
     /// [`PageReset::Reset`] when `after` named an older snapshot and paging
     /// restarted at the first model: drop earlier pages.
     pub reset: PageReset,
+}
+
+/// One model id reported by a saved OpenAI-compatible profile.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LocalModelView {
+    /// Endpoint model id.
+    pub id: String,
+    /// Context window in tokens, when known.
+    pub context_window_tokens: Option<u32>,
+}
+
+/// Result of listing models through one saved profile.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LocalModelsView {
+    /// Profile that the master checked.
+    pub profile_id: id_base::ProfileId,
+    /// Saved profile revision whose endpoint supplied this result.
+    pub profile_revision: u32,
+    /// Model id configured on the profile.
+    pub configured_model: String,
+    /// Whether a list was returned or why it was unavailable.
+    pub status: LocalModelListStatus,
+    /// Models returned only for [`LocalModelListStatus::Listed`].
+    pub models: Vec<LocalModelView>,
 }

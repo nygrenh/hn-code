@@ -366,6 +366,9 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
         ReadRequest::ListInvites(_) => ClientBody::ListInvites(ListInvites {}),
         ReadRequest::GetMasterInfo(_) => ClientBody::GetMasterInfo(GetMasterInfo {}),
         ReadRequest::ListModels(_, query) => ClientBody::ListModels(provider::list_models(query)),
+        ReadRequest::ListLocalModels(_, profile_id) => {
+            ClientBody::ListLocalModels(provider::list_local_models(profile_id))
+        }
         ReadRequest::ReadBlob {
             session,
             digest,

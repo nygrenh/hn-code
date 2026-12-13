@@ -135,6 +135,7 @@ impl MasterState {
             | ReadRequest::ListInvites(..)
             | ReadRequest::GetMasterInfo(..)
             | ReadRequest::ListModels(..)
+            | ReadRequest::ListLocalModels(..)
             | ReadRequest::SearchSessions { .. }
             | ReadRequest::ListQueue { .. }
             | ReadRequest::GetWorkItem { .. }

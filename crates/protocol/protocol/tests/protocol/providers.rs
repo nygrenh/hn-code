@@ -514,6 +514,94 @@ fn model_page_rejects_values_past_their_bounds() {
 }
 
 #[test]
+fn local_models_requires_bounded_positive_rows_only_when_listed() {
+    let response = local_models();
+    response.validate().expect("maximal local model response");
+    LocalModels {
+        status: LocalModelListStatus::UNAVAILABLE,
+        models: Vec::new(),
+        ..response.clone()
+    }
+    .validate()
+    .expect("non-listed status without rows");
+    LocalModels {
+        status: LocalModelListStatus::new(u16::MAX),
+        models: Vec::new(),
+        ..response.clone()
+    }
+    .validate()
+    .expect("unknown open status without rows");
+
+    rejects(
+        &LocalModels {
+            profile_revision: 0,
+            ..response.clone()
+        },
+        "profile_revision",
+        OutOfRange,
+    );
+    rejects(
+        &LocalModels {
+            configured_model: s(MAX_MODEL_ID + 1),
+            ..response.clone()
+        },
+        "configured_model",
+        TooLong,
+    );
+    rejects(
+        &LocalModels {
+            models: vec![LocalModelW {
+                id: s(MAX_MODEL_ID + 1),
+                context_window_tokens: None,
+            }],
+            ..response.clone()
+        },
+        "models.id",
+        TooLong,
+    );
+    rejects(
+        &LocalModels {
+            models: vec![LocalModelW {
+                id: s(1),
+                context_window_tokens: Some(0),
+            }],
+            ..response.clone()
+        },
+        "models.context_window_tokens",
+        OutOfRange,
+    );
+    rejects(
+        &LocalModels {
+            models: vec![LocalModelW {
+                id: s(1),
+                context_window_tokens: None,
+            }],
+            ..LocalModels {
+                status: LocalModelListStatus::AUTHENTICATION_FAILED,
+                models: Vec::new(),
+                ..response.clone()
+            }
+        },
+        "models",
+        Malformed,
+    );
+    rejects(
+        &LocalModels {
+            models: vec![
+                LocalModelW {
+                    id: s(1),
+                    context_window_tokens: None,
+                };
+                usize::from(MAX_MODEL_PAGE) + 1
+            ],
+            ..response
+        },
+        "models",
+        TooMany,
+    );
+}
+
+#[test]
 fn new_codes_name_their_values() {
     assert_eq!(ProviderKindCode::OPENROUTER.to_string(), "openrouter");
     assert_eq!(ReasoningLevel::XHIGH.to_string(), "xhigh");

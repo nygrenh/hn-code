@@ -18,7 +18,7 @@ pub(crate) use commands::{
     CommitArgs, DenyArgs, DeviceArg, DevicesCommand, DevicesRename, EditResendArgs, ExecArgs,
     FollowArgs, InvitesCommand, InvitesCreate, InvitesRevoke, MasterCommand, MasterStart,
     MasterTarget, MastersAdd, MastersCommand, MastersRm, MastersSet, ModelsCommand, ModelsLs,
-    OverrideArgs, ParamArgs, PolicyCommand, PolicySet, ProfilesAdd, ProfilesCommand,
+    OverrideArgs, ParamArgs, PolicyCommand, PolicySet, ProfilesAdd, ProfilesCheck, ProfilesCommand,
     ProfilesUpdate, ProjectArg, ProjectsAdd, ProjectsCommand, ProjectsLs, ProjectsRename,
     ProviderArg, QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs,
     QueueSteer, ReasoningArg, RegenerateArgs, RetryArgs, RoutingArgs, SendArgs, SessionsCommand,

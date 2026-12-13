@@ -17,6 +17,27 @@ async fn paired() -> (Env, FakeMaster) {
     (env, fake)
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn profiles_check_lists_models_and_compares_the_configured_id_exactly() {
+    let (env, fake) = paired().await;
+    let result = env
+        .run(&["--json", "profiles", "check", "default"], "")
+        .await;
+    let json = result.json();
+    assert_eq!(json["profile_id"], PROFILE.to_string());
+    assert_eq!(json["profile_revision"], 1);
+    assert_eq!(json["configured_model"], "gpt");
+    assert_eq!(json["configured_model_available"], false);
+    assert_eq!(json["status"], "listed");
+    assert_eq!(json["models"][0]["id"], "gpt-latest");
+    assert_eq!(json["models"][0]["context_window_tokens"], 262_144);
+    assert!(fake.seen().contains(&Seen::ListLocalModels(PROFILE)));
+
+    let text = env.run(&["profiles", "check", "default"], "").await;
+    assert_eq!(text.code, 0, "{text:?}");
+    assert!(text.stdout.contains("gpt: not listed"), "{}", text.stdout);
+}
+
 fn added(fake: &FakeMaster) -> Vec<Seen> {
     fake.seen()
         .into_iter()

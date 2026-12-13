@@ -154,7 +154,7 @@ Every edit is checked against the item's revision, the one the editor loaded. Wh
 
 ## Model profiles
 
-**Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored), with a refresh button per master. **Add a model profile** opens the wizard on its own page; **Edit** and **Replace key** on a listed profile open the edit flow and the key form. During first launch, **Add a model** in setup opens the same wizard, and once the model exists, **Set up first session** continues to the project wizard.
+**Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored), with a refresh button per master. For a saved OpenAI-compatible profile, **Check models** asks that master to list models using the stored profile and shows the typed outcome, exact configured-id match, and returned ids with context sizes when available. **Add a model profile** opens the wizard on its own page; **Edit** and **Replace key** on a listed profile open the edit flow and the key form. During first launch, **Add a model** in setup opens the same wizard, and once the model exists, **Set up first session** continues to the project wizard.
 
 ### Adding a profile
 

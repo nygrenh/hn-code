@@ -138,6 +138,7 @@ async fn rows(
                     | IntentReply::Profiles { .. }
                     | IntentReply::MasterInfo(..)
                     | IntentReply::Models(..)
+                    | IntentReply::LocalModels(..)
                     | IntentReply::BlobChunk(..)
                     | IntentReply::ApprovalResponded(..)
                     | IntentReply::QueueItemEdited(..)

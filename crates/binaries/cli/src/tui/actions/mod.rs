@@ -148,6 +148,7 @@ impl Ui<'_> {
                 | IntentReply::SessionDetail(..)
                 | IntentReply::MasterInfo(..)
                 | IntentReply::Models(..)
+                | IntentReply::LocalModels(..)
                 | IntentReply::BlobChunk(..)
                 | IntentReply::ApprovalResponded(..)
                 | IntentReply::QueueItemEdited(..)

@@ -223,6 +223,7 @@ pub fn client_bodies() -> Vec<ClientBody> {
             limit: MAX_MODEL_PAGE,
         }
         .into(),
+        ListLocalModels { profile_id: prof() }.into(),
         EnqueueTurn {
             session_id: sid(),
             idempotency_key: key(),

@@ -177,6 +177,7 @@ fn bounded_key(query: &ReadRequest) -> bool {
         | ReadRequest::ListDevices(_)
         | ReadRequest::ListInvites(_)
         | ReadRequest::GetMasterInfo(_)
+        | ReadRequest::ListLocalModels(_, _)
         | ReadRequest::ListQueue { .. }
         | ReadRequest::GetWorkItem { .. }
         | ReadRequest::ListApprovals { .. } => true,

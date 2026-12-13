@@ -1,6 +1,6 @@
 use crate::prelude::*;
 
-use base::BoxStream;
+use base::{BoxFuture, BoxStream};
 use money_base::PicoUsd;
 use runtime_base::CancellationToken;
 
@@ -162,6 +162,48 @@ pub struct ProviderCaps {
 ///
 /// A provider that cannot stream emits one block with one delta.
 pub trait ModelProvider: Send + Sync {
+    /// Lists models that can be selected from a local provider endpoint.
+    ///
+    /// `None` means that this provider does not support local discovery or is
+    /// configured for a non-local endpoint. `Some` is in provider order and
+    /// contains at most [`MAX_LOCAL_MODELS`] entries; an empty list means the
+    /// endpoint supports discovery but currently advertises no models.
+    ///
+    /// # Deadlines
+    ///
+    /// This method enforces no deadline. The caller owns the deadline and may
+    /// drop the future when it expires.
+    ///
+    /// # Cancellation
+    ///
+    /// Dropping the future aborts any request and body read. If `cancel` fires
+    /// while I/O is pending, the future returns [`ErrorKind::Cancelled`]. The
+    /// operation is read-only and commits no state; parsing is bounded and
+    /// synchronous after the response body has been read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Authentication`] for rejected credentials,
+    /// [`ErrorKind::Billing`] when the provider account cannot pay,
+    /// [`ErrorKind::RateLimited`] for provider rate limits,
+    /// [`ErrorKind::InvalidRequest`] when the provider rejects the request,
+    /// [`ErrorKind::ModelUnavailable`] when the provider reports that model ids
+    /// are unavailable, [`ErrorKind::InvalidResponse`] for malformed or
+    /// oversized lists or a missing local discovery endpoint,
+    /// [`ErrorKind::Transport`] or [`ErrorKind::Timeout`] for network failures,
+    /// [`ErrorKind::Unavailable`] for provider failures, and
+    /// [`ErrorKind::Cancelled`] when cancellation wins. No state changes.
+    ///
+    /// # Panics
+    ///
+    /// Implementations must not panic on provider input or I/O failure.
+    fn local_models<'a>(
+        &'a self,
+        _cancel: CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<Vec<LocalModel>>, Error>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Streams one model round.
     ///
     /// The stream is lazy: no request is made before the first poll. Ordering:

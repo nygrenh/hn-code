@@ -2,10 +2,11 @@
 
 use client_state::re_exports::ProfileId;
 use protocol::{
-    CatalogStale, ClientBody, Corr, HasSecret, ModelInfoW, ModelPage, ModelParamCode,
-    OpenRouterSettingsW, PageReset, PageToken, PreconditionCurrent, PriceKind, PriceW, ProfileInfo,
-    ProfileList, ProfileParamsW, ProfileUpdated, ProviderKindCode, Replayed, ServerBody,
-    SortByCode, SubId, UnixMillis, WireActor, WireBytes,
+    CatalogStale, ClientBody, Corr, HasSecret, LocalModelListStatus, LocalModelW, LocalModels,
+    ModelInfoW, ModelPage, ModelParamCode, OpenRouterSettingsW, PageReset, PageToken,
+    PreconditionCurrent, PriceKind, PriceW, ProfileInfo, ProfileList, ProfileParamsW,
+    ProfileUpdated, ProviderKindCode, Replayed, ServerBody, SortByCode, SubId, UnixMillis,
+    WireActor, WireBytes,
 };
 
 use crate::fake::{Reply, Seen, Shared};
@@ -192,6 +193,19 @@ pub(crate) fn respond(shared: &Shared, corr: Corr, body: &ClientBody) -> Option<
         ClientBody::ListModels(list) => {
             note(shared, Seen::ListModels(list.clone()));
             ServerBody::ModelPage(page(usize::from(list.after.is_some())))
+        }
+        ClientBody::ListLocalModels(list) => {
+            note(shared, Seen::ListLocalModels(list.profile_id));
+            ServerBody::LocalModels(LocalModels {
+                profile_id: list.profile_id,
+                profile_revision: 1,
+                configured_model: String::from("gpt"),
+                status: LocalModelListStatus::LISTED,
+                models: vec![LocalModelW {
+                    id: String::from("gpt-latest"),
+                    context_window_tokens: Some(262_144),
+                }],
+            })
         }
         _ => return None,
     };

@@ -1,10 +1,11 @@
 //! Model profiles and provider model catalogues (0x03xx).
 use crate::prelude::*;
 
-use master_runtime::ModelPageCursor;
+use master_runtime::{LocalModelsStatus, ModelPageCursor};
 use protocol::{
-    AddProfile, Kind, ListModels, ProfileList, ProfileRemoved, ProfileUpdated, RemoveProfile,
-    ServerBody, SetProfileSecret, UpdateProfile, WireError,
+    AddProfile, Kind, ListLocalModels, ListModels, LocalModelListStatus, LocalModelW, LocalModels,
+    MAX_MODEL_PAGE, ProfileList, ProfileRemoved, ProfileUpdated, RemoveProfile, ServerBody,
+    SetProfileSecret, UpdateProfile, WireError,
 };
 
 use super::{failed, fits, limit};
@@ -120,4 +121,50 @@ pub(super) async fn list_models(conn: &Conn, body: &ListModels) -> Result<Server
         )));
     }
     Ok(ServerBody::ModelPage(reply))
+}
+
+pub(super) async fn list_local_models(
+    conn: &Conn,
+    body: &ListLocalModels,
+) -> Result<ServerBody, WireError> {
+    let report = conn
+        .shared
+        .runtime
+        .list_local_models(body.profile_id)
+        .await
+        .map_err(failed(conn, Kind::LIST_LOCAL_MODELS))?;
+    let (configured_model, profile_revision, status) = report.into_parts();
+    let (status, models) = match status {
+        LocalModelsStatus::Listed(models) if models.len() <= usize::from(MAX_MODEL_PAGE) => (
+            LocalModelListStatus::LISTED,
+            models
+                .iter()
+                .map(|model| LocalModelW {
+                    id: model.id().as_str().to_owned(),
+                    context_window_tokens: model.context_window_tokens(),
+                })
+                .collect(),
+        ),
+        failure => (local_model_failure(failure), Vec::new()),
+    };
+    Ok(ServerBody::LocalModels(LocalModels {
+        profile_id: body.profile_id,
+        profile_revision: outbound::profile_revision(profile_revision),
+        configured_model: configured_model.as_str().to_owned(),
+        status,
+        models,
+    }))
+}
+
+fn local_model_failure(status: LocalModelsStatus) -> LocalModelListStatus {
+    match status {
+        LocalModelsStatus::Listed(_) | LocalModelsStatus::InvalidResponse => {
+            LocalModelListStatus::INVALID_RESPONSE
+        }
+        LocalModelsStatus::Unsupported => LocalModelListStatus::UNSUPPORTED,
+        LocalModelsStatus::AuthenticationFailed => LocalModelListStatus::AUTHENTICATION_FAILED,
+        LocalModelsStatus::Unavailable => LocalModelListStatus::UNAVAILABLE,
+        LocalModelsStatus::TimedOut => LocalModelListStatus::TIMED_OUT,
+        LocalModelsStatus::RateLimited => LocalModelListStatus::RATE_LIMITED,
+    }
 }

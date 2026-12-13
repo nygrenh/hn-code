@@ -17,6 +17,10 @@ use session_runtime::{ModelResolver, ResolvedModel, re_exports::ContextBudget};
 
 use crate::shared::Shared;
 
+pub use local::{LocalModelsReport, LocalModelsStatus};
+
+mod local;
+
 #[cfg(test)]
 mod tests;
 

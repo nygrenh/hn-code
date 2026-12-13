@@ -49,6 +49,9 @@ impl App {
                 self.refresh_offers(master);
                 return Task::none();
             }
+            ProfilesMsg::CheckModels(owner, master, profile) => {
+                return self.check_local_models(owner, master, profile);
+            }
             ProfilesMsg::Tick(now) => {
                 self.models_tick(now);
                 return Task::none();

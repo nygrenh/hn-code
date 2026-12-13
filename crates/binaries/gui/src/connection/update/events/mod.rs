@@ -289,6 +289,7 @@ impl App {
                 | IntentReply::Profiles { .. }
                 | IntentReply::MasterInfo(..)
                 | IntentReply::Models(..)
+                | IntentReply::LocalModels(..)
                 | IntentReply::BlobChunk(..)
                 | IntentReply::ApprovalResponded(..)
                 | IntentReply::QueueItemEdited(..)

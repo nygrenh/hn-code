@@ -24,6 +24,14 @@ pub(crate) enum ProfilesCommand {
     Update(ProfilesUpdate),
     /// List model profiles.
     Ls,
+    /// Check models exposed by a saved profile's endpoint.
+    Check(ProfilesCheck),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ProfilesCheck {
+    /// Profile name or id.
+    pub(crate) profile: String,
 }
 
 #[derive(Debug, Args)]

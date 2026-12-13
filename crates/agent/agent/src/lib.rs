@@ -48,6 +48,7 @@ pub use detail::{MAX_PROVIDER_DETAIL_BYTES, ProviderDetail};
 pub use diff::{
     DiffFileSummary, DiffSummary, FileChange, FileDiff, Hunk, Line, LineOp, StructuredDiff,
 };
+pub use local_model::{LocalModel, MAX_LOCAL_MODELS};
 pub use model::{
     BlockIndex, BlockKind, FinishReason, ModelEvent, ModelProvider, ProviderCaps, ReasoningReplay,
     TokenUsage,
@@ -72,6 +73,7 @@ mod text;
 mod catalog;
 mod detail;
 mod diff;
+mod local_model;
 mod model;
 mod replay;
 mod request;

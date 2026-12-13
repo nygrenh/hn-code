@@ -107,6 +107,7 @@ async fn profile_names(
             | IntentReply::SessionDetail(..)
             | IntentReply::MasterInfo(..)
             | IntentReply::Models(..)
+            | IntentReply::LocalModels(..)
             | IntentReply::BlobChunk(..)
             | IntentReply::ApprovalResponded(..)
             | IntentReply::QueueItemEdited(..)

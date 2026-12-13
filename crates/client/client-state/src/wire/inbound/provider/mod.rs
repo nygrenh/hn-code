@@ -3,17 +3,19 @@ use crate::prelude::*;
 
 use id_base::MasterId;
 use protocol::{
-    HasSecret, ModelInfoW, ModelPage, OpenRouterSettingsW, PriceKind, PriceW, ProfileInfo,
-    ProfileParamsW, ProviderKindCode, ReasoningModeCode, ReasoningSupportW, ReasoningW,
+    HasSecret, LocalModels, ModelInfoW, ModelPage, OpenRouterSettingsW, PriceKind, PriceW,
+    ProfileInfo, ProfileParamsW, ProviderKindCode, ReasoningModeCode, ReasoningSupportW,
+    ReasoningW,
 };
 
 use crate::error::timestamp;
 use crate::view::{
-    CatalogFreshness, CivilDate, CostView, DataCollection, FallbackPolicy, Modality, ModelPageView,
-    ModelParam, ModelPricingView, ModelView, OpenRouterView, PageCursor, PageReset,
-    ParameterPolicy, PriceView, ProfileParams, ProfileView, ProviderView, Quantization,
-    ReasoningBudgetSupport, ReasoningChoice, ReasoningLevel, ReasoningRequirement,
-    ReasoningSupportView, ReasoningVisibility, Retention, SortBy, SortPartition,
+    CatalogFreshness, CivilDate, CostView, DataCollection, FallbackPolicy, LocalModelListStatus,
+    LocalModelView, LocalModelsView, Modality, ModelPageView, ModelParam, ModelPricingView,
+    ModelView, OpenRouterView, PageCursor, PageReset, ParameterPolicy, PriceView, ProfileParams,
+    ProfileView, ProviderView, Quantization, ReasoningBudgetSupport, ReasoningChoice,
+    ReasoningLevel, ReasoningRequirement, ReasoningSupportView, ReasoningVisibility, Retention,
+    SortBy, SortPartition,
 };
 
 /// A known mode missing its effort or budget is malformed; an unknown mode is kept.
@@ -207,4 +209,21 @@ pub(crate) fn model_page(page: ModelPage) -> Result<ModelPageView, Error> {
         freshness: CatalogFreshness::from_code(page.stale.get()),
         reset: PageReset::from_code(page.reset.get()),
     })
+}
+
+pub(crate) fn local_models(models: LocalModels) -> LocalModelsView {
+    LocalModelsView {
+        profile_id: models.profile_id,
+        profile_revision: models.profile_revision,
+        configured_model: models.configured_model,
+        status: LocalModelListStatus::from_code(models.status.get()),
+        models: models
+            .models
+            .into_iter()
+            .map(|model| LocalModelView {
+                id: model.id,
+                context_window_tokens: model.context_window_tokens,
+            })
+            .collect(),
+    }
 }

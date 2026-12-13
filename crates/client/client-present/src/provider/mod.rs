@@ -25,6 +25,21 @@ pub const fn reasoning_level(level: ReasoningLevel) -> Wording {
     })
 }
 
+/// Human wording for a saved-profile local model listing outcome.
+pub const fn local_model_list_status(status: client_state::view::LocalModelListStatus) -> Wording {
+    use client_state::view::LocalModelListStatus as Status;
+    match status {
+        Status::Listed => Wording::label("Models listed"),
+        Status::Unsupported => Wording::label("Model listing is unsupported"),
+        Status::AuthenticationFailed => Wording::label("Authentication rejected"),
+        Status::Unavailable => Wording::label("Endpoint unavailable"),
+        Status::InvalidResponse => Wording::label("Endpoint returned an invalid model list"),
+        Status::TimedOut => Wording::label("Model listing timed out"),
+        Status::RateLimited => Wording::label("Endpoint rate limited model listing"),
+        _ => Wording::label("Model listing status unknown"),
+    }
+}
+
 /// The numerical precision reported by a provider.
 pub const fn quantization(value: Quantization) -> Wording {
     Wording::label(match value {

@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use client_state::view::{
-    Effects, FailureClass, IntentFailure, IntentId, ItemKind, OutboxPersistence, OutboxState,
-    ProvisionalItem, QueueEntry, TurnFinish, TurnOutcome,
+    Effects, FailureClass, IntentFailure, IntentId, ItemKind, LocalModelListStatus,
+    OutboxPersistence, OutboxState, ProvisionalItem, QueueEntry, TurnFinish, TurnOutcome,
 };
 use time_base::Timestamp;
 
@@ -83,6 +83,19 @@ fn failure_wording_has_semantic_actions_and_an_unknown_case() {
     assert_eq!(
         failure_class(FailureClass::Unknown(900), None).headline,
         "The master reported an unfamiliar failure"
+    );
+}
+
+#[test]
+fn local_model_check_status_uses_plain_headlines() {
+    assert_eq!(
+        crate::local_model_list_status(LocalModelListStatus::AuthenticationFailed)
+            .headline(Case::Sentence),
+        "Authentication rejected"
+    );
+    assert_eq!(
+        crate::local_model_list_status(LocalModelListStatus::Unsupported).headline(Case::Sentence),
+        "Model listing is unsupported"
     );
 }
 

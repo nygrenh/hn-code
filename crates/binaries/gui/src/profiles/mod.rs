@@ -9,7 +9,9 @@ use std::ops::{Deref, DerefMut};
 use std::time::Instant;
 
 use client_state::re_exports::{IdempotencyKey, MasterId, ProfileId};
-use client_state::view::{ModelView, ProfileView, ProviderKind};
+use client_state::view::{
+    IntentFailure, IntentId, LocalModelsView, ModelView, ProfileView, ProviderKind, Q,
+};
 
 use crate::app::LayerId;
 use crate::connection::SecretText;
@@ -32,6 +34,7 @@ pub(crate) use view::view;
 mod check;
 mod edit;
 mod kind;
+mod local_check;
 mod models;
 mod params;
 mod replies;
@@ -50,6 +53,16 @@ pub(crate) const MAX_PROFILE_NAME: usize = client_state::view::MAX_INVITE_LABEL;
 pub(crate) struct Editing {
     /// The profile as listed when the edit started; changes are sent against it.
     pub(crate) original: ProfileView,
+}
+
+/// One bounded saved-profile model check shown on the profile list.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct LocalModelCheck {
+    pub(crate) profile: Q<ProfileId>,
+    pub(crate) profile_revision: u32,
+    pub(crate) asked: Option<IntentId>,
+    pub(crate) result: Option<LocalModelsView>,
+    pub(crate) failed: bool,
 }
 
 /// What a submission phase does.
@@ -103,6 +116,8 @@ pub(crate) struct ProfileForm {
     /// The provider's model catalogue.
     pub(crate) search: ModelSearch,
     pub(crate) fallback_search: ModelSearch,
+    /// The one pending or most recent saved-profile model check.
+    pub(crate) local_model_check: Option<LocalModelCheck>,
     /// The last outcome shown on the list.
     pub(crate) note: Option<ProfileFeedback>,
 }
@@ -176,6 +191,7 @@ impl Default for ProfileForm {
             limits_from_catalogue: false,
             search: ModelSearch::default(),
             fallback_search: ModelSearch::default(),
+            local_model_check: None,
             note: None,
         }
     }
@@ -229,6 +245,8 @@ pub(crate) enum ProfilesMsg {
     Tick(Instant),
     /// Reads a master's profiles and modes again.
     Refresh(MasterId),
+    /// Checks models through one saved OpenAI-compatible profile.
+    CheckModels(LayerId, MasterId, ProfileId),
     /// Starts editing a listed profile.
     EditStart(LayerId, MasterId, ProfileId),
     /// Starts replacing a profile's key from the list.

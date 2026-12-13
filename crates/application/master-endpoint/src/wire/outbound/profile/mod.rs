@@ -50,11 +50,15 @@ pub(crate) fn profile_info(profile: &ModelProfile, used_by_sessions: u32) -> Pro
             HasSecret::No
         },
         used_by_sessions,
-        revision: u32::try_from(parts.revision.get()).unwrap_or(u32::MAX),
+        revision: profile_revision(parts.revision),
         updated_by: actor(parts.updated_by),
         updated_at_ms: millis(parts.updated_at),
         ext: Vec::new(),
     }
+}
+
+pub(crate) fn profile_revision(revision: catalog::Revision) -> u32 {
+    u32::try_from(revision.get()).unwrap_or(u32::MAX)
 }
 
 fn params(params: &ProfileParams) -> ProfileParamsW {
