@@ -419,3 +419,34 @@ fn every_step_draws() {
     pm(&mut app, ProfilesMsg::Kind(openai()));
     drop(app.view());
 }
+
+#[test]
+fn the_only_reported_model_is_selected_unless_one_was_typed() {
+    let listed = |ids: &[&str]| {
+        IntentReply::ProbedLocalModels(Box::new(ProbedLocalModelsView {
+            status: LocalModelListStatus::Listed,
+            models: ids
+                .iter()
+                .map(|id| LocalModelView {
+                    id: (*id).into(),
+                    context_window_tokens: None,
+                })
+                .collect(),
+        }))
+    };
+    for (typed, reported, want) in [
+        ("", &["only"][..], "only"),
+        ("", &["one", "two"][..], ""),
+        ("mine", &["only"][..], "mine"),
+    ] {
+        let (mut app, recorder) = demo();
+        offered(&mut app);
+        add(&mut app);
+        pm(&mut app, ProfilesMsg::LocalServer);
+        pm(&mut app, ProfilesMsg::Model(typed.into()));
+        pm(&mut app, ProfilesMsg::ProbeLocalModels);
+        let (asked, _) = super::profiles::only_intent(&recorder);
+        super::reply(&mut app, asked, listed(reported));
+        assert_eq!(app.layers.profiles().unwrap().model, want, "{reported:?}");
+    }
+}

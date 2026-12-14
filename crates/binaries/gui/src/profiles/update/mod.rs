@@ -104,7 +104,7 @@ impl App {
 
 impl ProfileForm {
     /// Applies an edit to the draft and schedules any affected catalogue search.
-    fn apply(&mut self, message: ProfilesMsg) {
+    pub(super) fn apply(&mut self, message: ProfilesMsg) {
         let editing = self.editing.is_some();
         if self.submitting() || !self.wizard && !editing {
             return;

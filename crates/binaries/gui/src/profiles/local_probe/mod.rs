@@ -60,12 +60,18 @@ impl App {
         let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
             return false;
         };
+        let mut only = None;
         match status {
             IntentStatus::Queued => return true,
             IntentStatus::Completed(IntentReply::ProbedLocalModels(result)) => {
                 form.local_probe_asked = None;
                 form.local_probe_result = Some((**result).clone());
                 form.local_probe_failed = false;
+                if let [model] = result.models.as_slice()
+                    && form.model.trim().is_empty()
+                {
+                    only = Some(model.clone());
+                }
             }
             IntentStatus::Completed(_)
             | IntentStatus::Failed(_)
@@ -75,6 +81,10 @@ impl App {
                 form.local_probe_result = None;
                 form.local_probe_failed = true;
             }
+        }
+        if let Some(model) = only {
+            form.apply(ProfilesMsg::LocalModel(model));
+            self.profile_defaults();
         }
         true
     }

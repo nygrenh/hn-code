@@ -57,8 +57,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                 "Model id",
                 Some("The exact id from the provider, for example anthropic/claude-sonnet-4."),
                 model_error,
-                input(l, "provider/model-name", &form.model, ProfilesMsg::Model)
-                    .id("profile-model"),
+                input(l, "Type a model id", &form.model, ProfilesMsg::Model).id("profile-model"),
             ));
         } else if let Some(why) = model_error {
             items.push(l.label(why, 12.0, p.red).into());
@@ -101,9 +100,9 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
         items.push(field(
             l,
             "Model id",
-            Some("The model name your server expects. Examples: gpt-4o, llama3."),
+            Some("The model name your server expects."),
             model_error,
-            input(l, "gpt-4o", &form.model, ProfilesMsg::Model).id("profile-model"),
+            input(l, "Type a model id", &form.model, ProfilesMsg::Model).id("profile-model"),
         ));
     }
     items.push(limits(app, l, form));
