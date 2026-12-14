@@ -267,6 +267,7 @@ impl App {
                 self.connection_snapshot();
                 self.catalog_snapshot(&previous);
                 self.edit_sync();
+                return self.follow_output();
             }
             Message::Started(result) => {
                 self.live_update(Message::Started(result));
@@ -328,6 +329,16 @@ impl App {
             other => return self.pane_update(other),
         }
         Task::none()
+    }
+
+    /// Keeps the transcript at its end while the user is there.
+    fn follow_output(&self) -> Task<Message> {
+        // A pending restore positions the list itself.
+        if self.follow && !self.restore && self.active.is_some() {
+            operation::snap_to_end(conversation::LIST_ID)
+        } else {
+            Task::none()
+        }
     }
 
     fn frame(&mut self, now: Instant) -> Task<Message> {
