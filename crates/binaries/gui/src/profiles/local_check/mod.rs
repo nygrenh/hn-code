@@ -1,14 +1,12 @@
 //! One bounded check of the models exposed by a saved profile.
 use crate::prelude::*;
 
+use crate::app::{App, Layer, LayerId};
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
     ClientEvent, Intent, IntentReply, IntentStatus, LocalModelListStatus, ProfileView,
     ProviderKind, Q, ReadRequest,
 };
-use iced::Task;
-
-use crate::app::{App, Layer, LayerId, Message};
 
 use super::{LocalModelCheck, ProfileForm};
 
@@ -18,26 +16,26 @@ impl App {
         owner: LayerId,
         master: MasterId,
         profile_id: ProfileId,
-    ) -> Task<Message> {
+    ) {
         if self.layers.focus_key() != Some(owner) || self.layers.profile_owner() != Some(owner) {
-            return Task::none();
+            return;
         }
         if self.layers.profiles().is_some_and(|form| {
             form.local_model_check
                 .as_ref()
                 .is_some_and(|check| check.asked.is_some())
         }) {
-            return Task::none();
+            return;
         }
         let target = Q::new(master, profile_id);
         let Some(profile) = self.catalog_local_profile(target).cloned() else {
-            return Task::none();
+            return;
         };
         let asked = self.submit_id(Intent::Read(ReadRequest::ListLocalModels(
             master, profile_id,
         )));
         let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
-            return Task::none();
+            return;
         };
         let profile_revision = profile.revision;
         if form
@@ -54,7 +52,6 @@ impl App {
             result: None,
             failed: asked.is_none(),
         });
-        Task::none()
     }
 
     fn catalog_local_profile(&self, id: Q<ProfileId>) -> Option<&ProfileView> {

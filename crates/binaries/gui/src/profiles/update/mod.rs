@@ -50,7 +50,8 @@ impl App {
                 return Task::none();
             }
             ProfilesMsg::CheckModels(owner, master, profile) => {
-                return self.check_local_models(owner, master, profile);
+                self.check_local_models(owner, master, profile);
+                return Task::none();
             }
             ProfilesMsg::ProbeLocalModels => {
                 let Some(owner) = self.layers.profile_owner() else {

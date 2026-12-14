@@ -97,17 +97,14 @@ impl Validate for ProfileForm {
                 push(Field::Key, ValidationIssue::ReplacementKeyRequired);
             }
         }
-        if self.model.trim().is_empty() {
-            push(Field::Model, ValidationIssue::Model);
-        } else if self.local_server
-            && self.editing.is_none()
-            && !self.local_probe_result.as_ref().is_some_and(|result| {
-                result.status == client_state::view::LocalModelListStatus::Listed
-                    && result
-                        .models
-                        .iter()
-                        .any(|model| model.id == self.model.trim())
-            })
+        let model = self.model.trim();
+        let needs_discovery = self.local_server && self.editing.is_none();
+        if model.is_empty()
+            || (needs_discovery
+                && !self.local_probe_result.as_ref().is_some_and(|result| {
+                    result.status == client_state::view::LocalModelListStatus::Listed
+                        && result.models.iter().any(|row| row.id == model)
+                }))
         {
             push(Field::Model, ValidationIssue::Model);
         }

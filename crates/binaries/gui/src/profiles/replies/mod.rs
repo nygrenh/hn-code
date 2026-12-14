@@ -252,7 +252,7 @@ impl App {
         self.update_listed_profile(profile);
         if complete {
             if hold_for_local_check {
-                let _ = self.check_local_models(owner, profile.id.master(), *profile.id.id());
+                self.check_local_models(owner, profile.id.master(), *profile.id.id());
                 let _ = self.refresh_offers(profile.id.master());
                 return;
             }
