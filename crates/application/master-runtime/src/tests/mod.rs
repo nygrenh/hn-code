@@ -13,6 +13,7 @@ mod create;
 mod delete;
 mod devices;
 mod fixtures;
+mod folder;
 mod janitor;
 mod lifecycle;
 mod open_files;

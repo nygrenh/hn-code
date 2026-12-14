@@ -36,6 +36,7 @@ pub(crate) use provider::{FakeFactory, Step, hanging_round, text_round};
 pub(crate) use tool::{ProcessTool, tool_round};
 pub(crate) use workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory};
 
+pub(crate) mod folder;
 mod provider;
 mod tool;
 mod workspace;
