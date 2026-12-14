@@ -47,7 +47,7 @@ pub(super) fn page<'a>(
 ) -> Element<'a, Message> {
     let step = form.current_step();
     let body = if let Some(profile) = &form.local_saved_profile {
-        StepContent::Fields(local_saved(l, owner, form, profile))
+        StepContent::Fields(local_saved(app, l, owner, form, profile))
     } else {
         match &form.submission {
             Some(submission) if form.submitting_request() => {
@@ -77,7 +77,7 @@ pub(super) fn page<'a>(
                 "Next"
             },
             blocked: if form.local_saved_profile.is_some() {
-                (!form.saved_local_model_verified())
+                (!app.saved_local_model_verified(form))
                     .then(|| "Verify the saved model before continuing".to_owned())
             } else {
                 app.profile_blocked(form)
@@ -90,6 +90,7 @@ pub(super) fn page<'a>(
 }
 
 fn local_saved<'a>(
+    app: &App,
     l: Ctx,
     owner: crate::app::LayerId,
     form: &'a ProfileForm,
@@ -98,9 +99,20 @@ fn local_saved<'a>(
     let p = l.pal;
     let mut items = vec![steps::intro(
         l,
-        "The profile and key are saved. The master is checking the saved connection now.",
+        "The profile is saved. Verify that the selected model is available before starting a session.",
     )];
-    if let Some(check) = form.local_model_check.as_ref() {
+    let retry = || {
+        super::small(
+            l,
+            "Retry check",
+            Some(ProfilesMsg::CheckModels(
+                owner,
+                profile.id.master(),
+                *profile.id.id(),
+            )),
+        )
+    };
+    if let Some(check) = app.current_saved_local_check(form) {
         if check.asked.is_some() {
             items.push(l.label("Checking saved profile…", 12.5, p.muted).into());
         } else if check.failed {
@@ -112,15 +124,7 @@ fn local_saved<'a>(
                 )
                 .into(),
             );
-            items.push(super::small(
-                l,
-                "Retry check",
-                Some(crate::profiles::ProfilesMsg::CheckModels(
-                    owner,
-                    profile.id.master(),
-                    *profile.id.id(),
-                )),
-            ));
+            items.push(retry());
         } else if let Some(result) = &check.result {
             use client_state::view::LocalModelListStatus;
             if result.status == LocalModelListStatus::Listed {
@@ -138,6 +142,7 @@ fn local_saved<'a>(
                     .into(),
                 );
                 if !available {
+                    items.push(retry());
                     for suggested in &result.models {
                         items.push(super::small(
                             l,
@@ -165,22 +170,15 @@ fn local_saved<'a>(
                         Some(crate::profiles::ProfilesMsg::ReplaceSavedKey),
                     ));
                 }
-                items.push(super::small(
-                    l,
-                    "Retry check",
-                    Some(crate::profiles::ProfilesMsg::CheckModels(
-                        owner,
-                        profile.id.master(),
-                        *profile.id.id(),
-                    )),
-                ));
+                items.push(retry());
             }
         }
     } else {
         items.push(
-            l.label("The saved model check has not completed.", 12.5, p.amber)
+            l.label("The current profile needs a check.", 12.5, p.amber)
                 .into(),
         );
+        items.push(retry());
     }
     steps::stack(items)
 }

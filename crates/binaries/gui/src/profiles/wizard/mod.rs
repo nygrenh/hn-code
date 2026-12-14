@@ -38,15 +38,8 @@ impl App {
         }
         if let Some(profile) = form.local_saved_profile.as_ref().map(|saved| saved.id) {
             if nav == Nav::Primary {
-                let waiting = self
-                    .layers
-                    .profiles()
-                    .is_some_and(|form| !form.saved_local_model_verified());
-                if !waiting {
-                    let saved = self
-                        .layers
-                        .profiles()
-                        .and_then(|form| form.local_saved_profile.clone());
+                if self.saved_local_model_verified(form) {
+                    let saved = form.local_saved_profile.clone();
                     let parent = self.layers.parent_of(owner);
                     let has_wizard_parent =
                         parent.is_some_and(|parent| self.layers.wizard_at(parent).is_some());

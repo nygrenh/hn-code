@@ -86,20 +86,6 @@ impl ProfileForm {
         self.local_probe_result = None;
         self.local_probe_failed = false;
     }
-
-    pub(crate) fn saved_local_model_verified(&self) -> bool {
-        let Some(profile) = &self.local_saved_profile else {
-            return false;
-        };
-        self.local_model_check.as_ref().is_some_and(|check| {
-            check.asked.is_none()
-                && check.result.as_ref().is_some_and(|result| {
-                    result.status == client_state::view::LocalModelListStatus::Listed
-                        && result.configured_model == profile.model
-                        && result.models.iter().any(|model| model.id == profile.model)
-                })
-        })
-    }
 }
 
 impl App {
@@ -107,13 +93,13 @@ impl App {
         if self.layers.focus_key() != Some(owner) {
             return Task::none();
         }
-        let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
+        let Some(Layer::Profiles(form)) = self.layers.layer(owner) else {
             return Task::none();
         };
         let Some(profile) = form.local_saved_profile.clone() else {
             return Task::none();
         };
-        let Some(check) = form.local_model_check.as_ref() else {
+        let Some(check) = self.current_saved_local_check(form) else {
             return Task::none();
         };
         if !check.result.as_ref().is_some_and(|result| {
@@ -123,6 +109,9 @@ impl App {
         }) {
             return Task::none();
         }
+        let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
+            return Task::none();
+        };
         form.acknowledge(&profile);
         form.model = model.to_owned();
         form.name_typed = true;
@@ -136,13 +125,13 @@ impl App {
         if self.layers.focus_key() != Some(owner) {
             return Task::none();
         }
-        let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
+        let Some(Layer::Profiles(form)) = self.layers.layer(owner) else {
             return Task::none();
         };
         let Some(profile) = form.local_saved_profile.clone() else {
             return Task::none();
         };
-        let auth_failed = form.local_model_check.as_ref().is_some_and(|check| {
+        let auth_failed = self.current_saved_local_check(form).is_some_and(|check| {
             check.result.as_ref().is_some_and(|result| {
                 result.status == client_state::view::LocalModelListStatus::AuthenticationFailed
             })
@@ -150,6 +139,9 @@ impl App {
         if !auth_failed {
             return Task::none();
         }
+        let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
+            return Task::none();
+        };
         form.acknowledge(&profile);
         form.local_saved_profile = None;
         form.local_model_check = None;

@@ -3,13 +3,14 @@ use crate::prelude::*;
 
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
-    ClientEvent, Intent, IntentFailure, IntentReply, IntentStatus, ProviderKind, Q, ReadRequest,
+    ClientEvent, Intent, IntentReply, IntentStatus, LocalModelListStatus, ProfileView,
+    ProviderKind, Q, ReadRequest,
 };
 use iced::Task;
 
 use crate::app::{App, Layer, LayerId, Message};
 
-use super::{LocalModelCheck, ProfilesMsg};
+use super::{LocalModelCheck, ProfileForm};
 
 impl App {
     pub(super) fn check_local_models(
@@ -28,25 +29,24 @@ impl App {
         }) {
             return Task::none();
         }
-        let Some(profile_revision) = self.catalog.offers.get(&master).and_then(|offers| {
-            offers
-                .profiles
-                .iter()
-                .find(|profile| {
-                    profile.id == Q::new(master, profile_id)
-                        && profile.provider.kind() == ProviderKind::OpenAi
-                })
-                .map(|profile| profile.revision)
-        }) else {
+        let target = Q::new(master, profile_id);
+        let Some(profile) = self.catalog_local_profile(target).cloned() else {
             return Task::none();
         };
-        let target = Q::new(master, profile_id);
         let asked = self.submit_id(Intent::Read(ReadRequest::ListLocalModels(
             master, profile_id,
         )));
         let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
             return Task::none();
         };
+        let profile_revision = profile.revision;
+        if form
+            .local_saved_profile
+            .as_ref()
+            .is_some_and(|saved| saved.id == target)
+        {
+            form.local_saved_profile = Some(profile);
+        }
         form.local_model_check = Some(LocalModelCheck {
             profile: target,
             profile_revision,
@@ -55,6 +55,41 @@ impl App {
             failed: asked.is_none(),
         });
         Task::none()
+    }
+
+    fn catalog_local_profile(&self, id: Q<ProfileId>) -> Option<&ProfileView> {
+        self.catalog
+            .offers
+            .get(&id.master())?
+            .profiles
+            .iter()
+            .find(|profile| profile.id == id && profile.provider.kind() == ProviderKind::OpenAi)
+    }
+
+    pub(super) fn current_saved_local_check<'a>(
+        &self,
+        form: &'a ProfileForm,
+    ) -> Option<&'a LocalModelCheck> {
+        let saved = form.local_saved_profile.as_ref()?;
+        let current = self.catalog_local_profile(saved.id)?;
+        let check = form.local_model_check.as_ref()?;
+        (check.profile == current.id
+            && check.profile_revision == current.revision
+            && saved.revision == current.revision
+            && saved.model == current.model)
+            .then_some(check)
+    }
+
+    pub(super) fn saved_local_model_verified(&self, form: &ProfileForm) -> bool {
+        self.current_saved_local_check(form)
+            .and_then(|check| check.result.as_ref())
+            .is_some_and(|result| {
+                result.status == LocalModelListStatus::Listed
+                    && result
+                        .models
+                        .iter()
+                        .any(|model| model.id == result.configured_model)
+            })
     }
 
     pub(super) fn local_models_event(&mut self, event: &ClientEvent) -> bool {

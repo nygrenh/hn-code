@@ -321,11 +321,43 @@ fn local_profile_is_checked_after_the_profile_and_key_are_saved() {
         }))),
         action: None,
     })));
+    let refreshed = ProfileView {
+        revision: revised.revision + 1,
+        ..revised
+    };
+    let offers = app.catalog.offers.get_mut(&master).unwrap();
+    *offers
+        .profiles
+        .iter_mut()
+        .find(|row| row.id == refreshed.id)
+        .unwrap() = refreshed.clone();
+    nav(&mut app, Nav::Primary);
+    assert!(app.layers.profiles().unwrap().local_saved_profile.is_some());
+    let owner = app.layers.profile_owner().unwrap();
+    pm(
+        &mut app,
+        ProfilesMsg::CheckModels(owner, master, *refreshed.id.id()),
+    );
+    let (check_id, _) = only_intent(&recorder);
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: check_id,
+        status: IntentStatus::Completed(IntentReply::LocalModels(Box::new(LocalModelsView {
+            profile_id: *refreshed.id.id(),
+            profile_revision: refreshed.revision,
+            configured_model: refreshed.model.clone(),
+            status: LocalModelListStatus::Listed,
+            models: vec![LocalModelView {
+                id: refreshed.model.clone(),
+                context_window_tokens: Some(32768),
+            }],
+        }))),
+        action: None,
+    })));
     nav(&mut app, Nav::Primary);
     assert!(!app.layers.profiles().unwrap().wizard);
     assert_eq!(
         app.layers.wizard().unwrap().inputs().profile,
-        Some(crate::projects::wizard::choice_of(&revised))
+        Some(crate::projects::wizard::choice_of(&refreshed))
     );
 }
 
