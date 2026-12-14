@@ -15,7 +15,8 @@ async fn run_command_runs_in_the_worktree_and_streams_output() {
         .await;
     assert_eq!(outcome.status(), &ToolStatus::Ok);
     assert_eq!(outcome.exit_code(), Some(0));
-    assert_eq!(outcome.summary(), "exit code 0\nmarker\ndone\n");
+    // The output is reported once, in the preview.
+    assert_eq!(outcome.summary(), "exit code 0");
     assert_eq!(outcome.output_preview(), "marker\ndone\n");
     assert!(outcome.output().is_none());
     assert!(!outcome.truncated());
@@ -30,7 +31,7 @@ async fn run_command_nonzero_exit_is_an_error_outcome_with_its_code() {
         .await;
     assert_eq!(error_message(&outcome), "command exited with code 3");
     assert_eq!(outcome.exit_code(), Some(3));
-    assert!(outcome.summary().ends_with("nope\n"));
+    assert!(outcome.output_preview().ends_with("nope\n"));
 }
 
 #[tokio::test]

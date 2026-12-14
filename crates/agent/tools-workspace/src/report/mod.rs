@@ -69,7 +69,7 @@ pub(crate) fn unfinished<T>(step: Step<T>, tool: &'static str) -> Result<T, Stop
     }
 }
 
-/// `header` and `body` as the summary; a body that does not fit is also stored as a blob.
+/// `header` and `body` as the summary; a body that does not fit is previewed and stored as a blob.
 pub(crate) async fn text(
     context: &ToolContext<'_>,
     tool: &'static str,
@@ -92,8 +92,7 @@ pub(crate) async fn text(
         })?,
         Err(stopped) => return Ok(stopped.into()),
     };
-    let summary =
-        format!("{header} [truncated: the start is shown, the full text is stored]\n{body}");
+    let summary = format!("{header} [truncated: the start is shown, the full text is stored]");
     Ok(ToolOutcome::new(ToolStatus::Ok, summary)
         .with_preview(body)
         .with_output(blob)

@@ -195,8 +195,9 @@ fn outcome(result: CommandResult) -> Result<ToolOutcome, Error> {
     } else {
         ""
     };
+    // The model reads summary then preview, so the output goes in the preview only.
     let mut outcome =
-        ToolOutcome::new(tool_status, format!("{header}{note}\n{preview}")).with_preview(preview);
+        ToolOutcome::new(tool_status, format!("{header}{note}")).with_preview(preview);
     if let Some(code) = exit_code {
         outcome = outcome.with_exit_code(code);
     }
