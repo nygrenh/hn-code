@@ -8,6 +8,7 @@ use client_state::view::{ApprovalCardState, Notification, NotifyKind, Q};
 use iced::{Subscription, Task, window};
 
 use crate::app::{App, Message};
+use crate::dock::Pane;
 use crate::model::Model;
 use crate::settings::Settings;
 
@@ -179,7 +180,12 @@ impl App {
     pub(crate) fn notification(&mut self, n: &Notification) -> Task<Message> {
         let desktop = wants_desktop(&self.settings, self.notify.focused);
         let text = desktop.then(|| describe(n, &self.model).0);
-        if self.settings.toasts {
+        // What is on screen needs no toast; an approval still waits for an answer.
+        let in_view = self.notify.focused
+            && self.active == Some(n.session)
+            && self.vis(Pane::Conversation)
+            && !matches!(n.kind, NotifyKind::AwaitingApproval { .. });
+        if self.settings.toasts && !in_view {
             self.notify.push(n);
         }
         match text {

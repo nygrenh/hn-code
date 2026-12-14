@@ -33,9 +33,35 @@ fn finished(n: u8) -> NotifyKind {
     }
 }
 
+/// A shell whose window is elsewhere, so the shown session is not being watched.
+fn away() -> App {
+    let (mut app, _recorder) = connected();
+    drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
+    app
+}
+
+#[test]
+fn the_session_in_view_only_toasts_approvals() {
+    let (mut app, _recorder) = connected();
+    notify(&mut app, finished(1));
+    assert!(app.notify.shown().is_empty());
+    let approval = pending_approval(&app).1;
+    notify(
+        &mut app,
+        NotifyKind::AwaitingApproval {
+            approval,
+            tool: "run".into(),
+        },
+    );
+    assert_eq!(app.notify.shown().len(), 1);
+    drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
+    notify(&mut app, finished(1));
+    assert_eq!(app.notify.shown().len(), 2);
+}
+
 #[test]
 fn every_notify_kind_shows_a_toast() {
-    let (mut app, _recorder) = connected();
+    let mut app = away();
     let title = app.model.list.sessions[0].title.clone();
     let approval = pending_approval(&app).1;
     notify(
@@ -94,7 +120,7 @@ fn every_notify_kind_shows_a_toast() {
 
 #[test]
 fn an_identical_notification_is_shown_once() {
-    let (mut app, _recorder) = connected();
+    let mut app = away();
     notify(&mut app, finished(1));
     notify(&mut app, finished(1));
     assert_eq!(app.notify.shown().len(), 1);
@@ -104,7 +130,7 @@ fn an_identical_notification_is_shown_once() {
 
 #[test]
 fn toasts_keep_only_the_newest_and_dismiss_one() {
-    let (mut app, _recorder) = connected();
+    let mut app = away();
     for n in 0..u8::try_from(MAX_TOASTS + 2).unwrap() {
         notify(&mut app, finished(n));
     }
