@@ -55,7 +55,8 @@ pub(crate) fn mode(mode: protocol::Mode) -> Result<Mode, WireError> {
 pub(crate) fn register_project(
     body: &protocol::RegisterProject,
 ) -> Result<RegisterProject, WireError> {
-    let path = PathBuf::from(&body.repo_path);
+    // `~/` names the master's home, not the client's.
+    let path = master_runtime::expand_home(PathBuf::from(&body.repo_path));
     if !path.is_absolute() {
         return Err(malformed_request("repo_path"));
     }

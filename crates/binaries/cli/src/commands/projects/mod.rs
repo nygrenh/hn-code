@@ -193,8 +193,8 @@ fn text(project: &ProjectView, verb: Option<&str>) -> String {
 }
 
 /// The repository path to register. A local master shares this machine, so a
-/// relative or `~` path is resolved here and checked; a remote path must
-/// already be absolute because it names a place on the other machine.
+/// relative or `~` path is resolved here and checked; a remote path must be
+/// absolute or start with `~/`, which the master expands.
 async fn repo_path(settings: &Settings, wanted: Option<&str>, raw: &str) -> Result<String, Error> {
     let records = registry(settings).await?;
     let master = select(&records, wanted)?;
@@ -205,7 +205,7 @@ async fn repo_path(settings: &Settings, wanted: Option<&str>, raw: &str) -> Resu
         .is_some_and(|endpoint| is_loopback(endpoint));
     let raw = raw.to_owned();
     if !local {
-        if Path::new(&raw).is_absolute() {
+        if Path::new(&raw).is_absolute() || home_relative(&raw) {
             return Ok(raw);
         }
         return Err(cli_err!(
@@ -220,6 +220,11 @@ async fn repo_path(settings: &Settings, wanted: Option<&str>, raw: &str) -> Resu
         local_repo_path(&raw, home.as_deref().map(Path::new), &cwd)
     })
     .await
+}
+
+/// Whether `raw` starts at the home folder of the master.
+pub(crate) fn home_relative(raw: &str) -> bool {
+    raw.starts_with("~/") || raw.starts_with("~\\")
 }
 
 /// Resolves `raw` against `home` (`~`) and `cwd`, and checks it is a git repository.

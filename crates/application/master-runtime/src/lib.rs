@@ -64,6 +64,7 @@ pub use pairing::LocalRevocation;
 pub use ports::{
     MasterPorts, ModelProviderFactory, SessionBlobsFactory, SessionSpoolsFactory, StoreBlobsFactory,
 };
+pub use projects::expand_home;
 pub use runtime::{
     ApprovalListing, ListedApproval, MasterRuntime, OfferedTool, SessionQueueFeed, SessionReadout,
     SessionSubscription,

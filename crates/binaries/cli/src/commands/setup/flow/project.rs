@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use tui_wizard::{Answer, Select, SelectItem, Step, TextInput};
 
 use super::Shared;
-use crate::commands::projects::local_repo_path;
+use crate::commands::projects::{home_relative, local_repo_path};
 
 pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
     let local = Arc::clone(shared);
@@ -82,7 +82,7 @@ pub(super) fn steps(shared: &Arc<Shared>) -> Vec<Step> {
 }
 
 /// The path to register: resolved and checked here for a local master,
-/// absolute for a remote one.
+/// absolute or `~/` for a remote one.
 ///
 /// # Errors
 ///
@@ -99,7 +99,7 @@ pub(in crate::commands::setup) fn check_path(raw: &str, local: bool) -> Result<S
             .map_err(|error| error.message().to_owned());
     }
     let absolute = Path::new(raw).is_absolute() || raw.starts_with('/');
-    if absolute {
+    if absolute || home_relative(raw) {
         Ok(raw.to_owned())
     } else {
         Err("The server runs on another computer, so enter the full path there.".to_owned())

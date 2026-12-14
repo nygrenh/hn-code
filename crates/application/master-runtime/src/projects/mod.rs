@@ -33,6 +33,21 @@ struct Repository {
     dir_name: Option<String>,
 }
 
+/// Replaces a leading `~/` with this process's home folder; other paths are returned as is.
+///
+/// Reads the environment; blocks only on a user database lookup when `HOME` is unset.
+pub fn expand_home(path: PathBuf) -> PathBuf {
+    expand_from(path, std::env::home_dir())
+}
+
+fn expand_from(path: PathBuf, home: Option<PathBuf>) -> PathBuf {
+    // `strip_prefix` matches whole components, so `~user` is left alone.
+    match (path.strip_prefix("~"), home) {
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => path,
+    }
+}
+
 /// Registers a repository, or replays an earlier registration with the same key.
 pub(crate) async fn register_project(
     shared: &Shared,
@@ -391,4 +406,19 @@ fn is_conflict(error: &Error, on: &str) -> bool {
             }
         } if field == on
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_own_home_prefix_is_expanded() {
+        let home = || Some(PathBuf::from("/home/me"));
+        let expand = |path: &str| expand_from(PathBuf::from(path), home());
+        assert_eq!(expand("~/code/app"), PathBuf::from("/home/me/code/app"));
+        assert_eq!(expand("~other/app"), PathBuf::from("~other/app"));
+        assert_eq!(expand("/srv/~/app"), PathBuf::from("/srv/~/app"));
+        assert_eq!(expand_from("~/app".into(), None), PathBuf::from("~/app"));
+    }
 }

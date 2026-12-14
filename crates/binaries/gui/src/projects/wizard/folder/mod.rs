@@ -23,13 +23,19 @@ fn absolute(path: &str) -> bool {
     path.starts_with('/') || path.starts_with("\\\\") || drive
 }
 
+/// Whether `path` starts at the home folder of the master, which expands it.
+pub(crate) fn home_relative(path: &str) -> bool {
+    let path = path.trim();
+    path.starts_with("~/") || path.starts_with("~\\")
+}
+
 /// Why `path` cannot be a repository folder by its shape alone.
 pub(crate) fn shape(path: &str) -> Result<(), ShapeIssue> {
     let path = path.trim();
     if path.is_empty() {
         return Err(ShapeIssue::Missing);
     }
-    if !absolute(path) {
+    if !absolute(path) && !home_relative(path) {
         return Err(ShapeIssue::Relative);
     }
     Ok(())
@@ -68,9 +74,7 @@ impl ShapeIssue {
     pub(crate) const fn text(self) -> &'static str {
         match self {
             Self::Missing => "Enter the folder of your repository",
-            Self::Relative => {
-                "Use the full path, starting at the root, for example /home/you/project"
-            }
+            Self::Relative => "Use the full path, for example /home/you/project or ~/project",
         }
     }
 }
@@ -126,6 +130,7 @@ mod tests {
     fn shapes_and_names() {
         assert!(shape("").is_err() && shape("rel/x").is_err());
         assert!(shape("/a/b").is_ok() && shape("C:\\a").is_ok());
+        assert!(shape("~/a").is_ok() && shape("~other/a").is_err());
         assert_eq!(basename("/home/me/repo/"), "repo");
     }
 

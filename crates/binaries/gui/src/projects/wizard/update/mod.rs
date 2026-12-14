@@ -260,6 +260,7 @@ impl App {
         self.layers.wizard().is_some_and(|w| {
             w.kind == Kind::Project
                 && self.wizard_master_local(w.master())
+                && !folder::home_relative(&w.inputs().folder)
                 && w.folder_ok.as_deref() != Some(w.inputs().folder.trim())
         })
     }
