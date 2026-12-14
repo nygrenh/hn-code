@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::connection::MasterEntry;
 
 use super::Step;
-use super::facts::{Facts, SetupState, setup_state};
+use super::facts::{Facts, SetupState, Status, setup_state, unsettled};
 
 impl App {
     pub(super) fn setup_master(&self) -> Option<&MasterEntry> {
@@ -17,7 +17,7 @@ impl App {
             .and_then(|id| self.connection.entry(id))
     }
 
-    pub(super) fn onboarding_facts(&self) -> Facts {
+    pub(crate) fn onboarding_facts(&self) -> Facts {
         let Some(master) = self.setup_master() else {
             return Facts {
                 selected: self.onboarding.selected.is_some(),
@@ -32,7 +32,6 @@ impl App {
             .unwrap_or_default();
         let facts = Facts::from_resources(
             master.ready(),
-            self.onboarding.pending_names.contains(&master.id),
             master.device.is_some(),
             self.profile_count_remote(master.id),
             list,
@@ -46,12 +45,20 @@ impl App {
         }
     }
 
+    /// Whether a step is still to do and was not skipped.
     pub(crate) fn onboarding_incomplete(&self) -> bool {
-        self.onboarding.enabled
-            && matches!(
-                setup_state(&self.onboarding_facts()),
-                Some(SetupState::NoMaster | SetupState::Incomplete)
-            )
+        if !self.onboarding.enabled {
+            return false;
+        }
+        unsettled(&self.onboarding_facts(), |step| {
+            self.onboarding_skipped(step)
+        })
+    }
+
+    pub(super) fn onboarding_skipped(&self, step: Step) -> bool {
+        self.onboarding
+            .skipped
+            .contains(&(self.onboarding.selected, step))
     }
 
     pub(crate) fn onboarding_visible(&self) -> bool {
@@ -59,11 +66,7 @@ impl App {
     }
 
     pub(crate) fn onboarding_sync(&mut self) {
-        let waiting_for_paired_master = self
-            .onboarding
-            .selected
-            .is_some_and(|id| self.onboarding.pending_names.contains(&id));
-        if self.setup_master().is_none() && !waiting_for_paired_master {
+        if self.setup_master().is_none() {
             self.onboarding.selected = self
                 .active
                 .map(|session| session.master())
@@ -81,9 +84,26 @@ impl App {
                 Some(SetupState::Complete | SetupState::NoMaster) | None => {}
             }
         }
-        if !self.onboarding.dismissed && self.onboarding_incomplete() && self.layers.top().is_none()
+        if !self.onboarding.enabled {
+            return;
+        }
+        // Once the user is in a dialog or has a session, Setup no longer opens by itself.
+        if self.layers.top().is_none()
+            && !self.onboarding.dismissed
+            && !self.onboarding.offered
+            && self.onboarding_incomplete()
+            && self.onboarding_facts().status(Step::Session) != Status::Done
         {
             self.layers.set_setup(true);
+        }
+        self.onboarding.offered |= self.layers.top().is_some();
+    }
+
+    /// A session was started: Setup has served its purpose.
+    pub(crate) fn onboarding_session_started(&mut self) {
+        if self.layers.setup_id().is_some() {
+            self.layers.set_setup(false);
+            self.onboarding.dismissed = true;
         }
     }
 
@@ -94,27 +114,17 @@ impl App {
             .is_some_and(|id| self.layers.parent_of(origin) == Some(id))
         {
             self.onboarding.selected = Some(master);
-            if !self.onboarding.pending_names.contains(&master) {
-                self.onboarding.pending_names.push(master);
-            }
             self.onboarding
                 .skipped
                 .retain(|(id, _)| *id != Some(master));
         }
     }
 
-    pub(crate) fn onboarding_device_named(&mut self, master: MasterId) {
-        self.onboarding.pending_names.retain(|id| *id != master);
-        self.onboarding
-            .skipped
-            .retain(|item| *item != (Some(master), Step::Device));
-    }
     pub(crate) fn onboarding_master_removed(&mut self, master: MasterId) {
         if self.onboarding.selected == Some(master) {
             self.onboarding.selected = None;
         }
         self.onboarding.completed.retain(|id| *id != master);
-        self.onboarding.pending_names.retain(|id| *id != master);
         self.onboarding
             .skipped
             .retain(|(id, _)| *id != Some(master));

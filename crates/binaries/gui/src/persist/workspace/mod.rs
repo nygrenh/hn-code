@@ -100,7 +100,6 @@ pub(crate) struct SetupProgress {
     pub(crate) master: MasterId,
     pub(crate) skipped: Vec<Step>,
     pub(crate) completed: bool,
-    pub(crate) device_name_pending: bool,
 }
 
 impl Default for WorkspaceState {
@@ -156,7 +155,6 @@ impl fmt::Debug for SetupProgress {
             .field("master", &self.master)
             .field("skipped", &self.skipped)
             .field("completed", &self.completed)
-            .field("device_name_pending", &self.device_name_pending)
             .finish()
     }
 }

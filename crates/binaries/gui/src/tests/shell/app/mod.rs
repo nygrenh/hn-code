@@ -196,7 +196,6 @@ fn setup_preferences_survive_app_binding() {
         master,
         skipped: vec![crate::onboarding::Step::Project],
         completed: true,
-        device_name_pending: true,
     });
 
     let app = App::new(model, state, true, None);
@@ -206,7 +205,6 @@ fn setup_preferences_survive_app_binding() {
     assert_eq!(saved.workspace.setup.len(), 1);
     assert_eq!(saved.workspace.setup[0].master, master);
     assert!(saved.workspace.setup[0].completed);
-    assert!(saved.workspace.setup[0].device_name_pending);
     assert_eq!(
         saved.workspace.setup[0].skipped,
         [crate::onboarding::Step::Project]

@@ -150,3 +150,43 @@ fn the_palette_offers_setup_and_add_master_outside_appearance() {
     }
     assert!(matches!(Cmd::Setup.press(), Message::Command(Cmd::Setup)));
 }
+
+#[test]
+fn setup_does_not_open_after_a_dialog_the_user_opened_first() {
+    let mut app = app(vec![]);
+    app.layers.set_masters(true);
+    app.onboarding_sync();
+    app.layers.set_masters(false);
+    app.onboarding_sync();
+    assert!(!app.onboarding_visible());
+}
+
+#[test]
+fn setup_opens_by_itself_once_and_escape_dismisses_it() {
+    let mut app = app(vec![]);
+    app.onboarding_sync();
+    assert!(app.onboarding_visible());
+    drop(app.update(Message::DismissLayer));
+    assert!(app.onboarding.dismissed);
+    app.onboarding.dismissed = false;
+    app.onboarding_sync();
+    assert!(!app.onboarding_visible());
+}
+
+#[test]
+fn pairing_from_setup_leaves_the_device_named() {
+    let mut app = app(vec![]);
+    let checklist = open(&mut app);
+    onb(&mut app, OnbMsg::Open(checklist, Step::Master));
+    let form = app.layers.focus_key().unwrap();
+    let id = master(1);
+    app.connection.masters = vec![entry(id, MasterPhase::Ready)];
+    app.onboarding_paired(id, form);
+    let mut saved = crate::persist::WorkspaceState::default();
+    app.onboarding.save_workspace(&mut saved);
+    assert_eq!(saved.selected_setup_master, Some(id));
+    assert_eq!(
+        app.onboarding_facts().status(Step::Device),
+        crate::onboarding::Status::Done
+    );
+}

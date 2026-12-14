@@ -18,7 +18,6 @@ fn complete() -> Facts {
     Facts {
         selected: true,
         connected: true,
-        device_pending: false,
         device_known: true,
         profiles: current(1),
         projects: current(1),
@@ -77,14 +76,13 @@ fn a_loaded_session_list_is_required_even_with_live_positive_rows() {
         source: RemoteSource::Live,
         fetch: Fetch::Idle,
     };
-    let ready = Facts::from_resources(true, false, true, current(1), rows);
+    let ready = Facts::from_resources(true, true, current(1), rows);
     assert_eq!(setup_state(&ready), Some(SetupState::Complete));
 
     let mut list = model.list;
     list.loaded = false;
     let unloaded = Facts::from_resources(
         true,
-        false,
         true,
         current(1),
         Remote {
@@ -101,7 +99,6 @@ fn a_loaded_session_list_is_required_even_with_live_positive_rows() {
 #[test]
 fn device_model_and_project_do_not_gate_opening_each_other() {
     let facts = Facts {
-        device_pending: true,
         profiles: current(0),
         projects: current(0),
         sessions: current(0),
@@ -120,4 +117,14 @@ fn device_model_and_project_do_not_gate_opening_each_other() {
         }
         .can_open(Step::Session)
     );
+}
+
+#[test]
+fn a_skipped_step_no_longer_counts_as_to_do() {
+    let facts = Facts {
+        profiles: current(0),
+        ..complete()
+    };
+    assert!(unsettled(&facts, |_| false));
+    assert!(!unsettled(&facts, |step| step == Step::Model));
 }

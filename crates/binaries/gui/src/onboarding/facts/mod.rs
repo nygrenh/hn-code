@@ -26,7 +26,7 @@ impl Step {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Status {
+pub(crate) enum Status {
     Done,
     Todo,
     Offline,
@@ -35,10 +35,9 @@ pub(super) enum Status {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct Facts {
+pub(crate) struct Facts {
     pub(super) selected: bool,
     pub(super) connected: bool,
-    pub(super) device_pending: bool,
     pub(super) device_known: bool,
     pub(super) profiles: Remote<usize>,
     pub(super) projects: Remote<usize>,
@@ -75,13 +74,11 @@ impl Facts {
                 source: RemoteSource::Live,
                 fetch: Fetch::Idle,
             },
-            ..Self::default()
         }
     }
 
     pub(super) fn from_resources(
         connected: bool,
-        device_pending: bool,
         device_known: bool,
         profiles: Remote<usize>,
         list: Remote<Arc<SessionListView>>,
@@ -102,7 +99,6 @@ impl Facts {
         Self {
             selected: true,
             connected,
-            device_pending,
             device_known,
             profiles,
             projects: Remote {
@@ -118,13 +114,12 @@ impl Facts {
         }
     }
 
-    pub(super) fn status(&self, step: Step) -> Status {
+    pub(crate) fn status(&self, step: Step) -> Status {
         match step {
             Step::Master if self.connected => Status::Done,
             Step::Master if !self.selected => Status::Todo,
             _ if !self.connected => Status::Offline,
             Step::Device if !self.device_known => Status::Loading,
-            Step::Device if self.device_pending => Status::Todo,
             Step::Device => Status::Done,
             Step::Model => status(&self.profiles),
             Step::Project => status(&self.projects),
@@ -167,6 +162,17 @@ pub(super) fn setup_state(facts: &Facts) -> Option<SetupState> {
         Some(SetupState::Incomplete)
     } else {
         None
+    }
+}
+
+/// Whether a step is still to do and was not skipped.
+pub(super) fn unsettled(facts: &Facts, skipped: impl Fn(Step) -> bool) -> bool {
+    match setup_state(facts) {
+        Some(SetupState::NoMaster) => true,
+        Some(SetupState::Incomplete) => Step::ALL
+            .iter()
+            .any(|step| facts.status(*step) == Status::Todo && !skipped(*step)),
+        Some(SetupState::Complete) | None => false,
     }
 }
 

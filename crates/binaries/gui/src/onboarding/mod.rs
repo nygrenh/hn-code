@@ -7,6 +7,8 @@ use client_state::re_exports::MasterId;
 
 use crate::app::LayerId;
 
+#[cfg(test)]
+pub(crate) use facts::Status;
 pub(crate) use facts::Step;
 pub(crate) use view::view;
 
@@ -30,8 +32,9 @@ pub(crate) enum OnbMsg {
 pub(crate) struct Onboarding {
     pub(crate) enabled: bool,
     pub(crate) dismissed: bool,
+    /// Setup opens by itself at most once per run.
+    offered: bool,
     selected: Option<MasterId>,
-    pending_names: Vec<MasterId>,
     skipped: Vec<(Option<MasterId>, Step)>,
     completed: Vec<MasterId>,
 }
@@ -57,19 +60,12 @@ impl Onboarding {
             .filter(|progress| progress.completed)
             .map(|progress| progress.master)
             .collect();
-        self.pending_names = workspace
-            .setup
-            .iter()
-            .filter(|progress| progress.device_name_pending)
-            .map(|progress| progress.master)
-            .collect();
     }
 
     pub(crate) fn save_workspace(&self, workspace: &mut WorkspaceState) {
         workspace.selected_setup_master = self.selected;
         workspace.checklist_dismissed = self.dismissed;
         let mut masters = self.completed.clone();
-        masters.extend(self.pending_names.iter().copied());
         masters.extend(self.skipped.iter().filter_map(|(master, _)| *master));
         masters.sort_unstable();
         masters.dedup();
@@ -83,7 +79,6 @@ impl Onboarding {
                     .filter_map(|(owner, step)| (*owner == Some(master)).then_some(*step))
                     .collect(),
                 completed: self.completed.contains(&master),
-                device_name_pending: self.pending_names.contains(&master),
             })
             .collect();
     }

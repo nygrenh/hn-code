@@ -26,11 +26,7 @@ pub(super) fn item<'a>(
         Step::Project => ("Add a project", facts.projects.value),
         Step::Session => ("Start a session", facts.sessions.value),
     };
-    let skipped = status == Status::Todo
-        && app
-            .onboarding
-            .skipped
-            .contains(&(app.onboarding.selected, step));
+    let skipped = status == Status::Todo && app.onboarding_skipped(step);
     let state = match status {
         Status::Done => "Complete",
         Status::Todo if skipped => "Skipped for now",

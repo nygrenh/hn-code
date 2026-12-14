@@ -116,7 +116,6 @@ impl TryFrom<&WorkspaceState> for StoredWorkspace {
                         .map(StoredStep::from)
                         .collect(),
                     completed: progress.completed,
-                    device_name_pending: progress.device_name_pending,
                 })
                 .collect(),
             checklist_dismissed: value.checklist_dismissed,
@@ -169,7 +168,6 @@ impl TryFrom<&StoredWorkspace> for WorkspaceState {
                     master: progress.master,
                     skipped: progress.skipped.iter().copied().map(Step::from).collect(),
                     completed: progress.completed,
-                    device_name_pending: progress.device_name_pending,
                 })
                 .collect(),
             checklist_dismissed: value.checklist_dismissed,

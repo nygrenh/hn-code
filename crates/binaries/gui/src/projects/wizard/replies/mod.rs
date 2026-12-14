@@ -107,6 +107,7 @@ impl App {
                     if self.complete_form(binding.owner, result)
                         && let Some(session) = created
                     {
+                        self.onboarding_session_started();
                         self.switch_to(session);
                         self.open_active();
                     }

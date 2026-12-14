@@ -304,3 +304,16 @@ fn closing_while_pending_ignores_the_late_acknowledgement() {
     assert_eq!(app.active, before);
     assert!(recorder.take().is_empty());
 }
+
+#[test]
+fn a_started_session_closes_setup_for_good() {
+    let (mut app, recorder) = demo();
+    at_review(&mut app, Preset::Ask);
+    go(&mut app, Nav::Primary);
+    let (id, _) = only(&recorder);
+    app.layers.set_setup(true);
+    let row = renamed(&app.model.list.sessions[0], 91, "created");
+    reply(&mut app, id, IntentReply::Session(row, Replayed::No));
+    assert!(!app.onboarding_visible());
+    assert!(app.onboarding.dismissed);
+}

@@ -142,10 +142,11 @@ impl App {
         if !form.validate().is_empty() {
             return iced::widget::operation::focus(FIELD_ID);
         }
-        let (target, setup) = (form.target, form.setup);
+        let target = form.target;
         let master = target.master();
         if !form.dirty() && !form.verifying() {
-            return self.device_name_complete(owner, master, setup);
+            self.complete_form(owner, None);
+            return Task::none();
         }
         if self
             .connection
@@ -264,7 +265,6 @@ impl App {
                     }
                 }
                 if submission.committed(&Phase::Rename, binding) {
-                    let setup = form.setup;
                     let name = form.draft.values().trim().to_owned();
                     if let Some(detail) = self.connection.detail_of(master)
                         && let Some(devices) = &mut detail.devices
@@ -284,7 +284,7 @@ impl App {
                     }
                     self.connection.feedback(super::Status::DeviceRenamed(name));
                     self.request_lists(master);
-                    return Some(self.device_name_complete(binding.owner, master, setup));
+                    self.complete_form(binding.owner, None);
                 }
             }
         }
@@ -302,17 +302,5 @@ impl App {
                 Failure::Verify(PhaseFailure::AppStopped),
             );
         }
-    }
-
-    fn device_name_complete(
-        &mut self,
-        owner: LayerId,
-        master: client_state::re_exports::MasterId,
-        setup: bool,
-    ) -> Task<Message> {
-        if self.complete_form(owner, None) && setup {
-            self.onboarding_device_named(master);
-        }
-        Task::none()
     }
 }

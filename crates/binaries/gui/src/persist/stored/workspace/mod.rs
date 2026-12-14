@@ -57,7 +57,6 @@ struct StoredSetupProgress {
     master: MasterId,
     skipped: Vec<StoredStep>,
     completed: bool,
-    device_name_pending: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq, Serialize)]

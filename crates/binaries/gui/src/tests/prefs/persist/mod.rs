@@ -69,7 +69,6 @@ fn state_round_trips_through_the_file_format() {
             master: second,
             skipped: vec![Step::Model, Step::Project],
             completed: true,
-            device_name_pending: true,
         }],
         checklist_dismissed: true,
     };

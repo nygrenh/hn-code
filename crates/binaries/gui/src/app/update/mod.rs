@@ -110,6 +110,7 @@ impl App {
                 )
         );
         let focus = self.layers.focus_key();
+        let dismissed = self.onboarding.dismissed;
         let frame = matches!(message, Message::Frame(_));
         self.queue_observe(&message);
         let task = self.update_inner(message);
@@ -119,7 +120,8 @@ impl App {
         if !frame && !self.close.frozen {
             self.onboarding_sync();
         }
-        let task = if persist {
+        // Escape and a started session dismiss Setup without a persisting message.
+        let task = if persist || dismissed != self.onboarding.dismissed {
             Task::batch([task, self.save()])
         } else {
             task
