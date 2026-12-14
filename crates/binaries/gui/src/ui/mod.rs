@@ -18,6 +18,7 @@ pub(crate) use action::{focus_control_operation, focus_operation};
 pub(crate) use bar::ActionBar;
 #[cfg(test)]
 pub(crate) use bar::BarMeasure;
+pub(crate) use code_block::CodeBlock;
 pub(crate) use ctx::{Ctx, SizeClass};
 pub(crate) use feedback::{Block, EmptyState, notice, toast};
 pub(crate) use inputs::{
@@ -25,6 +26,7 @@ pub(crate) use inputs::{
     select, switch,
 };
 pub(crate) use line::Line;
+pub(crate) use markdown::{markdown, openable};
 #[cfg(test)]
 pub(crate) use panel::{BODY_ID, FOOTER_ID, HEADER_ID, PANEL_ID};
 pub(crate) use panel::{ListRow, Modal, ModalSize};
@@ -33,10 +35,12 @@ pub(crate) use structure::{Scroll, section};
 
 mod action;
 mod bar;
+mod code_block;
 mod ctx;
 mod feedback;
 mod inputs;
 mod line;
+mod markdown;
 mod panel;
 pub(crate) mod shadow;
 mod structure;
@@ -173,13 +177,4 @@ pub(crate) fn para<'a>(
     color: Color,
 ) -> text::Text<'a> {
     ctx.label(text, size, color)
-}
-
-pub(crate) fn mono_para<'a>(
-    ctx: Ctx,
-    text: impl text::IntoFragment<'a>,
-    size: f32,
-    color: Color,
-) -> text::Text<'a> {
-    ctx.mono(text, size, color)
 }

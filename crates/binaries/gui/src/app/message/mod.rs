@@ -31,6 +31,9 @@ use crate::settings::SettingsMsg;
 pub(crate) enum Message {
     Noop,
     CopyText(String),
+    /// A clicked transcript link.
+    OpenLink(String),
+    LinkOpened(Result<(), Arc<Error>>),
     DismissLayer,
     FormAction {
         owner: super::LayerId,

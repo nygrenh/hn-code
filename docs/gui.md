@@ -176,6 +176,10 @@ A header shows the steps and your place; **Back**, **Cancel** and the primary bu
 
 **Replace key** on a listed profile asks for a new key. It needs the master connected; the key is masked, sent once and cleared from the form on every submit, and the form reports whether the key was replaced. The old key is never wiped by an edit.
 
+## Transcript
+
+Messages and answers are shown as Markdown: headings, lists, quotes, tables, rules, links and code. HTML is shown as written and images are not loaded. A code block has a **Copy** button for its whole text and scrolls sideways; a command's output shows its first lines until you **Expand** it. Only `http` and `https` links open, on click, in your browser; a link whose text hides its destination is followed by the host name. Very long text is cut on screen with a note, and **Copy** still has all of it.
+
 ## Approvals
 
 A tool call that needs approval shows a card inline in the transcript, with its effects. The badge in the top bar counts approvals waiting on any master.

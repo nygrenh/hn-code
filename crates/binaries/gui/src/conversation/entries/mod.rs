@@ -11,9 +11,8 @@ use client_state::view::{
     BlockKind, BlockState, BlockView, ContentView, MessageOrigin, Q, SessionView, TranscriptEntry,
     TurnView, UserMessageView,
 };
-use iced::widget::text::{LineHeight, Span};
-use iced::widget::{column, container, keyed_column, rich_text, row, span};
-use iced::{Color, Element, Fill, Font, border};
+use iced::widget::{column, container, keyed_column, row};
+use iced::{Element, Fill};
 
 use crate::app::{Layer, Message, layers::gate};
 use crate::icons::{Icon, icon};
@@ -21,11 +20,10 @@ use crate::projects::{CatalogMsg, EditDraft};
 use crate::theme;
 use crate::ui::{
     Action, ActionBar, ActionKind, ActionState, Ctx, Editor, EditorHeight, EditorState, Line,
-    MEDIUM, MONO, SEMIBOLD, Submit,
+    Submit, markdown,
 };
 
 use super::branch;
-use super::inline::{Mark, runs};
 use super::keys::{RowId, RowKey, row_id};
 use super::tool;
 
@@ -48,29 +46,6 @@ pub(super) struct TranscriptCtx<'a> {
     pub(super) regenerate: Option<TurnId>,
     /// A message being edited for resend.
     pub(super) edit: Option<&'a EditDraft>,
-}
-
-fn rich<'a>(l: Ctx, s: &'a str, size: f32, color: Color) -> Element<'a, Message> {
-    let p = l.pal;
-    let size = l.ui(size);
-    let spans: Vec<Span<'a, (), Font>> = runs(s)
-        .into_iter()
-        .map(|(mark, t)| match mark {
-            Mark::Code => span(t)
-                .font(MONO)
-                .size(size - 1.5)
-                .color(p.text)
-                .background(p.raised)
-                .border(border::rounded(4).color(p.border).width(1))
-                .padding([Spacing::Xs.pixels(), Spacing::Sm.pixels()]),
-            Mark::Bold => span(t).size(size).font(SEMIBOLD).color(color),
-            Mark::Plain => span(t).size(size).color(color),
-        })
-        .collect();
-    rich_text(spans)
-        .line_height(LineHeight::Relative(1.55))
-        .width(Fill)
-        .into()
 }
 
 fn content_text(c: &ContentView) -> (&str, bool) {
@@ -128,7 +103,8 @@ fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Elem
         return cx.layers.inline_widget(editor(l, edit));
     }
     let (body, cut) = content_text(&m.content);
-    let mut col = column![rich(l, body, 14.0, p.text)].spacing(Spacing::Sm.pixels());
+    let key = format!("{}:{}", cx.session.id(), m.message_id);
+    let mut col = column![markdown(l, body, &key, 14.0, p.text)].spacing(Spacing::Sm.pixels());
     if cut {
         col = col.push(l.label("Showing a preview of the message", 11.5, p.faint));
     }
@@ -219,8 +195,9 @@ fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
         BlockKind::Thinking => thinking(cx, b, body, live),
         BlockKind::Text | BlockKind::Unknown(_) => {
             let copy = super::copy_action(if preview { "Copy preview" } else { "Copy" }, body);
+            let key = format!("{}:{}", cx.session.id(), b.id);
             column![
-                rich(l, body, 14.0, p.text),
+                markdown(l, body, &key, 14.0, p.text),
                 copy.map(|action| action.view(l)),
             ]
             .into()

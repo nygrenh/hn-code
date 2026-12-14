@@ -39,6 +39,8 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 tracing = { workspace = true }
 time = { workspace = true, features = ["local-offset"] }
 unicode-segmentation = { workspace = true }
+# CommonMark parsing for transcript text; no default features (no HTML writer or CLI).
+pulldown-cmark = { workspace = true }
 
 [dev-dependencies]
 # Smoke test: a fake OpenRouter provider for the loopback master.

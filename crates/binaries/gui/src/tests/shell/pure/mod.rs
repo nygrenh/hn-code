@@ -1,8 +1,7 @@
-//! Follow rule, session view state, inline markup and arguments.
+//! Follow rule, session view state and arguments.
 use crate::prelude::*;
 
 use crate::args::{Content, Parsed, parse};
-use crate::conversation::inline::{Mark, runs};
 use crate::session_ui::{NEAR, SessionUi, follow_after};
 
 #[test]
@@ -54,25 +53,6 @@ fn session_state_roundtrips_independently() {
     assert_eq!(a.scroll, 120.0);
     assert!(!a.follow && b.follow);
     assert_ne!(a, b);
-}
-
-#[test]
-fn inline_markup_splits_code_and_bold() {
-    assert_eq!(
-        runs("a `b` **c** d"),
-        vec![
-            (Mark::Plain, "a "),
-            (Mark::Code, "b"),
-            (Mark::Plain, " "),
-            (Mark::Bold, "c"),
-            (Mark::Plain, " d")
-        ]
-    );
-    // Stars inside code stay literal; unterminated markers style the rest.
-    assert_eq!(runs("`**x**`"), vec![(Mark::Code, "**x**")]);
-    assert_eq!(runs("**open"), vec![(Mark::Bold, "open")]);
-    assert_eq!(runs("é `ü`"), vec![(Mark::Plain, "é "), (Mark::Code, "ü")]);
-    assert!(runs("").is_empty());
 }
 
 #[test]

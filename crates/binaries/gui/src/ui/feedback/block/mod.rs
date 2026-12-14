@@ -7,9 +7,7 @@ use iced::{Element, Length};
 
 use crate::app::Message;
 
-use super::super::{
-    Action, ActionBar, ActionKind, ActionState, Ctx, Line, Spacing, mono_para, para,
-};
+use super::super::{Action, ActionBar, ActionKind, ActionState, Ctx, Line, Spacing, para};
 
 const PREVIEW_HEIGHT: f32 = 120.0;
 
@@ -19,7 +17,6 @@ pub(crate) struct Block {
     expanded: bool,
     toggle: Message,
     copy: Message,
-    monospace: bool,
 }
 
 impl Block {
@@ -36,13 +33,7 @@ impl Block {
             expanded,
             toggle,
             copy,
-            monospace: false,
         }
-    }
-
-    pub(crate) const fn monospace(mut self) -> Self {
-        self.monospace = true;
-        self
     }
 }
 
@@ -50,11 +41,7 @@ impl<'a> From<Block> for Element<'a, Message> {
     fn from(block: Block) -> Self {
         let ctx = block.ctx;
         let pal = ctx.pal;
-        let text = if block.monospace {
-            mono_para(ctx, block.text, 12.0, pal.text)
-        } else {
-            para(ctx, block.text, 13.0, pal.text)
-        };
+        let text = para(ctx, block.text, 13.0, pal.text);
         let mut body = container(text)
             .padding(Spacing::Md.pixels())
             .width(Length::Fill)

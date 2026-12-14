@@ -22,8 +22,8 @@ pub(crate) mod branch;
 mod delivery;
 pub(crate) mod ending;
 mod entries;
-pub(crate) mod inline;
 pub(crate) mod keys;
+pub(crate) mod link;
 mod pickers;
 pub(crate) mod tool;
 

@@ -1,0 +1,109 @@
+//! Tables as rows of wrapping cells.
+use crate::prelude::*;
+
+use iced::alignment::Horizontal;
+use iced::widget::{column, container, row};
+use iced::{Color, Element, Length};
+
+use crate::app::Message;
+use crate::theme;
+
+use super::super::{Ctx, SEMIBOLD, Spacing};
+use super::parse::{Align, Run, Table};
+use super::rich;
+
+/// Bounds of a column's share of the width, in characters.
+const SHARE: (usize, usize) = (4, 40);
+
+/// Column shares from the longest cell of each.
+fn shares(table: &Table) -> Vec<u16> {
+    let mut shares = vec![SHARE.0; table.header.len()];
+    for cells in std::iter::once(&table.header).chain(&table.rows) {
+        for (share, cell) in shares.iter_mut().zip(cells) {
+            let chars = cell
+                .iter()
+                .flat_map(|run| run.text.chars())
+                .take(SHARE.1)
+                .count();
+            *share = (*share).max(chars);
+        }
+    }
+    shares
+        .into_iter()
+        .map(|share| u16::try_from(share).unwrap_or(1))
+        .collect()
+}
+
+fn line(
+    ctx: Ctx,
+    cells: Vec<Vec<Run>>,
+    shares: &[u16],
+    align: &[Align],
+    size: f32,
+    color: Color,
+    header: bool,
+) -> Element<'static, Message> {
+    let font = if header {
+        SEMIBOLD
+    } else {
+        iced::Font::DEFAULT
+    };
+    let cells = cells
+        .into_iter()
+        .zip(shares)
+        .enumerate()
+        .map(|(column, (cell, share))| {
+            let align = match align.get(column).copied().unwrap_or_default() {
+                Align::Start => Horizontal::Left,
+                Align::Center => Horizontal::Center,
+                Align::End => Horizontal::Right,
+            };
+            let text = rich(ctx, cell, size, color, font, align);
+            container(text)
+                .width(Length::FillPortion(*share))
+                .padding([Spacing::Sm.pixels(), Spacing::Md.pixels()])
+                .into()
+        });
+    row(cells).into()
+}
+
+fn divider(ctx: Ctx) -> Element<'static, Message> {
+    container(column![])
+        .width(Length::Fill)
+        .height(1)
+        .style(theme::flat(ctx.pal.border))
+        .into()
+}
+
+pub(super) fn view(ctx: Ctx, table: Table, size: f32, color: Color) -> Element<'static, Message> {
+    let shares = shares(&table);
+    let mut lines = column![line(
+        ctx,
+        table.header,
+        &shares,
+        &table.align,
+        size,
+        color,
+        true
+    )];
+    for cells in table.rows {
+        lines = lines.push(divider(ctx)).push(line(
+            ctx,
+            cells,
+            &shares,
+            &table.align,
+            size,
+            color,
+            false,
+        ));
+    }
+    container(lines)
+        .width(Length::Fill)
+        .padding(1)
+        .style(theme::bordered(
+            ctx.pal,
+            iced::Color::TRANSPARENT,
+            theme::R_MD,
+        ))
+        .into()
+}

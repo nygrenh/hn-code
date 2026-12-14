@@ -37,10 +37,10 @@ pub(crate) fn output_block<'a>(l: Ctx, body: String, color: Color) -> Element<'a
             .font(MONO)
             .size(l.code(12.0))
             .color(color)
-            .line_height(1.4),
+            .line_height(1.5),
     )
     .width(Fill)
-    .padding([Spacing::Md.pixels(), Spacing::Md.pixels()])
+    .padding([Spacing::Md.pixels(), Spacing::Lg.pixels()])
     .style(theme::bordered(p, p.code_bg, theme::R_MD))
     .into()
 }
@@ -134,14 +134,8 @@ pub(super) fn view<'a>(cx: TranscriptCtx<'a>, t: &'a ToolCallView) -> Element<'a
         col = col.push(out);
     }
     if let Some(preview) = preview {
-        let block = crate::ui::Block::new(
-            l,
-            preview.to_owned(),
-            open,
-            Message::ToggleRow(key),
-            Message::CopyText(preview.to_owned()),
-        )
-        .monospace();
+        let block = crate::ui::CodeBlock::new(l, preview, format!("{}:{}", cx.session.id(), t.id))
+            .fold(open, Message::ToggleRow(key));
         col = col.push(crate::app::layers::gate(block.into(), ordinary_input));
     }
     let card = CardCx {

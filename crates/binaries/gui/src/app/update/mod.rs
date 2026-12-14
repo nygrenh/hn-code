@@ -136,6 +136,12 @@ impl App {
             Message::Noop => {}
             Message::UiStateSaved(result) => return self.ui_state_saved(result),
             Message::CopyText(text) => return iced::clipboard::write(text),
+            Message::OpenLink(url) => return crate::conversation::link::open(url),
+            Message::LinkOpened(result) => {
+                if let Err(error) = result {
+                    self.local_notice(super::LocalOperation::OpenLink, error, None);
+                }
+            }
             Message::CopyRecovered(id) => {
                 if let Some(message) = self.recovered_message(id) {
                     return iced::clipboard::write(message.text.clone());
