@@ -237,6 +237,14 @@ pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a,
         }
     }
     let live = cx.work.filter(|status| status.turn == turn.id);
+    if live.is_none()
+        && let Some(changed) = super::changes::view(cx, turn)
+    {
+        rows.push((
+            key(RowId::Changes(turn.id)),
+            gate(changed, cx.layers.inline().is_none()),
+        ));
+    }
     if let Some(status) = live {
         rows.push((
             key(RowId::Ending(turn.id)),

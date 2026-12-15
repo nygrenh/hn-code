@@ -19,6 +19,8 @@ pub(crate) enum RowId {
     ToolMore(ToolCallId),
     /// How a turn ended.
     Ending(TurnId),
+    /// The files a turn changed, collapsed to one line.
+    Changes(TurnId),
     /// The note on a turn's rows this build cannot show.
     /// A turn's branch navigation and Regenerate.
     Branch(TurnId),

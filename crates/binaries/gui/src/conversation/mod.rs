@@ -25,6 +25,7 @@ use crate::ui::{
 };
 
 pub(crate) mod branch;
+mod changes;
 mod delivery;
 pub(crate) mod ending;
 mod entries;
