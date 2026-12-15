@@ -12,6 +12,8 @@ use crate::theme::Pal;
 
 use super::harness::{Harness, software_renderer, write_png};
 
+mod quiet;
+
 fn app() -> App {
     App::new(
         crate::demo::model().unwrap(),

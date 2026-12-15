@@ -54,6 +54,18 @@ fn live_text(output: &LiveOutput) -> String {
         .join("\n")
 }
 
+/// The tone and mark of a finished call's result.
+pub(crate) fn status_look(status: ToolStatus) -> (Tone, Option<Icon>) {
+    match status {
+        // Routine success is quiet; green is for a result that needs noticing.
+        ToolStatus::Ok => (Tone::Neutral, Some(Icon::Check)),
+        ToolStatus::Error | ToolStatus::TimedOut | ToolStatus::Interrupted => {
+            (Tone::Danger, Some(Icon::CircleX))
+        }
+        _ => (Tone::Warning, Some(Icon::Alert)),
+    }
+}
+
 /// How a finished call reads at the end of its row.
 fn finished(kind: ToolKind, r: &ToolResultView, lines: &[DiffLine]) -> Option<ToolResult> {
     let (added, removed) = match &r.diff {
@@ -64,13 +76,7 @@ fn finished(kind: ToolKind, r: &ToolResultView, lines: &[DiffLine]) -> Option<To
         return Some(ToolResult::Changes { added, removed });
     }
     let said = client_present::tool_result(kind, r.status, r.exit_code)?;
-    let (tone, icon) = match r.status {
-        ToolStatus::Ok => (Tone::Success, Some(Icon::Check)),
-        ToolStatus::Error | ToolStatus::TimedOut | ToolStatus::Interrupted => {
-            (Tone::Danger, Some(Icon::CircleX))
-        }
-        _ => (Tone::Warning, Some(Icon::Alert)),
-    };
+    let (tone, icon) = status_look(r.status);
     Some(ToolResult::Text {
         label: said.headline.into_owned(),
         tone,

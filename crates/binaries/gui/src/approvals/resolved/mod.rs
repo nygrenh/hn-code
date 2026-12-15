@@ -52,10 +52,14 @@ pub(crate) fn resolution<'a>(
 ) -> Option<Element<'a, Message>> {
     let p = l.pal;
     let text = resolved_text(model, session, a, super::answer(model, (session, a.id)))?;
-    let color: Color = match &a.state {
-        ApprovalCardState::Resolved(r) if r.outcome == ApprovalOutcome::Approved => p.green,
-        ApprovalCardState::Resolved(r) if r.outcome == ApprovalOutcome::Denied => p.red,
-        ApprovalCardState::Pending | ApprovalCardState::Resolved(_) => p.faint,
-    };
+    let color = caption_color(p, &a.state);
     Some(l.label(text, Type::Caption, color).into())
+}
+
+/// Approved is quiet: the user made that choice, there is nothing to notice.
+pub(crate) fn caption_color(p: crate::theme::Pal, state: &ApprovalCardState) -> Color {
+    match state {
+        ApprovalCardState::Resolved(r) if r.outcome == ApprovalOutcome::Denied => p.red,
+        ApprovalCardState::Pending | ApprovalCardState::Resolved(_) => p.muted,
+    }
 }

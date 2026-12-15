@@ -142,7 +142,7 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
     }
     let row = ListRow::new(l, title.clone(), actions)
         .full_title(&title)
-        .status(headline, p.amber)
+        .status(headline, status_color(l, &e.state))
         .meta(detail);
     let row = column![
         row,
@@ -165,6 +165,18 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
             e.session.id()
         ),
     ))
+}
+
+/// Amber only where the user is needed; a finished turn or answered approval is neutral.
+pub(crate) fn status_color(l: Ctx, state: &AttentionState) -> iced::Color {
+    let p = l.pal;
+    match state {
+        AttentionState::TurnFailed { .. } => p.red,
+        AttentionState::AwaitingApproval { .. }
+        | AttentionState::Interrupted { .. }
+        | AttentionState::Unknown(_) => p.amber,
+        AttentionState::TurnFinished { .. } | AttentionState::None => p.faint,
+    }
 }
 
 fn turn_detail(turn: Option<&TurnView>, lead: Option<String>) -> String {
