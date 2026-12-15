@@ -51,6 +51,7 @@ fn new_session<'a>(app: &App, l: Ctx) -> Element<'a, Message> {
     Action::new("New session", ActionKind::Secondary, state)
         .icon(Icon::Plus)
         .width(Fill)
+        .tall()
         .view(l)
 }
 
