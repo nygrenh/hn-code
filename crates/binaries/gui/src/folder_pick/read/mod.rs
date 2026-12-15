@@ -35,12 +35,11 @@ pub(crate) struct Listing {
 
 /// The home folder written as `~`.
 pub(crate) fn shorten(path: &Path) -> String {
-    let shown = match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok()) {
+    match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
         None => path.display().to_string(),
-    };
-    shown
+    }
 }
 
 /// `path` with a leading `~` replaced by the home folder.

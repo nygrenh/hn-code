@@ -102,13 +102,8 @@ pub(super) fn view<'a>(ctx: Ctx, props: &Props<'a>, searched: bool) -> Element<'
         body = body.push(row.view(ctx));
     }
     let help = client_present::key_help(kind);
-    let mut key = column![key_row(
-        ctx,
-        setup,
-        &help.headline.clone().into_owned(),
-        None
-    )]
-    .spacing(ctx.space(Spacing::Xxs));
+    let mut key =
+        column![key_row(ctx, setup, &help.headline, None)].spacing(ctx.space(Spacing::Xxs));
     if let Some(detail) = help.detail {
         key = key.push(para(ctx, detail.into_owned(), Type::Caption, ctx.pal.muted));
     }

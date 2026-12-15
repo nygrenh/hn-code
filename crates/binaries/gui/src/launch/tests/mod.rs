@@ -1,5 +1,9 @@
 //! The launch steps, their order, keys and failures.
 #![expect(unused_imports, reason = "convention prelude import")]
+#![expect(
+    clippy::indexing_slicing,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
 use crate::prelude::*;
 
 use client_present::LaunchStep;

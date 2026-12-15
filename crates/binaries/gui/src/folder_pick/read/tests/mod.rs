@@ -1,3 +1,7 @@
+#![expect(
+    clippy::indexing_slicing,
+    reason = "test fixtures assert their setup invariants by panicking"
+)]
 use crate::prelude::*;
 
 use client_state::view::FolderProblem;

@@ -77,6 +77,7 @@ fn snapshot() -> Arc<Model> {
 /// A live shell after the first snapshot, with that snapshot's intents cleared.
 pub(in crate::tests) fn connected() -> (App, Arc<Recorder>) {
     let (mut app, recorder) = live_app(false);
+    app.setup.finished = true;
     drop(app.update(Message::Snapshot(snapshot())));
     recorder.take();
     (app, recorder)

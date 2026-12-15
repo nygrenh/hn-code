@@ -5,8 +5,8 @@ use crate::prelude::*;
 use client_present::LaunchStep;
 use client_state::re_exports::IdempotencyKey;
 use client_state::view::{
-    Intent, IntentFailure, Mutation, OpenRouterView, ProfileParams, ProviderKind, ProviderView,
-    ReadRequest, SecretBytes, SessionPolicyChoice,
+    Intent, IntentFailure, Mutation, ProfileParams, ProviderKind, ProviderView, ReadRequest,
+    SecretBytes, SessionPolicyChoice,
 };
 
 use super::{Launch, Model, Project};
@@ -40,9 +40,7 @@ impl Launch {
                     master,
                     name: profile.name.clone(),
                     provider: match profile.kind {
-                        ProviderKind::OpenRouter => {
-                            ProviderView::OpenRouter(Box::new(OpenRouterView::default()))
-                        }
+                        ProviderKind::OpenRouter => ProviderView::OpenRouter(Box::default()),
                         ProviderKind::OpenAi => ProviderView::OpenAi,
                         ProviderKind::Unknown(code) => ProviderView::Unknown(code),
                     },

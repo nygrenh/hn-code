@@ -126,7 +126,7 @@ fn a_server_that_wants_a_key_asks_for_it_and_checks_it_before_use() {
         };
         reply(&mut app, *id, probed(status, &[]));
     }
-    assert!(app.setup.profile().is_err());
+    app.setup.profile().unwrap_err();
     drop(app.update(Message::Setup(SetupMsg::CheckKey)));
     assert!(recorder.take().is_empty(), "a blank key is not sent");
     drop(app.update(Message::Setup(SetupMsg::Key(
@@ -170,7 +170,7 @@ fn choosing_a_service_does_not_need_a_found_server() {
         app.setup.source,
         Source::Service(client_state::view::ProviderKind::OpenRouter)
     );
-    assert!(app.setup.profile().is_err());
+    app.setup.profile().unwrap_err();
     let _ = Owner::Setup;
     let _ = Replayed::No;
 }
